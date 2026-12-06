@@ -4,13 +4,14 @@ The dashboard's Needs-you list on Home and the Board: comments agents (or
 Imprint) addressed to the person, Tasks no paired device will review,
 Tasks assigned to the person, follow-ups of follow-ups that dispatched
 work fed (Generation 2, ADRs 0227, 0259), Stale
-Tasks whose work is on another device, Blockers whose commits have yet to
-reach the base, Symptoms such as a recorded Dispatcher switch-off, the
-Mend digest of each ended day (ADR 0315), agents
+Tasks whose work is on another device, Blocker cycles and Blockers whose
+commits have yet to reach the base, Symptoms such as a recorded Dispatcher
+switch-off, the Mend digest of each ended day (ADR 0315), agents
 waiting for the person's answer on the Agents page, and Questions agents
 asked on Tasks, answered right in the list, with those
 Imprint answered by their recommendation, which the person may still
-change (ADR 0256).
+change (ADR 0256), and agents' requests to approve a project folder for
+a workspace, approved or declined right in the list (ADR 0386).
 
 A row stays until its reason ends or the person dismisses it, and nothing
 of a Cancelled Task waits (ADR 0265). A Done Task waits only while its work
@@ -26,6 +27,8 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Iterator
+from hashlib import sha256
 
 from . import config, tasks
 
@@ -75,7 +78,13 @@ def _versioned(kind: str, state: dict, version=None) -> str:
 
 
 def _assigned_at(state: dict, workspace: str) -> float:
-    """When the person was last assigned this Task: the version of its row."""
+    """When the person was last assigned this Task: the version of its row.
+
+    Prefer the projection field (ADR 0370). A Board written before that field
+    still walks history once so dismissal keys stay correct."""
+    since = state.get('user_assigned_at')
+    if isinstance(since, (int, float)):
+        return float(since)
     since = state['created_at']
     for event in tasks.history(state['id'], workspace=workspace):
         if event['kind'] == 'assigned' and 'user' in (event['data'].get('add') or []):
@@ -144,6 +153,7 @@ def _task_rows(workspace: str) -> list[dict]:
     landing_questions = [s for s in states if s['status'] == 'done'
                          and (tasks.pending_question(s) or tasks.assumption(s) or {}).get('landing')]
     found = _question_rows(open_states + landing_questions, workspace)
+    found.extend(_blocker_cycle_rows(open_states, workspace))
     for state in open_states:
         if 'user' in state['assignees']:
             since = _assigned_at(state, workspace)
@@ -214,6 +224,56 @@ def _task_rows(workspace: str) -> list[dict]:
             row['links'] = [{'label': 'Waiting to land', 'url': '/agents/?needs=landing#needs-you'}]
             found.append(row)
     return found
+
+
+def _cyclic_components(blockers: dict[str, set[str]]) -> Iterator[set[str]]:
+    """Find mutually reachable Tasks with iterative Kosaraju traversal."""
+    dependents: dict[str, set[str]] = {task: set() for task in blockers}
+    for task, prerequisites in blockers.items():
+        for prerequisite in prerequisites:
+            dependents[prerequisite].add(task)
+
+    finished, seen = [], set()
+    for task in blockers:
+        visit = [(task, False)]
+        while visit:
+            current, expanded = visit.pop()
+            if expanded:
+                finished.append(current)
+            elif current not in seen:
+                seen.add(current)
+                visit.append((current, True))
+                visit.extend((blocker, False) for blocker in blockers[current] - seen)
+
+    remaining = set(blockers)
+    for task in reversed(finished):
+        if task not in remaining:
+            continue
+        component, pending = {task}, [task]
+        remaining.remove(task)
+        while pending:
+            connected = dependents[pending.pop()] & remaining
+            component.update(connected)
+            remaining.difference_update(connected)
+            pending.extend(connected)
+        if len(component) > 1 or task in blockers[task]:
+            yield component
+
+
+def _blocker_cycle_rows(open_states: list[dict], workspace: str) -> Iterator[dict]:
+    """Show a stable row for each group of Tasks with circular Blocker links."""
+    states = {state['id']: state for state in open_states}
+    blockers = {task: set(state['blockers']) & states.keys() for task, state in states.items()}
+    for members in sorted(map(sorted, _cyclic_components(blockers))):
+        component = set(members)
+        links = [(task, blocker) for task in members for blocker in sorted(blockers[task] & component)]
+        key = sha256('\n'.join(f'{task} {blocker}' for task, blocker in links).encode()).hexdigest()[:16]
+        connections = '; '.join(f'{task} waits on {blocker}' for task, blocker in links)
+        task = members[0]
+        # Synced dismissal keys use a letters-only prefix before the first colon.
+        yield _row('blocker_cycle', f'blockercycle:{key}', task, states[task]['title'],
+                   f"Circular Blocker links: {connections}. Break the circular links to resume work.",
+                   None, workspace, states[task]['project'])
 
 
 def _blocker_candidates(workspace: str, open_states: list[dict],
@@ -344,6 +404,34 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
     return found
 
 
+WORKSPACE_REQUEST = 'workspace:'
+
+
+def _workspace_requests(workspace: str) -> list[dict]:
+    """Agents' requests to approve a project folder for a workspace on this
+    device (ADR 0386), each answered in the list: Approve, or Decline, which
+    dismissing it does too. Device-wide, so they show whatever workspace is
+    on show."""
+    from . import workspace_policy
+    try:
+        requests = workspace_policy.use_requests()
+    except Exception as error:  # the list must not fail because the policy could not be read
+        print(f'[imprint] needs-you could not read workspace requests: {error}', file=sys.stderr, flush=True)
+        return []
+    found = []
+    for request in requests:
+        who = request['client'] or 'An agent'
+        shared = f" It would share the folder with {', '.join(request['overlaps'])}." if request['overlaps'] else ''
+        row = _row('workspace', f"{WORKSPACE_REQUEST}{request['id']}", None,
+                   f"Use workspace {request['workspace']} for {request['folder']}",
+                   _short(f"{who} asks to approve this folder as a root of workspace '{request['workspace']}' "
+                          f"on this device and write .imprint/workspace.json there.{shared}"),
+                   request['asked_at'], workspace)
+        row['approval'] = request
+        found.append(row)
+    return found
+
+
 def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     """Everything waiting for the person, newest first: comments from every
     workspace, the rest from the workspace on show. ``live``: Live's report
@@ -352,8 +440,9 @@ def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     workspaces = [active, *(w for w in config.get_known_workspaces() if w != active)]
     from .dispatch import mend_log, symptoms
     found = [*_comments(workspaces), *_task_rows(active), *_answers(active, live),
-             *symptoms.needs_you_rows(active), *mend_log.needs_you_rows(active)]
-    dismissed = set(_dismissed([r for r in found if r['kind'] != 'comment'], active))
+             *symptoms.needs_you_rows(active), *mend_log.needs_you_rows(active), *_workspace_requests(active)]
+    # A comment is read and a workspace request declined; nothing marks them dismissed.
+    dismissed = set(_dismissed([r for r in found if r['kind'] not in ('comment', 'workspace')], active))
     found = [r for r in found if r['id'] not in dismissed]
     # Escalated Waiting-to-land first (ADR 0288), then newest.
     found.sort(key=lambda r: (0 if r.get('kind') == 'landing' and r.get('escalated') else 1, -(r['since'] or 0)))
@@ -390,8 +479,9 @@ def _checked(row_id) -> str:
 
 
 def dismiss(row_id: str, workspace: str | None = None) -> bool:
-    """Dismiss one row: a comment is marked read; any other row is hidden
-    until its Task changes. True when it was shown."""
+    """Dismiss one row: a comment is marked read, an agent's workspace
+    request declined; any other row is hidden until its reason starts again.
+    True when it was shown."""
     return dismiss_many([row_id], workspace) == 1
 
 
@@ -406,11 +496,22 @@ def dismiss_many(row_ids: list[str], workspace: str | None = None) -> int:
         raise ValueError('ids must be a list of row ids')
     ids = [_checked(row_id) for row_id in row_ids]
     comments = [i for i in ids if ':' not in i]  # a comment's id has no kind prefix
-    others = [f'{DISMISSED}{i}' for i in ids if ':' in i]
+    requests = [i[len(WORKSPACE_REQUEST):] for i in ids if i.startswith(WORKSPACE_REQUEST)]
+    others = [f'{DISMISSED}{i}' for i in ids if ':' in i and not i.startswith(WORKSPACE_REQUEST)]
     done = tasks.mark_user_read(comments, workspace=active) if comments else 0
     if others:
         done += len(tasks.take_unseen('user', others, workspace=active))
-    return done
+    return done + sum(_decline(request) for request in requests)
+
+
+def _decline(request: str) -> bool:
+    """Dismissing an agent's workspace request declines it (ADR 0386). True when it was waiting."""
+    from . import workspace_policy
+    try:
+        workspace_policy.decline_request(request)
+    except LookupError:
+        return False
+    return True
 
 
 def dismiss_rows(rows_: list[dict]) -> int:

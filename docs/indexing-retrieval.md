@@ -41,7 +41,13 @@ See [audio ingestion](audio-ingestion.md) and [ADR 0095](adr/0095-audio-files-en
 
 ## Ranking contract
 
-MCP and dashboard call the same vectorstore search. Default `hybrid` uses the existing semantic vector, Qdrant full-text candidates and deterministic reciprocal rank fusion. Lexical scoring considers term coverage/frequency and exact identifier, path and phrase signals. The lexical channel reads the points holding every query term first, then each term's points from the rarest term up; a query of several terms found verbatim in a candidate also ranks in a third fused list, so an exact title is not buried by rows that are merely in both other lists ([ADR 0172](adr/0172-exact-matches-survive-a-large-corpus.md)). `semantic` remains available for comparison. Filters apply before ranking. At most 256 candidates per channel are read, query terms cap at 12, pages at 50, and offsets at 255.
+MCP and dashboard call the same vectorstore search. Default `hybrid` uses the existing semantic vector, Qdrant full-text candidates and deterministic reciprocal rank fusion. Lexical scoring considers term coverage/frequency and exact identifier, path and phrase signals. The lexical channel reads the points holding every query term first, then each term's points from the rarest term up; a query of several terms found verbatim in a candidate also ranks in a third fused list, so an exact title is not buried by rows that are merely in both other lists ([ADR 0172](adr/0172-exact-matches-survive-a-large-corpus.md)). A candidate takes a lexical rank only above lexical score 2: an identifier term or the whole query found verbatim reaches it, plain shared words do not ([ADR 0363](adr/0363-shared-words-alone-give-no-lexical-rank.md)). `semantic` remains available for comparison. Filters apply before ranking. At most 256 candidates per channel are read, query terms cap at 12, pages at 50, and offsets at 255.
+
+Hybrid search batches the vector query and the first lexical read in one Qdrant
+request. The lexical read still visits matches in point-ID order, and any
+remaining candidates follow the rare-term order in ADR 0172. The
+[paired evaluation](../evals/memory/reports/20261205T202808Z-batch-hybrid/report.md)
+records the timing and retrieval comparisons.
 
 Results include semantic `similarity`, `match_type`, `lexical_score` and `retrieval_score`, plus available provenance. These scores have different meanings; none is a probability that an answer is correct. A lexical-only candidate can have semantic similarity zero. Hybrid search still requires embeddings and is not a lexical-only fallback when models fail. Qdrant's bounded lexical scroll is not global BM25: when every query term is common and the points holding all of them exceed 256, which of them are read follows point-id order. Pagination is not a snapshot during concurrent writes.
 

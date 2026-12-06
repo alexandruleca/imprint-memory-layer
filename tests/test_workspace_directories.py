@@ -32,6 +32,10 @@ class Fixture(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop('IMPRINT_UNASSIGNED_WORKSPACE')
+        # The hooks word their workspace question by the session's tool profile
+        # (ADR 0393), so a Dispatched shell or a chosen profile must not leak in.
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_MCP_TOOLS', None)
         os.environ.pop('IMPRINT_WSL_HOME', None)
         for name in ('alpha', 'beta'):
             config.register_workspace(name)
@@ -263,12 +267,17 @@ class SessionTests(Fixture):
         with patch.dict(os.environ):
             server.start_session(str(repo))
             self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'default')
-            first, second, used, after = self.call(('device_context', {}), ('device_context', {}),
-                                                   ('use_workspace', {'name': 'gamma'}), ('device_context', {}))
+            first, second, asked = self.call(('device_context', {}), ('device_context', {}),
+                                             ('use_workspace', {'name': 'gamma'}))
             self.assertTrue(first.content[0].text.startswith('Imprint: No workspace is assigned'))
             self.assertTrue(first.structured_content['result'].startswith('Imprint: '))
             self.assertNotIn('Imprint:', second.content[0].text)
-            self.assertIn("now uses workspace 'gamma' (created)", used.content[0].text)
+            self.assertIn("Workspace 'gamma' was created", asked.content[0].text)
+            # The person approves the new folder; the agent's next call switches the running session.
+            [request] = policy.use_requests()
+            policy.approve_request(request['id'])
+            used, after = self.call(('use_workspace', {'name': 'gamma'}), ('device_context', {}))
+            self.assertIn("now uses workspace 'gamma'", used.content[0].text)
             self.assertIn("user's choice", used.content[0].text)
             self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'gamma')
             self.assertEqual(config.get_active_workspace(), 'gamma')
@@ -276,6 +285,135 @@ class SessionTests(Fixture):
             self.assertEqual(policy.roots('gamma'), [str(repo)])
         # The global selection did not move.
         self.assertEqual(config._read_workspace_config()['active'], 'default')
+
+    def test_an_agent_cannot_approve_a_folder_until_the_person_confirms(self):
+        """An agent's use_workspace for a folder this device has not approved
+        approves no root and writes no project file: it asks the person."""
+        repo = self.repo('app')
+        with patch.dict(os.environ):
+            server.start_session(str(repo))
+            (asked,) = self.call(('use_workspace', {'name': 'beta'}))
+            text = asked.content[0].text
+            self.assertEqual(policy.roots('beta'), [])
+            self.assertFalse((repo / '.imprint').exists())
+            self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'default')
+            self.assertIn('Needs you', text)
+            self.assertIn('imprint workspace use beta', text)
+            self.assertIn("workspace='beta'", text)
+            # Asked again, it is still one request, with who asked and when.
+            self.call(('use_workspace', {'name': 'beta'}))
+            [request] = policy.use_requests()
+            self.assertEqual((request['workspace'], request['folder'], request['overlaps']), ('beta', str(repo), []))
+            self.assertTrue(request['session'])
+            self.assertIsInstance(request['asked_at'], float)
+            self.assertEqual(policy.roots('beta'), [])
+            self.assertFalse((repo / '.imprint').exists())
+
+    def test_a_new_workspace_is_created_for_per_call_use_while_the_person_decides(self):
+        repo = self.repo('app')
+        with patch.dict(os.environ):
+            server.start_session(str(repo))
+            self.call(('use_workspace', {'name': 'gamma'}))
+        self.assertIn('gamma', config.get_known_workspaces())
+        self.assertEqual(server._validate_ws('gamma'), ('gamma', None))
+        self.assertEqual(policy.roots('gamma'), [])
+
+    def test_the_person_approving_runs_what_the_cli_runs_and_ends_the_request(self):
+        repo = self.repo('app')
+        self.propose(repo, {'workspace': 'beta'})  # a cloned repository's proposal
+        with patch.dict(os.environ):
+            server.start_session(str(repo))
+            self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'default')
+            self.call(('use_workspace', {'name': 'beta'}))
+            self.assertFalse(policy.resolve(repo)['trusted'])
+            [request] = policy.use_requests()
+            result = policy.approve_request(request['id'])
+            self.assertEqual((result['root_added'], result['pending']), (True, False))
+            self.assertEqual(policy.roots('beta'), [str(repo)])
+            self.assertEqual(policy.use_requests(), [])
+            with self.assertRaises(LookupError):
+                policy.approve_request(request['id'])
+            # Approved now: the agent's next call switches at once.
+            (used,) = self.call(('use_workspace', {'name': 'beta'}))
+            self.assertIn("now uses workspace 'beta'", used.content[0].text)
+            self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'beta')
+
+    def test_the_cli_in_the_folder_settles_the_request(self):
+        repo = self.repo('app')
+        (repo / 'src').mkdir()
+        with patch.dict(os.environ):
+            server.start_session(str(repo))
+            self.call(('use_workspace', {'name': 'beta'}))
+        self.assertEqual(len(policy.use_requests()), 1)
+        env = {**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[1])}
+        done = subprocess.run([sys.executable, '-m', 'imprint.cli_workspace', 'use', 'beta'], cwd=repo / 'src',
+                              env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(policy.roots('beta'), [str(repo)])
+        self.assertEqual(policy.use_requests(), [])
+
+    def test_a_request_leaves_the_list_once_its_folder_is_approved_any_other_way(self):
+        repo = self.repo('app')
+        with patch.dict(os.environ):
+            server.start_session(str(repo))
+            self.call(('use_workspace', {'name': 'beta'}), ('use_workspace', {'name': 'gamma'}))
+        self.assertEqual(sorted(r['workspace'] for r in policy.use_requests()), ['beta', 'gamma'])
+        policy.add_root(str(repo.parent), 'beta')  # the person's `imprint workspace roots add`
+        self.assertEqual([r['workspace'] for r in policy.use_requests()], ['gamma'])
+        # Deleting a workspace forgets its requests.
+        policy.remove_workspace('gamma')
+        self.assertEqual(policy.use_requests(), [])
+
+    def test_approval_refuses_a_folder_that_changed_since_the_agent_asked(self):
+        repo, other = self.repo('app'), self.repo('other')
+        with patch.dict(os.environ):
+            server.start_session(str(repo))
+            self.call(('use_workspace', {'name': 'beta'}))
+        [request] = policy.use_requests()
+        # The folder shown is moved away and a link to another folder takes its name.
+        repo.rename(self.home / 'app-moved')
+        try:
+            (self.home / 'app').symlink_to(other, target_is_directory=True)
+        except OSError as error:  # Windows without the right to make links
+            self.skipTest(f'cannot make a link here: {error}')
+        with self.assertRaisesRegex(ValueError, 'changed since the agent asked'):
+            policy.approve_request(request['id'])
+        self.assertEqual(policy.roots('beta'), [])
+        self.assertFalse((other / '.imprint').exists())
+        self.assertEqual([r['id'] for r in policy.use_requests()], [request['id']])  # the person can decline it
+
+    def test_declining_forgets_the_request_and_changes_nothing(self):
+        repo = self.repo('app')
+        with patch.dict(os.environ):
+            server.start_session(str(repo))
+            self.call(('use_workspace', {'name': 'beta'}))
+        [request] = policy.use_requests()
+        self.assertEqual(policy.decline_request(request['id'])['declined'], True)
+        self.assertEqual(policy.use_requests(), [])
+        self.assertEqual(policy.roots('beta'), [])
+        self.assertFalse((repo / '.imprint').exists())
+        with self.assertRaises(LookupError):
+            policy.decline_request(request['id'])
+
+    def test_a_folder_already_approved_for_the_workspace_switches_without_asking(self):
+        repo = self.repo('code', 'app')
+        policy.add_root(str(self.home / 'code'), 'beta')
+        with patch.dict(os.environ):
+            server.start_session(str(repo))
+            (used,) = self.call(('use_workspace', {'name': 'beta'}))
+            self.assertIn("now uses workspace 'beta'", used.content[0].text)
+            self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'beta')
+        self.assertEqual(json.loads((repo / '.imprint' / 'workspace.json').read_text()), {'workspace': 'beta'})
+        self.assertEqual(policy.roots('beta'), [str(self.home / 'code')])
+        self.assertEqual(policy.use_requests(), [])
+
+    def test_an_unknown_workspace_error_names_no_other_workspace(self):
+        workspace, error = server._validate_ws('nowhere')
+        self.assertIsNone(workspace)
+        self.assertIn("Unknown workspace 'nowhere'", error)
+        self.assertIn('`imprint workspace` lists', error)
+        for name in ('alpha', 'beta'):
+            self.assertNotIn(name, error)
 
     def test_an_assigned_project_is_not_asked(self):
         repo = self.repo('app')
@@ -337,11 +475,22 @@ class SessionTests(Fixture):
         policy.add_root(str(repo), 'alpha')
         with patch.dict(os.environ):
             server.start_session(str(repo))
-            refused, shared = self.call(('use_workspace', {'name': 'beta'}),
-                                        ('use_workspace', {'name': 'beta', 'allow_overlap': True}))
+            (refused,) = self.call(('use_workspace', {'name': 'beta'}))
             self.assertIn('Nothing changed', refused.content[0].text)
             self.assertIn("Ask whether 'beta' should share it", refused.content[0].text)
             self.assertIn('allow_overlap=true', refused.content[0].text)
+            self.assertEqual(policy.use_requests(), [])  # refused: nothing asked of the person
+            (asked,) = self.call(('use_workspace', {'name': 'beta', 'allow_overlap': True}))
+            self.assertIn('Approving shares the folder with alpha', asked.content[0].text)
+            # The person sees the sharing and confirms it with the approval.
+            [request] = policy.use_requests()
+            self.assertEqual(request['overlaps'], ['alpha'])
+            with self.assertRaisesRegex(ValueError, 'alpha'):
+                policy.approve_request(request['id'])
+            policy.approve_request(request['id'], allow_overlap=True)
+            # The approval confirmed the sharing: the agent's next call switches as the reply said.
+            (shared,) = self.call(('use_workspace', {'name': 'beta'}))
+            self.assertIn("now uses workspace 'beta'", shared.content[0].text)
             self.assertIn('shares this folder with alpha', shared.content[0].text)
             self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'beta')
 
@@ -359,7 +508,13 @@ class HookTests(Fixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
         self.assertIn('Imprint memory is available', context)
-        self.assertIn('call use_workspace', context)
+        self.assertIn('imprint workspace use', context)
+        self.assertNotIn('call use_workspace', context)
+        with patch.dict(os.environ, {'IMPRINT_MCP_TOOLS': 'full'}):
+            full = self.hook('session-start', {'cwd': str(repo), 'source': 'startup'})
+        self.assertEqual(full.returncode, 0, full.stderr)
+        full_context = json.loads(full.stdout)['hookSpecificOutput']['additionalContext']
+        self.assertIn('call use_workspace', full_context)
         policy.use_workspace('beta', repo)
         result = self.hook('copilot-session-start', {'cwd': str(repo)})
         context = json.loads(result.stdout)['additionalContext']

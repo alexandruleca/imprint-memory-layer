@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import agent_activity, tasks, workspace_policy
+from imprint import agent_activity, git_isolation, tasks, workspace_policy
 from imprint.dispatch import folders, git
 
 
@@ -44,6 +44,19 @@ class FolderCase(unittest.TestCase):
 
 
 class ResolveTests(FolderCase):
+    def test_importing_dispatcher_does_not_load_the_vector_store(self):
+        code = '''
+import sys
+import imprint.dispatch.loop
+
+loaded = {'qdrant_client', 'imprint.vectorstore'} & sys.modules.keys()
+if loaded:
+    raise SystemExit('Unexpected Dispatcher imports: ' + ', '.join(sorted(loaded)))
+'''
+        result = subprocess.run([sys.executable, '-c', code], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_a_mapped_project_resolves_to_its_folder_and_checked_out_branch(self):
         repo = _repository(self.root / 'elsewhere' / 'shop', branch='dev')
         workspace_policy.map_project('shop', str(repo))
@@ -367,17 +380,31 @@ class OpenProjectsTests(FolderCase):
 
 class GitWhereTheFolderLivesTests(unittest.TestCase):
     def test_a_wsl_folder_on_a_windows_runtime_runs_git_inside_its_distribution(self):
-        with patch.object(sys, 'platform', 'win32'), \
+        # The worktree-link check reads the folder, which only a Windows host with that distribution has.
+        with patch.object(sys, 'platform', 'win32'), patch.object(git, '_linked_worktree', return_value=None), \
              patch.object(git.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True):
             argv, options = git.command('\\\\wsl.localhost\\Ubuntu-26.04\\home\\me\\code\\shop', 'status')
 
-        self.assertEqual(argv, ['wsl.exe', '-d', 'Ubuntu-26.04', '--exec', 'git', '-C', '/home/me/code/shop', 'status'])
+        # Inside the distribution too, Imprint's git reads history as the remote has it and runs no hook.
+        self.assertEqual(argv, ['wsl.exe', '-d', 'Ubuntu-26.04', '--exec', 'env', 'GIT_GRAFT_FILE=/dev/null/no-grafts',
+                                'GIT_ALLOW_PROTOCOL=https:http:ssh:file',
+                                'git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
+                                '-c', 'submodule.recurse=false', '-c', 'alias.remote-file=', '-c', 'alias.remote-ssh=',
+                                '-c', 'alias.remote-http=', '-c', 'alias.remote-https=',
+                                '-c', 'core.unsetenvvars=PERL5LIB', '-c', 'core.hooksPath=/dev/null',
+                                *git_isolation.HOOK_EVENTS_OFF, '-C', '/home/me/code/shop', 'status'])
         self.assertEqual(options['env']['WSL_UTF8'], '1')
         self.assertEqual(options['creationflags'], 0x08000000)
 
     def test_a_native_folder_runs_git_on_it(self):
-        argv, _ = git.command('/home/me/code/shop', 'status')
-        self.assertEqual(argv, ['git', '-C', '/home/me/code/shop', 'status'])
+        with patch.object(git_isolation, 'windows_host', return_value=False):  # Git for Windows: its own settings
+            argv, options = git.command('/home/me/code/shop', 'status')
+        self.assertEqual(argv, ['git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
+                                '-c', 'submodule.recurse=false', '-c', 'alias.remote-file=', '-c', 'alias.remote-ssh=',
+                                '-c', 'alias.remote-http=', '-c', 'alias.remote-https=',
+                                '-c', 'core.unsetenvvars=PERL5LIB', '-c', 'core.hooksPath=/dev/null',
+                                *git_isolation.HOOK_EVENTS_OFF, '-C', '/home/me/code/shop', 'status'])
+        self.assertEqual(options['env']['GIT_GRAFT_FILE'], '/dev/null/no-grafts')
 
     def test_git_failures_raise_with_the_last_line_of_its_error(self):
         with tempfile.TemporaryDirectory() as plain, \

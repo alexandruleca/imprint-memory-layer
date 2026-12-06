@@ -18,7 +18,8 @@ on:
 permissions:
   contents: read
 
-# One night's builds at a time; qemu-user has two slots on bedrock.
+# One night's builds at a time; qemu-user has one slot on bedrock (ADR 0341),
+# so a night's two releases are built one after the other.
 concurrency:
   group: arm64-nightly
   cancel-in-progress: false

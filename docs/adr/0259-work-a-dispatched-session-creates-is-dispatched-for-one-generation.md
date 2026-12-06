@@ -3,9 +3,11 @@ title: ADR 0259 — Work a Dispatched session creates is dispatched for one gene
 description: A Ready Task a Dispatched session creates while working a Task of the person's is taken by the Dispatcher, while anything such a follow-up's run creates waits for the person, replacing the rule that all work a Dispatched session creates waits.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-29
 - Amends: [ADR 0227](0227-dispatched-work-never-feeds-the-dispatcher-until-the-person-moves-it.md) — its guard: only work fed by a session that works on a follow-up (Generation 2) waits for the person, and a Dispatched session may create a Ready Task while it works on the person's
+- Amended by:
+  - [ADR 0375](0375-a-dispatched-runs-board-writes-use-its-dispatch-session.md) — creates and Ready moves under IMPRINT_DISPATCH_RUN attribute Generation to dispatch:<run> without rewriting the caller
 - Related: [ADR 0258](0258-the-person-lets-the-dispatcher-work-a-feature.md) (a Feature the person switches on), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the daily limit), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Needs you)
 
 ## Context
@@ -24,7 +26,7 @@ ADR 0227 keeps the Dispatcher from taking anything a Dispatched session created 
 
 The Generation is computed from the Task's events: who created or moved it, and in which run. In detail ([`generations.py`](../../imprint/tasks/generations.py)):
 
-- **The Task a session works** is the one it was started for: the first claim of its `dispatch:<run>` session, which the client's session takes over with its token.
+- **The Task a session works** is the one it was started for: the first claim of its `dispatch:<run>` session, which the client's session takes over with its token ([ADR 0375](0375-a-dispatched-runs-board-writes-use-its-dispatch-session.md)).
 - **A move** is what ADR 0227 counts as feeding work: taking a Task out of Backlog, Done or Cancelled, by a move or by a claim that ended in another status; Imprint's release of a Dispatched session's claim counts as that session's. A review that sends its Task back to Ready, and a claim released back to Backlog, change no Generation.
 - **A Dispatched session never lowers a Generation:** a session on the person's Task readying a Generation 2 Task leaves it at 2.
 - **The person's move, release, edit or appended text** makes a Task Generation 0, switching a Feature on included; a comment, a tag or an assignee does not. A session that is not Dispatched moving a Task into Ready makes it 0 as well.
@@ -57,6 +59,7 @@ The Generation is computed from the Task's events: who created or moved it, and 
   - a Dispatched session never lowering a Generation; the person's move, edit and appended text, a non-Dispatched session's move into Ready and the person switching a Feature on making it 0, the person's comment and tag not;
   - the Dispatcher's candidates and reviews taking Generation 0 and 1 and leaving Generation 2;
   - `tasks_tool.create` keeping Ready for a session on the person's Task and Backlog for one on a follow-up or unknown to the Board;
+  - a Ready move under `IMPRINT_DISPATCH_RUN` when the client never took the claim over counting as Generation 2 for a follow-up's run;
   - the Generation in `tasks(action="get")` and in `/api/tasks/{id}` and its change responses.
 - `tests/test_dispatch_guards.py` (ADR 0227's cases, now with Generations) and `tests/test_needs_you.py` (a Generation 2 Task is a row, a Generation 1 Task is not) pass.
 - The `test_dispatch_*`, `test_tasks*`, `test_cli_tasks` and `test_needs_you` modules (464 tests) pass on Linux (WSL Ubuntu 26.04, Python 3.12 venv) and natively on Windows 11 (the installed runtime's Python, from a clone in the Windows temp folder; 5 skipped there). Run from inside a Dispatched session, `test_tasks_tool` had failed two tests on both, and on the base commit too, because the session's `IMPRINT_DISPATCH_RUN` reached the test agents; its setup now drops it, as `DispatchCase` does, and it passes with the variable set.

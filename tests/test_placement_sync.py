@@ -28,7 +28,7 @@ class PlacementSyncTests(ProjectStoreTests):
         stats = {}
         for stream in streams:
             buffer.write_text('\n'.join(stream))
-            stats = sync_ws.process_import_buffer(str(buffer), target)
+            stats = sync_ws.process_import_buffer(str(buffer), target, datasets=sync_ws.ALL_DATASETS)
         return stats
 
     def test_a_move_reaches_the_peer_and_moves_its_copies(self):
@@ -134,10 +134,10 @@ class PlacementSyncTests(ProjectStoreTests):
                          [([], []), (['["o", ""]'], ['["o", "s"]'])])
         self.assertEqual(sync_delta.extras_offered(), {'core': True, 'placements': True, 'organize': True, 'backlog': True,
                                                        'registry': True, 'recordings': False, 'tasks': True, 'core_tiers': True,
-                                                       'deletions': True})
+                                                       'deletions': True, 'fact_ends': True})
         # An importer checks the stream's datasets.
-        self.assertTrue(sync_ws._stream_line_ok({'kind': 'meta', 'vectors': True, 'datasets': {'placements': 1}}, False))
-        self.assertFalse(sync_ws._stream_line_ok({'kind': 'meta', 'vectors': True, 'datasets': {'other': 1}}, False))
+        self.assertTrue(sync_ws._stream_line_ok({'kind': 'meta', 'vectors': True, 'datasets': {'placements': 1}}, False, sync_ws.ALL_DATASETS))
+        self.assertFalse(sync_ws._stream_line_ok({'kind': 'meta', 'vectors': True, 'datasets': {'other': 1}}, False, sync_ws.ALL_DATASETS))
 
 
 if __name__ == '__main__':

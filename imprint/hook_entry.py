@@ -190,7 +190,8 @@ def session_context(payload):
         resolution = policy.resolve(_cwd(payload), session=True)
     except (OSError, ValueError, sqlite3.Error) as error:
         return f"{REMINDER} Imprint could not resolve this directory's workspace: {error}"
-    told = policy.notice(resolution) or (
+    from imprint.config_schema import full_mcp_tools
+    told = policy.notice(resolution, workspace_tool=full_mcp_tools()) or (
         f"This session's Imprint workspace is '{resolution['workspace']}' ({policy.describe(resolution)}).")
     board = ''
     try:  # The project's Board (ADRs 0211, 0212); it must never cost the session its reminder.

@@ -37,6 +37,33 @@ class EncodingTests(unittest.TestCase):
             embeddings.embed_document('auth implementation')
             self.assertEqual(run.call_args.args[0], ['auth implementation'])
 
+    def test_a_query_asked_again_is_embedded_once_per_embedding_identity(self):
+        embeddings._query_cache.clear()
+        self.addCleanup(embeddings._query_cache.clear)
+        vectors = iter(np.eye(4, dtype=np.float32)[:, None, :])
+        with patch.object(embeddings, '_embed_raw', side_effect=lambda texts, **_: next(vectors)) as run:
+            first = embeddings.embed_query('How is auth configured?')
+            self.assertEqual(embeddings.embed_query('How is auth configured?'), first)
+            self.assertEqual(run.call_count, 1)
+            self.assertNotEqual(embeddings.embed_query('Where are the tests?'), first)
+            self.assertEqual(run.call_count, 2)
+            with patch.object(config, 'EMBEDDING_DIM', config.EMBEDDING_DIM + 1):  # another identity
+                self.assertNotEqual(embeddings.embed_query('How is auth configured?'), first)
+            self.assertEqual(run.call_count, 3)
+            first.append(9.0)  # a caller's change never reaches the cache
+            self.assertEqual(len(embeddings.embed_query('How is auth configured?')), 4)
+            self.assertEqual(run.call_count, 3)
+
+    def test_the_query_cache_keeps_the_newest_queries(self):
+        embeddings._query_cache.clear()
+        self.addCleanup(embeddings._query_cache.clear)
+        with patch.object(embeddings, '_embed_raw', return_value=np.ones((1, 3), dtype=np.float32)) as run, \
+                patch.object(embeddings, 'QUERY_CACHE_SIZE', 2):
+            for query in ('a', 'b', 'a', 'c', 'a', 'b'):
+                embeddings.embed_query(query)
+        self.assertEqual(len(embeddings._query_cache), 2)
+        self.assertEqual(run.call_count, 4)  # a, b, c, then b again after c pushed it out
+
     class Model:
         """A llama.cpp embedding model whose tokens are characters and whose
         tokenizer appends one end-of-text token."""
@@ -77,6 +104,28 @@ class EncodingTests(unittest.TestCase):
         for vectors in ([[1.0, 1.0]], [[np.nan] * 3], [[0.0] * 3], [[1.0] * 3, [1.0] * 3]):
             with self.subTest(vectors=vectors), self.assertRaises(ValueError):
                 self.embedded(self.Model(vectors), ['text'], 3)
+
+    def test_only_qwen3_with_last_token_pooling_uses_a_512_token_micro_batch_on_the_cpu(self):
+        # The same Qwen3 vectors on the CPU with about 1 GB less peak memory
+        # for a long input; a GPU keeps the full micro-batch, which its stored
+        # vectors were made with (docs/evaluation/log.md). llama.cpp aborts a
+        # non-causal model whose input spans micro-batches, and other pooling
+        # would see only part of it, so every other model keeps the full one.
+        small = {'n_ubatch': min(config.MAX_SEQ_LENGTH, 512)}
+        for family, pooling, cpu in [('qwen3', 'auto', small), ('qwen3', 'last', small), ('qwen3', 'mean', None),
+                                     ('bge-m3', 'auto', None), ('embeddinggemma', 'auto', None)]:
+            model = MagicMock()
+            model.tokenize.side_effect = lambda text, add_bos=True: [0] * (2 if add_bos else 1)
+            with self.subTest(family=family, pooling=pooling), \
+                    patch.object(config, 'MODEL_FAMILY', family), patch.object(config, 'POOLING', pooling), \
+                    patch.object(embeddings, '_model', None), patch.object(embeddings, '_on_gpu', False), \
+                    patch.object(embeddings, '_specials', 0), patch.object(embeddings, '_pooling', return_value=0), \
+                    patch.object(embeddings, 'hf_hub_download', return_value='/models/embedding.gguf'), \
+                    patch('imprint.downloads.verify_once'), \
+                    patch('imprint.llama_runtime.load', return_value=(model, False)) as load:
+                self.assertIs(embeddings._load(), model)
+                self.assertEqual(load.call_args.kwargs['n_ubatch'], config.MAX_SEQ_LENGTH)
+                self.assertEqual(load.call_args.kwargs['cpu_options'], cpu)
 
     def test_embedding_identity_changes_with_encoding_semantics(self):
         original = config.embedding_identity()
@@ -220,13 +269,13 @@ class LocalHelperTests(unittest.TestCase):
             local_llm.fit_messages(llm, messages[:2] + [call('only'), {'role': 'tool', 'tool_call_id': 'only', 'content': 'z' * 100}], 20, tools='')
 
     def test_chat_search_uses_workspace_wake_state_and_retrieval_filters(self):
-        from imprint import chat, server
-        with patch.object(server, '_validate_ws', return_value=('example', None)), \
-             patch.object(server, '_woken_workspaces', set()), patch.object(server, 'search', return_value='evidence') as search:
+        from imprint import chat, read_api
+        with patch.object(read_api, 'validate_workspace', return_value=('example', None)), \
+             patch.object(read_api, 'woken_workspaces', set()), patch.object(read_api, 'search', return_value='evidence') as search:
             result = chat._run_tool('search', {'query': 'query', 'source': 'project/source.py', 'offset': 10,
                                                'mode': 'semantic', 'workspace': 'other'}, 'example', False)
             self.assertEqual(result, 'evidence')
-            self.assertIn('example', server._woken_workspaces)
+            self.assertIn('example', read_api.woken_workspaces)
             self.assertEqual(search.call_args.kwargs['offset'], 10)
             self.assertEqual(search.call_args.kwargs['workspace'], 'example')
             search.reset_mock()

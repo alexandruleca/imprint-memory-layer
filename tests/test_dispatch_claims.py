@@ -9,7 +9,7 @@ import time
 from unittest.mock import patch
 
 from imprint import sync_pairs, tasks
-from imprint.dispatch import claimcheck, dispatched, store
+from imprint.dispatch import claimcheck, dispatched, loop, status, store
 
 from test_dispatch_run import DispatchCase
 
@@ -107,7 +107,7 @@ class BeforeStartingTests(DispatchCase):
             while not (sync_pairs.get(pair['id']) or {}).get('exchange_requested'):
                 time.sleep(0.05)
             time.sleep(0.3)
-            sync_pairs.update(pair['id'], last_exchange_began=time.time())
+            sync_pairs.update(pair['id'], last_board_exchange_began=time.time())
         threading.Thread(target=sync_worker, daemon=True).start()
         with patch.object(claimcheck, 'POLL', 0.05):
             run = dispatched.run(self.task)
@@ -120,7 +120,7 @@ class BeforeStartingTests(DispatchCase):
             while not (sync_pairs.get(pair['id']) or {}).get('exchange_requested'):
                 time.sleep(0.05)
             _earlier_claim(self.task)  # the exchange brings bedrock's earlier claim
-            sync_pairs.update(pair['id'], last_exchange_began=time.time())
+            sync_pairs.update(pair['id'], last_board_exchange_began=time.time())
         threading.Thread(target=sync_worker, daemon=True).start()
         with patch.object(claimcheck, 'POLL', 0.05), self.assertRaises(dispatched.ClaimLost):
             dispatched.run(self.task)
@@ -140,7 +140,108 @@ class BeforeStartingTests(DispatchCase):
         with patch.object(claimcheck, 'POLL', 0.05):
             verdict, _ = claimcheck.confirm(self.task, 'default', 'dispatch:waiting', claimed_at, wait=0.3)
         self.assertLess(time.monotonic() - begun, 2)  # the peer never answered, and the wait still ended
-        self.assertEqual(verdict, claimcheck.HELD)
+        self.assertEqual(verdict, claimcheck.UNCONFIRMED)
+
+    def test_a_paused_peer_or_receive_only_pair_cannot_confirm_a_claim(self):
+        pair = _pair(seen=30)
+        actor = tasks.agent('dispatch:waiting', client='claude-code')
+        tasks.claim(self.task, actor=actor)
+        claimed_at = time.time()
+        for direction in ('both', 'receive'):
+            with self.subTest(direction=direction):
+                # The worker can finish its attempt even though the peer
+                # paused sync or the local pairing cannot send to it.
+                sync_pairs.update(pair['id'], direction=direction, last_exchange_began=time.time())
+                with patch.object(claimcheck, 'POLL', 0.05):
+                    verdict, reason = claimcheck.confirm(self.task, 'default', 'dispatch:waiting',
+                                                         claimed_at, wait=0.1)
+                self.assertEqual(verdict, claimcheck.UNCONFIRMED)
+                self.assertIn('bedrock', reason)
+
+    def test_receive_only_pair_refuses_a_direct_start_before_claiming(self):
+        pair = _pair(seen=30)
+        sync_pairs.update(pair['id'], direction='receive')
+        with self.assertRaisesRegex(dispatched.ClaimUnconfirmed, 'receive-only'):
+            dispatched.run(self.task)
+        self.assertFalse(self.record.exists())
+        self.assertEqual(tasks.get(self.task)['status'], 'ready')
+        self.assertEqual(store.recent(1), [])
+        self.assertNotIn('claimed', [event['kind'] for event in tasks.history(self.task)])
+        self.assertIn('Board delivery to bedrock', claimcheck.hold_reason('default'))
+
+    def test_known_pairing_holds_do_not_churn_tasks_on_successive_passes(self):
+        pair = _pair(seen=30)
+        other = tasks.create('Another Task', project='shop', status='ready', acceptance=['Done'])['id']
+        before = {task: tasks.history(task) for task in (self.task, other)}
+        store.switch('default', True)
+        dispatcher = loop.Dispatcher(interval=0)
+        cases = (
+            {'direction': 'receive', 'peer_paused': False, 'last_error': ''},
+            {'direction': 'both', 'peer_paused': True, 'last_error': ''},
+            {'direction': 'both', 'peer_paused': False,
+             'last_error': 'The other device did not store the sync'},
+        )
+        reasons = ('receive-only', 'paused', 'keeps failing')
+        for fields, reason in zip(cases, reasons):
+            with self.subTest(reason=reason):
+                sync_pairs.update(pair['id'], **fields)
+                for _ in range(3):
+                    self.assertIsNone(dispatcher.dispatch())
+                self.assertEqual({task: tasks.history(task) for task in before}, before)
+                self.assertEqual(store.recent(10), [])
+                self.assertIn(reason, status.status('default', projects=False)['claim_hold'])
+
+    def test_failing_peer_hold_covers_review_and_landing_paths(self):
+        """hold_reason blocks review starts and Land the same way as work (T-dam8y)."""
+        from imprint.dispatch import deploy
+        pair = _pair(seen=30)
+        sync_pairs.update(pair['id'], last_error='Qdrant unreachable on the peer')
+        self.assertIn('keeps failing', claimcheck.hold_reason('default'))
+        store.switch('default', True)
+        store.set_role('default', 'land', True)
+        tasks.move(self.task, 'review', workspace='default')
+        dispatcher = loop.Dispatcher(interval=0)
+        for _ in range(2):
+            self.assertIsNone(dispatcher.dispatch())
+        self.assertEqual(store.recent(5), [])
+        self.assertEqual(tasks.get(self.task)['status'], 'review')
+        # A Done Task that would otherwise be a Land candidate stays untouched.
+        done = tasks.create('Ready to land', project='shop', status='ready', acceptance=['ok'])['id']
+        tasks.move(done, 'done', workspace='default')
+        with patch.object(deploy, 'deploy') as deploy_run:
+            self.assertIsNone(dispatcher.land())
+            deploy_run.assert_not_called()
+        self.assertIn('keeps failing', claimcheck.hold_reason('default'))
+
+    def test_claim_hold_is_hidden_while_dispatcher_roles_are_off(self):
+        pair = _pair(seen=30)
+        sync_pairs.update(pair['id'], direction='receive')
+        self.assertIn('receive-only', claimcheck.hold_reason('default'))
+        store.switch('default', False)
+        report = status.status('default', projects=False)
+        self.assertFalse(report['on'])
+        self.assertEqual(report['roles'], [])
+        self.assertIsNone(report['claim_hold'])
+        from imprint import cli_tasks
+        text = cli_tasks._dispatch_status_text(report)
+        self.assertNotIn('Dispatched claims on hold', text)
+
+    def test_unexpected_delivery_failure_ends_the_pass_and_defers_retries(self):
+        _pair(seen=30)
+        other = tasks.create('Another Task', project='shop', status='ready', acceptance=['Done'])['id']
+        store.switch('default', True)
+        reason = 'timed out confirming Board delivery to bedrock'
+        dispatcher = loop.Dispatcher(interval=0)
+        with patch.object(claimcheck, 'confirm', return_value=(claimcheck.UNCONFIRMED, reason)) as confirm:
+            for _ in range(3):
+                self.assertIsNone(dispatcher.dispatch())
+        self.assertEqual(confirm.call_count, 1)
+        self.assertEqual(len([event for task in (self.task, other) for event in tasks.history(task)
+                              if event['kind'] == 'claimed']), 1)
+        self.assertEqual(status.status('default', projects=False)['claim_hold'], reason)
+        after_wait = time.monotonic() + claimcheck.WAIT_SECONDS + 1
+        with patch.object(claimcheck.time, 'monotonic', return_value=after_wait):
+            self.assertIsNone(claimcheck.hold_reason('default'))
 
     def test_a_claim_the_person_released_while_waiting_starts_nothing(self):
         pair = _pair(seen=30)
@@ -149,7 +250,7 @@ class BeforeStartingTests(DispatchCase):
             while not (sync_pairs.get(pair['id']) or {}).get('exchange_requested'):
                 time.sleep(0.05)
             tasks.release(self.task, actor=tasks.USER)
-            sync_pairs.update(pair['id'], last_exchange_began=time.time())
+            sync_pairs.update(pair['id'], last_board_exchange_began=time.time())
         threading.Thread(target=person, daemon=True).start()
         with patch.object(claimcheck, 'POLL', 0.05), self.assertRaises(dispatched.ClaimLost):
             dispatched.run(self.task)
@@ -165,7 +266,7 @@ class BeforeStartingTests(DispatchCase):
             while not (sync_pairs.get(pair['id']) or {}).get('exchange_requested'):
                 time.sleep(0.05)
             _a_task_of_its_own(self.task)  # the exchange brings a Task that names it as its Feature
-            sync_pairs.update(pair['id'], last_exchange_began=time.time())
+            sync_pairs.update(pair['id'], last_board_exchange_began=time.time())
         threading.Thread(target=sync_worker, daemon=True).start()
         with patch.object(claimcheck, 'POLL', 0.05), self.assertRaises(dispatched.ClaimLost):
             dispatched.run(self.task)

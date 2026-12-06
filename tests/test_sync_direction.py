@@ -11,6 +11,7 @@ import httpx
 import test_indexing_retrieval as indexing
 from imprint import cli_migrate, config, imprint_graph as kg, queue, sync_ws, vectorstore as vs
 from imprint.sync_ws import SyncPolicy, parse_grant, plan_sync
+from dashboard_client import person_headers
 
 BOTH, SEND, RECEIVE = (SyncPolicy.parse(direction) for direction in ('both', 'send', 'receive'))
 
@@ -84,7 +85,7 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
         self.addCleanup(os.unlink, buffer.name)
         stats = sync_ws.process_import_buffer(buffer.name, 'team')
         self.assertEqual(stats['memories'], {'inserted': 3, 'updated': 0, 'skipped': 0})
-        self.assertEqual(stats['facts'], {'inserted': 1, 'skipped': 0})
+        self.assertEqual(stats['facts'], {'inserted': 1, 'updated': 0, 'skipped': 0})
         self.assertEqual(self.count('team'), 3)
         self.assertEqual(kg.count(workspace='team'), 1)
         self.assertEqual(config.get_active_workspace(), 'default')
@@ -187,7 +188,7 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
         self.prepare()
 
         async def requests():
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420') as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420', headers=person_headers(app)) as client:
                 for body in ({'direction': 'sideways'}, {'workspace': 'missing'}, {'workspace': 'Bad_Name'},
                              {'relay': 'bad host'}, {'relay': 7}, ['not', 'an', 'object']):
                     response = await client.post('/api/sync/serve', json=body)

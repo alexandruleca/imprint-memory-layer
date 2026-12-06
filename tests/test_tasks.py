@@ -310,6 +310,38 @@ class ClaimTests(TasksTestCase):
         with self.assertRaisesRegex(PermissionError, r'held by grimforge \(claude-code\)'):
             tasks.claim(task, actor=CODEX, workspace='default')
 
+    def test_only_the_holder_can_move_a_live_task_as_an_agent(self):
+        task = self.ready()
+        held = tasks.claim(task, actor=AGENT, workspace='default')['task']
+        for status in ('review', 'done', 'cancelled', 'backlog', 'ready'):
+            with self.subTest(status=status):
+                with self.assertRaises(PermissionError):
+                    tasks.move(task, status, actor=CODEX, workspace='default')
+                self.assertEqual(tasks.get(task, workspace='default')['holder'], held['holder'])
+        self.assertEqual(tasks.move(task, 'review', actor=AGENT, workspace='default')['status'], 'review')
+
+    def test_status_changes_respect_the_claim_after_a_stale_takeover(self):
+        task = self.ready()
+        tasks.claim(task, actor=AGENT, pid=dead_pid(), workspace='default')
+        held = tasks.claim(task, actor=CODEX, workspace='default')['task']
+        with self.assertRaises(PermissionError):
+            tasks.move(task, 'review', actor=AGENT, workspace='default')
+        self.assertEqual(tasks.get(task, workspace='default')['holder'], held['holder'])
+
+        tasks.release(task, actor=CODEX, workspace='default')
+        # No live claim: a session that lost earlier may move like any bystander (T-j1q82).
+        self.assertEqual(tasks.move(task, 'review', actor=AGENT, workspace='default')['status'], 'review')
+
+    def test_the_person_and_imprint_can_move_a_live_task(self):
+        for actor in (tasks.USER, tasks.actors.SYSTEM):
+            for status in ('review', 'done', 'cancelled'):
+                with self.subTest(actor=actor, status=status):
+                    task = self.ready()
+                    tasks.claim(task, actor=AGENT, workspace='default')
+                    moved = tasks.move(task, status, actor=actor, workspace='default')
+                    self.assertEqual(moved['status'], status)
+                    self.assertIsNone(moved['holder'])
+
     def test_the_claim_token_takes_the_claim_back_after_a_restart(self):
         task = self.ready()
         token = tasks.claim(task, actor=AGENT, workspace='default')['token']
@@ -417,11 +449,10 @@ class ClaimTests(TasksTestCase):
         tasks.move(other, 'review', actor=AGENT, workspace='default')
         self.assertEqual(tasks.move(other, 'done', workspace='default')['status'], 'done')
 
-    def test_a_worker_that_hands_in_anothers_claim_does_not_mark_it_done(self):
-        # A Dispatched worker that moves its Task to Review without taking the Dispatcher's claim over.
+    def test_a_worker_that_submits_a_stale_task_does_not_mark_it_done(self):
         task = self.ready()
         dispatcher = tasks.agent('dispatch:run1', client='claude-code')
-        tasks.claim(task, actor=dispatcher, workspace='default')
+        tasks.claim(task, actor=dispatcher, pid=dead_pid(), workspace='default')
         review = tasks.move(task, 'review', actor=AGENT, workspace='default')
         self.assertEqual((review['worked_by'], review['submitted_by']), ('dispatch:run1', 'session-1'))
         with self.assertRaisesRegex(PermissionError, 'another session'):
@@ -451,7 +482,43 @@ class ClaimTests(TasksTestCase):
         self.assertEqual(state['holder']['name'], 'quill')
         lost = tasks.lost_claims('session-1', workspace='default')
         self.assertEqual([(l['task'], l['to']['name']) for l in lost], [(task, 'quill')])
+        with self.assertRaisesRegex(PermissionError, r'held by quill') as raised:
+            tasks.move(task, 'cancelled', actor=AGENT, workspace='default')
+        self.assertNotIn('claim it again', str(raised.exception))
 
+    def test_a_lost_session_can_reopen_done_when_no_claim_is_live(self):
+        """After a competing claim ends Done, the earlier session may reopen it (T-j1q82)."""
+        task = self.ready()
+        with at(10):
+            tasks.claim(task, actor=AGENT, workspace='default')
+        [created] = [e for e in tasks.history(task, workspace='default') if e['kind'] == 'created']
+        remote = {'id': 'a' * 32, 'task': created['task'], 'kind': 'claimed',
+                  'hlc': f'{int(T0 * 1000) + 5000:013d}.0000',
+                  'device': 'device-b', 'actor': 'agent', 'session': 'session-9', 'agent': 'quill',
+                  'client': 'codex', 'recorded_at': T0 + 5, 'data': {'token_hash': 'y' * 64}}
+        self.assertEqual(tasks.import_events([remote], workspace='default'), 1)
+        self.assertTrue(tasks.lost_claims('session-1', workspace='default'))
+        tasks.move(task, 'done', workspace='default')  # person ends it; no live claim
+        self.assertIsNone(tasks.get(task, workspace='default')['holder'])
+        reopened = tasks.move(task, 'ready', actor=AGENT, workspace='default')
+        self.assertEqual(reopened['status'], 'ready')
+
+    def test_a_lost_session_can_move_a_person_assigned_task_with_no_live_claim(self):
+        task = self.ready()
+        with at(10):
+            tasks.claim(task, actor=AGENT, workspace='default')
+        [created] = [e for e in tasks.history(task, workspace='default') if e['kind'] == 'created']
+        remote = {'id': 'b' * 32, 'task': created['task'], 'kind': 'claimed',
+                  'hlc': f'{int(T0 * 1000) + 5000:013d}.0000',
+                  'device': 'device-b', 'actor': 'agent', 'session': 'session-9', 'agent': 'quill',
+                  'client': 'codex', 'recorded_at': T0 + 5, 'data': {'token_hash': 'z' * 64}}
+        self.assertEqual(tasks.import_events([remote], workspace='default'), 1)
+        tasks.release(task, workspace='default')  # person clears the live claim
+        tasks.assign(task, add=['user'], workspace='default')
+        with self.assertRaisesRegex(PermissionError, 'assigned to the user'):
+            tasks.claim(task, actor=AGENT, workspace='default')
+        moved = tasks.move(task, 'cancelled', actor=AGENT, workspace='default')
+        self.assertEqual(moved['status'], 'cancelled')
 
 
 class NameTests(TasksTestCase):

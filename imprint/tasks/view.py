@@ -7,7 +7,7 @@ import time
 
 from . import actors
 from .state import _short
-from .store import PRIORITIES, STATUSES, _events, _reading, _states, _uid, _workspace
+from .store import PRIORITIES, STATUSES, _events, _reading, _state, _states, _uid, _workspace
 from .validation import _priority, project_filter, status_ref
 
 
@@ -122,8 +122,7 @@ class _View:
                            _minutes('tasks.stale_minutes'))
         lease_limit, stalling_limit, stale_limit = self.limits
         lease = self.leases.get(holder['claim']) or {}
-        renewed = max(holder['since'], lease.get('renewed_at') or 0)
-        active = max(holder['progress_at'], lease.get('active_at') or 0)
+        renewed, active = self._freshness(holder, lease)
         if lease.get('device') == self.device and lease.get('pid'):
             from ..processes import is_alive
             if not is_alive(lease['pid']):
@@ -133,6 +132,21 @@ class _View:
         if self.now - active > stale_limit:
             return 'idle', False
         return None, self.now - active > stalling_limit
+
+    def _freshness(self, holder: dict, lease: dict) -> tuple[float, float]:
+        """When the claim was last known live here, and when it last made
+        progress, on this device's clock (ADR 0360). A remote lease is live
+        from when this device received its latest renewal. The holder's
+        progress is on the holder's clock, as is the renewal's stamp, so the
+        gap between that stamp and the renewal's arrival moves it onto this
+        clock, never past the arrival. A local lease, and a remote claim
+        whose lease this device has never held, keep the holder's times."""
+        received = float(lease.get('received_at') or 0)
+        progress = max(holder['progress_at'], lease.get('active_at') or 0)
+        if lease.get('device') and lease['device'] != self.device and received > 0:
+            stamped = float(lease.get('stamped_at') or lease.get('renewed_at') or received)
+            return received, min(progress + received - stamped, received)
+        return max(holder['since'], lease.get('renewed_at') or 0), progress
 
     def id(self, uid: str | None) -> str | None:
         state = self.by_uid.get(uid) if uid else None
@@ -178,6 +192,32 @@ class _View:
 def get(task: str, workspace: str | None = None) -> dict:
     with _reading(workspace) as conn:
         uid = _uid(conn, task)
+        view = _view(conn)
+    return view.public(view.by_uid[uid])
+
+
+def project_of(task: str, workspace: str | None = None) -> str:
+    """A Task's project without computing claims or linked Task state."""
+    with _reading(workspace) as conn:
+        if conn is not None:
+            conn.execute('BEGIN')  # Resolve the current id and projection in the same snapshot.
+        return _state(conn, _uid(conn, task))['project']
+
+
+def project_names(workspace: str | None = None) -> set[str]:
+    """Projects from all Board Tasks, including archived ones."""
+    with _reading(workspace) as conn:
+        if conn is None:
+            return set()
+        return {name for name, in conn.execute("SELECT DISTINCT json_extract(state, '$.project') FROM tasks")}
+
+
+def get_uid(uid: str, workspace: str | None = None) -> dict:
+    """A Task by its stable Board identity (not the public id, which a sync
+    collision can move to another Task)."""
+    with _reading(workspace) as conn:
+        if conn is None or conn.execute('SELECT 1 FROM tasks WHERE uid = ?', (uid,)).fetchone() is None:
+            raise LookupError(f'No task {uid}')
         view = _view(conn)
     return view.public(view.by_uid[uid])
 

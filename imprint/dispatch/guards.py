@@ -34,15 +34,10 @@ TASK_FAILURES = 2
 
 def limit(key: str) -> int:
     """One of the Dispatcher's limits, read afresh so a change applies on the
-    next pass; its default when the value set is out of its bounds (an
-    earlier release accepted any number), with a warning."""
-    from ..config_schema import SETTINGS_BY_KEY, resolve
-    try:
-        return int(resolve(key)[0])
-    except (ValueError, TypeError) as error:
-        default = int(SETTINGS_BY_KEY[key].default)
-        print(f'[imprint] dispatcher uses {key} = {default}, its default: {error}', file=sys.stderr, flush=True)
-        return default
+    next pass. A value out of its bounds (an earlier release accepted any
+    number) reads as its default, and resolve reports it."""
+    from ..config_schema import resolve
+    return int(resolve(key)[0])
 
 
 _setting = limit
@@ -99,7 +94,7 @@ def failures_in_a_row() -> int:
 def _handed_back(event: dict) -> bool:
     """The person taken off a Task by themselves, or by Imprint on a Shepherd's verdict (ADR 0271)."""
     return event['kind'] == 'assigned' and 'user' in (event['data'].get('remove') or []) and (
-        event['actor'] == 'user' or (event['actor'] == 'system' and event['data'].get('by') == 'shepherd'))
+        event['actor'] == 'user' or (event.get('actor') == 'system' and event['data'].get('by') == 'shepherd'))
 
 
 def handed_back_at(history: list[dict]) -> float:
@@ -117,7 +112,7 @@ ROUNDS_HANDOFF = 'Dispatched reviews sent this Task back'
 
 
 def shepherd_handbacks(history: list[dict]) -> int:
-    return sum(1 for event in history if _handed_back(event) and event['actor'] == 'system')
+    return sum(1 for event in history if _handed_back(event) and event.get('actor') == 'system')
 
 
 def awaits_shepherd(state: dict, workspace: str | None) -> bool:
@@ -163,7 +158,7 @@ def run_ends(task: str, workspace: str) -> dict[str, dict]:
     for event in history:
         if event['recorded_at'] <= since:
             continue
-        tag = event['data'].get('dispatch') if event['kind'] == 'comment' and event['actor'] == 'system' else None
+        tag = event['data'].get('dispatch') if event['kind'] == 'comment' and event.get('actor') == 'system' else None
         if isinstance(tag, dict) and isinstance(tag.get('run'), str):
             ends[tag['run']] = {'role': tag.get('role'), 'outcome': tag.get('outcome'),
                                 'started': tag.get('started') is True,
@@ -274,6 +269,19 @@ def refined_since_change(task: str, workspace: str) -> bool:
 
 
 MISSING_WORK = "is not in this device's copy of the repository"
+# How long after a Task's move to Review a review here waits for the branch
+# before it says the work is missing: the move reaches this device before the
+# push of the device that did the work (ADR 0340).
+PUSH_WAIT = 600.0
+
+
+def push_may_follow(state: dict, now: float | None = None) -> bool:
+    """Whether a Task in Review entered it less than ``PUSH_WAIT`` ago, so
+    its branch may still be on its way to the remote (ADR 0340)."""
+    entered = state.get('status_at')
+    if state.get('status') != 'review' or entered is None:
+        return False
+    return (time.time() if now is None else now) - entered < PUSH_WAIT
 
 
 # How often one Task's branch is fetched at most: about once a pass (ADR 0238).
@@ -286,33 +294,42 @@ NO_UPSTREAM = 'no upstream'
 _BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
 
 
-def branch_origin(task: str, workspace: str | None) -> tuple[str, str] | None:
-    """(branch, commit) the Dispatcher's first checkpoint of the Task names
-    as where its branch started (ADR 0223); None when it did not make it,
-    or the Task is gone."""
+_REPOINTED_BASE = re.compile(r'^Repointed the Task base to (\S+) at ([0-9a-f]{40,64})\.$')
+
+def branch_base(task: str, workspace: str | None) -> tuple[str, str, str | None] | None:
+    """The explicit base correction, or the first Dispatcher branch origin (ADR 0223)."""
     try:
         history = tasks.history(task, workspace=workspace)
     except LookupError:
         return None
+    for event in reversed(history):
+        if event['kind'] == 'checkpoint' and event.get('actor') == 'system':
+            text = event['data'].get('text')
+            tip = event['data'].get('commit')
+            corrected = _REPOINTED_BASE.fullmatch(text) if isinstance(text, str) else None
+            if corrected and isinstance(tip, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', tip):
+                return corrected.group(1), corrected.group(2), tip
     for event in history:
         if event['kind'] == 'checkpoint' and (event['session'] or '').startswith('dispatch:'):
             made = _BASE_BRANCH.search(event['data'].get('text') or '')
             if made:
-                return made.group(1), made.group(2)
+                return made.group(1), made.group(2), None
     return None
 
 
+def branch_origin(task: str, workspace: str | None) -> tuple[str, str] | None:
+    base = branch_base(task, workspace)
+    return (base[0], base[1]) if base else None
+
+
 def recorded_base(task: str, workspace: str | None) -> str | None:
-    """The branch the Dispatcher made the Task's branch from, as its first
-    checkpoint says (ADR 0223); None when it did not make it."""
+    """The Task’s most recent explicit base, or its original Dispatcher base."""
     made = branch_origin(task, workspace)
     return made[0] if made else None
 
 
 def made_from(task: str, workspace: str | None) -> str | None:
-    """The commit the Dispatcher made the Task's branch from: where the
-    Task's own changes start, even when that was another Task's branch
-    (ADR 0306); None when it did not make it."""
+    """The commit from which the Task’s own changes start (ADR 0306)."""
     made = branch_origin(task, workspace)
     return made[1] if made else None
 
@@ -364,10 +381,56 @@ def project_base(folder: dict, workspace: str | None, *, network: bool = True, l
                      f"no main branch ({', '.join(MAINLINES)}) to start new work from: check one out there")
 
 
-def task_base(state: dict, folder: dict, workspace: str | None) -> str:
-    """The base of a Task's branch: the one its first dispatch made it from,
-    or for a new one the project's base (``project_base``)."""
-    return recorded_base(state['id'], workspace) or project_base(folder, workspace)
+def repoint_base(task: str, expected_tip: str, workspace: str) -> dict:
+    """Record the person's verified move from a Task branch to the project base."""
+    from ..tasks.view import _view
+    from . import folders, git
+
+    if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', expected_tip):
+        raise ValueError('Supply the full hash of the published Task tip')
+    handoff = tasks.handoff(task, workspace=workspace)
+    state = handoff['task']
+    task = state['id']
+
+    def require_idle(current):
+        if current.get('holder') or current.get('stale') or any(
+                run['workspace'] == workspace and run['task'] == task for run in store.unfinished()):
+            raise PermissionError(f'{task} still has a claim or run. Release it before re-pointing its base')
+        if current['kind'] != 'task' or current['status'] not in ('ready', 'review'):
+            raise ValueError(f'{task} must be a Task in Ready or Review')
+
+    require_idle(state)
+    origin = branch_origin(task, workspace)
+    branch = tasks.clean_branch(handoff.get('branch'))
+    if not origin or not is_task_branch(origin[0]) or not branch or branch == origin[0]:
+        raise ValueError(f'{task} needs a recorded Task-branch base and a separate published work branch')
+    folder = folders.resolve(state['project'], workspace)
+    if not folder.get('ok'):
+        raise LookupError(folder['reason'])
+    path = folder['path']
+    base = tasks.clean_branch(project_base(folder, workspace))
+    remote = remote_of(folder, base) if base and not is_task_branch(base) else None
+    if not remote or branch == base:
+        raise ValueError(f"{task}'s project needs a separate base branch that tracks a remote")
+    if git.run(path, 'rev-parse', '--is-shallow-repository') == 'true':
+        raise ValueError('A complete repository is required to verify the Task history')
+    target = git.fetch_branch(path, remote, base) or git.remote_tip(path, remote, base)
+    tip = git.fetch_branch(path, remote, branch) or git.remote_tip(path, remote, branch)
+    if tip != expected_tip or git.remote_tip(path, remote, branch) != expected_tip:
+        raise ValueError(f'{expected_tip} is no longer the published tip of {remote}/{branch}')
+    if not target or not git.is_ancestor(path, target, tip):
+        raise ValueError(f'{remote}/{branch} does not contain the fetched {remote}/{base} base')
+    for prior in git.run(path, 'rev-parse', f'--disambiguate={origin[1]}').splitlines():
+        if git.has_commit(path, prior) and git.is_ancestor(path, prior, tip) and not git.is_ancestor(path, prior, target):
+            raise ValueError(f'{remote}/{branch} still contains work from {origin[0]} outside {remote}/{base}')
+
+    def unchanged(conn, uid, current):
+        require_idle(_view(conn).public(current))
+        if any(current[key] != state[key] for key in ('id', 'project', 'status', 'checkpoints', 'last_checkpoint')):
+            raise ValueError(f'{task} changed while Imprint checked the published branches')
+
+    return tasks.system_checkpoint(task, f'Repointed the Task base to {base} at {target}.',
+                                   branch=branch, commit=tip, workspace=workspace, check=unchanged)
 
 
 def blocker_commits(state: dict, workspace: str | None, known: dict[str, dict] | None = None) -> dict[str, str]:
@@ -894,18 +957,24 @@ def refresh_branch(path: str, remote: str, branch: str) -> None:
         print(f'[imprint] dispatcher could not fetch {branch} from {remote}: {error}', file=sys.stderr, flush=True)
 
 
-def takeover(state: dict, folder: dict, workspace: str, *, doing: str = 'take this Stale Task over') -> tuple[bool, dict]:
+def takeover(state: dict, folder: dict, workspace: str, *, doing: str = 'take this Stale Task over',
+             wait_for_push: bool = False) -> tuple[bool, dict]:
     """Whether this device can take ``state`` over (ADR 0223): it has no
     commit yet, or its Handoff's last commit is here, fetched first from
     the remote when it is not (ADR 0238). When it cannot, the Task gets one
     comment saying so, and is left to the device that has the work.
-    Returns (whether to take it, its Handoff)."""
+    ``wait_for_push`` (a review): while the Task entered Review only
+    minutes ago and this device can fetch, the comment waits, since the
+    push may still follow (ADR 0340). Returns (whether to take it, its
+    Handoff)."""
     from . import git
     handoff = tasks.handoff(state['id'], workspace=workspace)
     commit = handoff.get('commit')
     why = fetch_work(state['id'], folder, workspace, handoff) if commit else None
     if not commit or git.has_commit(folder['path'], commit):
         return True, handoff
+    if wait_for_push and why != NO_UPSTREAM and push_may_follow(state):
+        return False, handoff  # a later pass fetches again
     marker = f'{commit[:12]} {MISSING_WORK}'
     said = any(e['kind'] == 'comment' and e['actor'] == 'system' and marker in e['data'].get('text', '')
                for e in tasks.history(state['id'], workspace=workspace))

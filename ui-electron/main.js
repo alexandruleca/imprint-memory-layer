@@ -27,7 +27,22 @@ function arg(name) {
 const UI_URL = arg('--imprint-url') ?? 'http://127.0.0.1:8420';
 const UI_ORIGIN = dashboardURL(UI_URL).origin;
 const NAMED_RUNTIME = { projectDir: arg('--project-dir'), dataDir: arg('--data-dir'), python: arg('--python') };
-const NAMED_SECRET = arg('--imprint-dashboard-secret');
+function takeNamedSecret() {
+  // Prefer a one-shot file (ADR 0320 / T-qr0ww); legacy argv value is refused so
+  // the secret never sits on the process command line.
+  const file = arg('--imprint-dashboard-secret-file');
+  if (file) {
+    try {
+      const secret = fs.readFileSync(file, 'utf8').trim();
+      try { fs.unlinkSync(file); } catch { /* already consumed */ }
+      return secret || null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+const NAMED_SECRET = takeNamedSecret();
 const PORT = new URL(UI_URL).port || '80';
 const PROFILE_DIR = arg('--user-data-dir');
 if (PROFILE_DIR) app.setPath('userData', path.resolve(PROFILE_DIR));
@@ -341,6 +356,16 @@ function loadInWindow(contents, url) {
   const window = BrowserWindow.fromWebContents(contents);
   if (!window || window.isDestroyed()) return;
   window.loadURL(url).catch(() => {});
+}
+
+/** Dashboard, Agents and Echo: the windows that already receive #dashboard=
+ * on open and may ask the main process for it again after a reload (ADR 0368).
+ * A missing frame fails closed: every frame shares the preload (ADR 0368). */
+function trustedPersonActingSender(event) {
+  return [win, agentsWin, companionWin].some(window => window?.webContents === event.sender)
+    && event.senderFrame != null
+    && event.senderFrame === event.sender.mainFrame
+    && sameOrigin(event.sender.getURL(), UI_ORIGIN);
 }
 
 /** Re-supply the person-acting fragment after the page strips it (ADR 0330).
@@ -1248,7 +1273,8 @@ async function openCompanion(recover = false, inactive = false) {
   });
   window.webContents.on('render-process-gone', () => window.destroy());
   try {
-    await window.loadURL(`${UI_ORIGIN}/companion/`);
+    // Its Companion settings are the person's writes, as in the dashboard (ADR 0344).
+    await window.loadURL(authorizeURL(`${UI_ORIGIN}/companion/`));
     if (!quitting && !window.isDestroyed()) {
       if (inactive) window.showInactive(); else { window.show(); window.focus(); }
       dockFloatingGroup(); notifyCompanion();
@@ -1357,6 +1383,11 @@ ipcMain.on('agents-open', (event, task) => {
   const fromAgents = agentsWin?.webContents === event.sender && sameOrigin(event.sender.getURL(), UI_ORIGIN);
   if (!trustedDashboardSender(event) && !fromAgents) return;
   openAgents(typeof task === 'string' ? task : null);
+});
+// Person-acting secret for a reload that left the fragment off the address
+// (location.reload, force reload): sync, trusted windows only (ADR 0368).
+ipcMain.on('dashboard-person-acting-secret', event => {
+  event.returnValue = trustedPersonActingSender(event) && service?.secret ? service.secret : null;
 });
 ipcMain.handle('startup-state', event => appWindow(event) ? startupState() : null);
 // What the dashboard shows while its server is down, which it cannot ask.

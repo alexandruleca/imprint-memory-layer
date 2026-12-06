@@ -119,11 +119,11 @@ class TempFolderTests(DispatchCase):
         self.assertIsNotNone(store.get(run['id'])['ended_at'])
         self.assertFalse(os.path.lexists(folder))
 
-    def test_codex_names_the_folder_beside_the_git_folder_it_may_write(self):
+    def test_codex_names_the_folder_it_may_write(self):
         context = {'session_id': 's', 'cwd': '/wt', 'git_dir': '/repo/.git', 'last_message': '/d/r.last',
                    'tmp_dir': '/home/me/.imprint/tmp/0123456789ab'}
         argv = runners.CODEX.argv('codex', context)
-        self.assertIn('sandbox_workspace_write.writable_roots=["/repo/.git", "/home/me/.imprint/tmp/0123456789ab"]', argv)
+        self.assertIn('sandbox_workspace_write.writable_roots=["/home/me/.imprint/tmp/0123456789ab"]', argv)
         runners.check(argv)
 
 
@@ -283,10 +283,12 @@ class FreeSpaceTests(DispatchCase):
         self.assertTrue(_until(lambda: (dispatcher.watch(), not dispatcher.sessions)[1]))
 
     def test_an_out_of_bounds_setting_reads_as_the_default(self):
+        from imprint import config_schema
+        config_schema._reported.clear()
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_MIN_FREE_PERCENT': '60'}), self.short(), \
-                redirect_stderr(io.StringIO()) as err:
+                self.assertLogs('imprint.config', 'WARNING') as logs:
             self.assertIn('under 10%', guards.held())
-        self.assertIn('dispatch.min_free_percent = 10, its default', err.getvalue())
+        self.assertIn("ignoring IMPRINT_DISPATCH_MIN_FREE_PERCENT='60'", logs.output[0])
 
     def test_zero_never_holds(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_MIN_FREE_PERCENT': '0'}), self.short(free=0) as asked:

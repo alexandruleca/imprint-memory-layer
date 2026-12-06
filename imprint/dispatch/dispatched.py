@@ -18,18 +18,21 @@ before the run is recorded (ADR 0304).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
-from .. import dashboard_auth, processes, tasks
+from .. import dashboard_auth, git_isolation, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
-from . import folders, git, guards, landing_session, run_temp, runners, store, worktrees
+from ..tasks.text import indented, one_line
+from . import folders, git, guards, landing_session, refguard, run_temp, runners, store, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -65,17 +68,29 @@ LOG_TAIL = 1500
 # Variables of the process that starts a session that must not reach it: a
 # client's own session markers, the WSL bridge's, and refused ones.
 _DROPPED_ENV = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SSE_PORT',
-                'IMPRINT_CLIENT_SESSION', dashboard_auth.ENV, *runners.REFUSED_ENV)
+                'IMPRINT_CLIENT_SESSION', dashboard_auth.ENV, dashboard_auth.FILE_ENV, *runners.REFUSED_ENV)
 
 
 class ClaimLost(LookupError):
     """Another device's earlier claim on the Task won (ADR 0224)."""
 
 
+class ClaimUnconfirmed(LookupError):
+    """A recent peer did not confirm delivery of the Board claim."""
+
+
 class Cancelled(Exception):
     """The run was called off before its client started, such as when the
     Dispatcher was switched off while its claim travelled (T-2tsmh): the
     run is recorded as stopped and its claim released."""
+
+
+class NowhereToStart(LookupError):
+    """The base could not be fetched after the claim, and Imprint has never
+    fetched it on this device to start from: the run is recorded as stopped,
+    not failed, and its claim is released. ``start`` fetches a base this
+    checkout does not hold before claiming, so this is only a fetch that
+    began to fail in between; most such Tasks are passed over unclaimed."""
 
 
 class StartFailed(RuntimeError):
@@ -109,9 +124,15 @@ def read_only(run: dict) -> bool:
 
 
 def instructions() -> str:
-    """The text of ``imprint-dispatch``: the person's fork when there is one, else the built-in."""
+    """The text of ``imprint-dispatch``: the person's fork while it is active,
+    else the built-in. A disabled fork no longer speaks for the person (ADR
+    0342); a disabled built-in only leaves the clients' folders, and the
+    Dispatcher still needs its instructions."""
     from .. import registry
-    text = registry.find(SKILL, 'skill')['files']['SKILL.md']
+    held = registry.find(SKILL, 'skill')
+    if held['origin'] != registry.BUILTIN and held['state'] != 'active':
+        held = registry.get(registry.builtin_id('skill', SKILL))
+    text = held['files']['SKILL.md']
     if text.startswith('---'):
         end = text.find('\n---', 3)
         if end != -1:
@@ -119,15 +140,9 @@ def instructions() -> str:
     return text.strip()
 
 
-# Line breaks and other control characters, which Board text could use to
-# start a line of the prompt's own header (T-8a38x).
-_BREAKS = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]+')
-
-
-def _line(text) -> str:
-    """Board text kept on its one line of the prompt: a title cannot add a
-    token, role or Task line."""
-    return _BREAKS.sub(' ', str(text)).strip()
+# Board text kept on its one line of the prompt (a title cannot add a token,
+# role or Task line), or indented under its bullet (T-8a38x).
+_line, _block = one_line, indented
 
 
 def _start_reason(worktree: dict) -> str:
@@ -143,13 +158,6 @@ def _start_reason(worktree: dict) -> str:
 def _fallback(worktree: dict) -> str:
     """What a run whose base fetch failed uses instead, as the prompt names it."""
     return "the project folder's commit" if worktree.get('base_source') == 'folder' else 'cached base'
-
-
-def _block(text) -> str:
-    """Board text that may span lines, kept under its bullet: each further
-    line is indented, so none of it starts a line of the prompt's own."""
-    lines = [_BREAKS.sub(' ', line).rstrip() for line in str(text).strip().splitlines()]
-    return '\n'.join([lines[0], *(f'  {line}' if line else '' for line in lines[1:])]) if lines else ''
 
 
 def persons_comments(task: str, workspace: str) -> list[str]:
@@ -571,12 +579,19 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
     ]) + '\n'
 
 
-def _env(workspace: str, run_id: str) -> dict:
+def _env(workspace: str, run_id: str, distro: str | None = None, *, minutes: float | None = None) -> dict:
     env = {key: value for key, value in os.environ.items() if key not in _DROPPED_ENV
            and not key.startswith('IMPRINT_WSL_')}
     # The session's Imprint server serves the Task's workspace whatever its folder says (ADR 0072's env pin).
     env['IMPRINT_WORKSPACE'] = workspace
     env['IMPRINT_DISPATCH_RUN'] = run_id
+    # Wall-clock end of the run: the MCP server stops renewing past it when the
+    # watcher is gone (T-ytc4j / ADR 0376).
+    limit = 60 * float(minutes if minutes is not None else guards.limit('dispatch.session_minutes'))
+    env['IMPRINT_DISPATCH_DEADLINE'] = f'{time.time() + limit:.3f}'
+    # The session's git reads the objects and history Imprint merges and pushes, not what a replace
+    # ref or a grafts file says (refguard): Linux git's settings inside a distribution.
+    env.update(git_isolation.session_env(env, windows=git_isolation.windows_host() and not distro))
     return env
 
 
@@ -862,6 +877,49 @@ def _state_or_none(task: str, workspace: str) -> dict | None:
         raise
 
 
+def _task_uid_of(task: str, workspace: str) -> str | None:
+    """The Board's stable identity for ``task``, or None when it is gone."""
+    from ..tasks.store import _reading, _uid
+    try:
+        with _reading(workspace) as conn:
+            return _uid(conn, task) if conn is not None else None
+    except LookupError:
+        return None
+
+
+def _state_for_run(run: dict) -> dict | None:
+    """The Task this run was started for, by stable uid when recorded.
+
+    A sync id collision keeps the older Task under the original public id and
+    renames the newer one (ADR 0218). Looking up only ``run['task']`` then
+    finds the other Task; ``task_uid`` keeps this run on the one it started
+    for (ADR 0376). When the public id moved, the run record is updated.
+    """
+    workspace = run.get('workspace') or ''
+    uid = run.get('task_uid') or None
+    state = None
+    try:
+        if uid:
+            state = tasks.get_uid(uid, workspace=workspace)
+        else:
+            state = _state_or_none(run.get('task') or '', workspace)
+    except LookupError:
+        return None
+    except ValueError as error:
+        if str(error).startswith('Unknown workspace'):
+            return None
+        raise
+    if state is None:
+        return None
+    if state['id'] != run.get('task'):
+        try:
+            store.update(run['id'], task=state['id'])
+            run['task'] = state['id']
+        except Exception:
+            pass
+    return state
+
+
 def _our_sessions(task: str, run_id: str, workspace: str) -> set[str]:
     """The Board sessions that hold this run's claim (``claimcheck.holders``).
     Read the Task's state before calling this, never after."""
@@ -925,7 +983,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     may omit a Board Task (device symptom) and never claims: a claim
     checkpoint with no branch would empty the Handoff, and claiming a
     Stale Task would release it to Ready (ADR 0311)."""
-    from . import mending
+    from . import claimcheck, mending
     workspace = _workspace(workspace)
     skip_claim = False
     if role == 'mend':
@@ -967,6 +1025,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         raise ValueError(mending.one_at_a_time())
     if role == 'mend' and (reason := mending.held()):
         raise ValueError(reason)
+    if task and (reason := claimcheck.hold_reason(workspace)):
+        raise ClaimUnconfirmed(reason)
     if state.get('id'):
         under = next((r for r in store.unfinished() if r['task'] == state['id'] and r['workspace'] == workspace
                       and r['role'] != 'mend'), None)
@@ -996,12 +1056,22 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                           f"{(found or {}).get('reason') or 'no runner checked it'}")
     binary = clients.binary(runner, distro)  # before claiming: a missing client claims nothing
     if not binary:
+        clients.forget(distro)
         raise LookupError(f'{runner.label} was not found{where}: put {runner.names_text} on PATH or set {runner.setting}')
-    base = target = refresh_error = None
+    if binary != found.get('binary'):
+        clients.forget(distro)
+        found = clients.detect(runner, distro)
+        if not found['available']:
+            raise LookupError(f"{runner.label} is not available{where}: {found['reason']}")
+        binary = found['binary']
+    if problem := clients.launch_problem(runner, binary, distro):
+        raise LookupError(f'{runner.label} is not available{where}: {problem}')
+    base = target = refresh_error = origin = None
     if role not in READ_ONLY_ROLES:
         if state.get('blocked') or state.get('open_blockers'):
             raise ValueError(f"{state['id']} is blocked or waiting for its Blockers to reach Done")
-        base = landing['base'] if landing else guards.task_base(state, folder, workspace)
+        origin = guards.branch_base(state['id'], workspace)
+        base = (landing or {}).get('base') or (origin[0] if origin else guards.project_base(folder, workspace))
         commits = guards.blocker_commits(state, workspace)
         if commits:
             target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
@@ -1018,12 +1088,17 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 fetch=True, project_target=project_target)
             if waiting_on:
                 raise ValueError(f"{state['id']} is waiting for {', '.join(waiting_on)} to reach {base}")
+        elif not landing and base != folder.get('branch') and git.upstream_remote(folder['path'], base):
+            # A base this checkout does not hold starts from its remote tip: fetched
+            # before the claim, so a base Imprint never fetched here claims nothing
+            # while its remote cannot be reached (NeverFetched passes the Task over).
+            target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
     # A Task worked on before continues from its Handoff: on its own task
     # branch, at its last commit when that branch is not here yet (ADR 0223).
     handoff = (tasks.handoff(state['id'], workspace=workspace)
                if state.get('checkpoints') and role not in READ_ONLY_ROLES else None)
     # Where the Task's own commits start, read before this run's checkpoint adds a base of its own (T-z4vek).
-    made = guards.made_from(state['id'], workspace) if role == 'review' else None
+    made = origin[1] if origin and role == 'review' else None
     if landing and (not handoff or not git.has_commit(folder['path'], handoff.get('commit'))):
         raise LookupError(f"{state['id']}: its reviewed work is missing")
     if landing and git.run(folder['path'], 'rev-parse', '--verify', '--end-of-options',
@@ -1079,13 +1154,18 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if role == 'mend':
         mend_refs = {'symptom': symptom, 'live_holder': bool(live_holder), 'scratch_id': scratch_id,
                      'skip_claim': bool(skip_claim)}
+    # Session roles take a concurrency slot under the same write lock as the
+    # insert, so the CLI and the dashboard loop cannot both pass a check-then-start (T-ytc4j).
+    slot = None if role in ('landing', 'land') or landing else max(0, guards.limit('dispatch.concurrency'))
     run = store.add({'id': run_id, 'workspace': workspace, 'task': state.get('id') or '',
+                     'task_uid': _task_uid_of(state.get('id') or '', workspace),
                      'title': state['title'],
                      'project': state.get('project') or folder.get('project'), 'client': runner.client,
                      'role': 'review' if role == 'shepherd' else role, 'handback': role == 'shepherd',
                      'session': session_of(run_id), 'conversation': conversation, 'started_at': time.time(),
                      'watcher': os.getpid(), 'watcher_started': processes.started(os.getpid()), 'distro': distro,
-                     'refs': json.dumps(landing) if landing else (json.dumps(mend_refs) if mend_refs else None)})
+                     'refs': json.dumps(landing) if landing else (json.dumps(mend_refs) if mend_refs else None)},
+                    concurrency=slot)
     store.rotated(workspace, distro or '', runner.client)  # the next unassigned Task goes to the next client (ADR 0261)
     proc = None
     claimed = {'task': state, 'token': ''}
@@ -1108,7 +1188,6 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         _call_off(cancelled)
     try:
         if role == 'mend' and task:
-            from . import claimcheck
             reservation = mending.board_mend.claim(
                 task, mending.board_key(symptom), workspace,
                 duration=60 * guards.limit('dispatch.session_minutes') + 600)
@@ -1119,25 +1198,30 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             mend_refs['mend_claim'] = reservation['id']
             run['refs'] = json.dumps(mend_refs)
             store.update(run_id, refs=run['refs'])
-            claimcheck.exchange(workspace, time.time(), on_wait=waiting)
+            delivery_problem = claimcheck.exchange(workspace, time.time(), on_wait=waiting)
+            if delivery_problem:
+                raise ClaimUnconfirmed(delivery_problem)
             if not mending.holds_claim(run):
                 store.update(run_id, ended_at=time.time(), outcome='refused',
                              detail='another device claimed the mending first')
                 raise ClaimLost(f'{task}: another device claimed the mending first')
         if not skip_claim:
             # The claim must reach the paired devices before the client starts (ADR 0224).
-            from . import claimcheck
             verdict, who = claimcheck.confirm(state['id'], workspace, session_of(run_id), claimed_at, on_wait=waiting)
             if verdict == claimcheck.HELD and _a_feature(state['id'], workspace):
                 verdict, who = claimcheck.ENDED, BECAME_FEATURE  # the exchange brought a Task of its own
             if verdict == claimcheck.LOST:
                 finish(run_id, None, lost=who, started=False)
                 raise ClaimLost(f"{state['id']} was claimed first by {who}: no session started")
+            if verdict == claimcheck.UNCONFIRMED:
+                raise ClaimUnconfirmed(who)
             if verdict != claimcheck.HELD:
                 finish(run_id, None, reason=f'was not started: {who or "its claim ended"}', stopped=True, started=False)
                 raise ClaimLost(f"{state['id']}: {who or 'its claim ended'} before the session started")
         _call_off(cancelled)
         if role not in READ_ONLY_ROLES:
+            if guards.branch_base(state['id'], workspace) != origin:
+                raise Cancelled('the Task base changed while its claim was being prepared')
             # Sync can bring new Blocker links or a changed Blocker's work while the claim travels.
             current = tasks.get(state['id'], workspace=workspace)
             if current.get('blocked') or current.get('open_blockers') or \
@@ -1152,7 +1236,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                     else worktrees.scratch(folder, scratch_id) if role in READ_ONLY_ROLES  # read only, no branch (ADR 0230)
                     else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
                                            base=base, target=target, refresh_error=refresh_error,
-                                           prior_branch=prior_branch, prior_tip=prior_tip))
+                                           prior_branch=prior_branch, prior_tip=prior_tip,
+                                           **({'required_tip': origin[2]} if origin and origin[2] else {})))
         # The run's own temp folder on disk, gone when the run ends however it ends (ADR 0324).
         tmp_dir = run_temp.make(run_id, distro)
         # The client's own folder beside the .last file, as the client sees it.
@@ -1231,16 +1316,22 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             raise Cancelled('another device claimed the mending first')
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
-        env = _env(workspace, run_id)
+        env = _env(workspace, run_id, distro)
         if not distro:
             env.update(run_temp.variables(tmp_dir))  # inside a distribution, wsl.launch sets them there
         own = runner.prepare(client_dir_path(run_id), context, distro)  # Cursor CLI: the run's own settings
         env.update(own)
         if distro:
             env = wsl.launch_env(env, carry=tuple(own))  # wsl.exe starts the client in its worktree inside the distribution
+        # The refs the session must leave alone, as they stand when it starts: compared when it ends.
+        store.update(run_id, guard=json.dumps(refguard.snapshot(folder['path'])))
         with open(log, 'wb') as output:
-            proc = subprocess.Popen(argv, cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
-                                    stdout=output, stderr=subprocess.STDOUT, env=env, **_group())
+            try:
+                proc = subprocess.Popen(argv, cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
+                                        stdout=output, stderr=subprocess.STDOUT, env=env, **_group())
+            except OSError:
+                clients.forget(distro)
+                raise
         identity = processes.started(proc.pid)
         if not skip_claim:
             tasks.renew(session_of(run_id), pid=proc.pid)
@@ -1254,9 +1345,17 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             pass  # The client ended at once; its log says why.
     except ClaimLost:
         raise
-    except Cancelled as called_off:
+    except (Cancelled, ClaimUnconfirmed) as called_off:
+        if isinstance(called_off, ClaimUnconfirmed):
+            claimcheck.defer(workspace, str(called_off))
         finish(run_id, None, reason=f'was not started: {called_off}', stopped=True, started=False)
         raise
+    except git.NeverFetched as unreachable:
+        # The remote, not the Task: no failed start to count (ADR 0228's limit).
+        if proc is not None:
+            kill(proc.pid, proc)
+        finish(run_id, None, reason=f'was not started: {unreachable}', stopped=True, started=False)
+        raise NowhereToStart(f"{state['id']} was not started: {unreachable}") from unreachable
     except Exception as error:
         if proc is not None:
             kill(proc.pid, proc)  # it started, but what had to follow did not
@@ -1283,6 +1382,11 @@ class Session:
         self.limit = 60 * float(minutes if minutes is not None else guards.limit('dispatch.session_minutes'))
         self.renewed, self.reason, self.stopped, self.lost = time.monotonic(), None, False, None
         self.checked = time.monotonic()
+        # The session ended its claim by moving the Task on (claimcheck.FINISHED), and
+        # whether its branch was pushed for that already (ADR 0339). The push itself
+        # runs on a thread of its own so a stalled remote never holds the watcher.
+        self.finished, self.published = False, False
+        self._early_push: threading.Thread | None = None
 
     def running(self) -> bool:
         return self.proc.poll() is None if self.proc else alive(self.run)
@@ -1309,7 +1413,13 @@ class Session:
                     tasks.renew(self.run['session'], pid=self.pid)
                 self.renewed = time.monotonic()
             if self.running():
+                self._publish_review()
                 return None
+        if self._early_push is not None and self._early_push.is_alive():
+            # finish's push must not race the early one, and waiting for it here would hold
+            # the watcher's lock on a stalled remote: a later step records the run (ADR 0339).
+            return None
+        self._early_push = None
         code = self.proc.wait() if self.proc else None  # An adopted session's exit code is not known.
         end_leftovers(self.run)
         return finish(self.run['id'], code, reason=self.reason, stopped=self.stopped, lost=self.lost)
@@ -1321,16 +1431,17 @@ class Session:
         has finished with it (ADRs 0224, 0225, 0250)."""
         from . import claimcheck, mending
         self.checked = time.monotonic()
-        task, workspace = self.run['task'], self.run['workspace']
+        workspace = self.run['workspace']
         if self.run.get('role') == mending.ROLE:
             refs = mending._refs(self.run)
-            if refs.get('skip_claim') or not task:
+            if refs.get('skip_claim') or not self.run.get('task'):
                 if not mending.holds_claim(self.run):
                     return 'was stopped: its mending reservation ended', True
                 return None
-        state = _state_or_none(task, workspace) if task else None
+        state = _state_for_run(self.run) if self.run.get('task') or self.run.get('task_uid') else None
         if state is None:
             return f'was stopped: {GONE}', True
+        task = state['id']
         verdict, who = claimcheck.standing(task, workspace, session_of(self.run['id']))
         if verdict == claimcheck.LOST:
             self.lost = who
@@ -1344,12 +1455,39 @@ class Session:
             return 'released its claim without finishing and was stopped', False
         if verdict == claimcheck.ENDED:
             return f'was stopped: {who}', True
+        self.finished = verdict == claimcheck.FINISHED
         if verdict == claimcheck.HELD and self.run['role'] == landing_session.ROLE and (
                 state['status'] != 'done' or 'user' in state['assignees']):
             return 'was stopped because the Task is no longer available to Land', True
         if verdict == claimcheck.HELD and state.get('kind') == 'feature':
             return f'was stopped: {BECAME_FEATURE}', True  # a stop, not a failure: its claim is released
         return None
+
+    def _publish_review(self) -> None:
+        """Start pushing a work run's Task branch as soon as the claim check
+        sees the session's own move to Review, while the session may still be
+        writing its last words (ADR 0339): the move reaches the paired devices
+        at once, and their reviews see only what the remote holds. Once a run.
+        The network push runs on a thread of its own so a stalled remote never
+        holds the Dispatcher's watcher lock; ``step`` records the run only once
+        it has ended, and ``finish``'s push still comments on failure."""
+        if self.published or not self.finished or self.run.get('role') != 'work':
+            return
+        self.published = True
+        if not moved_to_review_in_run(self.run):
+            return
+        run = self.run
+        self._early_push = threading.Thread(
+            target=_push, args=(run,), kwargs={'quiet': True},
+            name=f"imprint-early-push-{run['id']}", daemon=True)
+        self._early_push.start()
+
+    def _await_early_push(self) -> None:
+        """Block until the early push has ended. ``step`` never does: it
+        returns None while the push runs."""
+        if self._early_push is not None:
+            self._early_push.join()
+            self._early_push = None
 
 
 def watch(run: dict, proc: subprocess.Popen, *, minutes: float | None = None) -> dict:
@@ -1375,6 +1513,28 @@ def request_stop(run_id: str, reason: str = 'was stopped by the person') -> dict
     store.update(run_id, stop_reason=reason)
     kill(run['pid'], distro=run.get('distro'), run_id=run_id, identity=run.get('pid_started'))
     return store.get(run_id)
+
+
+def stop_past_deadline() -> list[str]:
+    """Stop unfinished runs whose wall-clock session limit has passed, even
+    when no watcher is alive (T-ytc4j). Returns the run ids stopped."""
+    limit = 60 * float(guards.limit('dispatch.session_minutes'))
+    now = time.time()
+    stopped = []
+    for run in store.unfinished():
+        if (run.get('role') or '') not in store._SESSION_ROLES:
+            continue
+        started = float(run.get('started_at') or 0)
+        if not started or now < started + limit:
+            continue
+        if not alive(run):
+            continue
+        try:
+            request_stop(run['id'], reason='reached its session time limit')
+            stopped.append(run['id'])
+        except (LookupError, ValueError):
+            pass
+    return stopped
 
 
 def scratch_of(run: dict) -> str:
@@ -1521,15 +1681,16 @@ def _lost(run: dict, winner: str, started: bool) -> str:
     text = f"The Dispatched session on this device {detail}."
     if started and run.get('branch'):
         text += f" Its commits, if any, stay on {run['branch']} here."
-    if _state_or_none(run['task'], run['workspace']) is not None:
+    if _state_for_run(run) is not None:
         tasks.comment(run['task'], text, actor=SYSTEM, workspace=run['workspace'])
     return detail
 
 
-def _push(run: dict) -> tuple[bool | None, str]:
+def _push(run: dict, *, quiet: bool = False) -> tuple[bool | None, str]:
     """Push a run's Task branch to the remote its base tracks, never with
     force, as Imprint and not as the session (ADR 0238). Return whether
-    it succeeded (None when there is no remote), and a summary."""
+    it succeeded (None when there is no remote), and a summary. A failure
+    is said on the Task, or with ``quiet`` only logged (ADR 0339)."""
     if not run.get('branch'):
         return None, ''
     folder = folders.resolve(run['project'], run['workspace'])
@@ -1541,9 +1702,13 @@ def _push(run: dict) -> tuple[bool | None, str]:
     try:
         git.push_branch(folder['path'], remote, run['branch'])
     except git.GitError as error:
-        tasks.comment(run['task'], f"Imprint could not push {run['branch']} to {remote}: {error}. Other devices "
-                      'cannot review or take over this work until the branch is pushed.', to=['user'], actor=SYSTEM,
-                      workspace=run['workspace'])
+        if quiet:
+            print(f"[imprint] dispatcher could not push {run['branch']} to {remote}: {error}", file=sys.stderr,
+                  flush=True)
+        else:
+            tasks.comment(run['task'], f"Imprint could not push {run['branch']} to {remote}: {error}. Other devices "
+                          'cannot review or take over this work until the branch is pushed.', to=['user'],
+                          actor=SYSTEM, workspace=run['workspace'])
         return False, f"could not push {run['branch']} to {remote}"
     return True, f"pushed {run['branch']} to {remote}"
 
@@ -1598,6 +1763,37 @@ def _finish_landing(run: dict, label: str, exit_code: int | None) -> str | None:
     return None
 
 
+def _tell_moved_refs(run: dict) -> None:
+    """Tell the person on the run's Task when the repository's branches, tags
+    or main checkout HEAD changed while the run was under way, outside the
+    branches Imprint and its sessions work on (refguard). The run's end is
+    recorded whatever happens here: a note the Board refuses (its Task was
+    deleted meanwhile, say) goes to the log. The recorded refs are compared
+    once, then cleared from the run's row."""
+    if not run.get('guard'):
+        return  # the session never started, or its refs were already compared
+    try:
+        moved = refguard.check(run['guard'])
+        text = refguard.notice(moved, json.loads(run['guard'])['path']) if moved else ''
+        if len(moved) > refguard.LISTED:  # the note counts the rest; the log keeps them
+            logging.getLogger(__name__).warning('Dispatched run %s changed these refs: %s', run['id'], moved)
+    except (git.GitError, OSError, ValueError, KeyError) as error:
+        # git's reason in a code block, as the refs are: what it quotes addresses no one.
+        text = ("Imprint could not check that this Dispatched run left the repository's branches, tags and "
+                f"main checkout HEAD where they were:\n\n~~~\n{str(error).replace('~~~', '~ ~ ~')}\n~~~")
+    try:
+        if text and run.get('task'):
+            try:
+                tasks.comment(run['task'], text, to=['user'], actor=SYSTEM, workspace=run['workspace'])
+                return
+            except Exception as error:  # the run's end is recorded whatever the Board says
+                text = f'{text}\n(Imprint could not comment this on {run["task"]}: {error})'
+        if text:
+            logging.getLogger(__name__).warning('Dispatched run %s: %s', run['id'], text)
+    finally:
+        store.update(run['id'], guard=None)
+
+
 def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, stopped: bool = False,
            lost: str | None = None, started: bool = True) -> dict:
     """Record how the run ended. A worker whose session moved the Task to
@@ -1615,25 +1811,29 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     One whose claim another device won is ``lost`` (ADR 0224), including
     when the session exited before the periodic check saw it (ADR 0296),
     any other end ``failed`` (ADR 0220)."""
-    from . import claimcheck
+    from . import claimcheck, clients
     run = store.get(run_id)
     if run['ended_at'] is not None:
         return run  # Already recorded, by whoever saw it end first.
     workspace, task = run['workspace'], run['task']
     _remove_client_dir(run_id)  # the client has ended, or never started
     _remove_temp(run)
-    if run.get('stop_reason'):
-        reason, stopped = run['stop_reason'], True
+    _tell_moved_refs(run)
+    stop_reason = run.get('stop_reason')
+    if stop_reason:
+        reason, stopped = stop_reason, True
+    if exit_code not in (0, None) and not (stopped or lost or reason):
+        clients.forget(run.get('distro'))
     state = _state_or_none(task, workspace)
     # An ordinary review's own Done/Ready move is recognised before a claim-loss,
     # claim-ended stop, or session time-limit failure (ADR 0304): another claim,
     # a person move that ends the claim (ENDED), or a timeout while the reviewer
     # is still alive after a return or pass must not erase the decision.
     # Undecided reviews and hand-backs keep loss/stop/timeout. An explicit
-    # request_stop (store stop_reason), and a shutdown or interrupt while this
+    # request_stop (a stored reason other than the shutdown marker), and a shutdown or interrupt while this
     # run still holds the claim (Session.stop with stopped=True, claim HELD),
     # still stop.
-    if (lost or reason) and not run.get('stop_reason'):
+    if (lost or reason) and (not stop_reason or stop_reason == store.DASHBOARD_SHUTDOWN):
         decided_before_stop = (
             review_decision_in_run(run)
             if state is not None and run['role'] == 'review' and not is_handback(run)
@@ -1795,7 +1995,6 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             text += f' This does not count toward handing the Task to you: {uncounted}.'
             runner = runners.RUNNERS.get(run['client'])
             if runner and runner.signed_out(tail):
-                from . import clients
                 clients.forget(run.get('distro'))  # checked again before its next run, so it waits until signed in
                 text += f' The Dispatcher starts it again once `{runner.login}` has signed it in.'
         if tail:

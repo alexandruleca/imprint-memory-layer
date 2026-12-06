@@ -2,16 +2,18 @@
 
 import os
 import subprocess
+import tempfile
 import threading
 import time
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import landing, tasks, workspace_policy
+from imprint import config, landing, tasks, workspace_policy
 from imprint.dispatch import dispatched, folders, git, guards, loop
 
 from test_dispatch_loop import LoopCase
-from test_dispatch_run import _git, end
+from test_dispatch_run import DispatchCase, _git, end, landing_settled
 
 
 def _refs(bare: Path, pattern: str) -> list[str]:
@@ -118,7 +120,11 @@ class ReviewThenMovedTests(RemoteCase):
             self.assertTrue(marker.exists(), 'the session never moved the Task to Review')
             self.assertEqual(tasks.get(self.task)['status'], 'review')
             tasks.move(self.task, then_status, actor=tasks.USER)
-            end(proc.pid)
+            Path(str(self.record) + '.stop').write_text('1')
+            try:
+                end(proc.pid)
+            except PermissionError:
+                pass
             ended = None
             while ended is None and time.monotonic() < deadline + 30:
                 ended = session.step()
@@ -152,6 +158,174 @@ class ReviewThenMovedTests(RemoteCase):
         self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [])
         self.assertEqual(guards.failures_in_a_row(), 1)
 
+
+def _remote_tip(bare: Path, branch: str) -> str | None:
+    out = subprocess.run(['git', '--git-dir', str(bare), 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}'],
+                         capture_output=True, text=True)
+    return out.stdout.strip() or None
+
+
+class EarlyPushTests(RemoteCase):
+    """A work run's branch is pushed as soon as its session's move to Review
+    is seen, not when the session exits (ADR 0339)."""
+
+    def _until_reviewed(self, session, marker: Path, deadline: float) -> None:
+        while time.monotonic() < deadline and not marker.exists():
+            self.assertIsNone(session.step())
+            time.sleep(0.05)
+        self.assertTrue(marker.exists(), 'the session never moved the Task to Review')
+
+    def _end(self, session, proc, deadline: float) -> dict:
+        Path(str(self.record) + '.stop').write_text('1')  # commit-then-hang exits without a signal
+        try:
+            end(proc.pid)
+        except PermissionError:
+            pass  # sandbox may refuse kill; the stop file is enough
+        ended = None
+        while ended is None and time.monotonic() < deadline + 30:
+            ended = session.step()
+            time.sleep(0.1)
+        self.assertIsNotNone(ended, 'the run never ended')
+        return ended
+
+    def test_the_branch_is_on_the_remote_while_the_session_still_runs(self):
+        marker = Path(str(self.record) + '.reviewed')
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit-then-hang'}), patch.object(dispatched, 'LOST_CHECK', 0.1):
+            run, proc = dispatched.start(self.task)
+            session = dispatched.Session(run, proc)
+            deadline = time.monotonic() + 60
+            self._until_reviewed(session, marker, deadline)
+            commit = tasks.handoff(self.task)['commit']
+            while time.monotonic() < deadline and _remote_tip(self.bare, run['branch']) != commit:
+                self.assertIsNone(session.step())
+                time.sleep(0.05)
+            self.assertEqual(_remote_tip(self.bare, run['branch']), commit)
+            self.assertTrue(session.running(), 'the push waited for the session to exit')
+            ended = self._end(session, proc, deadline)
+        self.assertEqual(ended['outcome'], 'review', ended)
+        self.assertIn('pushed', ended['detail'])
+        self.assertFalse([c for c in tasks.user_inbox(mark=False) if 'push' in c['text']])
+
+    def test_a_failed_early_push_says_nothing_and_finish_still_tells_the_person(self):
+        marker = Path(str(self.record) + '.reviewed')
+
+        def refuse(*_args, **_kwargs):
+            raise git.GitError('the remote refused it')
+
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit-then-hang'}), patch.object(dispatched, 'LOST_CHECK', 0.1), \
+                patch.object(dispatched.git, 'push_branch', side_effect=refuse) as push:
+            run, proc = dispatched.start(self.task)
+            session = dispatched.Session(run, proc)
+            self.addCleanup(lambda: Path(str(self.record) + '.stop').write_text('1'))
+            deadline = time.monotonic() + 60
+            self._until_reviewed(session, marker, deadline)
+            while time.monotonic() < deadline and not push.called:
+                self.assertIsNone(session.step())
+                time.sleep(0.05)
+            session._await_early_push()
+            self.assertEqual(push.call_count, 1, 'the early push was never tried')
+            for _ in range(5):  # tried once a run, not on every step
+                self.assertIsNone(session.step())
+                time.sleep(0.15)
+            self.assertEqual(push.call_count, 1)
+            self.assertFalse([c for c in tasks.user_inbox(mark=False) if 'could not push' in c['text']])
+            ended = self._end(session, proc, deadline)
+        self.assertEqual(ended['outcome'], 'review', ended)
+        self.assertEqual(push.call_count, 2)
+        said = [c['text'] for c in tasks.user_inbox(mark=False) if 'could not push' in c['text']]
+        self.assertEqual(len(said), 1, said)
+
+    def test_a_review_run_is_not_pushed_early(self):
+        session = dispatched.Session({**dispatched.store.get(self.worked_here()['id']), 'role': 'review'}, None)
+        session.finished = True
+        with patch.object(dispatched, '_push') as push:
+            session._publish_review()
+        push.assert_not_called()
+
+    def test_a_slow_early_push_leaves_the_watcher_and_shutdown_free(self):
+        """A stalled remote must not hold Dispatcher.watch's lock: another
+        session's step and shutdown's acquire stay responsive (ADR 0339)."""
+        release = threading.Event()
+        started = threading.Event()
+        self.addCleanup(release.set)
+
+        def stall(run, *, quiet=False):
+            started.set()
+            release.wait(timeout=30)
+            return True, 'pushed'
+
+        run = self.worked_here()
+        session = dispatched.Session({**run, 'ended_at': None}, None, minutes=60)
+        session.finished = True
+        other = dispatched.Session({**run, 'id': f"{run['id']}-other", 'ended_at': None}, None, minutes=60)
+        with patch.object(dispatched, '_push', side_effect=stall), \
+                patch.object(dispatched, 'moved_to_review_in_run', return_value=True), \
+                patch.object(session, 'running', return_value=True), \
+                patch.object(session, '_claim_ended', return_value=None), \
+                patch.object(other, 'running', return_value=True), \
+                patch.object(other, '_claim_ended', return_value=None), \
+                patch.object(other, '_publish_review'):
+            with self.dispatcher._lock:  # as Dispatcher.watch holds it around step
+                before = time.monotonic()
+                self.assertIsNone(session.step())
+                self.assertLess(time.monotonic() - before, 1.0,
+                                'step held the lock through a stalled early push')
+            self.assertTrue(started.wait(1), 'the early push never started')
+            with self.dispatcher._lock:
+                before = time.monotonic()
+                self.assertIsNone(other.step())
+                self.assertLess(time.monotonic() - before, 1.0,
+                                'another session waited on the stalled early push')
+            before = time.monotonic()
+            self.assertTrue(self.dispatcher._lock.acquire(timeout=1.0),
+                            'shutdown could not take the watch lock during the early push')
+            self.dispatcher._lock.release()
+            self.assertLess(time.monotonic() - before, 1.0)
+            release.set()
+            session._await_early_push()
+        self.assertTrue(session.published)
+        self.assertEqual(session._early_push, None)
+
+
+    def test_a_session_that_exits_during_a_slow_early_push_is_recorded_after_it_without_holding_the_watcher(self):
+        """The run is recorded only after the early push ends, so finish's push
+        never races it, and no step waits for it under the lock (ADR 0339)."""
+        release, started, order = threading.Event(), threading.Event(), []
+        self.addCleanup(release.set)
+
+        def stall(run, *, quiet=False):
+            started.set()
+            release.wait(timeout=30)
+            order.append('early push')
+            return True, 'pushed'
+
+        run = self.worked_here()
+        session = dispatched.Session({**run, 'ended_at': None}, None, minutes=60)
+        session.finished = True
+        running = [True]
+        with patch.object(dispatched, '_push', side_effect=stall), \
+                patch.object(dispatched, 'moved_to_review_in_run', return_value=True), \
+                patch.object(session, 'running', side_effect=lambda: running[0]), \
+                patch.object(session, '_claim_ended', return_value=None), \
+                patch.object(dispatched, 'end_leftovers'), \
+                patch.object(dispatched, 'finish',
+                             side_effect=lambda *a, **k: order.append('finish') or {'outcome': 'review'}) as finish:
+            self.assertIsNone(session.step())  # starts the early push
+            self.assertTrue(started.wait(1), 'the early push never started')
+            running[0] = False  # the session exits while its push stalls
+            with self.dispatcher._lock:
+                before = time.monotonic()
+                self.assertIsNone(session.step())
+                self.assertLess(time.monotonic() - before, 1.0, 'step waited for the early push under the lock')
+            finish.assert_not_called()
+            release.set()
+            deadline = time.monotonic() + 10
+            ended = None
+            while ended is None and time.monotonic() < deadline:
+                ended = session.step()
+                time.sleep(0.02)
+        self.assertEqual(ended, {'outcome': 'review'})
+        self.assertEqual(order, ['early push', 'finish'])
 
 class FetchTests(RemoteCase):
     def elsewhere(self):
@@ -627,6 +801,37 @@ class FreshBaseTests(RemoteCase):
         self.assertEqual(git.run(str(self.repo), 'branch', '--show-current'), 'task/zz9zz-someone-elses-work')
 
 
+class LandingFixtureLifetimeTests(unittest.TestCase):
+    def test_refresh_finishes_before_the_fixture_environment_is_restored(self):
+        entered, release = threading.Event(), threading.Event()
+        observed = []
+        fixture = DispatchCase()
+
+        def refresh(*args, **kwargs):
+            entered.set()
+            if release.wait(10):
+                observed.append((config.get_data_dir(), fixture.repo.is_dir()))
+
+        def settle():
+            release.set()
+            landing_settled()
+
+        with tempfile.TemporaryDirectory() as outside, \
+             patch.dict(os.environ, {'IMPRINT_DATA_DIR': outside}), \
+             patch('test_dispatch_run.landing_settled', side_effect=settle), \
+             patch.object(landing, '_refresh', side_effect=refresh):
+            try:
+                fixture.setUp()
+                landing._refresh_later('default')
+                self.assertTrue(entered.wait(10), 'the background refresh did not start')
+                fixture.tearDown()
+            finally:
+                self.assertTrue(fixture.doCleanups())
+            self.assertEqual(config.get_data_dir(), Path(outside))
+        self.assertEqual(observed, [(fixture.root / 'data', True)])
+        self.assertFalse(fixture.root.exists())
+
+
 class BlockerBaseTests(RemoteCase):
     def setUp(self):
         super().setUp()
@@ -866,3 +1071,62 @@ class BlockerBaseTests(RemoteCase):
         self.assertEqual(self.blocker_rows(), [])
         tasks.move(self.task, 'ready', actor=tasks.USER)
         self.assertTrue(self.takeable())
+
+
+class PushWaitTests(RemoteCase):
+    """A review here waits for a Task that entered Review minutes ago: the
+    move arrives before the push of the device that did the work (ADR 0340)."""
+
+    def setUp(self):
+        super().setUp()
+        _git(self.repo, 'branch', '--unset-upstream', 'dev')  # the worker's push has not happened yet
+        self.run_here = self.worked_here()
+        self.handoff = FetchTests.elsewhere(self)
+        self.folder = folders.resolve('shop', 'default')
+
+    def said(self) -> list[str]:
+        return [e['data']['text'] for e in tasks.history(self.task)
+                if e['kind'] == 'comment' and guards.MISSING_WORK in e['data'].get('text', '')]
+
+    def review_check(self, state: dict | None = None) -> bool:
+        state = state or tasks.get(self.task)
+        return guards.takeover(state, self.folder, 'default', doing='review this Task', wait_for_push=True)[0]
+
+    def test_a_recent_move_is_passed_over_quietly_and_reviewed_once_the_push_arrives(self):
+        self.assertFalse(self.review_check())
+        self.assertEqual(self.said(), [])
+        _git(self.repo, 'push', '-q', 'origin', self.handoff['branch'])  # the worker's Dispatcher pushes
+        guards._fetched.clear()  # the next pass fetches again
+        self.assertTrue(self.review_check())
+        self.assertTrue(git.has_commit(str(self.other), self.handoff['commit']))
+        self.assertEqual(self.said(), [])
+
+    def test_once_the_wait_is_over_the_missing_work_is_said_once(self):
+        late = {**tasks.get(self.task), 'status_at': time.time() - guards.PUSH_WAIT - 1}
+        self.assertFalse(self.review_check(late))
+        guards._fetched.clear()
+        self.assertFalse(self.review_check(late))
+        [said] = self.said()
+        self.assertIn('did not review this Task', said)
+
+    def test_without_an_upstream_here_it_is_said_at_once(self):
+        _git(self.other, 'branch', '--unset-upstream', 'dev')  # no push could ever reach this device
+        self.assertFalse(self.review_check())
+        [said] = self.said()
+        self.assertIn('no upstream', said)
+
+    def test_the_dispatchers_review_check_waits_and_a_stale_takeover_does_not(self):
+        reason, _ = self.dispatcher._preflight({**tasks.get(self.task), 'role': 'review', 'client': 'codex'}, 'default')
+        self.assertIn(guards.MISSING_WORK, reason)
+        self.assertEqual(self.said(), [])
+        self.assertFalse(guards.takeover(tasks.get(self.task), self.folder, 'default')[0])
+        self.assertEqual(len(self.said()), 1)
+
+
+class PushMayFollowTests(RemoteCase):
+    def test_only_a_task_that_entered_review_recently(self):
+        now = time.time()
+        self.assertTrue(guards.push_may_follow({'status': 'review', 'status_at': now - 60}, now))
+        self.assertFalse(guards.push_may_follow({'status': 'review', 'status_at': now - guards.PUSH_WAIT}, now))
+        self.assertFalse(guards.push_may_follow({'status': 'in_progress', 'status_at': now}, now))
+        self.assertFalse(guards.push_may_follow({'status': 'review'}, now))

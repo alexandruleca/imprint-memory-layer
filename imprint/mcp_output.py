@@ -1,6 +1,15 @@
 """Deterministic evidence excerpts; character budgets are not token estimates."""
 import json
+import math
 import re
+from datetime import datetime, timezone
+
+from .retrieval import relevant
+
+# Path statuses whose original path helps no one here: another device's file
+# this device cannot map, or one outside the roots the session may read.
+# get_memory still shows the path.
+_PATH_UNHELPFUL = frozenset({'outside-workspace-roots', 'foreign-unmapped'})
 
 
 def excerpt(content: str, query: str, width: int) -> tuple[str, int, bool]:
@@ -18,19 +27,38 @@ def excerpt(content: str, query: str, width: int) -> tuple[str, int, bool]:
     return content[start:start + width], start, True
 
 
+def recorded_date(result: dict) -> str:
+    """The UTC day a memory was first recorded (``recorded_at``, else when it
+    was stored here), so that an older decision reads as older; '' when unknown."""
+    for key in ('recorded_at', 'timestamp'):
+        value = result.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+            try:
+                return datetime.fromtimestamp(value, timezone.utc).strftime('%Y-%m-%d')
+            except (OverflowError, OSError, ValueError):
+                return ''
+    return ''
+
+
 def memory_meta(result: dict, label: str) -> list[str]:
-    """Provenance fields of one memory: label, project/type/source, hash, device and path."""
-    origin = result.get('recorded_device') or {}
+    """Provenance fields of one memory: label, project/type/source, write origin,
+    date, hash, device and path (ADR 0372)."""
+    from . import origin as write_origin
+    device = result.get('recorded_device') or {}
     path = result.get('path_context') or {}
     meta = [label]
     for key in ('project', 'type', 'source'):
         if result.get(key):
             meta.append(f'{key}:{str(result[key])[:256]}')
+    meta.append(write_origin.label(result))
+    if day := recorded_date(result):
+        meta.append('recorded ' + day)
     if result.get('source_hash'):
         meta.append('sha256:' + result['source_hash'][:12])
-    meta.append('recorded on: ' + str(origin.get('name') or 'unknown origin')[:128]
-                + (f" [{origin['id']}]" if origin.get('id') else ''))
-    if path.get('original_source_path'):
+    meta.append('recorded on: ' + str(device.get('name') or 'unknown origin')[:128]
+                + (f" [{device['id']}]" if device.get('id') else ''))
+    if (path.get('original_source_path') and not str(result.get('source', '')).startswith('conversation/')
+            and path.get('path_status') not in _PATH_UNHELPFUL):
         meta.append('original path (reference): ' + str(path['original_source_path'])[:256])
         meta.append('path status: ' + path.get('path_status', 'unknown'))
     if path.get('local_source_path'):
@@ -54,20 +82,33 @@ def expand_hint(memory_id: str, start: int, end: int, total: int) -> str:
             f'get_memory(memory_id={json.dumps(memory_id, ensure_ascii=False)})]')
 
 
-def compact_search(results, query, workspace, offset, limit, max_chars, threshold):
-    """Emit whole result blocks and a continuation that never skips hidden hits."""
+def match_label(result: dict) -> str:
+    """How a result matched. A row only the exact-term channel found was not
+    scored by meaning: it shows no similarity rather than 0.000."""
+    match = result.get('match_type')
+    if match == 'lexical':
+        return 'match:lexical'
+    return f"sim:{result['similarity']:.3f}" + (f' match:{match}' if match else '')
+
+
+def compact_search(results, query, workspace, offset, limit, max_chars, threshold, lexical_min=0.0, notes=()):
+    """Emit whole result blocks and a continuation that never skips hidden hits.
+    A result below ``threshold`` and ``lexical_min`` is skipped (retrieval.relevant).
+    ``notes`` are search's own (a semantic channel that was unavailable), one
+    line each under the header."""
     header = f'Workspace: {workspace}. Search evidence; verify live sources before edits.\n'
+    header += ''.join(note + '\n' for note in notes)
     blocks = []
     used, advanced = len(header), 0
     more = len(results) >= limit
     for index, result in enumerate(results):
-        if result['similarity'] < threshold and not result.get('lexical_score', 0):
+        if not relevant(result, threshold, lexical_min):
             advanced = index + 1
             continue
         rid = result.get('id', '')
         origin = result.get('recorded_device') or {}
         path = result.get('path_context') or {}
-        meta = memory_meta(result, f"[{offset + index + 1}] id:{rid} sim:{result['similarity']:.3f}")
+        meta = memory_meta(result, f"[{offset + index + 1}] id:{rid} {match_label(result)}")
         content = result.get('content', '')
         width = min(900 if not blocks else 300, max_chars - used - len(' | '.join(meta)) - 300)
         if width < 100:
@@ -92,7 +133,10 @@ def compact_search(results, query, workspace, offset, limit, max_chars, threshol
         blocks.append(block)
         used += len(block)
         advanced = index + 1
-    if not blocks and not more:
+    if not blocks:
+        # Nothing on this page passed the relevance rule. Results further down
+        # rank lower, by less similarity and no lexical rank, so no next page is
+        # offered (ADR 0364).
         return header + 'No relevant matches. Read the relevant files directly if needed.'
     footer = f'More results may exist: offset={offset + advanced}; use filters or get_memory for selected evidence.' if more else ''
     return header + ''.join(blocks) + footer

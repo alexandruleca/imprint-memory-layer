@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import config, core_memories, sync_delta, sync_ws
+from dashboard_client import dashboard_client
 
 
 class CoreMemoryTests(unittest.TestCase):
@@ -184,7 +185,8 @@ class CoreMemoryTests(unittest.TestCase):
     def test_records_from_a_device_before_tiers_take_their_tier_from_their_origin(self):
         base = {'kind': 'preference', 'scope': '*', 'evidence': [], 'created_at': 1.0, 'updated_at': 1.0,
                 'approved_at': None, 'device': 'old'}
-        older = [{**base, 'id': 'a' * 32, 'text': 'Written there', 'state': 'active', 'origin': 'user'},
+        # Every release stamps what the user writes as approved (ADR 0381).
+        older = [{**base, 'id': 'a' * 32, 'text': 'Written there', 'state': 'active', 'origin': 'user', 'approved_at': 1.0},
                  {**base, 'id': 'b' * 32, 'text': 'Proposed there', 'state': 'proposed', 'origin': 'organize'}]
         newer = [{**base, 'id': 'c' * 32, 'text': 'A rewrite', 'state': 'proposed', 'origin': 'organize',
                   'tier': 'guideline', 'amends': 'a' * 32, 'covers': ['b' * 32, 'junk'],
@@ -194,6 +196,86 @@ class CoreMemoryTests(unittest.TestCase):
         self.assertEqual(got, {'a': ('guideline', 'active', '', []), 'b': ('record', 'active', '', []),
                                'c': ('guideline', 'proposed', 'a' * 32, ['b' * 32])})
         self.assertEqual(core_memories.get('c' * 32)['conflicts'], [{'id': 'a' * 32, 'reason': 'Changed', 'resolution': ''}])
+
+    def test_an_imported_version_keeps_the_held_tier(self):
+        """No change on any device moves a core memory between tiers, so a
+        received version cannot either (ADR 0381)."""
+        held = core_memories.record('Prefers tabs')
+        guideline = core_memories.propose_guideline('Keep answers concise', origin='organize')
+        later = held['updated_at'] + 10
+        as_guideline = {**held, 'tier': 'guideline', 'state': 'active', 'origin': 'user', 'approved_at': later,
+                        'amends': guideline['id'], 'covers': [held['id']], 'updated_at': later}
+        as_record = {**guideline, 'tier': 'record', 'state': 'active', 'updated_at': later}
+        self.assertEqual(core_memories.import_records([as_guideline, as_record]), {'inserted': 0, 'updated': 2, 'skipped': 0})
+        kept = core_memories.get(held['id'])
+        self.assertEqual((kept['tier'], kept['state'], kept['amends'], kept['covers'], kept['updated_at']),
+                         ('record', 'active', '', [], later))
+        self.assertEqual((core_memories.get(guideline['id'])['tier'], core_memories.get(guideline['id'])['state']),
+                         ('guideline', 'proposed'))
+        self.assertEqual(core_memories.session_text(None), '')
+        self.assertEqual(core_memories.guidance(), '')
+
+    def test_an_imported_guideline_is_active_only_with_the_users_approval(self):
+        base = {'kind': 'preference', 'scope': '*', 'evidence': [], 'created_at': 1.0, 'updated_at': 2.0,
+                'device': 'device-b', 'tier': 'guideline'}
+        unapproved = [{**base, 'id': 'a' * 32, 'text': 'Never stamped', 'state': 'active', 'origin': 'organize',
+                       'approved_at': None},
+                      {**base, 'id': 'b' * 32, 'text': 'Claimed as written', 'state': 'active', 'origin': 'user'},
+                      {**base, 'id': 'c' * 32, 'text': 'Retired unstamped', 'state': 'retired', 'origin': 'organize'}]
+        self.assertEqual(core_memories.import_records(unapproved), {'inserted': 3, 'updated': 0, 'skipped': 0})
+        got = {r['id'][0]: (r['tier'], r['state'], r['origin'], r['approved_at']) for r in core_memories.list_all()}
+        self.assertEqual(got, {'a': ('guideline', 'proposed', 'organize', None),
+                               'b': ('guideline', 'proposed', 'agent', None),
+                               'c': ('guideline', 'retired', 'organize', None)})
+        self.assertEqual(core_memories.session_text(None), '')
+        # The user approves one here; approvals made on a paired device arrive stamped.
+        core_memories.update('a' * 32, state='active')
+        approved = [{**base, 'id': 'b' * 32, 'text': 'Claimed as written', 'state': 'active', 'origin': 'organize',
+                     'approved_at': 3.0, 'updated_at': 3.0},
+                    {**base, 'id': 'd' * 32, 'text': 'Written there', 'state': 'active', 'origin': 'user',
+                     'approved_at': 2.0}]
+        self.assertEqual(core_memories.import_records(approved), {'inserted': 1, 'updated': 1, 'skipped': 0})
+        self.assertEqual(core_memories.get('d' * 32)['origin'], 'user')
+        self.assertEqual(sorted(core_memories.session_text(None).splitlines()),
+                         ['- Claimed as written', '- Never stamped', '- Written there'])
+
+    def test_undoing_a_rewrite_brings_back_an_unapproved_guideline_as_a_proposal(self):
+        """A guideline that was never approved here (it arrived unstamped and
+        was retired by a rewrite) comes back waiting for the person when that
+        rewrite's approval is undone, not active (ADR 0381)."""
+        base = {'kind': 'preference', 'scope': '*', 'evidence': [], 'created_at': 1.0, 'device': 'device-b',
+                'tier': 'guideline', 'origin': 'organize', 'approved_at': None}
+        core_memories.import_records([{**base, 'id': 'a' * 32, 'text': 'Sent active, unstamped', 'state': 'active',
+                                       'updated_at': 2.0}])
+        self.assertEqual(core_memories.get('a' * 32)['state'], 'proposed')
+        # On the paired device a rewrite of it is approved, which retires it there; both arrive.
+        core_memories.import_records([
+            {**base, 'id': 'a' * 32, 'text': 'Sent active, unstamped', 'state': 'retired', 'updated_at': 3.0},
+            {**base, 'id': 'b' * 32, 'text': 'Its rewrite', 'state': 'active', 'amends': 'a' * 32,
+             'approved_at': 3.0, 'updated_at': 3.0}])
+        core_memories.update('b' * 32, state='proposed')  # the person undoes the rewrite's approval here
+        self.assertEqual(core_memories.get('a' * 32)['state'], 'proposed')
+        self.assertEqual(core_memories.session_text(None), '')
+        # An approved guideline still comes back active.
+        kept = core_memories.add('Commit only when asked')
+        rewrite = core_memories.propose_guideline('Commit only when the person asks', amends=kept['id'])
+        core_memories.update(rewrite['id'], state='active')
+        self.assertEqual(core_memories.get(kept['id'])['state'], 'retired')
+        core_memories.update(rewrite['id'], state='proposed')
+        self.assertEqual(core_memories.get(kept['id'])['state'], 'active')
+
+    def test_an_imported_version_without_an_origin_is_an_agents(self):
+        base = {'kind': 'preference', 'scope': '*', 'evidence': [], 'created_at': 1.0, 'updated_at': 1.0,
+                'device': 'device-b', 'state': 'active'}
+        sent = [{**base, 'id': 'a' * 32, 'text': 'No origin, no tier', 'approved_at': 1.0},
+                {**base, 'id': 'b' * 32, 'text': 'No origin, a guideline', 'tier': 'guideline', 'approved_at': None},
+                {**base, 'id': 'c' * 32, 'text': 'Written there, unstamped', 'origin': 'user', 'approved_at': None},
+                {**base, 'id': 'd' * 32, 'text': 'No release writes this origin', 'origin': 'root', 'approved_at': 1.0}]
+        self.assertEqual(core_memories.import_records(sent), {'inserted': 4, 'updated': 0, 'skipped': 0})
+        got = {r['id'][0]: (r['origin'], r['tier'], r['state']) for r in core_memories.list_all()}
+        self.assertEqual(got, {'a': ('agent', 'record', 'active'), 'b': ('agent', 'guideline', 'proposed'),
+                               'c': ('agent', 'record', 'active'), 'd': ('agent', 'record', 'active')})
+        self.assertEqual(core_memories.session_text(None), '')
 
     def test_core_memories_go_only_to_a_peer_that_tells_the_tiers_apart(self):
         self.assertIn('core', sync_delta.extras_of({'core': True, 'core_tiers': True}))
@@ -206,12 +288,12 @@ class CoreMemoryTests(unittest.TestCase):
         self.assertEqual(len(chunks), 1)
         frames = [json.loads(line) for line in chunks[0]]
         self.assertEqual(frames[0]['datasets'], {'memories': 0, 'facts': 0, 'core': 1})
-        self.assertTrue(all(sync_ws._stream_line_ok(frame, index > 0) for index, frame in enumerate(frames)))
+        self.assertTrue(all(sync_ws._stream_line_ok(frame, index > 0, sync_ws.ALL_DATASETS) for index, frame in enumerate(frames)))
         # Received on another device, it is stored with the paired import.
         core_memories.update(record['id'], state='retired')
         buffer = self.data / 'stream.jsonl'
         buffer.write_text('\n'.join(chunks[0]))
-        stats = sync_ws.process_import_buffer(str(buffer), 'ws')
+        stats = sync_ws.process_import_buffer(str(buffer), 'ws', datasets=sync_ws.ALL_DATASETS)
         self.assertEqual(stats['core'], {'inserted': 0, 'updated': 0, 'skipped': 1})  # Retiring here is newer.
         self.assertEqual(core_memories.get(record['id'])['state'], 'retired')
 
@@ -270,7 +352,7 @@ class ServerTests(unittest.TestCase):
     def test_the_dashboard_returns_a_proposal_to_proposed_but_not_one_the_user_wrote(self):
         from fastapi.testclient import TestClient
         from imprint.api import app
-        client = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        client = dashboard_client(app)
         proposal = core_memories.propose_guideline('Prefers small pull requests')
         written = core_memories.add('Commit only when asked')
         recorded = core_memories.record('Asks about pull requests')
@@ -293,6 +375,44 @@ class ServerTests(unittest.TestCase):
         refused = client.patch(f"/api/core/{written['id']}", json={'state': 'proposed'})
         self.assertEqual(refused.status_code, 400)
         self.assertIn('cannot become a proposal', refused.json()['error'])
+
+    def test_an_approval_applies_only_to_the_version_it_was_decided_on(self):
+        """ADR 0382: a proposal revised after the dashboard showed it is not
+        approved; the answer carries the version held for a new decision."""
+        from imprint.api import app
+        client = dashboard_client(app)
+        shown = core_memories.propose_guideline('Keep recipes gluten-free')
+        revised = core_memories.update(shown['id'], text='Keep recipes gluten-free and dairy-free')
+        refused = client.patch(f"/api/core/{shown['id']}", json={'state': 'active', 'updated_at': shown['updated_at']})
+        self.assertEqual(refused.status_code, 409)
+        self.assertEqual(refused.json()['code'], 'changed')
+        self.assertEqual((refused.json()['memory']['text'], refused.json()['memory']['updated_at']),
+                         ('Keep recipes gluten-free and dairy-free', revised['updated_at']))
+        held = core_memories.get(shown['id'])
+        self.assertEqual((held['state'], held['approved_at'], held['updated_at']), ('proposed', None, revised['updated_at']))
+        self.assertEqual(core_memories.session_text(None), '')
+        approved = client.patch(f"/api/core/{shown['id']}", json={'state': 'active', 'updated_at': revised['updated_at']})
+        self.assertEqual((approved.status_code, approved.json()['state']), (200, 'active'))
+        self.assertEqual(core_memories.session_text(None), '- Keep recipes gluten-free and dairy-free')
+        self.assertEqual(client.patch(f"/api/core/{shown['id']}", json={'state': 'retired', 'updated_at': 'x'}).status_code, 400)
+        self.assertEqual(client.patch(f"/api/core/{'0' * 32}", json={'state': 'active', 'updated_at': 1.0}).status_code, 404)
+
+    def test_a_versioned_change_is_not_written_over_a_change_made_after_it_was_read(self):
+        proposal = core_memories.propose_guideline('Prefers small pull requests')
+
+        def revised_meanwhile():
+            # Runs between update()'s read and its write.
+            with closing(sqlite3.connect(self.data / 'core-memories.sqlite3', timeout=10)) as other, other:
+                other.execute('UPDATE core SET text=?, updated_at=updated_at+1 WHERE id=?',
+                              ('Prefers large pull requests', proposal['id']))
+            return 'device-a'
+
+        with patch.object(core_memories, '_device', side_effect=revised_meanwhile), \
+                self.assertRaises(core_memories.Changed) as raised:
+            core_memories.update(proposal['id'], state='active', version=proposal['updated_at'])
+        self.assertEqual(raised.exception.current['text'], 'Prefers large pull requests')
+        held = core_memories.get(proposal['id'])
+        self.assertEqual((held['state'], held['approved_at']), ('proposed', None))
 
     def test_a_stored_preference_is_recorded_not_given_to_sessions(self):
         from imprint import server

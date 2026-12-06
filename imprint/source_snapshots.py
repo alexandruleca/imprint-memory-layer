@@ -20,21 +20,48 @@ PART_BYTES = 48 * 1024
 MISSING = 'missing_since'
 
 
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.execute('''CREATE TABLE IF NOT EXISTS heads (
+        workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
+        version TEXT NOT NULL, updated_at REAL NOT NULL, metadata TEXT NOT NULL,
+        body BLOB NOT NULL, PRIMARY KEY(workspace, project, source))''')
+    # Heads removed because their memories were deleted here: an import of
+    # the same source at or before that update time is refused, including a
+    # differently redacted copy; a newer re-ingest still publishes (ADR 0374).
+    conn.execute('''CREATE TABLE IF NOT EXISTS removed (
+        workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
+        updated_at REAL NOT NULL, PRIMARY KEY(workspace, project, source))''')
+
+
 @contextmanager
-def _db():
+def _db(*, immediate: bool = False):
     directory = config.get_data_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'source-snapshots.sqlite3'
-    conn = sqlite3.connect(path, timeout=30)
+    # immediate=True owns BEGIN IMMEDIATE/COMMIT for publish/remove and other
+    # read-then-write helpers (ADR 0374). Everyone else keeps sqlite3's default
+    # isolation so plain readers stay deferred and do not take the write lock.
+    conn = sqlite3.connect(path, timeout=30, isolation_level=None if immediate else '')
     os.chmod(path, 0o600)
     conn.row_factory = sqlite3.Row
     try:
-        conn.execute('''CREATE TABLE IF NOT EXISTS heads (
-            workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
-            version TEXT NOT NULL, updated_at REAL NOT NULL, metadata TEXT NOT NULL,
-            body BLOB NOT NULL, PRIMARY KEY(workspace, project, source))''')
-        yield conn
-        conn.commit()
+        if immediate:
+            conn.execute('BEGIN IMMEDIATE')
+            try:
+                _ensure_schema(conn)
+                yield conn
+                conn.execute('COMMIT')
+            except BaseException:
+                conn.execute('ROLLBACK')
+                raise
+        else:
+            _ensure_schema(conn)
+            try:
+                yield conn
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
     finally:
         conn.close()
 
@@ -118,9 +145,22 @@ def publish(snapshot: dict, workspace=None, *, imported=False):
                 clean = prepare(doc, clean_rows, meta['source'], meta['project'])
                 clean['metadata'].update(updated_at=meta['updated_at'], provenance=meta['provenance'])
                 meta, text = clean['metadata'], clean['text']
+        # Matching chunk ids (including retained refusals) refuse before the
+        # write lock; the removed-source check runs in the same transaction as
+        # the insert below so it cannot race a concurrent remove (ADR 0374).
+        from . import sync_deletions
+        tombstoned = sync_deletions.held(ws, refusals=True)
+        if any(isinstance(row, dict) and row.get('id') in tombstoned for row in meta.get('manifest') or []):
+            return False
     from .workspace_policy import write_guard
     guard_record = {'source': meta['source'], 'project': meta['project'], **meta.get('provenance', {})}
-    with write_guard([guard_record], ws), _db() as conn:
+    with write_guard([guard_record], ws), _db(immediate=True) as conn:
+        if imported:
+            gone = conn.execute(
+                'SELECT updated_at FROM removed WHERE workspace=? AND project=? AND source=?',
+                (ws, meta['project'], meta['source'])).fetchone()
+            if gone is not None and meta['updated_at'] <= gone['updated_at']:
+                return False
         previous = conn.execute('SELECT updated_at FROM heads WHERE workspace=? AND project=? AND source=?',
                                 (ws, meta['project'], meta['source'])).fetchone()
         if imported and previous and previous['updated_at'] > meta['updated_at']:
@@ -130,6 +170,9 @@ def publish(snapshot: dict, workspace=None, *, imported=False):
         conn.execute('INSERT OR REPLACE INTO heads VALUES (?, ?, ?, ?, ?, ?, ?)',
                      (ws, meta['project'], meta['source'], meta['version'], meta['updated_at'],
                       json.dumps(meta, ensure_ascii=False), zlib.compress(text.encode('utf-8'), 6)))
+        # A local or newer peer publish clears the removal for this source.
+        conn.execute('DELETE FROM removed WHERE workspace=? AND project=? AND source=?',
+                     (ws, meta['project'], meta['source']))
     if config._get('associations.enabled'):
         # Classification is derived state. An unavailable helper/index must not
         # turn a durably published source into a failed import.
@@ -289,6 +332,14 @@ def conversation_titles(workspace=None) -> dict[str, str]:
     return titles
 
 
+def has_heads(workspace=None) -> bool:
+    """Whether a workspace has a snapshot head, without opening absent storage."""
+    if not (config.get_data_dir() / 'source-snapshots.sqlite3').exists():
+        return False
+    with _db() as conn:
+        return conn.execute('SELECT 1 FROM heads WHERE workspace=? LIMIT 1', (_workspace(workspace),)).fetchone() is not None
+
+
 def list_metadata(workspace=None):
     if not (config.get_data_dir() / 'source-snapshots.sqlite3').exists():
         return []
@@ -361,7 +412,7 @@ def _files(workspace=None, suffixes=None) -> list[dict]:
     clause, args = _suffixes(suffixes) if suffixes else ('', [])
     with _db() as conn:
         rows = conn.execute(
-            "SELECT source, project, updated_at, json_extract(metadata, '$.kind') AS kind, "
+            "SELECT source, project, version, updated_at, json_extract(metadata, '$.kind') AS kind, "
             "json_extract(metadata, '$.provenance') AS provenance, "
             "json_extract(metadata, '$.details.data_file.format') AS data_format, "
             "json_extract(metadata, '$.details.media') AS media, "
@@ -371,7 +422,8 @@ def _files(workspace=None, suffixes=None) -> list[dict]:
     heads = []
     for row in rows:
         provenance = json.loads(row['provenance']) if row['provenance'] else {}
-        heads.append({'source': row['source'], 'project': row['project'], 'updated_at': row['updated_at'],
+        heads.append({'source': row['source'], 'project': row['project'], 'version': row['version'],
+                      'updated_at': row['updated_at'],
                       'kind': row['kind'] or '', 'provenance': provenance if isinstance(provenance, dict) else {},
                       'data_format': row['data_format'] or '', 'media': row['media'] or '', MISSING: row['missing']})
     return heads
@@ -384,13 +436,90 @@ def remove(source: str | None = None, project: str | None = None, workspace=None
     for key, value in (('source', source), ('project', project)):
         if value is not None:
             clauses.append(key + '=?'); args.append(value)
-    with _db() as conn:
-        metadata = [json.loads(row['metadata']) for row in conn.execute(
-            'SELECT metadata FROM heads WHERE ' + ' AND '.join(clauses), args)]
+    with _db(immediate=True) as conn:
+        rows = conn.execute(
+            'SELECT metadata, updated_at, project, source FROM heads WHERE ' + ' AND '.join(clauses), args).fetchall()
+        metadata = [json.loads(row['metadata']) for row in rows]
         conn.execute('DELETE FROM heads WHERE ' + ' AND '.join(clauses), args)
+        # Remember each removed head so an import cannot restore it (ADR 0374).
+        # Same IMMEDIATE transaction as the DELETE so the marker matches the row removed.
+        conn.executemany(
+            'INSERT INTO removed(workspace, project, source, updated_at) VALUES (?, ?, ?, ?) '
+            'ON CONFLICT(workspace, project, source) DO UPDATE SET '
+            'updated_at=CASE WHEN excluded.updated_at > removed.updated_at '
+            'THEN excluded.updated_at ELSE removed.updated_at END',
+            [(_workspace(workspace), row['project'], row['source'], row['updated_at']) for row in rows])
     if not preserve_associations:
         from .project_associations import forget
         forget(metadata, workspace)
+
+
+# ── Heads an interrupted move or purge left behind ────────────────────
+#
+# A move publishes a source's head under its new project, then removes the
+# old one (projects._apply_rules); a purge deletes the chunks, then the head.
+# Interrupted between the two, a head stays that no chunk backs: upkeep's
+# ``orphan-heads`` step and ``vectorstore.replace_source`` remove it.
+
+def _head_rows(rows) -> list[dict]:
+    return [{'source': row['source'], 'project': row['project'], 'version': row['version'],
+             'updated_at': row['updated_at'], MISSING: row['missing']} for row in rows]
+
+
+def shared_heads(workspace=None) -> list[dict]:
+    """The heads of every source held under more than one project, with
+    their version, update time and missing mark. One query that reads
+    only the heads it returns, so a due check may make it often."""
+    if not (config.get_data_dir() / 'source-snapshots.sqlite3').exists():
+        return []
+    ws = _workspace(workspace)
+    with _db() as conn:
+        rows = conn.execute(
+            f"SELECT source, project, version, updated_at, json_extract(metadata, '$.{MISSING}') AS missing "
+            "FROM heads WHERE workspace=? AND source IN (SELECT source FROM heads WHERE workspace=? "
+            "GROUP BY source HAVING count(*) > 1) ORDER BY source, project", (ws, ws)).fetchall()
+    return _head_rows(rows)
+
+
+def heads_of(source: str, workspace=None) -> list[dict]:
+    """Every head of ``source``, one per project holding it."""
+    if not (config.get_data_dir() / 'source-snapshots.sqlite3').exists():
+        return []
+    with _db() as conn:
+        rows = conn.execute(
+            f"SELECT source, project, version, updated_at, json_extract(metadata, '$.{MISSING}') AS missing "
+            'FROM heads WHERE workspace=? AND source=? ORDER BY project', (_workspace(workspace), source)).fetchall()
+    return _head_rows(rows)
+
+
+def discard(head: dict, workspace=None, *, forget_associations: bool) -> bool:
+    """Remove one head, only while it is still the version ``head`` names:
+    one published meanwhile (a sync, an ingest) stays. ``forget_associations``
+    also drops its source's project associations, as a purge does; an
+    orphan beside a live head of the same source shares them, so keeps them."""
+    key = (_workspace(workspace), head['project'], head['source'], head['version'])
+    with _db(immediate=True) as conn:
+        row = conn.execute('SELECT metadata FROM heads WHERE workspace=? AND project=? AND source=? AND version=?',
+                           key).fetchone()
+        if row is None:
+            return False
+        conn.execute('DELETE FROM heads WHERE workspace=? AND project=? AND source=? AND version=?', key)
+    if forget_associations:
+        from .project_associations import forget
+        forget([json.loads(row['metadata'])], workspace)
+    return True
+
+
+def shareable(metadata, workspace) -> list[dict]:
+    """The heads of ``metadata`` that may leave this device: none of a
+    source a purge excluded (ADR 0015), which an interrupted purge leaves
+    behind until upkeep removes it."""
+    from .workspace_policy import exclusion_rules, record_excluded
+    rules = exclusion_rules(workspace)
+    if not rules:
+        return list(metadata)
+    return [meta for meta in metadata
+            if not record_excluded({**(meta.get('provenance') or {}), 'source': meta['source']}, rules)]
 
 
 # ── Heads of files gone from disk (ADR 0196) ──────────────────────────
@@ -417,7 +546,7 @@ def _set_missing(source, project, workspace, when) -> int:
     if project is not None:
         clauses.append('project=?'); args.append(project)
     changed = 0
-    with _db() as conn:
+    with _db(immediate=True) as conn:
         for row in conn.execute('SELECT project, metadata FROM heads WHERE ' + ' AND '.join(clauses), args).fetchall():
             meta = json.loads(row['metadata'])
             if (when is None) == (MISSING not in meta):
@@ -515,8 +644,9 @@ def rehome(snapshot, project):
 
 
 def export_parts(workspace, metadata=None):
-    """Transfer frames of the workspace's snapshots, or of ``metadata``'s."""
-    for meta in list_metadata(workspace) if metadata is None else metadata:
+    """Transfer frames of the workspace's snapshots, or of ``metadata``'s,
+    leaving out those of sources a purge excluded."""
+    for meta in shareable(list_metadata(workspace) if metadata is None else metadata, _workspace(workspace)):
         snapshot = get(meta['source'], meta['project'], workspace)
         # Export redacts again, including snapshots created under an older policy.
         snapshot = sanitize(snapshot)

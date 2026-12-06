@@ -139,6 +139,35 @@ class ProjectAssociationTests(SourceFixture):
                 index_transcript(str(transcript))
         self.assertIsNotNone(ss.get('conversation/abcd1234', 'unassigned'))
 
+    def test_dispatched_conversations_use_the_worktree_project(self):
+        from imprint.cli_conversations import derive_project, index_transcript
+
+        worktrees = self.root / '.imprint' / 'worktrees' / 'imprint-memory-layer'
+        for index, name in enumerate(('T-work1', 'T-review.refine', 'T-land1.landing-1')):
+            with self.subTest(worktree=name):
+                root = worktrees / name
+                cwd = root / 'imprint'
+                cwd.mkdir(parents=True)
+                (root / 'go.mod').write_text('module github.com/hunter/imprint\n')
+                self.assertEqual(derive_project(str(cwd)), 'imprint-memory-layer')
+
+                session = f'1234567{index}'
+                transcript = self.root / f'{session}.jsonl'
+                transcript.write_text(json.dumps({
+                    'cwd': str(cwd), 'type': 'user',
+                    'message': {'role': 'user', 'content': 'Look into the Dispatcher worktree.'},
+                }) + '\n')
+                with patch('imprint.cli_conversations.owned', return_value=True), \
+                     patch('imprint.embeddings.default_batch_size', return_value=1), \
+                     patch('imprint.tagger.build_payload_tags', return_value={}):
+                    index_transcript(str(transcript))
+                self.assertIsNotNone(ss.get(f'conversation/{session}', 'imprint-memory-layer'))
+
+        # A recorded cwd can outlive an ephemeral worktree or come from WSL.
+        self.assertEqual(derive_project(r'\\wsl.localhost\Ubuntu\home\me\.imprint\worktrees\my-project\T-old01'),
+                         'my-project')
+        self.assertEqual(derive_project(r'C:\Users\me\.imprint\worktrees\my-project\T-old01'), 'my-project')
+
     def test_model_quotes_must_be_verbatim_and_never_auto_accepted(self):
         self.seed()
         self.store('A discussion about domain-specific inventory rules.', source='shared', project='unassigned')

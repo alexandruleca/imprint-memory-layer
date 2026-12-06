@@ -230,9 +230,9 @@ Terms used across the docs.
 | **Embedding** | Dense numeric vector (default 1024-dim) representing the semantic meaning of a chunk. Similar meanings → nearby vectors. |
 | **Qdrant** | The vector database that stores embeddings + payloads. Runs as an auto-spawned local daemon on `127.0.0.1:6333`. |
 | **Collection** | Qdrant's term for a named set of vectors. Each workspace has its own collection (e.g. `memories`, `memories_research`). |
-| **Workspace** | Isolated memory environment — dedicated Qdrant collection + SQLite DB + WAL. Lets you separate research/staging/prod memories. |
+| **Workspace** | Separate memory environment — dedicated Qdrant collection + SQLite DB + change log. Lets you separate research/staging/prod memories; it is not an access boundary between agents. |
 | **Imprint Graph** | Temporal fact store (SQLite) for structured `subject → predicate → object` facts with `valid_from` / `ended` timestamps. |
-| **MCP** | Model Context Protocol — the open protocol Claude Code uses to call external tools. Imprint ships an MCP server with 24 tools — see [docs/mcp.md](docs/mcp.md). |
+| **MCP** | Model Context Protocol — the open protocol Claude Code uses to call external tools. Imprint ships an MCP server with ten core tools by default (24 with `mcp.tools=full`) — see [docs/mcp.md](docs/mcp.md). |
 | **Project** | A codebase identified by a canonical name from its manifest (`package.json`, `go.mod`, etc.). Projects get the same identity across machines even if paths differ. |
 | **Layer** | Path-derived tag: `api`, `ui`, `tests`, `infra`, `config`, `migrations`, `docs`, `scripts`, `cli`. |
 | **Kind** | Filename-derived tag: `source`, `test`, `migration`, `readme`, `types`, `module`, `qa`, `auto-extract`. |
@@ -244,7 +244,7 @@ Terms used across the docs.
 | **Auto-extract** | Stop hook that parses conversation transcripts after each Claude response and stores readable messages, available analysis and tool evidence with role metadata. |
 | **PreCompact hook** | Synchronous hook that fires before Claude's context window compresses — instructs Claude to save important context via MCP tools first. |
 | **Relay server** | Stateless WebSocket forwarder (`imprint relay`) that brokers peer sync between two machines. Sessions are end-to-end encrypted with the one-time share code (SPAKE2 + AES-256-GCM), so the relay sees only room IDs, IP addresses and the sizes and timing of ciphertext — never the code's PIN, devices or memories. Synced records carry content, metadata and precomputed vectors, so both sides need the same embedding profile — see [docs/sync.md](docs/sync.md#end-to-end-encryption). |
-| **WAL** | Write-ahead log — append-only `wal.jsonl` per workspace, used for replay / recovery of memory operations. |
+| **WAL** | Change log — append-only `wal.jsonl` per workspace, one line per memory write or deletion (time, operation, ids). The dashboard and upkeep read it to notice changes; nothing replays it, so it is not a recovery mechanism, and it grows until removed. |
 | **Zero-shot tagging** | Classifying chunks by cosine similarity against pre-embedded label prototypes — no per-chunk LLM call. |
 | **Dev / stable channel** | Two release tracks from one pipeline. Dev = prerelease of the next stable version, built on demand by running the Release workflow on `dev`: `gh workflow run release.yml --ref dev`, once CI has passed on that dev commit (`vX.Y.Z-dev.N`); `--dev` installs the highest version, prerelease or stable. Stable = conventional-commit release of `main`, started the same way with `--ref main` (`vX.Y.Z`). An installation opts in to dev builds with **Settings → Updates** (`update.channel`), which the dashboard and `imprint update` follow. See [ADR 0066](docs/adr/0066-dev-prereleases-from-the-dev-branch.md), [ADR 0108](docs/adr/0108-installations-opt-in-to-dev-builds-in-settings.md) and [ADR 0293](docs/adr/0293-dev-prereleases-are-published-on-demand.md). |
 

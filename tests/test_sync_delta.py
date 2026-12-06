@@ -3,11 +3,13 @@ import asyncio
 import io
 import json
 import sqlite3
+import tempfile
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
-from imprint import core_memories, imprint_graph, source_snapshots, sync_delta, sync_ws, vectorstore
+from imprint import cli_sync, config, core_memories, imprint_graph, source_snapshots, sync_delta, sync_ws, vectorstore
 
 
 def stream_ok(lines):
@@ -34,6 +36,16 @@ class WantedTests(unittest.TestCase):
         self.assertEqual(sync_delta.wanted(remote, local), {'memories': ['older'], 'facts': [], 'sources': [], 'core': [],
                                                             'placements': [], 'organize': [], 'backlog': [],
                                                             'registry': [], 'recordings': [], 'tasks': []})
+
+    def test_what_the_other_device_refused_is_left_out_with_its_tagging_note_and_audio(self):
+        # ADR 0365.
+        rid, other = 'r' * 32, 's' * 32
+        keys = {'memories': ['m1', 'm2'], 'backlog': ['m1', 'm2'], 'facts': ['f1'],
+                'recordings': [rid, rid + '#audio', rid + '#part', other, other + '#audio']}
+        self.assertEqual(sync_delta.withhold(keys, {'memories': {'m1'}, 'recordings': {rid}}),
+                         {'memories': ['m2'], 'backlog': ['m2'], 'facts': ['f1'],
+                          'recordings': [other, other + '#audio']})
+        self.assertIs(sync_delta.withhold(keys, {}), keys)
 
     def test_digest_ignores_order_and_follows_versions(self):
         a = {'memories': {'x': 1.0, 'y': 2.0}, 'facts': {}, 'sources': {}}
@@ -126,6 +138,39 @@ class StreamTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_a_fact_end_reaches_the_peer_and_an_open_copy_cannot_reopen_it(self):
+        fact = {'subject': 'api', 'predicate': 'uses', 'object': 'redis', 'valid_from': 1.0}
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(config, 'get_data_dir', return_value=Path(directory)), \
+             patch.dict(imprint_graph._conns, clear=True), \
+             patch.object(vectorstore, '_scroll_all', return_value=[]), \
+             patch.object(source_snapshots, 'list_metadata', return_value=[]):
+            try:
+                config.register_workspace('peer')
+                imprint_graph.import_fact(fact, 'default')
+                imprint_graph.import_fact(fact, 'peer')
+                [original] = imprint_graph.query(workspace='default')
+                imprint_graph.invalidate(original['id'], 'default')
+                [ended] = imprint_graph.query(active_only=False, workspace='default')
+                keys = sync_delta.wanted(sync_delta.manifest('default'), sync_delta.manifest('peer'))
+                self.assertEqual(keys['facts'], [sync_delta._fact_key(fact)])
+                [stream] = sync_delta.export_chunks('default', keys)
+                buffer = Path(directory) / 'sync.jsonl'
+                buffer.write_text('\n'.join(stream), encoding='utf-8')
+                stats = sync_ws.process_import_buffer(str(buffer), 'peer')
+                self.assertEqual(stats['facts'], {'inserted': 0, 'updated': 1, 'skipped': 0})
+                self.assertIn('0 new facts, 1 updated', cli_sync._stats(stats))
+                repeated = sync_ws.process_import_buffer(str(buffer), 'peer')
+                self.assertEqual(repeated['facts'], {'inserted': 0, 'updated': 0, 'skipped': 1})
+                self.assertEqual(imprint_graph.query(workspace='peer'), [])
+                self.assertFalse(imprint_graph.import_fact(fact, 'peer'))
+                self.assertFalse(imprint_graph.import_fact({**fact, 'ended': ended['ended'] - 1}, 'peer'))
+                self.assertTrue(imprint_graph.import_fact({**fact, 'ended': ended['ended'] + 1}, 'peer'))
+                [received] = imprint_graph.query(active_only=False, workspace='peer')
+                self.assertEqual(received['ended'], ended['ended'] + 1)
+            finally:
+                imprint_graph._close_all()
+
     def test_lists_what_sync_can_change_without_vectors(self):
         def scroll(fields, workspace=None, with_vectors=False):
             self.assertFalse(with_vectors)
@@ -135,8 +180,8 @@ class ManifestTests(unittest.TestCase):
 
         conn = sqlite3.connect(':memory:')
         conn.row_factory = sqlite3.Row
-        conn.execute('CREATE TABLE facts (subject, predicate, object, valid_from)')
-        conn.execute("INSERT INTO facts VALUES ('a', 'knows', 'b', 1)")
+        conn.execute('CREATE TABLE facts (subject, predicate, object, valid_from, ended)')
+        conn.execute("INSERT INTO facts VALUES ('a', 'knows', 'b', 1, NULL)")
 
         @contextmanager
         def connection(workspace):
@@ -162,6 +207,53 @@ class ManifestTests(unittest.TestCase):
                                  'backlog': {'m2': 0.0},
                                  'registry': {'r' * 32: 8.0},
                                  'recordings': {'d' * 32: 9.0}, 'tasks': {'e:' + 'e' * 32: 0.0}})
+
+
+class SnapshotDeletionTests(unittest.TestCase):
+    def test_an_imported_head_whose_chunks_were_deleted_here_is_refused(self):
+        """A peer must not restore a snapshot head for memories deleted here,
+        including a differently redacted copy of the same source; a newer
+        re-ingest still publishes."""
+        from qdrant_client import QdrantClient
+        from imprint import sync_deletions
+        # An imported publish reads the vector store: an in-memory one, rather
+        # than a Qdrant daemon started in the temp folder.
+        client = QdrantClient(':memory:')
+        self.addCleanup(client.close)
+        vectorstore._collections_ready.clear()
+        self.addCleanup(vectorstore._collections_ready.clear)
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(config, 'get_data_dir', return_value=Path(directory)), \
+             patch.object(vectorstore, '_get_client', return_value=client):
+            doc = {'text': 'hello world\n', 'kind': 'text', 'metadata': {}}
+            rows = [{'content': doc['text'], 'source_start': 0, 'source_end': len(doc['text']),
+                     'source_prefix': '', 'chunk_index': 0}]
+            snap = source_snapshots.prepare(doc, rows, 'file.txt', 'shop')
+            self.assertTrue(source_snapshots.publish(snap, 'default'))
+            mid = snap['metadata']['manifest'][0]['id']
+            when = snap['metadata']['updated_at']
+            sync_deletions.record('default', [mid])
+            source_snapshots.remove('file.txt', 'shop', 'default')
+            # Same chunk ids.
+            peer = source_snapshots.prepare(doc, rows, 'file.txt', 'shop')
+            peer['metadata']['updated_at'] = when + 10
+            self.assertFalse(source_snapshots.publish(peer, 'default', imported=True))
+            # Differently redacted text → different chunk ids, same source age.
+            other = {'text': 'hello [REDACTED:secret:5]\n', 'kind': 'text', 'metadata': {}}
+            other_rows = [{'content': other['text'], 'source_start': 0, 'source_end': len(other['text']),
+                           'source_prefix': '', 'chunk_index': 0}]
+            alt = source_snapshots.prepare(other, other_rows, 'file.txt', 'shop')
+            alt['metadata']['updated_at'] = when
+            self.assertNotEqual(alt['metadata']['manifest'][0]['id'], mid)
+            self.assertFalse(source_snapshots.publish(alt, 'default', imported=True))
+            # Newer re-ingest after the removal.
+            doc2 = {'text': 'hello world!\n', 'kind': 'text', 'metadata': {}}
+            rows2 = [{'content': doc2['text'], 'source_start': 0, 'source_end': len(doc2['text']),
+                      'source_prefix': '', 'chunk_index': 0}]
+            fresh = source_snapshots.prepare(doc2, rows2, 'file.txt', 'shop')
+            fresh['metadata']['updated_at'] = when + 20
+            self.assertNotEqual(fresh['metadata']['manifest'][0]['id'], mid)
+            self.assertTrue(source_snapshots.publish(fresh, 'default', imported=True))
 
 
 if __name__ == '__main__':

@@ -94,10 +94,15 @@ def _check_blockers(conn: sqlite3.Connection, uid: str, blockers: list[str]) -> 
 
 def create(title: str, *, project: str, description: str = '', status: str = 'backlog', priority: str = 'P2',
            acceptance=(), tags=(), assignees=(), feature: str | None = None, blockers=(), kind: str = 'task',
-           actor: dict | None = None, workspace: str | None = None) -> dict:
+           actor: dict | None = None, workspace: str | None = None,
+           generation_session: str | None = None) -> dict:
     """Put a new Task on the workspace's Board. A Feature (``kind='feature'``)
     groups Tasks and its status follows theirs, so it starts in Backlog
-    whatever its criteria (ADR 0242)."""
+    whatever its criteria (ADR 0242).
+
+    ``generation_session`` attributes Generation to a Dispatched run without
+    rewriting the caller's event session (ADR 0375).
+    """
     actor = _actor(actor)
     title = _text(title, 'title', TITLE_CHARS, required=True)
     project = _project_name(project)
@@ -117,6 +122,8 @@ def create(title: str, *, project: str, description: str = '', status: str = 'ba
             'assignees': _assignees(assignees)}
     if kind == 'feature':
         data['kind'] = kind  # A Task's events stay as earlier releases wrote them.
+    if isinstance(generation_session, str) and generation_session:
+        data['generation_session'] = generation_session
     with _writing(workspace) as conn:
         uid = uuid.uuid4().hex
         if feature:
@@ -197,23 +204,43 @@ def append(task: str, text: str, *, actor: dict | None = None, workspace: str | 
 
 
 def move(task: str, status: str, *, position: float | None = None, actor: dict | None = None,
-         workspace: str | None = None) -> dict:
-    """Move a Task to another status, and optionally to a position in it."""
+         workspace: str | None = None, generation_session: str | None = None) -> dict:
+    """Move a Task to another status, and optionally to a position in it.
+
+    ``generation_session`` attributes Generation to a Dispatched run without
+    rewriting the caller's event session used for holder checks (ADR 0375).
+    """
     status = status_ref(status)
     actor = _actor(actor)
     data = {'status': status}
     if position is not None:
         data['position'] = float(position)
+    if isinstance(generation_session, str) and generation_session:
+        data['generation_session'] = generation_session
 
     def check(conn, uid, state):
+        if actor['kind'] == 'agent':
+            session = actor['session']
+            holder = state['holder'] or {}
+            if holder.get('session') == session:
+                if holder.get('landing'):
+                    raise PermissionError('A landing session hands its result to Land in a checkpoint')
+            else:
+                # A live other claim blocks every non-holder, including a session that
+                # lost this Task earlier (ADR 0351 / T-j1q82). Name that holder; do not
+                # tell them to claim again while the claim is live. With no live holder,
+                # a lost session may move like any bystander (Done→Ready, person-assigned).
+                live = _held(conn, uid)
+                if live:
+                    who = live.get('name') or live.get('session') or 'another session'
+                    raise PermissionError(
+                        f"{state['id']} is held by {who}: only that session, "
+                        'the person or Imprint can move it while the claim is live')
         if _is_feature(conn, uid):
             # Only Cancelled is set by hand; a move out of it hands the status back to the Tasks (ADR 0242).
             if status != 'cancelled' and state['status'] != 'cancelled':
                 raise ValueError(_following(conn, uid))
             return
-        if actor['kind'] == 'agent' and (state['holder'] or {}).get('landing') \
-                and state['holder']['session'] == actor['session']:
-            raise PermissionError('A landing session hands its result to Land in a checkpoint')
         if status == 'ready' and not state['acceptance']:
             raise ValueError('A task moves to ready only with at least one acceptance criterion')
         if status == 'done' and actor['kind'] == 'agent':
@@ -239,10 +266,15 @@ def assign(task: str, *, add=(), remove=(), actor: dict | None = None, workspace
     """Change assignees. ``check(conn, uid, state)`` runs in the same write
     as the assignment and may refuse it (for example the review-round
     hand-off that must see Ready, no holder, and the return still being
-    the operative Ready placement, ADR 0304)."""
+    the operative Ready placement, ADR 0304). Only the person takes ``user``
+    off a Task (ADR 0343): an agent that did would hand the person's Task to
+    ``next`` and the Dispatcher."""
     data = {'add': _assignees(add), 'remove': _assignees(remove)}
     if not data['add'] and not data['remove']:
         raise ValueError('Name assignees to add or remove')
+    if 'user' in data['remove'] and _actor(actor)['kind'] == 'agent':
+        raise PermissionError('Only the person takes user off a Task: comment to user to ask for it, or for '
+                              'Ready for pickup')
 
     def gates(conn, uid, state):
         _limit(len(_set_changes(state['assignees'], data)), ASSIGNEES, 'assignees')
@@ -273,6 +305,22 @@ def link(task: str, *, feature=_UNSET, add_blockers=(), remove_blockers=(), acto
     return _change(task, 'linked', links, actor, workspace, check)
 
 
+def _keep_persons_question(actor: dict | None):
+    """A check that refuses an agent's change of the Blocked mark while it
+    asks a Question that waits for the person however long: ``security``,
+    ``data-loss``, ``spending`` or ``access`` (ADRs 0256, 0343). The person's
+    answer clears it; a ``decision`` Question an agent may still settle."""
+    agent = _actor(actor)['kind'] == 'agent'
+
+    def check(conn, uid, state):
+        from .questions import ASSUMABLE, pending
+        asked = pending(state) if agent else None
+        if asked and asked.get('category') != ASSUMABLE:
+            raise PermissionError(f"{state['id']} waits for the person's answer to a {asked.get('category')} "
+                                  'Question: only the person clears it, on Needs you or with imprint tasks answer')
+    return check
+
+
 def block(task: str, reason: str, *, options=None, recommendation=None, category=None,
           stopgap: str | None = None, actor: dict | None = None,
           workspace: str | None = None) -> dict:
@@ -284,15 +332,16 @@ def block(task: str, reason: str, *, options=None, recommendation=None, category
         text, question = _question(reason, options or [], recommendation, category)
         if stopgap:
             question['stopgap'] = str(stopgap)
-        return _change(task, 'blocked', {'reason': text, 'question': question}, actor, workspace)
+        return _change(task, 'blocked', {'reason': text, 'question': question}, actor, workspace,
+                       _keep_persons_question(actor))
     reason = _redacted([_text(reason, 'reason', CRITERION_CHARS)])[0]
     if not reason:
         raise ValueError('Say why it is blocked: a reason is required')
-    return _change(task, 'blocked', {'reason': reason}, actor, workspace)
+    return _change(task, 'blocked', {'reason': reason}, actor, workspace, _keep_persons_question(actor))
 
 
 def unblock(task: str, *, actor: dict | None = None, workspace: str | None = None) -> dict:
-    return _change(task, 'unblocked', {}, actor, workspace)
+    return _change(task, 'unblocked', {}, actor, workspace, _keep_persons_question(actor))
 
 
 def delete(task: str, *, actor: dict | None = None, workspace: str | None = None) -> dict:

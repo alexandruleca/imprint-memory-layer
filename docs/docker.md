@@ -27,7 +27,22 @@ docker run -d \
   ghcr.io/alexandruleca/imprint:latest
 ```
 
-Then browse `http://localhost:8420` for the dashboard. The first request takes
+Then browse `http://localhost:8420` for the dashboard. It opens read-only for
+what only you may do: settings, the Board, sync and pairing, guidelines and
+skills need the dashboard's secret ([ADRs 0320 and 0344](adr/0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md)).
+The container prints an address that carries it when it starts; open that one:
+
+```bash
+docker logs imprint 2>&1 | grep "To act as yourself"
+```
+
+The secret changes with every start. To keep one, set `IMPRINT_DASHBOARD_SECRET`
+in the container's environment (for example `-e IMPRINT_DASHBOARD_SECRET=…`, a
+long random value) and open `http://localhost:8420/#dashboard=<that value>`.
+Anyone who can read the container's logs or environment can act as you on the
+dashboard.
+
+The first request takes
 longer than subsequent ones — Imprint downloads the Qwen3-Embedding-0.6B model
 (~800 MB) and the Qdrant binary (a 33–35 MB download, 96 MB unpacked on
 x86-64) into `/data` on first use, then everything is local. Mount `/data` as a volume so the cache + Qdrant storage
@@ -170,7 +185,7 @@ Available tags on both images:
 
 ## Dashboard access boundary
 
-The dashboard validates loopback Host and Origin and has no authenticated remote mode. The container entry point uses `--container-bind` to listen on its network namespace and explicitly accept Docker NAT peers; publish the host port on `127.0.0.1` and keep its container network trusted. Unlike the normal native launcher, container mode cannot require loopback peer addresses. A remote client can forge local Host/Origin headers, so publishing `8420:8420` on all host interfaces is unsafe. Qdrant HTTP/gRPC stay on container loopback and are not published. The dashboard cannot be exposed through an arbitrary remote domain using the relay TLS examples below. TLS alone is not authentication. The full image now builds its dashboard from source and installs a Python 3.12 venv from the hashed CPU lock; CLI and API share `/data`.
+The dashboard validates a loopback Host, refuses requests that carry another origin ([ADR 0355](adr/0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md)) or that a browser marks as from another site ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)) and has no authenticated remote mode. The container entry point uses `--container-bind` to listen on its network namespace and explicitly accept Docker NAT peers; publish the host port on `127.0.0.1` and keep its container network trusted. Unlike the normal native launcher, container mode cannot require loopback peer addresses. A remote client can forge local Host/Origin headers, so publishing `8420:8420` on all host interfaces is unsafe. Qdrant HTTP/gRPC stay on container loopback and are not published. The dashboard cannot be exposed through an arbitrary remote domain using the relay TLS examples below. TLS alone is not authentication. The full image now builds its dashboard from source and installs a Python 3.12 venv from the hashed CPU lock; CLI and API share `/data`.
 
 ## TLS termination (relay)
 
@@ -194,6 +209,13 @@ includes Traefik labels with a `letsencrypt` cert resolver:
 ```bash
 docker stack deploy -c docker-compose.relay.yml imprint
 ```
+
+The relay counts clients by the `X-Forwarded-For` that Traefik sends from the
+overlay network's private ranges (`--trusted-proxy`), so its per-client limits
+apply to each client rather than to Traefik's one address. Keep the relay off
+any published port. If a CDN sits in front of Traefik, Traefik must trust the
+CDN's forwarded header (`forwardedHeaders.trustedIPs`) and `--trusted-proxy`
+must list the CDN's ranges too ([sync.md](./sync.md)).
 
 Edit the `Host(...)` rule to match your domain before deploying. Updates start
 the new relay before stopping the old one and roll back if it never turns

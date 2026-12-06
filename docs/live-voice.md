@@ -15,8 +15,8 @@ audio, typed or microphone questions, transient transcripts and two reasoning
 routes:
 
 - **Same local model as Chat** (default): LFM recognizes the utterance; Imprint's
-  existing local chat model reasons using its existing read tools; LFM synthesizes
-  phrases as chat text arrives. Remote chat providers are rejected for this route.
+  existing local chat model reasons using its existing read tools; the selected
+  speech backend synthesizes phrases as chat text arrives. Remote chat providers are rejected for this route.
 - **Small voice model · LFM 1.5B**: LFM recognizes the utterance, Imprint retrieves
   compact evidence using the actual MCP search implementation, and LFM generates
   interleaved text and audio. Retrieval is fixed by Imprint; the audio model does
@@ -28,6 +28,8 @@ is the user's own schedule: reminders, timers, scheduled jobs and questions
 (`set_reminder`, `set_timer`, `schedule_job`, `schedule_prompt`, `list_reminders`,
 `cancel_reminder`) write only this device's `data/schedule.sqlite3`, so voice
 offers them ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)).
+A question voice schedules stays read-only when it fires: its reply is written in
+a new chat, with the same read tools and the same schedule exception.
 The small-model prompt likewise has no write interface.
 Evidence is untrusted reference material; prompting is not a guarantee against
 model prompt injection or incorrect answers. No recorded audio or native prompt
@@ -78,6 +80,42 @@ directory. An existing setting/environment override is respected; setup does not
 rewrite unrelated configuration. This dedicated optional cache is excluded from
 distributions. [ADR 0046](adr/0046-visible-echo-runtime-setup.md) records the
 provisioning policy. The CLI path below remains available for advanced setup.
+
+## Use Supertonic 3 for speech output
+
+LFM is the default speech backend.
+Supertonic 3 is an opt-in CPU voice for **Same local model as Chat** and supports English and Romanian output.
+Echo still needs the normal LFM runtime for microphone recognition and the **Small voice model** route.
+The Supertonic process receives only the phrase to speak, the look's preset voice and the language hint.
+Once installed, speech runs offline and uses Echo's existing playback, avatar effect and stop controls.
+
+First complete standard Echo setup.
+Use the same runtime directory that Echo uses for LFM.
+Review the archived [Supertonic model terms](https://huggingface.co/supertone-oss-archive/supertonic-3).
+Run the following from the Imprint installation or checkout root using its Python executable.
+The command verifies revision-pinned assets and prints the path where Supertonic expects its Python environment.
+Allow about 400 MB for model files plus space for the separate Python environment.
+
+```bash
+/path/to/imprint-python -m imprint.voice_supertonic install --runtime-dir /path/to/echo-voice-cache
+```
+
+Using a platform-native Python with binary wheels for the packages below, create a venv at the path printed by the command.
+Replace `/path/to/echo-voice-cache/supertonic-3/venv` with that path.
+
+```bash
+python3 -m venv /path/to/echo-voice-cache/supertonic-3/venv
+/path/to/echo-voice-cache/supertonic-3/venv/bin/python -m pip install --only-binary=:all: supertonic==1.3.1 onnxruntime==1.32.0
+```
+
+On Windows use the same commands with `py -3` for venv creation and the new environment's `Scripts\python.exe` for installation.
+Validation of the Supertonic path on native Windows and Apple silicon macOS is pending.
+
+In Settings select **Supertonic 3 (CPU)** for speech synthesis, or run `imprint config set voice.tts_backend supertonic`.
+Set `voice.tts_language` to `en` or `ro` for an explicit pronunciation hint, or `auto` for the model's language-agnostic mode.
+To return to the default voice backend, run `imprint config reset voice.tts_backend` or select **LFM (default)**.
+If an asset is missing or damaged, rerun the model install command.
+[The runtime decision](adr/0400-echo-can-speak-with-an-optional-cpu-model.md) records dependency and packaging details.
 
 ## Build the optional speech runtime manually
 
@@ -499,8 +537,7 @@ uses it the next time it opens.
 | Iris | US female |
 | Kai | US male |
 
-The native model is asked for the look's speaker on both reasoning routes: Chat
-text read aloud and the small model's interleaved replies. Echo's robotic effect
+LFM uses the listed speakers. Supertonic maps Echo, Iris and Kai to its M1, F1 and M2 presets respectively. Echo's robotic effect
 is a continuous 70 Hz ring modulation with light quantization, applied to reply
 audio in the dashboard; it keeps reply length and never touches the microphone.
 No extra model, service or dependency is involved. Changing the look or the

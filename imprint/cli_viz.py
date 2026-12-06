@@ -27,7 +27,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from imprint import config, vectorstore as vs, imprint_graph as kg
 from imprint import topics as _topics
 from imprint import chat as chat_mod, chat_store
-from imprint.http_security import local_host, local_origin, loopback_address
+from imprint.http_security import (FRAME_HEADERS, from_another_site, local_host, loopback_address, opens_a_page,
+                                   own_origin)
 from qdrant_client import models as qm
 
 DEFAULT_PORT = 8420
@@ -272,56 +273,60 @@ def build_node_page(project: str = "", type_: str = "", domain: str = "",
 
 def search_nodes(query: str, project: str = "", type_: str = "",
                  domain: str = "", limit: int = 20, mode: str = "hybrid", workspace: str | None = None) -> dict:
-    """Semantic search wrapper."""
+    """Semantic search wrapper. ``notes`` says when search ran without its
+    semantic channel (ADR 0356)."""
     tag_filters = {}
     if domain:
         tag_filters["domain"] = [domain]
 
+    notes: list[str] = []
     results = vs.search(
         query=query,
         limit=limit,
         project=project,
         type=type_,
-        tag_filters=tag_filters if tag_filters else None, mode=mode, workspace=workspace,
+        tag_filters=tag_filters if tag_filters else None, mode=mode, workspace=workspace, notes=notes,
     )
     for row in results:
         row["label"] = _extract_label(row.get("content", ""), row.get("source", ""))
-    return {"nodes": results}
+    return {"nodes": results, "notes": notes}
 
 
 def get_memory(node_id: str, workspace: str | None = None) -> dict:
     """Get full memory content by ID (no truncation)."""
     client, coll = vs._ensure_collection(workspace)
     try:
-        points = client.retrieve(coll, ids=[vs.resolve_point_id(node_id)], with_payload=True, with_vectors=False)
-        if not points:
-            return {"error": "not found"}
-        p = points[0]
-        pay = p.payload or {}
-        from .device import context, provenance
-        tags = pay.get("tags", {})
-        return {
-            "id": node_id,
-            "content": pay.get("content", ""),
-            "project": pay.get("project", ""),
-            "type": pay.get("type", ""),
-            "source": pay.get("source", ""),
-            "label": _extract_label(pay.get("content", ""), pay.get("source", "")),
-            "tags": tags,
-            "timestamp": pay.get("timestamp"),
-            "source_hash": pay.get("source_hash", ""),
-            "source_mtime": pay.get("source_mtime", 0),
-            "source_type": pay.get("source_type", ""),
-            "chunk_index": pay.get("chunk_index", 0),
-            **{key: pay[key] for key in vs.SPAN_FIELDS if key in pay},
-            **({'source_read': {'tool': 'read_source', 'args': {'source': pay['source'],
-                'project': pay.get('project', ''), 'version': pay['source_version']}}}
-               if pay.get('source_version') else {}),
-            **provenance(pay),
-            "path_context": context(pay, workspace),
-        }
-    except Exception:
+        point_id = vs.resolve_point_id(node_id)
+    except ValueError:
         return {"error": "not found"}
+    # A failing store raises: "not found" would tell the caller the id is wrong.
+    points = client.retrieve(coll, ids=[point_id], with_payload=True, with_vectors=False)
+    if not points:
+        return {"error": "not found"}
+    p = points[0]
+    pay = p.payload or {}
+    from .device import context, provenance
+    tags = pay.get("tags", {})
+    return {
+        "id": node_id,
+        "content": pay.get("content", ""),
+        "project": pay.get("project", ""),
+        "type": pay.get("type", ""),
+        "source": pay.get("source", ""),
+        "label": _extract_label(pay.get("content", ""), pay.get("source", "")),
+        "tags": tags,
+        "timestamp": pay.get("timestamp"),
+        "source_hash": pay.get("source_hash", ""),
+        "source_mtime": pay.get("source_mtime", 0),
+        "source_type": pay.get("source_type", ""),
+        "chunk_index": pay.get("chunk_index", 0),
+        **{key: pay[key] for key in vs.SPAN_FIELDS if key in pay},
+        **({'source_read': {'tool': 'read_source', 'args': {'source': pay['source'],
+            'project': pay.get('project', ''), 'version': pay['source_version']}}}
+           if pay.get('source_version') else {}),
+        **provenance(pay),
+        "path_context": context(pay, workspace),
+    }
 
 
 def get_neighbors(node_id: str, k: int = 10, workspace: str | None = None) -> dict:
@@ -332,15 +337,13 @@ def get_neighbors(node_id: str, k: int = 10, workspace: str | None = None) -> di
     except ValueError:
         return {"source": node_id, "neighbors": []}
 
-    try:
-        pts = client.retrieve(
-            collection_name=coll,
-            ids=[point_uuid],
-            with_vectors=True,
-            with_payload=["_mid"],
-        )
-    except Exception:
-        return {"source": node_id, "neighbors": []}
+    # A failing store raises: "no neighbors" would tell the caller the id is wrong.
+    pts = client.retrieve(
+        collection_name=coll,
+        ids=[point_uuid],
+        with_vectors=True,
+        with_payload=["_mid"],
+    )
 
     if not pts:
         return {"source": node_id, "neighbors": []}
@@ -349,16 +352,13 @@ def get_neighbors(node_id: str, k: int = 10, workspace: str | None = None) -> di
     if isinstance(vec, dict):
         vec = vec.get(config.QDRANT_VECTOR_NAME)
 
-    try:
-        hits = client.query_points(
-            collection_name=coll,
-            query=vec,
-            using=config.QDRANT_VECTOR_NAME,
-            limit=k + 1,
-            with_payload=["_mid", "content", "project", "type", "source", "tags"],
-        ).points
-    except Exception:
-        return {"source": node_id, "neighbors": []}
+    hits = client.query_points(
+        collection_name=coll,
+        query=vec,
+        using=config.QDRANT_VECTOR_NAME,
+        limit=k + 1,
+        with_payload=["_mid", "content", "project", "type", "source", "tags"],
+    ).points
 
     neighbors = []
     for h in hits:
@@ -3468,12 +3468,22 @@ class VizHandler(http.server.BaseHTTPRequestHandler):
         if not super().parse_request():
             return False
         origin = self.headers.get("Origin")
-        if (not loopback_address(self.client_address[0])
-                or not local_host(self.headers.get("Host", ""))
-                or (origin is not None and not local_origin(origin))):
+        host = self.headers.get("Host", "")
+        # Its own page's origin only, and nothing another site's page sends
+        # but a link to its page, as the dashboard API (ADRs 0355, 0367).
+        another_site = (from_another_site(self.headers)
+                        and not opens_a_page(self.command, urlparse(self.path).path, self.headers))
+        if (not loopback_address(self.client_address[0]) or not local_host(host)
+                or (origin is not None and not own_origin(origin, host)) or another_site):
             self.send_error(403, "Only local dashboard requests are allowed")
             return False
         return True
+
+    def end_headers(self):
+        # No page of another origin may embed it (ADR 0359).
+        for name, value in FRAME_HEADERS:
+            self.send_header(name, value)
+        super().end_headers()
 
     def do_GET(self):
         parsed = urlparse(self.path)

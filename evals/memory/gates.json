@@ -1,0 +1,12 @@
+{
+  "description": "Quality gates for the scheduled lifecycle run at corpus size 0 with the shipped model on a CPU. Measured at 0317e030 on dataset v1/v2 (the same 41 answerable queries): hybrid recall@5 0.976, nDCG@10 0.934, answer visible 0.976; semantic nDCG@10 0.973; no foreign-workspace memory shown; no stale-only answer. Minimums leave room for about three queries, so a CPU's rounding cannot fail the run but a ranking regression does.",
+  "checks": [
+    {"table": "by_size_mode", "cell": "0/hybrid", "metric": "recall@5", "min": 0.9},
+    {"table": "by_size_mode", "cell": "0/hybrid", "metric": "ndcg@10", "min": 0.87},
+    {"table": "by_size_mode", "cell": "0/hybrid", "metric": "answer_visible", "min": 0.9},
+    {"table": "by_size_mode", "cell": "0/semantic", "metric": "ndcg@10", "min": 0.9},
+    {"table": "by_size_mode", "cell": "0/hybrid", "metric": "foreign_visible", "max": 0.0},
+    {"table": "by_size_mode", "cell": "0/semantic", "metric": "foreign_visible", "max": 0.0},
+    {"table": "by_size_mode", "cell": "0/hybrid", "metric": "stale_only", "max": 0.13}
+  ]
+}

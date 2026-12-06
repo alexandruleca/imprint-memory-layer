@@ -201,13 +201,25 @@ class RootNotApproved(ValueError):
         self.workspace, self.root, self.overlaps = workspace, root, overlaps
 
 
-def enqueue(command: str, body: dict | None) -> str:
+class FirstRootNotConfirmed(ValueError):
+    """An ingest or refresh, named only by its arguments, into a workspace
+    without approved roots, which the person did not confirm: it would give
+    the workspace its first root (ADR 0386)."""
+
+    def __init__(self, workspace: str):
+        super().__init__(f'Workspace {workspace!r} has no approved folder yet, and only the person gives it its first: '
+                         'approve one with imprint workspace roots add <directory> or on the dashboard, '
+                         'or run the command in a terminal.')
+        self.workspace = workspace
+
+
+def enqueue(command: str, body: dict | None, *, first_root: bool = False) -> str:
     """Queue a job and return its ID, which is an identical waiting job's
     when there is one (see ``submit``)."""
-    return submit(command, body)["job_id"]
+    return submit(command, body, first_root=first_root)["job_id"]
 
 
-def submit(command: str, body: dict | None, workspace: str | None = None) -> dict:
+def submit(command: str, body: dict | None, workspace: str | None = None, *, first_root: bool = False) -> dict:
     """Queue a job, or merge it into an identical job that is still waiting.
 
     Returns ``{"job_id", "merged"}``. Identical means the same command, the
@@ -216,18 +228,24 @@ def submit(command: str, body: dict | None, workspace: str | None = None) -> dic
     queues a single follow-up, because the running job may have read its
     inputs before whatever prompted the new request (ADR 0068).
     ``workspace`` overrides the body's and the active workspace (a retry
-    runs in the workspace of the job it repeats).
+    runs in the workspace of the job it repeats). ``first_root``: the person
+    confirmed this job (the dashboard's secret), so an ingest or refresh may
+    give a workspace without approved roots its first root, as a command in
+    a terminal does; without it that root needs approval first (ADR 0386).
     """
     _init_db()
     # Capture the workspace now, rather than when this job eventually runs.
-    from .workspace_policy import unapproved_root, workspace_name
+    from .workspace_policy import has_roots, unapproved_root, workspace_name
     workspace = workspace_name(workspace or (body or {}).get('workspace'))
     # The dashboard names the path in `dir` (see build_command_args). Argv the
-    # CLI passes through is checked when the job runs, as a direct call would be.
+    # CLI passes through is checked when the job runs, as a direct call would be,
+    # but it gives no workspace its first root unless the person confirmed it.
     if command in ("ingest", "refresh") and (body or {}).get("dir"):
-        refused = unapproved_root(body["dir"], workspace)
+        refused = unapproved_root(body["dir"], workspace, bind_first=first_root)
         if refused:
             raise RootNotApproved(**refused)
+    elif command in ("ingest", "refresh") and not first_root and not has_roots(workspace):
+        raise FirstRootNotConfirmed(workspace)
     body = {**(body or {}), "_workspace": workspace}
     key = dedupe_key(command, body)
     with _db_lock, _connect() as conn:
@@ -505,7 +523,7 @@ class NotRetryable(ValueError):
     background work, which resumes by itself."""
 
 
-def resubmit(job_id: str) -> dict:
+def resubmit(job_id: str, *, first_root: bool = False) -> dict:
     """Queue a finished job again: the same command and arguments in the
     workspace it ran in. It goes through ``submit``, so it joins an
     identical waiting job instead of queueing a second one (ADR 0068).
@@ -523,7 +541,8 @@ def resubmit(job_id: str) -> dict:
         with _connect() as conn:
             if conn.execute("SELECT 1 FROM browser_files WHERE digest=?", (body["file_digest"],)).fetchone() is None:
                 raise NotRetryable(BROWSER_FILE_GONE + ".")
-    return {**submit(job["command"], body, workspace=job["body"].get("_workspace")), "retry_of": job_id}
+    return {**submit(job["command"], body, workspace=job["body"].get("_workspace"), first_root=first_root),
+            "retry_of": job_id}
 
 
 def cancel(job_id: str) -> dict:
@@ -609,6 +628,13 @@ def _schedule_sigkill(pgid: int | None, pid: int | None, delay: float = 3.0) -> 
 
 # ── Startup recovery ───────────────────────────────────────────
 
+# Queue commands whose process holds the queue lock while it runs (the Go
+# CLI's acquireOrEnqueue, or queue_lock.acquire in Python).
+LOCKED_COMMANDS = frozenset({"ingest", "refresh", "ingest-url", "refresh-urls", "learn", "retag", "scrub",
+                             "upkeep", "organize", "associate-projects", "apply-placements",
+                             "transcribe-recording", "browser-capture", BACKGROUND})
+
+
 def recover_on_startup() -> None:
     """Mark orphaned ``running`` rows as failed and clear stale lock files.
 
@@ -625,10 +651,17 @@ def recover_on_startup() -> None:
         rows = conn.execute("SELECT id, pid, command FROM jobs WHERE status='running'").fetchall()
     if any(row["command"] == BACKGROUND for row in rows):
         queue_lock.release(queue_lock.acquire("recover", "", block=False))
+    # A job of a command that runs holding the lock is an orphan when nothing
+    # holds it, even if its PID is alive: after a reboot or a crash another
+    # process may carry that PID. Other commands (settings, export, the
+    # dialogs' wipe, migrate and workspace) never take it, so for them only
+    # the PID tells.
+    queue_lock.clear_stale()
+    unheld = not queue_lock.held()
     with _db_lock, _connect() as conn:
         for row in rows:
             pid = row["pid"]
-            alive = is_alive(pid)
+            alive = is_alive(pid) and not (unheld and row["command"] in LOCKED_COMMANDS)
             if row["command"] == BACKGROUND:
                 conn.execute(
                     "UPDATE jobs SET status='yielded', error=?, ended_at=? WHERE id=?",
@@ -642,21 +675,29 @@ def recover_on_startup() -> None:
         # A run inserted but never started; the dispatcher inserts its own.
         conn.execute("UPDATE jobs SET status='cancelled', error=?, ended_at=? WHERE status='queued' AND command=?",
                      ("api_restart", now, BACKGROUND))
-    queue_lock.clear_stale()
     collect_browser_files()
 
 
 # ── Dispatcher ─────────────────────────────────────────────────
 
 _dispatcher_wake: asyncio.Event | None = None
+# Pause after a dispatcher pass fails, before the next one.
+DISPATCH_RETRY_SECONDS = 5.0
 _dispatcher_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _notify_dispatcher() -> None:
+    """Wake the dispatcher for a job just stored. Without a running loop
+    (the server stopped, or none started here) there is nothing to wake:
+    the job stays queued and the next dispatcher's first pass takes it."""
     loop = _dispatcher_loop
     ev = _dispatcher_wake
-    if loop is not None and ev is not None:
+    if loop is None or ev is None or loop.is_closed():
+        return
+    try:
         loop.call_soon_threadsafe(ev.set)
+    except RuntimeError:  # the loop closed after the check
+        pass
 
 
 async def reaper_loop(interval: float = 5.0) -> None:
@@ -700,21 +741,30 @@ async def dispatcher_loop(after_job=None) -> None:
     terminal_job = False
 
     while True:
-        job = _next_queued()
-        if job is not None:
-            await _run_logged(job, after_job)
-            _background["due"] = 0.0  # it may have stored memories to tag
-            continue
+        try:
+            job = _next_queued()
+            if job is not None:
+                await _run_logged(job, after_job)
+                _background["due"] = 0.0  # it may have stored memories to tag
+                continue
 
-        # A job started in a terminal may have stored memories as well.
-        holder = queue_lock.read_holder()
-        if holder is not None and not holder.get("preemptible"):
-            terminal_job = True
-        elif terminal_job:
-            terminal_job = False
-            _background["due"] = 0.0
+            # A job started in a terminal may have stored memories as well.
+            holder = queue_lock.read_holder()
+            if holder is not None and not holder.get("preemptible"):
+                terminal_job = True
+            elif terminal_job:
+                terminal_job = False
+                _background["due"] = 0.0
 
-        if await _run_background_if_due(after_job):
+            if await _run_background_if_due(after_job):
+                continue
+        except Exception as error:  # noqa: BLE001 - one failed pass must not end the queue
+            # A busy or failing queue database, or a lock file that cannot be
+            # read: the loop ended for good before, and nothing ran again
+            # until the dashboard restarted. Say so and try again shortly.
+            print(f"[imprint] the queue's dispatcher failed a pass ({error!r}); trying again in "
+                  f"{DISPATCH_RETRY_SECONDS:.0f} s", file=sys.stderr, flush=True)
+            await asyncio.sleep(DISPATCH_RETRY_SECONDS)
             continue
 
         _dispatcher_wake.clear()
@@ -747,7 +797,7 @@ def _next_queued() -> dict | None:
     # background tagging run left by an earlier server) does not count: the
     # job's own lock acquisition stops it.
     holder = queue_lock.read_holder()
-    if holder is not None and not holder.get("preemptible"):
+    if holder is not None and not holder.get("preemptible") and not queue_lock.clear_stale():
         return None
 
     with _db_lock, _connect() as conn:
@@ -856,7 +906,7 @@ def _startable_backlog() -> int | None:
         if conn.execute("SELECT 1 FROM jobs WHERE status='running' OR (status='queued' AND command!=?) LIMIT 1",
                         (BACKGROUND,)).fetchone():
             return None
-    if queue_lock.read_holder() is not None:
+    if queue_lock.read_holder() is not None and not queue_lock.clear_stale():
         return None
     pending = _work_total()
     if not pending or _held(pending):

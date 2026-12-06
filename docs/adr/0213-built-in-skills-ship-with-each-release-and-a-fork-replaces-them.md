@@ -3,9 +3,10 @@ title: ADR 0213 — Built-in skills ship with each release, and a fork replaces 
 description: Imprint ships its own skills read-only with each release and never syncs them; the user edits one by forking it into an ordinary skill of the same name that replaces the built-in on every device, and the Skills page says when a release changes a forked built-in.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-27
 - Scope: `imprint` and `imprint-tasks` ship; the short rules block that points to them is [ADR 0214](0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md).
+- Amended by: [ADR 0342](0342-only-the-person-changes-the-dispatchers-instructions-and-dispatched-sessions-change-no-skill.md) — a skill created over MCP with `imprint-dispatch`'s name is refused, and its fork's files change only through the person
 - Related: [ADR 0168](0168-skills-and-personas-are-kept-once-and-synced-to-paired-devices.md) (the registry), [ADR 0169](0169-skills-and-personas-are-written-into-the-folders-clients-read.md) (client folders), [ADR 0170](0170-skills-and-personas-reach-every-mcp-client-through-imprints-server.md) (skills through MCP), [ADR 0214](0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md) (the `imprint` skill)
 
 ## Context

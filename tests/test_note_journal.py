@@ -1,0 +1,267 @@
+"""Stored notes are journaled outside Qdrant (ADR 0399)."""
+from __future__ import annotations
+
+import sqlite3
+import time
+import unittest
+from contextlib import contextmanager, closing
+from unittest.mock import Mock, patch
+
+from httpx import Headers
+from qdrant_client import models as qm
+from qdrant_client.http.exceptions import UnexpectedResponse
+
+import test_indexing_retrieval as indexing
+from imprint import cli_restore, cli_scrub, config, note_journal, vectorstore as vs
+from imprint import workspace_policy as policy
+
+
+class NoteJournalTests(indexing.StorageTests):
+    def test_store_journals_a_note_and_replace_source_does_not(self):
+        mid = vs.store('We keep notes outside the vector index.', project='p', type='decision')
+        rows = note_journal.all_payloads()
+        self.assertEqual([row['mid'] for row in rows], [mid])
+        self.assertEqual(rows[0]['payload']['content'], 'We keep notes outside the vector index.')
+        self.assertEqual(rows[0]['embedding_identity'], config.embedding_identity())
+
+        client, coll = vs._ensure_collection()
+        chunk_mid = 'c' * 16
+        vs._persist_points(client, coll, [qm.PointStruct(
+            id=vs._point_uuid(chunk_mid),
+            vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'_mid': chunk_mid, 'content': 'chunk one', 'project': 'p', 'source': 'p/a.py',
+                     'source_format': 1, 'chunk_index': 0})], 'default')
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [mid])
+        self.assertFalse(note_journal.is_note({'content': 'x', 'source_format': 1, '_mid': 'a'}))
+
+    def test_delete_removes_the_journal_row(self):
+        mid = vs.store('A note that will be deleted.', project='p')
+        self.assertTrue(vs.delete(mid))
+        self.assertEqual(note_journal.all_payloads(), [])
+
+    def test_scrub_replaces_the_journal_with_the_redacted_mid(self):
+        secret = 'sk-ant-api03-' + ('a' * 95)
+        # Store skips redaction so scrub is the write that redacts (ADR 0060).
+        with patch('imprint.vectorstore._redacted', side_effect=lambda records, workspace: records):
+            mid = vs.store(f'Key is {secret}', project='p', type='finding')
+        self.assertIn(secret, note_journal.all_payloads()[0]['payload']['content'])
+        client, coll = vs._ensure_collection()
+        found = [(vs._point_uuid(mid), f'Key is [REDACTED:anthropic-key:{len(secret)}]')]
+        cli_scrub._rewrite_memories(client, coll, found, 'default')
+        rows = note_journal.all_payloads()
+        self.assertEqual(len(rows), 1)
+        self.assertNotEqual(rows[0]['mid'], mid)
+        self.assertIn('REDACTED', rows[0]['payload']['content'])
+        self.assertNotIn(secret, rows[0]['payload']['content'])
+
+    def test_restore_notes_reembeds_what_the_collection_lacks(self):
+        mids = [vs.store(f'Note {i} for restore.', project='p', type='decision') for i in range(3)]
+        client, coll = vs._ensure_collection()
+        client.delete(collection_name=coll, points_selector=qm.PointIdsList(
+            points=[vs._point_uuid(mid) for mid in mids]), wait=True)
+        self.assertEqual(note_journal.count(), 3)
+
+        preview = cli_restore.restore_notes(apply=False)
+        self.assertEqual(preview['missing'], 3)
+        self.assertEqual(preview['restored'], 0)
+        self.assertEqual(client.count(coll).count, 0)
+
+        with patch('imprint.queue_lock.acquire', return_value=3), \
+                patch('imprint.queue_lock.release'):
+            applied = cli_restore.restore_notes(apply=True)
+        self.assertEqual(applied['restored'], 3)
+        present = {pl['_mid'] for pl in vs._scroll_all(['_mid', 'content'])}
+        self.assertEqual(present, set(mids))
+
+    def test_restore_skips_a_different_embedding_identity(self):
+        mid = vs.store('Kept under another identity.', project='p')
+        with note_journal._writing('default') as conn:
+            conn.execute('UPDATE notes SET embedding_identity=? WHERE mid=?',
+                         ('other-model', mid))
+        with patch('imprint.queue_lock.acquire', return_value=3), \
+                patch('imprint.queue_lock.release'):
+            result = cli_restore.restore_notes(apply=True)
+        self.assertEqual(result['skipped_identity'], 1)
+        self.assertEqual(result['restored'], 0)
+
+    def test_retry_repairs_the_journal_without_reembedding(self):
+        text = 'Retry preserves the original classification.'
+        with patch.object(note_journal, 'upsert', side_effect=sqlite3.OperationalError('journal unavailable')):
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'journal unavailable'):
+                vs.store(text, project='p', type='decision')
+        with patch('imprint.embeddings.embed_document', side_effect=AssertionError('already embedded')):
+            mid = vs.store(text, project='p', type='bug')
+        row, = note_journal.all_payloads()
+        self.assertEqual((row['mid'], row['payload']['type']), (mid, 'decision'))
+
+    def test_delete_waits_for_the_journal_and_can_be_retried(self):
+        mid = vs.store('Delete only after the journal is clear.', project='p')
+        with patch.object(note_journal, 'forget', side_effect=sqlite3.OperationalError('journal unavailable')):
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'journal unavailable'):
+                vs.delete(mid)
+        self.assertEqual(note_journal.count(), 1)
+        self.assertTrue(vs.delete(mid))
+        self.assertEqual(note_journal.count(), 0)
+
+    def test_stricter_version_retires_the_older_journal_row(self):
+        before = 'Token is retention-fixture-value'
+        after = 'Token is [REDACTED:fixture:23]'
+        with patch('imprint.vectorstore._redacted', side_effect=lambda records, workspace: records):
+            old = vs.store(before, project='p', source='note')
+            new = vs.store(after, project='p', source='note')
+        self.assertNotEqual(old, new)
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [new])
+        self.assertEqual([p['_mid'] for p in vs._scroll_all(['_mid'])], [new])
+
+    def test_synced_stricter_version_retires_the_older_journal_row(self):
+        before = 'Token is retention-fixture-value'
+        after = 'Token is [REDACTED:fixture:23]'
+        old = vs.store(before, project='p', source='note')
+        new = vs._make_id(after, 'p', 'note')
+        received = self.received(new, content=after, project='p', source='note')
+        self.assertEqual(vs.store_batch_precomputed([received]), (1, 0, 0))
+        self.assertNotEqual(old, new)
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [new])
+        self.assertEqual([p['_mid'] for p in vs._scroll_all(['_mid'])], [new])
+
+    def test_restore_redacts_a_legacy_journal_row_before_embedding(self):
+        content = 'Token is retention-fixture-value'
+        mid = vs._make_id(content, 'p', '')
+        note_journal.upsert([{'_mid': mid, 'content': content, 'project': 'p', 'source': ''}])
+        clean = 'Token is [REDACTED:fixture:23]'
+        with patch('imprint.queue_lock.acquire', return_value=3), patch('imprint.queue_lock.release'), \
+                patch('imprint.redaction.redact_all', return_value=[clean]), \
+                patch('imprint.embeddings.embed_documents_batch', return_value=[[1., 0., 0.]]) as embed:
+            self.assertEqual(cli_restore.restore_notes(apply=True)['restored'], 1)
+        embed.assert_called_once_with([clean])
+        row, = note_journal.all_payloads()
+        self.assertEqual(row['payload']['content'], clean)
+        self.assertNotEqual(row['mid'], mid)
+        point, = vs._scroll_all(['_mid', 'content'])
+        self.assertEqual(point, {'_mid': row['mid'], 'content': clean})
+
+    def test_restore_rechecks_the_journal_after_embedding(self):
+        content = 'An old note is removed while recovery is running.'
+        mid = vs._make_id(content, 'p', '')
+        note_journal.upsert([{'_mid': mid, 'content': content, 'project': 'p', 'source': ''}])
+
+        def embed(texts):
+            self.assertEqual(texts, [content])
+            note_journal.forget([mid])
+            return [[1., 0., 0.]]
+
+        with patch('imprint.queue_lock.acquire', return_value=3), patch('imprint.queue_lock.release'), \
+                patch('imprint.embeddings.embed_documents_batch', side_effect=embed):
+            self.assertEqual(cli_restore.restore_notes(apply=True)['restored'], 0)
+        self.assertEqual(list(vs._scroll_all(['_mid'])), [])
+        self.assertEqual(note_journal.count(), 0)
+
+    def test_forget_erases_the_fixture_from_the_database_and_wal(self):
+        content = 'unique journal delete fixture for on-disk verification'
+        mid = vs.store(content, project='p')
+        db = note_journal.notes_db_path()
+        with closing(sqlite3.connect(db)) as kept_open:
+            self.assertTrue(content.encode() in db.read_bytes())
+            self.assertEqual(note_journal.forget([mid]), 1)
+            self.assertEqual(kept_open.execute('SELECT COUNT(*) FROM notes').fetchone()[0], 0)
+            self.assertFalse(content.encode() in db.read_bytes())
+            wal = db.with_name(db.name + '-wal')
+            self.assertTrue(not wal.exists() or wal.stat().st_size == 0)
+
+    def test_a_busy_wal_truncate_after_forget_does_not_raise(self):
+        """Overlapping forgets: a busy truncate after COMMIT must not strand
+        the caller before the Qdrant delete runs."""
+        mid = vs.store('Busy truncate must not fail the forget.', project='p')
+        with patch.object(note_journal, '_truncate_wal'):
+            self.assertEqual(note_journal.forget([mid]), 1)
+        self.assertEqual(note_journal.count(), 0)
+
+        conn = Mock()
+        conn.execute.return_value.fetchone.return_value = (1,)  # always busy
+        started = time.monotonic()
+        note_journal._truncate_wal(conn, timeout=0.05)
+        self.assertGreaterEqual(time.monotonic() - started, 0.04)
+        self.assertTrue(conn.execute.called)
+
+    def test_rebuild_materialises_rows_before_taking_the_writer_lock(self):
+        """Scrolling (or any slow producer) must not hold the journal lock."""
+        mid = vs.store('Kept until rebuild replaces the journal.', project='p')
+        order = []
+
+        def slow_payloads():
+            order.append('produce')
+            yield {'_mid': mid, 'content': 'rebuilt note', 'project': 'p', 'source': ''}
+            order.append('produce-done')
+
+        real_writing = note_journal._writing
+
+        @contextmanager
+        def watching(workspace, *, truncate=False):
+            order.append('lock')
+            with real_writing(workspace, truncate=truncate) as conn:
+                yield conn
+
+        with patch.object(note_journal, '_writing', watching):
+            note_journal.rebuild(slow_payloads())
+        self.assertEqual(order, ['produce', 'produce-done', 'lock'])
+        rows = note_journal.all_payloads()
+        self.assertEqual([row['mid'] for row in rows], [mid])
+        self.assertEqual(rows[0]['payload']['content'], 'rebuilt note')
+
+    def test_rebuild_does_not_resurrect_a_forget_or_erase_a_concurrent_store(self):
+        kept = vs.store('Still in the collection after rebuild.', project='p')
+        gone = vs.store('Forgotten after the scan started.', project='p')
+
+        def scanned():
+            yield {'_mid': kept, 'content': 'Still in the collection after rebuild.',
+                   'project': 'p', 'source': ''}
+            yield {'_mid': gone, 'content': 'Forgotten after the scan started.',
+                   'project': 'p', 'source': ''}
+            # Interleaved after rebuild's pre-scan journal snapshot.
+            note_journal.forget([gone])
+            note_journal.upsert([{'_mid': 'side', 'content': 'stored during the scroll',
+                                  'project': 'p', 'source': ''}])
+
+        note_journal.rebuild(scanned(), alive={kept})
+        mids = sorted(row['mid'] for row in note_journal.all_payloads())
+        self.assertEqual(mids, sorted([kept, 'side']))
+        self.assertNotIn(gone, mids)
+
+    def test_restore_skips_a_purge_excluded_note_and_restores_its_neighbours(self):
+        kept = vs.store('Eligible neighbour for restore.', project='p', type='decision',
+                        source='keep/a.md')
+        blocked = vs.store('Excluded after purge.', project='p', type='decision',
+                           source='gone/secret.md')
+        client, coll = vs._ensure_collection()
+        client.delete(collection_name=coll, points_selector=qm.PointIdsList(
+            points=[vs._point_uuid(kept), vs._point_uuid(blocked)]), wait=True)
+        policy.exclude('gone/secret.md', 'source', False, 'default')
+        with patch('imprint.queue_lock.acquire', return_value=3), \
+                patch('imprint.queue_lock.release'):
+            result = cli_restore.restore_notes(apply=True)
+        self.assertEqual(result['skipped_excluded'], 1)
+        self.assertEqual(result['restored'], 1)
+        present = {pl['_mid'] for pl in vs._scroll_all(['_mid'])}
+        self.assertEqual(present, {kept})
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
+
+    def test_restore_names_set_aside_steps_when_the_collection_is_damaged(self):
+        vs.store('Needs recovery guidance.', project='p')
+        err = UnexpectedResponse(500, 'Internal Server Error', b'internal error', Headers())
+        with patch.object(vs, '_scroll_all', side_effect=err):
+            preview = cli_restore.restore_notes(apply=False)
+        self.assertIn('qdrant_set_aside', preview['error'])
+        self.assertIn('imprint server stop', preview['error'])
+        self.assertIn('restore --notes --apply', preview['error'])
+
+    def test_restore_does_not_advise_set_aside_for_an_auth_error(self):
+        vs.store('Auth failure is not index damage.', project='p')
+        err = UnexpectedResponse(403, 'Forbidden', b'forbidden', Headers())
+        with patch.object(vs, '_scroll_all', side_effect=err):
+            preview = cli_restore.restore_notes(apply=False)
+        self.assertNotIn('qdrant_set_aside', preview['error'])
+        self.assertIn('API key', preview['error'])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -15,7 +15,10 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Timestamp } from "@/components/timestamp";
 import { GitHubUsage } from "@/components/agents/board/github-usage";
-import { getDispatch, setConfigValue, setDispatch, stopDispatched, type DispatchRole, type DispatchRun, type DispatchStatus } from "@/lib/api";
+import {
+  canActForPerson, getDispatch, refreshDispatch, setConfigValue, setDispatch, stopDispatched,
+  type DispatchRole, type DispatchRun, type DispatchStatus,
+} from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 
@@ -93,6 +96,10 @@ type Symptom = NonNullable<DispatchStatus["symptoms"]>[number];
  * its branch is not pushed; a symptom without a cause is a group of its own. */
 type SymptomGroup = { key: string; kind: string; cause: string | null; action: string | null; items: Symptom[] };
 
+function isUnknownLanding(item: { kind: string; cause?: string | null }): boolean {
+  return item.kind === "not_landed" && item.cause === "unknown here";
+}
+
 function groupSymptoms(symptoms: Symptom[]): SymptomGroup[] {
   const groups = new Map<string, SymptomGroup>();
   for (const s of symptoms) {
@@ -101,8 +108,9 @@ function groupSymptoms(symptoms: Symptom[]): SymptomGroup[] {
     group.items.push(s);
     groups.set(key, group);
   }
-  // The largest first; a sort is stable, so single symptoms keep the API's order.
-  return [...groups.values()].sort((a, b) => b.items.length - a.items.length);
+  // Inconclusive landing answers go last, even when they outnumber actionable symptoms.
+  return [...groups.values()].sort((a, b) => Number(isUnknownLanding(a)) - Number(isUnknownLanding(b))
+    || b.items.length - a.items.length);
 }
 
 /** Groups' Task ids as chips that open the Task, the first few, then "+N more". */
@@ -112,11 +120,15 @@ function TaskChips({ items, onOpen, limit = 8 }: { items: Symptom[]; onOpen: (ta
   return (
     <ul className="flex flex-wrap items-center gap-1" aria-label="Tasks">
       {shown.map((s) => s.task && (
-        <li key={s.id}>
+        <li key={s.id} className="flex items-center gap-1">
           <button type="button" title={s.title} onClick={() => onOpen(s.task!)}
             className="rounded-md border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-foreground/30 hover:bg-muted">
             {s.task}
           </button>
+          {s.links?.map((link) => (
+            <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer"
+              className="px-1 text-[11px] underline underline-offset-2">{link.label}</a>
+          ))}
         </li>
       ))}
       {items.length > limit && (
@@ -323,11 +335,12 @@ function Part({ title, count, children }: { title: string; count?: number; child
  */
 export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: string) => void }) {
   // The clients are checked again when the strip first opens, then hourly by the server (ADR 0222).
+  // The check is the person's POST (ADR 0367): a page that can only read shows the last one.
   const checked = useRef(false);
   const status = useCached<DispatchStatus>("tasks-dispatch", () => {
-    const refresh = !checked.current;
+    const refresh = !checked.current && canActForPerson();
     checked.current = true;
-    return getDispatch(refresh);
+    return refresh ? refreshDispatch() : getDispatch();
   }, { refreshInterval: 5000 });
   const [saving, setSaving] = useState(false);
   // A role switch the person marks temporary: a stopgap with what restores it (ADR 0331).
@@ -412,7 +425,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
   const ended = data.recent.filter((run) => run.ended_at !== null);
   const symptoms = data.symptoms ?? [];
   const groups = groupSymptoms(symptoms);
-  const notLanded = symptoms.filter((s) => s.kind === "not_landed").length;
+  const notLanded = symptoms.filter((s) => s.kind === "not_landed" && !isUnknownLanding(s)).length;
   const paused = roles.includes("work") ? data.paused ?? [] : [];
   const notes = data.role_client_notes ?? [];
   const githubNotes = data.github?.notes ?? [];
@@ -420,7 +433,9 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
   const setupShown = (data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone);
   const waiting = roles.length > 0 ? data.waiting ?? [] : [];
   const workIdle = roles.includes("work") && data.autonomy === "off";
-  const attention = symptoms.length + paused.length + notes.length + githubNotes.length + failedSetup.length + (workIdle ? 1 : 0);
+  const claimHold = roles.length > 0 ? data.claim_hold : null;
+  const attention = symptoms.length + paused.length + notes.length + githubNotes.length + failedSetup.length
+    + (workIdle ? 1 : 0) + (claimHold ? 1 : 0);
   const first = data.running[0];
 
   const toggle = (
@@ -626,6 +641,9 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
 
             {attention > 0 && (
               <Part title="Needs a look" count={attention}>
+                {claimHold && (
+                  <p className="text-xs text-amber-700 dark:text-amber-300">Dispatched claims on hold · {claimHold}</p>
+                )}
                 {workIdle && (
                   <p className="text-xs text-amber-700 dark:text-amber-300">
                     Agents take nothing unasked in this workspace, so Work starts nothing.
@@ -662,7 +680,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                           <div className="grid min-w-0 gap-1">
                             <div>
                               <span className="font-medium text-foreground">
-                                {g.kind === "not_landed" ? `Not landed: ${g.cause}` : capital(g.cause)}
+                                {g.kind === "not_landed" && !isUnknownLanding(g) ? `Not landed: ${g.cause}` : capital(g.cause)}
                               </span>
                               {g.action && <span className="text-muted-foreground"> · {g.action}</span>}
                             </div>

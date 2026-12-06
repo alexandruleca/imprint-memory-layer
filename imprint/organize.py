@@ -408,7 +408,7 @@ def write_profile(llm, workspace: str, project: str) -> str | None:
     text = f'Project profile: {project}\n\n{profile}' + (f'\n\nMain topics: {", ".join(topics)}' if topics else '')
     source = PROFILE_SOURCE + project
     vs.delete_by_source(source, workspace, project=project, propagate='own')
-    vs.store(content=text, project=project, type='summary', source=source, workspace=workspace)
+    vs.store(content=text, project=project, type='summary', source=source, workspace=workspace, origin='model-summary')
     with _db() as conn:
         conn.execute('INSERT OR REPLACE INTO profiled VALUES (?,?,?)',
                      (workspace, project, _project_counts(workspace).get(project, 0)))
@@ -757,7 +757,12 @@ def propose_guidelines(llm, *, should_stop=None) -> dict:
         conflict = ([{'id': target_id, 'reason': _statement(answer.get('reason'))}]
                     if answer.get('contradicts') is True and target['state'] == 'active' else [])
         if base is not None:
-            core_memories.update(base['id'], text=text, covers=covers)
+            try:
+                # Only the proposal this pass read: one the person approved
+                # meanwhile keeps the text they approved (ADR 0382).
+                core_memories.update(base['id'], text=text, covers=covers, version=base['updated_at'])
+            except core_memories.Changed:
+                continue
             if conflict:
                 core_memories.flag_conflict(base['id'], target_id, conflict[0]['reason'])
             made += 1
@@ -885,19 +890,39 @@ def _pairs(items) -> list[tuple[str, str]]:
     return pairs
 
 
+def _shown(item: dict) -> float | None:
+    """The version of a proposal a decision was made on (ADR 0382): its
+    ``updated_at`` as the page showed it, or None when not given."""
+    version = item.get('updated_at')
+    if version is None:
+        return None
+    if type(version) not in (int, float) or version != version:
+        raise ValueError('updated_at is the version the decision was made on, a number')
+    return float(version)
+
+
 def decide(workspace: str, items: list[dict], accept: bool) -> dict:
     """Accept or reject proposals. Accepting moves the source to its target
-    with a placement rule (ADR 0036); a refused move leaves it pending."""
+    with a placement rule (ADR 0036); a refused move leaves it pending. An
+    item that names the version it was decided on (``updated_at``) is
+    decided only while the proposal is still that version; otherwise it
+    fails with the code ``changed`` and stays pending (ADR 0382)."""
     from .projects import run_move
     ws = _workspace(workspace)
+    pairs = _pairs(items)
+    versions = [_shown(item) for item in items]
     done, failed = 0, []
-    for origin, source in _pairs(items):
+    for (origin, source), shown in zip(pairs, versions):
         item = {'origin': origin, 'source': source}
         with _db() as conn:
             row = conn.execute("SELECT * FROM proposals WHERE workspace=? AND origin=? AND source=? AND status='pending'",
                                (ws, origin, source)).fetchone()
         if row is None:
             failed.append({**item, 'error': 'no pending proposal'})
+            continue
+        if shown is not None and float(row['updated_at'] or 0) != shown:
+            failed.append({**item, 'error': 'It changed after it was shown: read it again before you decide',
+                           'code': 'changed'})
             continue
         if accept:
             # The memories may sit in a catch-all their origin was placed into.
@@ -914,8 +939,12 @@ def decide(workspace: str, items: list[dict], accept: bool) -> dict:
                 failed.append({**item, 'error': str(error)})
                 continue
         with _db() as conn:
-            conn.execute('UPDATE proposals SET status=?, decided_at=?, updated_at=? WHERE workspace=? AND origin=? AND source=?',
+            # What is recorded is the version decided on, read above: a
+            # revision a paired device sent meanwhile does not take its place.
+            conn.execute('UPDATE proposals SET status=?, decided_at=?, updated_at=?, target=?, method=?, evidence=?, '
+                         'preview=?, chunks=?, strength=? WHERE workspace=? AND origin=? AND source=?',
                          ('accepted' if accept else 'rejected', time.time(), _stamp(conn, ws, origin, source),
+                          row['target'], row['method'], row['evidence'], row['preview'], row['chunks'], row['strength'],
                           ws, origin, source))
         done += 1
     return {'decided': done, 'failed': failed}

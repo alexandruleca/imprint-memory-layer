@@ -57,22 +57,30 @@ def extras_offered() -> dict[str, bool]:
     (``core``: ADR 0129). A device that does not offer one is sent none of
     it: its importer would refuse the dataset. ``core_tiers``: this device
     tells guidelines from recorded core memories (ADR 0143). ``deletions``:
-    it swaps deletions after the manifests (ADR 0176)."""
+    it swaps deletions after the manifests (ADR 0176). ``fact_ends``: it can
+    update the end of a fact it already holds."""
     from . import recording_sync
     return {**{dataset: True for dataset in EXTRAS}, 'recordings': recording_sync.enabled(),
-            'core_tiers': True, 'deletions': True}
+            'core_tiers': True, 'deletions': True, 'fact_ends': True}
+
+
+def paired_datasets() -> frozenset:
+    """The record datasets this device takes from a paired device: memories,
+    facts and the extras its own handshake offers (``extras_offered``), and
+    no others, whatever the other device sends."""
+    offered = extras_offered()
+    return frozenset(('memories', 'facts')) | {dataset for dataset in EXTRAS if offered.get(dataset)}
 
 
 def extras_of(snapshot: dict) -> frozenset:
-    """The extra datasets a peer's handshake offers, and ``deletions`` when
-    it swaps deletions. Core memories go only to a peer that tells
+    """The extra datasets and capabilities a peer's handshake offers.
+    Core memories go only to a peer that tells
     guidelines from records: an older one would hand every record to its
     sessions as an approved core memory (ADR 0143)."""
     offered = {dataset for dataset in EXTRAS if snapshot.get(dataset) is True}
     if snapshot.get('core_tiers') is not True:
         offered.discard('core')
-    if snapshot.get('deletions') is True:
-        offered.add('deletions')
+    offered.update(feature for feature in ('deletions', 'fact_ends') if snapshot.get(feature) is True)
     return frozenset(offered)
 MANIFEST_BYTES = 256 * 1024 * 1024
 
@@ -88,9 +96,9 @@ def _source_key(meta: dict) -> str:
 def manifest(workspace: str) -> dict[str, dict[str, float]]:
     """Every record sync can change, by key, with the version the importer
     compares: a memory's classification stamp (ADR 0051), a snapshot's update
-    time. Facts only exist or not. Fields the importer never overwrites are
-    left out, so records that differ only in those are not sent again and
-    again. Reads no vectors."""
+    time, or a fact's end time (zero while open). Fields the importer never
+    overwrites are left out, so records that differ only in those are not
+    sent again and again. Reads no vectors."""
     from . import source_snapshots
     from . import vectorstore as vs
 
@@ -109,9 +117,13 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
         kg = None
     if kg is not None:
         with kg._connection(workspace) as conn:
-            for row in conn.execute('SELECT subject, predicate, object, valid_from FROM facts'):
-                facts[_fact_key(row)] = 0.0
-    sources = {_source_key(meta): float(meta['updated_at']) for meta in source_snapshots.list_metadata(workspace)}
+            for row in conn.execute('SELECT subject, predicate, object, valid_from, ended FROM facts'):
+                key = _fact_key(row)
+                facts[key] = max(facts.get(key, 0.0), row['ended'] or 0.0)
+    # A source a purge excluded is not offered, even while an interrupted
+    # purge left its snapshot here (ADR 0015).
+    sources = {_source_key(meta): float(meta['updated_at'])
+               for meta in source_snapshots.shareable(source_snapshots.list_metadata(workspace), workspace)}
     # Core memories, skills and personas belong to no workspace: every
     # paired workspace carries them.
     from . import core_memories, organize, placement_sync, recording_sync, registry, tasks
@@ -121,9 +133,13 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
             'tasks': tasks.sync_manifest(workspace)}
 
 
-def digest(local: dict) -> str:
-    """One hash of a manifest: equal when nothing sync can change differs."""
+def digest(local: dict, *, fact_ends: bool = False) -> str:
+    """Hash the manifest and whether an existing fact's end can be updated."""
     h = hashlib.sha256()
+    if fact_ends:
+        # An upgrade can make an end transferable even when the keys and
+        # versions are the same as in the previous exchange.
+        h.update(b'fact_ends\x00')
     for dataset in DATASETS:
         entries = local.get(dataset, {})
         for key in sorted(entries):
@@ -136,6 +152,18 @@ def wanted(local: dict, remote: dict) -> dict[str, list[str]]:
     return {dataset: sorted(key for key, version in local.get(dataset, {}).items()
                             if key not in remote.get(dataset, {}) or version > remote[dataset][key])
             for dataset in DATASETS}
+
+
+def withhold(keys: dict[str, list[str]], withheld: dict) -> dict[str, list[str]]:
+    """The keys to send without what the other device refused
+    (``sync_deletions.withheld``, ADR 0365): a memory, and its wait for
+    tagging; a recording, and its audio."""
+    memories, recordings = withheld.get('memories') or set(), withheld.get('recordings') or set()
+    if not memories and not recordings:
+        return keys
+    return {**keys, 'memories': [key for key in keys.get('memories', []) if key not in memories],
+            'backlog': [key for key in keys.get('backlog', []) if key not in memories],
+            'recordings': [key for key in keys.get('recordings', []) if key.split('#', 1)[0] not in recordings]}
 
 
 def encode(local: dict) -> str:
@@ -238,7 +266,10 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
     wanted_sources = set(keys.get('sources', []))
     for meta in source_snapshots.list_metadata(workspace):
         if _source_key(meta) in wanted_sources:
-            yield _stream(snapshot=list(source_snapshots.export_parts(workspace, [meta])))
+            # Nothing, when a purge excluded the source after the manifests were swapped.
+            parts = list(source_snapshots.export_parts(workspace, [meta]))
+            if parts:
+                yield _stream(snapshot=parts)
 
     if keys.get('core'):
         from . import core_memories
@@ -281,38 +312,87 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
 
 async def reconcile(channel, workspace: str, local: dict, *, provider: bool, provider_sends: bool,
                     consumer_sends: bool, cancel: asyncio.Event, result: dict, storing: bool = False,
-                    extras: frozenset = frozenset()):
+                    extras: frozenset = frozenset(), pair: str = ''):
     """Swap manifests, then send what the other device lacks: the provider's
     records first, then the consumer's. Yields ``progress`` events, and a
     ``storing`` status while either side stores a chunk; sets
     ``result['received']`` to what this side stored. ``storing``: the other
     device takes ``storing`` frames (``storing_offered``). ``extras``: the
-    extra datasets it exchanges (``extras_of``); of the others none are sent."""
+    extra datasets it exchanges (``extras_of``); of the others none are sent.
+    ``pair``: the pairing's id, under which this device keeps what it
+    refuses from the other device (``sync_deletions.refuse``)."""
+    if 'fact_ends' not in extras:
+        # A previous release imports new facts but cannot update an existing
+        # fact's end. Keep its membership-only comparison on both sides.
+        local = {**local, 'facts': dict.fromkeys(local.get('facts', {}), 0.0)}
     if provider:
         await channel.send({'kind': 'manifest', 'data': encode(local)})
         remote = decode((await channel.recv(timeout=WAIT)).get('data'))
     else:
         remote = decode((await channel.recv(timeout=WAIT)).get('data'))
         await channel.send({'kind': 'manifest', 'data': encode(local)})
+    withheld: dict[str, set[str]] = {}
     if 'deletions' in extras:
         # ADR 0176: each device names, of the other's own manifest, what it
         # deleted, in the direction data may flow. Nothing it lacks is named.
         from . import sync_deletions
         sends, receives = (provider_sends, consumer_sends) if provider else (consumer_sends, provider_sends)
         mine = await asyncio.to_thread(sync_deletions.doomed, workspace, local, remote) if sends else {}
+        # Beside them, when each deleted copy was recorded (ADR 0353). An older
+        # release reads only ``data``, and sends no ``copies``: its deletions
+        # are compared by their time, as before.
+        copies = await asyncio.to_thread(sync_deletions.copies_of, workspace, mine) if mine else {}
         message = {'kind': 'deletions', 'data': encode(mine)}
+        if any(copies.values()):
+            message['copies'] = encode(copies)
+        # What it receives and does not ask the other device to delete, it
+        # names as refused: all its deletions when it only receives, else
+        # those it keeps only as refusals. The other device keeps its copies
+        # and stops offering them (ADR 0365). A deletion kept only as a
+        # refusal never goes in ``data``: a device that applied it would
+        # record it already expired, and take the memory back from another.
+        refused: dict[str, dict[str, float]] = {}
+        if receives:
+            kept = await asyncio.to_thread(sync_deletions.doomed, workspace, local, remote, refusals=True)
+            refused = {dataset: {key: when for key, when in keys.items() if key not in mine.get(dataset, {})}
+                       for dataset, keys in kept.items()}
+        refused_here = await asyncio.to_thread(sync_deletions.copies_of, workspace, refused,
+                                               refusals=True) if refused else {}
+        # Kept for the pairing while this device only receives; once it also
+        # sends, its deletions reach the other device and nothing is kept.
+        # Only the datasets both devices exchange are refreshed, and a key the
+        # other device does not list now keeps its refusal (ADR 0385).
+        refuses = receives and not sends
+        if refuses:
+            exchanged = [dataset for dataset in sync_deletions.DATASETS
+                         if dataset not in sync_deletions.DEVICE_WIDE or dataset in extras]
+            await asyncio.to_thread(sync_deletions.refuse, workspace, pair, refused, refused_here,
+                                    datasets=exchanged, held=local)
+        elif pair:
+            await asyncio.to_thread(sync_deletions.stop_refusing, pair)
+        if any(refused.values()):
+            # An older sender reads neither field and keeps sending them.
+            message['refused'] = encode(refused)
+            if any(refused_here.values()):
+                message['refused_copies'] = encode(refused_here)
         if provider:
             await channel.send(message)
-            theirs = decode((await channel.recv(timeout=WAIT)).get('data'))
+            frame = await channel.recv(timeout=WAIT)
         else:
-            theirs = decode((await channel.recv(timeout=WAIT)).get('data'))
+            frame = await channel.recv(timeout=WAIT)
             await channel.send(message)
-        # The other device deletes those, or sends them back when its copy is newer.
+        theirs = decode(frame.get('data'))
+        their_copies = decode(frame['copies']) if frame.get('copies') is not None else {}
+        their_refusals = decode(frame['refused']) if frame.get('refused') is not None else {}
+        refused_copies = decode(frame['refused_copies']) if frame.get('refused_copies') is not None else {}
+        # The other device deletes those, or sends them back when its copy is
+        # newer; what this one refuses comes only when the other's copy is newer.
+        named = {dataset: {**mine.get(dataset, {}), **refused.get(dataset, {})} for dataset in DATASETS}
         remote = {dataset: {key: version for key, version in remote.get(dataset, {}).items()
-                            if key not in mine.get(dataset, {})} for dataset in DATASETS}
+                            if key not in named[dataset]} for dataset in DATASETS}
         if receives and any(theirs.get(dataset) for dataset in sync_deletions.DATASETS):
             try:
-                gone = await asyncio.to_thread(sync_deletions.apply, workspace, theirs, local)
+                gone = await asyncio.to_thread(sync_deletions.apply, workspace, theirs, local, their_copies)
             except sync_deletions.MassDeletion as refused:
                 result['deletions_refused'] = refused.asked
                 yield {'type': 'deletions_refused', 'asked': refused.asked, 'message': str(refused)}
@@ -322,11 +402,14 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
                                        if key not in set(gone.get(dataset, ()))} for dataset in DATASETS}
                     result['deleted'] = {dataset: len(keys) for dataset, keys in gone.items() if keys}
                     yield {'type': 'deleted', 'stats': result['deleted']}
+        if sends and any(their_refusals.get(dataset) for dataset in sync_deletions.DATASETS):
+            withheld = await asyncio.to_thread(sync_deletions.withheld, workspace, their_refusals, local,
+                                               refused_copies)
     for sender_is_provider, active in ((True, provider_sends), (False, consumer_sends)):
         if not active:
             continue
         if sender_is_provider == provider:
-            keys = wanted(local, remote)
+            keys = withhold(wanted(local, remote), withheld)
             for dataset in EXTRAS:
                 if dataset not in extras:
                     keys[dataset] = []
@@ -338,7 +421,8 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
             async for event in _send(channel, workspace, keys, cancel):
                 yield event
         else:
-            async for event in _receive(channel, workspace, wanted(remote, local), cancel, result, storing):
+            async for event in _receive(channel, workspace, wanted(remote, local), cancel, result, storing,
+                                        paired_datasets()):
                 yield event
 
 
@@ -403,10 +487,11 @@ async def _send(channel, workspace: str, keys: dict, cancel: asyncio.Event):
             close()
 
 
-async def _receive(channel, workspace: str, keys: dict, cancel: asyncio.Event, result: dict, storing: bool = False):
+async def _receive(channel, workspace: str, keys: dict, cancel: asyncio.Event, result: dict, storing: bool = False,
+                   takes: frozenset = frozenset(('memories', 'facts'))):
     from .sync_ws import _check_cancel, _printable, _receive_stream, _store, _temp_buffer
     totals = {dataset: len(keys[dataset]) for dataset in ('memories', 'facts')}
-    stats = {'memories': {'inserted': 0, 'updated': 0, 'skipped': 0}, 'facts': {'inserted': 0, 'skipped': 0}}
+    stats = {'memories': {'inserted': 0, 'updated': 0, 'skipped': 0}, 'facts': {'inserted': 0, 'updated': 0, 'skipped': 0}}
     received = dict.fromkeys(totals, 0)
     seq = 0
     while True:
@@ -422,12 +507,12 @@ async def _receive(channel, workspace: str, keys: dict, cancel: asyncio.Event, r
         fd, path = _temp_buffer()
         try:
             with os.fdopen(fd, 'w') as out:
-                async for _ in _receive_stream(channel, out, 'receive', cancel, first=first):
+                async for _ in _receive_stream(channel, out, 'receive', cancel, first=first, datasets=takes):
                     pass
             stored: dict = {}
             yield {'type': 'status', 'status': 'storing'}
             try:
-                async for event in _store(path, workspace, 'store', cancel, stored):
+                async for event in _store(path, workspace, 'store', cancel, stored, takes):
                     if event['type'] == 'status':
                         if storing:
                             await channel.send({'kind': 'storing', 'seq': seq})

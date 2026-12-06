@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import call, patch
 
-from imprint import tasks, workspace_policy
+from imprint import git_isolation, tasks, workspace_policy
 from imprint.dispatch import clients, dispatched, folders, git, runners, store, worktrees, wsl
 
 from test_dispatch_run import DispatchCase
@@ -31,6 +31,10 @@ class WslCommandTests(DispatchCase):
     def test_the_workspace_and_run_cross_into_the_distribution_and_back(self):
         env = wsl.launch_env({'IMPRINT_WORKSPACE': 'default', 'IMPRINT_DISPATCH_RUN': 'r', 'WSLENV': 'USERPROFILE/p'})
         self.assertEqual(env['WSLENV'], 'USERPROFILE/p:IMPRINT_WORKSPACE:IMPRINT_DISPATCH_RUN')
+
+    def test_the_sessions_git_setting_crosses_into_the_distribution(self):
+        env = wsl.launch_env({'IMPRINT_WORKSPACE': 'default', 'IMPRINT_DISPATCH_RUN': 'r', 'GIT_NO_REPLACE_OBJECTS': '1'})
+        self.assertEqual(env['WSLENV'], 'IMPRINT_WORKSPACE:IMPRINT_DISPATCH_RUN:GIT_NO_REPLACE_OBJECTS')
 
     def test_a_runners_own_variables_cross_into_the_distribution_as_they_are(self):
         env = wsl.launch_env({'IMPRINT_WORKSPACE': 'default', 'IMPRINT_DISPATCH_RUN': 'r',
@@ -58,7 +62,7 @@ class WslCommandTests(DispatchCase):
         self.assertEqual(seen[2], ['wsl.exe', '-d', DISTRO, '--exec', 'true'])  # a call without a folder, as before
 
     def test_local_git_reads_share_the_deadline_inside_wsl(self):
-        with patch.object(git.sys, 'platform', 'win32'), \
+        with patch.object(git.sys, 'platform', 'win32'), patch.object(git, '_linked_worktree', return_value=None), \
                 patch.object(git.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True), \
                 patch.object(git.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'', b'')) as ran, \
                 patch.object(git, 'time') as clock:
@@ -71,8 +75,14 @@ class WslCommandTests(DispatchCase):
 
         self.assertEqual(len(ran.call_args_list), 2)
         for call, remaining in zip(ran.call_args_list, (2.5, 1.0)):
-            self.assertEqual(call.args[0][:10], ['wsl.exe', '-d', DISTRO, '--exec', 'env',
-                             'GIT_NO_LAZY_FETCH=1', 'GIT_ALLOW_PROTOCOL=', 'git', '-C', FOLDER['repository']])
+            expected = ['wsl.exe', '-d', DISTRO, '--exec', 'env',
+                        'GIT_GRAFT_FILE=/dev/null/no-grafts', 'GIT_ALLOW_PROTOCOL=', 'GIT_NO_LAZY_FETCH=1',
+                        'git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
+                        '-c', 'submodule.recurse=false', '-c', 'alias.remote-file=', '-c', 'alias.remote-ssh=',
+                        '-c', 'alias.remote-http=', '-c', 'alias.remote-https=',
+                        '-c', 'core.unsetenvvars=PERL5LIB', '-c', 'core.hooksPath=/dev/null',
+                        *git_isolation.HOOK_EVENTS_OFF, '-C', FOLDER['repository']]
+            self.assertEqual(call.args[0][:len(expected)], expected)
             self.assertEqual(call.kwargs['timeout'], remaining)
 
     def test_a_worktree_goes_under_the_distributions_home(self):
@@ -254,6 +264,16 @@ def _removes_only(distro, argv, timeout=None, cwd=None):
 
 
 class WslStartTests(DispatchCase):
+    def setUp(self):
+        super().setUp()
+        # The ref guard reads the main checkout with Imprint's git, which on
+        # Windows would reach wsl.exe through the Popen these tests record.
+        for item in (patch.object(dispatched.refguard, 'snapshot',
+                                  return_value={'path': FOLDER['path'], 'refs': {}, 'head': '', 'grafts': ''}),
+                     patch.object(dispatched.refguard, 'check', return_value=[])):
+            item.start()
+            self.addCleanup(item.stop)
+
     def test_a_task_in_a_distribution_starts_its_client_there_and_stops_it_there(self):
         worktree = {'path': '/home/me/.imprint/worktrees/shop/T-1', 'cwd': '/home/me/.imprint/worktrees/shop/T-1',
                     'branch': 'task/1-x', 'base': 'dev', 'base_commit': 'a' * 40, 'tip': 'a' * 40, 'fresh': True,
@@ -272,7 +292,8 @@ class WslStartTests(DispatchCase):
              patch.object(worktrees.git, 'run', return_value='') as git_run, \
              patch.object(worktrees, 'prepare', return_value=worktree), \
              patch.object(clients, 'allowed', return_value=['claude-code']), \
-             patch.object(clients, 'detected', return_value=[{'client': 'claude-code', 'available': True}]), \
+             patch.object(clients, 'detected', return_value=[
+                 {'client': 'claude-code', 'available': True, 'binary': '/home/me/bin/claude'}]), \
              patch.object(clients, 'binary', return_value='/home/me/bin/claude'), \
              patch.object(wsl, 'linux_path', return_value='/mnt/c/data/dispatch/r.last'), \
              patch.object(wsl, 'home', return_value='/home/me'), \
@@ -336,8 +357,10 @@ class WslStartTests(DispatchCase):
         with patch.object(folders, 'resolve', return_value=FOLDER), \
              patch.object(worktrees.git, 'run', return_value='') as git_run, \
              patch.object(worktrees, 'prepare', return_value=worktree), \
-             patch.object(clients, 'detected', return_value=[{'client': 'cursor', 'available': True}]), \
+             patch.object(clients, 'detected', return_value=[
+                 {'client': 'cursor', 'available': True, 'binary': '/home/me/.local/bin/agent'}]), \
              patch.object(clients, 'binary', return_value='/home/me/.local/bin/agent'), \
+             patch.object(runners.CURSOR.__class__, 'problem', return_value=None), \
              patch.object(wsl, 'linux_path', return_value='/mnt/c/data/dispatch/r.last'), \
              patch.object(wsl, 'home', return_value='/home/me'), \
              patch.object(wsl, 'read', side_effect=lambda d, p: json.dumps(person)

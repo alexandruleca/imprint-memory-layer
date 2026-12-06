@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import FastAPI
+from starlette.datastructures import Headers
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -80,6 +81,24 @@ class VoiceBoundaryTests(unittest.TestCase):
                         pass
             start.assert_not_awaited()
 
+    def test_websocket_refuses_what_a_browser_marks_as_from_another_site(self):
+        # ADR 0367: the API's HTTP middleware does not see sockets, so the socket checks Sec-Fetch-Site.
+        own = "http://127.0.0.1:8420"
+        with patch.object(voice.sessions.worker, "start", new_callable=AsyncMock) as start:
+            for site in ("cross-site", "same-site"):
+                with self.assertRaises(WebSocketDisconnect):
+                    with self.client.websocket_connect("ws://127.0.0.1:8420/api/voice/stream",
+                                                       headers={"Origin": own, "Sec-Fetch-Site": site}):
+                        pass
+            start.assert_not_awaited()
+
+        def socket(**headers):
+            return SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"),
+                                   headers=Headers({"host": "127.0.0.1:8420", "origin": own, **headers}))
+        self.assertTrue(voice.check_socket(socket()))
+        self.assertTrue(voice.check_socket(socket(**{"sec-fetch-site": "same-origin"})))
+        self.assertFalse(voice.check_socket(socket(**{"sec-fetch-site": "cross-site"})))
+
     def test_stream_pins_workspace_acknowledges_history_and_cancels_owned_work(self):
         worker = voice.sessions.worker
         seen = []
@@ -89,7 +108,9 @@ class VoiceBoundaryTests(unittest.TestCase):
             yield {"type": "text", "text": "Nimbus."}
             yield {"type": "audio", "data": "AAAAAA==", "sample_rate": 24000, "format": "pcm16"}
 
-        with patch.object(worker, "start", new_callable=AsyncMock), \
+        with patch.dict(os.environ, {"IMPRINT_VOICE_TTS_BACKEND": "supertonic"}), \
+                patch.object(voice.sessions.supertonic, "stream", side_effect=AssertionError("Interleaved LFM is unchanged")), \
+                patch.object(worker, "start", new_callable=AsyncMock), \
                 patch.object(worker, "stop", new_callable=AsyncMock) as stop, \
                 patch.object(worker, "stream", side_effect=native), \
                 patch.object(voice, "memory_prompt", new_callable=AsyncMock, return_value="fixture") as memory:
@@ -163,6 +184,40 @@ class VoiceBoundaryTests(unittest.TestCase):
                 self.assertEqual(ws.receive_json(), {"type": "cancelled", "id": 1})
                 self.assertTrue(ended.wait(slack(10)))
                 stop.assert_awaited()
+
+    def test_chat_supertonic_preserves_phrase_order_and_uses_existing_audio_events(self):
+        spoken = []
+        first = "Am găsit două notițe despre copia de siguranță."
+        second = "Copia s-a terminat la opt și cincisprezece."
+
+        async def synthesize(text, look, language, threads):
+            spoken.append((text, look, language))
+            yield {"type": "audio", "data": "AAAAAA==", "sample_rate": 24000, "format": "pcm16"}
+
+        with patch.dict(os.environ, {"IMPRINT_VOICE_TTS_BACKEND": "supertonic", "IMPRINT_VOICE_TTS_LANGUAGE": "ro"}), \
+                patch.object(voice.sessions.worker, "start", new_callable=AsyncMock), \
+                patch.object(voice.sessions.worker, "stream", side_effect=AssertionError("LFM should only handle ASR")), \
+                patch.object(voice.sessions.supertonic, "stream", side_effect=synthesize), \
+                patch.object(chat, "stream_reply", return_value=iter([
+                    {"type": "token", "text": first + " "}, {"type": "token", "text": second}, {"type": "done"},
+                ])):
+            with self.client.websocket_connect("ws://127.0.0.1:8420/api/voice/stream", headers={"Origin": "http://127.0.0.1:8420"}) as ws:
+                ws.send_json({"token": self.token(engine="chat")})
+                ws.receive_json()
+                ws.receive_json()
+                ws.send_json({"type": "turn", "id": 1, "text": "Când s-a terminat?"})
+                samples = 0
+                while True:
+                    event = ws.receive_json()
+                    self.assertNotEqual(event["type"], "error", event)
+                    if event["type"] == "done":
+                        break
+                    if event["type"] == "audio":
+                        self.assertEqual((event["sample_rate"], event["format"]), (24000, "pcm16"))
+                        samples += len(base64.b64decode(event["data"])) // 2
+                        ws.send_json({"type": "playback", "id": 1, "samples": samples})
+        self.assertEqual(spoken, [(first, "echo", "ro"), (second, "echo", "ro")])
+        self.assertEqual(samples, 4)
 
     def test_chat_speaks_long_tail_in_bounded_phrases_without_losing_text(self):
         spoken = []

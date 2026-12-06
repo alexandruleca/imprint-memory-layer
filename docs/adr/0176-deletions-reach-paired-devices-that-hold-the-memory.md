@@ -8,7 +8,12 @@ description: A device records the memories it deleted on purpose and, after pair
 - Amends:
   - [ADR 0020](0020-explicit-pairing-and-automatic-workspace-sync.md) — sync carries deletions; it is no longer a pure merge
   - [ADR 0116](0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md) — after the manifests, the devices swap deletions, which change what each then sends
-- Amended by: [ADR 0177](0177-recordings-travel-between-devices-that-both-turned-it-on.md) — deletions also carry deleted recordings, kept once per device rather than per workspace
+- Amended by:
+  - [ADR 0177](0177-recordings-travel-between-devices-that-both-turned-it-on.md) — deletions also carry deleted recordings, kept once per device rather than per workspace
+  - [ADR 0353](0353-a-deletion-also-covers-the-copy-it-deleted-by-its-origins-time.md) — a deletion also covers the copy it deleted, by the time its origin recorded it, so a device whose clock lags keeps its deletions
+  - [ADR 0365](0365-a-device-that-only-receives-keeps-refusing-what-it-deleted-and-its-sender-stops-offering-it.md) — on a one-way pairing the receiving device's deletions outlast the 180 days while the sender holds the memory, and the sender stops offering it
+  - [ADR 0374](0374-imported-source-heads-respect-memory-deletions.md) — an imported source snapshot whose manifest names a deleted memory id is refused
+  - [ADR 0384](0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md) — a deletion's time from another device is held to a day past this device's clock, and a copy counts as recorded at most a day after it was first stored here
 - Related: [ADR 0060](0060-redact-secrets-before-memories-are-stored.md) (no hash of a removed secret), [ADR 0015](0015-workspace-roots-and-source-purge.md) (purge), [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (logical IDs), [ADR 0134](0134-placement-rules-and-organize-proposals-sync.md) (moves), [sync](../sync.md)
 
 ## Context
@@ -33,6 +38,8 @@ The issue sets the constraints. Deletions must not leak deleted content: a memor
 | Moves, wipes, removing a workspace, migrations | nothing: placement rules carry moves (ADR 0134) |
 
 A deletion is recorded before the memory is removed, so a failure leaves one record too many, which is harmless, rather than one too few.
+
+**Imported source snapshots respect those deletions.** A sync import of a source head whose manifest names a memory id this workspace has deleted is refused, so the deleted text cannot return through `read_source`. A newer version of the source, re-ingested with new chunk ids, still publishes.
 
 **Paired devices swap deletions after their manifests**, when both handshakes offer `deletions`. Each device sends, of the other's own manifest, the keys it deleted and does not hold again, with their times. It sends them only when the pairing lets it send data, and the receiver ignores them otherwise. A device never sends a key the other did not list, so no ID reaches a device that never held the memory.
 

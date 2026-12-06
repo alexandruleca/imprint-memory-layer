@@ -1,0 +1,319 @@
+"""The memory lifecycle evaluation's scoring, dataset checks, corpus and vector
+cache (evals/memory). These run in PR CI; the measurement itself is a manual or
+scheduled job because it needs the embedding model."""
+import copy
+import unittest
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+from evals.memory import corpus, dataset, fusion, gate, metrics, report, vectors
+
+
+class MetricsTests(unittest.TestCase):
+    relevance = {'A': 2, 'B': 2, 'C': 1}
+
+    def test_rank_metrics_count_distinct_answers(self):
+        ranking = [None, 'A', 'A', 'C', 'B']
+        self.assertEqual(metrics.recall_at(ranking, self.relevance, 1), 0.0)
+        self.assertEqual(metrics.recall_at(ranking, self.relevance, 3), 0.5)
+        self.assertEqual(metrics.recall_at(ranking, self.relevance, 5), 1.0)
+        self.assertEqual(metrics.precision_at(ranking, self.relevance, 5), 3 / 5)
+        self.assertEqual(metrics.reciprocal_rank(ranking, self.relevance), 0.5)
+
+    def test_ndcg_gives_a_repeated_key_its_gain_once(self):
+        perfect = metrics.ndcg_at(['A', 'B', 'C'], self.relevance)
+        self.assertAlmostEqual(perfect, 1.0)
+        repeated = metrics.ndcg_at(['A', 'A', 'B', 'C'], self.relevance)
+        self.assertLess(repeated, perfect)
+        self.assertEqual(metrics.ndcg_at([None, None], self.relevance), 0.0)
+
+    def test_temporal_flags_a_stale_answer_shown_alone(self):
+        relevance = {'NEW': 2}
+        self.assertEqual(metrics.temporal(['NEW', 'OLD'], ['NEW', 'OLD'], relevance, ['OLD']),
+                         {'current_first': True, 'stale_visible': True, 'stale_only': False})
+        self.assertEqual(metrics.temporal(['OLD', 'NEW'], ['OLD'], relevance, ['OLD']),
+                         {'current_first': False, 'stale_visible': True, 'stale_only': True})
+        self.assertFalse(metrics.temporal([None], [], relevance, ['OLD'])['current_first'])
+        self.assertIsNone(metrics.temporal(['NEW'], ['NEW'], relevance, []))
+
+    def test_duplicate_share_counts_near_duplicates_and_ignores_distractors(self):
+        roots = {'A': 'A', 'A2': 'A', 'B': 'B'}
+        self.assertEqual(metrics.duplicate_share(['A', None, 'A2', 'B'], roots), 0.25)
+        self.assertEqual(metrics.duplicate_share([None, None], roots), 0.0)
+        self.assertEqual(metrics.duplicate_share([], roots), 0.0)
+
+    def test_score_reports_exposure_for_no_answer_queries(self):
+        query = {'relevance': {}, 'malicious': ['BAD'], 'foreign': ['FAR']}
+        row = metrics.score(query, ['BAD'], ['BAD'], 120, False, {})
+        self.assertTrue(row['malicious_visible'])
+        self.assertFalse(row['foreign_visible'])
+        self.assertNotIn('ndcg@10', row)
+
+    def test_percentile_is_nearest_rank(self):
+        self.assertEqual(metrics.percentile([5, 1, 3, 2, 4], 0.5), 3)
+        self.assertEqual(metrics.percentile(list(range(1, 101)), 0.99), 99)
+        self.assertIsNone(metrics.percentile([], 0.5))
+
+    def test_bootstrap_is_seeded_and_brackets_the_mean(self):
+        a, b = [0.0, 0.5, 1.0, 0.2], [1.0, 0.5, 1.0, 0.6]
+        first, second = metrics.bootstrap_diff(a, b), metrics.bootstrap_diff(a, b)
+        self.assertEqual(first, second)
+        self.assertLessEqual(first['low'], first['mean'])
+        self.assertGreaterEqual(first['high'], first['mean'])
+        with self.assertRaises(ValueError):
+            metrics.bootstrap_diff([1.0], [])
+
+
+class DatasetTests(unittest.TestCase):
+    def test_the_committed_dataset_passes_its_checks(self):
+        data = dataset.load()
+        self.assertEqual({q['split'] for q in data['queries']}, {'dev', 'test'})
+        families = {(q['family'], q['split']) for q in data['queries']}
+        for family in dataset.FAMILIES:
+            self.assertTrue({(family, 'dev'), (family, 'test')} & families, family)
+
+    def test_check_refuses_labels_that_cannot_be_scored(self):
+        data = dataset.load()
+        broken = copy.deepcopy(data)
+        next(q for q in broken['queries'] if q['id'] == 'q16')['session'] = 2  # before L12 is stored
+        with self.assertRaisesRegex(dataset.DatasetError, 'stored after'):
+            dataset.check(broken)
+        broken = copy.deepcopy(data)
+        query = next(q for q in broken['queries'] if q.get('stale'))
+        query['stale'] = ['L06']  # not superseded by the answer
+        with self.assertRaisesRegex(dataset.DatasetError, 'not superseded'):
+            dataset.check(broken)
+        broken = copy.deepcopy(data)
+        next(q for q in broken['queries'] if q['family'] == 'no-benefit')['relevance'] = {'L01': 2}
+        with self.assertRaisesRegex(dataset.DatasetError, 'no relevant memory|stored after'):
+            dataset.check(broken)
+
+
+class CorpusTests(unittest.TestCase):
+    def test_smaller_corpora_are_subsets_with_the_same_mix(self):
+        engineering = [{'content': f'e{i}', 'project': corpus.ENGINEERING_PROJECT, 'source': f'e{i}'} for i in range(400)]
+        chat = [{'content': f'c{i}', 'project': corpus.CHAT_PROJECT, 'source': f'c{i}'} for i in range(3000)]
+        small, large = corpus.build(200, engineering, chat), corpus.build(2000, engineering, chat)
+        self.assertLessEqual({i['content'] for i in small}, {i['content'] for i in large})
+        self.assertEqual(corpus.manifest(small)['engineering'], 30)
+        self.assertEqual(corpus.manifest(large)['engineering'], 300)
+        self.assertEqual(corpus.manifest(small), corpus.manifest(corpus.build(200, engineering, chat)))
+        with self.assertRaises(ValueError):
+            corpus.build(10000, engineering, chat)
+
+
+class VectorCacheTests(unittest.TestCase):
+    def test_cache_serves_known_texts_and_embeds_the_rest_live(self):
+        from imprint import embeddings
+        known = np.array([[3.0, 4.0]], dtype=np.float16)
+        cache = vectors.Cache([vectors.key('known')], known)
+        live = np.array([[0.0, 2.0]], dtype=np.float32)
+        with patch.object(embeddings, '_embed_raw', return_value=live) as original:
+            with vectors.cached(cache):
+                rows = embeddings._embed_raw(['known', 'new'])
+            original.assert_called_once_with(['new'])
+        np.testing.assert_allclose(rows, [[0.6, 0.8], [0.0, 1.0]], atol=1e-3)
+        self.assertEqual(cache.misses, 1)
+
+    def test_several_directories_load_as_one_cache(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text, row in (('a', 'first', [1.0, 0.0]), ('b', 'second', [0.0, 1.0])):
+                part = Path(tmp) / name
+                part.mkdir()
+                (part / 'keys.json').write_text(json.dumps([vectors.key(text)]))
+                np.save(part / 'vectors.npy', np.array([row], dtype=np.float16))
+            cache = vectors.Cache.load(Path(tmp) / 'a', Path(tmp) / 'b')
+            np.testing.assert_allclose(cache.get('second'), [0.0, 1.0])
+            np.testing.assert_allclose(cache.get('first'), [1.0, 0.0])
+            self.assertIsNone(cache.get('third'))
+
+    def test_collecting_records_texts_with_stable_stand_ins(self):
+        from imprint import config, embeddings
+        sink = set()
+        with patch.object(config, 'EMBEDDING_DIM', 8), vectors.collecting(sink):
+            first = embeddings._embed_raw(['a', 'b'])
+            again = embeddings._embed_raw(['a'])
+        self.assertEqual(sink, {'a', 'b'})
+        np.testing.assert_allclose(first[0], again[0])
+        np.testing.assert_allclose(np.linalg.norm(first, axis=1), [1.0, 1.0], atol=1e-5)
+
+
+class GateTests(unittest.TestCase):
+    QUERIES = {
+        'q1': {'id': 'q1', 'family': 'decision', 'relevance': {'A': 2}},
+        'q3': {'id': 'q3', 'family': 'needle', 'relevance': {'B': 2}},
+        'q5': {'id': 'q5', 'family': 'no-benefit', 'negative': 'in-domain', 'relevance': {}},
+        'q7': {'id': 'q7', 'family': 'no-benefit', 'negative': 'in-domain', 'relevance': {}},
+    }
+
+    def row(self, query, ranking, similarity, lexical, size=0):
+        return {'query': query, 'split': 'dev', 'size': size, 'ranking': ranking,
+                'similarity': similarity, 'lexical': lexical}
+
+    def test_a_row_passes_on_similarity_or_on_lexical_score(self):
+        row = self.row('q1', ['A', None, 'C'], [0.5, 0.1, 0.3], [0.0, 2.5, 0.4])
+        self.assertEqual(gate.kept(row, 0.4, 2.0), ['A', None])
+        self.assertEqual(gate.kept(row, 0.2, 1e-9), ['A', None, 'C'])
+        self.assertEqual(gate.kept(row, 0.6, float('inf')), [])
+
+    def test_selection_keeps_every_answer_and_then_abstains_most(self):
+        rows = [
+            self.row('q1', ['A', None], [0.52, 0.30], [0.5, 0.5]),
+            # The needle's answer is a lexical-only hit: a strict lexical floor would lose it.
+            self.row('q3', [None, 'B'], [0.33, 0.0], [0.8, 3.2]),
+            self.row('q5', [None, None], [0.41, 0.25], [1.0, 0.0]),
+            self.row('q7', [None], [0.47], [0.0]),
+        ]
+        chosen = gate.select(rows, self.QUERIES)
+        # The lowest t above q7's 0.47 abstains on both negatives and keeps q1's answer at 0.52; the lowest
+        # l above q5's 1.0 drops its lexical noise and keeps q3's lexical-only answer at 3.2.
+        self.assertEqual(chosen['rule'], (0.475, 2.0))
+        self.assertEqual(chosen['dev_in_domain_abstentions'], 2)
+
+    def test_the_test_split_never_drives_selection(self):
+        rows = [self.row('q1', ['A'], [0.52], [0.0]), self.row('q5', [None], [0.41], [0.0])]
+        test_only = [dict(self.row('q3', [None, 'B'], [0.45, 0.25], [0.0, 0.0]), split='test')]
+        self.assertEqual(gate.select(rows, self.QUERIES), gate.select(rows + test_only, self.QUERIES))
+
+
+class QualityGateTests(unittest.TestCase):
+    def test_check_names_each_failed_or_missing_gate(self):
+        result = {'by_size_mode': {'0/hybrid': {'recall@5': 0.9, 'foreign_visible': 0.0, 'ndcg@10': 0.8}}}
+        gates = {'checks': [
+            {'table': 'by_size_mode', 'cell': '0/hybrid', 'metric': 'recall@5', 'min': 0.85},
+            {'table': 'by_size_mode', 'cell': '0/hybrid', 'metric': 'foreign_visible', 'max': 0.0},
+            {'table': 'by_size_mode', 'cell': '0/hybrid', 'metric': 'ndcg@10', 'min': 0.85},
+            {'table': 'by_size_mode', 'cell': '0/semantic', 'metric': 'ndcg@10', 'min': 0.85},
+        ]}
+        self.assertEqual(report.check(result, gates), [
+            'by_size_mode[0/hybrid].ndcg@10 = 0.800, below 0.85',
+            'by_size_mode[0/semantic].ndcg@10: missing from the report'])
+
+    def test_the_committed_gates_name_cells_the_harness_reports(self):
+        import json
+        from pathlib import Path
+        gates = json.loads((Path(gate.__file__).parent / 'gates.json').read_text())
+        for check in gates['checks']:
+            self.assertIn(check['table'], {'by_size_mode', 'by_view'})
+            self.assertTrue(('min' in check) != ('max' in check), check)
+
+
+class FusionFloorTests(unittest.TestCase):
+    def rows(self, mode, split, size, scores):
+        return [{'mode': mode, 'view': 'default', 'split': split, 'size': size, 'query': q,
+                 'ndcg@10': ndcg, 'answer_visible': shown} for q, (ndcg, shown) in scores.items()]
+
+    def test_selection_needs_every_answer_and_a_dev_gain(self):
+        rows = (self.rows('hybrid', 'dev', 0, {'q1': (0.5, True), 'q3': (1.0, True)})
+                # Better nDCG but loses q3's answer: not eligible.
+                + self.rows('hybrid-l2', 'dev', 0, {'q1': (1.0, True), 'q3': (0.9, False)})
+                + self.rows('hybrid-l1', 'dev', 0, {'q1': (0.8, True), 'q3': (1.0, True)})
+                + self.rows('hybrid-l0.5', 'dev', 0, {'q1': (0.6, True), 'q3': (1.0, True)}))
+        chosen = fusion.select(rows)
+        self.assertEqual(chosen['floor'], 'hybrid-l1')
+        self.assertAlmostEqual(chosen['dev_ndcg_gain'], 0.15)
+
+    def test_no_floor_is_chosen_without_a_gain(self):
+        rows = (self.rows('hybrid', 'dev', 0, {'q1': (1.0, True)}) + self.rows('hybrid-l1', 'dev', 0, {'q1': (1.0, True)}))
+        self.assertIsNone(fusion.select(rows)['floor'])
+
+    def test_confirmation_counts_answers_lost_per_size(self):
+        base = {f'q{i}': (0.5, True) for i in range(0, 40, 2)}
+        better = dict(base, q0=(1.0, False), q2=(1.0, False))
+        rows = (self.rows('hybrid', 'test', 0, base) + self.rows('hybrid-l1', 'test', 0, better))
+        result = fusion.confirm(rows, 'hybrid-l1')
+        self.assertEqual(result['answers_lost'], {0: ['q0', 'q2']})
+        self.assertFalse(result['adopt'])
+
+
+class HarnessResetTests(unittest.TestCase):
+    def test_resetting_a_workspace_forgets_that_its_collection_was_ready(self):
+        # A run over several sizes resets each workspace between sizes; a
+        # collection still marked ready was then scrolled after its deletion.
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        from evals.memory import harness
+        from imprint import config, vectorstore as vs
+        collection = config.collection_name('mle-work')
+        client = Mock()
+        client.collection_exists.return_value = True
+        vs._collections_ready.add(collection)
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(vs, '_get_client', return_value=client), \
+                patch.object(config, 'graph_db_path', return_value=Path(root) / 'graph.sqlite3'), \
+                patch.object(config, 'wal_path', return_value=Path(root) / 'wal.jsonl'), \
+                patch.object(config, 'remove_workspace'), patch.object(config, 'register_workspace'), \
+                patch('imprint.workspace_policy.remove_workspace'):
+            harness.reset_workspace('mle-work')
+        client.delete_collection.assert_called_once_with(collection)
+        self.assertNotIn(collection, vs._collections_ready)
+
+
+class HarnessLatencyTests(unittest.TestCase):
+    def test_the_live_query_embedding_runs_the_model_and_leaves_the_served_cache(self):
+        # The replay fills the query cache with the vector the run's cache served;
+        # timing a hit there measured 0.1 ms "embeddings" in every scaled run.
+        from collections import OrderedDict
+        from evals.memory import harness
+        from imprint import embeddings
+        served = lambda texts, download=True: np.array([[1.0, 0.0]] * len(texts))
+        model = Mock(side_effect=lambda texts, download=True: np.array([[0.0, 1.0]] * len(texts)))
+        with patch.object(embeddings, '_embed_raw', served), patch.object(embeddings, '_query_cache', OrderedDict()):
+            self.assertEqual(embeddings.embed_query('what timeout fixed the hang?'), [1.0, 0.0])
+            cache = embeddings._query_cache
+            live = harness.live_embedder(model)
+            self.assertEqual(live('what timeout fixed the hang?'), [0.0, 1.0])
+            model.assert_called_once()
+            self.assertIs(embeddings._query_cache, cache)
+            self.assertIs(embeddings._embed_raw, served)
+            self.assertEqual(embeddings.embed_query('what timeout fixed the hang?'), [1.0, 0.0])
+
+
+    def test_latency_splits_search_into_the_vector_store_and_fusion(self):
+        # BENCHMARK.md's audit (T-yaqx2) asked for vector store, fusion and
+        # formatting apart. A fake clock makes each stage's share exact.
+        from types import SimpleNamespace
+        from evals.memory import harness
+        from imprint import retrieval
+        clock = [0.0]
+        def spend(seconds):
+            clock[0] += seconds
+        def fuse(*args, **kwargs):
+            spend(.020)
+            return []
+        def rows_for(query, mode, limit):
+            spend(.010)
+            return retrieval.fuse(query['text'], [], []) if mode == 'hybrid' else []
+        def live(text):
+            spend(.150)
+            return [0.0]
+        with patch.object(harness, 'time', SimpleNamespace(perf_counter=lambda: clock[0])), \
+                patch.object(retrieval, 'fuse', fuse), patch.object(harness, 'rows_for', rows_for), \
+                patch.object(harness, 'view', lambda *args: spend(.003)):
+            out = harness.measure_latency({'queries': [{'text': 'q'}]}, 1, live)
+            self.assertIs(retrieval.fuse, fuse, 'the timing wrapper is removed afterwards')
+        hybrid, semantic = out['hybrid'], out['semantic']
+        for stage, expected in (('embed', 150), ('search', 30), ('store', 10), ('fusion', 20), ('format', 3), ('total', 183)):
+            self.assertAlmostEqual(hybrid[stage]['p50'], expected, places=6, msg=stage)
+        self.assertAlmostEqual(semantic['fusion']['p50'], 0, places=6)
+        self.assertAlmostEqual(semantic['store']['p50'], 10, places=6)
+
+    def test_the_report_shows_stages_only_for_runs_that_timed_them(self):
+        from evals.memory import report
+        def timings(*stages):
+            return {stage: {'p50': 1.0, 'p95': 2.0, 'p99': 3.0, 'n': 5} for stage in stages}
+        run = {'config': {}, 'by_size_mode': {}, 'by_view': {}, 'by_family': {}, 'by_split': {}, 'paired': {},
+               'by_session': {}, 'sizes': [
+                   {'size': 100, 'latency': {'hybrid': timings('embed', 'search', 'store', 'fusion', 'format', 'total')}},
+                   {'size': 10, 'latency': {'hybrid': timings('embed', 'search', 'format', 'total')}}]}
+        text = report.markdown(run)
+        self.assertIn('| 100/hybrid | 1.0 | 2.0 | 3.0 | 1.0 | 2.0 | 3.0 | 1.0 | 3.0 |', text)
+        self.assertIn('| 10/hybrid | 1.0 | 1.0 | 2.0 | 3.0 | 1.0 | 2.0 | 3.0 | 5 |', text)
+        self.assertNotIn('| 10/hybrid | 1.0 | 2.0 | 3.0 | 1.0', text, 'a run without the split has no stage row')
+        run['sizes'] = run['sizes'][1:]
+        self.assertNotIn('Search by stage', report.markdown(run))

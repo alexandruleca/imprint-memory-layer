@@ -7,11 +7,15 @@ Every workflow job runs on the owner's machines ([ADR 0112](adr/0112-ci-runs-on-
 
 | Label set | Runs | Where | Jobs |
 | --- | --- | --- | --- |
-| `self-hosted, linux, x64` | trusted only | bedrock, Swarm stack `imprint-runner`: 5 ephemeral containers with the Docker socket, host network | Linux jobs of pushes, releases, manual and scheduled runs |
-| `imprint-pr` | pull requests | bedrock, throwaway containers from `jit-runners.sh` (2 slots) | Linux x64 jobs of `ci.yml` on pull requests |
-| `imprint-arm64` | trusted only | bedrock, throwaway arm64 containers under qemu-user (2 slots) | Linux arm64 tests and smoke of each release, nightly ([`arm64-nightly.yml`](../.github/workflows/arm64-nightly.yml), [ADR 0334](adr/0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md)) |
-| `self-hosted, windows, x64, imprint-windows` | trusted only | bedrock, Windows 11 VMs `win1` and `win2` (dockur/windows on KVM) | Windows jobs |
+| `self-hosted, linux, x64` | trusted only | bedrock, Swarm stack `imprint-runner`: 1 ephemeral container with the Docker socket, host network | Linux jobs of pushes, releases, manual and scheduled runs |
+| `imprint-pr` | pull requests | bedrock, throwaway containers from `jit-runners.sh` (1 slot) | Linux x64 jobs of `ci.yml` on pull requests |
+| `imprint-arm64` | trusted only | bedrock, throwaway arm64 containers under qemu-user (1 slot) | Linux arm64 tests and smoke of each release, nightly ([`arm64-nightly.yml`](../.github/workflows/arm64-nightly.yml), [ADR 0334](adr/0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md)) |
+| `self-hosted, windows, x64, imprint-windows` | trusted only | bedrock, Windows 11 VM `win1` (dockur/windows on KVM) | Windows jobs |
 | `self-hosted, macOS, ARM64, imprint-apple-silicon` | trusted only | the Apple silicon laptop, a disposable Tart VM per job ([ADR 0115](adr/0115-apple-silicon-jobs-run-in-disposable-tart-vms.md)) | macOS jobs |
+
+Bedrock runs one runner per lane ([ADR 0341](adr/0341-bedrock-runs-one-ci-runner-per-lane.md)).
+On 2026-12-03 its 20 runners across the owner's repositories, none with CPU limits, overloaded its 16 threads: the load reached about 65, the VPN stopped answering, and trusted runners stayed registered without taking jobs until the host was rebooted.
+Ask the owner before adding a replica, a slot or the second Windows VM back.
 
 A push to a branch other than dev and main, such as a Task's branch, runs only `branch-tests.yml`: the Python suite once on `self-hosted, linux, x64`, with no builds ([ADR 0273](adr/0273-branches-run-a-quick-python-test-and-the-full-ci-runs-on-dev-main-and-pull-requests.md)).
 The full `ci.yml` matrix runs for pushes to dev and main and for pull requests into them.
@@ -42,7 +46,7 @@ The repository is public. A pull request's workflow files decide what its jobs r
    docker compose -f .github/runners/windows/compose.yml up -d
    .github/runners/windows/register-windows.sh
    ```
-   - Windows installs unattended, which takes about 20–40 minutes. Follow it on <http://127.0.0.1:8006> and <http://127.0.0.1:8007>.
+   - Windows installs unattended, which takes about 20–40 minutes. Follow it on <http://127.0.0.1:8006> (and <http://127.0.0.1:8007> for `win2`, which starts only with `--profile win2`).
    - `oem/install.ps1` then installs Chocolatey, Git, PowerShell 7, Inno Setup, CMake, jq and the MSVC Build Tools (another 20–30 minutes), plus the runner. It logs to `windows/shared/<vm>/install.log` (UTF-16).
    - `register-windows.sh` waits for each VM to get that far, mints its registration token (valid for an hour), and waits for the VM to take it. The runner then registers as a service and starts; no restart follows, since it reads the new PATH from `C:\actions-runner\.env`.
    - It then marks the VM installed and deletes its installation ISO (8 GB). Without that marker, dockur treats a VM that was not stopped cleanly as unfinished: after a crash or power loss it wipes the disk and installs Windows again.
@@ -60,7 +64,7 @@ macOS jobs run in throwaway Tart VMs that a LaunchAgent starts one per job; see
 
 ## Operating
 
-- Slots: `systemctl --user list-units 'imprint-jit-runner@*'`, and their logs with `journalctl --user -u 'imprint-jit-runner@*'`. Add one with `systemctl --user enable --now imprint-jit-runner@pr-x64-3:linux-amd64:imprint-pr`.
+- Slots: `systemctl --user list-units 'imprint-jit-runner@*'`, and their logs with `journalctl --user -u 'imprint-jit-runner@*'`. Add one, once the owner agrees ([ADR 0341](adr/0341-bedrock-runs-one-ci-runner-per-lane.md)), with `systemctl --user enable --now imprint-jit-runner@pr-x64-2:linux-amd64:imprint-pr`.
 - macOS: `tail -f ~/Library/Logs/tech.imprint.vm-runner/supervise.log`, and `tart list` for the VMs. Re-run `prepare-image.sh` after GitHub deprecates the baked runner.
 - Registered runners: `gh api repos/alexandruleca/imprint-memory-layer/actions/runners --jq '.runners[] | [.name, .status, .busy] | @tsv'`.
 - Windows: `docker compose -f .github/runners/windows/compose.yml stop|start`. Windows 11 runs unactivated, and Windows Update runs inside the VMs.
@@ -88,7 +92,7 @@ The canceler run `46855531241` cancelled all seven between 09:53:32 and 09:53:36
 ## Known gaps
 
 - The native test jobs run the Python suite in parallel workers, `python scripts/run-tests.py -v` ([ADR 0333](adr/0333-the-python-suite-runs-in-parallel-workers-in-ci.md)), and get 60 minutes. A worker prints its output when it ends; a passing one is folded into a group. The emulated arm64 tests run nightly for releases and get 150.
-- On emulated arm64 (now the nightly `arm64-release.yml` test job), `go test ./...` once printed nothing until the job's 150-minute timeout (T-4rcdd). It is now its own step: `timeout --signal=ABRT --kill-after=30s 20m`, inside a 22-minute step limit. A passing run takes 1–2 minutes. A hung test binary is still reported first by `go test`'s own 10-minute `-timeout`, with its stacks. At 20 minutes the go command gets `SIGABRT` and dumps its goroutines. `QUIT` would print nothing, because the go command traps it. Without `--foreground`, the signal reaches the whole process group, so no compiler or test binary is left running. The step then fails with a `go test ./... ran past 20 minutes` error. Throwaway arm64 containers have no host mounts, so `bedrock-arm64-1` and `-2` do not share a Go build cache. A hang there is the Go toolchain under qemu-user, not a shared lock or a stuck module download: `go vet` had already finished in the hanging run.
+- On emulated arm64 (now the nightly `arm64-release.yml` test job), `go test ./...` once printed nothing until the job's 150-minute timeout (T-4rcdd). It is now its own step: `timeout --signal=ABRT --kill-after=30s 20m`, inside a 22-minute step limit. A passing run takes 1–2 minutes. A hung test binary is still reported first by `go test`'s own 10-minute `-timeout`, with its stacks. At 20 minutes the go command gets `SIGABRT` and dumps its goroutines. `QUIT` would print nothing, because the go command traps it. Without `--foreground`, the signal reaches the whole process group, so no compiler or test binary is left running. The step then fails with a `go test ./... ran past 20 minutes` error. Throwaway arm64 containers have no host mounts, so runs do not share a Go build cache. A hang there is the Go toolchain under qemu-user, not a shared lock or a stuck module download: `go vet` had already finished in the hanging run.
 - Under qemu-user the test interpreter has crashed with a segmentation fault (exit code 139) in a test that passes on every native runner and passed in the emulated job before. The suite runs with `-X faulthandler`, so a crash prints each thread's Python stack. Rerun the job once; a crash that repeats in the same test is a defect to fix, not emulation.
 - Every other job and step gets 60 minutes. The runners share one host, and while it is busy, for example installing a Windows VM, jobs take several times longer than on hosted runners; the limits catch hangs, not slow runs.
 - The runner images are not GitHub's hosted images. A job that relies on a preinstalled tool needs a setup step or the tool added to the image. Chromium's system libraries, for example, come from `npx playwright install --with-deps`.

@@ -226,6 +226,8 @@ class StorageTests(unittest.TestCase):
                         patch('imprint.embeddings.embed_documents_batch', side_effect=lambda texts: [[1., 0., 0.] for _ in texts]),
                         patch('imprint.embeddings.embed_document', return_value=[1., 0., 0.]),
                         patch('imprint.embeddings.embed_query', return_value=[1., 0., 0.]),
+                        # Choosing a batch size loads the model (CPU or GPU).
+                        patch('imprint.embeddings.default_batch_size', return_value=1),
                         patch('imprint.tagger.derive_zero_shot', return_value=[]),
                         patch.object(self.client, 'create_payload_index')]
         for item in self.patches:
@@ -249,6 +251,24 @@ class StorageTests(unittest.TestCase):
         client, coll = vs._ensure_collection()
         rows, _ = client.scroll(coll, scroll_filter=models.Filter(must=[models.FieldCondition(key='project', match=models.MatchValue(value=project))]), limit=100)
         return sorted(row.payload['content'] for row in rows)
+
+    def test_hybrid_batches_vector_and_first_lexical_read(self):
+        client, coll = vs._ensure_collection()
+        client.upsert(coll, [models.PointStruct(
+            id=1, vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'content': 'needle', 'project': 'project'},
+        )])
+        with (
+            patch.object(client, 'get_collection', wraps=client.get_collection) as metadata,
+            patch.object(client, 'query_batch_points', wraps=client.query_batch_points) as batch,
+            patch.object(client, 'query_points', wraps=client.query_points) as query,
+            patch.object(client, 'scroll', wraps=client.scroll) as scroll,
+            patch.object(client, 'count', wraps=client.count) as count,
+        ):
+            self.assertEqual(vs.search('needle', project='project')[0]['content'], 'needle')
+        self.assertEqual((metadata.call_count, batch.call_count, query.call_count,
+                          scroll.call_count, count.call_count), (1, 1, 0, 0, 0))
+        self.assertEqual(len(batch.call_args.kwargs['requests']), 2)
 
     def test_lexical_candidates_are_not_crowded_out_by_common_terms(self):
         # A large corpus in miniature (ADR 0172): 30 memories hold the common
@@ -275,7 +295,7 @@ class StorageTests(unittest.TestCase):
             self.assertIn('recording/def', [r['source'] for r in vs.search('rollout ședință', limit=20)])
         # The common term fills what the rare one leaves, up to the limit.
         found = vs._lexical_candidates(client, coll, [], ['rollout', 'launch'], 8)
-        self.assertEqual((len(found), found[0].id), (8, 99))
+        self.assertEqual([point.id for point in found], [99, 1, 2, 3, 4, 5, 6, 7])
 
     def test_full_content_identity_and_repeated_chunks(self):
         prefix = 'A' * 220
@@ -302,6 +322,49 @@ class StorageTests(unittest.TestCase):
         with patch.object(config, 'embedding_identity', return_value='different-same-dimension-model'):
             with self.assertRaisesRegex(ValueError, 'profile mismatch'):
                 vs.store_batch(self.records(['new content']))
+
+    def test_a_collection_on_disk_that_qdrant_does_not_list_is_never_replaced(self):
+        # Qdrant skips a collection it cannot load (a missing config.json, a
+        # format another version wrote). Creating one of the same name then
+        # replaces its directory, and memories stored with `store` have no
+        # other copy (docs/evaluation/reliability.md).
+        on_disk = Path(self.data_directory.name) / 'qdrant_storage' / 'collections' / config.collection_name()
+        for written in ('0/wal/open-1', '0/segments/b9ec60cb/segment.json'):
+            with self.subTest(written=written):
+                (on_disk / written).parent.mkdir(parents=True, exist_ok=True)
+                (on_disk / written).write_bytes(b'{}')
+                with patch('imprint.qdrant_runner.DISABLE_SPAWN', False):
+                    with self.assertRaises(vs.CollectionUnavailableError) as raised:
+                        vs._ensure_collection()
+                self.assertIn('qdrant.log', str(raised.exception))
+                self.assertFalse(self.client.collection_exists(config.collection_name()))
+                self.assertTrue((on_disk / written).is_file())
+                shutil.rmtree(on_disk)
+
+    def test_a_collection_whose_creation_was_cut_short_is_set_aside_and_created(self):
+        # Qdrant logs a write in the shard's WAL before acknowledging it, and a
+        # segment holding points has its segment.json. A creation stopped
+        # before either (Qdrant died under a file-size limit) never held a
+        # memory; refusing it would stop every later write.
+        data = Path(self.data_directory.name)
+        on_disk = data / 'qdrant_storage' / 'collections' / config.collection_name()
+        payload = on_disk / '0' / 'segments' / 'b9ec60cb' / 'payload_storage'
+        payload.mkdir(parents=True)
+        (payload / 'tracker.dat').write_bytes(b'\0' * 64)
+        with patch('imprint.qdrant_runner.DISABLE_SPAWN', False), self.assertLogs('imprint', 'WARNING') as logged:
+            vs._ensure_collection()
+        self.assertTrue(self.client.collection_exists(config.collection_name()))
+        self.assertFalse(on_disk.exists())
+        kept = list((data / 'qdrant_set_aside').glob(f'{config.collection_name()}-*/0/segments/b9ec60cb/payload_storage/tracker.dat'))
+        self.assertEqual(len(kept), 1)
+        self.assertIn('qdrant_set_aside', '\n'.join(logged.output))
+
+    def test_a_remote_qdrant_creates_collections_whatever_the_local_folder_holds(self):
+        on_disk = Path(self.data_directory.name) / 'qdrant_storage' / 'collections' / config.collection_name()
+        on_disk.mkdir(parents=True)
+        with patch('imprint.qdrant_runner.DISABLE_SPAWN', True):
+            vs._ensure_collection()
+        self.assertTrue(self.client.collection_exists(config.collection_name()))
 
     def test_legacy_nonempty_collection_requires_explicit_rebuild(self):
         self.client.create_collection(config.collection_name(), vectors_config={'dense': models.VectorParams(size=3, distance=models.Distance.COSINE)})
@@ -407,6 +470,111 @@ class StorageTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'embedding unavailable'):
                 vs.replace_source(self.records(['new content']), 'project/app.py', 'project')
         self.assertEqual(self.contents(), ['old complete content'])
+
+    def test_concurrent_replacements_of_one_source_leave_one_complete_version(self):
+        # Two writers that both store before either prunes each deleted the
+        # other's chunks: the source ended empty or a writer failed on its
+        # own deleted points (docs/evaluation/reliability.md).
+        import threading
+        both_stored = threading.Barrier(2)
+        store = vs._store_redacted
+
+        def store_then_wait(*args, **kwargs):
+            stored = store(*args, **kwargs)
+            try:
+                both_stored.wait(timeout=1)
+            except threading.BrokenBarrierError:
+                pass
+            return stored
+
+        versions = {name: [f'{name} chunk {i}' for i in range(3)] for name in ('first', 'second')}
+        errors = []
+
+        def replace(name):
+            try:
+                vs.replace_source(self.records(versions[name]), 'project/app.py', 'project')
+            except Exception as error:
+                errors.append(error)
+
+        with patch.object(vs, '_store_redacted', side_effect=store_then_wait):
+            writers = [threading.Thread(target=replace, args=(name,)) for name in versions]
+            for writer in writers:
+                writer.start()
+            for writer in writers:
+                writer.join()
+        self.assertEqual(errors, [])
+        self.assertIn(self.contents(), [sorted(chunks) for chunks in versions.values()])
+
+    def test_refresh_fetches_again_a_url_an_interrupted_replacement_left_half_new(self):
+        # A replacement interrupted after storing the new chunks and before
+        # pruning the old ones leaves both. The refresh read the etag of
+        # whichever chunk came first, so when the new one did, every HEAD
+        # check matched and the old text stayed searchable (T-q2fcw).
+        from imprint import cli_ingest_url, extractors, source_snapshots
+        delete = self.client.delete
+
+        def killed_before_pruning(*args, **kwargs):
+            if isinstance(kwargs.get('points_selector'), models.FilterSelector):
+                raise RuntimeError('killed before pruning')
+            return delete(*args, **kwargs)
+
+        def ingest(url, text, etag, interrupted=False):
+            doc = extractors.ExtractedDoc(text=text, metadata={'etag': etag})
+            with patch.object(cli_ingest_url.url_ext, 'fetch', return_value=[doc]) as fetch, \
+                 patch.object(cli_ingest_url.url_ext, 'head_check', return_value={'etag': etag}), \
+                 patch.object(self.client, 'delete', side_effect=killed_before_pruning if interrupted else delete):
+                return cli_ingest_url.ingest_one(url, 'web', vs.get_url_sources())[1], fetch.called
+
+        scroll = vs._scroll_all
+        old, new = 'Old page about alpha.\n\n' * 40, 'New page about omega.\n\n' * 40
+        for first in ('v1', 'v2'):
+            with self.subTest(first_chunk=first):
+                url = f'https://example.test/{first}'
+                ingest(url, old, 'v1')
+                with self.assertRaisesRegex(RuntimeError, 'killed'):
+                    ingest(url, new, 'v2', interrupted=True)
+                with patch.object(vs, '_scroll_all', side_effect=lambda *a, **k: sorted(
+                        scroll(*a, **k), key=lambda row: row.get('etag') != first)):
+                    self.assertEqual(ingest(url, new, 'v2'), ('stored', True))
+                rows = [row for row in scroll(['source', 'content'], workspace=None) if row['source'] == url]
+                self.assertTrue(rows)
+                self.assertFalse([row for row in rows if 'alpha' in row['content']])
+                report = source_snapshots.integrity(source_snapshots.get(url, 'web'))
+                self.assertTrue(report['complete'], report)
+                self.assertEqual(report.get('extra_chunks'), 0, report)
+                self.assertEqual(ingest(url, new, 'v2'), ('skipped-unchanged', False))
+        # Stopped after pruning, before publishing: the chunks agree, but not
+        # with the snapshot, which still holds the old page.
+        url = 'https://example.test/unpublished'
+        ingest(url, old, 'v1')
+        with patch.object(source_snapshots, 'publish', side_effect=RuntimeError('killed before publishing')), \
+             self.assertRaisesRegex(RuntimeError, 'killed'):
+            ingest(url, new, 'v2')
+        self.assertEqual(vs.get_url_sources()[url]['etag'], '')
+        self.assertEqual(ingest(url, new, 'v2'), ('stored', True))
+        self.assertTrue(source_snapshots.integrity(source_snapshots.get(url, 'web'))['complete'])
+        self.assertIn('omega', source_snapshots.get(url, 'web')['text'])
+
+    def test_a_note_stored_under_a_urls_source_neither_refetches_the_page_nor_goes(self):
+        # Only the URL's own chunks are compared with its snapshot: a memory
+        # stored with the page's address as its source made an unchanged page
+        # look half replaced, and the refetch's pruning deleted the memory.
+        from imprint import cli_ingest_url, extractors
+        url, text = 'https://example.test/noted', 'A page about kappa.\n\n' * 40
+
+        def ingest():
+            doc = extractors.ExtractedDoc(text=text, metadata={'etag': 'v1'})
+            with patch.object(cli_ingest_url.url_ext, 'fetch', return_value=[doc]) as fetch, \
+                 patch.object(cli_ingest_url.url_ext, 'head_check', return_value={'etag': 'v1'}):
+                return cli_ingest_url.ingest_one(url, 'web', vs.get_url_sources())[1], fetch.called
+
+        self.assertEqual(ingest(), ('stored', True))
+        vs.store_batch([{'content': 'My note on this page.', 'project': 'web', 'source': url,
+                         'source_type': 'content', 'chunk_index': 0}])
+
+        self.assertEqual(vs.get_url_sources()[url]['etag'], 'v1')
+        self.assertEqual(ingest(), ('skipped-unchanged', False))
+        self.assertIn('My note on this page.', self.contents('web'))
 
     def test_replacement_prunes_old_chunks_without_cross_project_deletion(self):
         vs.store_batch(self.records(['old chunk', 'removed chunk']))

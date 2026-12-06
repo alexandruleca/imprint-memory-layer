@@ -4,6 +4,7 @@ the projection of each Task's state."""
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import sqlite3
 import time
@@ -11,7 +12,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .. import config
+from .. import config, peer_clock
 from ..sqlite_wal import enable_wal
 from .state import _fold
 
@@ -51,11 +52,13 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS tasks_by_id ON tasks (id);
 CREATE TABLE IF NOT EXISTS leases (
-    claim      TEXT PRIMARY KEY,
-    renewed_at REAL NOT NULL,
-    active_at  REAL,
-    pid        INTEGER,
-    device     TEXT NOT NULL
+    claim       TEXT PRIMARY KEY,
+    renewed_at  REAL NOT NULL,
+    active_at   REAL,
+    pid         INTEGER,
+    device      TEXT NOT NULL,
+    received_at REAL NOT NULL DEFAULT 0,
+    stamped_at  REAL
 );
 CREATE TABLE IF NOT EXISTS seen (
     session TEXT NOT NULL,
@@ -106,6 +109,13 @@ def _open(path: Path) -> sqlite3.Connection:
     # A store made before settings synced (ADR 0209) gains their change time.
     if 'updated_at' not in {row['name'] for row in conn.execute('PRAGMA table_info(settings)')}:
         conn.execute('ALTER TABLE settings ADD COLUMN updated_at REAL NOT NULL DEFAULT 0')
+    # Remote leases are judged by when this device received them, and their
+    # holder's times by the holder's clock when it renewed (ADR 0360).
+    # A lease stored before them has received_at 0 and is judged by its
+    # holder's times, as before, until its next renewal arrives.
+    from ..private_store import add_column
+    add_column(conn, 'leases', 'received_at', 'REAL NOT NULL DEFAULT 0')
+    add_column(conn, 'leases', 'stamped_at', 'REAL')
     return conn
 
 
@@ -139,6 +149,19 @@ def _writing(workspace: str | None):
         conn.close()
 
 
+_AHEAD_MS = int(peer_clock.AHEAD * 1000)
+_HLC = re.compile(r'^(\d{13})\.(\d{4})$')
+
+
+def _latest_hlc(conn: sqlite3.Connection, query: str, params: tuple) -> tuple[int, int] | None:
+    """The first timestamp in the form peers read (13.4 digits) of ``query``'s rows."""
+    for row in conn.execute(query, params):
+        found = _HLC.match(str(row['hlc']))
+        if found:
+            return int(found.group(1)), int(found.group(2))
+    return None
+
+
 def _tick(conn: sqlite3.Connection) -> str:
     """The next hybrid logical clock timestamp: the wall clock in
     milliseconds, or the last timestamp's plus a counter when the wall clock
@@ -146,12 +169,27 @@ def _tick(conn: sqlite3.Connection) -> str:
     now = int(time.time() * 1000)
     row = conn.execute('SELECT wall, counter FROM clock').fetchone()
     wall, counter = (row['wall'], row['counter']) if row else (0, -1)
+    if wall > now + _AHEAD_MS:
+        # Past the latest time a peer may send (ADR 0384). A clock this device
+        # set back keeps its order: this device's own clock once read that far,
+        # as its events' recorded_at show. One an import moved there before
+        # imports were bounded, past anything this device's clock ever read,
+        # goes back to the latest timestamp within the bound, so peers take what
+        # it writes next and it still sorts after every event held within it.
+        from .actors import _device
+        reached = conn.execute('SELECT max(recorded_at) AS at FROM events WHERE device = ?', (_device(),)).fetchone()['at']
+        if reached is None or wall > float(reached) * 1000 + _AHEAD_MS:
+            bound = f'{now + _AHEAD_MS:013d}.9999'
+            within = _latest_hlc(conn, 'SELECT hlc FROM events WHERE hlc <= ? ORDER BY hlc DESC LIMIT 50', (bound,))
+            wall, counter = within or (0, -1)
     if now > wall:
         wall, counter = now, 0
     else:
         counter += 1
         if counter > 9999:
             wall, counter = wall + 1, 0
+    if wall > 9_999_999_999_999:
+        wall, counter = now, 0  # past what peers read: order cannot be kept within 13 digits
     conn.execute('INSERT INTO clock (one, wall, counter) VALUES (1, ?, ?) '
                  'ON CONFLICT (one) DO UPDATE SET wall = excluded.wall, counter = excluded.counter', (wall, counter))
     return f'{wall:013d}.{counter:04d}'
@@ -216,6 +254,14 @@ def _draw_id(conn: sqlite3.Connection) -> str:
 def _uid(conn: sqlite3.Connection | None, ref: str) -> str:
     task_id = task_ref(ref)
     row = conn.execute('SELECT uid FROM tasks WHERE id = ?', (task_id,)).fetchone() if conn else None
+    if row is None and conn is not None:
+        # An id collision on sync renames the Task and keeps the old id in
+        # former_ids (ADR 0218); a Dispatched run that still names the old id
+        # must keep finding it (ADR 0376 / T-ytc4j).
+        row = conn.execute(
+            "SELECT uid FROM tasks WHERE EXISTS ("
+            "SELECT 1 FROM json_each(json_extract(state, '$.former_ids')) WHERE value = ?)",
+            (task_id,)).fetchone()
     if row is None:
         deleted = conn.execute("SELECT 1 FROM events WHERE kind = 'deleted' AND json_extract(data, '$.id') = ?",
                                (task_id,)).fetchone() if conn else None

@@ -15,6 +15,9 @@ Steps, each finite, resumable and safe to repeat:
 - ``timestamps`` (ADR 0200): memories received from a paired device before
   that fix were dated when they arrived; each takes back the time its origin
   device recorded it. Once per workspace.
+- ``origins`` (ADR 0372): memories stored before write-path origin was stamped
+  get an ``origin`` derived from ``source_type`` and ``source``. Once per
+  workspace; does not need a sync history.
 - ``data-files`` (ADR 0195): data files this device indexed, still held as
   record chunks although ingest now keeps them whole, are indexed again from
   disk, one file at a time, as a refresh would. A file in a WSL distribution
@@ -32,6 +35,12 @@ Steps, each finite, resumable and safe to repeat:
   longer under way, which the run's end did not remove (a crash, a file
   still in use), here and in each running WSL distribution runs started
   in. It belongs to the device and never reads the vector store.
+- ``orphan-heads``: source snapshot heads no chunk backs that an
+  interrupted move or purge left behind: a head of a source a purge
+  excluded, and a head beside one of the same source under another
+  project that chunks back, unless marked missing from disk (ADR 0196).
+  Due when the sources held under several projects or the purge
+  exclusions changed since its last pass.
 
 A device-local ledger, ``data/upkeep.json``, keeps each workspace's finished
 step versions, a step's resume point and the files a step could not handle
@@ -44,6 +53,7 @@ what it would change.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -62,6 +72,7 @@ TIMEOUTS_BEFORE_FAILING = 3  # runs in a row the store may time out before a ste
 RETRY_DAYS = 7           # a file a step could not handle is tried again after this
 TOLERANCE = 60.0         # seconds an arrival may follow its origin's record time unrepaired
 TIMESTAMPS_VERSION = 1
+ORIGINS_VERSION = 1
 _PAGE = 1000
 _WRITE = 200             # points per payload write: each rewrites a point Qdrant may have to copy
 _DUE_TTL = 30.0
@@ -169,7 +180,7 @@ class Step:
 
 # ── timestamps (ADR 0200) ─────────────────────────────────────────────
 
-_wal_scan: dict[str, tuple[int, bool]] = {}
+_wal_scan: dict[tuple[str, tuple[bytes, ...]], tuple[int, bool]] = {}
 
 
 def _paired(path) -> bool:
@@ -179,7 +190,7 @@ def _paired(path) -> bool:
     if not path.exists():
         return False
     try:
-        conn = sqlite3.connect(f'file:{path.as_posix()}?mode=ro', uri=True, timeout=5)
+        conn = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=5)
         try:
             return conn.execute('SELECT 1 FROM pairs LIMIT 1').fetchone() is not None
         finally:
@@ -188,45 +199,56 @@ def _paired(path) -> bool:
         return False
 
 
-def _received(workspace: str) -> bool:
-    """Whether this device may hold memories live sync brought into
-    ``workspace``: it paired with or trusted a device, or the workspace's
-    write log records a sync import. A fresh store has nothing to date back,
-    so it starts no background run for this step. The log is read once per
-    process, then only what was added to it."""
-    data = config.get_data_dir()
-    if _paired(data / 'sync-pairs.sqlite3') or (data / 'trusted_devices.json').exists():
-        return True
+def _logged(workspace: str, markers: tuple[bytes, ...]) -> bool:
+    """Whether ``workspace``'s write log holds any of ``markers``. The log is
+    read once per process, then only what was added to it."""
     path = config.wal_path(workspace)
-    offset, found = _wal_scan.get(str(path), (0, False))
+    key = (str(path), markers)
+    offset, found = _wal_scan.get(key, (0, False))
     if found:
         return True
+    back = max(len(marker) for marker in markers)
     try:
         size = path.stat().st_size
         if size < offset:
             offset = 0  # the log was replaced
-        marker = b'"store_batch_precomputed"'
         with open(path, 'rb') as stream:
-            stream.seek(max(0, offset - len(marker)))
+            stream.seek(max(0, offset - back))
             while not found:
                 block = stream.read(1 << 20)
                 if not block:
                     break
-                found = marker in block
+                found = any(marker in block for marker in markers)
                 if not found and len(block) == 1 << 20:
-                    stream.seek(stream.tell() - len(marker))
+                    stream.seek(stream.tell() - back)
     except OSError:
         return False
-    _wal_scan[str(path)] = (size, found)
+    _wal_scan[key] = (size, found)
     return found
+
+
+def _received(workspace: str) -> bool:
+    """Whether this device may hold memories live sync brought into
+    ``workspace``: it paired with or trusted a device, or the workspace's
+    write log records a sync import. A fresh store has nothing to date back,
+    so it starts no background run for this step."""
+    data = config.get_data_dir()
+    if _paired(data / 'sync-pairs.sqlite3') or (data / 'trusted_devices.json').exists():
+        return True
+    return _logged(workspace, (b'"store_batch_precomputed"',))
+
+
+# Every write that adds memories: store, store_batch, store_batch_precomputed, replace_source.
+_STORE_MARKERS = (b'"op": "store', b'"op": "replace_source"', b'"op": "migrate"', b'"op": "import_snapshot"')
 
 
 def _timestamps_due(workspace: str, entry: dict) -> bool:
     return int(entry.get('version') or 0) < TIMESTAMPS_VERSION and _received(workspace)
 
 
-def _writes(changes: dict[float, list], size: int):
-    """The timestamp writes of one page, in requests of at most ``size`` points."""
+def _writes(changes: dict, size: int, key: str = 'timestamp'):
+    """One page's writes of ``key``, a value per list of points, in requests
+    of at most ``size`` points."""
     from qdrant_client import models as qm
     batch, count = [], 0
     for first, ids in changes.items():
@@ -235,7 +257,7 @@ def _writes(changes: dict[float, list], size: int):
             if batch and count + len(part) > size:
                 yield batch, count
                 batch, count = [], 0
-            batch.append(qm.SetPayloadOperation(set_payload=qm.SetPayload(payload={'timestamp': first}, points=part)))
+            batch.append(qm.SetPayloadOperation(set_payload=qm.SetPayload(payload={key: first}, points=part)))
             count += len(part)
     if batch:
         yield batch, count
@@ -541,9 +563,173 @@ def _run_temp_run(workspace: str, entry: dict, run: Pass) -> bool:
     return True
 
 
+# ── orphan-heads ──────────────────────────────────────────────────────
+
+ORPHANS = 'orphan-heads'
+
+
+def _orphan_state(workspace: str) -> tuple[list[dict], list[dict]]:
+    """The heads of sources held under more than one project, and the
+    workspace's purge exclusions: the snapshot and policy databases alone."""
+    from . import source_snapshots
+    from .workspace_policy import exclusion_rules
+    return source_snapshots.shared_heads(workspace), exclusion_rules(workspace)
+
+
+def _orphan_signature(shared: list[dict], rules: list[dict]) -> str:
+    """'' when no source is held twice and nothing is excluded; otherwise a
+    digest that changes whenever either does."""
+    if not shared and not rules:
+        return ''
+    return hashlib.sha256(json.dumps([shared, rules], sort_keys=True).encode('utf-8')).hexdigest()
+
+
+def _orphans_due(workspace: str, entry: dict) -> bool:
+    return _orphan_signature(*_orphan_state(workspace)) != (entry.get('checked') or '')
+
+
+def _orphans_run(workspace: str, entry: dict, run: Pass) -> bool:
+    """Remove the snapshot heads no chunk backs that an interrupted move or
+    purge left: a head of a source a purge excluded, and a head beside one
+    of the same source under another project that chunks do back, unless
+    it is marked missing from disk (ADR 0196). Nothing else: a head without
+    chunks on its own may be a paired device's copy of a file gone from its
+    disk, which arrives without the mark and keeps it restorable here."""
+    from . import source_snapshots as ss, vectorstore as vs
+    from .workspace_policy import record_excluded
+    shared, rules = _orphan_state(workspace)
+    excluded = [head for head in ss.list_files(workspace)
+                if record_excluded({**head['provenance'], 'source': head['source']}, rules)] if rules else []
+    groups: dict[str, list[dict]] = {}
+    for head in shared:
+        groups.setdefault(head['source'], []).append(head)
+    removed: set[tuple[str, str]] = set()
+    total, done = len(excluded) + len(groups), 0
+
+    def remove(head: dict, why: str, *, purged: bool) -> None:
+        where = f"{head['source']} in {head['project'] or '(no project)'}"
+        if run.dry_run:
+            print(f'  would remove the snapshot of {where}: {why}', flush=True)
+        elif ss.discard(head, workspace, forget_associations=purged):
+            removed.add((head['project'], head['source']))
+            print(f'  removed the snapshot of {where}: {why}', flush=True)
+
+    for head in excluded:
+        if run.halt():
+            return False
+        started = time.monotonic()
+        held = vs.source_chunk_count(head['project'], head['source'], workspace)
+        if held:
+            print(f"  {head['source']} in {head['project'] or '(no project)'} is excluded but still has "
+                  f'{held:,} chunks; purging it again removes them', flush=True)
+        else:
+            remove(head, 'its source was purged', purged=True)
+        done += 1
+        run.progress(done, total, 'sources', workspace)
+        run.save()
+        run.rest(time.monotonic() - started)
+    for source, heads in groups.items():
+        if run.halt():
+            return False
+        started = time.monotonic()
+        held = {head['project']: vs.source_chunk_count(head['project'], source, workspace) for head in heads}
+        if any(held.values()):
+            for head in heads:
+                if not held[head['project']] and head[ss.MISSING] is None \
+                        and (head['project'], source) not in removed:
+                    remove(head, 'its chunks are in ' + ', '.join(sorted(
+                        project or '(no project)' for project, count in held.items() if count)), purged=False)
+        done += 1
+        run.progress(done, total, 'sources', workspace)
+        run.save()
+        run.rest(time.monotonic() - started)
+    if run.dry_run:
+        return True
+    # What this pass checked, as the due check will read it: a head that
+    # arrived meanwhile changes the signature and is checked next time.
+    left = []
+    for heads in groups.values():
+        kept = [head for head in heads if (head['project'], head['source']) not in removed]
+        if len(kept) > 1:
+            left += kept
+    entry['checked'] = _orphan_signature(left, rules)
+    run.save()
+    return True
+
+
+def _origins_due(workspace: str, entry: dict) -> bool:
+    """Schedule a one-time scan for a workspace with evidence of a write."""
+    from . import source_snapshots
+
+    return int(entry.get('version') or 0) < ORIGINS_VERSION and (
+        _logged(workspace, _STORE_MARKERS) or source_snapshots.has_heads(workspace))
+
+
+def _origins_run(workspace: str, entry: dict, run: Pass) -> bool:
+    """Stamp ``origin`` on memories that lack it (ADR 0372)."""
+    from qdrant_client import models as qm
+    from . import origin as write_origin, vectorstore as vs
+    client, coll = vs._ensure_collection(workspace)
+    missing = qm.Filter(should=[
+        qm.IsEmptyCondition(is_empty=qm.PayloadField(key='origin')),
+        qm.FieldCondition(key='origin', match=qm.MatchValue(value='')),
+    ])
+    offset = entry.get('cursor')
+    fixed = int(entry.get('fixed') or 0)
+    total = int(client.count(coll, count_filter=missing, exact=False).count or 0)
+    seen = 0
+    while True:
+        if run.halt():
+            entry.update(cursor=offset, fixed=fixed)
+            run.save()
+            return False
+        started = time.monotonic()
+        points, following = client.scroll(
+            coll, scroll_filter=missing, limit=_PAGE, offset=offset,
+            with_payload=['origin', 'source_type', 'source', 'type'],
+            with_vectors=False)
+        by_origin: dict[str, list] = {}
+        for point in points:
+            payload = point.payload or {}
+            if isinstance(payload.get('origin'), str) and payload['origin'] in write_origin.ORIGINS:
+                continue
+            by_origin.setdefault(write_origin.for_write(payload), []).append(point.id)
+        if run.dry_run:
+            fixed += sum(len(ids) for ids in by_origin.values())
+        for number, (operations, count) in enumerate(_writes(by_origin, _WRITE, 'origin') if not run.dry_run else ()):
+            # Between writes it may step aside; the page is read again from its
+            # start, and the points already stamped no longer match.
+            if number and run.halt():
+                entry.update(fixed=fixed)
+                run.save()
+                return False
+            client.batch_update_points(coll, operations, wait=True)
+            fixed += count
+            entry.update(fixed=fixed)
+        seen += len(points)
+        run.progress(seen, max(total, seen), 'memories', workspace)
+        offset = following
+        entry.update(cursor=offset, fixed=fixed)
+        run.save()
+        if offset is None:
+            break
+        run.rest(time.monotonic() - started)
+    if run.dry_run:
+        print(f'  would stamp write-path origin on {fixed:,} memories', flush=True)
+        return True
+    if fixed:
+        vs._wal_log('upkeep_origins', workspace=workspace, count=fixed)
+    entry.update(version=ORIGINS_VERSION, cursor=None, fixed=fixed, done_at=time.time())
+    run.save()
+    print(f'  {fixed:,} memories stamped with write-path origin', flush=True)
+    return True
+
+
 STEPS: tuple[Step, ...] = (
     Step('timestamps', 'memories from paired devices dated to when they were first stored',
          _timestamps_due, _timestamps_run),
+    Step('origins', 'write-path origin on memories stored before it was stamped',
+         _origins_due, _origins_run),
     Step('data-files', 'large data files kept whole', _data_due, _data_run),
     Step('search-first', 'whether agents still search Imprint first with the short rules block',
          _search_first_due, _search_first_run, device=True),
@@ -551,6 +737,7 @@ STEPS: tuple[Step, ...] = (
          _board_due, _board_run, vectors=False),
     Step('run-temp', 'temp folders of Dispatched runs that ended', _run_temp_due, _run_temp_run,
          device=True, vectors=False),
+    Step(ORPHANS, 'snapshots an interrupted move or purge left without chunks', _orphans_due, _orphans_run),
 )
 _BY_NAME = {step.name: step for step in STEPS}
 
@@ -574,6 +761,10 @@ def _settle(name: str, workspace: str, entry: dict) -> None:
     """A workspace without a collection has nothing to bring up to date."""
     if name == 'timestamps':
         entry.update(version=TIMESTAMPS_VERSION, cursor=None, fixed=0, done_at=time.time())
+    elif name == 'origins':
+        entry.update(version=ORIGINS_VERSION, cursor=None, fixed=0, done_at=time.time())
+    elif name == ORPHANS:
+        entry.update(checked=_orphan_signature(*_orphan_state(workspace)))
     else:
         entry.update(checked=_data_signature(workspace), waiting=[])
 

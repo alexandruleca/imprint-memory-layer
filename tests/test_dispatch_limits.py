@@ -1,10 +1,8 @@
 """The Dispatcher's limits are bounded settings the person changes in Settings, and apply on the next pass (T-pngn6)."""
 
-import io
 import json
 import os
 import time
-from contextlib import redirect_stderr
 from unittest.mock import patch
 
 from imprint import config, config_schema, tasks
@@ -26,11 +24,11 @@ class BoundsTests(LoopCase):
     def test_a_value_an_earlier_release_stored_out_of_bounds_reads_as_the_default(self):
         path = config.get_data_dir() / 'config.json'
         path.write_text(json.dumps({'dispatch': {'concurrency': 40, 'daily_limit': 10000}}))
-        err = io.StringIO()
-        with redirect_stderr(err):
+        config_schema._reported.clear()
+        with self.assertLogs('imprint.config', 'WARNING') as logs:
             self.assertEqual(guards.limit('dispatch.concurrency'), 1)
             self.assertEqual(guards.limit('dispatch.daily_limit'), 10)
-        self.assertIn('dispatch.concurrency = 1, its default', err.getvalue())
+        self.assertIn(f'ignoring dispatch.concurrency = 40 in {path}', logs.output[0])
 
 
 class NextPassTests(LoopCase):

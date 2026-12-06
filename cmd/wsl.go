@@ -467,7 +467,11 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 				wslHook{"PermissionRequest", "", "permission-request", hooks.PermissionRequestTimeout, false})}
 	case "codex":
 		// Codex's notice hooks run the same script as Claude Code's (ADR 0275).
-		return wslLayout{registry: path.Join(dir, "config.toml"), rootKey: "mcp_servers", toml: true, spec: stdio,
+		// env_vars forwards Dispatched session pins through Codex's short MCP
+		// allowlist, as the native Codex registration does (T-y91xj).
+		codex := map[string]any{"command": launcher, "args": []any{"mcp"}, "env": map[string]any{},
+			"env_vars": []any{"IMPRINT_WORKSPACE", "IMPRINT_DISPATCH_RUN", "IMPRINT_DISPATCH_DEADLINE"}}
+		return wslLayout{registry: path.Join(dir, "config.toml"), rootKey: "mcp_servers", toml: true, spec: codex,
 			rules: path.Join(dir, "AGENTS.md"), rule: instructions.CodexRule, hooks: path.Join(dir, "hooks.json"),
 			prompt: path.Join(dir, "imprint-prompt"), hookSet: lifecycle}
 	case "copilot":

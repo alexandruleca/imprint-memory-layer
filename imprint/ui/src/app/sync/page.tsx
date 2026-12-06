@@ -43,7 +43,6 @@ import {
   Radio,
   Plug,
   MonitorSmartphone,
-  ShieldCheck,
   RefreshCw,
   Inbox,
   FileArchive,
@@ -62,7 +61,7 @@ function formatStats(s: SyncStats | undefined): string {
     parts.push(`${s.memories.inserted} memories inserted, ${s.memories.updated ?? 0} retagged, ${s.memories.skipped} skipped`);
   }
   if (s.facts) {
-    parts.push(`${s.facts.inserted} facts inserted, ${s.facts.skipped} skipped`);
+    parts.push(`${s.facts.inserted} facts inserted, ${s.facts.updated ?? 0} updated, ${s.facts.skipped} skipped`);
   }
   return parts.join(" · ");
 }
@@ -674,10 +673,7 @@ function ServePanel({ workspaces }: { workspaces: Workspaces }) {
           <DeviceCard device={state.peer}>The code was verified. {approvalText(served)}</DeviceCard>
           <div className="flex flex-wrap gap-2">
             <Button size="lg" onClick={() => decide("accept")} disabled={state.submitting}>
-              <Check className="size-4" /> Accept once
-            </Button>
-            <Button size="lg" variant="outline" onClick={() => decide("trust")} disabled={state.submitting}>
-              <ShieldCheck className="size-4" /> Trust & accept
+              <Check className="size-4" /> Accept
             </Button>
             <Button size="lg" variant="outline" onClick={() => decide("reject")} disabled={state.submitting} className="text-destructive">
               <X className="size-4" /> Reject

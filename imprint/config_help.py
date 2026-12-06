@@ -264,6 +264,14 @@ HELP: dict[str, dict[str, str]] = {
         "help": "The folder for Echo's live voice runtime, which voice setup unpacks or builds. Empty uses the voice folder in Imprint's data directory. Setup needs a few gigabytes free there: about 2 GB with the prebuilt bundle, 4 GB when building. Set it to put the runtime on a larger disk or reuse one you already built.",
         "example": "\"/mnt/data/imprint-voice\": when your home drive is short on space.",
     },
+    "voice.tts_backend": {
+        "help": "Speech synthesis for Echo’s Same local model as Chat route. Supertonic 3 runs on CPU and requires separate setup. LFM remains the speech recognizer and powers the Small voice model route.",
+        "example": "supertonic, after completing the optional Supertonic setup in the Echo voice guide.",
+    },
+    "voice.tts_language": {
+        "help": "Supertonic’s language hint. Auto uses the model’s language-agnostic mode. Choose English or Romanian to give it an explicit pronunciation hint.",
+        "example": "ro for Romanian replies.",
+    },
     "voice.avatar": {
         "help": "How Echo, the voice companion, looks and sounds: \"echo\" (the default) is a synaptic core with a robotic voice, \"iris\" has a female voice and \"kai\" a male one. It changes appearance and voice only, not the answers, from the next voice session.",
         "example": "\"iris\": if you prefer a natural female voice to the robotic one.",
@@ -367,6 +375,10 @@ HELP: dict[str, dict[str, str]] = {
         "example": "20000 with summarizer.provider \"openai\": to summarize whole long sessions with a large-context remote model.",
     },
     # ── Recall ───────────────────────────────────────────────────────────
+    "mcp.tools": {
+        "help": "Which tools every new coding-client Imprint MCP session on this device lists. \"core\" (the default) lists ten: search, recall, get_memory, read_source, store, tasks, task_edit, device_context, skills and skill_edit, with shorter schemas, so every request carries fewer tokens; the other tools are refused there. \"full\" lists every Imprint tool. Claude Desktop and OpenClaw registrations pin full so those apps keep ingestion and graph tools; Dispatched sessions always get the full list. Clients read it when they connect, so reconnect after changing it.",
+        "example": "full: when agents need file_chunks, neighbors, graph_scope, ingest_content or use_workspace as MCP tools.",
+    },
     "recall.llm": {
         "help": "Lets the recall tool, which agents use to gather several memory lookups in one call, ask a model on this computer to plan extra lookups and write a short answer with numbered citations. It only works when tagger.llm_provider is \"local\", or ollama/vllm at a localhost address, and never uses a remote provider, so questions and evidence stay on the machine. Recall does not download the model; if it is missing, slow or fails, recall returns the plain results with a note. Off by default.",
         "example": "true: when the tagger already runs a local model and you want recall to return cited answers, not only raw results.",
@@ -455,7 +467,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "12: to count only conflicts from the last half day.",
     },
     "dispatch.mend.ci_failed": {
-        "help": "Whether the latest finished CI run on a project's base that failed is a symptom when gh is available. The answer is cached for a few minutes so a Dispatcher pass stays cheap. On by default.",
+        "help": "Show failing base CI as a symptom when gh is available. Mend combines failing, timed-out, startup-failure and action-required push workflows on the current remote base commit into one symptom. It uses Land's verdict when available. The result is cached for a few minutes. On by default.",
         "example": "false: when this device has no GitHub access or you do not want CI red as a symptom.",
     },
     "dispatch.mend.stopgap_due": {

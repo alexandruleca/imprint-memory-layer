@@ -2,7 +2,7 @@
 
 A plan is a list of steps ``{"tool": name, "args": {...}}`` over the read
 tools. Steps run concurrently through the same reads the individual tools use
-(``server.*_rows``), their records merge by key (memory id, fact id, file),
+(``read_api.*_rows``), their records merge by key (memory id, fact id, file),
 and one character budget bounds the response.
 
 Without a plan, recall is a search of the question. When the user enables a
@@ -27,9 +27,10 @@ from urllib.parse import urlparse
 
 from pydantic import ConfigDict, ValidationError, create_model
 
-from . import server
+from . import read_api, vectorstore as vs
 from .config_schema import resolve
 from .mcp_output import compact_search, excerpt, expand_hint, fact_line, memory_meta
+from .retrieval import relevant
 
 MAX_STEPS = 8
 MIN_WIDTH = 300       # every shown excerpt, as compact search gives each result after the first
@@ -39,13 +40,13 @@ ANSWER_TOKENS = 256
 # The read tools a plan may use. graph_scope, status and device_context are
 # reads too, but they return navigation and diagnostics rather than evidence.
 READS = {
-    "search": server.search_rows,
-    "get_memory": server.memory_row,
-    "neighbors": server.neighbor_rows,
-    "file_chunks": server.chunk_rows,
-    "file_summary": server.summary_row,
-    "list_sources": server.source_rows,
-    "kg_query": server.fact_rows,
+    "search": read_api.search_rows,
+    "get_memory": read_api.memory_row,
+    "neighbors": read_api.neighbor_rows,
+    "file_chunks": read_api.chunk_rows,
+    "file_summary": read_api.summary_row,
+    "list_sources": read_api.source_rows,
+    "kg_query": read_api.fact_rows,
 }
 
 
@@ -108,12 +109,14 @@ def _call(tool: str, args: dict) -> str:
     return f"{tool}({shown})"
 
 
-def _execute(steps: list[tuple[str, dict]], workspace: str) -> list[tuple[object, str]]:
-    """Run every step concurrently: (rows, "") or (None, error) per step."""
+def _execute(steps: list[tuple[str, dict]], workspace: str, notes: list[str]) -> list[tuple[object, str]]:
+    """Run every step concurrently: (rows, "") or (None, error) per step.
+    Search steps add their notes to ``notes``."""
     def run(step):
         tool, args = step
+        extra = {"notes": notes} if tool == "search" else {}
         try:
-            return READS[tool](**args, workspace=workspace), ""
+            return READS[tool](**args, **extra, workspace=workspace), ""
         except Exception as error:  # one failed read must not hide the others
             return None, str(error) or type(error).__name__
 
@@ -134,7 +137,7 @@ class Item:
 def _items(tool: str, args: dict, rows, question: str) -> list[Item]:
     if tool == "search":
         return [Item(row["id"], "memory", row, args["query"]) for row in rows
-                if row["similarity"] >= server.RELEVANCE_THRESHOLD or row.get("lexical_score", 0)]
+                if relevant(row, read_api.RELEVANCE_THRESHOLD, read_api.RELEVANCE_LEXICAL_MIN)]
     if tool == "get_memory":
         return [] if "error" in rows else [Item(rows["id"], "memory", rows, question)]
     if tool in ("neighbors", "file_chunks"):
@@ -346,7 +349,7 @@ def _tool_lines() -> str:
     for tool, names in PLANNER_ARGS.items():
         fields = ARGUMENTS[tool].model_fields
         params = ", ".join(name + ("" if fields[name].is_required() else "?") for name in names)
-        summary = " ".join((getattr(server, tool).__doc__ or "").split()).split(". ")[0].rstrip(".")
+        summary = " ".join((getattr(read_api, tool).__doc__ or "").split()).split(". ")[0].rstrip(".")
         lines.append(f"- {tool}({params}): {summary}.")
     return "\n".join(lines)
 
@@ -378,7 +381,7 @@ Evidence:
 
 def _plan(provider: str, question: str, workspace: str, deadline: float) -> tuple[list[tuple[str, dict]], int]:
     """The model's valid steps and how many invalid ones it proposed."""
-    projects = [name for name, _ in server.vs.facet_counts("project", limit=20, workspace=workspace) if name]
+    projects = [name for name, _ in vs.facet_counts("project", limit=20, workspace=workspace) if name]
     prompt = PLAN_PROMPT.format(projects=", ".join(projects) or "(none)", tools=_tool_lines(), question=question)
     reply = _ask(provider, prompt, PLAN_TOKENS, _plan_schema(), deadline)
     try:
@@ -414,9 +417,10 @@ def _search(question: str, workspace: str, max_chars: int, notes: list[str]) -> 
     """Exactly the search tool's compact response for the question."""
     prefix = "".join(note + "\n" for note in notes)
     limit = ARGUMENTS["search"].model_fields["limit"].default
-    rows = server.search_rows(question, workspace=workspace)
+    found: list[str] = []
+    rows = read_api.search_rows(question, workspace=workspace, notes=found)
     return prefix + compact_search(rows, question, workspace, 0, limit, max_chars - len(prefix),
-                                   server.RELEVANCE_THRESHOLD)
+                                   read_api.RELEVANCE_THRESHOLD, read_api.RELEVANCE_LEXICAL_MIN, notes=found)
 
 
 def _condensed(head: list[str], answer: str, answered: str, items: list[Item], cited: list[int],
@@ -468,13 +472,14 @@ def run(question: str, plan: list | None, max_chars: int, condense: bool, worksp
         if invalid:
             notes.append(f"Ignored {invalid} invalid step(s) the local model proposed.")
 
-    lines, per_step = [], []
-    for number, ((tool, args), (rows, error)) in enumerate(zip(steps, _execute(steps, workspace)), 1):
+    lines, per_step, found = [], [], []
+    for number, ((tool, args), (rows, error)) in enumerate(zip(steps, _execute(steps, workspace, found)), 1):
         items = [] if error else _items(tool, args, rows, question)
         per_step.append(items)
         outcome = f"error: {error[:200]}" if error else f"{len(items) or 'no'} result{'' if len(items) == 1 else 's'}"
         lines.append(f"{number}. {_call(tool, args)} → {outcome}")
     items = _merge(per_step)
+    notes.extend(dict.fromkeys(found))  # once, however many search steps gave it
 
     def head(kind: str) -> list[str]:
         return [f"Workspace: {workspace}. {kind}", *notes, f"Plan{planned_by}:", *lines]

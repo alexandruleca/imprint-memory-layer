@@ -138,8 +138,7 @@ def main() -> int:
         types = ["source", "conversation", "decision", "finding", "pattern"]
         count = 0
         for target in sizes:
-            bulk = QdrantClient(host="127.0.0.1", port=config.QDRANT_PORT, grpc_port=config.QDRANT_GRPC_PORT,
-                                prefer_grpc=True, timeout=120)
+            bulk = qdrant_runner.client(grpc_port=config.QDRANT_GRPC_PORT, prefer_grpc=True, timeout=120)
             while count < target:
                 batch = min(512, target - count)
                 vectors = rng.standard_normal((batch, config.EMBEDDING_DIM), dtype=np.float32)

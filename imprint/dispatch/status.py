@@ -11,7 +11,7 @@ from contextlib import nullcontext
 
 from .. import landing, tasks
 from ..device import current
-from . import base_ci, clients, folders, git, github, guards, loop, setup, store, symptoms, worktrees
+from . import base_ci, claimcheck, clients, folders, git, github, guards, loop, setup, store, symptoms, worktrees
 
 
 def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False,
@@ -221,6 +221,9 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         'running': [_display_run(r) for r in loop.running_runs() if r.get('workspace') in (workspace, None)],
         'recent': [_display_run(r) for r in store.recent(40) if r.get('workspace') in (workspace, None)][:8],
         'held': guards.held(),
+        # Only while a role is on: a backup/receive-only device with roles off
+        # must not show a permanent "claims on hold" amber (T-dam8y).
+        'claim_hold': claimcheck.hold_reason(workspace) if roles else None,
         # Today's starts against the limits the person set in Settings (T-pngn6).
         'limits': {'today': guards.started_today(), 'daily': guards.limit('dispatch.daily_limit'),
                    'concurrency': guards.limit('dispatch.concurrency')},
@@ -246,7 +249,8 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
                     if d['on'] and d['device'] != here],
         # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299).
         # The strip shows the last CI answer and checks again in the background; the CLI asks.
-        'symptoms': symptoms.compute(workspace, ci=symptoms.ASK if refresh else symptoms.SOON),
+        'symptoms': symptoms.compute(workspace, ci=symptoms.ASK if refresh else symptoms.SOON,
+                                     show_unknown_landing=True),
         # This device's gh calls in the last hour, the budget left and what the gate holds (ADR 0326).
         'github': github.summary(),
     }

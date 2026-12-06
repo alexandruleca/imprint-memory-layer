@@ -37,7 +37,6 @@ import secrets
 import socket
 import tempfile
 import threading
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import AsyncGenerator, Callable
@@ -289,7 +288,9 @@ def _session_id() -> str:
 # ── Trusted-device registry ───────────────────────────────────────
 
 def load_trusted_devices() -> dict[str, dict]:
-    """Read ``data/trusted_devices.json``.
+    """Read ``data/trusted_devices.json``, the fingerprints earlier releases
+    accepted one-shot syncs from without asking. Nothing accepts a sync by it
+    any more (ADR 0366); removing a pairing still drops its device from it.
 
     Format (kept from the Go CLI that first wrote it): JSON array of objects
     with ``Fingerprint`` / ``Hostname`` / ``Added`` (unix seconds). Returned
@@ -311,32 +312,12 @@ def load_trusted_devices() -> dict[str, dict]:
     return out
 
 
-def save_trusted_device(hello: dict) -> bool:
-    """Append or refresh a device in the trust list. Returns False when the
-    device has no fingerprint to remember."""
-    fp = hello.get("fingerprint")
-    if not fp:
-        return False
-    data_dir = config.get_data_dir()
-    data_dir.mkdir(parents=True, exist_ok=True)
-    existing = load_trusted_devices()
-    existing[fp] = {
-        "Fingerprint": fp,
-        "Hostname": hello.get("hostname", ""),
-        "Added": int(time.time()),
-    }
-    (data_dir / "trusted_devices.json").write_text(
-        json.dumps(list(existing.values()), indent=2)
-    )
-    return True
-
-
 def submit_approval(session_id: str, decision: str) -> bool:
     """Resolve a pending approval. Returns True if a future was waiting.
 
-    ``decision`` is one of ``"accept"`` (one-time), ``"trust"`` (accept +
-    persist fingerprint), or ``"reject"``. Unknown values are coerced to
-    ``"reject"`` on the receiving end.
+    ``decision`` is ``"accept"`` (this session) or ``"reject"``; ``"trust"``,
+    from earlier releases, accepts this session too. Unknown values are
+    coerced to ``"reject"`` on the receiving end.
     """
     fut = _approvals.get(session_id)
     if fut is None or fut.done():
@@ -657,13 +638,20 @@ def process_import_buffer(
     path: str,
     workspace: str,
     on_progress: Callable[[str, int, int], None] | None = None,
+    datasets: frozenset = None,
 ) -> dict:
     """Process a JSONL buffer file, importing memories and facts into
     ``workspace``.
 
-    Returns stats dict: {memories: {inserted, updated, skipped}, facts: {inserted, skipped}}.
-    ``updated`` counts memories this workspace had whose newer classification
-    replaced the local one (ADR 0051).
+    ``datasets``: the record datasets this session agreed to take, by
+    default those of a one-shot session (``ONE_SHOT_DATASETS``). Batches of
+    any other are not stored and are counted under ``refused``: the
+    device-wide datasets (guidelines, skills, the Board, ...) travel only
+    between paired devices that offered them in their handshake.
+
+    Returns inserted, updated and skipped counts for both memories and facts.
+    Updating a memory applies a newer classification (ADR 0051). Updating a
+    fact applies a later end or keeps a more redacted version.
     ``on_progress`` is called after each stored batch; an exception it raises
     stops the import there. Every memory must carry its vector (every
     release that streams memories sends them); none is embedded here.
@@ -675,9 +663,10 @@ def process_import_buffer(
     except Exception:
         kg = None
 
+    datasets = ONE_SHOT_DATASETS if datasets is None else datasets
     stats = {
         "memories": {"inserted": 0, "updated": 0, "skipped": 0},
-        "facts": {"inserted": 0, "skipped": 0},
+        "facts": {"inserted": 0, "updated": 0, "skipped": 0},
     }
     totals: dict[str, int] = {"memories": 0, "facts": 0}
 
@@ -735,15 +724,8 @@ def process_import_buffer(
             stats["facts"]["skipped"] += len(records)
             progress("facts")
             return
-        ins = 0
-        sk = 0
-        for r in records:
-            if kg.import_fact(r, workspace):
-                ins += 1
-            else:
-                sk += 1
-        stats["facts"]["inserted"] += ins
-        stats["facts"]["skipped"] += sk
+        for record in records:
+            stats["facts"][kg.merge_fact(record, workspace)] += 1
         progress("facts")
 
     from .source_snapshots import Importer
@@ -772,6 +754,10 @@ def process_import_buffer(
                 continue
             dataset = msg.get("dataset", "memories")
             records = msg.get("records") or []
+            if dataset not in datasets:
+                refused = stats.setdefault("refused", {})
+                refused[dataset] = refused.get(dataset, 0) + len(records)
+                continue
             if dataset == "memories":
                 import_memories(records)
             elif dataset == "facts":
@@ -804,7 +790,8 @@ class _StopImport(Exception):
     """Raised from the progress callback to stop an import thread."""
 
 
-async def _store(path: str, workspace: str, phase: str, cancel: asyncio.Event, result: dict):
+async def _store(path: str, workspace: str, phase: str, cancel: asyncio.Event, result: dict,
+                 datasets: frozenset = None):
     """Import ``path`` into ``workspace`` on a worker thread, yielding
     ``progress`` events, and a ``storing`` status every ``STORE_HEARTBEAT``
     seconds without one. Sets ``result["stats"]`` when done. Cancellation
@@ -818,7 +805,7 @@ async def _store(path: str, workspace: str, phase: str, cancel: asyncio.Event, r
             raise _StopImport()
         loop.call_soon_threadsafe(updates.put_nowait, (dataset, done, total))
 
-    worker = asyncio.ensure_future(asyncio.to_thread(process_import_buffer, path, workspace, report))
+    worker = asyncio.ensure_future(asyncio.to_thread(process_import_buffer, path, workspace, report, datasets))
     # A worker stopped by a task cancellation finishes unobserved.
     worker.add_done_callback(lambda f: f.cancelled() or f.exception())
     beat = loop.time()
@@ -963,12 +950,15 @@ async def _send_export(channel: _Channel, workspace: str, phase: str, cancel: as
             yield {"type": "progress", "phase": phase, "dataset": ds, "done": sent[ds], "total": totals.get(ds, 0)}
 
 
-async def _receive_stream(channel: _Channel, out, phase: str, cancel: asyncio.Event, first: dict | None = None):
+async def _receive_stream(channel: _Channel, out, phase: str, cancel: asyncio.Event, first: dict | None = None,
+                          datasets: frozenset = None):
     """Write the peer's stream to ``out`` until ``done``, yielding
     ``progress`` events. Raises ``RuntimeError`` when the peer sends an
     error line or anything other than stream lines (e.g. a refusal).
     ``first``: the stream's opening frame, when the caller read it. A peer
-    that stops sending mid-stream fails it after ``STREAM_WAIT`` seconds."""
+    that stops sending mid-stream fails it after ``STREAM_WAIT`` seconds.
+    ``datasets``: the record datasets the session takes (``_stream_line_ok``)."""
+    datasets = ONE_SHOT_DATASETS if datasets is None else datasets
     totals: dict[str, int] = {}
     received: dict[str, int] = {}
     while True:
@@ -980,7 +970,7 @@ async def _receive_stream(channel: _Channel, out, phase: str, cancel: asyncio.Ev
         kind = msg.get("kind")
         if kind == "error":
             raise RuntimeError(_printable(msg.get("message", "peer export error")))
-        if not _stream_line_ok(msg, bool(totals)):
+        if not _stream_line_ok(msg, bool(totals), datasets):
             raise RuntimeError(_printable(msg.get("body") or "unexpected frame in data stream"))
         # Re-serialised, so the buffer holds exactly one JSON value per line.
         out.write(json.dumps(msg, separators=(",", ":")) + "\n")
@@ -996,22 +986,30 @@ async def _receive_stream(channel: _Channel, out, phase: str, cancel: asyncio.Ev
 
 # The record datasets a stream may carry; source snapshots travel as parts.
 _STREAM_DATASETS = ("memories", "facts", "core", "placements", "organize", "backlog", "registry", "recordings", "tasks")
+# Those a one-shot session (a share code, no pairing) takes. The others are
+# the person's device-wide data and their Board: they travel only between
+# paired devices whose handshake offered them (sync_delta.extras_offered).
+ONE_SHOT_DATASETS = frozenset(("memories", "facts"))
+# Every dataset: what a paired device takes when it offered them all.
+ALL_DATASETS = frozenset(_STREAM_DATASETS)
 
 
-def _stream_line_ok(msg: dict, after_meta: bool) -> bool:
+def _stream_line_ok(msg: dict, after_meta: bool, datasets: frozenset = ONE_SHOT_DATASETS) -> bool:
     """A data stream is one meta line (with vectors), batches of records,
     source snapshot parts, then done. The importer checks the parts' order,
-    size and checksum."""
+    size and checksum. A dataset outside ``datasets``, the ones the session
+    takes, fails the stream."""
     kind = msg.get("kind")
     if kind == "meta":
-        datasets = msg.get("datasets")
-        return (not after_meta and msg.get("vectors") is True and isinstance(datasets, dict)
-                and all(k in _STREAM_DATASETS and type(v) is int and v >= 0 for k, v in datasets.items()))
+        counts = msg.get("datasets")
+        return (not after_meta and msg.get("vectors") is True and isinstance(counts, dict)
+                and all(k in _STREAM_DATASETS and (k in datasets or v == 0) and type(v) is int and v >= 0
+                        for k, v in counts.items()))
     if not after_meta:
         return False
     if kind == "batch":
         records = msg.get("records")
-        if msg.get("dataset") not in _STREAM_DATASETS or not isinstance(records, list):
+        if msg.get("dataset") not in datasets or not isinstance(records, list):
             return False
         if not all(isinstance(r, dict) for r in records):
             return False
@@ -1041,6 +1039,7 @@ async def serve_session(
     _sessions[sid] = cancel
 
     unfinished = False
+    board_delivered = False
     room_id = pairing['room'] if pairing else generate_room_id()
     pin = pairing['secret'] if pairing else generate_pin()
     code = share_code(room_id, pin)
@@ -1069,11 +1068,10 @@ async def serve_session(
                     return
                 pairing.update(exchange)
 
-            # Fingerprint trust check. Auto-accept previously-trusted devices.
-            fp = peer_info["fingerprint"]
-            trusted = load_trusted_devices()
-
-            if pairing or fp in trusted:
+            # A pairing was approved when it was made (ADR 0020). A one-shot
+            # session is always the person's decision: a device's fingerprint
+            # names it but proves nothing (ADR 0366).
+            if pairing:
                 yield {"type": "auto_accepted", **peer_info}
             else:
                 # Ask the front-end (TTY via CLI, UI via /api/sync/approve)
@@ -1086,16 +1084,11 @@ async def serve_session(
                 except asyncio.CancelledError:
                     await channel.send({"status": 408, "body": "cancelled"})
                     raise
+                # "trust", which earlier dashboards and CLIs send, accepts this session only.
                 if decision not in ("accept", "trust"):
                     await channel.send({"status": 403, "body": "rejected by provider"})
                     yield {"type": "error", "message": "Rejected by provider"}
                     return
-                if decision == "trust":
-                    try:
-                        if save_trusted_device(peer_info):
-                            yield {"type": "trusted", **peer_info}
-                    except Exception as exc:
-                        yield {"type": "warning", "message": f"Could not persist trust: {exc}"}
 
             # A paired sync that sends only differences ends when it is
             # reconciled; the other device leaving earlier is a failure.
@@ -1153,9 +1146,11 @@ async def serve_session(
                                                             provider_sends=pull, consumer_sends=push,
                                                             cancel=cancel, result=result,
                                                             storing=pairing.get("_storing", False),
-                                                            extras=pairing.get("_extras", frozenset())):
+                                                            extras=pairing.get("_extras", frozenset()),
+                                                            pair=pairing["id"]):
                         yield event
                     unfinished = False
+                    board_delivered = pull and 'tasks' in pairing.get('_extras', ())
                     if push:
                         yield {"type": "push_complete", "stats": result.get("received")}
 
@@ -1209,7 +1204,7 @@ async def serve_session(
                 else:
                     await channel.send({"status": 404, "body": "unknown path"})
 
-        yield {"type": "done"}
+        yield {"type": "done", **({'board_delivered': True} if board_delivered else {})}
 
     except asyncio.CancelledError:
         if not cancel.is_set():
@@ -1342,6 +1337,7 @@ async def receive_session(
 
             pull_stats: dict | None = None
             push_stats: dict | None = None
+            board_delivered = False
 
             if pairing and pairing.get("_delta"):
                 # ── Paired: only what each side lacks, in stored chunks ──
@@ -1357,8 +1353,10 @@ async def receive_session(
                                                         provider_sends=plan.pull, consumer_sends=plan.push,
                                                         cancel=cancel, result=result,
                                                         storing=pairing.get("_storing", False),
-                                                        extras=pairing.get("_extras", frozenset())):
+                                                        extras=pairing.get("_extras", frozenset()),
+                                                        pair=pairing["id"]):
                     yield event
+                board_delivered = plan.push and 'tasks' in pairing.get('_extras', ())
                 if plan.pull:
                     pull_stats = result.get("received")
                     yield {"type": "pull_complete", "stats": pull_stats}
@@ -1422,7 +1420,8 @@ async def receive_session(
                     else:
                         yield {"type": "warning", "message": f"Push not stored by provider (status {_printable(ack.get('status'), 8)}): {_printable(body)}"}
 
-        yield {"type": "done", "pull_stats": pull_stats, "push_stats": push_stats}
+        yield {"type": "done", "pull_stats": pull_stats, "push_stats": push_stats,
+               **({'board_delivered': True} if board_delivered else {})}
 
     except asyncio.CancelledError:
         if not cancel.is_set():

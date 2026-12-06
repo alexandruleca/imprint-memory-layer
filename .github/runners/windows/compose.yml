@@ -1,4 +1,7 @@
-# Two Windows 11 runner VMs on KVM through dockur/windows (docs/ci-runners.md).
+# Windows 11 runner VMs on KVM through dockur/windows (docs/ci-runners.md).
+# Only win1 starts: bedrock runs one runner per lane (ADR 0341). win2 stays
+# defined, with its disk, behind the `win2` profile; ask the owner before
+# starting it with `--profile win2`.
 # Windows installs unattended on the first start, then oem/install.bat sets up
 # the build tools and the runner, which waits for the registration token that
 # register-windows.sh drops into the VM's shared folder.
@@ -36,6 +39,7 @@ services:
       - ./shared/win1:/shared
   win2:
     <<: *windows
+    profiles: [win2]
     container_name: imprint-win2
     ports:
       - 127.0.0.1:8007:8006

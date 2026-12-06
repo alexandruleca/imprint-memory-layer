@@ -21,10 +21,12 @@ Usage:
 """
 
 import argparse
+import json
 import os
 import re
 import sqlite3
 import sys
+from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
@@ -32,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from imprint import chunker, tagger, transcripts, vectorstore as vs
 from imprint.classifier import classify
+from imprint.projects import derive_project, reuse_worktree_projects, worktree_project
 from imprint._cli_signals import install as _install_signals
 
 _install_signals()
@@ -52,10 +55,6 @@ MIN_EXCHANGE_LEN = 1
 # 2: Claude Code messages the client wrote itself are not questions (ADR 0079).
 # 3: Complete readable event evidence with source spans (ADRs 0081 and 0082).
 LEARNER_VERSION = 3
-
-# A user's home as it begins a folder name: Linux /home/<user>, macOS
-# /Users/<user>, Windows <drive>:\Users\<user>.
-_HOME_FOLDER = re.compile(r"-home-|-Users-|[A-Za-z]--Users-")
 
 CLIENTS = {"claude-code": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot", "cline": "Cline",
            "opencode": "OpenCode"}
@@ -112,7 +111,7 @@ def _build_exchange(user_msgs: list[str], assistant_msgs: list[str], title: str)
 
     Concats ALL assistant messages between user turns (preserves multi-turn
     flow + tool-call narration). No line cap, no code-heavy skip, no
-    truncation — long exchanges are split downstream by chunker.chunk_prose.
+    truncation — long exchanges are split downstream into source spans.
     """
     user_text = _clean_user_text("\n".join(user_msgs))
 
@@ -135,55 +134,6 @@ def _build_exchange(user_msgs: list[str], assistant_msgs: list[str], title: str)
     }
 
 
-def derive_project(cwd: str) -> str:
-    """Derive the project name from a conversation's recorded working directory.
-
-    The name is read from Claude Code's folder name for that directory (every
-    character other than a letter or digit becomes "-"), as learning always
-    has: -home-user-code-node-my-web-app gives my-web-app and
-    -home-user-code-imprint gives imprint. Using the recorded cwd instead of
-    the path a transcript was found at gives a conversation one name however
-    its store is reached (natively or through \\\\wsl.localhost), and gives
-    Codex, Cursor, Copilot and Cline sessions the same names as Claude Code
-    sessions. A home on macOS (/Users/user/code/imprint) or Windows
-    (C:\\Users\\user\\code\\imprint) names projects as a Linux home does.
-    """
-    folder = re.sub(r"[^A-Za-z0-9]", "-", cwd)
-    if not _HOME_FOLDER.match(folder) or "code-" not in folder:
-        # Keep established names stable. For other layouts use approved project
-        # mappings first, then the nearest actual project manifest, not a home
-        # directory or an arbitrary host cwd.
-        if not cwd:
-            return ''
-        from . import workspace_policy as policy
-        from .wsl_paths import native_path
-        from .projects import MANIFESTS, _extract_name
-        path = Path(native_path(cwd))
-        if not path.is_absolute() or not path.is_dir():
-            return ''
-        path = path.resolve()
-        with policy._db() as conn:
-            mappings = list(conn.execute('SELECT project, path FROM project_roots WHERE workspace=?', (policy.workspace_name(),)))
-        for name, root in sorted(mappings, key=lambda row: -len(row[1])):
-            if path == Path(root) or Path(root) in path.parents:
-                return name
-        for parent in [path, *list(path.parents)[:8]]:
-            if parent == Path.home() or parent == Path(parent.anchor):
-                break
-            for manifest in MANIFESTS:
-                if (parent / manifest).is_file():
-                    return _extract_name(parent / manifest, manifest, parent)
-        return ''
-    remainder = folder[folder.index("code-") + 5:]
-    # Skip known group prefixes (org dirs, language dirs, etc.) up to the
-    # first segment that starts the project name.
-    skip = {"node", "python", "php", "personal", "workspaces"}
-    segments = remainder.split("-")
-    while segments and segments[0] in skip:
-        segments.pop(0)
-    return "-".join(segments) or remainder
-
-
 def identify(transcript_path: str) -> tuple[str, str]:
     """(source key, project) of a transcript, from what it records.
 
@@ -193,10 +143,17 @@ def identify(transcript_path: str) -> tuple[str, str]:
     and Copilot's can be any string its caller chose, so those are keyed by
     the whole id (transcripts.session).
     """
+    cwd = _recorded_cwd(transcript_path)
+    return _transcript_source(transcript_path), derive_project(cwd) if cwd else ""
+
+
+def _transcript_source(transcript_path: str) -> str:
     session = transcripts.session(transcript_path)
-    source = f"conversation/{session or Path(transcript_path).stem[:8]}"
-    cwd = next((cwd for cwd in transcripts.cwds(transcript_path) if isinstance(cwd, str)), "")
-    return source, derive_project(cwd) if cwd else ""
+    return f"conversation/{session or Path(transcript_path).stem[:8]}"
+
+
+def _recorded_cwd(transcript_path: str) -> str:
+    return next((cwd for cwd in transcripts.cwds(transcript_path) if isinstance(cwd, str)), "")
 
 
 def store_transcripts(client: str, root: Path) -> list[Path]:
@@ -237,6 +194,79 @@ def owned(transcript_path: str) -> bool:
         return False
 
 
+_ROLLOUT_ID = re.compile(r'^rollout-.*-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$', re.I)
+
+
+def _unreadable_source(client: str, path: Path) -> str:
+    """Recover a source key from the naming convention when no record can be read."""
+    if client == 'codex' and (rollout := _ROLLOUT_ID.fullmatch(path.stem)):
+        session = rollout.group(1)
+    elif client == 'opencode':
+        session = path.stem
+    else:
+        session = path.stem[:8]
+    return f"conversation/{session}"
+
+
+def worktree_evidence(stores: list[tuple[str, str]]) -> dict[str, list[str | None]]:
+    """Find worktree assignments in one client path context."""
+    from .wsl_paths import native_path
+
+    targets: dict[str, list[str | None]] = defaultdict(list)
+    with reuse_worktree_projects():
+        for client, directory in stores:
+            root = Path(native_path(directory))
+            try:
+                os.listdir(root)  # distinguish an absent client store from an unreadable one
+            except FileNotFoundError:
+                continue
+            for path in store_transcripts(client, root):
+                transcript = str(path)
+                source = _unreadable_source(client, path)
+                try:
+                    recorded_source = _transcript_source(transcript)
+                    if source != recorded_source == f"conversation/{path.stem[:8]}":
+                        targets[source].append("")  # Filename identity survives missing or truncated metadata.
+                    source = recorded_source
+                    project = worktree_project(_recorded_cwd(transcript))
+                except (OSError, ValueError):
+                    project = ""  # Keep a readable copy elsewhere from overriding an uncertain source.
+                targets[source].append(project)
+    return dict(targets)
+
+
+def repair_worktrees(evidence: list[dict[str, list[str | None]]], *, apply: bool = False) -> list[dict]:
+    """Plan or apply source-specific project moves using every registered path context."""
+    from . import projects
+    from .workspace_policy import workspace_name
+
+    workspace = workspace_name()
+    targets: dict[str, set[str | None]] = defaultdict(set)
+    for context in evidence:
+        for source, candidates in context.items():
+            targets[source].update(candidates)
+    if not any(len(candidates) == 1 and next(iter(candidates)) for candidates in targets.values()):
+        return []
+
+    stored: dict[str, set[str]] = defaultdict(set)
+    for row in vs._scroll_all(['source', 'project'], workspace=workspace):
+        if source := row.get('source'):
+            if source in targets:
+                stored[source].add(row.get('project') or '')
+
+    # A source key can be seen in several stores. Leave conflicting evidence alone.
+    grouped: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for source, old_projects in sorted(stored.items()):
+        candidates = targets[source]
+        if len(candidates) != 1 or not (target := next(iter(candidates))):
+            continue
+        for old in old_projects - {target}:
+            grouped[old, target].append(source)
+
+    return [{**projects.move(old, target, sources, workspace=workspace, apply=apply), 'source_keys': sources}
+            for (old, target), sources in sorted(grouped.items())]
+
+
 def learn_auto_memory(root: Path) -> int:
     """Import a Claude Code profile's auto-memory files. Returns files stored.
 
@@ -267,7 +297,7 @@ def learn_auto_memory(root: Path) -> int:
             if not content or is_excluded(path=str(f), source=f"memory/{f.name}"):
                 continue
             vs.store(content=content, project=project, type="decision", source=f"memory/{f.name}",
-                     source_path=str(f.resolve()), source_type="memory")
+                     source_path=str(f.resolve()), source_type="memory", origin="learned")
             stored += 1
     return stored
 
@@ -380,7 +410,7 @@ def learn(stores: list[tuple[str, str]]) -> int:
         for path in paths:
             try:
                 mtime = path.stat().st_mtime
-                source, _ = identify(str(path))
+                source = _transcript_source(str(path))
             except (OSError, ValueError):
                 continue
             if source not in found or found[source][1] < mtime:
@@ -418,7 +448,7 @@ def learn(stores: list[tuple[str, str]]) -> int:
     cancelled = False
     completed = 0
     # Reading counts conversations; embedding counts one conversation's chunks.
-    with Task("learn", phase="reading", unit="conversations", total=len(filtered)) as task:
+    with reuse_worktree_projects(), Task("learn", phase="reading", unit="conversations", total=len(filtered)) as task:
         for idx, (path, source, fmtime, stale) in enumerate(filtered):
             where = f"{idx + 1}/{len(filtered)} {source}"
             task.update(idx, total=len(filtered), phase="reading", unit="conversations",
@@ -470,18 +500,41 @@ def main():
     parser.add_argument("--store", nargs=2, action="append", default=[], metavar=("CLIENT", "DIR"),
                         help="client store to learn (claude-code, codex, cursor, copilot, cline or opencode); repeatable")
     parser.add_argument("--transcript", help="index a single transcript")
+    parser.add_argument("--repair-worktrees", action="store_true", help="preview project moves for indexed worktree conversations")
+    parser.add_argument("--apply", action="store_true", help="apply the worktree conversation repair")
+    parser.add_argument("--worktree-evidence", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+
+    if args.apply and not args.repair_worktrees:
+        parser.error("--apply requires --repair-worktrees")
+    if args.transcript and (args.repair_worktrees or args.worktree_evidence):
+        parser.error("worktree repair uses client stores, not --transcript")
 
     if args.transcript:
         stored, skipped = index_transcript(args.transcript)
         print(f"  Stored {stored}, skipped {skipped} exchanges")
         return 0
-    if not args.store:
+    if not args.store and not args.repair_worktrees and not args.worktree_evidence:
         parser.error("give --store or --transcript")
     for client, _ in args.store:
         if client not in CLIENTS:
             parser.error(f"unknown client {client!r}; expected one of {', '.join(CLIENTS)}")
-    return learn([tuple(store) for store in args.store])
+    stores = [tuple(store) for store in args.store]
+    if args.worktree_evidence:
+        try:
+            print(json.dumps(worktree_evidence(stores)))
+        except (OSError, sqlite3.Error, ValueError) as error:
+            parser.exit(2, f"Could not check the client stores: {error}\n")
+        return 0
+    if args.repair_worktrees:
+        try:
+            evidence = [worktree_evidence(stores)] if stores else json.load(sys.stdin)
+            result = repair_worktrees(evidence, apply=args.apply)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            parser.exit(2, f"Worktree conversation repair failed: {error}\n")
+        print(json.dumps({"applied": args.apply, "moves": result}, indent=2))
+        return 0
+    return learn(stores)
 
 
 if __name__ == "__main__":

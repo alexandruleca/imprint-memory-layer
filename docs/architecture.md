@@ -22,7 +22,7 @@ graph LR
     end
 
     subgraph "Python (imprint/)"
-        MCP[FastMCP Server<br/><small>24 tools</small>]
+        MCP[FastMCP Server<br/><small>10 core / 24 full</small>]
         VS[vectorstore.py<br/><small>Qdrant HTTP client</small>]
         RED[redaction.py<br/><small>secrets → placeholders</small>]
         QR[qdrant_runner.py<br/><small>auto-spawn daemon</small>]
@@ -43,7 +43,7 @@ graph LR
     subgraph "Storage (data/)"
         QSTORE[qdrant_storage/<br/><small>vectors + payload</small>]
         SQLITE[(SQLite<br/>facts per workspace)]
-        WAL[wal.jsonl<br/><small>WAL per workspace</small>]
+        WAL[wal.jsonl<br/><small>change log per workspace</small>]
         WSCFG[workspace.json<br/><small>active + known</small>]
         PROTO[label_prototypes.npy<br/><small>zero-shot cache</small>]
         QBIN[qdrant-bin/<br/><small>downloaded binary</small>]
@@ -98,12 +98,16 @@ graph LR
 | Source memory | SQLite + zlib | Complete redacted readable sources and versioned span manifests, published after vector replacement. [Read and verify](source-memory.md). |
 | Imprint graph | SQLite | Temporal facts with valid_from/ended |
 | Redaction | `redaction.py` + opt-in `privacy_filter.py` | Every memory and fact write, and every tagger or summarizer prompt, replaces credentials with `[REDACTED:<kind>:<length>]` before IDs and embeddings are computed or a model sees the text: deterministic rules always, OpenAI Privacy Filter's secret and account-number spans when `redact.privacy_filter` is on. Sync imports are redacted on arrival, and each write keeps the most redacted version of a memory, so one `imprint scrub` reaches every synced device. See [secret redaction](redaction.md) and [ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md). |
-| MCP server | FastMCP (Python) | 24 tools — `search`/`get_memory`/`neighbors`/`graph_scope`/`list_sources`/`file_summary`/`file_chunks`/`read_source`/`device_context` for reads, `recall` for several reads in one call, `store`/`delete`/`ingest_url`/`ingest_content`/`purge_sources` for writes, `kg_query`/`kg_edit` for facts, `status` for stats, `use_workspace` for binding, `skills`/`skill_edit` for the user's skills and personas, `tasks`/`task_edit` for the workspace's [Board](tasks.md), and `mend_repair` for a running mending's checked repairs. Connects to Qdrant via HTTP. See [MCP tools](mcp.md). |
+| MCP server | FastMCP (Python) | Ten core tools by default (`search`/`recall`/`get_memory`/`read_source`/`store`/`tasks`/`task_edit`/`device_context`/`skills`/`skill_edit`); `mcp.tools=full` adds `neighbors`/`graph_scope`/`list_sources`/`file_summary`/`file_chunks`/`delete`/`ingest_url`/`ingest_content`/`purge_sources`/`kg_query`/`kg_edit`/`status`/`use_workspace` and `mend_repair`. Connects to Qdrant via HTTP. See [MCP tools](mcp.md). |
 | CLI | Go | `setup`, `status`, `enable`, `disable`, `update`, `uninstall`, `ingest`, `learn`, `ingest-url`, `refresh`, `refresh-urls`, `retag`, `scrub`, `restore`, `migrate`, `server`, `workspace`, `wipe`, `sync`, `relay`, `ui`, `config` |
 | Relay | Go (nhooyr/websocket) | Stateless WebSocket forwarder for P2P sync; sees only ciphertext |
 | Peer sync | `imprint/sync_ws.py` + `imprint/sync_crypto.py` | The one sync implementation, used by `imprint sync` (`imprint/cli_sync.py`) and the dashboard. End-to-end encrypted: SPAKE2 from the PIN in the one-time share code, then AES-256-GCM per direction. Joining receives only unless the user opts in and confirms the receiving device. See [sync](sync.md). |
 | Live link | `imprint/live_link.py` | One encrypted relay room per paired device that sends both ways, kept by the dashboard server: a versioned hello, bounded frames, requests with timeouts and the device's Live report every 3 s while the other device watches, only for the workspaces of pairs both devices have on. Nothing stored. See [sync](sync.md#live-link-between-paired-devices) and [ADR 0251](adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md). |
 | Command queue | `imprint/queue.py` + `imprint/queue_lock.py` + `internal/queuelock` | Single-slot FIFO (SQLite at `data/queue.sqlite3`, advisory flock at `data/queue.lock`). Serializes heavy jobs across the Go CLI and the FastAPI dispatcher; cancel sends SIGTERM → SIGKILL (3s) to the subprocess process group. See [queue.md](queue.md) and [ADR 0064](adr/0064-single-slot-command-queue-and-shared-lock.md). |
+
+`imprint/read_api.py` provides evidence reads and formatting for the MCP server, recall, chat and Echo.
+`imprint/server.py` registers MCP tools and owns its session preamble.
+Recall, chat and Echo can use the shared reads without loading FastMCP.
 
 ## Data Flow
 
@@ -187,10 +191,11 @@ sequenceDiagram
 
 [`qdrant_runner.py`](../imprint/qdrant_runner.py) handles the lifecycle:
 
-- **First call**: downloads the pinned Qdrant binary (v1.17.1: a 28–35 MB download that unpacks to 96 MB on Linux x64 and 83 MB on Windows x64; [ADR 0063](adr/0063-auto-spawned-local-qdrant-server.md) records its measured memory) from GitHub releases into `data/qdrant-bin/`, then `subprocess.Popen([..., start_new_session=True])` so the daemon survives the parent process. Logs to `data/qdrant.log` at `info,actix_web=warn` (Qdrant's own events, not each request); past 10 MB the log keeps its last megabyte in `qdrant.log.1` and starts again, at start everywhere and on connect on Linux and macOS ([ADR 0204](adr/0204-qdrant-logs-its-own-events-and-its-log-stays-bounded.md)). PID written to `data/qdrant.pid`.
+- **First call**: downloads the pinned Qdrant binary (v1.17.1: a 28–35 MB download that unpacks to 96 MB on Linux x64 and 83 MB on Windows x64; [ADR 0063](adr/0063-auto-spawned-local-qdrant-server.md) records its measured memory) from GitHub releases into `data/qdrant-bin/`, then `subprocess.Popen([..., start_new_session=True])` so the daemon survives the parent process. Logs to `data/qdrant.log` at `info,actix_web=warn` (Qdrant's own events, not each request); past 10 MB the log keeps its last megabyte in `qdrant.log.1` and starts again, at start everywhere and on connect on Linux and macOS ([ADR 0204](adr/0204-qdrant-logs-its-own-events-and-its-log-stays-bounded.md)). PID written to `data/qdrant.pid` and the process's start time to `data/qdrant.started`, so `imprint server stop` signals only the daemon this data folder started, never a process that got the PID later. A daemon that exits while starting (its port taken, a bad setting) is reported at once with the last lines of its log, and the binary download fails after 15 minutes in all, or after 30 s without an answer. After a failed download, calls fail at once for five minutes, naming its cause; `imprint server start` and `imprint enable` try again at once. A process's client starts the daemon again when it finds it gone (killed or crashed) and makes the call once more; a daemon stopped on purpose (`imprint server stop`, `imprint wipe`, `imprint disable`) stays down, marked by `data/qdrant.stopped`, until a command starts it.
 - **Subsequent calls**: cheap HTTP probe to `/readyz` — returns immediately if alive.
 - **Storage**: `data/qdrant_storage/` (collection data) + `data/qdrant_snapshots/`. Both gitignored.
 - **Network**: managed HTTP/gRPC bind only to loopback; nonlocal auto-spawn settings fail before probing/downloading. Cluster mode and browser CORS are explicitly disabled, including when inherited Qdrant environment settings enable them. See [ADR 0024](adr/0024-enforce-local-service-boundaries.md).
+- **Key**: the managed daemon requires the API key in `data/qdrant.key` (readable by the user alone, made on first use) on every request but its health probes, and every Imprint client sends it through `qdrant_runner.client()`. A daemon an earlier release started requires none until `imprint server stop`; `imprint status` says so. See [ADR 0345](adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md).
 - **Shutdown**: `imprint server stop` (or `imprint disable`) sends SIGTERM via the PID file.
 
 | Env var | Default | Purpose |
@@ -201,8 +206,9 @@ sequenceDiagram
 | `IMPRINT_QDRANT_VERSION` | `v1.17.1` | Pinned release tag |
 | `IMPRINT_QDRANT_BIN` | (auto) | Override binary path (e.g. system-installed qdrant) |
 | `IMPRINT_QDRANT_NO_SPAWN` | `0` | Set `1` to disable auto-spawn — connect to your own managed server |
+| `IMPRINT_QDRANT_API_KEY` | (from `data/qdrant.key`) | The key Imprint sends and its managed daemon requires; env-only |
 
-**Bring your own server**: set `IMPRINT_QDRANT_NO_SPAWN=1` and point `IMPRINT_QDRANT_HOST` at a separately managed Qdrant. For local Docker, publish `docker run -p 127.0.0.1:6333:6333 qdrant/qdrant`. Remote server isolation, authentication and TLS are the operator's responsibility; changing the client host does not secure that server.
+**Bring your own server**: set `IMPRINT_QDRANT_NO_SPAWN=1` and point `IMPRINT_QDRANT_HOST` at a separately managed Qdrant. For local Docker, publish `docker run -p 127.0.0.1:6333:6333 qdrant/qdrant`. Remote server isolation, authentication and TLS are the operator's responsibility; changing the client host does not secure that server. If it requires an API key, put the key in `data/qdrant.key` or `IMPRINT_QDRANT_API_KEY`.
 
 ## Concurrency: Command Queue
 

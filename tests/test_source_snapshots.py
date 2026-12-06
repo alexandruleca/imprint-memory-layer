@@ -29,6 +29,8 @@ class SourceFixture(unittest.TestCase):
                      patch.object(self.client, 'create_payload_index'),
                      patch.object(config, 'EMBEDDING_DIM', 3),
                      patch('imprint.embeddings.embed_documents_batch', side_effect=lambda xs: [[1., 0., 0.] for _ in xs]),
+                     # Choosing a batch size loads the model (CPU or GPU).
+                     patch('imprint.embeddings.default_batch_size', return_value=1),
                      patch('imprint.tagger.derive_zero_shot', return_value=[])):
             item.start(); self.addCleanup(item.stop)
         vs._collections_ready.clear(); vs._id_caches.clear()

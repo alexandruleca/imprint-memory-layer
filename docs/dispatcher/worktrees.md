@@ -13,7 +13,7 @@ A Task whose Blockers were checked against the base keeps the commit that check 
 
 Before a work or review session continues a Task branch, Imprint fetches the Task's original base from its upstream when configured, or uses the local branch.
 It merges the base into the Task branch with the repository's Git identity, keeping both parents when new base changes come in.
-If fetching fails and a cached upstream ref exists, Imprint uses it and says so in the prompt.
+If fetching fails, Imprint uses the base's tip as its own last fetch brought it, recorded on this device, never the repository's remote-tracking ref, and says so in the prompt; with no fetch of its own to fall back on, the Task is not claimed and is passed over, counting as no failure, and the base is fetched again at most every five minutes until a fetch works ([ADR 0380](../adr/0380-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md)).
 If the worktree has uncommitted edits, the worker preserves them before merging the named base.
 A review with a deferred merge goes back to Ready.
 Imprint leaves conflicts in the worktree and tells the session to finish that merge.
@@ -35,6 +35,30 @@ The Dispatcher comments once to you on the Task and can take it again when the b
 If Git marks the conflicting entry prunable and its directory is missing and it is unlocked, the Dispatcher clears just that entry and proceeds.
 It reuses its own existing Task worktree.
 [ADR 0285](../adr/0285-the-dispatcher-passes-over-occupied-task-branches.md).
+
+## What a run leaves alone
+
+When a run starts, Imprint records the project's branches, tags and replace refs, except `task/` and `land/` branches, and the main checkout's HEAD.
+When it ends, however it ends, Imprint compares them, and a comment to you on the Task lists each one that moved, appeared or went, and a changed HEAD: the first 50 in a code block, and how many more.
+The run's end is recorded whatever happens to that comment: when the Board refuses it (its Task was deleted meanwhile), the list goes to the dashboard server's log.
+The record leaves the run's row once compared.
+Imprint itself changes none of them during a run, so each listed change is either yours or the session's: check the ones you did not make before you pull, push or commit in that checkout.
+Nothing is put back for you.
+Imprint's own git commands start `git --no-replace-objects` and read neither a grafts file nor a commit-graph file, and each session gets `GIT_NO_REPLACE_OBJECTS=1` and a `GIT_GRAFT_FILE` that names no file, so a review reads, and Deploy merges, the history the commit ids name; a grafts file a run leaves is listed with the refs.
+Imprint's own git runs no hook or fsmonitor program the repository's settings name, and no merge driver, filter or diff program the repository's own settings define ([ADR 0387](../adr/0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md)), even one a setting conditional on a new worktree's branch adds: Imprint makes a worktree without its checkout, then checks it out itself inside it.
+It never works inside a submodule, whose settings are its own: its status checks judge a submodule by its commit.
+Imprint's pushes run with hooks disabled.
+No hook your git settings or the repository's define (git 2.54 and later) runs in Imprint's git, nor in a repository on this machine it pushes to, whose settings it reads first.
+Where settings name a hook after a git event, Imprint's git commits, merges, checks out and pushes nothing there until that setting is removed, and the error names it; it pushes to a repository on this machine only by an absolute path ([ADR 0397](../adr/0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md)).
+For a checkout configured for Git LFS, Imprint uploads LFS objects directly before publishing the ref ([ADR 0391](../adr/0391-imprint-pushes-with-hooks-off-and-uploads-lfs-itself.md)).
+It uploads nothing, and pushes nothing, while the repository's own settings name the program at the other end of a fetch, which git-lfs's own git would run ([ADR 0394](../adr/0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md)).
+Its fetches and pushes use only https, http, ssh and local paths, sign with your own signing program, and go on in no submodule ([ADR 0394](../adr/0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md)).
+Its SSH command, askpass program and credential helpers come from your
+system and global Git settings, including during Git LFS transfers.
+For a per-repository deploy key, put its SSH command in a global
+`includeIf "gitdir:…"` include ([ADR 0398](../adr/0398-imprints-git-uses-the-persons-network-credential-programs.md)).
+In a linked worktree, Imprint binds `--git-dir` and `--work-tree` to that worktree's own git directory after checking the link names this folder, so merges and pushes stay in the project's repository.
+[ADR 0348](../adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md), [ADR 0349](../adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md), [ADR 0378](../adr/0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md), [ADR 0379](../adr/0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md), [ADR 0371](../adr/0371-imprints-git-in-a-linked-worktree-uses-that-worktrees-own-git-dir.md).
 
 ## Cleanup
 

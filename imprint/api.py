@@ -12,6 +12,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -41,7 +42,8 @@ from . import commands
 from . import queue as job_queue
 from . import updates
 from . import dashboard_auth
-from .http_security import local_origin, local_host, loopback_address
+from .http_security import (NoFraming, from_another_site, local_origin, local_host, loopback_address,
+                            opens_a_page, own_origin)
 from .workspace_policy import workspace_name
 from .processes import is_alive
 
@@ -70,6 +72,8 @@ from .cli_viz import (
 
 app = FastAPI(title="Imprint API", version="1.0.0")
 app.state.container_bind = False
+# Exact loopback origins of a dashboard development server, from `--dev-origin` (ADR 0355).
+app.state.dev_origins = frozenset()
 app.state.server = None  # The DashboardServer serving this app, if any.
 app.state.dashboard_secret = dashboard_auth.consume_launch_secret()
 
@@ -83,9 +87,16 @@ async def embedding_profile_conflict(_request: Request, error: vs.EmbeddingProfi
     }, status_code=409)
 
 
+class DevelopmentCORS(CORSMiddleware):
+    """Cross-origin access only for the origins `--dev-origin` names (ADR 0355).
+    The dashboard's own pages are same-origin and need none."""
+
+    def is_allowed_origin(self, origin: str) -> bool:
+        return origin in app.state.dev_origins
+
+
 app.add_middleware(
-    CORSMiddleware,
-    allow_origin_regex=r"http://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?",
+    DevelopmentCORS,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],
@@ -105,15 +116,42 @@ async def reject_remote_origin(request: Request, call_next):
     # malicious website from submitting requests to the local command API.
     if not local_host(request.headers.get("host", "")):
         return JSONResponse({"detail": "The dashboard requires a loopback host"}, status_code=403)
+    if _refused_as_another_site(request):
+        return JSONResponse({"detail": "Requests from other sites are not allowed"}, status_code=403)
     if request.url.path.startswith('/api/browser/'):
         from .browser_api import boundary
         return await boundary(request, call_next)
     if request.headers.get('x-imprint-extension-id') is not None:
         return JSONResponse({'detail': 'Browser clients must use the capture API'}, status_code=403)
+    # A page may call the API only from the dashboard's own origin, or from a
+    # development origin the launcher was given (ADR 0355).
     origin = request.headers.get("origin")
-    if origin is not None and not local_origin(origin):
-        return JSONResponse({"detail": "Only local dashboard origins are allowed"}, status_code=403)
+    if origin is not None and not (own_origin(origin, request.headers.get("host", ""))
+                                   or origin in app.state.dev_origins):
+        return JSONResponse({"detail": "Only the dashboard's own origin is allowed"}, status_code=403)
     return await call_next(request)
+
+
+def _refused_as_another_site(request: Request) -> bool:
+    """A request a browser marks as made by a page of another site reaches no
+    route, with or without an Origin (ADR 0367). Three exceptions: the
+    development server `--dev-origin` names (ADR 0355); the browser extension on
+    the capture API, whose own boundary then checks its origin and pairing
+    (ADR 0185); and a link from elsewhere that opens one of the dashboard's
+    pages, never an /api/ address."""
+    if not from_another_site(request.headers):
+        return False
+    origin = request.headers.get("origin")
+    if origin is not None and origin in app.state.dev_origins:
+        return False
+    path = request.url.path
+    if path.startswith('/api/browser/'):
+        # Only an extension sends either: a browser gives a page neither an
+        # extension's Origin nor this header without a preflight.
+        from .browser_capture import ORIGIN_SCHEMES
+        return not (request.headers.get('x-imprint-extension-id') is not None
+                    or (origin or '').startswith(ORIGIN_SCHEMES))
+    return not opens_a_page(request.method, path, request.headers)
 
 
 @app.middleware("http")
@@ -154,13 +192,20 @@ async def invalidate_summaries_after_writes(request: Request, call_next):
     return response
 
 
+# Added last, so it wraps every other middleware: their refusals carry it too (ADR 0359).
+app.add_middleware(NoFraming)
+
+
 def _scheduled_prompt(entry: dict) -> dict:
     """A scheduled question (ADR 0158): a new chat in the active workspace
-    whose reply runs like any other (ADR 0145); the alert links to it."""
+    whose reply runs like any other (ADR 0145); the alert links to it.
+    A question read-only voice scheduled stays read-only when it runs."""
     question = entry["payload"]["question"]
     workspace = config.get_active_workspace()
+    read_only = entry.get("created_by") == "voice"
     sid = chat_store.create_session(title=entry["title"][:80] or "Scheduled question")
-    chat_replies.start(sid, lambda cancel: _chat_events(sid, [], question, workspace, None, cancel),
+    chat_replies.start(sid, lambda cancel: _chat_events(sid, [], question, workspace, None, cancel,
+                                                        read_only=read_only),
                        prepare=lambda: chat_store.append_message(sid, role="user", content=question),
                        waiting=_WAITING)
     return {"chat": sid}
@@ -175,8 +220,9 @@ async def _start_queue_dispatcher():
         ui_mode.settle()
     except OSError as error:
         print(f"[imprint] could not record the dashboard mode: {error}", file=sys.stderr)
-    asyncio.create_task(job_queue.dispatcher_loop(_after_job))
-    asyncio.create_task(job_queue.reaper_loop())
+    # Held on app.state: the event loop keeps only weak references to tasks.
+    app.state.queue_dispatcher = asyncio.create_task(job_queue.dispatcher_loop(_after_job))
+    app.state.queue_reaper = asyncio.create_task(job_queue.reaper_loop())
     from .sync_pairs import run
     app.state.sync_worker = asyncio.create_task(run())
     # A live link with each paired device, for its agents on the Agents page (ADR 0251).
@@ -303,7 +349,11 @@ def api_search(
         scope = workspace_name(workspace) if workspace else None
     except ValueError as error:
         return JSONResponse({"detail": str(error)}, status_code=400)
-    return search_nodes(q, project=project, type_=type, domain=domain, limit=limit, mode=mode, workspace=scope)
+    from .embeddings import ModelNotDownloaded
+    try:
+        return search_nodes(q, project=project, type_=type, domain=domain, limit=limit, mode=mode, workspace=scope)
+    except ModelNotDownloaded as error:  # semantic mode (ADR 0357); hybrid answers without the model (ADR 0356)
+        return JSONResponse({"detail": str(error)}, status_code=503)
 
 
 @app.get("/api/neighbors")
@@ -604,6 +654,33 @@ async def api_workspace_root_change(request: Request):
             policy.restore(body.get('path'), kind, ws)
             return {'workspace': ws, 'roots': policy.roots(ws), 'exclusions': policy.exclusions(ws)}
         raise ValueError('action must be add, remove or restore')
+    except ValueError as error:
+        return JSONResponse({'error': str(error)}, status_code=400)
+
+
+@app.post('/api/workspace/requests/{request_id}/{decision}')
+async def api_workspace_request_answer(request_id: str, decision: str, request: Request):
+    """The person's answer to an agent's use_workspace request (ADR 0386),
+    from Needs you: ``approve`` runs what ``imprint workspace use`` runs for
+    its folder (``allow_overlap`` confirms the sharing the list showed),
+    ``decline`` forgets it. 404 once it is gone."""
+    from . import workspace_policy as policy
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    body = body if isinstance(body, dict) else {}
+    try:
+        if decision == 'approve':
+            allow_overlap = body.get('allow_overlap', False)
+            if not isinstance(allow_overlap, bool):
+                raise ValueError('allow_overlap must be a boolean confirmation')
+            return await asyncio.to_thread(policy.approve_request, request_id, allow_overlap=allow_overlap)
+        if decision == 'decline':
+            return await asyncio.to_thread(policy.decline_request, request_id)
+        return JSONResponse({'error': 'decision must be approve or decline'}, status_code=404)
+    except LookupError as error:
+        return JSONResponse({'error': str(error)}, status_code=404)
     except ValueError as error:
         return JSONResponse({'error': str(error)}, status_code=400)
 
@@ -931,14 +1008,21 @@ async def api_add_core_memory(request: Request):
 @app.patch('/api/core/{memory_id}')
 async def api_change_core_memory(memory_id: str, request: Request):
     """Edit, approve (state ``active``), retire or restore a core memory, or
-    return a proposal to ``proposed`` (an undo, ADR 0136)."""
+    return a proposal to ``proposed`` (an undo, ADR 0136). ``updated_at``,
+    the version the change was decided on, makes it apply to that version
+    only: 409 with the version held once it has changed (ADR 0382)."""
     from . import core_memories
     try:
         body = await request.json()
         if not isinstance(body, dict):
             raise ValueError('A change object is required')
         changes = {key: body[key] for key in ('text', 'kind', 'scope', 'state') if key in body}
-        return await asyncio.to_thread(core_memories.update, memory_id, **changes)
+        version = body.get('updated_at')
+        if version is not None and (type(version) not in (int, float) or version != version):
+            raise ValueError('updated_at is the version the change was decided on, a number')
+        return await asyncio.to_thread(core_memories.update, memory_id, **changes, version=version)
+    except core_memories.Changed as changed:
+        return JSONResponse({'error': str(changed), 'code': 'changed', 'memory': changed.current}, status_code=409)
     except KeyError:
         return JSONResponse({'error': 'core memory not found'}, status_code=404)
     except (ValueError, RuntimeError) as error:
@@ -1243,7 +1327,7 @@ async def _watch(reply: chat_replies.Reply):
 
 
 def _chat_events(sid: str, prior: list[dict], user_msg: str, workspace: str, summary: dict | None = None,
-                 cancel: threading.Event | None = None, ask=None):
+                 cancel: threading.Event | None = None, ask=None, read_only: bool = False):
     """Stream one reply as SSE and record it in the session, with the
     running summary it updates (ADR 0141). A question the reply asks and its
     answer are recorded as its ask_user tool exchange (ADR 0159)."""
@@ -1254,6 +1338,9 @@ def _chat_events(sid: str, prior: list[dict], user_msg: str, workspace: str, sum
     options = {"cancel_event": cancel} if cancel is not None else {}
     if ask is not None:
         options["ask"] = ask
+    if read_only:
+        # Written in a chat, not spoken, but with voice's tools.
+        options.update(read_only=True, spoken=False)
     try:
         for ev in chat_mod.stream_reply(prior, user_msg, workspace=workspace, summary=summary, **options):
             etype = ev.get("type")
@@ -1767,15 +1854,36 @@ async def api_job_stream(job_id: str):
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
+def _refuse_command_for_person(request: Request, command: str, args: list[str]) -> JSONResponse | None:
+    """403 for a queued command that acts for the person, unless the request
+    carries the dashboard's secret. The same gate as the person's routes
+    (ADRs 0320, 0344): a queued job runs in the dashboard's environment, so
+    settings, pairing and the dialogs' destructive commands must not be
+    reachable around them, by a new job or a past one queued again."""
+    if dashboard_auth.command_acts_for_person(command, args) and \
+            not dashboard_auth.authorized(request.headers, app.state.dashboard_secret):
+        return JSONResponse({"detail": "Only the person's dashboard may do this"}, status_code=403)
+    return None
+
+
 @app.post("/api/jobs/{job_id}/retry")
-def api_job_retry(job_id: str):
+def api_job_retry(job_id: str, request: Request):
     """Queue a finished job again with the same command, arguments and
     workspace. Replies like ``POST /api/commands/{command}`` plus
     ``retry_of``; an identical waiting job absorbs it (ADR 0068). 404 for an
     unknown job, 409 for one still waiting or running, or whose folder is no
-    longer an approved root (``code: root_not_approved``)."""
+    longer an approved root (``code: root_not_approved``); 403 without the
+    dashboard's secret for a command only the person queues."""
+    job = job_queue.get_job(job_id)
+    if job is not None and job["command"] != job_queue.BACKGROUND:
+        try:
+            args = job_queue.build_command_args(job["command"], job["body"])
+        except (TypeError, ValueError) as error:
+            return JSONResponse({"error": str(error)}, status_code=400)
+        if refused := _refuse_command_for_person(request, job["command"], args):
+            return refused
     try:
-        submitted = job_queue.resubmit(job_id)
+        submitted = job_queue.resubmit(job_id, first_root=_from_person(request))
     except LookupError:
         return JSONResponse({"error": "not found"}, status_code=404)
     except job_queue.NotRetryable as error:
@@ -1783,6 +1891,9 @@ def api_job_retry(job_id: str):
     except job_queue.RootNotApproved as error:
         return JSONResponse({'error': str(error), 'code': 'root_not_approved', 'workspace': error.workspace,
                              'root': error.root, 'overlaps': error.overlaps}, status_code=409)
+    except job_queue.FirstRootNotConfirmed as error:
+        return JSONResponse({'error': str(error), 'code': 'first_root_not_confirmed',
+                             'workspace': error.workspace}, status_code=403)
     except ValueError as error:
         return JSONResponse({"error": str(error)}, status_code=400)
     return _queued(submitted)
@@ -1982,6 +2093,8 @@ def api_config_reset(key: str):
         removed = reset_value(key)
     except KeyError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
+    except ValueError as e:  # a config.json it cannot read, left as it is
+        return JSONResponse({"error": str(e)}, status_code=400)
     except PermissionError as e:
         return JSONResponse({"error": str(e)}, status_code=403)
     _tagging_settings_changed(key)
@@ -2043,13 +2156,13 @@ def api_commands():
         return JSONResponse({"error": f"Could not list clients: {error}"}, status_code=502)
 
 
-@app.get("/api/wsl")
+@app.post("/api/wsl")
 def api_wsl():
     """WSL distributions, their client profiles and which are enrolled.
 
-    Probing can start a stopped distribution, so the dashboard asks only when
-    its WSL section is opened or refreshed. Enroll and remove are queued
-    ``wsl`` commands.
+    Probing can start a stopped distribution, so it is a POST, which no GET
+    reaches (ADR 0367), and the dashboard asks only when the person checks.
+    Enroll and remove are queued ``wsl`` commands.
     """
     try:
         return commands.wsl_profiles()
@@ -2078,16 +2191,31 @@ async def api_run_command(command: str, request: Request):
 
     if command not in commands.ALLOWED:
         return JSONResponse({"error": f"unknown command '{command}'"}, status_code=404)
+    try:
+        effective = job_queue.build_command_args(command, body if isinstance(body, dict) else {})
+    except (TypeError, ValueError) as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    if refused := _refuse_command_for_person(request, command, effective):
+        return refused
 
     try:
-        submitted = job_queue.submit(command, body)
+        # The person's dashboard may give a workspace its first root, as a terminal does (ADR 0386).
+        submitted = job_queue.submit(command, body, first_root=_from_person(request))
     except job_queue.RootNotApproved as error:
         # The dashboard asks to approve the root, then submits the job again.
         return JSONResponse({'error': str(error), 'code': 'root_not_approved', 'workspace': error.workspace,
                              'root': error.root, 'overlaps': error.overlaps}, status_code=409)
+    except job_queue.FirstRootNotConfirmed as error:
+        return JSONResponse({'error': str(error), 'code': 'first_root_not_confirmed',
+                             'workspace': error.workspace}, status_code=403)
     except ValueError as error:
         return JSONResponse({'error': str(error)}, status_code=400)
     return _queued(submitted)
+
+
+def _from_person(request: Request) -> bool:
+    """Whether the request carries the person's dashboard secret (ADR 0320)."""
+    return dashboard_auth.authorized(request.headers, app.state.dashboard_secret)
 
 
 def _queued(submitted: dict) -> dict:
@@ -2113,10 +2241,34 @@ async def api_sync_export(request: Request):
     workspace = body.get("workspace")
     output_dir = Path(body["output"]) if body.get("output") else None
     try:
-        bundle = export_snapshot(output_dir=output_dir, workspace=workspace)
+        # A snapshot of the collection takes long: off the event loop, which
+        # serves every other request and runs the queue.
+        bundle = await asyncio.to_thread(export_snapshot, output_dir=output_dir, workspace=workspace)
         return {"ok": True, "path": str(bundle)}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+class _QueueBusy(Exception):
+    """The queue lock is held by another job."""
+
+
+def _import_bundle(bundle: Path, workspace: str | None = None) -> None:
+    """Restore a bundle holding the queue lock, as ``imprint sync import``
+    does (ADR 0060): no ingest, learn or tagging run writes into the
+    collection while it is replaced and scrubbed. A job holding the lock
+    makes it refuse rather than wait; background tagging is stopped, as any
+    other lock taker stops it."""
+    from . import queue_lock
+    from .cli_sync import import_snapshot
+    fd = queue_lock.acquire("sync-import", "", block=False)
+    if fd is None:
+        holder = queue_lock.read_holder() or {}
+        raise _QueueBusy(f"{holder.get('command') or 'Another job'} is running; import the bundle when it ends")
+    try:
+        import_snapshot(bundle_path=bundle, workspace=workspace)
+    finally:
+        queue_lock.release(fd)
 
 
 @app.post("/api/sync/import")
@@ -2125,34 +2277,53 @@ async def api_sync_import(request: Request):
     bundle_path = body.get("path")
     if not bundle_path:
         return JSONResponse({"error": "path required"}, status_code=400)
-    from .cli_sync import import_snapshot
     workspace = body.get("workspace")
     try:
-        import_snapshot(bundle_path=Path(bundle_path), workspace=workspace)
+        await asyncio.to_thread(_import_bundle, Path(bundle_path), workspace)
         return {"ok": True}
+    except _QueueBusy as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
 # ── Sync: file download / upload ──────────────────────────────
 
-@app.get("/api/sync/export/download")
-async def api_sync_export_download():
-    """Create snapshot bundle, zip it, and stream as browser download."""
+def _zipped_export() -> tuple[str, str]:
+    """A bundle of the active workspace as a zip file of its own, and its
+    download name. The bundle is made in a temporary folder and removed once
+    zipped, so no copy of the memories stays in the data folder, beyond the
+    reach of scrub, purge and delete."""
     from .cli_sync import export_snapshot
-
+    workdir = Path(tempfile.mkdtemp(prefix="imprint-export-"))
     try:
-        bundle = export_snapshot()
+        bundle = export_snapshot(output_dir=workdir)
+        handle, zip_path = tempfile.mkstemp(suffix=".zip")
+        try:
+            with os.fdopen(handle, "wb") as raw, zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as zf:
+                for f in bundle.rglob("*"):
+                    if f.is_file():
+                        zf.write(f, f.relative_to(bundle.parent))
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(zip_path)
+            raise
+        return zip_path, bundle.name + ".zip"
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+@app.post("/api/sync/export/download")
+async def api_sync_export_download():
+    """Create snapshot bundle, zip it, and stream it as a download.
+
+    The whole active workspace leaves in the answer, so this runs only as a
+    POST with the dashboard secret (ADR 0367); the dashboard fetches it and
+    saves the answer."""
+    try:
+        zip_path, filename = await asyncio.to_thread(_zipped_export)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
-
-    zip_path = tempfile.mktemp(suffix=".zip")
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for f in bundle.rglob("*"):
-            if f.is_file():
-                zf.write(f, f.relative_to(bundle.parent))
-
-    filename = bundle.name + ".zip"
 
     def _iter_zip():
         try:
@@ -2175,17 +2346,17 @@ async def api_sync_export_download():
 @app.post("/api/sync/import/upload")
 async def api_sync_import_upload(file: UploadFile = File(...)):
     """Accept a zip upload, extract, and restore the snapshot bundle."""
-    tmp_zip = tempfile.mktemp(suffix=".zip")
+    workdir = Path(tempfile.mkdtemp(prefix="imprint-import-"))
     try:
+        tmp_zip = workdir / "upload.zip"
         with open(tmp_zip, "wb") as f:
             while chunk := await file.read(1024 * 1024):
                 f.write(chunk)
 
-        extract_dir = tempfile.mkdtemp()
+        extract_dir = workdir / "bundle"
         with zipfile.ZipFile(tmp_zip) as zf:
             zf.extractall(extract_dir)
-        os.unlink(tmp_zip)
-        tmp_zip = ""
+        tmp_zip.unlink()
 
         # Find the bundle dir (contains manifest.json)
         bundle = None
@@ -2194,21 +2365,16 @@ async def api_sync_import_upload(file: UploadFile = File(...)):
                 bundle = Path(root)
                 break
         if bundle is None:
-            shutil.rmtree(extract_dir, ignore_errors=True)
             return JSONResponse({"error": "No manifest.json found in archive"}, status_code=400)
 
-        from .cli_sync import import_snapshot
-        import_snapshot(bundle_path=bundle)
-        shutil.rmtree(extract_dir, ignore_errors=True)
+        await asyncio.to_thread(_import_bundle, bundle)
         return {"ok": True}
-
+    except _QueueBusy as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
     except Exception as e:
-        if tmp_zip:
-            try:
-                os.unlink(tmp_zip)
-            except OSError:
-                pass
         return JSONResponse({"error": str(e)}, status_code=500)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 # ── Sync: live relay sessions (SSE) ──────────────────────────
@@ -2391,9 +2557,9 @@ async def api_desktop_learn_scan(request: Request):
 async def api_sync_approve(request: Request):
     """Resolve a pending sync decision.
 
-    Serving: an ``approval_required`` event on ``/api/sync/serve`` (an
-    unknown device passed the key exchange) takes ``accept`` (one-time),
-    ``trust`` (accept + remember the fingerprint) or ``reject``. Joining: a
+    Serving: an ``approval_required`` event on ``/api/sync/serve`` (a
+    device that is not paired passed the key exchange) takes ``accept`` or
+    ``reject``; ``trust`` from earlier dashboards accepts too. Joining: a
     ``confirm_push`` event on ``/api/sync/receive`` takes ``accept`` (send
     this workspace to the named device) or ``reject`` (skip the push).
     """
@@ -2402,9 +2568,10 @@ async def api_sync_approve(request: Request):
     decision = (body.get("decision") or "").lower()
     if not session_id:
         return JSONResponse({"error": "session_id required"}, status_code=400)
+    # "trust", from dashboards of earlier releases, accepts this session only (ADR 0366).
     if decision not in ("accept", "trust", "reject"):
         return JSONResponse(
-            {"error": "decision must be 'accept', 'trust', or 'reject'"},
+            {"error": "decision must be 'accept' or 'reject'"},
             status_code=400,
         )
 
@@ -2626,8 +2793,10 @@ class DashboardServer(uvicorn.Server):
     """
 
     def __init__(self, host: str = "127.0.0.1", port: int = 8420):
+        # NoFraming outside the app too: the error page Starlette writes for an
+        # unhandled exception comes from outside its middleware (ADR 0359).
         super().__init__(uvicorn.Config(
-            app, host=host, port=port, log_level="info", proxy_headers=False,
+            NoFraming(app), host=host, port=port, log_level="info", proxy_headers=False,
             ws_max_size=2_000_000, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
         ))
         self.restart_requested = False
@@ -2649,6 +2818,11 @@ class DashboardServer(uvicorn.Server):
         except (OSError, ValueError):
             pass  # Already removed, or another server registered since.
         _shutdown_event.set()  # Unblock streaming responses.
+        from .dispatch import loop as dispatch_loop
+        try:
+            await asyncio.to_thread(dispatch_loop.begin_shutdown)
+        except Exception as error:
+            print(f'[imprint] dispatcher could not record dashboard shutdown: {error}', file=sys.stderr, flush=True)
         await super().shutdown(sockets)
 
     def restart(self):
@@ -2678,6 +2852,9 @@ def main():
     parser.add_argument("--container-bind", action="store_true",
                         help="Allow 0.0.0.0 inside a container; publish its port on host loopback only")
     parser.add_argument("--dev", action="store_true", help="Development mode (no static mount)")
+    parser.add_argument("--dev-origin", action="append", default=[], metavar="ORIGIN",
+                        help="With --dev: also accept this exact loopback origin, the dashboard's "
+                             "development server (e.g. http://localhost:3000); repeatable")
     parser.add_argument("--no-browser", action="store_true", help="Don't open browser")
     parser.add_argument("--auto-shutdown", action="store_true",
                         help="Shut down when the UI disconnects (used by `imprint ui`)")
@@ -2685,12 +2862,25 @@ def main():
     if args.host not in {"127.0.0.1", "localhost", "::1"} and not (args.container_bind and args.host == "0.0.0.0"):
         parser.error("The dashboard supports loopback access only; authenticated remote mode is not implemented")
     app.state.container_bind = args.container_bind and args.host == "0.0.0.0"
+    if args.dev_origin and not args.dev:
+        parser.error("--dev-origin is for development with --dev")
+    # A browser's Origin has no path and a lower-case host.
+    dev_origins = {origin.rstrip("/").lower() for origin in args.dev_origin}
+    for origin in dev_origins:
+        if not local_origin(origin):
+            parser.error(f"--dev-origin must be an http origin on loopback, such as http://localhost:3000: {origin}")
+    app.state.dev_origins = frozenset(dev_origins)
 
     if not args.dev:
         mount_static()
 
     url = f"http://{args.host}:{args.port}"
     print(f"\n  \033[0;33m\u2726 Imprint Dashboard at {url}\033[0m")
+    if app.state.container_bind:
+        # No launcher hands a browser the person's secret in a container: this
+        # address carries it, for the published port (ADRs 0320, 0344).
+        mine = dashboard_auth.open_url(f"http://localhost:{args.port}/", app.state.dashboard_secret)
+        print(f"  To act as yourself (settings, the Board, sync), open {mine}")
     print(f"  \033[2mPress Ctrl+C to stop\033[0m\n")
 
     if args.auto_shutdown:

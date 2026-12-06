@@ -377,12 +377,13 @@ class Shown(GateCase):
     def test_a_deferred_ci_check_keeps_the_last_answer_and_says_nothing_of_its_own(self):
         symptoms.reset()
         self.addCleanup(symptoms.reset)
-        run = {'conclusion': 'failure', 'url': 'https://github.com/alex/shop/actions/runs/7', 'databaseId': 7}
+        run = {'conclusion': 'failure', 'url': 'https://github.com/alex/shop/actions/runs/7',
+               'databaseId': 7, 'workflowDatabaseId': 11, 'headSha': 'a' * 40}
         self.answer = lambda args: json.dumps([run])
-        self.assertEqual(symptoms._ci_answer('alex/shop', 'dev'), run)
+        self.assertEqual(symptoms._ci_answer('alex/shop', 'dev', 'a' * 40), {11: run})
         self.budget = rate_limit(10, 4000, reset=self.reset_at)
         self.now += 61
-        self.assertEqual(symptoms._ci_answer('alex/shop', 'dev', refresh=True), run)
+        self.assertEqual(symptoms._ci_answer('alex/shop', 'dev', 'a' * 40, refresh=True), {11: run})
         self.assertNotIn('mend could not read CI', self.reported.getvalue())
         self.assertEqual(len(self.calls('run', 'list')), 1)
 

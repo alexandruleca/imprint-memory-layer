@@ -41,35 +41,47 @@ def main():
         assert 'int8' in ctranslate2.get_supported_compute_types('cpu')
         print(f'Native audio runtime imports passed (PyAV {av.__version__}, faster-whisper {faster_whisper.__version__})')
 
-        async def discover():
-            transport = StdioTransport(command=sys.executable, args=['-m', 'imprint'],
-                                       env=os.environ.copy(),
+        async def discover(profile):
+            env = os.environ.copy()
+            env.pop('IMPRINT_MCP_TOOLS', None)
+            if profile == 'full':
+                env['IMPRINT_MCP_TOOLS'] = 'full'
+            transport = StdioTransport(command=sys.executable, args=['-m', 'imprint'], env=env,
                                        cwd=str(Path(imprint.__file__).resolve().parent.parent),
-                                       log_file=Path(directory) / 'mcp.log')
+                                       log_file=Path(directory) / f'mcp-{profile}.log')
             async with Client(transport) as client:
                 tools = {tool.name: tool for tool in await client.list_tools()}
                 names = set(tools)
-                assert {'search', 'store', 'get_memory', 'status', 'ingest_content'}.issubset(names), names
+                assert {'search', 'store', 'get_memory', 'read_source', 'tasks'}.issubset(names), names
+                if profile == 'full':
+                    assert {'status', 'ingest_content', 'file_chunks', 'use_workspace'}.issubset(names), names
+                else:
+                    # Coding clients get the core profile by default (ADR 0401).
+                    assert not {'status', 'ingest_content'} & names, names
                 assert tools['search'].annotations.read_only_hint is True
                 assert tools['store'].annotations.read_only_hint is False
                 assert tools['search'].input_schema['properties']['query']['maxLength'] == 4000
-                print(f'Stdio MCP handshake and discovery passed ({len(names)} tools)')
-        asyncio.run(discover())
+                print(f'Stdio MCP handshake and discovery passed ({profile} profile, {len(names)} tools)')
+        for profile in ('core', 'full'):
+            asyncio.run(discover(profile))
         mount_static()
         with TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 50000)) as client:
             assert client.get('/api/ping').status_code == 200
             page = client.get('/')
             assert page.status_code == 200 and '<html' in page.text
             assert client.get('/api/ping', headers={'Origin': 'https://example.com'}).status_code == 403
-            assert client.get('/api/ping', headers={'Origin': 'http://localhost:8420'}).status_code == 200
+            # The dashboard's own origin is http:// and the Host it was sent to; the same port
+            # under another loopback name is another origin (ADR 0355).
+            assert client.get('/api/ping', headers={'Origin': 'http://localhost:8420'}).status_code == 403
+            assert client.get('/api/ping', headers={'Origin': 'http://127.0.0.1:8420'}).status_code == 200
             print('API health, static dashboard and origin boundary passed')
         if '--with-storage' in sys.argv or '--with-embeddings' in sys.argv:
             from imprint import qdrant_runner
-            from qdrant_client import QdrantClient, models
+            from qdrant_client import models
             try:
-                qdrant_runner.ensure_running()
                 # The client's default 5 s read timeout fails a fresh Qdrant on a busy CI host.
-                store = QdrantClient(host='127.0.0.1', port=int(os.environ['IMPRINT_QDRANT_PORT']), timeout=60)
+                store = qdrant_runner.client(timeout=60)
+                assert qdrant_runner.access() == 'key', qdrant_runner.access()
                 store.create_collection('smoke', vectors_config=models.VectorParams(size=3, distance=models.Distance.COSINE))
                 store.upsert('smoke', points=[models.PointStruct(id=1, vector=[1., 0., 0.], payload={'text': 'smoke'})], wait=True)
                 assert store.retrieve('smoke', ids=[1])[0].payload['text'] == 'smoke'

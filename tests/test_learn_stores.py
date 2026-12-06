@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from imprint import cli_conversations as learner, config, transcripts, vectorstore as vs, workspace_policy as policy, wsl_paths
+from imprint import cli_conversations as learner, config, embeddings, transcripts, vectorstore as vs, workspace_policy as policy, wsl_paths
 
 ANSWER = 'Keep the cache keyed by a content hash, because the path changes when the checkout moves. ' * 2
 CLAUDE_SESSION = '7c1e2d3a-9b8f-4e6d-a1b2-c3d4e5f60718'
@@ -188,7 +188,9 @@ class LearnStoresTests(unittest.TestCase):
                 (vs, 'get_source_mtimes', {'side_effect': lambda **kwargs: dict(self.known)}),
                 (learner.tagger, 'build_payload_tags', {'side_effect': lambda *args, **kwargs: {}}),
                 (learner.chunker, 'chunk_conversation', {'side_effect': lambda text: [text]}),
-                (learner, 'classify', {'return_value': ('decision', 1.0)})):
+                (learner, 'classify', {'return_value': ('decision', 1.0)}),
+                # Choosing a batch size loads the model (CPU or GPU).
+                (embeddings, 'default_batch_size', {'return_value': 1})):
             patcher = patch.object(target, attribute, **kwargs)
             patcher.start()
             self.addCleanup(patcher.stop)

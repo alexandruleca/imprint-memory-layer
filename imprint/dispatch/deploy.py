@@ -47,15 +47,13 @@ remote is fetched for it at most every ``PROBE_EVERY``.
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import sys
 import time
 import uuid
 
 from .. import adr_landing, tasks
 from ..tasks.actors import SYSTEM
-from . import base_ci, folders, git, github, guards, landing_session, pr_landing, prs, store, worktrees
+from . import base_ci, folders, git, github, guards, landing_session, merge_repo, pr_landing, prs, store, worktrees
 
 # A branch's ADRs are numbered, and the index merged, as Land merges it (ADR 0305).
 adr_landing.configure(git.command, git.GitError)
@@ -556,23 +554,6 @@ def _record(run_id: str, state: dict, workspace: str, started: float, outcome: s
                       'pid': None, 'branch': branch, 'base': base, 'refs': refs})
 
 
-def _worktree(folder: dict, task_id: str) -> str:
-    return worktrees.location(folder, task_id) + '.deploy'
-
-
-def _remove(folder: dict, path: str) -> None:
-    try:
-        git.run(folder['path'], 'worktree', 'remove', '--force', path)
-    except git.GitError:
-        native = worktrees.wsl_native(folder, path)
-        if os.path.isdir(native):
-            shutil.rmtree(native, ignore_errors=True)
-        try:
-            git.run(folder['path'], 'worktree', 'prune')
-        except git.GitError:
-            pass
-
-
 def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, target: str, work: str,
                   stacked: list[str], own: list[dict], branch: str | None,
                   pr_remote: tuple[str, str] | None = None, merge: str | None = None) -> dict:
@@ -716,10 +697,20 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             elif prepared and not can_open_pr and git.is_ancestor(path, prepared['tip'], target):
                 found = 'evidence', prepared['tip']
             elif not prepared and not pr_work:
+                if commit and not work.startswith(commit):
+                    # The reviewed commit is not readable here; work_commit fell back to
+                    # the branch tip. That tip answers whether the work already landed,
+                    # never what to land — including when it would conflict (ADR 0395).
+                    _say_once(task, workspace, NOT_HERE, f'The Dispatcher on this device {NOT_HERE} ({commit[:12]} on '
+                              f'{branch or "its branch"}). Push it, and deploy runs on the next pass, or merge it '
+                              f'yourself. {_merge_link(folder, remote, into, branch)}')
+                    return None
                 stacked = pr_landing.stacked_on(path, state, workspace, base, work, target)
                 conflicted, merge = [], None
                 if not stacked:
-                    adr_result = adr_landing.land(path, target, work, _message(branch or work[:12], task))
+                    # Direct Land only previews here. The published commits are made in its vault.
+                    adr_result = adr_landing.land(path, target, work, _message(branch or work[:12], task),
+                                                  sign=None if can_open_pr else ())
                     if adr_result is None:
                         conflicted = pr_landing.conflicts(path, target, work)
                     else:
@@ -737,6 +728,10 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                                   f'Identify its own commits before Land can bring them onto {into}.')
                         return None
                     if start_landing:
+                        if direct and merge:
+                            # This renumbered source becomes a parent of the resolved merge.
+                            # Only the preview version can stay unsigned.
+                            merge = adr_landing.land(path, target, work, _message(branch or work[:12], task)).source
                         return start_landing(_landing_plan(
                             path, state, history, into=into, target=target, work=work, stacked=stacked,
                             own=own, branch=branch, pr_remote=(remote, remote_url) if can_open_pr else None,
@@ -790,6 +785,14 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                     return None
             if not base_ci.permits(workspace, state['project'], path, remote, remote_url, into, target,
                                    deferred=ci_deferred):
+                return None
+            if not (pr_work or prepared) and commit and not work.startswith(commit):
+                # The reviewed commit is not readable here, and work_commit fell back to its
+                # branch's tip: that answers whether it already landed, never what to land
+                # (ADR 0395).
+                _say_once(task, workspace, NOT_HERE, f'The Dispatcher on this device {NOT_HERE} ({commit[:12]} on '
+                          f'{branch or "its branch"}). Push it, and deploy runs on the next pass, or merge it '
+                          f'yourself. {_merge_link(folder, remote, into, branch)}')
                 return None
             outcome = _merge_and_push(folder, task, pr_head if pr_work else branch or work[:12],
                                       pr_work or (prepared or {}).get('tip') or work, remote, into, target)
@@ -862,43 +865,42 @@ def _failed(task: str, workspace: str, run_id: str, folder: dict, remote: str, b
 
 def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: str, base: str,
                     target: str) -> tuple | None:
-    """Merge ``commit`` onto ``<remote>/<base>`` in a throwaway worktree and
-    push it: ('pushed', how, commit pushed), ('conflict', files), or None
-    when the remote refused the push because the base moved meanwhile."""
+    """Merge ``commit`` onto ``<remote>/<base>`` in Imprint's own merge
+    repository and push it: ('pushed', how, commit pushed), ('conflict',
+    files), or None when the remote refused the push because the base moved
+    meanwhile. The merge reads only objects whose content matches their id,
+    never the project's shared object store (``merge_repo``, ADR 0395)."""
     path = folder['path']
-    worktree = _worktree(folder, task)
-    if worktrees._exists(folder, worktree):
-        _remove(folder, worktree)
-    worktrees._make_parent(folder, worktree)
-    git.run(path, 'worktree', 'add', '--detach', worktree, target)
-    where = worktrees.wsl_native(folder, worktree)
+    vault = merge_repo.ensure(folder)
+    merge_repo.take(folder, vault, task, {'target': target, 'work': commit})
     try:
-        if git.is_ancestor(path, target, commit):
+        if git.is_ancestor(vault, target, commit):
             how, pushed = f'a fast-forward of {remote}/{base}', commit
-        elif landed := adr_landing.land(path, target, commit, _message(branch, task)):
-            if not landed.commit:
-                return ('conflict', landed.conflicts)
-            how, pushed = f'merged into {remote}/{base}' + _numbered(landed.renumbered), landed.commit
         else:
-            code, _, err = git.result(where, 'merge', '--no-ff', '--no-edit', '-m', _message(branch, task), commit)
-            if code:
-                _, conflicted, _ = git.result(where, 'diff', '--name-only', '--diff-filter=U')
-                git.result(where, 'merge', '--abort')
+            sign = merge_repo.signing(folder, vault)
+            if landed := adr_landing.land(vault, target, commit, _message(branch, task), sign=sign):
+                if not landed.commit:
+                    return ('conflict', landed.conflicts)
+                how, pushed = f'merged into {remote}/{base}' + _numbered(landed.renumbered), landed.commit
+            else:
+                merged, conflicted = merge_repo.merge(vault, target, commit, _message(branch, task), sign)
                 if conflicted:
-                    return ('conflict', conflicted.split())
-                raise git.GitError((err or f'git merge exited with {code}').splitlines()[-1])
-            how, pushed = f'merged into {remote}/{base}', git.run(where, 'rev-parse', 'HEAD')
+                    return ('conflict', conflicted)
+                how, pushed = f'merged into {remote}/{base}', merged
         # Require the exact base we evaluated, even if a competing push left
-        # another ancestor of the proposed merge. Every update is a fast-forward.
-        if not git.is_ancestor(path, target, pushed):
+        # another ancestor of the proposed merge. Every update is a fast-forward:
+        # the lease's push is forced, and a remote that does not refuse
+        # non-fast-forward updates takes what it allows, so the ancestry is read
+        # as the merge repository holds it.
+        if not git.is_ancestor(vault, target, pushed):
             raise git.GitError('the proposed update does not descend from the fetched base')
+        merge_repo.give(folder, vault, pushed)
         ref = f'refs/heads/{base}'
-        code, _, err = git.result(path, 'push', '--quiet', f'--force-with-lease={ref}:{target}',
-                                  remote, f'{pushed}:{ref}', timeout=git.NETWORK_TIMEOUT, network=True)
+        code, _, err = git.push_ref(path, remote, pushed, ref, expected=target)
         if code:
             if any(word in err for word in _REJECTED):
                 return None
             raise git.GitError((err or f'git push exited with {code}').splitlines()[-1])
         return ('pushed', how, pushed)
     finally:
-        _remove(folder, worktree)
+        merge_repo.forget(vault, task)

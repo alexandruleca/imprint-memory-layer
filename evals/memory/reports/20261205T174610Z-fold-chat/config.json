@@ -1,0 +1,17 @@
+{
+  "started_at": "2026-12-05T17:40:30+00:00",
+  "commit": "9d82016b",
+  "collected_at_commit": "ef8a14d9",
+  "probe": "evals/memory/folding_conversations.py",
+  "dataset": "~/code/imprint-memory-layer/evals/longmemeval/datasets/longmemeval_s.json",
+  "dataset_sha256": "08d8dad4be43ee2049a22ff5674eb86725d0ce5ff434cde2627e5e8e7e117894",
+  "questions": 200,
+  "seed": 362,
+  "ranking": "hybrid, top 10",
+  "embeddings": "cache embedded 2026-12-05 16:04-17:32 UTC on this host's CPU (WSL2, AMD Ryzen AI Max+ 395, shared with other agents' sessions); replayed with 0 misses",
+  "commands": [
+    "python -m evals.memory.folding_conversations --run-dir RUN --questions 200 --dataset DATASET --collect texts.json",
+    "python -m evals.memory.vectors embed texts.json CACHE --batch 32",
+    "python -m evals.memory.folding_conversations --run-dir RUN --questions 200 --dataset DATASET --cache CACHE"
+  ]
+}

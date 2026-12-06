@@ -17,6 +17,7 @@ import posixpath
 import re
 from pathlib import Path
 
+from ..projects import worktree_folder_name as _folder_name
 from . import git
 
 SLUG_WORDS = 6
@@ -36,10 +37,6 @@ def branch_prefix(task_id: str) -> str:
 
 def branch_name(task_id: str, title: str) -> str:
     return branch_prefix(task_id) + slug(title)
-
-
-def _folder_name(name: str) -> str:
-    return re.sub(r'[^A-Za-z0-9._-]+', '-', name).strip('-.') or 'project'
 
 
 def location(folder: dict, task_id: str) -> str:
@@ -191,7 +188,8 @@ def _fresh_base(folder: dict, base: str, target: str | None = None,
         except git.GitError as failure:
             if not checked_out:
                 raise
-            refresh_error = str(failure)
+            # The folder's own commit is the start, so the fetch's error is the reason.
+            refresh_error = getattr(failure, 'fetch_error', None) or str(failure)
         if refresh_error is not None and checked_out:
             return (folder['commit'], refresh_error, 'folder',
                     f"the folder's commit, as fetching {base} from {remote} failed")
@@ -203,7 +201,7 @@ def _fresh_base(folder: dict, base: str, target: str | None = None,
 def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
             base: str | None = None, target: str | None = None,
             refresh_error: str | None = None, prior_branch: str | None = None,
-            prior_tip: str | None = None) -> dict:
+            prior_tip: str | None = None, required_tip: str | None = None) -> dict:
     """Make or reuse the Task's worktree. A continued branch takes in its
     original base before the session starts. ``start`` is the last recorded
     work, and ``target`` may pin a base already fetched for Blocker checks.
@@ -221,6 +219,12 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
     branch = existing if existing is not None else _task_branch(folder, task_id)
     if existing is not None and not existing.startswith(branch_prefix(task_id)):
         raise git.GitError(f'{path} is not on the branch of {task_id}')
+    if required_tip:
+        local_ref = f'refs/heads/{branch}' if branch else None
+        for source in filter(None, (local_ref, prior_tip, start)):
+            if not git.is_ancestor(folder['path'], required_tip, source):
+                raise git.GitError(f'{source} does not contain the verified ported tip {required_tip[:12]}. '
+                                   'Preserve the old work and align the Task branch with the published tip before retrying.')
     fresh = not branch and start is None
     where = wsl_native(folder, path)
     base_source = base_reason = None
@@ -233,10 +237,10 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
             raise FileExistsError(f'{path} exists and is not a worktree of {folder["repository"]}: move it away')
         _make_parent(folder, path)
         if branch:
-            git.run(folder['path'], 'worktree', 'add', path, branch)
+            add(folder, path, branch)
         else:
             branch = prior_branch or branch_name(task_id, title)
-            git.run(folder['path'], 'worktree', 'add', '-b', branch, path, prior_tip or start or target)
+            add(folder, path, prior_tip or start or target, '-b', branch)
     dirty = bool(git.run(where, 'status', '--porcelain', '--untracked-files=normal'))
     status, pending, _ = git.result(where, 'rev-parse', '--verify', 'MERGE_HEAD')
     pending = pending if status == 0 else ''
@@ -292,7 +296,7 @@ def scratch(folder: dict, task_id: str) -> dict:
     elif _exists(folder, path):
         raise FileExistsError(f'{path} exists and is not a worktree of {folder["repository"]}: move it away')
     _make_parent(folder, path)
-    git.run(folder['path'], 'worktree', 'add', '--detach', path, folder['commit'])
+    add(folder, path, folder['commit'], '--detach')
     join = posixpath.join if folder.get('distro') else os.path.join
     cwd = join(path, *folder['subfolder'].split('/')) if folder.get('subfolder') else path
     git_dir = git.run(wsl_native(folder, path), 'rev-parse', '--path-format=absolute', '--git-common-dir')
@@ -310,6 +314,22 @@ def remove_scratch(folder: dict, task_id: str) -> bool:
         return False
     git.run(folder['path'], 'worktree', 'remove', '--force', path)
     return True
+
+
+def add(folder: dict, path: str, commit: str, *options: str) -> None:
+    """``git worktree add [options] path commit`` without its checkout, then
+    the checkout by Imprint's own git inside the new worktree. git's own
+    checkout there would read the repository's settings as the new worktree
+    sees them (a conditional include for its branch or git folder) after
+    Imprint read them in ``folder``, and run a filter only those define
+    (ADR 0387). A worktree whose checkout fails is removed again; a branch
+    ``-b`` made stays, as git leaves it."""
+    git.run(folder['path'], 'worktree', 'add', '--no-checkout', *options, path, commit)
+    try:
+        git.run(wsl_native(folder, path), 'reset', '--hard', '--no-recurse-submodules', '-q')
+    except git.GitError:
+        git.result(folder['path'], 'worktree', 'remove', '--force', path)
+        raise
 
 
 def wsl_native(folder: dict, path: str) -> str:

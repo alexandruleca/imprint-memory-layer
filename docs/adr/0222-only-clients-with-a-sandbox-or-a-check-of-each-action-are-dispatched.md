@@ -9,6 +9,8 @@ description: The Dispatcher starts a client only through a one-shot mode with an
   - [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) — its "Runners", "Available" and refused flags: a Cursor CLI runner with settings of the run's own, unavailable where its sandbox cannot run; `--approve-mcps` and `--sandbox disabled` refused for every runner
   - [ADR 0261](0261-the-dispatcher-hands-new-work-to-its-clients-in-turn.md) — its default client: unassigned Tasks go to the allowed clients in turn, and `dispatch.default_client` becomes the opt-out
   - [ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md) — its "Runners" and refused flags: on Linux and in WSL the Codex command line turns on Codex's network proxy with a profile that allows loopback alone, where the binary that starts, asked in its worktree as each run starts, is a Linux program that still has the proxy; Codex settings that would open network beyond loopback refused for every runner
+  - [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) — its Codex command line: `writable_roots` no longer names the repository's git folder
+  - [ADR 0367](0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md) — when the clients are checked: the strip asks for a check when it opens only on a page that holds the secret, through `POST /api/tasks/dispatch/refresh`
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher), [ADR 0053](0053-connect-clients-without-touching-the-runtime.md) (the client table), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (sessions and claim tokens)
 
 ## Context

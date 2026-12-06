@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -158,6 +159,11 @@ def _adopt(path: str | None, every: bool) -> int:
     return 1 if failed else 0
 
 
+# Commands that change the registry; a Dispatched session runs none of them.
+# ``apply`` stays: hooks run it, and it writes what the registry holds.
+_CHANGES = frozenset(('add', 'adopt', 'enable', 'disable', 'remove', 'fork', 'reset'))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='imprint skills', description='Your skills and personas, on every device.')
     commands = parser.add_subparsers(dest='command')
@@ -189,6 +195,10 @@ def main(argv: list[str] | None = None) -> int:
     applying.add_argument('--json', action='store_true')
     args = parser.parse_args(argv)
     _utf8_output()
+    if args.command in _CHANGES and os.environ.get('IMPRINT_DISPATCH_RUN'):
+        print(f'imprint skills: `imprint skills {args.command}` is refused inside a Dispatched session: the '
+              "person's skills and personas change only with the person (ADR 0342)", file=sys.stderr)
+        return 1
 
     try:
         if args.command in (None, 'list'):

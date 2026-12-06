@@ -514,6 +514,15 @@ class DecidedReviewThenMovedTests(LoopCase):
                             for c in state['comments']))
         self.assertEqual(guards.failures_in_a_row(), 0)
 
+    def test_a_recorded_shutdown_preserves_a_return_after_the_claim_ended(self):
+        def shutdown_after_move():
+            tasks.move(self.task, 'done', actor=tasks.USER)
+            self.dispatcher.begin_shutdown()
+
+        ended = self._after_decision('return', shutdown_after_move)
+        self.assertEqual(ended['outcome'], 'returned', ended)
+        self.assertEqual(guards.failures_in_a_row(), 0)
+
     def test_a_shutdown_after_a_return_still_records_stopped(self):
         # Dispatcher.stop calls Session.stop without store stop_reason; that
         # explicit stop must stay stopped even when the reviewer already
@@ -735,8 +744,11 @@ class CleanupTests(LoopCase):
     def test_a_worktree_in_use_is_tried_again_later(self):
         worked = dispatched.run(self.task)
         tasks.move(self.task, 'cancelled')
-        with patch.object(loop.worktrees, 'remove', side_effect=RuntimeError('in use')):
+        # Runs record their worktree path; cleanup calls remove_recorded, which
+        # returns False while a process still holds the folder (common on Windows).
+        with patch.object(loop.worktrees, 'remove_recorded', return_value=False):
             self.assertEqual(loop.cleanup(), 0)
+            self.assertTrue(Path(worked['worktree']).exists())
         self.assertEqual(loop.cleanup(), 1)
         self.assertFalse(Path(worked['worktree']).exists())
 

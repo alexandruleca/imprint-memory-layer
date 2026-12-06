@@ -1,12 +1,15 @@
 package cmd
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
 
 	"github.com/hunter/imprint/internal/output"
 	"github.com/hunter/imprint/internal/platform"
+	"github.com/hunter/imprint/internal/queuelock"
 	"github.com/hunter/imprint/internal/runner"
 )
 
@@ -32,7 +35,26 @@ func Learn(args []string) {
 		output.Fail("Python venv not found — run 'imprint setup' first")
 	}
 
-	lock := acquireOrEnqueue(dataDir, "learn", queueArgs(args, false, []string{"--path"}, []string{"--interval"}))
+	repair := slices.Contains(args, "--repair-worktrees")
+	if repair {
+		for _, arg := range args {
+			if arg != "--repair-worktrees" && arg != "--apply" {
+				output.Fail("Use imprint learn --repair-worktrees [--apply]")
+			}
+		}
+	} else if slices.Contains(args, "--apply") {
+		output.Fail("--apply requires --repair-worktrees")
+	}
+	var lock *queuelock.Handle
+	if repair {
+		var err error
+		lock, err = queuelock.TryAcquire(dataDir, "learn")
+		if err != nil {
+			output.Fail(err.Error())
+		}
+	} else {
+		lock = acquireOrEnqueue(dataDir, "learn", queueArgs(args, false, []string{"--path"}, []string{"--interval"}))
+	}
 	defer lock.Release()
 
 	// Learn reads the clients' own stores, so it needs no approved root. Each
@@ -71,9 +93,13 @@ func Learn(args []string) {
 	output.Header("═══ Imprint Learn ═══")
 	fmt.Println()
 
-	// Always learn the client stores. --desktop is additive: on top of them,
+	// Normal learning reads the client stores. --desktop is additive: on top of them,
 	// also scan Downloads for Claude Desktop / ChatGPT Desktop export zips.
 	groups, notLearned := learnStores(projectDir)
+	if repair {
+		repairWorktreeConversations(venvPython, envVars, args, groups, notLearned)
+		return
+	}
 	steps := len(groups)
 	if desktop {
 		steps++
@@ -124,6 +150,42 @@ for p, c in sorted(s['by_project'].items(), key=lambda x: -x[1]):
     print(f"    {p}: {c}")
 `)
 	fmt.Println()
+}
+
+// Gather the working-directory evidence in each client's path context before
+// letting the repair move any memory. Conflicting source keys across contexts
+// can then be detected together, and an unreadable store stops the apply.
+func repairWorktreeConversations(python string, env, args []string, groups []conversationStores, problems []string) {
+	evidence := make([]json.RawMessage, 0, len(groups))
+	for _, group := range groups {
+		output.Info("Checking worktree conversations on " + group.label + "...")
+		command := runner.CommandWithEnv(python, append(group.learnArgs(), "--worktree-evidence"), append(env, group.pathContext()...)...)
+		command.Stderr = os.Stderr
+		data, err := command.Output()
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", group.label, err))
+			continue
+		}
+		evidence = append(evidence, json.RawMessage(data))
+	}
+	if len(problems) > 0 {
+		for _, problem := range problems {
+			output.Warn("Not checked: " + problem)
+		}
+		output.Fail("Could not check every configured conversation store")
+		return
+	}
+	data, err := json.Marshal(evidence)
+	if err != nil {
+		output.Fail("Could not read conversation evidence: " + err.Error())
+		return
+	}
+	child := runner.CommandWithEnv(python, append([]string{"-m", "imprint.cli_conversations"}, args...), env...)
+	child.Stdin = bytes.NewReader(data)
+	child.Stdout, child.Stderr = os.Stdout, os.Stderr
+	if err := child.Run(); err != nil {
+		output.Fail("Worktree conversation repair failed: " + err.Error())
+	}
 }
 
 // conversationStores are client stores that share one path context.

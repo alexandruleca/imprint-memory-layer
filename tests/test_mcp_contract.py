@@ -1,9 +1,74 @@
 import json
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
-from imprint import server
+from imprint import read_api, server
 from fastmcp import Client
+
+
+class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stdio_lists_core_by_default_full_by_setting_and_full_when_dispatched(self):
+        import sys
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from fastmcp.client.transports import StdioTransport
+        from imprint import config_schema
+
+        core = {'search', 'recall', 'get_memory', 'read_source', 'store', 'tasks', 'task_edit',
+                'device_context', 'skills', 'skill_edit'}
+        async with Client(server.mcp) as client:
+            full = {tool.name for tool in await client.list_tools()}
+        # On Windows the last server process can still hold its databases for a
+        # moment after the client closes it; what it leaves is the temp folder's.
+        with TemporaryDirectory(ignore_cleanup_errors=True) as data:
+            cwd = Path(data) / 'project'
+            (cwd / '.imprint').mkdir(parents=True)
+            (cwd / '.imprint' / 'workspace.json').write_text(json.dumps({'workspace': 'team'}))
+            data = str(Path(data) / 'data')
+            # The default is core (ADR 0393 amended by T-y91xj); full is the
+            # person's choice, and a Dispatched session stays full.
+            for profile in ('default', 'full', 'dispatched'):
+                with self.subTest(profile=profile):
+                    env = {'IMPRINT_DATA_DIR': data, 'IMPRINT_MCP_TOOLS': '', 'IMPRINT_WORKSPACE': '',
+                           'IMPRINT_DISPATCH_RUN': 'test-run' if profile == 'dispatched' else ''}
+                    with patch.dict('os.environ', env):
+                        with patch.dict('os.environ', {'IMPRINT_DISPATCH_RUN': ''}):
+                            if profile == 'default':
+                                config_schema.reset_value('mcp.tools')
+                            else:
+                                config_schema.set_value('mcp.tools', 'full' if profile == 'full' else 'core')
+                    transport = StdioTransport(sys.executable, ['-m', 'imprint'],
+                                               env={**env, 'PYTHONPATH': str(Path(__file__).resolve().parents[1])},
+                                               cwd=str(cwd))
+                    async with Client(transport) as client:
+                        tools = await client.list_tools()
+                        shown = {tool.name for tool in tools}
+                        self.assertEqual(shown, full if profile in ('full', 'dispatched') else core)
+                        if profile == 'default':
+                            self.assertIn('imprint config set mcp.tools full', client.instructions)
+                            for name in ('file_chunks', 'neighbors', 'graph_scope', 'use_workspace', 'ingest_content'):
+                                self.assertNotIn(name, client.instructions)
+                            recall = next(tool for tool in tools if tool.name == 'recall')
+                            plan = recall.input_schema['properties']['plan']
+                            self.assertEqual(plan.get('description'),
+                                             'Optional concurrent evidence reads (tool + args); omit for a default search')
+                            self.assertNotIn('title', plan)
+                            response = await client.call_tool('device_context', {})
+                            self.assertIn('imprint workspace use', str(response.content))
+                            self.assertNotIn('then call use_workspace', str(response.content))
+                            hidden = await client.call_tool('status', {}, raise_on_error=False)
+                            self.assertTrue(hidden.is_error)
+                            self.assertIn('Unknown tool', str(hidden.content))
+
+    def test_tool_profile_rejects_an_unknown_setting(self):
+        from imprint import config_schema
+
+        with tempfile.TemporaryDirectory() as data, \
+                patch.dict(os.environ, {'IMPRINT_DATA_DIR': data, 'IMPRINT_DISPATCH_RUN': ''}), \
+                self.assertRaisesRegex(ValueError, 'core, full'):
+            config_schema.set_value('mcp.tools', 'unknown')
 
 
 class MCPContractTests(unittest.TestCase):
@@ -126,9 +191,9 @@ class MemoryArgumentContractTests(unittest.IsolatedAsyncioTestCase):
     async def test_cursor_id_call_and_canonical_call_read_the_same_bounded_record(self):
         # Exercise MCP validation itself: direct Python calls bypass aliases.
         memory_id = 'b93a69214464b791'
-        with patch.object(server, '_validate_ws', return_value=('chosen', None)) as workspace, \
+        with patch.object(read_api, 'validate_workspace', return_value=('chosen', None)) as workspace, \
                 patch.dict(server._session, {'notice': ''}), \
-                patch.object(server, 'memory_row', side_effect=lambda *a, **kw: {
+                patch.object(read_api, 'memory_row', side_effect=lambda *a, **kw: {
                     'id': memory_id, 'content': 'detail ' * 1500}) as read:
             async with Client(server.mcp) as client:
                 tools = {tool.name: tool for tool in await client.list_tools()}
@@ -148,7 +213,7 @@ class MemoryArgumentContractTests(unittest.IsolatedAsyncioTestCase):
                 workspace.assert_called_with('chosen')
 
     async def test_missing_and_ambiguous_identifiers_fail_before_reading(self):
-        with patch.object(server, 'memory_row') as read, patch.dict(server._session, {'notice': ''}):
+        with patch.object(read_api, 'memory_row') as read, patch.dict(server._session, {'notice': ''}):
             async with Client(server.mcp) as client:
                 for args in ({}, {'memory_id': 'one', 'id': 'two'}):
                     with self.subTest(args=args):

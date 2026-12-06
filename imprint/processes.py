@@ -8,7 +8,10 @@ import sys
 def is_alive(pid: int | None) -> bool:
     if not isinstance(pid, int) or pid <= 0:
         return False
-    if sys.platform == 'win32':
+    # The system that runs, not sys.platform, which tests set to another
+    # platform's name: on Windows os.kill(pid, 0) sends Ctrl-C to every
+    # process of the console, the caller's included.
+    if os.name == 'nt':
         import ctypes
         from ctypes import wintypes
 
@@ -72,9 +75,24 @@ def started(pid: int | None) -> str | None:
             return f'win32:{(created.dwHighDateTime << 32) | created.dwLowDateTime}'
         finally:
             kernel.CloseHandle(handle)
+    return _ps_start(pid, stable=True)
+
+
+# BSD ps prints lstart in the caller's locale and time zone, so processes
+# started from a terminal and from the desktop app would read one start
+# differently. These pin it, so another process gets the same identity.
+_STABLE_PS = {'LC_ALL': 'C', 'TZ': 'UTC0'}
+
+
+def _ps_start(pid: int, *, stable: bool) -> str | None:
+    """The start time ``ps`` reports for ``pid`` (macOS and other Unixes
+    without /proc); ``stable=False`` reads it as releases before the pinned
+    locale did, in this process's own locale and time zone."""
     import subprocess
+    env = {**os.environ, **_STABLE_PS} if stable else None
     try:
-        out = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True, timeout=5)
+        out = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True,
+                             timeout=5, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
     text = out.stdout.strip()
@@ -85,5 +103,33 @@ def same(pid: int | None, identity: str | None) -> bool:
     """Whether ``pid`` is still the running process whose identity
     (``started``) was ``identity``; False without an identity to compare.
     It must also be running: Windows answers for a process that ended as
-    long as a handle to it stays open."""
-    return bool(identity) and is_alive(pid) and started(pid) == identity
+    long as a handle to it stays open. Where ``ps`` gives the identity, one
+    an earlier release recorded in its own locale still matches."""
+    if not identity or not is_alive(pid):
+        return False
+    if started(pid) == identity:
+        return True
+    if sys.platform.startswith('linux') or sys.platform == 'win32':
+        return False
+    return _ps_start(pid, stable=False) == identity
+
+
+def stopped(pid: int | None) -> bool:
+    """Whether ``pid`` is suspended by job control (Ctrl-Z, SIGSTOP): it
+    keeps its locks and does nothing until it is resumed. A process a
+    debugger holds is not counted. Always False on Windows."""
+    if not isinstance(pid, int) or pid <= 0 or sys.platform == 'win32':
+        return False
+    if sys.platform.startswith('linux'):
+        try:
+            with open(f'/proc/{pid}/stat', encoding='utf-8', errors='replace') as stat:
+                text = stat.read()
+        except OSError:
+            return False
+        return text[text.rfind(')') + 2:].startswith('T')
+    import subprocess
+    try:
+        out = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0 and out.stdout.strip().startswith('T')

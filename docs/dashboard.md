@@ -53,6 +53,7 @@ Nothing is turned off in either, and every address works in both.
   - *Home:* the commands behind **Add to memory** and its fetch-again and link-following options, the Topics and Languages tiles, and **What is in memory**.
     **Needs your review** takes the place of **Needs attention**: a job that did not finish in the last day (**Try again**), up to three sources Organize would move (**Move to …**, **Keep where it is**), up to three guidelines it drafted (**Yes, remember this**, **No, that is wrong**) and up to three contradictions (**Use the newer**, **Keep the earlier**, **Keep both**), each with **Undo** in its toast; more than three link to the full list.
     These are the writes Organize and Core memories make.
+    A move or an approval applies only to the version shown: one that changed meanwhile comes back with its new text, marked as changed, for a new decision ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)).
   - *The running job,* on Home and in the top bar, is named in plain words ("Reading your AI conversations") without its phase and counts; the top-bar pill opens a panel with its progress and what waits, and links to Queue.
   - *Search:* the memory type and method filters, **Open in graph**, the match type, the content fingerprint and the similarity.
   - *Chat:* a memory lookup is a line saying what was looked up, not a row that expands to the raw result.
@@ -66,11 +67,12 @@ Nothing is turned off in either, and every address works in both.
 - **Needs you**, at the top of Home in both dashboards, shows what waits for you: comments agents or Imprint wrote to you, tasks assigned to you, tasks in Review while no device's Dispatcher reviews, tasks a Dispatched session working on a follow-up made or moved, which wait until you move or edit them ([ADR 0259](adr/0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md)), Stale tasks whose work is on another device or exists only here under a session still running ([ADR 0316](adr/0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)),
   blockers whose work is still waiting to land in a task's base, Dispatcher **Symptoms**,
   including a recorded automatic switch-off until you turn a role on again ([ADR 0309](adr/0309-needs-you-shows-a-dispatcher-switch-off-once.md)),
-  each ended day's **Mend digest** of what Mend did on this device, read in the entry and gone once dismissed ([ADR 0315](adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md)), and agents waiting for your answer,
+  each ended day's **Mend digest** of what Mend did on this device, read in the entry and gone once dismissed ([ADR 0315](adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md)),
+  agents' requests to use a workspace for a project folder this device has not approved for it, which you **Approve** or **Decline** in the entry ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)), and agents waiting for your answer,
   whose Claude Code prompts and hosted Cursor sessions' requests and questions you answer in the entry ([ADR 0281](adr/0281-a-hosted-sessions-requests-and-questions-wait-in-the-prompt-store-with-cursors-own-choices.md)), and whose Cursor CLI calls you can deny there before Cursor asks in its terminal ([ADR 0277](adr/0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md), [ADR 0249](adr/0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md), [ADR 0241](adr/0241-a-needs-you-list-shows-what-waits-for-the-person.md)).
   A Task's reasons are one entry: its newest reason shows, the others under **N more**, and agents waiting for an answer come first ([ADR 0248](adr/0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md)).
   Home shows the first five, one line each, with a count per reason that opens the Agents page's **Needs you** tab filtered to it, and **See all**.
-  An entry opens its Task; **×** dismisses all its reasons (a comment is read; any other reason hides until it starts again, such as being assigned to you again), and the dismissal reaches your paired devices.
+  An entry opens its Task; **×** dismisses all its reasons (a comment is read, a workspace request declined; any other reason hides until it starts again, such as being assigned to you again), and the dismissal reaches your paired devices.
   Every unread comment is listed, and nothing of a Cancelled task; a Done task appears under **Waiting to land** when its landing answer confirms its work is still waiting to land, with its reason and next action, and after a day it counts on the orb and tray ([ADR 0288](adr/0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md), [ADR 0265](adr/0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md)).
   Done cards on the Board show **landed** or **not landed** with the reason.
   **Ready for pickup** (the forward arrow) hands the entry's task back to agents: it takes you off it, marks its comments to you read, clears its block, releases a Stale claim and moves it to Ready, or leaves it in Review for an agent to review; the Dispatcher then counts its failures and review rounds from zero ([ADR 0266](adr/0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md)).
@@ -178,6 +180,7 @@ Statements about you, in two layers ([ADR 0129](adr/0129-core-memories-are-user-
 **Guidelines** generalise them: Organize drafts them from groups of alike records and you approve them, or you write one.
 Every agent session receives the active guidelines, through the MCP server's handshake instructions, the dashboard's chat and Echo.
 Both layers sync to paired devices.
+A guideline that arrives active without your approval stamp waits under **Proposed** instead ([ADR 0381](adr/0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md)).
 
 - The strip under the title shows how many of a session's 3,000 estimated tokens the guidelines for every project take, and says when some no longer fit.
   Records never count.
@@ -194,6 +197,7 @@ Both layers sync to paired devices.
 - **Retired** lists retired and rejected guidelines and records, labelled by layer; restore any.
 - The lists work like Organize's: search, filters, 20 rows a page, select several for bulk actions, and **Undo** in the toast or `z`.
   Undoing an approval or a rejection returns the guideline to the proposals ([ADR 0136](adr/0136-review-pages-use-paged-tabs-and-decisions-reopen.md)); undoing a settlement reopens the conflict and restores what it retired.
+- Approving or restoring applies only to the version on screen: one that changed since, for example a draft Organize revised on a paired device, stays as it was and comes back with its new text and the reason, and **Retry** decides on the new version ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)).
   `/core/#conflicts`, `#guidelines`, `#proposed`, `#recorded` and `#retired` link to a tab; `1`–`5` switch.
 
 ### Organize
@@ -215,6 +219,7 @@ The page reviews in four tabs ([ADR 0136](adr/0136-review-pages-use-paged-tabs-a
   **Move** or **Keep here** decides one; **Move all** or **Keep all** the project's group; a finished group offers the next.
   Click a row or press Enter for its preview, the whole quote, the project's profile and **Read source**.
   A move is a placement rule, so it holds through refreshes.
+  A move applies only to the proposal as shown: one revised since, by a later pass or a paired device, stays in review with its new evidence and the reason, and **Retry** moves the new version ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)).
 - **Moved automatically** lists the sources Organize moved by itself because the evidence was strong: the source names exactly one project's folder, or one distinctive project name at least twice and no other, early in what it says ([ADR 0133](adr/0133-strong-placements-apply-by-themselves.md)).
   **New since you last looked** shows those after the last **Mark all as seen** in this browser.
   **Move back** moves one back and keeps it there; **Move back all** a project's group, after a confirmation.
@@ -327,7 +332,7 @@ Leaving the page does not cancel the job.
 ### Sync
 
 - **Live sync** serves a workspace (two-way, send only or receive only, optionally through a relay) and shows a code to enter on the other device, or receives with such a code.
-  The serving device approves each request once or trusts the device; a push asks before it sends ([sync](sync.md)).
+  The serving device accepts or rejects each request; a push asks before it sends ([sync](sync.md)).
 - **Paired devices** lists devices paired for automatic sync, with their state and when each was last seen, and counts pairings, devices and those that need attention (removal pending, not seen for a week, or a failed connection).
   More than eight pairings are searched (device, workspace, relay), filtered by state and paged.
   Automatic sync can be paused and resumed; a device can be forgotten on both devices or removed from this one, each confirmed first ([ADR 0020](adr/0020-explicit-pairing-and-automatic-workspace-sync.md), [ADR 0073](adr/0073-remove-a-pairing-from-one-device.md)).

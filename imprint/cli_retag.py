@@ -116,7 +116,7 @@ def retag(
 
                 if len(batch_updates) >= batch_size:
                     if not dry_run:
-                        _flush_updates(client, coll, batch_updates)
+                        _flush_updates(client, coll, batch_updates, workspace=workspace)
                     updated += len(batch_updates)
                     task.update(stored=updated)
                     batch_updates = []
@@ -127,7 +127,7 @@ def retag(
         # Flush remaining
         if batch_updates:
             if not dry_run:
-                _flush_updates(client, coll, batch_updates)
+                _flush_updates(client, coll, batch_updates, workspace=workspace)
             updated += len(batch_updates)
 
         task.update(scanned, total=max(total, scanned), stored=updated, detail="")
@@ -151,7 +151,7 @@ def retag_pending(project: str = "", workspace: str | None = None) -> int:
 
 
 def _flush_updates(
-    client, coll: str, updates: list[tuple[str, dict, str]]
+    client, coll: str, updates: list[tuple[str, dict, str]], workspace: str | None = None,
 ) -> None:
     """Batch-update tags + type payloads.
 
@@ -159,7 +159,7 @@ def _flush_updates(
     the LLM classification succeeded) so future retag runs can skip this
     point, and ``tagged_at`` lets sync carry the new tags to peers.
     """
-    vectorstore.set_classifications(client, coll, updates)
+    vectorstore.set_classifications(client, coll, updates, workspace=workspace)
 
 
 def main():

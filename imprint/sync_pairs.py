@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import secrets
+import sqlite3
 import re
 import time
 from contextlib import contextmanager
@@ -58,13 +60,28 @@ def _put(conn, record):
 
 
 def save(record):
+    replaced = []
     with _database() as conn:
         conn.execute('BEGIN IMMEDIATE')
         for old in _all(conn):
             if (old['peer']['fingerprint'], old['workspace'], old['remote_workspace']) == (
                     record['peer']['fingerprint'], record['workspace'], record['remote_workspace']):
                 conn.execute('DELETE FROM pairs WHERE id = ?', (old['id'],))
+                replaced.append(old['id'])
         _put(conn, record)
+    _forget_refusals(pair_id for pair_id in replaced if pair_id != record['id'])
+
+
+def _forget_refusals(pair_ids):
+    """What a removed pairing kept refusing goes with it (ADR 0365). A
+    failure here never undoes the change to the pairings: the next sync of
+    any pairing sweeps what is left (``sync_deletions.refuse`` and
+    ``stop_refusing``)."""
+    from . import sync_deletions
+    try:
+        sync_deletions.forget_pairs(list(pair_ids))
+    except (OSError, sqlite3.Error) as error:
+        logging.getLogger(__name__).warning('Could not drop what removed pairings refused: %s', error)
 
 
 def update(pair_id, **changes):
@@ -203,13 +220,16 @@ def remove_peer(fingerprint):
     # The one removal path, for an acknowledged forget and for remove():
     # records with their room, secret and digests (secure_delete overwrites
     # them), legacy trust and running sessions.
+    removed = []
     with _database() as conn:
         conn.execute('BEGIN IMMEDIATE')
         for record in _all(conn):
             if record['peer']['fingerprint'] == fingerprint:
                 conn.execute('DELETE FROM pairs WHERE id = ?', (record['id'],))
+                removed.append(record['id'])
     _untrust(fingerprint)
     cancel_peer(fingerprint)
+    _forget_refusals(removed)
 
 
 async def exchange(channel, pair, peer, *, provider):
@@ -235,8 +255,9 @@ async def exchange(channel, pair, peer, *, provider):
             raise ValueError('Forget acknowledgement missing')
         remove_peer(peer['fingerprint'])
         return False
-    update(pair['id'], last_seen=time.time(), last_error='')
-    if not active or remote.get('enabled') is not True or remote.get('state') != 'active':
+    peer_paused = remote.get('enabled') is not True or remote.get('state') != 'active'
+    update(pair['id'], last_seen=time.time(), last_error='', peer_paused=peer_paused)
+    if not active or peer_paused:
         return False
     # Revocation/pause must not depend on opening an index, compatible model
     # settings, or even the workspace still existing. Only inspect data once
@@ -248,8 +269,9 @@ async def exchange(channel, pair, peer, *, provider):
     # the other device may still take a while, so wait as long as for data.
     manifest = await asyncio.to_thread(sync_delta.manifest, pair['workspace'])
     from . import tag_backlog
-    snapshot = {'digest': sync_delta.digest(manifest), 'delta': sync_delta.offered(), 'storing': sync_delta.storing_offered(),
-                **sync_delta.extras_offered(),
+    capabilities = sync_delta.extras_offered()
+    snapshot = {'digest': sync_delta.digest(manifest, fact_ends=capabilities.get('fact_ends') is True),
+                'delta': sync_delta.offered(), 'storing': sync_delta.storing_offered(), **capabilities,
                 # Whether this device tags; a peer that does not leaves its memories to it (ADR 0138).
                 'tagging': tag_backlog.deferring(),
                 'last_local_digest': pair.get('local_digest'), 'last_remote_digest': pair.get('remote_digest')}
@@ -387,7 +409,7 @@ def _asked_now(record, now=None) -> bool:
 
 async def _attempt(pair):
     from . import sync_ws
-    began = time.time()  # A claim made before now has reached the other device once this attempt completes (ADR 0224).
+    began = time.time()  # A claim recorded after this may miss the exchange's snapshot (ADR 0224).
     identity = sync_ws.get_device_identity()
     policy = sync_ws.SyncPolicy.parse(pair['direction'])
     relay = sync_ws.parse_relay(pair['relay'])
@@ -418,11 +440,13 @@ async def _attempt(pair):
                         # Values captured BEFORE the transfer avoid hiding concurrent
                         # writes. Imports may cause one extra deduplicating next pass.
                         now = time.time()
+                        delivered = {'last_board_exchange_began': began} if event.get('board_delivered') else {}
                         update(pair['id'], last_sync=now, last_checked=now, last_error='', last_exchange_began=began,
                                last_result={'received': activity.received, 'sent': activity.sent,
                                             **({'deleted': activity.deleted} if activity.deleted else {}),
                                             **({'deletions_refused': activity.refused} if activity.refused else {})},
-                               local_digest=pair.get('_local_digest'), remote_digest=pair.get('_remote_digest'))
+                               local_digest=pair.get('_local_digest'), remote_digest=pair.get('_remote_digest'),
+                               **delivered)
     except TimeoutError:
         # The authenticated exchange records last_seen. Before it, only the
         # opening side's wait for the other device to join has no bound of its own.

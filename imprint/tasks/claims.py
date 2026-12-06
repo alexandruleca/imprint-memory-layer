@@ -23,10 +23,16 @@ def _hash(token: str) -> str:
 
 def _lease(conn: sqlite3.Connection, claim: str, now: float, pid: int | None, device: str,
            active_at: float | None) -> None:
-    conn.execute('INSERT INTO leases (claim, renewed_at, active_at, pid, device) VALUES (?, ?, ?, ?, ?) '
-                 'ON CONFLICT (claim) DO UPDATE SET renewed_at = MAX(renewed_at, excluded.renewed_at), '
+    # ``renewed_at`` is the lease's sync version, so every renewal raises it,
+    # even on a clock set back since the last one; ``stamped_at`` is this
+    # device's clock at the renewal, which peers measure its times by (ADR 0360).
+    conn.execute('INSERT INTO leases (claim, renewed_at, active_at, pid, device, received_at, stamped_at) '
+                 'VALUES (?, ?, ?, ?, ?, ?, ?) '
+                 'ON CONFLICT (claim) DO UPDATE SET renewed_at = MAX(excluded.renewed_at, renewed_at + 0.001), '
                  'active_at = MAX(COALESCE(active_at, 0), COALESCE(excluded.active_at, 0)), '
-                 'pid = excluded.pid, device = excluded.device', (claim, now, active_at, pid, device))
+                 'pid = excluded.pid, device = excluded.device, '
+                 'received_at = excluded.received_at, stamped_at = excluded.stamped_at',
+                 (claim, now, active_at, pid, device, now, now))
 
 
 def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None = None,
@@ -213,10 +219,28 @@ def release(task: str, *, status: str | None = None, actor: dict | None = None,
     return view.public(view.by_uid[uid])
 
 
+def past_dispatch_deadline() -> bool:
+    """Whether this process's Dispatched session wall-clock limit has passed.
+
+    Set on the client as ``IMPRINT_DISPATCH_DEADLINE`` (ADR 0376 / T-ytc4j).
+    """
+    deadline = os.environ.get('IMPRINT_DISPATCH_DEADLINE')
+    if not deadline:
+        return False
+    try:
+        return time.time() >= float(deadline)
+    except ValueError:
+        return False
+
+
 def renew(session: str, *, pid: int | None = None, active_at: float | None = None) -> int:
     """Renew the lease of every claim ``session`` holds, in every workspace
     of this installation; ``active_at`` is the holder's latest Imprint
-    activity. The holder's Imprint server calls it in the background."""
+    activity. The holder's Imprint server calls it in the background.
+    A Dispatched server past ``IMPRINT_DISPATCH_DEADLINE`` renews nothing
+    (T-ytc4j), so a dead watcher cannot keep the claim alive forever."""
+    if past_dispatch_deadline():
+        return 0
     renewed, now, pid = 0, time.time(), pid or os.getpid()
     for workspace in config.get_known_workspaces():
         with _reading(workspace) as conn:

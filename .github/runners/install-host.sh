@@ -9,8 +9,9 @@
 #   - the Windows VMs' .env with a generated password, if missing
 # The trusted x64 runners stay the Docker Swarm stack `imprint-runner`.
 #
-# Slots: IMPRINT_PR_SLOTS (default 2) x64 PR runners, IMPRINT_ARM64_SLOTS
-# (default 2) arm64 runners.
+# Slots: IMPRINT_PR_SLOTS (default 1) x64 PR runners, IMPRINT_ARM64_SLOTS
+# (default 1) arm64 runners: one runner per lane on bedrock (ADR 0341). Ask the
+# owner before adding slots.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -51,10 +52,10 @@ docker pull --quiet --platform linux/arm64 myoung34/github-runner:2.338.2-ubuntu
 "$HERE/build-ci-runner.sh"
 systemctl --user daemon-reload
 
-for i in $(seq "${IMPRINT_PR_SLOTS:-2}"); do
+for i in $(seq "${IMPRINT_PR_SLOTS:-1}"); do
     systemctl --user enable --now "imprint-jit-runner@pr-x64-$i:linux-amd64:imprint-pr.service"
 done
-for i in $(seq "${IMPRINT_ARM64_SLOTS:-2}"); do
+for i in $(seq "${IMPRINT_ARM64_SLOTS:-1}"); do
     systemctl --user enable --now "imprint-jit-runner@arm64-$i:linux-arm64:imprint-arm64.service"
 done
 

@@ -98,6 +98,43 @@ class EnqueueRootApprovalTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('job_id', response.json())
 
+    def test_a_workspace_takes_its_first_root_only_from_the_person(self):
+        """ADR 0386: a job the person did not confirm gives no workspace without
+        roots its first root, whether it names the folder or passes argv."""
+        from imprint.api import app
+        from dashboard_client import person_headers
+
+        async def request(path, body, headers=None):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420') as client:
+                return await client.post(path, json=body, headers=headers or {})
+
+        refused = asyncio.run(request('/api/commands/ingest', {'dir': str(self.a), 'workspace': 'beta'}))
+        self.assertEqual((refused.status_code, refused.json()['code'], refused.json()['root']),
+                         (409, 'root_not_approved', str(self.a)))
+        refused = asyncio.run(request('/api/commands/ingest', {'args': [str(self.a)], 'workspace': 'beta'}))
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'first_root_not_confirmed'))
+        self.assertIn('only the person gives it its first', refused.json()['error'])
+        self.assertEqual(queue.list_queue(recent_limit=0)['queued'], [])
+        with self.assertRaises(queue.FirstRootNotConfirmed):
+            queue.submit('refresh', {'args': [str(self.a)]}, workspace='beta')
+        # A queued job refused this way is not retried into it either.
+        job = queue.submit('ingest', {'args': [str(self.a)]}, workspace='beta', first_root=True)['job_id']
+        with queue._connect() as conn:
+            conn.execute("UPDATE jobs SET status='failed' WHERE id=?", (job,))
+        with self.assertRaises(queue.FirstRootNotConfirmed):
+            queue.resubmit(job)
+        retried = asyncio.run(request(f'/api/jobs/{job}/retry', {}))
+        self.assertEqual((retried.status_code, retried.json()['code']), (403, 'first_root_not_confirmed'))
+        # The person's dashboard binds it as before.
+        accepted = asyncio.run(request('/api/commands/ingest', {'dir': str(self.a), 'workspace': 'beta'},
+                                       person_headers(app)))
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(policy.roots('beta'), [])  # bound when the job runs, as a terminal's ingest is
+        # A workspace with roots takes the CLI's argv jobs as before; they are checked when they run.
+        policy.add_root(str(self.b), 'alpha')
+        self.assertEqual(asyncio.run(request('/api/commands/ingest', {'args': [str(self.b)], 'workspace': 'alpha'}))
+                         .status_code, 200)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -37,7 +37,7 @@ const serveLines = [
   ['', '    User:     sam'],
   ['', '    OS:       linux'],
   ['', '    ID:       559e885f'],
-  ['hl', '    Accept? [y]es / [n]o / [t]rust & accept: y'],
+  ['hl', '    Accept? [y]es / [n]o: y'],
   ['ok', '[+] Paired for automatic sync. Keep the dashboard or imprint sync watch running on both devices.'],
   ['ok', '[+] Sending complete: 4000/4000 memories, 2/2 facts (2s)'],
 ];
@@ -68,8 +68,8 @@ const steps = [
   },
   {
     n: 3, title: 'Approve the device', machine: 'alice-laptop', src: serveApprove,
-    body: 'Once the code checks out, the serving machine shows who is asking: hostname, user, OS and device fingerprint. Accept once, trust it for next time, or reject.',
-    alt: 'Incoming sync request from sam-workstation, user sam, linux, with its fingerprint and Accept once, Trust and accept and Reject buttons',
+    body: 'Once the code checks out, the serving machine shows who is asking: hostname, user, OS and device fingerprint. Accept or reject; every one-time sync asks again. Devices you pair sync on their own.',
+    alt: 'Incoming sync request from sam-workstation, user sam, linux, with its fingerprint and Accept and Reject buttons',
   },
   {
     n: 4, title: 'Memories arrive', machine: 'sam-workstation', src: receiveDone,

@@ -18,7 +18,8 @@ build and its NVIDIA libraries.
 This module reads distribution metadata without importing ``onnxruntime``,
 so it also works on a damaged runtime. For ``imprint setup``,
 ``python -m imprint.onnx_runtime`` prints the providers as JSON,
-``... unused <build>`` the distributions to remove, ``... plan <profile>``
+``... unused <build>`` the distributions to remove, ``... retired`` the retired
+lock packages that can be removed, ``... plan <profile>``
 the builds to try in order, and ``... check <build>`` whether the installed
 build runs a tiny model on its GPU provider.
 """
@@ -38,6 +39,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 REQUIREMENTS = Path(__file__).resolve().parent.parent / 'requirements'
+
+
+# Distributions dropped from the legacy chunker lock in ADR 0354.
+_RETIRED = {'chonkie', 'chonkie-core', 'cloudpickle', 'jinja2', 'joblib', 'markupsafe',
+            'model2vec', 'safetensors', 'tenacity', 'tokie', 'tree-sitter', 'tree-sitter-language-pack'}
 
 
 @dataclass(frozen=True)
@@ -161,13 +167,30 @@ def unused(requirements: Path = REQUIREMENTS, distributions=None, build: str = '
         pending += [dependency for dependency in _requirements(installed[name], name in roots) if dependency in installed]
         if name not in keep:
             pending += [sibling for top in _top_levels(installed[name]) for sibling in beside[top]]
-    remove = reached - keep
-    while True:  # Keep what a remaining distribution requires.
+    return _unrequired(installed, reached - keep, extras=False)
+
+
+def _unrequired(installed: dict[str, metadata.Distribution], remove: set[str], *, extras: bool) -> list[str]:
+    while remove:
         required = {dependency for name, distribution in installed.items() if name not in remove
-                    for dependency in _requirements(distribution, extras=False)}
+                    for dependency in _requirements(distribution, extras=extras)}
         if not remove & required:
-            return sorted(remove)
+            break
         remove -= required
+    return sorted(remove)
+
+
+def retired(requirements: Path = REQUIREMENTS, distributions=None) -> list[str]:
+    """Installed retired packages that no shipped requirement or retained distribution needs."""
+    installed = {normalize(d.metadata['Name']): d
+                 for d in (metadata.distributions() if distributions is None else distributions)}
+    remove = _RETIRED & installed.keys()
+    if not remove:
+        return []
+    for path in requirements.glob('*.txt'):
+        remove -= requirement_names(path)
+    # Installed metadata does not record selected extras. Preserve all declared dependencies.
+    return _unrequired(installed, remove, extras=True)
 
 
 def installed_version() -> str:
@@ -316,6 +339,8 @@ if __name__ == '__main__':
     command = sys.argv[1:2]
     if command == ['unused']:
         print(json.dumps(unused(build=(sys.argv[2:3] or ['cpu'])[0])))
+    elif command == ['retired']:
+        print(json.dumps(retired()))
     elif command == ['plan']:
         print(json.dumps(plan((sys.argv[2:3] or ['auto'])[0])))
     elif command == ['check']:

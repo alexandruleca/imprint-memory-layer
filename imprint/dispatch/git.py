@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import logging
 import os
+import posixpath
 import subprocess
 import sys
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 
-from ..wsl_paths import windows_to_linux
+from .. import git_isolation as isolation
+from ..wsl_paths import linux_to_windows, windows_to_linux
 
 TIMEOUT = 30
 
@@ -55,38 +58,131 @@ def local_reads(seconds: float):
         _local_deadline.reset(token)
 
 
+# Imprint's own git reads history as the remote has it and runs no hook or
+# fsmonitor program the repository's settings name (``git_isolation``).
+# git inside a WSL distribution takes the
+# Linux settings, git on Windows its own.
+
+
+def _same_folder(a: str, b: str, distro: str | None) -> bool:
+    """Whether two paths git named are one folder (WSL as written; else real paths)."""
+    if distro:
+        return posixpath.normpath(a) == posixpath.normpath(b)
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def _readable(path: str, distro: str | None) -> Path:
+    """``path`` as this runtime opens it: a Windows path for a WSL folder."""
+    if distro:
+        return Path(linux_to_windows(path, distro))
+    return Path(path)
+
+
+def _linked_worktree(path: str, where: str, distro: str | None) -> tuple[str, str] | None:
+    """``(git-dir, work-tree)`` for a linked worktree after its link is checked
+    to name this folder; None for a main checkout. GitError when the link
+    does not name this folder (ADR 0371)."""
+    link = Path(path) / '.git'
+    try:
+        if not link.is_file():
+            return None
+        text = link.read_text(encoding='utf-8', errors='replace').strip()
+    except OSError as error:
+        raise GitError(f'cannot read the worktree link of {path}: {error}') from None
+    if not text.lower().startswith('gitdir:'):
+        raise GitError(f'{path} has a .git file that is not a worktree link')
+    raw = text.split(':', 1)[1].strip()
+    if not raw:
+        raise GitError(f'{path} has an empty worktree link')
+    paths = posixpath if distro else os.path
+    admin = raw if paths.isabs(raw) else paths.normpath(paths.join(where, raw))
+    gitdir_file = _readable(admin, distro) / 'gitdir'
+    # Linked worktrees keep a gitdir record; submodules and separate git dirs do not.
+    if not gitdir_file.is_file():
+        # Agent worktrees must be linked worktrees; never fall through to git -C
+        # for a .git file that is not one (ADR 0371).
+        from .folders import _agent_worktree
+        if _agent_worktree(where):
+            raise GitError(f'the worktree link of {path} does not name this folder')
+        return None
+    try:
+        recorded = gitdir_file.read_text(encoding='utf-8', errors='replace').strip()
+    except OSError:
+        raise GitError(f'the worktree link of {path} does not name this folder') from None
+    if not recorded:
+        raise GitError(f'the worktree link of {path} does not name this folder')
+    named = recorded if paths.isabs(recorded) else paths.normpath(paths.join(admin, recorded))
+    # git's private gitdir file names the worktree's .git link (or, rarely, the folder).
+    if not (_same_folder(named, paths.join(where, '.git'), distro) or _same_folder(named, where, distro)):
+        raise GitError(f'the worktree link of {path} does not name this folder')
+    return admin, where
+
+
 def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
-    """The argv and subprocess options that run ``git -C <folder> <args>``
-    where the folder lives, with ``env`` added to git's environment."""
+    """The argv and subprocess options that run git where the folder lives,
+    with ``env`` added to git's environment. A linked worktree uses an
+    explicit ``--git-dir`` and ``--work-tree`` after the link is checked
+    (ADR 0371); a main checkout keeps ``git -C <folder>``."""
     distro, where = location(path)
+    try:
+        isolated = isolation.prefix(windows=False if distro else None)
+    except isolation.NoHooksFileReplaced as error:
+        raise GitError(str(error)) from None
+    env = {**isolation.own_env(windows=False if distro else None), **(env or {})}
     options: dict = {}
     if sys.platform == 'win32':
         # Output is captured; the windowless desktop service must not open a console (ADR 0026).
         options['creationflags'] = subprocess.CREATE_NO_WINDOW
+    if any(arg == '--git-dir' or arg.startswith('--git-dir=') for arg in args):
+        git_args = [*isolated, '-C', where, *args]
+    elif (bound := _linked_worktree(path, where, distro)):
+        git_dir, work_tree = bound
+        git_args = [*isolated, f'--git-dir={git_dir}', f'--work-tree={work_tree}', *args]
+    else:
+        git_args = [*isolated, '-C', where, *args]
     if distro:
         # wsl.exe's own errors in UTF-8 rather than UTF-16; variables reach git inside through env.
         options['env'] = {**os.environ, 'WSL_UTF8': '1'}
-        added = [f'{key}={value}' for key, value in (env or {}).items()]
-        return ['wsl.exe', '-d', distro, '--exec', *(['env', *added] if added else []), 'git', '-C', where, *args], \
-            options
-    if env:
-        options['env'] = {**os.environ, **env}
-    return ['git', '-C', where, *args], options
+        added = [f'{key}={value}' for key, value in isolation.renumbered(env).items()]
+        return ['wsl.exe', '-d', distro, '--exec', 'env', *added, *git_args], options
+    options['env'] = {**os.environ, **env}
+    return git_args, options
 
 
-def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> tuple[int, str, str]:
+def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
+           stdin: str | None = None, upload_pack: str | None = None) -> tuple[int, str, str]:
     """git's exit code, standard output and standard error, both stripped,
     for a caller that tells failures apart; GitError only when git is
     missing or slow. ``network``: a fetch or push, which never prompts for
     credentials."""
     env = _NO_PROMPTS if network else None
-    if (deadline := _local_deadline.get()) is not None:
+    deadline = _local_deadline.get()
+    if deadline is not None:
         timeout = min(timeout, deadline - time.monotonic())
         if timeout <= 0:
             raise GitError('Local Git time budget expired')
         # A partial clone may otherwise fetch missing objects during a read.
         env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
+    if (foreign := isolation.foreign_pack_option(args)) is not None:
+        raise GitError(f'{path}: refusing {foreign!r}: only Imprint names the program at the other end '
+                       'of a fetch or push')
+    args = isolation.out_of_submodules(args)
+    if upload_pack is not None:  # Imprint's own, for its merge repository's fetch (ADR 0395)
+        at = isolation._subcommand_at(args)
+        args = (*args[:at + 1], f'--upload-pack={upload_pack}', *args[at + 1:])
+    if isolation.needs_drivers_off(args):
+        settings, listing = _drivers_off(path, args, timeout)
+        args, route = _push_route(path, isolation.pack_programs(args, listing), timeout)
+        env = {**(env or {}), **settings, **isolation.lazy_fetch_env(listing), **route}
+        if deadline is not None:
+            timeout = min(timeout, deadline - time.monotonic())
+            if timeout <= 0:
+                raise GitError('Local Git time budget expired')
+    else:
+        env = {**(env or {}), **isolation.lazy_fetch_env(None)}
     argv, options = command(path, *args, env=env)
+    if stdin is not None:
+        options['input'] = stdin.encode('utf-8')
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
     except FileNotFoundError:
@@ -97,16 +193,201 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             proc.stderr.decode('utf-8', 'replace').strip())
 
 
+def _wsl_network_programs(distro: str, timeout: float) -> dict[str, str]:
+    """Read only the program variables inherited inside the distribution."""
+    from . import wsl
+    if timeout <= 0:
+        raise GitError(f'git did not answer in time in {distro}')
+    script = '\n'.join(
+        f'if [ "${{{name}+x}}" ]; then printf "{name}=%s\\000" "${name}"; fi'
+        for name in isolation.NETWORK_PROGRAM_VARS
+    )
+    try:
+        code, out, _ = wsl.call(distro, ['sh', '-c', script], timeout=timeout)
+    except RuntimeError as error:
+        raise GitError(str(error)) from None
+    if code:
+        raise GitError(f'Could not read the Git program environment in {distro}')
+    names = set(isolation.NETWORK_PROGRAM_VARS)
+    return {key: value for item in out.split('\0')
+            for key, _, value in [item.partition('=')] if key in names}
+
+
+def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str], bytes]:
+    """git's environment settings that keep the merge drivers, filters and
+    diff programs the repository's own settings define from running when git
+    runs ``args``, and keep a status it starts out of submodules (ADR 0387).
+    GitError when they cannot be read, or cannot be passed to git exactly:
+    then no command that could run one does. Also returns the settings read."""
+    end = time.monotonic() + timeout
+
+    lazy: dict[str, str] = {}
+
+    def run_query(*query: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise GitError(f'git did not answer within {timeout:g} seconds on {path}')
+        argv, options = command(path, *query, env=lazy)
+        try:
+            return subprocess.run(argv, input=stdin, capture_output=True, timeout=left, check=False, **options)
+        except FileNotFoundError:
+            raise GitError(f'{argv[0]} is not installed') from None
+        except subprocess.TimeoutExpired:
+            raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+
+    def read(*query: str, stdin: bytes | None = None) -> tuple[int, bytes]:
+        proc = run_query(*query, stdin=stdin)
+        return proc.returncode, proc.stdout
+
+    proc = run_query(*isolation.DRIVERS_QUERY)
+    if proc.returncode not in (0, 1):  # 1: nothing matched
+        err = proc.stderr.decode('utf-8', 'replace').strip()
+        raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
+    listing = proc.stdout
+    lazy.update(isolation.lazy_fetch_env(listing))
+    try:
+        distro, _ = location(path)
+        inherited = _wsl_network_programs(distro, end - time.monotonic()) if distro else None
+        # The reads below can themselves fetch an object in a partial clone.
+        lazy.update(isolation.drivers_env(listing, args, os.environ, inherited_network=inherited))
+        submodules = isolation.submodules_by_commit_settings(args, listing, read)
+        # Inside a WSL distribution command() numbers them from 0 again.
+        return isolation.drivers_env(listing, args, os.environ, submodules,
+                                     inherited_network=inherited), listing
+    except isolation.SettingsRefused as error:
+        raise GitError(f'{path}: {error}') from None
+
+
+def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str, str]]:
+    """``args`` and environment for a push, by where git will send it (ADR
+    0394): every URL of the remote as git rewrites it (``remote get-url
+    --push --all``). To paths on this machine alone, the target's
+    receive-pack runs with none of its programs (``local_receive_pack``);
+    to none, git may reach no path at all (``NETWORK_PROTOCOLS``), which
+    also covers a push to a URL that is not a configured remote. A remote
+    whose push URLs mix the two is refused. The receive-pack goes into the
+    one repository those paths name, its hooks switched off by every name its
+    settings define (git 2.54 and later) and by every event (git 2.55 and
+    later), and nothing is pushed there when they name a hook after an event
+    (``_receiving_repository``, ADR 0397)."""
+    if isolation.subcommand(args) != 'push':
+        return args, {}
+    at, remote = isolation.first_positional(args)
+    network = {'GIT_ALLOW_PROTOCOL': isolation.NETWORK_PROTOCOLS}
+    if remote is None:
+        return args, network
+    argv, options = command(path, 'remote', 'get-url', '--push', '--all', '--', remote)
+    try:
+        proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
+    except FileNotFoundError:
+        raise GitError(f'{argv[0]} is not installed') from None
+    except subprocess.TimeoutExpired:
+        raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+    urls = [url for url in proc.stdout.decode('utf-8', 'surrogateescape').splitlines() if url] \
+        if proc.returncode == 0 else []
+    distro, _ = location(path)
+    windows = isolation.windows_host() and not distro  # Git for Windows reads a drive letter
+    local = [isolation.is_local_url(url, windows) for url in urls]
+    if not any(local):
+        return args, network
+    if not all(local):
+        raise GitError(f'{path}: the push URLs of {remote} mix paths on this machine and remote servers; '
+                       "Imprint pushes to one or the other")
+    try:
+        hooks = (isolation.POSIX_NO_HOOKS if distro or not isolation.windows_host()
+                 else str(isolation.no_hooks_file()))
+    except isolation.NoHooksFileReplaced as error:
+        raise GitError(str(error)) from None
+    repository, switches = _receiving_repository(path, remote, urls, windows, timeout)
+    receive = isolation.local_receive_pack(hooks, repository, switches)
+    sub = isolation._subcommand_at(args)
+    kept = tuple(arg for arg in args[sub + 1:] if not arg.startswith('--receive-pack'))
+    return (*args[:sub + 1], f'--receive-pack={receive}', *kept), {}
+
+
+# Where git's receive-pack looks for a repository at a path, in its order.
+_REPOSITORY_AT = ('/.git', '', '.git/.git', '.git')
+
+
+def _receiving_repository(path: str, remote: str, urls: list[str], windows: bool,
+                          timeout: float) -> tuple[str, list[tuple[str, str]]]:
+    """The git folder of the one repository on this machine the push URLs
+    of ``remote`` name, found as receive-pack finds one at a path, and the
+    switches for every hook name its settings define (ADR 0397), which
+    Imprint's own git reads, running no program. GitError for a URL that is
+    no absolute path or names no repository, for URLs naming more than one,
+    for a folder receive-pack would not take as that repository itself, and
+    when its settings name a hook after an event or a hook ``-c`` cannot
+    switch off. ``windows``: Git for Windows runs the push."""
+    found = set()
+    for url in urls:
+        named = isolation.local_repository_path(url, windows)
+        if named is None:
+            raise GitError(f'{path}: {remote} names {url!r}; Imprint pushes to a repository on this machine '
+                           'only by its absolute path')
+        while len(named) > 1 and named.endswith('/'):
+            named = named[:-1]
+        repository = next((folder for suffix in _REPOSITORY_AT
+                           if (folder := _git_dir(path, named + suffix, timeout))), None)
+        if repository is None:
+            raise GitError(f'{path}: {url!r}, a push URL of {remote}, names no repository')
+        found.add(repository)
+    if len(found) != 1:
+        raise GitError(f'{path}: the push URLs of {remote} name {len(found)} repositories on this machine; '
+                       'Imprint pushes to one')
+    repository = found.pop()
+    # receive-pack given the folder takes a repository inside it first; a
+    # path a shell on Windows could rewrite would reach another folder.
+    if isolation.local_repository_path(repository, windows) != repository \
+            or _git_dir(path, repository + '/.git', timeout):
+        raise GitError(f'{path}: {repository}, where {remote} pushes, is not a folder Imprint can name to '
+                       'receive-pack as that repository alone')
+    # Read from inside that folder, as receive-pack opens it (``.``): an
+    # include conditional on the git folder's path, or relative to the
+    # current folder, then adds to this read what it adds to receive-pack's.
+    proc = _read(path, timeout, '-C', repository, '--git-dir=.', *isolation.DRIVERS_QUERY)
+    if proc.returncode not in (0, 1):  # 1: nothing matched
+        err = proc.stderr.decode('utf-8', 'replace').strip()
+        raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
+    try:
+        return repository, isolation.receive_hooks_off(proc.stdout, windows)
+    except isolation.SettingsRefused as error:
+        raise GitError(f'{path}: {repository}, where {remote} pushes: {error}') from None
+
+
+def _git_dir(path: str, folder: str, timeout: float) -> str | None:
+    """The absolute git folder git opens as the repository at ``folder``
+    (a git folder, or a file naming one); None when it opens none."""
+    proc = _read(path, timeout, f'--git-dir={folder}', 'rev-parse', '--absolute-git-dir')
+    found = proc.stdout.decode('utf-8', 'surrogateescape').strip()
+    return found if proc.returncode == 0 and found else None
+
+
+def _read(path: str, timeout: float, *args: str) -> subprocess.CompletedProcess:
+    """Imprint's git running ``args``, a read that starts no program, where
+    ``path`` lives."""
+    argv, options = command(path, *args, env=isolation.lazy_fetch_env(None))
+    try:
+        return subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
+    except FileNotFoundError:
+        raise GitError(f'{argv[0]} is not installed') from None
+    except subprocess.TimeoutExpired:
+        raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+
+
 def diagnostic(out: str, err: str, fallback: str) -> str:
     lines = (err or out or fallback).splitlines()
     return next((line for line in lines if line.startswith(('fatal:', 'error:'))),
                 next((line for line in out.splitlines() if line.startswith('CONFLICT')), lines[0]))
 
 
-def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> str:
+def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
+        upload_pack: str | None = None) -> str:
     """git's standard output, stripped; GitError when git is missing, slow or
-    fails. ``network``: a fetch or push, which never prompts for credentials."""
-    code, out, err = result(path, *args, timeout=timeout, network=network)
+    fails. ``network``: a fetch or push, which never prompts for credentials.
+    ``upload_pack``: the program a fetch from a repository on this machine
+    runs there, given by Imprint itself."""
+    code, out, err = result(path, *args, timeout=timeout, network=network, upload_pack=upload_pack)
     if code:
         raise GitError(diagnostic(out, err, f'git exited with {code}'))
     return out
@@ -130,13 +411,66 @@ def upstream_remote(path: str, branch: str | None) -> str | None:
         remote = run(path, 'config', '--get', f'branch.{branch}.remote')
     except GitError:
         return None
-    return remote if remote and remote != '.' else None
+    return remote if remote and remote != '.' and isolation.remote_name_ok(remote) else None
+
+
+def _settings(path: str) -> bytes:
+    """Every setting git reads in the folder's repository, with its scope
+    (``DRIVERS_QUERY``'s output); GitError when they cannot be read."""
+    argv, options = command(path, *isolation.DRIVERS_QUERY, env=isolation.lazy_fetch_env(None))
+    try:
+        proc = subprocess.run(argv, capture_output=True, timeout=TIMEOUT, check=False, **options)
+    except FileNotFoundError:
+        raise GitError(f'{argv[0]} is not installed') from None
+    except subprocess.TimeoutExpired:
+        raise GitError(f'git did not answer within {TIMEOUT:g} seconds on {path}') from None
+    if proc.returncode not in (0, 1):  # 1: nothing matched
+        err = proc.stderr.decode('utf-8', 'replace').strip()
+        raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
+    return proc.stdout
+
+
+def _lfs_upload(path: str, remote: str, commit: str) -> None:
+    """Upload LFS objects for a configured LFS checkout before publishing its ref."""
+    code, out, err = result(path, 'config', '--null', '--name-only', '--get-regexp', r'^(filter\.lfs\.|lfs\.)')
+    if code == 1:  # no matching configuration
+        return
+    if code:
+        raise GitError(diagnostic(out, err, f'git config exited with {code}'))
+    names = out.lower().split('\0')
+    if not any(name.startswith('filter.lfs.') for name in names):
+        return
+    if any(isolation.lfs_upload_runs_program(name) for name in names):
+        raise GitError('Imprint cannot upload Git LFS objects with custom transfers or extensions configured')
+    # git-lfs asks the remote for its branches with a git of its own, which
+    # takes the program at the other end from the repository's settings, so
+    # none may be named there (ADR 0394). The route is decided first, so a
+    # push Imprint refuses sends no objects either.
+    if isolation.lazy_fetch_env(_settings(path)):
+        raise GitError('Imprint cannot upload Git LFS objects while the repository\'s own settings '
+                       'name the program at the other end of a fetch')
+    _push_route(path, ('push', '--', remote), TIMEOUT)
+    run(path, '-c', 'alias.lfs=', '-c', 'lfs.basictransfersonly=true',
+        '-c', 'lfs.allowincompletepush=false', 'lfs', 'push', '--', remote, commit,
+        timeout=NETWORK_TIMEOUT, network=True)
+
+
+def push_ref(path: str, remote: str, source: str, destination: str, *,
+             expected: str | None = None) -> tuple[int, str, str]:
+    """Publish one commit, optionally with a lease, after its LFS upload succeeds."""
+    commit = run(path, 'rev-parse', '--verify', f'{source}^{{commit}}')
+    _lfs_upload(path, remote, commit)
+    lease = (f'--force-with-lease={destination}:{expected}',) if expected is not None else ()
+    return result(path, 'push', '--quiet', *lease, '--', remote, f'{commit}:{destination}',
+                  timeout=NETWORK_TIMEOUT, network=True)
 
 
 def push_branch(path: str, remote: str, branch: str) -> None:
     """Push ``branch`` to the same name on ``remote``, never with force (ADR 0238)."""
-    run(path, 'push', '--quiet', remote, f'refs/heads/{branch}:refs/heads/{branch}', timeout=NETWORK_TIMEOUT,
-        network=True)
+    ref = f'refs/heads/{branch}'
+    code, out, err = push_ref(path, remote, ref, ref)
+    if code:
+        raise GitError(diagnostic(out, err, f'git push exited with {code}'))
 
 
 def remote_tip(path: str, remote: str, branch: str) -> str | None:
@@ -148,11 +482,24 @@ def remote_tip(path: str, remote: str, branch: str) -> str | None:
     return out.split()[0] if out.strip() else ''
 
 
-def fetch_branch(path: str, remote: str, branch: str) -> None:
+def fetch_branch(path: str, remote: str, branch: str) -> str | None:
     """Fetch ``branch`` from ``remote`` into its remote-tracking ref, so its
-    commits are here (ADR 0238)."""
-    run(path, 'fetch', '--quiet', '--no-tags', remote, f'+refs/heads/{branch}:refs/remotes/{remote}/{branch}',
-        timeout=NETWORK_TIMEOUT, network=True)
+    commits are here (ADR 0238). Returns the commit the fetch itself wrote to
+    that ref, as git reports it, rather than the ref read afterwards, which
+    anything writing the repository's refs could move meanwhile; None from a
+    git older than 2.41, which has no report to read."""
+    tracking = f'refs/remotes/{remote}/{branch}'
+    refspec = f'+refs/heads/{branch}:{tracking}'
+    code, out, err = result(path, 'fetch', '--porcelain', '--verbose', '--no-tags', remote, refspec,
+                            timeout=NETWORK_TIMEOUT, network=True)
+    if code == 129 and 'porcelain' in err:  # git before 2.41
+        run(path, 'fetch', '--quiet', '--no-tags', remote, refspec, timeout=NETWORK_TIMEOUT, network=True)
+        return None
+    if code:
+        raise GitError(diagnostic(out, err, f'git exited with {code}'))
+    # "<flag> <old> <new> <ref>", the flag a space for a fast-forward.
+    reported = [line.split() for line in out.splitlines() if line.endswith(f' {tracking}')]
+    return next((fields[-2] for fields in reported if len(fields) >= 3 and fields[0] != '!'), None)
 
 
 def is_ancestor(path: str, older: str, newer: str) -> bool:
@@ -338,26 +685,78 @@ def tip_of(path: str, ref: str) -> str | None:
 
 
 def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
-    """Return the base commit and any refresh error, using the cached upstream on fetch failure."""
-    refresh_error = None
+    """Return the base commit and any refresh error. When the fetch fails, the
+    commit is the remote's tip as Imprint itself last fetched it here, never
+    the remote-tracking ref, which anything that writes the repository's refs
+    can move; NeverFetched when Imprint has fetched none, raised again
+    without a fetch for ``NEVER_FETCHED_RETRY`` after it."""
     remote = upstream_remote(path, base)
     if remote:
         code, ref, _ = result(path, 'config', '--get', f'branch.{base}.merge')
         if code != 0 or not ref.startswith('refs/heads/'):
             raise GitError(f'Cannot determine the upstream branch for {base}')
         branch = ref.removeprefix('refs/heads/')
+        ref = f'refs/remotes/{remote}/{branch}'
         if refresh:
+            _still_unfetched(path, remote, branch)
             try:
-                fetch_branch(path, remote, branch)
+                fetched = fetch_branch(path, remote, branch)
             except GitError as error:
-                refresh_error = str(error)
                 logging.getLogger(__name__).warning("Could not refresh %s/%s in %s: %s",
                                                     remote, branch, path, error)
-        ref = f'refs/remotes/{remote}/{branch}'
+                return _fetched_before(path, remote, branch, error), str(error)
+            tip = run(path, 'rev-parse', '--verify', f'{fetched or ref}^{{commit}}')
+            from . import store
+            repository = _repository(path)
+            store.remember_fetched(repository, remote, branch, tip)
+            _never_fetched.pop((repository, remote, branch), None)
+            return tip, None
     else:
         # A Task first dispatched from a detached HEAD records that commit as its base.
         ref = base if len(base) in (40, 64) and all(c in '0123456789abcdef' for c in base) else f'refs/heads/{base}'
-    return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}'), refresh_error
+    return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}'), None
+
+
+def _repository(path: str) -> str:
+    """The repository's git folder, which its main checkout and worktrees share."""
+    return run(path, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+
+
+class NeverFetched(GitError):
+    """A fetch failed, and Imprint has no earlier fetch of the branch here to
+    start from; ``fetch_error`` is the fetch's own error."""
+
+    def __init__(self, message: str, fetch_error: str):
+        super().__init__(message)
+        self.fetch_error = fetch_error
+
+
+# A branch Imprint has never fetched here, whose fetch failed, is not fetched
+# again for this long: every Task of its project is passed over meanwhile
+# with the same error, without a fetch each.
+NEVER_FETCHED_RETRY = 300.0
+_never_fetched: dict[tuple[str, str, str], tuple[float, NeverFetched]] = {}
+
+
+def _fetched_before(path: str, remote: str, branch: str, error: GitError) -> str:
+    from . import store
+    repository = _repository(path)
+    tip = store.fetched_tip(repository, remote, branch)
+    if tip and has_commit(path, tip):
+        return tip
+    never = NeverFetched(f'could not fetch {branch} from {remote} ({error}), '
+                         'and Imprint has not fetched it here before to start from', str(error))
+    _never_fetched[repository, remote, branch] = time.monotonic(), never
+    raise never
+
+
+def _still_unfetched(path: str, remote: str, branch: str) -> None:
+    """Raise the last NeverFetched of this branch again while it is recent."""
+    if not _never_fetched:
+        return
+    held = _never_fetched.get((_repository(path), remote, branch))
+    if held is not None and time.monotonic() - held[0] < NEVER_FETCHED_RETRY:
+        raise NeverFetched(str(held[1]), held[1].fetch_error)
 
 
 def branches(path: str) -> dict:
@@ -385,7 +784,7 @@ def branches(path: str) -> dict:
 def listed_remote(listing: dict, branch: str | None) -> str | None:
     """``upstream_remote`` for a local branch, read from a ``branches`` listing."""
     remote = listing['heads'].get(branch or '', ('', '', ''))[1]
-    return remote if remote and remote != '.' else None
+    return remote if remote and remote != '.' and isolation.remote_name_ok(remote) else None
 
 
 def upstream_ref(listing: dict, base: str) -> str | None:

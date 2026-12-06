@@ -24,7 +24,7 @@ import time
 from .. import config, processes, tasks
 from ..tasks import refinement
 from ..tasks.view import _order as board_order
-from . import (clients, dispatched, folders, guards, landing_session, mending, pr_ci, releases, runners, store,
+from . import (claimcheck, clients, dispatched, folders, guards, landing_session, mending, pr_ci, releases, runners, store,
                symptoms, worktrees)
 
 PASS_SECONDS = 30.0
@@ -250,7 +250,7 @@ def cleanup() -> int:
                   f"{run['workspace']}: {result}", file=sys.stderr, flush=True)
             continue
         if run['role'] == landing_session.ROLE:
-            state = dispatched._state_or_none(run['task'], run['workspace'])
+            state = dispatched._state_for_run(run)
             if run['outcome'] == 'prepared' or state is None or state['status'] == 'cancelled':
                 if worktrees.remove_recorded(run['worktree'], run['distro']):
                     removed += 1
@@ -270,15 +270,27 @@ def cleanup() -> int:
                 print(f"[imprint] dispatcher could not remove the copy refinement used for {run['task']} yet: {error}",
                       file=sys.stderr, flush=True)
             continue
-        state = dispatched._state_or_none(run['task'], run['workspace'])  # None: deleted, or its workspace is gone
+        state = dispatched._state_for_run(run)  # None: deleted, or its workspace is gone
         if state is not None and state['status'] not in ('done', 'cancelled'):
             continue
         try:
             folder = folders.resolve(run['project'], run['workspace'])
-            if folder['ok']:
-                worktrees.remove(folder, run['task'])
-            store.mark_cleaned(run['workspace'], run['task'])
-            removed += 1
+            # Prefer the path recorded at start: after a sync id collision the
+            # public Task id may change while the worktree stays under the old
+            # folder name (ADR 0376 / T-ytc4j). Mark cleaned only when removal
+            # succeeds or the path is already gone, so a busy Windows worktree retries.
+            if run.get('worktree'):
+                deleted = worktrees.remove_recorded(run['worktree'], run['distro'])
+                if deleted or not os.path.exists(worktrees.wsl_native(run, run['worktree'])):
+                    store.mark_cleaned(run['workspace'], run['task'])
+                    if deleted:
+                        removed += 1
+            elif folder['ok']:
+                if worktrees.remove(folder, run['task']):
+                    store.mark_cleaned(run['workspace'], run['task'])
+                    removed += 1
+                elif not os.path.exists(worktrees.location(folder, run['task'])):
+                    store.mark_cleaned(run['workspace'], run['task'])
         except Exception as error:  # in use, or git is unavailable now: next time
             print(f"[imprint] dispatcher could not remove the worktree of {run['task']} yet: {error}",
                   file=sys.stderr, flush=True)
@@ -310,7 +322,14 @@ class Dispatcher:
         self._thread = threading.Thread(target=self._run, name='imprint-dispatcher', daemon=True)
         self._thread.start()
 
-    def stop(self, reason: str = 'was stopped because the dashboard server stopped') -> None:
+    def begin_shutdown(self) -> None:
+        """Stop accepting work and preserve the reason before HTTP requests drain."""
+        self._stopping.set()
+        self._wake.set()
+        pid = os.getpid()
+        store.stop_watched(pid, processes.started(pid), store.DASHBOARD_SHUTDOWN)
+
+    def stop(self, reason: str = store.DASHBOARD_SHUTDOWN) -> None:
         self._stopping.set()
         self._wake.set()
         if self._thread:
@@ -356,13 +375,21 @@ class Dispatcher:
                 if dispatched.alive(run):  # its own process, never one that got its pid later
                     mine = {'watcher': os.getpid(), 'watcher_started': processes.started(os.getpid())}
                     store.update(run['id'], **mine)
-                    self.sessions[run['id']] = dispatched.Session({**run, **mine})
+                    session = dispatched.Session({**run, **mine})
+                    self.sessions[run['id']] = session
+                    if run.get('stop_reason') == store.DASHBOARD_SHUTDOWN:
+                        session.stop(store.DASHBOARD_SHUTDOWN)
                 else:
                     dispatched.finish(run['id'], None, reason='ended while no Dispatcher watched it')
             except Exception as error:
                 print(f"[imprint] dispatcher could not take on run {run['id']}: {error}", file=sys.stderr, flush=True)
 
     def tick(self) -> None:
+        try:
+            dispatched.stop_past_deadline()
+        except Exception as error:
+            print(f'[imprint] dispatcher could not stop sessions past their time limit: {error}',
+                  file=sys.stderr, flush=True)
         self.watch()
         if time.monotonic() >= self._next_pass:
             self._next_pass = time.monotonic() + self.interval
@@ -432,10 +459,14 @@ class Dispatcher:
             # Nothing else starts, but what the Dispatcher passed over is looked at again (ADR 0299).
             self._recheck(workspaces)
             return None
+        eligible = []
         for workspace in workspaces:
             roles = store.roles(workspace)
             if roles & {'work', 'land'}:
                 assume_due(workspace, landing_only='work' not in roles)
+            if claimcheck.hold_reason(workspace):
+                continue
+            eligible.append(workspace)
             # Reviews first among the flow roles (ADR 0221). Build both lists before attempting a start.
             review_tasks, work_tasks = self._listed(workspace, 'review'), self._listed(workspace, 'work')
             for state in review_tasks + work_tasks:
@@ -444,7 +475,7 @@ class Dispatcher:
                     return started
         # Hand-back reviews follow ordinary reviews and work, before refinement (ADR 0271).
         for role in ('handback', 'refine'):
-            for workspace in workspaces:
+            for workspace in eligible:
                 for state in self._listed(workspace, role):
                     started = self._start(state, workspace)
                     if started is not _PASSED:
@@ -461,6 +492,8 @@ class Dispatcher:
                       for state in mending.due(workspace)]
         candidates.sort(key=lambda entry: entry[1]['symptom']['kind'] != symptoms.SWITCH_OFF)
         for workspace, state in candidates:
+            if state.get('id') and claimcheck.hold_reason(workspace):
+                continue
             started = self._start_mend(state, workspace)
             if started is not _PASSED:
                 return started
@@ -493,7 +526,7 @@ class Dispatcher:
                 folder=state.get('folder'),
                 on_wait=self.watch,
                 cancelled=lambda: self._called_off(workspace, mending.ROLE))
-        except dispatched.Cancelled as called_off:
+        except (dispatched.Cancelled, dispatched.ClaimUnconfirmed) as called_off:
             self._clear_pass_over(key)
             print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {called_off}",
                   file=sys.stderr, flush=True)
@@ -603,6 +636,8 @@ class Dispatcher:
         for workspace in workspaces:
             base_ci.refresh(workspace)
         for workspace in workspaces:
+            if claimcheck.hold_reason(workspace):
+                continue  # same pre-claim hold as Work/Review (ADR 0352 / T-dam8y)
             pr_only = store.pr_only(workspace)
             for state in deploy.candidates(workspace, pull_requests=True, probe=True):
                 if self._stopping.is_set():
@@ -621,7 +656,8 @@ class Dispatcher:
 
     def _start_landing(self, state: dict, workspace: str, plan: dict) -> dict | None:
         if ('user' in state['assignees'] or state['id'] in _under_way(workspace)
-                or len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held()):
+                or len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held()
+                or claimcheck.hold_reason(workspace)):
             return None
         started = self._start({**state, 'role': landing_session.ROLE, 'client': None, 'landing': plan}, workspace)
         return None if started is _PASSED else started
@@ -629,15 +665,16 @@ class Dispatcher:
     def _preflight(self, state: dict, workspace: str) -> tuple[str | None, dict | None]:
         """Why ``state`` cannot start on this device before any session is tried, or None,
         with its project's folder: the folder (resolved once a pass for a project), then the
-        work a review or a Stale takeover needs (ADRs 0223, 0238). Starts nothing: a held
-        pass makes these checks again (ADR 0299)."""
+        work a review or a Stale takeover needs (ADRs 0223, 0238; a review's work may still
+        be on its way, ADR 0340). Starts nothing: a held pass makes these checks again (ADR 0299)."""
         if not state.get('landing') and state['project'] in self.skipped:
             return self.skipped[state['project']], None
         folder = folders.resolve(state['project'], workspace)
         if not folder['ok']:
             self.skipped[state['project']] = folder['reason']
             return folder['reason'], folder
-        checks = ([{'doing': 'review this Task'}] if state['role'] == 'review' and not state.get('handback') else []) \
+        checks = ([{'doing': 'review this Task', 'wait_for_push': True}]
+                  if state['role'] == 'review' and not state.get('handback') else []) \
             + ([{}] if state.get('stale') else [])
         for extra in checks:
             ok, handoff = guards.takeover(state, folder, workspace, **extra)
@@ -661,10 +698,10 @@ class Dispatcher:
                                          **({'landing': state['landing']} if state.get('landing') else {}),
                                          on_wait=self.watch,  # its sessions are watched while the claim travels
                                          cancelled=lambda: self._called_off(workspace, state['role'], handback=handback))
-        except dispatched.Cancelled as called_off:
+        except (dispatched.Cancelled, dispatched.ClaimUnconfirmed) as called_off:
             self._clear_pass_over(key)
             print(f"[imprint] dispatcher did not start {state['id']}: {called_off}", file=sys.stderr, flush=True)
-            return None  # switched off or stopping: the pass ends
+            return None  # a device or workspace hold ends the pass before any other claim
         except dispatched.StartFailed as failed:
             # A claimed Task that would not start: it counts toward switching off, and ends
             # the pass, so a broken setup fails one Task a pass, not every one (ADR 0228).
@@ -715,6 +752,11 @@ def start() -> Dispatcher:
         _dispatcher = Dispatcher()
         _dispatcher.start()
     return _dispatcher
+
+
+def begin_shutdown() -> None:
+    if _dispatcher is not None:
+        _dispatcher.begin_shutdown()
 
 
 def stop() -> None:

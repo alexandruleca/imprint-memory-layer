@@ -6,6 +6,11 @@ All settings can be persisted via `imprint config` instead of setting environmen
 
 **Precedence:** env var > config.json > hardcoded default. Environment variables always win, so you can override config.json for one-off runs.
 
+`imprint config set` refuses a value of the wrong type or outside a setting's range.
+A value Imprint can't use in config.json or an environment variable is skipped with a warning that names the file and key, or the variable, and the next source applies.
+If config.json itself can't be read, every setting uses its environment variable or default, and `imprint config set`, `imprint config reset <key>` and the dashboard leave the file as it is until you fix it or run `imprint config reset --all`.
+A key in config.json that is no setting, such as a misspelled one, does nothing: `imprint config` and `imprint doctor` name it, with the setting it resembles, and `imprint config reset <key>` removes it.
+
 Project association settings (also in **Settings → Project associations**):
 
 | Key | Default | Meaning |
@@ -80,7 +85,7 @@ Imprint downloads the embedding model and the optional local helper GGUF from th
 - CLI: `imprint config set huggingface.token hf_...`. The token appears on the command line and in shell history, so prefer the dashboard or the environment variable on shared machines.
 - Environment: export the standard `HF_TOKEN` variable. It takes precedence over the stored token.
 
-Every Imprint process reads the token when it downloads, so a token saved in the dashboard applies to the running dashboard server and to the ingest, refresh and learn processes it starts. It is also used by MCP and hook processes, with no restart needed. Embedding downloads pass it to `huggingface_hub`, and GGUF downloads send it as an `Authorization` header to `huggingface.co`. httpx drops that header if a redirect leaves the host. With neither `HF_TOKEN` nor a stored token set, downloads use huggingface_hub's own login (`hf auth login`). One case is not covered: Chonkie's own model2vec fallback, which runs only when Imprint's embedding model cannot load, sees `HF_TOKEN` and `hf auth login` but not the stored token.
+Every Imprint process reads the token when it downloads, so a token saved in the dashboard applies to the running dashboard server and to the ingest, refresh and learn processes it starts. It is also used by MCP and hook processes, with no restart needed. Embedding downloads pass it to `huggingface_hub`, and GGUF downloads send it as an `Authorization` header to `huggingface.co`. httpx drops that header if a redirect leaves the host. With neither `HF_TOKEN` nor a stored token set, downloads use huggingface_hub's own login (`hf auth login`).
 
 `huggingface.token` is a **secret** setting. `imprint config`, `imprint config get`/`set`, `imprint status` and `GET /api/config` show only `****` plus its last four characters, and only for tokens of 12 characters or more. The raw value is stored only in `data/config.json`. Imprint writes that file through a temporary file created with owner-only permissions (`0600` on macOS/Linux). On Windows it inherits the per-user install directory's ACL. Uninstalling without keeping data deletes it. See [ADR 0033](adr/0033-stored-secret-settings.md).
 
@@ -93,7 +98,7 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `model.revision` | `auto` | Pinned default export revision; custom repos use main unless pinned |
 | `model.file` | `auto` | GGUF file in the model repo (auto = the default model's file; a custom repo must name its file) |
 | `model.device` | `auto` | Compute device: auto / cpu / gpu. `auto` embeds on a GPU when llama.cpp finds one, else on the CPU; `cpu` forces the CPU; `gpu` asks for the GPU and warns, then uses the CPU, when there is none. Any GPU llama.cpp's build supports: Vulkan on Windows and Linux x64, Metal on macOS. Changing it installs nothing; running processes use it once they restart. Settings marks `gpu` unavailable where llama.cpp finds no GPU ([ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)) |
-| `model.dim` | `1024` | Embedding vector dimension |
+| `model.dim` | `1024` | Embedding vector dimension (1 to 65536) |
 | `model.seq_length` | `2048` | Token cap per embed call |
 | `model.threads` | `0` | CPU threads for CPU embedding and the privacy filter (0 = half the logical CPUs) |
 | `model.gpu_device` | `auto` | GPU that runs embeddings and the local LLM, each model whole on it: `auto` = the discrete GPU with the most memory (an integrated GPU only when there is no discrete one), else an index into the GPUs Settings lists, integrated ones after the discrete ([ADR 0087](adr/0087-llama-cpp-runs-each-model-on-one-gpu.md), [ADR 0125](adr/0125-integrated-gpus-can-be-chosen-beside-a-discrete-one.md)) |
@@ -104,15 +109,15 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `huggingface.token` | — | Access token for model downloads. Secret: displayed masked. Its env var is the standard `HF_TOKEN`, not an `IMPRINT_*` name |
 | **Qdrant** | | |
 | `qdrant.host` | `127.0.0.1` | Qdrant host; auto-spawn requires a literal loopback IP or `localhost` |
-| `qdrant.port` | `6333` | Qdrant HTTP port |
-| `qdrant.grpc_port` | `6334` | Qdrant gRPC port |
+| `qdrant.port` | `6333` | Qdrant HTTP port (1 to 65535) |
+| `qdrant.grpc_port` | `6334` | Qdrant gRPC port (1 to 65535) |
 | `qdrant.version` | `v1.17.1` | Pinned Qdrant release for auto-download |
 | `qdrant.no_spawn` | `false` | Skip auto-spawn (BYO server) |
 | **Chunker** | | |
-| `chunker.overlap` | `400` | Sliding overlap chars between chunks |
-| `chunker.size_code` | `4000` | Soft target chunk size for code |
-| `chunker.size_prose` | `6000` | Soft target chunk size for prose |
-| `chunker.hard_max` | `8000` | Absolute max chunk size |
+| `chunker.overlap` | `400` | Sliding overlap chars between chunks (0 to 1,000,000) |
+| `chunker.size_code` | `4000` | Soft target chunk size for code (200 to 1,000,000) |
+| `chunker.size_prose` | `6000` | Soft target chunk size for prose (200 to 1,000,000) |
+| `chunker.hard_max` | `8000` | Absolute max chunk size (1,000 to 1,000,000) |
 | **Tagger** | | |
 | `tagger.zero_shot` | `true` | Enable zero-shot topic tagging |
 | `tagger.llm` | `false` | Enable LLM tagging: memories stored by learn/ingest/refresh are classified by the dashboard's background tagging job ([tagging](tagging.md#llm-tagging-runs-in-the-background)) |
@@ -156,6 +161,8 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | **Chat (dashboard panel)** | | |
 | `voice.avatar` | `echo` | Echo's look and voice: `echo` (a synaptic core whose neurons fire as it thinks, around an eye that follows the pointer; a robotic voice), `iris` (indigo straight cut, pale lavender eyes; a female voice) or `kai` (spiky orange hair, a determined frown; a male voice). Also chosen on the Voice page and in Companion settings. See [Echo voice](live-voice.md). |
 | `voice.runtime_dir` | — | Explicit external cache containing the built native live speech worker for Windows x64, Apple silicon macOS or Linux x64; `IMPRINT_VOICE_RUNTIME_DIR` overrides it. See [Echo voice](live-voice.md). |
+| `voice.tts_backend` | `lfm` | Select `supertonic` for optional local CPU speech on Echo’s Chat route. See [Supertonic setup](live-voice.md#use-supertonic-3-for-speech-output). |
+| `voice.tts_language` | `auto` | Supertonic pronunciation hint. Use `en` for English, `ro` for Romanian, or `auto` for language-agnostic generation. |
 | `voice.wake.idle_seconds` | `15` | Seconds a conversation that "Hey Echo" started waits for you after Echo's reply before it ends and Echo goes back where it was (5–120). Turning "Hey Echo" on or off is a choice in Echo's settings in the desktop app, kept on that device, not a setting. See [Echo voice](live-voice.md#hey-echo). |
 | `voice.save_conversations` | `true` | Save Echo's conversations in Chat history, as text on this device: your questions as Echo heard them and its answers. Audio is never saved. Turning it off stops saving the conversation in progress at once; turning it on saves the next one. Also in Companion settings. See [Echo voice](live-voice.md#saved-conversations). |
 | `chat.provider` | `local` | Chat provider: local / vllm / openai / ollama / gemini / anthropic |
@@ -181,6 +188,8 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `summarizer.base_url` | — | API base URL override |
 | `summarizer.min_messages` | `5` | Skip sessions with fewer messages |
 | `summarizer.max_input_tokens` | `5000` | Truncate transcript before summarizing |
+| **MCP tools** | | |
+| `mcp.tools` | `core` | Core (default) or full tool profile for a new coding-client MCP process; `core` lists ten tools with shorter schemas. Claude Desktop and OpenClaw registrations pin `full`; Dispatched sessions keep the full list. Env `IMPRINT_MCP_TOOLS`. Reconnect after changing it. [MCP tools](mcp.md) |
 | **Recall (MCP tool)** | | |
 | `recall.llm` | `false` | Let the local model plan recall reads and answer from the evidence |
 | `recall.llm_timeout_sec` | `30` | Seconds one recall waits for the local model (planning and answering together) |
@@ -207,7 +216,7 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `dispatch.mend.not_landed_hours` | `2` | Hours a Done Task may wait to land before it is a symptom; `0` off. Env `IMPRINT_DISPATCH_MEND_NOT_LANDED_HOURS` ([ADR 0299](adr/0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)) |
 | `dispatch.mend.deploy_conflicts` | `2` | Landing sessions Land started on one Done Task that began with conflicts, on this device or a paired one, within `deploy_conflict_hours`, that make a symptom; `0` off. Env `IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICTS` ([ADR 0299](adr/0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)) |
 | `dispatch.mend.deploy_conflict_hours` | `24` | Hours over which deploy conflicts are counted for a symptom; `0` off. Env `IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICT_HOURS` ([ADR 0299](adr/0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)) |
-| `dispatch.mend.ci_failed` | `true` | Whether a finished failing CI run on a project's base is a symptom when `gh` is available (cached a few minutes). Env `IMPRINT_DISPATCH_MEND_CI_FAILED` ([ADR 0299](adr/0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)) |
+| `dispatch.mend.ci_failed` | `true` | Whether failing push workflows on the current remote base commit appear as one symptom when `gh` is available (cached a few minutes). Env `IMPRINT_DISPATCH_MEND_CI_FAILED` ([ADR 0299](adr/0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)) |
 | `dispatch.mend.stopgap_due` | `true` | Whether a recorded stopgap whose restore condition holds on this device is a symptom. Env `IMPRINT_DISPATCH_MEND_STOPGAP_DUE` ([ADR 0331](adr/0331-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md)) |
 | `dispatch.mend.pr_ci_failed` | `true` | Whether failing checks on an open pull request of a Task's branch, or of the one Land keeps for it, are a symptom when `gh` is available; read from the repository's open pull requests the GitHub gate lists, and each failed run's log once for its failing tests and steps. Env `IMPRINT_DISPATCH_MEND_PR_CI_FAILED` ([ADR 0327](adr/0327-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md)) |
 | `dispatch.mend.base_flake_hours` | `24` | Hours within which the same check failing on the same test or step on two or more pull requests into one base is one `base_flake` symptom on the base; `0` keeps them apart (up to 720). Env `IMPRINT_DISPATCH_MEND_BASE_FLAKE_HOURS` ([ADR 0327](adr/0327-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md)) |
@@ -289,9 +298,9 @@ imprint config set recall.llm_timeout_sec 60   # e.g. CPU-only machines
 
 ## Local service boundaries
 
-Managed Qdrant binds both HTTP and gRPC to loopback, disables cluster mode and browser CORS, and refuses nonlocal `qdrant.host` values before connecting or spawning. `localhost` is bound as `127.0.0.1`. Using an external Qdrant requires explicitly setting `qdrant.no_spawn=true`; its network isolation, authentication and TLS are then the operator's responsibility. Imprint cannot establish the bind policy of an already-running or independently managed server.
+Managed Qdrant binds both HTTP and gRPC to loopback, disables cluster mode and browser CORS, and refuses nonlocal `qdrant.host` values before connecting or spawning. `localhost` is bound as `127.0.0.1`. It also requires the API key in `data/qdrant.key`, made on first use and readable by your user alone, which every Imprint client sends ([ADR 0345](adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md)); a daemon an earlier release started requires none until `imprint server stop`. Using an external Qdrant requires explicitly setting `qdrant.no_spawn=true`; its network isolation, authentication and TLS are then the operator's responsibility, and Imprint sends a key only when `data/qdrant.key` or `IMPRINT_QDRANT_API_KEY` holds one. Imprint cannot establish the bind policy of an already-running or independently managed server.
 
-The dashboard and its API share a loopback listener on port 8420. Requests must have a loopback connection address and local Host/Origin headers. The supported launcher ignores forwarded client headers. Container mode is an explicit exception to the connection-address check because Docker NAT changes the peer address: publish only `127.0.0.1:8420:8420` and use a trusted container network. Host/Origin checks do not authenticate a remote client that forges those headers. See [Docker](docker.md) and [ADR 0024](adr/0024-enforce-local-service-boundaries.md).
+The dashboard and its API share a loopback listener on port 8420. Requests must have a loopback connection address and a local Host header, and a request that carries an Origin must carry the dashboard's own origin, not a page's on another port ([ADR 0355](adr/0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md)). A request a browser marks as from another site by `Sec-Fetch-Site` is refused with or without an Origin, but for a link that opens a dashboard page, the browser extension on its own capture routes and a development origin the launcher names ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)). The supported launcher ignores forwarded client headers. Container mode is an explicit exception to the connection-address check because Docker NAT changes the peer address: publish only `127.0.0.1:8420:8420` and use a trusted container network. Host/Origin checks do not authenticate a remote client that forges those headers. See [Docker](docker.md) and [ADR 0024](adr/0024-enforce-local-service-boundaries.md).
 
 Ollama is independently managed. Imprint's Ollama endpoints default to `http://localhost:11434/v1`; configure the Ollama process itself with `OLLAMA_HOST=127.0.0.1:11434`, then restart it. A local client URL does not constrain the server's listening interfaces. See [Ollama's server configuration](https://docs.ollama.com/faq#how-do-i-configure-ollama-server).
 

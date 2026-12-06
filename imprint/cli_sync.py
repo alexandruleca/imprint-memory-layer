@@ -68,18 +68,27 @@ def export_snapshot(
         # Copy Qdrant snapshot into bundle
         task.update(1, phase="copying_snapshot")
         qdrant_dst = bundle / "qdrant.snapshot"
-        if snap_source.exists():
-            shutil.copy2(snap_source, qdrant_dst)
-        else:
-            # Some Qdrant versions put snapshots at a different path —
-            # try downloading via HTTP API as fallback.
-            _download_snapshot_http(coll, snap_name, qdrant_dst)
+        try:
+            if snap_source.exists():
+                shutil.copy2(snap_source, qdrant_dst)
+            else:
+                # Some Qdrant versions put snapshots at a different path —
+                # try downloading via HTTP API as fallback.
+                _download_snapshot_http(coll, snap_name, qdrant_dst)
+        finally:
+            # The bundle holds the copy. Left in Qdrant's snapshot folder, each
+            # export kept another full copy of the collection, out of reach of
+            # scrub, purge and delete.
+            try:
+                client.delete_snapshot(collection_name=coll, snapshot_name=snap_name, wait=True)
+            except Exception as error:
+                print(f"  Warning: could not remove Qdrant's snapshot {snap_name}: {error}", file=sys.stderr)
 
         # Copy SQLite graph DB
         task.update(2, phase="knowledge_graph")
-        graph_src = config.graph_db_path(workspace)
-        if graph_src.exists():
-            shutil.copy2(graph_src, bundle / "imprint_graph.sqlite3")
+        if config.graph_db_path(workspace).exists():
+            from . import imprint_graph
+            imprint_graph.backup(bundle / "imprint_graph.sqlite3", workspace)
 
         task.update(3, phase="source_snapshots")
         from . import source_snapshots
@@ -136,6 +145,10 @@ def import_snapshot(
     from .workspace_policy import exclusions
     if exclusions(workspace):
         raise ValueError('Snapshot restore would bypass purge exclusions. Import into a fresh workspace or explicitly restore its exclusions first.')
+    graph_file = bundle / "imprint_graph.sqlite3"
+    if graph_file.exists():
+        from . import imprint_graph
+        imprint_graph.check_backup(graph_file)  # before anything is replaced
     client, coll = vectorstore._ensure_collection(workspace)
 
     # Restore Qdrant snapshot
@@ -150,15 +163,14 @@ def import_snapshot(
             collection_name=coll,
             location=f"file://{snap_file.resolve()}",
         )
+        vectorstore._wal_log('import_snapshot', workspace=workspace)
         from qdrant_client import models as qm
         client.set_payload(collection_name=coll, payload={'source_path_local': False}, points=qm.Filter(), wait=True)
-
         # Restore SQLite graph DB
         task.update(1, phase="knowledge_graph")
-        graph_file = bundle / "imprint_graph.sqlite3"
         if graph_file.exists():
-            dst = config.graph_db_path(workspace)
-            shutil.copy2(graph_file, dst)
+            from . import imprint_graph
+            imprint_graph.restore(graph_file, workspace)
 
         task.update(2, phase="source_snapshots")
         from . import source_snapshots
@@ -174,6 +186,12 @@ def import_snapshot(
         task.update(3, phase="scrubbing", detail="")
         from .cli_scrub import scrub, summary
         print(summary(scrub(workspace, apply=True, record=record)), file=sys.stderr)
+        from . import note_journal
+        # Scroll once for payloads, again for mids still in the collection so a
+        # delete between the two does not get reinserted into the journal.
+        scanned = list(vectorstore._scroll_all(True, workspace))
+        alive = {pl.get('_mid') for pl in vectorstore._scroll_all(['_mid'], workspace) if pl.get('_mid')}
+        note_journal.rebuild(scanned, workspace, alive=alive)
         task.update(4)
         task.finish("Import complete.")
 
@@ -194,7 +212,8 @@ def _download_snapshot_http(coll: str, snap_name: str, dest: Path) -> None:
     url = f"http://{host}:{port}/collections/{coll}/snapshots/{snap_name}"
     try:
         import httpx
-        with httpx.stream("GET", url, timeout=300.0) as resp:
+        from . import qdrant_runner
+        with httpx.stream("GET", url, headers=qdrant_runner.headers(), timeout=300.0) as resp:
             resp.raise_for_status()
             with open(dest, "wb") as f:
                 for chunk in resp.iter_bytes(1024 * 1024):
@@ -258,7 +277,7 @@ def _stats(stats: dict | None) -> str:
     facts = (stats or {}).get("facts", {})
     present = memories.get("skipped", 0) + facts.get("skipped", 0)
     return (f"{memories.get('inserted', 0)} new memories, {memories.get('updated', 0)} retagged,"
-            f" {facts.get('inserted', 0)} new facts ({present} already present)")
+            f" {facts.get('inserted', 0)} new facts, {facts.get('updated', 0)} updated ({present} already present)")
 
 
 def _plan(event: dict) -> str:
@@ -330,8 +349,8 @@ async def _approve(peer: dict) -> str:
     print(f"  OS:       {peer.get('os', '')}")
     print(f"  ID:       {peer.get('fingerprint', '')}")
     print()
-    reply = (await _ask("  Accept? [y]es / [n]o / [t]rust & accept: ")).strip().lower()
-    return {"y": "accept", "yes": "accept", "t": "trust", "trust": "trust"}.get(reply, "reject")
+    reply = (await _ask("  Accept? [y]es / [n]o: ")).strip().lower()
+    return {"y": "accept", "yes": "accept"}.get(reply, "reject")
 
 
 async def _render(session, on_event) -> int:
@@ -386,9 +405,7 @@ async def _serve(args) -> int:
         elif kind == "approval_required":
             sync_ws.submit_approval(room["session_id"], await _approve(event))
         elif kind == "auto_accepted":
-            _ok(f"Trusted device connected: {event['hostname']} ({event['fingerprint']})")
-        elif kind == "trusted":
-            _ok("Device added to trusted list")
+            _ok(f"Paired device connected: {event['hostname']} ({event['fingerprint']})")
         elif kind == "peer_connected":
             _ok(f"Peer connected: {event['hostname']} ({event['fingerprint']})")
         elif status == "sending":

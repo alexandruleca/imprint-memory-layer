@@ -139,6 +139,38 @@ class RecordingSyncTests(unittest.TestCase):
         # Sent again by a device that still held it, it is not stored.
         self.assertEqual(self.on('b', recording_sync.import_records, records), {'completed': 0, 'skipped': 3})
 
+    def test_a_recording_deleted_on_a_device_whose_clock_lags_still_goes_and_stays_out(self):
+        # ADR 0353: compared by when the recording started, not by the deleting device's clock.
+        rid = self.on('a', self.recorded)
+        records = self.send()[1]
+        self.on('b', recording_sync.import_records, records)
+        started = self.on('a', recordings.get, rid)['started_at']
+        with patch.object(sync_deletions.time, 'time', return_value=started - 3600):
+            self.on('a', recordings.delete, rid)
+        self.assertEqual(self.on('a', sync_deletions.deleted_copies, None, 'recordings'), {rid: started})
+        asked = self.on('a', sync_deletions.doomed, 'default', {'recordings': self.on('a', recording_sync.manifest)},
+                        {'recordings': self.on('b', recording_sync.manifest)})
+        copies = self.on('a', sync_deletions.copies_of, 'default', asked)
+        gone = self.on('b', sync_deletions.apply, 'default', asked, {'recordings': self.on('b', recording_sync.manifest)},
+                       copies)
+        self.assertEqual(gone.get('recordings'), [rid])
+        self.assertEqual(self.on('a', recording_sync.import_records, records), {'completed': 0, 'skipped': 3})
+
+    def test_a_recording_a_receive_only_device_refuses_stays_out_past_the_retention(self):
+        # ADR 0365: kept for the pairing while the sender holds the recording.
+        from types import SimpleNamespace
+        rid = self.on('a', self.recorded)
+        records = self.send()[1]
+        self.on('b', recording_sync.import_records, records)
+        self.on('b', recordings.delete, rid)
+        theirs = {'recordings': self.on('a', recording_sync.manifest)}
+        refused = self.on('b', lambda: sync_deletions.doomed('default', {'recordings': {}}, theirs, refusals=True))
+        self.assertEqual(set(refused['recordings']), {rid})
+        self.on('b', sync_deletions.refuse, 'default', 'pair', refused)
+        later = time.time() + 181 * 86400
+        with patch.object(sync_deletions, 'time', SimpleNamespace(time=lambda: later)):
+            self.assertEqual(self.on('b', recording_sync.import_records, records), {'completed': 0, 'skipped': 3})
+
     def test_pieces_travel_as_sync_streams_counted_in_bytes_and_are_stored_on_arrival(self):
         import json
         from imprint import sync_delta, sync_ws
@@ -149,10 +181,10 @@ class RecordingSyncTests(unittest.TestCase):
         received = {}
         for lines in streams:
             frames = [json.loads(line) for line in lines]
-            self.assertTrue(all(sync_ws._stream_line_ok(frame, at > 0) for at, frame in enumerate(frames)))
+            self.assertTrue(all(sync_ws._stream_line_ok(frame, at > 0, sync_ws.ALL_DATASETS) for at, frame in enumerate(frames)))
             buffer = Path(tempfile.mkdtemp()) / 'stream.jsonl'
             buffer.write_text('\n'.join(lines))
-            stats = self.on('b', sync_ws.process_import_buffer, str(buffer), 'default')
+            stats = self.on('b', sync_ws.process_import_buffer, str(buffer), 'default', None, sync_ws.ALL_DATASETS)
             for key, value in stats.get('recordings', {}).items():
                 received[key] = received.get(key, 0) + value
         self.assertEqual(received, {'completed': 1, 'skipped': 0})

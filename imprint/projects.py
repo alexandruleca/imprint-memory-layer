@@ -8,7 +8,11 @@ at different paths on different machines gets the same project name.
 
 import json
 import os
+import posixpath
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import cache
 from pathlib import Path
 
 # Manifest files that indicate a project root, in priority order
@@ -33,6 +37,127 @@ SKIP_DIRS = {
     ".next", ".nuxt", "vendor", "coverage", ".cache", ".turbo",
     ".idea", ".vscode", ".gitlab", "target", ".cargo",
 }
+
+
+# A user's home as it begins a folder name: Linux /home/<user>, macOS
+# /Users/<user>, Windows <drive>:\Users\<user>.
+_HOME_FOLDER = re.compile(r"-home-|-Users-|[A-Za-z]--Users-")
+_DISPATCH_WORKTREE = re.compile(
+    r"^(?:[A-Za-z]:)?/(?:.*/)?\.imprint/worktrees/(?P<project>[A-Za-z0-9_][A-Za-z0-9._-]*)/(?P<task>[^/]+)(?:/|$)"
+)
+
+
+def worktree_folder_name(project: str) -> str:
+    """The project directory name used in the Dispatcher worktree path."""
+    return re.sub(r'[^A-Za-z0-9._-]+', '-', project).strip('-.') or 'project'
+
+
+def _task_project(task_id: str, workspace: str | None) -> str | None:
+    from .tasks.view import project_of
+
+    try:
+        return project_of(task_id, workspace)
+    except LookupError:
+        return None
+
+
+def _known_projects(workspace: str | None) -> set[str]:
+    from . import workspace_policy as policy
+    from .tasks.view import project_names
+
+    known = project_names(workspace)
+    with policy._db() as conn:
+        known.update(name for name, in conn.execute('SELECT project FROM project_roots WHERE workspace=?',
+                                                   (policy.workspace_name(workspace),)))
+    return known
+
+
+_worktree_reads = ContextVar('worktree_project_reads', default=(_task_project, _known_projects))
+
+
+@contextmanager
+def reuse_worktree_projects():
+    """Share Board lookups within one transcript batch."""
+    token = _worktree_reads.set((cache(_task_project), cache(_known_projects)))
+    try:
+        yield
+    finally:
+        _worktree_reads.reset(token)
+
+
+def worktree_project(cwd: str, workspace: str | None = None) -> str | None:
+    """Project of a recorded Dispatcher worktree, including removed worktrees.
+
+    Return None for ordinary paths and an empty name for ambiguous matches.
+    A task id can resolve two known projects that share one folder name.
+    """
+    worktree = _DISPATCH_WORKTREE.match(posixpath.normpath(cwd.replace('\\', '/')))
+    if not worktree:
+        return None
+    task_project, known_projects = _worktree_reads.get()
+    slug = worktree['project']
+    task_id = worktree['task'].partition('.')[0]
+    if re.fullmatch(r'T-[A-Za-z0-9]+', task_id):
+        project = task_project(task_id, workspace)
+        if project is not None and worktree_folder_name(project) == slug:
+            return project
+    candidates = {name for name in known_projects(workspace) if worktree_folder_name(name) == slug}
+    if len(candidates) > 1:
+        return ''
+    return next(iter(candidates), slug)
+
+
+def derive_project(cwd: str) -> str:
+    """Derive the project name from a recorded working directory.
+
+    Dispatcher worktree paths use the canonical project when known, even
+    after the worktree has been removed.
+
+    The name is read from Claude Code's folder name for that directory (every
+    character other than a letter or digit becomes "-"), as learning always
+    has: -home-user-code-node-my-web-app gives my-web-app and
+    -home-user-code-imprint gives imprint. Using the recorded cwd instead of
+    the path a transcript was found at gives a conversation one name however
+    its store is reached (natively or through \\\\wsl.localhost), and gives
+    Codex, Cursor, Copilot and Cline sessions the same names as Claude Code
+    sessions. A home on macOS (/Users/user/code/imprint) or Windows
+    (C:\\Users\\user\\code\\imprint) names projects as a Linux home does.
+    """
+    if (worktree := worktree_project(cwd)) is not None:
+        return worktree
+    folder = re.sub(r"[^A-Za-z0-9]", "-", cwd)
+    if not _HOME_FOLDER.match(folder) or "code-" not in folder:
+        # Keep established names stable. For other layouts use approved project
+        # mappings first, then the nearest actual project manifest, not a home
+        # directory or an arbitrary host cwd.
+        if not cwd:
+            return ''
+        from . import workspace_policy as policy
+        from .wsl_paths import native_path
+        path = Path(native_path(cwd))
+        if not path.is_absolute() or not path.is_dir():
+            return ''
+        path = path.resolve()
+        with policy._db() as conn:
+            mappings = list(conn.execute('SELECT project, path FROM project_roots WHERE workspace=?', (policy.workspace_name(),)))
+        for name, root in sorted(mappings, key=lambda row: -len(row[1])):
+            if path == Path(root) or Path(root) in path.parents:
+                return name
+        for parent in [path, *list(path.parents)[:8]]:
+            if parent == Path.home() or parent == Path(parent.anchor):
+                break
+            for manifest in MANIFESTS:
+                if (parent / manifest).is_file():
+                    return _extract_name(parent / manifest, manifest, parent)
+        return ''
+    remainder = folder[folder.index("code-") + 5:]
+    # Skip known group prefixes (org dirs, language dirs, etc.) up to the
+    # first segment that starts the project name.
+    skip = {"node", "python", "php", "personal", "workspaces"}
+    segments = remainder.split("-")
+    while segments and segments[0] in skip:
+        segments.pop(0)
+    return "-".join(segments) or remainder
 
 
 def find_projects(root_dir: str, max_depth: int = 4) -> list[dict]:
@@ -363,6 +488,7 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
     associations = accepted(workspace) if stale else {}
     for start in range(0, len(stale), 256):
         rewritten = []
+        retired = []
         for point in client.retrieve(collection_name=coll, ids=stale[start:start + 256], with_payload=True,
                                      with_vectors=True):
             payload = point.payload or {}
@@ -373,9 +499,14 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
             rewritten.append(qm.PointStruct(id=vs._point_uuid(memory_id), vector=vector, payload={
                 **payload, "_mid": memory_id, "project": placed, "origin_project": origin,
                 "related_projects": sorted(set(associations.get((origin, payload.get('source', '')), [])) - {placed})}))
+            if payload.get('_mid') and payload['_mid'] != memory_id:
+                retired.append(payload['_mid'])
         if not rewritten:
             continue
         vs._persist_points(client, coll, rewritten, workspace)
+        if retired:
+            from . import note_journal
+            note_journal.forget(retired, workspace)
         kept = {point.id for point in rewritten}
         client.delete(collection_name=coll, wait=True, points_selector=qm.PointIdsList(
             points=[point_id for point_id in stale[start:start + 256] if point_id not in kept]))

@@ -200,6 +200,10 @@ def _parser() -> argparse.ArgumentParser:
                                       'offers run on your yes (ADR 0332); without a file, show it')
     release.add_argument('project')
     release.add_argument('file', nargs='?', default=None, help='A file in .github/workflows (default release.yml)')
+    repoint = actions.add_parser('repoint-base', parents=[common],
+                                 help="Use the project base for an idle Task whose branch was ported and pushed")
+    repoint.add_argument('task')
+    repoint.add_argument('tip', help='Full commit hash of the ported Task branch on its remote')
     actions.add_parser('status', parents=[common], help='What the Dispatcher does on this device')
     actions.add_parser('stop', parents=[common], help='Stop a running Dispatched session').add_argument('run')
     return parser
@@ -231,6 +235,8 @@ def _dispatch_status_text(status: dict) -> str:
              f"Agents take unasked here: {status['autonomy']}"]
     if status['on'] and status['held']:
         lines.append(f"Starting nothing now: {status['held']}")
+    if status.get('on') and (hold := status.get('claim_hold')):
+        lines.append(f'Dispatched claims on hold: {hold}')
     for pause in status.get('paused') or []:
         lines.append(pause['message'] if isinstance(pause, dict) else str(pause))
     if status.get('keep'):
@@ -295,6 +301,25 @@ def _refuse_inside_dispatched(action: str) -> None:
                               'person switches the Dispatcher on or starts Dispatched sessions')
 
 
+# The commands that change the Board. The CLI writes them as the person.
+_WRITES = frozenset({'create', 'delete', 'edit', 'append', 'move', 'cancel', 'tag', 'assign', 'link', 'block',
+                     'answer', 'comment', 'release', 'pickup', 'unblock'})
+
+
+def _refuse_person_inside_dispatched(args) -> None:
+    """Inside a Dispatched session nobody is the person: the CLI's writes,
+    which the Board records as the person's (an answer, a move to Done that
+    Land merges, taking user off a Task), are refused there. The session
+    changes the Board as itself through task_edit (ADR 0346)."""
+    if not os.environ.get('IMPRINT_DISPATCH_RUN'):
+        return
+    command = args.command
+    if (command in _WRITES or (command == 'autonomy' and args.value)
+            or (command == 'inbox' and getattr(args, 'read', False))):
+        raise PermissionError(f'`imprint tasks {command}` is refused inside a Dispatched session: the CLI acts as '
+                              'the person. Change the Board as your session with the task_edit tool')
+
+
 def _dispatch(args, workspace: str | None, as_json: bool) -> None:
     from .dispatch import dispatched, guards, loop, status as dispatch_status
     from .workspace_policy import workspace_name
@@ -303,6 +328,16 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
         _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on',
                                    'client': f'client {getattr(args, "role", "")}',
                                    'keep': f'keep {getattr(args, "state", "")}'}.get(action, action))
+    if action == 'repoint-base':
+        if os.environ.get('IMPRINT_DISPATCH_RUN'):
+            raise PermissionError('Only the person can re-point a Task base')
+        from .dispatch import git
+        try:
+            state = guards.repoint_base(args.task, args.tip, name)
+        except git.GitError as error:
+            raise ValueError(str(error)) from error
+        _print(state, as_json, state['last_checkpoint']['text'])
+        return
     if action == 'release-workflow':
         from .dispatch import releases
         name_now = (releases.set_workflow(args.project, args.file, workspace=name) if args.file is not None
@@ -434,6 +469,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
     if command == 'mend':
         _mend(args, workspace, as_json)
         return
+    _refuse_person_inside_dispatched(args)
     user = {'actor': tasks.USER, 'workspace': workspace}
     if command == 'board':
         found = _filters(args) if args.command else {}
@@ -458,7 +494,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
             states = tasks.frontier(args.feature, workspace=workspace)
             _print(states, as_json, tasks_tool.frontier_text(feature, states))
             return
-        from .cli_conversations import derive_project
+        from .projects import derive_project
         project = args.project or derive_project(os.getcwd())
         found = tasks.next_task(project=project, client=args.client, device=args.device, workspace=workspace)
         _print(found, as_json, tasks_tool.next_text(found, project, tasks.autonomy(workspace)))
@@ -480,7 +516,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         _print({'autonomy': value}, as_json, f'Agents take unasked here: {value}')
         return
     if command == 'create':
-        from .cli_conversations import derive_project
+        from .projects import derive_project
         project = args.project or derive_project(os.getcwd())
         if not project:
             raise ValueError('No project found for this directory: pass --project')
@@ -535,10 +571,6 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
     elif command == 'release':
         state = tasks.release(args.task, **user)
     elif command == 'pickup':
-        if os.environ.get('IMPRINT_DISPATCH_RUN'):
-            # Its hand-back would restart the counts that hand a Task to the person (ADR 0266).
-            raise PermissionError('`imprint tasks pickup` is refused inside a Dispatched session: only the person '
-                                  'hands a Task back to agents')
         done = tasks.ready_for_pickup(args.task, **user)
         state, read = done['task'], done['read']
         said = f" {read} comment{'s' if read != 1 else ''} to you marked read." if read else ''

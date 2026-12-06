@@ -91,7 +91,7 @@ GPU_LOCKS = {
 
 
 class UnusedDistributionTests(unittest.TestCase):
-    def unused(self, installed, build='cpu', locks=LOCKS):
+    def unused(self, installed, build='cpu', locks=LOCKS, *, retired=False):
         with tempfile.TemporaryDirectory() as directory:
             site, requirements = Path(directory, 'site'), Path(directory, 'requirements')
             site.mkdir()
@@ -101,7 +101,10 @@ class UnusedDistributionTests(unittest.TestCase):
             for name, requires, files in installed:
                 _distribution(site, name, requires, files)
             from importlib.metadata import distributions
-            return onnx_runtime.unused(requirements, list(distributions(path=[str(site)])), build)
+            records = list(distributions(path=[str(site)]))
+            if retired:
+                return onnx_runtime.retired(requirements, records)
+            return onnx_runtime.unused(requirements, records, build)
 
     def test_the_cuda_build_goes_with_every_nvidia_library(self):
         # An installation whose embeddings ran on CUDA before ADR 0086. onnx,
@@ -122,6 +125,17 @@ class UnusedDistributionTests(unittest.TestCase):
         # NVIDIA libraries without an ONNX Runtime build that brought them in
         # belong to something else.
         self.assertEqual(self.unused(SHARED + CPU_BUILD + NVIDIA), [])
+
+    def test_retired_packages_are_removed_without_touching_extras_or_shipped_requirements(self):
+        old = [('chonkie', ['chonkie-core'], []), ('chonkie-core', [], []),
+               ('model2vec', ['safetensors'], []), ('safetensors', [], []),
+               ('tree-sitter-language-pack', ['tree-sitter'], []), ('tree-sitter', [], []),
+               ('jinja2', ['markupsafe'], []), ('markupsafe', [], [])]
+        extra = [('extractor', ['model2vec; extra == "semantic"'], [])]
+        locks = {**LOCKS, 'llm.lock.txt': 'jinja2==3.1.6\n'}
+        self.assertEqual(self.unused(SHARED + CPU_BUILD + old + extra, locks=locks, retired=True),
+                         ['chonkie', 'chonkie-core', 'tree-sitter', 'tree-sitter-language-pack'])
+        self.assertEqual(self.unused(SHARED + CPU_BUILD, locks=locks, retired=True), [])
 
     def test_the_shipped_requirements_name_no_cuda_build_for_the_cpu(self):
         names = onnx_runtime._kept_requirements(onnx_runtime.REQUIREMENTS, 'cpu')

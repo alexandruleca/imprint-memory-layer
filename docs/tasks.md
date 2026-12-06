@@ -72,21 +72,25 @@ A claimed Task is:
   Its claim is released.
   A Stale holder that works again before anyone takes the Task gets its claim back: its next Imprint call renews the lease, and its own `task_edit(action="claim")` renews it at once.
 
+A claim held on another device is timed by this device's clock: its lease from when this device received the latest renewal, and its holder's progress shifted by the gap between that renewal's own stamp and its arrival.
+A peer whose clock runs behind or ahead therefore neither makes a live claim Stale here nor keeps a dead one from turning Stale, and an idle remote holder turns Stalling and Stale here as on its own device ([ADR 0360](adr/0360-remote-claim-leases-are-judged-by-when-this-device-received-them.md)).
+
 The settings `tasks.lease_minutes`, `tasks.stalling_minutes` and `tasks.stale_minutes` change these times ([configuration](configuration.md)).
 
 When an agent names a branch and commit in `task_edit(action="checkpoint")`, Imprint checks Git in the project's folder on this device.
+An abbreviation that Git resolves is saved as the full hash. If Git positively reports the commit missing, the reply asks the holder to checkpoint the output of `git rev-parse HEAD` and keeps the supplied hash as evidence.
 The checkpoint reply warns **not pushed** when the commit is missing from this device's remote-tracking refs for that branch, and **stacked on T-…** when it finds shared work with another Task branch that the base does not contain.
 The session can push an interactive branch or arrange for the other Task's work to land first.
 Dispatched sessions still get stacking warnings; Imprint publishes their branches at Review, so they skip the push check.
 
 The check uses locally available refs and a short Git time budget, with Git running inside the distribution for WSL folders.
 Missing folders, Git errors and timeouts leave the checkpoint saved without a warning.
-The checkpoint stores the observations as `pushed` (boolean) and `stacked_on` (Task IDs).
-An absent field means the check was skipped or its result was unavailable.
-[ADR 0287](adr/0287-agent-checkpoints-record-local-git-observations.md).
+The checkpoint stores `pushed` (boolean) and `stacked_on` (Task IDs) when those checks can answer.
+It records `commit_missing` only when Git confirms that the named commit is missing.
+Landing can show the missing checkpoint commit on the device that checked it if it still cannot locate the work. [ADR 0287](adr/0287-agent-checkpoints-record-local-git-observations.md) and [ADR 0361](adr/0361-checkpoints-identify-missing-commits.md).
 
 When a holder finishes, it moves the Task to **Review** with a checkpoint saying how it verified the work.
-You, or a different agent session that reviewed it, move it to **Done**; the session that did the work cannot, and neither can the session that moved it to Review, even when another session held the claim (a Dispatched worker that never took the Dispatcher's claim over).
+You, or a different agent session that reviewed it, move it to **Done**; the session that did the work and the session that submitted it for Review are excluded.
 Your move to **Done** is an approval to land the Task's branch: with Land on, Imprint merges it, opens a pull request where it may not push, or starts a landing session, the same way it does after a Dispatched review passes ([ADR 0295](adr/0295-the-persons-done-means-land-it.md)).
 Releasing a claim without finishing puts the Task back in Ready (Backlog without acceptance criteria); `imprint tasks release T-…` ends any agent's claim.
 
@@ -99,6 +103,8 @@ It is offered only for a Task no running agent holds that is neither a Feature n
 Paired devices exchange what changed about once a minute, so two agents on two devices can claim the same Task in that time: the earlier claim holds, and the other agent is told on its next Imprint reply.
 A claim's lease renewals travel too, so a holder on another device stays live while its session runs.
 When two offline devices give out the same id, the older Task keeps it and the other gets a new one, the same on every device; it lists its former id ([ADR 0218](adr/0218-imprint-renames-a-task-whose-id-another-device-gave-out.md)).
+When concurrent Blocker links from paired devices form cycles, **Needs you** shows a **Blocker cycle** entry for each group of mutually blocked Tasks and lists which Task waits on which Blocker.
+Break the circular links to clear the entry and let the Tasks proceed in the remaining order. Dismissing an entry syncs across paired devices. Adding or removing links outside its cycle leaves the dismissal in place.
 
 Another agent takes over a Stale Task by claiming it, starting from its **handoff** (`tasks(action="handoff")` or `imprint tasks handoff T-…`): the latest checkpoint's progress note and next step, the branch and commit of the newest checkpoint that recorded either, the files touched, and the previous holder's conversation, which `read_source` opens once Imprint has learned it.
 A later checkpoint that names neither branch nor commit (a read-only Dispatched start) stays in the checkpoint history and still supplies the latest text, without hiding the earlier Git location the next worker continues from ([ADR 0223](adr/0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md)).
@@ -117,7 +123,23 @@ A project whose branch tracks no remote has all its work only here, so its quiet
 `tasks.autonomy` limits this: `ready` (Ready and Stale; the default), `stale` (Stale only) or `off`.
 `imprint tasks autonomy stale` sets a workspace's own choice.
 
+### What a claim guarantees
+
+While a claim is live, only its holder, you or Imprint can move the Task, including cancelling it; a refusal names that holder.
+Once no claim is live, a session that lost the Task earlier may move it like any other agent — for example reopen Done work or act on a person-assigned Task — because claiming again is not available then ([ADR 0351](adr/0351-only-the-live-holder-can-move-a-claimed-task-as-an-agent.md)).
+This check uses the claims known to the device accepting the change.
+
+A claim is a lease, not a lock, and the Board runs work at least once, not exactly once.
+Two devices can claim a Task within the same minute, and a takeover can overlap a holder that was only slow; the earlier claim holds and the other holder is told to stop, but its work stays on its branch.
+Landing a branch whose work the base already holds changes nothing. The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) has the rest.
+Before a Dispatched client starts, each enabled peer seen in the last ten minutes must complete an outbound Board reconciliation that began after the claim. A known peer pause, a local receive-only pairing, or a recent peer whose last exchange failed holds new claims before they are made. A timeout ends the pass and delays the next claim attempt. Dispatcher status shows the reason for the workspace's hold only while a role is on. See [ADR 0352](adr/0352-dispatch-waits-for-outbound-board-delivery.md).
+
 ## Dispatched sessions
+
+A Dispatched session's follow-ups are Generation 1 and may be dispatched; follow-ups of those are Generation 2 and wait for you ([ADR 0259](adr/0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md)).
+Creates and Ready moves from that run's MCP server count as the run even when the client has not taken the claim over yet, so the Generation cap cannot be skipped by skipping the takeover.
+
+Concurrency for session starts is taken when the run is recorded, so the CLI and the dashboard cannot both pass the limit; a run's session deadline stops claim renewals and overdue processes even without a live watcher; a Task renamed on sync still resolves under its former id ([ADR 0376](adr/0376-dispatch-limits-hold-without-a-live-watcher-and-renamed-tasks-keep-their-run.md)).
 
 - [Roles](dispatcher/roles.md)
 - [Projects, folders and clones](dispatcher/projects.md)
@@ -142,6 +164,9 @@ The first device to reserve a Task symptom through the Board mends it, and other
 A device symptom is mended only on the affected device and reads its first available project when the symptom has no project of its own.
 `dispatch.mend.daily_limit` defaults to 6 and includes failed starts.
 Mendings share `dispatch.concurrency` and `dispatch.daily_limit`, and their outcomes leave the Dispatcher's failure streak unchanged.
+
+For GitHub bases that Land does not already check, Mend checks completed push runs for the current remote head and reports one `ci_failed` symptom per failing commit.
+The entry lists the failed, timed-out, startup-failure and action-required workflows; Land supplies the verdict for bases it already checks.
 
 The prompt carries the symptom and its facts.
 The session leaves a diagnosis comment on the Task and ends its final message with a `MEND: diagnosis — …` line.
@@ -268,6 +293,7 @@ An answer that differs from an Assumption a session already acted on ends any cl
 For a landing Question on a Done Task, a differing answer ends any active landing claim until a deployment event follows the Question in the Board's event order, even when the devices' wall clocks disagree.
 After such a deployment, the differing answer creates the follow-up Task.
 Every device applies an assumption only to a `decision` Question, whatever an agent or a paired device wrote.
+Only you clear a Question that waits for you: while a Task asks one in another category, an agent's unblock or new block of it is refused, and so is an agent's removal of `user` from a Task's assignees ([ADR 0343](adr/0343-only-the-person-clears-a-question-that-waits-for-them-or-takes-user-off-a-task.md)).
 
 ## From the terminal
 
@@ -291,10 +317,19 @@ imprint tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher w
 imprint tasks dispatch status                  # its roles, running sessions, what it would take next
 imprint tasks dispatch run T-7f3kq             # start a Dispatched session on it now and wait, within the daily and concurrency limits; --client codex or cursor, --review (ADRs 0220, 0229)
 imprint tasks dispatch stop 46b07b86f855       # stop a running Dispatched session
+imprint tasks dispatch repoint-base T-7f3kq <published-tip>  # record the project base after porting and pushing a Task
 imprint tasks mend T-7f3kq                     # ask for a mending of it on this device now and wait for its diagnosis; refused in a Dispatched session (ADR 0314)
 ```
 
-Every command takes `--workspace` and `--json`; changes made here are yours.
+Use `repoint-base` for an idle Task in Ready or Review whose recorded base was another Task branch.
+First port its work onto the project's current remote base and push the Task branch.
+Give the command the full published commit hash.
+Imprint verifies the branch history and records a synced checkpoint that supplies the new review and landing base.
+Update paired Dispatcher devices before resuming the Task there.
+A device with a divergent local Task branch preserves it and refuses automatic review until its branch includes the verified published tip.
+[ADR 0390](adr/0390-the-person-can-repoint-a-ported-task-to-the-project-base.md)
+
+Every command takes `--workspace` and `--json`; changes made here are yours. Inside a Dispatched session every command that changes the Board is refused, since it would be recorded as yours; the session uses `task_edit` as itself ([ADR 0346](adr/0346-inside-a-dispatched-session-imprint-tasks-writes-nothing-as-the-person.md)).
 
 ## For agents
 

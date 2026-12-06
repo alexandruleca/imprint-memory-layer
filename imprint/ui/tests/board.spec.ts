@@ -692,6 +692,40 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
   await expect(pills.getByRole('button', { name: 'Work', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
+/** The strip's status requests, method and address, in order. */
+async function recordDispatchReads(page: Page) {
+  const asked: string[] = [];
+  await page.route(/\/api\/tasks\/dispatch(\/refresh)?(\?.*)?$/, route => {
+    const url = new URL(route.request().url());
+    asked.push(`${route.request().method()} ${url.pathname}${url.search}`);
+    return route.fallback();
+  });
+  return asked;
+}
+
+test('the strip checks the clients with the person\'s POST when it opens (ADR 0367)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  await mockDispatch(page);
+  const asked = await recordDispatchReads(page);
+  await page.goto('/agents/#board');
+  await expect(page.getByRole('region', { name: 'Dispatcher', exact: true })).toContainText('12/200 today');
+  expect(asked[0]).toBe('POST /api/tasks/dispatch/refresh');
+  await expect.poll(() => asked.length, { timeout: slack(10_000) }).toBeGreaterThan(1);  // then the strip's poll reads
+  expect(asked.slice(1)).toEqual(asked.slice(1).map(() => 'GET /api/tasks/dispatch'));
+});
+
+test('a page that can only read shows the strip from the clients\' last check (ADR 0367)', async ({ page }) => {
+  await base(page);  // opened without the launch secret
+  await mockBoard(page, board());
+  await mockDispatch(page);
+  const asked = await recordDispatchReads(page);
+  await page.goto('/agents/#board');
+  await expect(page.getByRole('region', { name: 'Dispatcher', exact: true })).toContainText('12/200 today');
+  expect(asked).toEqual(asked.map(() => 'GET /api/tasks/dispatch'));
+  expect(asked.length).toBeGreaterThan(0);
+});
+
 test('a role switch shows at once from its answer while the whole status is slow (ADR 0337)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
@@ -752,6 +786,21 @@ test('the Dispatcher strip marks a role switch as a temporary stopgap and shows 
   await strip.getByRole('switch', { name: 'Land', exact: true }).click();
   await expect.poll(() => changes.length).toBe(2);
   expect(changes[1]).toEqual({ roles: ['work', 'land'] });
+});
+
+test('the Dispatcher strip shows one workspace claim hold, only while a role is on (ADR 0352)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const changes = await mockDispatch(page, { claim_hold: 'Bedrock paused the pairing, so it cannot receive Board changes' });
+  await page.goto('/agents/#board');
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  // Every role off: a backup device shows no standing amber for the hold (T-dam8y).
+  await expect(strip).toContainText('Off. Switch on a role');
+  await expect(strip.getByRole('button', { name: /need a look/ })).toHaveCount(0);
+  await strip.getByRole('group', { name: 'Roles on this device' }).getByRole('button', { name: 'Work', exact: true }).click();
+  await expect.poll(() => changes.length).toBe(1);
+  await strip.getByRole('button', { name: '1 need a look' }).click();
+  await expect(strip.getByText('Dispatched claims on hold · Bedrock paused the pairing, so it cannot receive Board changes')).toHaveCount(1);
 });
 
 test('the Dispatcher strip shows this device\'s gh calls and the GitHub budget left, and what the gate holds (ADR 0326)', async ({ page }) => {
@@ -856,6 +905,31 @@ test('the Dispatcher strip names a taskless device mending by its symptom title,
   await expect(recent).toContainText('mended: diagnosis recorded');
   await expect(recent.getByRole('button', { name: '', exact: true })).toHaveCount(0);
   await expect(recent.getByRole('button', { name: /^T-/ })).toHaveCount(0);
+});
+
+test('Needs a look groups open Land pull requests before unknown landing answers', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const urls = [42, 43].map(n => `https://github.com/example/shop/pull/${n}`);
+  await mockDispatch(page, {
+    symptoms: [
+      ...['T-aaaa1', 'T-bbbb2', 'T-cccc3'].map(task => ({ kind: 'not_landed', id: `symptom:${task}`,
+        task, title: task, workspace: 'default', cause: 'unknown here' })),
+      ...urls.map((url, i) => ({ kind: 'not_landed', id: `symptom:pr${i}`, task: `T-pr${i}xx`, title: 'Reviewed change',
+        workspace: 'default', cause: 'waiting for your merge', action: 'Merge it yourself into its base.',
+        links: [{ label: 'Pull request', url }] })),
+    ],
+  });
+  await page.goto('/agents/#board');
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  await strip.getByRole('button', { name: '5 need a look' }).click();
+  const groups = strip.getByRole('list', { name: 'Dispatcher symptoms' }).locator(':scope > li');
+  await expect(groups).toHaveCount(2);
+  await expect(groups.first()).toContainText('Not landed: waiting for your merge');
+  await expect(groups.last()).toContainText('Unknown here');
+  for (const [i, url] of urls.entries()) {
+    await expect(groups.first().getByRole('link', { name: 'Pull request' }).nth(i)).toHaveAttribute('href', url);
+  }
 });
 
 test('the Dispatcher strip fits a phone folded and open', async ({ page }) => {

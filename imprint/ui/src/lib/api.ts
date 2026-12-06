@@ -86,6 +86,30 @@ function ensureDashboardSecret() {
   const moved = early.__imprintDashboard;
   delete early.__imprintDashboard;
   dashboardSecret = moved !== undefined ? moved || null : takeSecretFromLocation();
+  // Desktop reload that left the fragment off the address: the launcher still
+  // holds the secret and seeds it over IPC (ADR 0368). Browser tabs have no API.
+  if (!dashboardSecret) {
+    try {
+      const seeded = window.electronAPI?.personActingSecret?.();
+      if (typeof seeded === "string" && seeded) dashboardSecret = seeded;
+    } catch {
+      // Preload absent or IPC refused: stay read-only.
+    }
+  }
+}
+
+/** The launch secret's header, for a request made outside ``fetchAPI``. */
+export function personHeaders(): Record<string, string> {
+  ensureDashboardSecret();
+  return dashboardSecret ? { "X-Imprint-Dashboard": dashboardSecret } : {};
+}
+
+/** What a refused request says: the read-only notice when it lacked the launch secret. */
+export function refusalMessage(status: number, body: Record<string, unknown>, fallback: string): string {
+  const message = typeof body.detail === "string"
+    ? body.detail
+    : (typeof body.error === "string" ? body.error : fallback);
+  return status === 403 && message === PERSON_ACTING_REFUSED ? PERSON_ACTING_CLOSED : message;
 }
 
 /** True when this page holds the launch secret and can act for the person. */
@@ -95,24 +119,17 @@ export function canActForPerson(): boolean {
 }
 
 async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
-  ensureDashboardSecret();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      ...(dashboardSecret ? { "X-Imprint-Dashboard": dashboardSecret } : {}),
+      ...personHeaders(),
       ...init?.headers,
     },
   });
   if (!res.ok) {
     const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
-    const message = typeof detail.detail === "string"
-      ? detail.detail
-      : (typeof detail.error === "string" ? detail.error : `Request failed (${res.status})`);
-    throw new ApiError(
-      res.status === 403 && message === PERSON_ACTING_REFUSED ? PERSON_ACTING_CLOSED : message,
-      detail,
-    );
+    throw new ApiError(refusalMessage(res.status, detail, `Request failed (${res.status})`), detail);
   }
   return res.json();
 }
@@ -124,6 +141,12 @@ export class ApiError extends Error {
     super(message);
     this.body = body;
   }
+}
+
+/** True when a decision was refused because what it was about changed
+ * after the page showed it (ADR 0382): the page reads it again and asks. */
+export function changedSinceShown(error: unknown): boolean {
+  return error instanceof ApiError && error.body.code === "changed";
 }
 
 // ── Data endpoints ─────────────────────────────────────────────
@@ -359,8 +382,11 @@ export function getOrganize() {
   return fetchAPI<OrganizeReview>("/api/organize");
 }
 
-export type OrganizeItem = { origin: string; source: string };
-export type OrganizeFailure = OrganizeItem & { error: string };
+/** A proposal by its key; `updated_at`, the version the page showed, makes
+ * a decision apply only to that version (ADR 0382). */
+export type OrganizeItem = { origin: string; source: string; updated_at?: number };
+/** `code` is "changed" when the proposal changed after it was shown. */
+export type OrganizeFailure = OrganizeItem & { error: string; code?: string };
 
 /** `keepalive` lets a write leave while the page unloads. */
 export function decideOrganize(workspace: string, items: OrganizeItem[], accept: boolean, init?: { keepalive?: boolean }) {
@@ -457,8 +483,10 @@ export function resolveCoreConflict(id: string, keep: CoreKeep | "open", init?: 
 /** Edit, approve, retire or restore one; `state: "proposed"` returns a
  * proposal Organize made to the proposals (an undo, ADR 0136). Approving an
  * amendment retires the guideline it amends, and returning it to the
- * proposals restores that one, on the server. */
-export function changeCoreMemory(id: string, change: Partial<Pick<CoreMemory, "text" | "kind" | "scope" | "state">>,
+ * proposals restores that one, on the server. `updated_at`, the version the
+ * page showed, makes the change apply only to that version: once it has
+ * changed, the request fails with `changedSinceShown` true (ADR 0382). */
+export function changeCoreMemory(id: string, change: Partial<Pick<CoreMemory, "text" | "kind" | "scope" | "state" | "updated_at">>,
                                  init?: { keepalive?: boolean }) {
   return fetchAPI<CoreMemory>(`/api/core/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(change), ...init });
 }
@@ -476,7 +504,7 @@ export interface SkillItem {
   state: SkillState;
   /** user: written in Imprint; adopted: from a client's folder; client: first seen as an edit there;
    * builtin: ships with this release, read-only and never synced. */
-  origin: "user" | "adopted" | "client" | "builtin";
+  origin: "user" | "adopted" | "client" | "agent" | "builtin";
   device: string;
   created_at: number;
   updated_at: number;
@@ -998,14 +1026,14 @@ export type WslDistribution = {
   clients: { name: string; profile: string; enrolled: boolean }[];
 };
 
-/** GET /api/wsl: `imprint wsl list --json` on a Windows runtime. */
+/** POST /api/wsl: `imprint wsl list --json` on a Windows runtime. */
 export type WslListing =
   | { supported: false; platform: string }
   | { supported: true; targets: { name: string; label: string }[]; distributions: WslDistribution[]; error?: string };
 
-/** Probes every WSL distribution, which can start stopped ones. */
-export async function getWslProfiles() {
-  return fetchAPI<WslListing>("/api/wsl");
+/** Probes every WSL distribution, which can start stopped ones: a POST, which no GET reaches (ADR 0367). */
+export async function probeWslProfiles() {
+  return fetchAPI<WslListing>("/api/wsl", { method: "POST" });
 }
 
 /** What queueing a command returns. `merged`: an identical job was already
@@ -1599,7 +1627,7 @@ export type TaskQuestion = {
   assumed: string | null; assumed_at: number | null; until: number | null;
 };
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom" | "digest";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "blocker_cycle" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom" | "digest" | "workspace";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
@@ -1613,6 +1641,15 @@ export type NeedsYouRow = {
   escalated?: boolean;
   /** A day's Mend digest (ADR 0315): its first entries, how many more, and the Tasks Mend filed. */
   digest?: MendDigest;
+  /** An agent's request to approve a project folder for a workspace, approved or declined here (ADR 0386). */
+  approval?: WorkspaceRequest;
+};
+/** An agent's use_workspace for a folder this device has not approved for that workspace (ADR 0386). */
+export type WorkspaceRequest = {
+  id: string; workspace: string; folder: string; file: string;
+  session: string | null; client: string | null; asked_at: number;
+  /** Other workspaces whose roots the folder would share once approved. */
+  overlaps: string[];
 };
 export type MendDigest = {
   day: string;
@@ -1641,6 +1678,17 @@ export function dismissNeedsYouRows(rows: Pick<NeedsYouRow, "id" | "workspace">[
   return fetchAPI<{ dismissed: number }>("/api/tasks/needs-you/dismiss", {
     method: "POST", body: JSON.stringify({ rows: rows.map(({ id, workspace }) => ({ id, workspace })) }),
   });
+}
+
+/** Approve an agent's workspace request: what `imprint workspace use` does in its folder (ADR 0386). */
+export function approveWorkspaceRequest(id: string, allowOverlap: boolean) {
+  return fetchAPI<{ workspace: string; project: string; file: string; root_added: boolean; overlaps: string[] }>(
+    `/api/workspace/requests/${encodeURIComponent(id)}/approve`, { method: "POST", body: JSON.stringify({ allow_overlap: allowOverlap }) });
+}
+/** Decline an agent's workspace request: it is forgotten and nothing changes (ADR 0386). */
+export function declineWorkspaceRequest(id: string) {
+  return fetchAPI<{ workspace: string; folder: string; declined: boolean }>(
+    `/api/workspace/requests/${encodeURIComponent(id)}/decline`, { method: "POST", body: "{}" });
 }
 
 /** The workspace's Board by status, filtered, with what every filter offers. */
@@ -1718,6 +1766,7 @@ export type DispatchStatus = {
   refine: boolean;
   /** Why it starts nothing now although it is on, such as the daily limit. */
   held: string | null;
+  claim_hold?: string | null;
   /** Sessions started today against `dispatch.daily_limit`, and `dispatch.concurrency`; an older API omits it. */
   limits?: { today: number; daily: number; concurrency: number };
   /** The clients the person unticked (dispatch.excluded_clients), also those this device cannot start right now. */
@@ -1758,6 +1807,7 @@ export type DispatchStatus = {
     since?: number | null; age?: number; workspace: string; project?: string | null; device?: string | null;
     /** A not-landed Task's reason and what to do about it; the strip groups symptoms alike in both. */
     cause?: string | null; action?: string | null;
+    links?: { label: string; url: string }[];
   }[];
   /** Role switches marked temporary on this device, with what restores them (ADR 0331); an older API omits it. */
   stopgaps?: { role: DispatchRole; previous: "on" | "off"; current: "on" | "off"; until_kind: "tasks" | "commits" | "date";
@@ -1765,9 +1815,14 @@ export type DispatchStatus = {
   /** This device's gh calls and the GitHub budget left (ADR 0326); an older API omits it. */
   github?: GitHubBudget;
 };
-/** ``refresh`` checks the clients again, as the strip does when it first opens. */
-export function getDispatch(refresh = false) {
-  return fetchAPI<DispatchStatus>(`/api/tasks/dispatch${refresh ? "?refresh=true" : ""}`);
+/** The Dispatcher's status, from the clients' last check. */
+export function getDispatch() {
+  return fetchAPI<DispatchStatus>("/api/tasks/dispatch");
+}
+/** The status after checking the clients again, as the strip does when it first opens: a POST
+ * that needs the launch secret, since a check runs each client (ADR 0367). */
+export function refreshDispatch() {
+  return fetchAPI<DispatchStatus>("/api/tasks/dispatch/refresh", { method: "POST" });
 }
 /** What a switch answers: the switch's own state, not the whole status (ADR 0337). An older API
  * answers with the whole status, which holds these too. */

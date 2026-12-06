@@ -96,7 +96,16 @@ data, a CI job retagging after a merge, your own UI, or a quick `curl` to see
 what's in memory.
 
 :::note
-The dashboard API supports loopback access. It validates the connection address, Host and browser Origin; there is no authenticated remote dashboard mode. Routes that act for the person (prompt answers, hosted session start/stop/messages, Dispatcher switch/stop, Ready for pickup, remote answer/message/stop) also require the per-launch `X-Imprint-Dashboard` secret that only the desktop app or `imprint ui open` holds and hands to the page out-of-band ([ADR 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)); read-only routes need no secret.
+The dashboard API supports loopback access.
+It validates the connection address and Host, and refuses every request that carries an Origin other than the dashboard's own, `http://` followed by the Host the request was sent to: such a request, which includes every browser request with a method other than GET or HEAD from a page on another port of this machine, gets 403 and no CORS grant ([ADR 0355](adr/0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md)).
+It also refuses, on every route and with or without an Origin, every request a browser marks with a `Sec-Fetch-Site` other than `same-origin` or `none`, such as `cross-site` or `same-site` ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)).
+Three requests from another site pass: those from a development origin the launcher names, the browser extension's requests to the capture API under `/api/browser/`, which name the extension and which its own checks judge, and a link that opens one of the dashboard's pages (never an address under `/api/`).
+Clients that are not browsers, such as the CLI and `curl`, send no `Sec-Fetch-Site` and are judged by the other checks.
+No GET route changes state or exports data: the export download, the WSL probe and the Dispatcher's client check are POSTs. Two GETs still run a client's program when their hourly answer has expired: `/api/tasks/dispatch` (the clients' check) and `/api/agents/hosted/models`.
+A dashboard development server's origin is accepted only when the API is started with `--dev --dev-origin <origin>` ([building](building.md#dashboard-development)).
+Every response, refusals included, carries `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`, so only a page of the dashboard's own origin may show it in a frame ([ADR 0359](adr/0359-no-page-of-another-origin-may-frame-the-dashboard.md)).
+There is no authenticated remote dashboard mode.
+Routes that act for the person also require the per-launch `X-Imprint-Dashboard` secret that only the desktop app or `imprint ui open` holds and hands to the page out-of-band ([ADR 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)): prompt answers, hosted session start/stop/messages, remote answer/message/stop, every Board write, core memory and Organize decisions, skill changes, pairing and sync, settings other than `desktop.*`, updates, the person's messages to running sessions, and queued commands, new or retried, that change settings, pairing or sync, wipe, migrate or switch workspaces, change WSL profiles or connect clients ([ADR 0344](adr/0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md)), the export download ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)), approving or declining an agent's `use_workspace` request and adding, removing or restoring a workspace's roots ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)); read-only routes need no secret.
 The desktop app re-attaches the fragment on reload so those writes keep working there; a browser tab that lost it stays readable and says how to reopen ([ADR 0330](adr/0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md)). The WIP `/api/browser/*` router additionally admits an explicitly paired Chrome extension with workspace-bound credentials; it does not change general dashboard access. The supported launcher disables proxy-header interpretation. Container mode explicitly permits NAT peers and relies on host ports published on `127.0.0.1` plus a trusted container network. Host/Origin headers can be forged by a remote HTTP client, so they do not replace network isolation. TLS alone does not add authentication.
 :::
 
@@ -162,7 +171,7 @@ Dashboard statistics, summary, overview and graph requests against a collection 
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/search` | Hybrid search. Filters: `q` (1–4,000 chars), `project`, `type`, `limit` (1–50), `mode` (`hybrid`/`semantic`). |
+| GET | `/api/search` | Hybrid search. Filters: `q` (1–4,000 chars), `project`, `type`, `limit` (1–50), `mode` (`hybrid`/`semantic`). Returns `nodes` and `notes`: when the query cannot be embedded, hybrid search returns exact-term matches with a `Semantic channel unavailable` note, and semantic search without the downloaded model answers 503 ([ADR 0356](adr/0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md), [ADR 0357](adr/0357-read-tools-never-download-the-embedding-model.md)). |
 | GET | `/api/neighbors` | KNN over embeddings. `?id=<memory_id>&k=10`. |
 | GET | `/api/memory/{id}` | Full payload for a single memory. |
 | GET | `/api/nodes` | Graph node list (positions + clusters) for visualization. |
@@ -198,10 +207,10 @@ curl -s "http://localhost:8420/api/search?q=chunking&project=imprint&type=decisi
 |---|---|---|
 | GET | `/api/core` | Every core memory, guidelines and records, each with its `tier` (`guideline` or `record`), `amends` (the guideline a proposed rewrite replaces, or empty) and `covers` (the records a guideline generalises); `budget` and `used` are the session's estimated tokens and those the guidelines for every project take ([ADR 0129](adr/0129-core-memories-are-user-approved-and-start-every-session.md), [ADR 0143](adr/0143-agents-receive-generalised-guidelines-core-memories-are-kept-as-records.md)). |
 | POST | `/api/core` | A guideline the user wrote: `{text, kind, scope, covers?}`, active at once; `covers` lists the records it was made from. |
-| PATCH | `/api/core/{id}` | Edit `text`, `kind` or `scope`, or set `state` to `active` (approve, restore) or `retired`. `state: "proposed"` returns a guideline an agent or Organize proposed to the proposals, unapproved (an undo); one the user wrote is refused with 400 ([ADR 0136](adr/0136-review-pages-use-paged-tabs-and-decisions-reopen.md)), and so is any record. Approving a rewrite retires the guideline it amends, and undoing that approval restores it. |
+| PATCH | `/api/core/{id}` | Edit `text`, `kind` or `scope`, or set `state` to `active` (approve, restore) or `retired`. `state: "proposed"` returns a guideline an agent or Organize proposed to the proposals, unapproved (an undo); one the user wrote is refused with 400 ([ADR 0136](adr/0136-review-pages-use-paged-tabs-and-decisions-reopen.md)), and so is any record. Approving a rewrite retires the guideline it amends, and undoing that approval restores it. `updated_at`, the version the change was decided on (the core memory's `updated_at` as `GET /api/core` gave it), makes the change apply only to that version: once the core memory has changed, nothing is written and the answer is 409 `{error, code: "changed", memory}` with the version held now, for a new decision ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)). The dashboard sends it with every approval and restore; a number is required, 400 otherwise. |
 | POST | `/api/core/{id}/resolve` | Settle a newer record's `conflicts` with older records: `{keep: "newer"}` retires the older ones, `"older"` retires this one, `"both"` dismisses them, and `"open"` undoes a settlement, restoring what it retired. Returns `{changed: [...]}` ([ADR 0144](adr/0144-newer-core-memories-that-contradict-older-ones-wait-for-the-user.md)). A rewrite that contradicts an approved guideline is settled by approving or rejecting it. |
 | GET | `/api/organize` | Project profiles, placement proposals (moved automatically ones as `auto`; a conversation's carries its first question as `title`), the last organize run and `background` (`organize.background`, `organize.auto_move`, the last background pass) ([ADR 0130](adr/0130-reorganization-is-proposed-by-a-background-job-and-reviewed.md)). The job itself is `POST /api/commands/organize` (`{no_model: true}` to skip the local model). |
-| POST | `/api/organize/decide` | `{workspace, items: [{origin, source}], accept}`: move (a placement rule) or keep proposals. |
+| POST | `/api/organize/decide` | `{workspace, items: [{origin, source, updated_at?}], accept}`: move (a placement rule) or keep proposals. Returns `{decided, failed: [{origin, source, error, code?}]}`. An item with `updated_at`, the proposal's version as `GET /api/organize` gave it, is decided only while the proposal is still that version; otherwise it is in `failed` with `code: "changed"` and stays pending ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)). The dashboard sends it with every move. |
 | POST | `/api/organize/undo` | `{workspace, items: [{origin, source}]}`: move sources Organize moved by itself back, and keep them there ([ADR 0133](adr/0133-strong-placements-apply-by-themselves.md)). |
 | POST | `/api/organize/reopen` | `{workspace, items: [{origin, source}]}`: return moved (`accepted`) or kept (`rejected`) proposals to review. A move is taken back first, holding the ingestion lock without waiting, so it fails while another job holds it. Returns `{reopened, failed: [{origin, source, error}]}`; pending proposals and moves Organize made by itself (use `undo`) are refused in `failed` ([ADR 0136](adr/0136-review-pages-use-paged-tabs-and-decisions-reopen.md)). |
 | GET | `/api/recordings` | Recordings, newest first ([ADR 0131](adr/0131-meetings-are-recorded-by-channel-and-transcribed-locally.md)). |
@@ -232,6 +241,8 @@ The active workspace's [Tasks](tasks.md) ([ADRs 0208-0212](adr/0208-agents-track
 | GET | `/api/tasks/inbox` | `{workspace, comments, review}`: unread comments agents or the Dispatcher addressed to the user, from every workspace, each naming its `workspace`; Tasks in Review on the active workspace, which `workspace` names. |
 | POST | `/api/tasks/inbox/read` | `{ids, workspace?}`: mark those comments read, in `workspace` (default the active one). |
 | PUT | `/api/tasks/autonomy` | `{value}`: `off`, `stale` or `ready` for this workspace. |
+| GET | `/api/tasks/dispatch` | This device's Dispatcher for the active workspace, as the Board's strip shows it, from the clients' last check ([ADR 0220](adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)). |
+| POST | `/api/tasks/dispatch/refresh` | The same status after checking the clients again, which runs each client's program; the strip asks for it when it opens on a page that holds the secret ([ADR 0222](adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md), [ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)). |
 
 ### Reminders, timers and scheduled jobs
 
@@ -263,10 +274,12 @@ Device-local entries the dashboard API's scheduler fires ([ADR 0158](adr/0158-re
 | GET | `/api/device` | Current device ID/name/OS, process working directory and workspace. |
 | GET | `/api/workspaces` | List all workspaces + active one. |
 | GET | `/api/workspace/roots?workspace=NAME` | Approved roots and purge exclusions for one workspace. |
-| POST | `/api/workspace/roots` | Add/remove a root or restore an exclusion. JSON: workspace, path, action; add accepts explicit boolean `allow_overlap`. |
+| POST | `/api/workspace/roots` | Add/remove a root or restore an exclusion. JSON: workspace, path, action; add accepts explicit boolean `allow_overlap`. Requires the dashboard secret ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)). |
 | POST | `/api/sources/purge` | Preview by default. JSON: target, workspace, kind (`path`/`source`), recursive, apply. Apply requires an explicit workspace and boolean confirmation. |
 | POST | `/api/workspace/switch` | Switch the active workspace, registering it if new. Body: `{"workspace": "..."}`. Invalid names return 400. |
 | POST | `/api/workspace/create` | Register a workspace without switching to it. Body: `{"name": "..."}`. Invalid names return 400. |
+| POST | `/api/workspace/requests/{id}/approve` | The person approves an agent's `use_workspace` request from Needs you: what `imprint workspace use` does in its folder. JSON: `allow_overlap` (boolean) confirms sharing with other workspaces' roots. 404 once it is gone; 400 when sharing is unconfirmed. Requires the dashboard secret ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)). |
+| POST | `/api/workspace/requests/{id}/decline` | The person declines an agent's `use_workspace` request: it is forgotten and nothing changes. 404 once it is gone. Requires the dashboard secret. |
 
 ### CLI commands (async jobs)
 
@@ -279,7 +292,7 @@ already waiting: `job_id` is that job and nothing new is queued
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/wsl` | WSL distributions and, per WSL target, the client's default-user profile and whether it is enrolled (`imprint wsl list --json`). Probing can start stopped distributions. On a runtime that is not Windows: `{"supported": false, "platform"}` without probing. 502 when the CLI fails. |
+| POST | `/api/wsl` | WSL distributions and, per WSL target, the client's default-user profile and whether it is enrolled (`imprint wsl list --json`). Probing can start stopped distributions, so it is a POST ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)). On a runtime that is not Windows: `{"supported": false, "platform"}` without probing. 502 when the CLI fails. |
 | GET | `/api/commands` | The Commands page catalog (`imprint/commands.py`): each command's label, group, fields and confirmation, plus `clients` from `imprint clients --json`. 502 when the CLI cannot list them. |
 | POST | `/api/commands/{command}` | Enqueue a command. See below for the allowlist. |
 | GET | `/api/queue` | Active + queued + recent jobs, and `background`: background LLM tagging's state, the memories waiting for it and its running or latest run ([queue](queue.md#http-api)). Each job carries `label`, `params` and `workspace`: its name and arguments in the command catalog's words (`commands.describe`). |
@@ -310,7 +323,7 @@ already waiting: `job_id` is that job and nothing new is queued
 | GET | `/api/jobs/{id}` | Job status + exit code, named like the queue's jobs. |
 | GET | `/api/jobs/{id}/stream` | SSE stream of live stdout/stderr. |
 | POST | `/api/jobs/{id}/cancel` | SIGTERM the job (SIGKILL after 3 s). |
-| POST | `/api/jobs/{id}/retry` | Queue a finished job again with the same command, arguments and workspace; an identical waiting job absorbs it (ADR 0068). |
+| POST | `/api/jobs/{id}/retry` | Queue a finished job again with the same command, arguments and workspace; an identical waiting job absorbs it (ADR 0068). A job only the person queues (see `/api/commands/{command}`) needs the dashboard's secret (ADR 0344). |
 
 **Allowlisted commands:** the catalog's (`learn`, `ingest`, `refresh`,
 `ingest-url`, `refresh-urls`, `retag`, `scrub`, `upkeep`, `sync`, `connect`, `disconnect`,
@@ -333,9 +346,12 @@ roots would refuse is rejected before anything is queued, with 409
 `{"error", "code": "root_not_approved", "workspace", "root", "overlaps"}`:
 `root` is the directory to approve (the path, or a file's folder) and
 `overlaps` lists other workspaces whose roots it shares. A workspace without
-roots binds its first ingest as usual. The dashboard offers to add `root`
+roots binds its first ingest only when the request carries the dashboard
+secret; without it, a `dir` gets the same 409 and CLI argv sent as `args`
+gets 403 `{"error", "code": "first_root_not_confirmed", "workspace"}`, as does
+a retry ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)). The dashboard offers to add `root`
 through `POST /api/workspace/roots` (confirming any sharing) and submits the
-job again. CLI argv sent as `args` is checked when the job runs, like a direct
+job again. CLI argv sent as `args` is otherwise checked when the job runs, like a direct
 CLI call. See [workspaces](workspaces.md#approved-roots-and-sharing).
 
 ```bash
@@ -368,12 +384,12 @@ record is gone) or the prompt has ended.
 |---|---|---|
 | POST | `/api/sync/export` | Write a snapshot bundle to a server-side path. |
 | POST | `/api/sync/import` | Restore from a server-side bundle path. |
-| GET | `/api/sync/export/download` | Stream a zipped snapshot to the browser. |
+| POST | `/api/sync/export/download` | Stream a zipped snapshot of the active workspace as a download. Needs the dashboard's secret; the dashboard fetches it and saves the answer ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)). |
 | POST | `/api/sync/import/upload` | Multipart upload of a zip bundle. |
 | POST | `/api/sync/serve` | SSE stream: serve one workspace for live sync. JSON body (all optional): `workspace` (an existing workspace; default: active, captured at start), `direction` = `both` \| `send` \| `receive` (default `both`) and `relay` (host, default: the public relay). Invalid values return 400. A POST with a JSON body so a cross-site page cannot start a session. |
 | POST | `/api/sync/receive` | SSE stream: join a served room. Body: `{"code"}` — the share code the serving side shows, `<room>-<pin>`, on its own or behind `<host>/` or `wss://<host>/` — plus optional `workspace` (default: active; a new name is created when data arrives) and `direction` = `receive` (default) \| `both` \| `send`. A send-only receive needs an existing workspace. |
 | POST | `/api/sync/cancel` | Cancel an active peer-sync session by `session_id`. |
-| POST | `/api/sync/approve` | Resolve a pending sync decision. Body: `{"session_id": "...", "decision": "accept" \| "trust" \| "reject"}`. Serving: answers `approval_required` (`trust` also remembers the device). Joining: answers `confirm_push` (`accept` sends the workspace, anything else skips the push). |
+| POST | `/api/sync/approve` | Resolve a pending sync decision. Body: `{"session_id": "...", "decision": "accept" \| "reject"}`. Serving: answers `approval_required` (`trust`, which dashboards of earlier releases send, accepts that session only). Joining: answers `confirm_push` (`accept` sends the workspace, anything else skips the push). |
 | GET | `/api/desktop-learn/history` | Previously-indexed Claude Desktop / ChatGPT Desktop export zips (SHA-keyed). |
 | POST | `/api/desktop-learn/scan` | One-shot Downloads scan for new desktop-app conversation exports. Body (optional): `{"paths": ["/extra/dir", ...]}`; extra folders must be inside the workspace's approved roots (ADR 0034). Returns the structured scan result used by the dashboard. |
 
@@ -382,7 +398,7 @@ Live peer sync runs the same sessions as `imprint sync` (one implementation,
 status events, `serve` emits `room` (`code`, `target` — what the other
 machine enters: the code, behind the relay address unless it is the default —
 `room_id`, `pin`, `relay`, `workspace` and the `pull`/`push` grant peers
-receive), `approval_required` / `auto_accepted` / `trusted`, `peer_connected`
+receive), `approval_required`, `peer_connected`
 and `refused` (`request`: `pull` \| `push`) when its direction policy turns a
 peer's request down; `receive` emits `session` (`session_id`, `workspace`),
 `peer_connected` (the serving device), `confirm_push` (`workspace` and the
@@ -534,6 +550,7 @@ The [Chrome extension](browser-extension.md) uses credential-free local
 capture routes. Requests require a loopback peer, loopback Host and
 `X-Imprint-Extension-Id: ID`. Submissions require Origin to match
 `chrome-extension://ID`. GETs can omit it. See [ADR 0185](adr/0185-local-chrome-capture.md).
+A request a browser marks as from another site reaches these routes only when it names the extension, by that header or by its Origin ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)).
 
 | Method | Path | Purpose |
 | --- | --- | --- |

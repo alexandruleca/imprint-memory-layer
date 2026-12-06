@@ -30,6 +30,9 @@ func SetupCodex(backend func() backendPaths) {
 
 	// Step 1: MCP server registration.
 	output.Info("Checking Codex MCP registration...")
+	// Codex starts stdio MCP servers with a short default env allowlist, so
+	// Dispatched runs must name the session pins in env_vars or the server
+	// would miss IMPRINT_DISPATCH_RUN and get the core tool list (T-y91xj).
 	spec := map[string]any{
 		"command": bp.VenvPython,
 		"args":    []any{"-m", "imprint"},
@@ -37,6 +40,7 @@ func SetupCodex(backend func() backendPaths) {
 			"PYTHONPATH":       bp.ProjectDir,
 			"IMPRINT_DATA_DIR": bp.DataDir,
 		},
+		"env_vars": []any{"IMPRINT_WORKSPACE", "IMPRINT_DISPATCH_RUN", "IMPRINT_DISPATCH_DEADLINE"},
 	}
 	added, err := tomlutil.EnsureMCPServer(codexPath, "imprint", spec)
 	if err != nil {

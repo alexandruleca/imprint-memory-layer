@@ -45,7 +45,7 @@ context and model startup costs are part of the treatment. Code is returned,
 not executed: this is not a coding-success benchmark.
 
 Trials are fresh sessions, paired by task/repetition, counterbalanced in mode
-order, and scheduled with a recorded random seed. A single ONNX/MCP process at a
+order, and scheduled with a recorded random seed. A single embedding/MCP process at a
 time protects laptop memory. Total worker count is recorded. End-to-end wall
 latency includes client/MCP startup; local retrieval timings run serially after
 an explicitly recorded model-load/first-query measurement.
@@ -168,6 +168,28 @@ python scripts/benchmark_comparison.py benchmark/published/BEFORE benchmark/publ
 ```
 
 Both token/cost and retrieval aggregates were recalculated independently from the sanitized published rows and matched the raw-run report exactly. All 51 frozen source hashes and 180 raw usage ledgers were audited. Private CLI event streams and machine-specific paths remain outside the publication bundle.
+
+## Retrieval with the llama.cpp embedder
+
+On 2026-12-05 the retrieval half was measured again with the embedder Imprint ships, `Qwen3-Embedding-0.6B-Q8_0.gguf` on llama.cpp (ADR 0086). The corpus, queries and seed were unchanged. The task study was not rerun, so `BENCHMARK.md` keeps its token tables from 2026-10-23, and only its retrieval section now cites this bundle. Evidence: `benchmark/published/retrieval-20261205T145304Z/`.
+
+Two protocol changes:
+
+- **Every timed search embeds its query anew.** Since `dda2e954`, Imprint keeps a repeated query's vector. Without clearing it, four of the five repeats per mode would have timed a dictionary lookup.
+- **The report times the embedding apart.** Each row has `embedMs`, and the summary gives embedding and ranking percentiles. The manifest records the model file, llama.cpp's threads and the device it ran on.
+
+| Mode | Recall@5 | MRR@10 | nDCG@10 | p50 | p95 | p99 | Ranking p50 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| semantic | 0.774 | 0.843 | 0.742 | 235.5 ms | 317.0 ms | 366.7 ms | 40.3 ms |
+| hybrid | 0.786 | 0.843 | 0.751 | 319.0 ms | 451.6 ms | 537.2 ms | 121.4 ms |
+
+What this shows:
+
+- **Quality.** Paired per query against the ONNX run (42 queries), no difference is distinguishable from zero. Semantic nDCG@10 moved -0.040 (95% interval -0.101 to 0.025), with 18 queries worse and 14 better.
+- **Latency.** On the CPU, the query embedding is about 193 ms of every search. Hybrid ranking takes 121 ms on 297 passages. Of that, the lexical channel's Qdrant scrolls and exact counts are 57 ms, the vector query 24 ms and fusion 20 ms.
+- **Semantic mode** fetches 256 candidates with payloads to show 10.
+
+The [memory lifecycle evaluation](evaluation/memory-lifecycle.md) times the same stages at 100,000 memories.
 
 ## Recall lookups
 

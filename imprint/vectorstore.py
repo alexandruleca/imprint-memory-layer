@@ -24,6 +24,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 import uuid
@@ -59,6 +60,52 @@ class EmbeddingProfileError(ValueError):
         self.collection = collection
 
 
+class CollectionUnavailableError(RuntimeError):
+    """Qdrant does not list a collection whose files are in the storage
+    Imprint runs it on. Qdrant skips a collection it cannot load, and
+    creating one of the same name would replace its directory, so Imprint
+    stops instead (docs/evaluation/reliability.md), unless the folder never
+    held a point (``_never_written``)."""
+
+    def __init__(self, collection: str, path: Path):
+        super().__init__(
+            f"Qdrant did not load collection {collection!r}, but its files are at {path}. "
+            f"Imprint will not create a new one over them. Check {qdrant_runner._log_file()} "
+            "for why Qdrant skipped it. Stop Qdrant (`imprint server stop`), move that folder "
+            "under data/qdrant_set_aside, start Qdrant again, then for notes run "
+            "`imprint restore --notes --apply`.")
+        self.collection = collection
+        self.path = path
+
+
+def _unloaded_on_disk(collection: str) -> Path | None:
+    """The folder of a collection Qdrant did not list, when it is in the
+    storage of the Qdrant Imprint runs; never for a remote server."""
+    if qdrant_runner.DISABLE_SPAWN:
+        return None
+    path = qdrant_runner._storage_dir() / "collections" / collection
+    return path if path.exists() else None
+
+
+def _never_written(path: Path) -> bool:
+    """Whether a collection folder Qdrant skipped never held a point. Qdrant
+    logs a write in its shard's WAL before acknowledging it, and a segment
+    holding points has its segment.json; a creation cut short (Qdrant died
+    under a file-size limit) leaves neither."""
+    return not any(path.glob("*/wal/*")) and not any(path.glob("*/segments/*/segment.json"))
+
+
+def _set_aside(path: Path) -> Path:
+    """Move a collection folder out of Qdrant's storage, kept for inspection."""
+    target = path.parents[2] / "qdrant_set_aside" / f"{path.name}-{time.strftime('%Y%m%d-%H%M%S')}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(path), str(target))
+    logging.getLogger(__name__).warning(
+        "Qdrant skipped collection %r, whose creation stopped before it held anything: "
+        "its folder is now %s, and Imprint creates the collection again", path.name, target)
+    return target
+
+
 # ── Client + schema ─────────────────────────────────────────────
 def _get_client() -> QdrantClient:
     """Connect to the local Qdrant server. The runner auto-spawns it
@@ -72,8 +119,7 @@ def _get_client() -> QdrantClient:
     global _client
     if _client is not None:
         return _client
-    host, port = qdrant_runner.ensure_running()
-    _client = QdrantClient(host=host, port=port, prefer_grpc=False, timeout=30.0)
+    _client = qdrant_runner.client(timeout=30.0)
     return _client
 
 
@@ -120,6 +166,11 @@ def _ensure_collection(workspace: str | None = None) -> tuple[QdrantClient, str]
 
     with qdrant_runner.creating_collections():
         if coll not in {c.name for c in client.get_collections().collections}:
+            unloaded = _unloaded_on_disk(coll)
+            if unloaded is not None:
+                if not _never_written(unloaded):
+                    raise CollectionUnavailableError(coll, unloaded)
+                _set_aside(unloaded)
             client.create_collection(
                 collection_name=coll,
                 vectors_config={
@@ -224,7 +275,7 @@ def _stored_versions(client, coll: str, records: list[dict], *, redacted_only: b
     wanted, found, offset = {_position(r) for r in records}, {}, None
     while True:
         points, offset = client.scroll(collection_name=coll, scroll_filter=qm.Filter(must=must), limit=_SCAN_BATCH,
-                                       offset=offset, with_payload=["content", "project", "source", "chunk_index"],
+                                       offset=offset, with_payload=["_mid", "content", "project", "source", "chunk_index"],
                                        with_vectors=False)
         for point in points:
             if _position(point.payload or {}) in wanted:
@@ -266,12 +317,17 @@ def _retire_superseded(client, coll: str, records: list[dict], workspace: str) -
     """Delete the stored versions that stored ``records`` redact further."""
     from .redaction import redacted, supersedes
     records = [r for r in records if redacted(r["content"])]
-    retired = [point.id for position, points in _stored_versions(client, coll, records, redacted_only=False).items()
+    retired = [point for position, points in _stored_versions(client, coll, records, redacted_only=False).items()
                for point in points
                if any(_position(r) == position and supersedes(r["content"], (point.payload or {}).get("content", ""))
                       for r in records)]
     if retired:
-        client.delete(collection_name=coll, points_selector=qm.PointIdsList(points=retired), wait=True)
+        from . import note_journal
+        from .workspace_policy import write_guard
+        with write_guard([], workspace):
+            note_journal.forget([(point.payload or {}).get('_mid', '') for point in retired], workspace)
+            client.delete(collection_name=coll, points_selector=qm.PointIdsList(points=[point.id for point in retired]),
+                          wait=True)
         with _cache_lock:
             _id_caches.pop(coll, None)
         _wal_log("supersede", workspace=workspace, count=len(retired))
@@ -363,6 +419,21 @@ def _live_existing_ids(client, collection: str, memory_ids: Iterable[str]) -> se
     return existing
 
 
+def _journal_existing_notes(client, collection: str, memory_ids: Iterable[str], workspace: str | None) -> None:
+    """Repair a journal write on retry without reconstructing the stored payload."""
+    from . import note_journal
+    from .workspace_policy import write_guard
+    missing = note_journal.unrecorded(memory_ids, workspace)
+    if not missing:
+        return
+    with write_guard([], workspace):
+        for start in range(0, len(missing), 256):
+            points = client.retrieve(collection_name=collection,
+                                     ids=[_point_uuid(mid) for mid in missing[start:start + 256]],
+                                     with_payload=True, with_vectors=False)
+            note_journal.upsert((point.payload or {} for point in points), workspace)
+
+
 def _tagged_at(client, collection: str, memory_ids: Iterable[str]) -> dict[str, float]:
     """The classification stamp of each requested memory that exists (0 when
     it was never tagged after creation)."""
@@ -377,7 +448,8 @@ def _tagged_at(client, collection: str, memory_ids: Iterable[str]) -> dict[str, 
     return stamps
 
 
-def set_classifications(client, collection: str, updates: list[tuple[str, dict, str]]) -> None:
+def set_classifications(client, collection: str, updates: list[tuple[str, dict, str]],
+                        workspace: str | None = None) -> None:
     """Store tags, and an LLM type when there is one, from tagging existing points.
 
     ``tagged_at`` moves past both now and the stamp it replaces, so this
@@ -388,12 +460,16 @@ def set_classifications(client, collection: str, updates: list[tuple[str, dict, 
     if not updates:
         return
     previous = {}
+    mids = {}
     ids = [point_id for point_id, _, _ in updates]
     for start in range(0, len(ids), 256):
         for point in client.retrieve(collection_name=collection, ids=ids[start:start + 256],
-                                     with_payload=["tagged_at"], with_vectors=False):
+                                     with_payload=["_mid", "tagged_at"], with_vectors=False):
             previous[str(point.id)] = float((point.payload or {}).get("tagged_at") or 0)
+            if (point.payload or {}).get('_mid'):
+                mids[str(point.id)] = point.payload['_mid']
     now = time.time()
+    from . import note_journal
     for point_id, tags, kind in updates:
         payload: dict = {"tags": _normalize_tags(tags), "tagged_at": max(now, previous.get(str(point_id), 0.0) + 0.001),
                          "tag_pending": False}
@@ -401,6 +477,9 @@ def set_classifications(client, collection: str, updates: list[tuple[str, dict, 
             payload["type"] = kind
             payload["llm_tagged"] = True
         client.set_payload(collection_name=collection, payload=payload, points=[point_id])
+        mid = mids.get(str(point_id))
+        if mid:
+            note_journal.patch(mid, payload, workspace)
 
 
 def _classification(record: dict) -> dict:
@@ -428,11 +507,16 @@ def store(
     source_path: str = "",
     workspace: str | None = None,
     tag_pending: bool = False,
+    *,
+    origin: str = "agent-store",
 ) -> str:
     """Store a single memory. Returns the 16-hex logical id.
 
     ``tag_pending`` puts the memory on the background LLM tagging backlog
     (ADR 0067); storing paths that defer LLM tagging set it.
+    ``origin`` is the write path (ADR 0372): only Imprint callers set it;
+    MCP/chat keep the default ``agent-store`` and cannot change it through
+    source metadata.
 
     New optional fields for document/URL ingestion:
         source_type: "file" | "url" | "ocr" | "" (legacy)
@@ -451,12 +535,15 @@ def store(
     client, coll = _ensure_collection(workspace)
     memory_id = _make_id(content, project, source)
     if memory_id in _live_existing_ids(client, coll, [memory_id]):
+        _journal_existing_notes(client, coll, [memory_id], workspace)
         _retire_superseded(client, coll, [{**note, "content": content}], workspace)
         return memory_id
 
     _wal_log("store", workspace=workspace, id=memory_id, project=project, source=source, type=type)
 
     vector = embeddings.embed_document(content)
+    from . import device, origin as write_origin
+    stamped = origin if origin in write_origin.ORIGINS else 'agent-store'
     payload = {
         "_mid": memory_id,
         "content": content,
@@ -475,9 +562,9 @@ def store(
         "chunk_index": chunk_index,
         "source_mtime": source_mtime,
         "timestamp": time.time(),
+        "origin": stamped,
         **({"tag_pending": True} if tag_pending else {}),
     }
-    from . import device
     payload = device.prepare(payload)
     _persist_points(client, coll, [
             qm.PointStruct(
@@ -536,9 +623,12 @@ def _upsert_chunked(client, coll: str, points: list) -> None:
 
 
 def _persist_points(client, coll, points, workspace):
+    from . import note_journal
     from .workspace_policy import write_guard
-    with write_guard([point.payload or {} for point in points], workspace):
+    payloads = [point.payload or {} for point in points]
+    with write_guard(payloads, workspace):
         _upsert_chunked(client, coll, points)
+        note_journal.upsert(payloads, workspace)
 
 
 def store_batch(records: list[dict], workspace: str | None = None, *, force: bool = False, imported: bool = False) -> tuple[int, int]:
@@ -570,14 +660,18 @@ def _store_redacted(records: list[dict], workspace: str | None, *, force: bool =
         for r in records))
 
     new_records = []
+    existing_notes = []
     pending_ids = set()
     for r in records:
         mid = _make_id(r["content"], r.get("project", ""), r.get("source", ""), r.get("chunk_index"))
-        if mid not in existing and mid not in pending_ids:
-            r = {**r, "_mid": mid}
+        if mid in existing:
+            if "source_format" not in r:
+                existing_notes.append(mid)
+        elif mid not in pending_ids:
             pending_ids.add(mid)
-            new_records.append(r)
+            new_records.append({**r, "_mid": mid})
 
+    _journal_existing_notes(client, coll, existing_notes, workspace)
     if not new_records:
         _retire_superseded(client, coll, records, workspace)
         return 0, len(records)
@@ -594,6 +688,7 @@ def _store_redacted(records: list[dict], workspace: str | None, *, force: bool =
 
     points: list[qm.PointStruct] = []
     now = time.time()
+    from . import origin as write_origin
     for r, vec in zip(new_records, vectors):
         tags = _normalize_tags(r.get("tags"))
         # If topics are empty and zero-shot is available, fill from vector.
@@ -623,6 +718,7 @@ def _store_redacted(records: list[dict], workspace: str | None, *, force: bool =
             "source_size": r.get("source_size", 0),
             "source_path": r.get("source_path", ""),
             "timestamp": now,
+            "origin": write_origin.for_write(r, imported=imported),
             "llm_tagged": bool(r.get("llm_tagged", False)),
             **({"tag_pending": True} if r.get("tag_pending") else {}),
             **{key: r[key] for key in SPAN_FIELDS if key in r},
@@ -652,6 +748,25 @@ def _store_redacted(records: list[dict], workspace: str | None, *, force: bool =
     return inserted, len(records) - inserted
 
 
+# Replacements of one source take turns through one of these lock files.
+# A source hashes to one of them, so two sources share a file only rarely.
+SOURCE_LOCK_FILES = 256
+# A writer waits this long for another's replacement of the same source,
+# which embeds every changed chunk first.
+SOURCE_LOCK_TIMEOUT = 30 * 60
+
+
+def _replacing(workspace: str, project: str, source: str):
+    """Exclusive, across this device's processes and threads, while one
+    source is stored and pruned. Without it two writers that both stored
+    before either pruned deleted each other's chunks (docs/evaluation/reliability.md).
+    A Qdrant that other devices also write to is not covered."""
+    key = hashlib.sha256('\0'.join((workspace, project, source)).encode('utf-8')).digest()
+    number = int.from_bytes(key[:4], 'big') % SOURCE_LOCK_FILES
+    return qdrant_runner._exclusive(f'locks/source-{number:03d}.lock', f'replace the source {source!r}',
+                                    timeout=SOURCE_LOCK_TIMEOUT)
+
+
 def replace_source(records: list[dict], source: str, project: str,
                    workspace: str | None = None, *, force: bool = False, batch_size: int | None = None,
                    progress: Callable[[int, int], None] | None = None) -> tuple[int, int]:
@@ -659,6 +774,8 @@ def replace_source(records: list[dict], source: str, project: str,
 
     Readers can briefly see old and new chunks. This is not a multi-point
     database transaction. Destructive cleanup is scoped to source AND project.
+    Replacements of one source on this device take turns, so the last one
+    leaves its complete version (``_replacing``).
     Chunks already stored keep their embedding and tags. ``batch_size``
     stores the chunks that many at a time, calling ``progress(done, total)``
     after each batch.
@@ -679,49 +796,81 @@ def replace_source(records: list[dict], source: str, project: str,
         from . import source_memory, source_snapshots
         document, records = source_memory.tighten(document, records)
         source_snapshot = source_snapshots.prepare(document, records, source, project)
-    inserted = skipped = 0
-    step = batch_size or len(records)
-    for start in range(0, len(records), step):
-        added, kept = _store_redacted(records[start:start + step], workspace, force=force)
-        inserted, skipped = inserted + added, skipped + kept
-        if progress:
-            progress(min(start + step, len(records)), len(records))
-    client, coll = _ensure_collection(workspace)
-    ids = list({_point_uuid(_make_id(r["content"], project, source, r.get("chunk_index"))) for r in records})
-    # Refresh provenance even when unchanged chunks reused their embeddings.
-    provenance = {key: records[0][key] for key in
-                  ("source_hash", "source_size", "source_path", "source_mtime", "etag", "last_modified",
-                   "source_device", "source_path_local", "source_relative_path")
-                  if key in records[0]}
-    if provenance:
-        client.set_payload(collection_name=coll, payload=provenance, points=ids, wait=True)
-    if source_snapshot is not None:
-        # Existing vectors/classification stay, while their source version and
-        # offsets follow the newly committed complete source.
-        for start in range(0, len(records), 256):
-            operations = [qm.SetPayloadOperation(set_payload=qm.SetPayload(
-                # Logical IDs normalize outer whitespace. Keep the exact
-                # current slice even when a whitespace-only edit reuses its ID.
-                payload={'content': row['content'], **{key: row[key] for key in
-                         (*SPAN_FIELDS, 'doc_metadata', 'source_type', 'related_projects') if key in row}},
-                points=[_point_uuid(_make_id(row['content'], project, source, row.get('chunk_index')))]))
-                for row in records[start:start + 256]]
-            client.batch_update_points(collection_name=coll, update_operations=operations, wait=True)
-    obsolete = qm.Filter(
-        must=[qm.FieldCondition(key="source", match=qm.MatchValue(value=source)),
-              qm.FieldCondition(key="project", match=qm.MatchValue(value=project))],
-        must_not=[qm.HasIdCondition(has_id=ids)],
-    )
-    # The chunks this device recorded that the new version replaces go on
-    # paired devices too; another device's chunks of its own version stay (ADR 0176).
-    _propagate(workspace, _scroll_matching(client, coll, obsolete, ['_mid', 'recorded_device']), 'own')
-    client.delete(collection_name=coll, points_selector=qm.FilterSelector(filter=obsolete), wait=True)
-    with _cache_lock:
-        _id_caches.pop(coll, None)
-    if source_snapshot is not None:
-        source_snapshots.publish(source_snapshot, workspace)
-    _wal_log("replace_source", workspace=workspace, source=source, project=project, count=len(ids))
+    with _replacing(workspace, project, source):
+        inserted = skipped = 0
+        step = batch_size or len(records)
+        for start in range(0, len(records), step):
+            added, kept = _store_redacted(records[start:start + step], workspace, force=force)
+            inserted, skipped = inserted + added, skipped + kept
+            if progress:
+                progress(min(start + step, len(records)), len(records))
+        client, coll = _ensure_collection(workspace)
+        ids = list({_point_uuid(_make_id(r["content"], project, source, r.get("chunk_index"))) for r in records})
+        # Refresh provenance even when unchanged chunks reused their embeddings.
+        provenance = {key: records[0][key] for key in
+                      ("source_hash", "source_size", "source_path", "source_mtime", "etag", "last_modified",
+                       "source_device", "source_path_local", "source_relative_path")
+                      if key in records[0]}
+        if provenance:
+            client.set_payload(collection_name=coll, payload=provenance, points=ids, wait=True)
+        if source_snapshot is not None:
+            # Existing vectors/classification stay, while their source version and
+            # offsets follow the newly committed complete source.
+            for start in range(0, len(records), 256):
+                operations = [qm.SetPayloadOperation(set_payload=qm.SetPayload(
+                    # Logical IDs normalize outer whitespace. Keep the exact
+                    # current slice even when a whitespace-only edit reuses its ID.
+                    payload={'content': row['content'], **{key: row[key] for key in
+                             (*SPAN_FIELDS, 'doc_metadata', 'source_type', 'related_projects') if key in row}},
+                    points=[_point_uuid(_make_id(row['content'], project, source, row.get('chunk_index')))]))
+                    for row in records[start:start + 256]]
+                client.batch_update_points(collection_name=coll, update_operations=operations, wait=True)
+        obsolete = qm.Filter(
+            must=[qm.FieldCondition(key="source", match=qm.MatchValue(value=source)),
+                  qm.FieldCondition(key="project", match=qm.MatchValue(value=project))],
+            must_not=[qm.HasIdCondition(has_id=ids)],
+        )
+        # The chunks this device recorded that the new version replaces go on
+        # paired devices too; another device's chunks of its own version stay (ADR 0176).
+        _propagate(workspace, _scroll_matching(client, coll, obsolete, _PROPAGATE_FIELDS), 'own')
+        client.delete(collection_name=coll, points_selector=qm.FilterSelector(filter=obsolete), wait=True)
+        with _cache_lock:
+            _id_caches.pop(coll, None)
+        if source_snapshot is not None:
+            source_snapshots.publish(source_snapshot, workspace)
+            _drop_stale_heads(client, coll, source, project, workspace)
+        _wal_log("replace_source", workspace=workspace, source=source, project=project, count=len(ids))
     return inserted, skipped
+
+
+def _held(client, coll, project: str, source: str) -> int:
+    """How many chunks of ``source`` the collection holds under ``project``;
+    a chunk stored without a project counts as the empty project."""
+    in_project = (qm.FieldCondition(key="project", match=qm.MatchValue(value=project)) if project else
+                  qm.Filter(should=[qm.FieldCondition(key="project", match=qm.MatchValue(value="")),
+                                    qm.IsEmptyCondition(is_empty=qm.PayloadField(key="project"))]))
+    return int(client.count(collection_name=coll, count_filter=qm.Filter(must=[
+        qm.FieldCondition(key="source", match=qm.MatchValue(value=source)), in_project]), exact=True).count)
+
+
+def source_chunk_count(project: str, source: str, workspace: str | None = None) -> int:
+    """How many chunks back the snapshot head of ``source`` in ``project``."""
+    client, coll = _ensure_collection(workspace)
+    return _held(client, coll, project, source)
+
+
+def _drop_stale_heads(client, coll, source: str, project: str, workspace: str) -> None:
+    """Now that ``project`` holds ``source``, remove its heads under other
+    projects that no chunk backs. A move interrupted after it published the
+    rehomed head leaves one (``projects._apply_rules``), and it would have
+    every refresh index the source again. A head whose file is gone from
+    disk keeps its snapshot on purpose (ADR 0196) and stays."""
+    from . import source_snapshots
+    for head in source_snapshots.heads_of(source, workspace):
+        if head["project"] == project or head[source_snapshots.MISSING] is not None:
+            continue
+        if not _held(client, coll, head["project"], source):
+            source_snapshots.discard(head, workspace, forget_associations=False)
 
 
 FILTER_MARK = "privacy_filter"  # The Privacy Filter a sender ran over a synced record (ADR 0122).
@@ -839,11 +988,14 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
     stamps = _tagged_at(client, coll, (record_id(r) for r in records))
 
     new_records = []
+    existing_notes = []
     retagged: dict[str, dict] = {}
     pending_ids = set()
     for r in records:
         mid = record_id(r)
         if mid in stamps:
+            if "source_format" not in r:
+                existing_notes.append(mid)
             # Last tagged wins; ties keep the local classification.
             if float(r.get("tagged_at") or 0) > stamps[mid]:
                 stamps[mid] = float(r["tagged_at"])
@@ -852,8 +1004,12 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
             pending_ids.add(mid)
             new_records.append({**r, "_mid": mid})
 
+    from . import note_journal
+    _journal_existing_notes(client, coll, existing_notes, workspace)
     for mid, r in retagged.items():
-        client.set_payload(collection_name=coll, payload=_classification(r), points=[_point_uuid(mid)])
+        fields = _classification(r)
+        client.set_payload(collection_name=coll, payload=fields, points=[_point_uuid(mid)])
+        note_journal.patch(mid, fields, workspace)
     if retagged:
         _wal_log("sync_retag", workspace=workspace, count=len(retagged))
 
@@ -871,6 +1027,7 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
 
     points: list[qm.PointStruct] = []
     now = time.time()
+    from . import origin as write_origin
     for r in new_records:
         payload = {
             "_mid": r["_mid"],
@@ -891,6 +1048,7 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
             "source_size": r.get("source_size", 0),
             "source_path": r.get("source_path", ""),
             "timestamp": first_stored(r, now),
+            "origin": write_origin.for_write(r, imported=True),
             "llm_tagged": bool(r.get("llm_tagged", False)),
             **({"tagged_at": float(r["tagged_at"])} if r.get("tagged_at") else {}),
             # A peer's memory that waits for LLM tagging waits here too (ADR 0138).
@@ -962,12 +1120,26 @@ def _build_filter(
     return qm.Filter(must=must)
 
 
+def _unavailable(error: Exception) -> str:
+    """One line saying why the semantic channel is out: the error's first
+    line with credentials redacted, then bounded, never a stack trace.
+    Redacting first keeps a credential that crosses the cut whole for the rules."""
+    from .redaction import apply, rule_spans
+    line = (str(error).strip().splitlines() or [type(error).__name__])[0]
+    reason = apply(line, rule_spans(line))[:200]
+    return f"Semantic channel unavailable: {reason.rstrip('.')}. Results are exact-term matches only."
+
+
 def search(
     query: str, limit: int = 10, offset: int = 0, project: str = "", type: str = "",
     tag_filters: dict | None = None, workspace: str | None = None,
-    mode: str = "hybrid", source: str = "",
+    mode: str = "hybrid", source: str = "", *, notes: list[str] | None = None,
 ) -> list[dict]:
-    """Bounded semantic/lexical search. Similarity is not answer confidence."""
+    """Bounded semantic/lexical search. Similarity is not answer confidence.
+
+    When the query cannot be embedded, hybrid search ranks the lexical
+    channel alone and appends a note saying so to ``notes``; semantic search
+    raises (ADR 0356)."""
     from .retrieval import CANDIDATE_LIMIT, query_terms, fuse
     from . import device
     workspace = workspace or config.get_active_workspace()
@@ -988,9 +1160,32 @@ def search(
     if source:
         conditions.append(qm.FieldCondition(key="source", match=qm.MatchValue(value=source)))
     flt = qm.Filter(must=conditions) if conditions else None
-    vector = embeddings.embed_query(query)
-    hits = client.query_points(collection_name=coll, query=vector, using=config.QDRANT_VECTOR_NAME,
-                               query_filter=flt, limit=CANDIDATE_LIMIT, with_payload=True).points
+    try:
+        vector = embeddings.embed_query(query)
+    except Exception as error:
+        if mode == "semantic":
+            raise
+        vector = None
+        if notes is not None:
+            notes.append(_unavailable(error))
+    terms = query_terms(query) if mode == "hybrid" else []
+    first_lexical = None
+    if vector is None:
+        hits = []
+    elif terms:
+        # A query without a vector is an ID-ordered read, like scroll.
+        semantic_result, lexical_result = client.query_batch_points(coll, requests=[
+            qm.QueryRequest(query=vector, using=config.QDRANT_VECTOR_NAME, filter=flt,
+                            limit=CANDIDATE_LIMIT, with_payload=True),
+            qm.QueryRequest(filter=_lexical_filter(conditions, terms),
+                            limit=CANDIDATE_LIMIT, with_payload=True),
+        ])
+        hits = semantic_result.points
+        first_lexical = lexical_result.points
+    else:
+        hits = client.query_points(
+            collection_name=coll, query=vector, using=config.QDRANT_VECTOR_NAME, query_filter=flt,
+            limit=CANDIDATE_LIMIT, with_payload=True).points
 
     def result(point, similarity=0.0):
         payload = point.payload or {}
@@ -1005,42 +1200,54 @@ def search(
         return [{**row, 'path_context': device.context(row, workspace)} for row in rows]
     if mode == "semantic":
         return present([{**row, "match_type": "semantic"} for row in semantic[offset:offset + limit]])
-    lexical = [result(point) for point in _lexical_candidates(client, coll, conditions, query_terms(query),
-                                                              CANDIDATE_LIMIT)]
+    lexical = [result(point) for point in _lexical_candidates(
+        client, coll, conditions, terms, CANDIDATE_LIMIT, first_matches=first_lexical,
+    )]
     return present(fuse(query, semantic, lexical)[offset:offset + limit])
 
 
-def _lexical_candidates(client, coll: str, conditions: list, terms: list[str], limit: int) -> list:
+def _lexical_filter(conditions: list, terms: list[str]) -> qm.Filter:
+    return qm.Filter(must=[
+        *conditions,
+        *(qm.FieldCondition(key="content", match=qm.MatchText(text=term)) for term in terms),
+    ])
+
+
+def _lexical_candidates(
+    client, coll: str, conditions: list, terms: list[str], limit: int, *, first_matches: list | None = None,
+) -> list:
     """The points the lexical channel ranks, at most ``limit`` (ADR 0172).
 
     Points holding every term come first, then each term's points from the
     rarest term up while room is left. Qdrant reads matches in point-id order,
     so in a large corpus a term like "2026" or "11" would otherwise fill the
     limit with arbitrary points before an exact phrase match was read."""
-    def has(term: str):
-        return qm.FieldCondition(key="content", match=qm.MatchText(text=term))
+    if not terms:
+        return []
 
-    def read(extra: list, count: int) -> list:
-        points, _ = client.scroll(collection_name=coll, scroll_filter=qm.Filter(must=[*conditions, *extra]),
-                                  limit=count, with_payload=True, with_vectors=False)
-        return points
+    if first_matches is None:
+        first_matches, _ = client.scroll(
+            collection_name=coll, scroll_filter=_lexical_filter(conditions, terms),
+            limit=limit, with_payload=True, with_vectors=False,
+        )
+    if len(terms) == 1 or len(first_matches) >= limit:
+        return first_matches
 
-    found: dict = {}
-    order = terms
-    if len(terms) > 1:
-        found.update((point.id, point) for point in read([has(term) for term in terms], limit))
-        if len(found) < limit:
-            counts = {term: client.count(collection_name=coll, count_filter=qm.Filter(must=[*conditions, has(term)]),
-                                         exact=True).count for term in terms}
-            order = sorted((t for t in terms if counts[t]), key=lambda t: (counts[t], terms.index(t)))
-    for term in order:
-        if len(found) >= limit:
-            break
-        # At most len(found) of these are already held, so enough are new.
-        for point in read([has(term)], limit):
-            if len(found) >= limit:
-                break
+    found = {point.id: point for point in first_matches}
+    counts = {
+        term: client.count(collection_name=coll, count_filter=_lexical_filter(conditions, [term]),
+                           exact=True).count
+        for term in terms
+    }
+    for term in sorted((term for term in terms if counts[term]), key=counts.__getitem__):
+        points, _ = client.scroll(
+            collection_name=coll, scroll_filter=_lexical_filter(conditions, [term]),
+            limit=limit, with_payload=True, with_vectors=False,
+        )
+        for point in points:
             found.setdefault(point.id, point)
+            if len(found) >= limit:
+                return list(found.values())
     return list(found.values())
 
 
@@ -1076,48 +1283,60 @@ def _recorded_here(payload: dict) -> bool:
     return isinstance(origin, dict) and bool(here) and origin.get('id') == here
 
 
+# What _propagate reads of each memory deleted: which, who recorded it and
+# when its origin did (ADR 0353).
+_PROPAGATE_FIELDS = ['_mid', 'recorded_device', 'recorded_at', 'timestamp']
+
+
 def _propagate(workspace: str | None, payloads: list[dict], scope: str | None) -> None:
     """Record deletions for paired devices (ADR 0176), before they happen, so
     a failure records one too many rather than one too few: every memory
     (``'all'``, the user's own deletions) or those this device recorded
-    (``'own'``, chunks a newer version of their source replaced)."""
+    (``'own'``, chunks a newer version of their source replaced), each with
+    the time its origin recorded it (ADR 0353)."""
     if not scope:
         return
     if scope not in ('all', 'own'):
         raise ValueError("propagate must be 'all', 'own' or None")
     from . import sync_deletions
-    sync_deletions.record(workspace, [pl['_mid'] for pl in payloads if pl.get('_mid')
-                                      and (scope == 'all' or _recorded_here(pl))])
+    chosen = [pl for pl in payloads if pl.get('_mid') and (scope == 'all' or _recorded_here(pl))]
+    sync_deletions.record(workspace, [pl['_mid'] for pl in chosen],
+                          copies={pl['_mid']: sync_deletions.copy_time(pl) for pl in chosen})
 
 
 def delete(memory_id: str, workspace: str | None = None) -> bool:
     """Delete one memory on the user's request; paired devices delete it too
-    (ADR 0176)."""
+    (ADR 0176). False when no memory has the id. A failure of the store
+    raises, so it is never reported as a missing memory; the deletion is
+    recorded first, and a retry finishes it."""
     client, coll = _ensure_collection(workspace)
-    try:
-        held = client.retrieve(collection_name=coll, ids=[_point_uuid(memory_id)],
-                               with_payload=['source', 'project', '_mid'], with_vectors=False)
-        _propagate(workspace, [point.payload or {} for point in held], 'all')
-        from . import source_snapshots
-        for point in held:
-            payload = point.payload or {}
-            if payload.get('source'):
-                source_snapshots.remove(payload['source'], payload.get('project', ''), workspace)
-                # Removing a chunk invalidates its complete-source snapshot and
-                # associated decisions. Clear memberships on surviving chunks.
-                client.set_payload(coll, {'related_projects': []}, points=qm.Filter(must=[
-                    qm.FieldCondition(key='source', match=qm.MatchValue(value=payload['source'])),
-                    qm.FieldCondition(key='project', match=qm.MatchValue(value=payload.get('project', '')))]))
+    held = client.retrieve(collection_name=coll, ids=[_point_uuid(memory_id)],
+                           with_payload=['source', 'project', *_PROPAGATE_FIELDS], with_vectors=False)
+    if not held:
+        return False
+    _propagate(workspace, [point.payload or {} for point in held], 'all')
+    from . import note_journal, source_snapshots
+    for point in held:
+        payload = point.payload or {}
+        if payload.get('source'):
+            source_snapshots.remove(payload['source'], payload.get('project', ''), workspace)
+            # Removing a chunk invalidates its complete-source snapshot and
+            # associated decisions. Clear memberships on surviving chunks.
+            client.set_payload(coll, {'related_projects': []}, points=qm.Filter(must=[
+                qm.FieldCondition(key='source', match=qm.MatchValue(value=payload['source'])),
+                qm.FieldCondition(key='project', match=qm.MatchValue(value=payload.get('project', '')))]))
+    from .workspace_policy import write_guard
+    with write_guard([], workspace):
+        note_journal.forget([memory_id], workspace)
         _wal_log("delete", workspace=workspace, id=memory_id)
         client.delete(
             collection_name=coll,
             points_selector=qm.PointIdsList(points=[_point_uuid(memory_id)]),
+            wait=True,
         )
-        with _cache_lock:
-            _id_caches.pop(coll, None)
-        return True
-    except Exception:
-        return False
+    with _cache_lock:
+        _id_caches.pop(coll, None)
+    return True
 
 
 def delete_memories(memory_ids: Iterable[str], workspace: str | None = None) -> int:
@@ -1125,7 +1344,8 @@ def delete_memories(memory_ids: Iterable[str], workspace: str | None = None) -> 
     snapshots stop being complete, as with :func:`delete`; no deletion is
     recorded here, the caller records it with its original time."""
     client, coll = _ensure_collection(workspace)
-    ids = [_point_uuid(mid) for mid in dict.fromkeys(memory_ids)]
+    mids = list(dict.fromkeys(memory_ids))
+    ids = [_point_uuid(mid) for mid in mids]
     sources = set()
     for start in range(0, len(ids), 256):
         for point in client.retrieve(collection_name=coll, ids=ids[start:start + 256],
@@ -1133,10 +1353,13 @@ def delete_memories(memory_ids: Iterable[str], workspace: str | None = None) -> 
             payload = point.payload or {}
             if payload.get('source'):
                 sources.add((payload.get('project', ''), payload['source']))
-    _wal_log("delete_synced", workspace=workspace, count=len(ids))
-    for start in range(0, len(ids), 256):
-        client.delete(collection_name=coll, points_selector=qm.PointIdsList(points=ids[start:start + 256]), wait=True)
-    from . import source_snapshots
+    from . import note_journal, source_snapshots
+    from .workspace_policy import write_guard
+    with write_guard([], workspace):
+        note_journal.forget(mids, workspace)
+        _wal_log("delete_synced", workspace=workspace, count=len(ids))
+        for start in range(0, len(ids), 256):
+            client.delete(collection_name=coll, points_selector=qm.PointIdsList(points=ids[start:start + 256]), wait=True)
     for project, source in sources:
         source_snapshots.remove(source, project, workspace)
         client.set_payload(coll, {'related_projects': []}, points=qm.Filter(must=[
@@ -1159,20 +1382,24 @@ def delete_by_source(source: str, workspace: str | None = None, project: str | N
     conditions = [qm.FieldCondition(key="source", match=qm.MatchValue(value=source))]
     if project is not None:
         conditions.append(qm.FieldCondition(key="project", match=qm.MatchValue(value=project)))
-    if propagate:
-        _propagate(workspace, _scroll_matching(client, coll, qm.Filter(must=conditions), ['_mid', 'recorded_device']),
-                   propagate)
-    _wal_log("delete_by_source", workspace=workspace, source=source)
-    client.delete(
-        collection_name=coll,
-        points_selector=qm.FilterSelector(
-            filter=qm.Filter(must=conditions)
-        ), wait=True,
-    )
+    from . import note_journal, source_snapshots
+    from .workspace_policy import write_guard
+    with write_guard([], workspace):
+        payloads = _scroll_matching(client, coll, qm.Filter(must=conditions),
+                                    ['_mid', *_PROPAGATE_FIELDS] if propagate else ['_mid'])
+        if propagate:
+            _propagate(workspace, payloads, propagate)
+        note_journal.forget([pl.get('_mid', '') for pl in payloads], workspace)
+        _wal_log("delete_by_source", workspace=workspace, source=source)
+        client.delete(
+            collection_name=coll,
+            points_selector=qm.FilterSelector(
+                filter=qm.Filter(must=conditions)
+            ), wait=True,
+        )
     # Invalidate id cache for this collection.
     with _cache_lock:
         _id_caches.pop(coll, None)
-    from . import source_snapshots
     if keep_snapshot:
         source_snapshots.mark_missing(source, project, workspace)
     else:
@@ -1181,7 +1408,7 @@ def delete_by_source(source: str, workspace: str | None = None, project: str | N
 
 
 # ── bulk reads ─────────────────────────────────────────────────
-def _scroll_all(fields: list[str], workspace: str | None = None, with_vectors: bool = False) -> Iterable[dict]:
+def _scroll_all(fields: list[str] | bool, workspace: str | None = None, with_vectors: bool = False) -> Iterable[dict]:
     client, coll = _ensure_collection(workspace)
     offset = None
     while True:
@@ -1224,13 +1451,32 @@ def retrieve_payloads(memory_ids: Iterable[str], fields: list[str], workspace: s
             yield rec
 
 
+def _snapshot_heads(workspace: str | None) -> tuple[list[dict], dict[tuple[str, str], str]]:
+    """Every published source snapshot, and its version by (project, source)."""
+    from . import source_snapshots
+    metadata = source_snapshots.list_metadata(workspace)
+    return metadata, {(row['project'], row['source']): row['version'] for row in metadata}
+
+
+def _behind_head(payload: dict, heads: dict[tuple[str, str], str]) -> bool:
+    """Whether a chunk belongs to another version than its source's published
+    snapshot: a replacement stopped before it published or pruned."""
+    return bool(payload.get('source_format')) and \
+        heads.get((payload.get('project', ''), payload.get('source', ''))) != payload.get('source_version')
+
+
+def _unlike_manifest(metadata: list[dict], seen: dict[tuple[str, str], set]) -> set[tuple[str, str]]:
+    """The (project, source) pairs whose snapshot names other chunks than the
+    index holds for them."""
+    return {(meta['project'], meta['source']) for meta in metadata
+            if seen.get((meta['project'], meta['source']), set()) != {row['id'] for row in meta['manifest']}}
+
+
 def get_source_states(workspace: str | None = None) -> dict[str, dict]:
     """Fail visibly if provenance cannot be read; never infer an empty index."""
     states = {}
     fields = ["_mid", "source", "project", "source_hash", "source_size", "source_path", "source_mtime", "source_type", "doc_metadata", "source_device", "source_path_local", "source_relative_path", 'source_version', 'source_format', 'source_profile']
-    from . import source_snapshots
-    metadata = source_snapshots.list_metadata(workspace)
-    heads = {(row['project'], row['source']): row['version'] for row in metadata}
+    metadata, heads = _snapshot_heads(workspace)
     seen = {}
     for payload in _scroll_all(fields, workspace=workspace):
         key = (payload.get('project', ''), payload.get('source', ''))
@@ -1244,12 +1490,12 @@ def get_source_states(workspace: str | None = None) -> dict[str, dict]:
             if (previous and payload.get('source_type') == 'audio'
                     and previous.get('doc_metadata', {}).get('audio_profile') != payload.get('doc_metadata', {}).get('audio_profile')):
                 payload = {**payload, 'source_hash': ''}
-            if payload.get('source_format') and heads.get((payload.get('project', ''), source)) != payload.get('source_version'):
+            if _behind_head(payload, heads):
                 payload = {**payload, 'source_hash': ''}
             states[source] = payload
-    for meta in metadata:
-        if meta['source'] in states and seen.get((meta['project'], meta['source']), set()) != {r['id'] for r in meta['manifest']}:
-            states[meta['source']]['source_hash'] = ''
+    for _, source in _unlike_manifest(metadata, seen):
+        if source in states:
+            states[source]['source_hash'] = ''
     return states
 
 
@@ -1270,9 +1516,7 @@ def get_source_mtimes(workspace: str | None = None, learner_version: int | None 
     memories, 0 when one has none or, given ``learner_version``, when another
     learner version wrote it."""
     out: dict[str, float] = {}
-    from . import source_snapshots
-    metadata = source_snapshots.list_metadata(workspace)
-    heads = {(row['project'], row['source']): row['version'] for row in metadata}
+    metadata, heads = _snapshot_heads(workspace)
     seen = {}
     try:
         for pl in _scroll_all(["_mid", "source", "project", "source_mtime", "learner_version", 'source_version', 'source_format', 'source_profile'], workspace=workspace):
@@ -1283,15 +1527,14 @@ def get_source_mtimes(workspace: str | None = None, learner_version: int | None 
                 m = 0.0
             if source_profile is not None and pl.get('source_profile') != source_profile:
                 m = 0.0
-            if pl.get('source_format') and heads.get((pl.get('project', ''), s)) != pl.get('source_version'):
+            if _behind_head(pl, heads):
                 m = 0.0
             if s:
                 out[s] = min(out.get(s, float("inf")), m or 0.0)
     except Exception:
         pass
-    for meta in metadata:
-        if seen.get((meta['project'], meta['source']), set()) != {r['id'] for r in meta['manifest']}:
-            out[meta['source']] = 0.0
+    for _, source in _unlike_manifest(metadata, seen):
+        out[source] = 0.0
     return out
 
 
@@ -1300,29 +1543,47 @@ def get_url_sources(workspace: str | None = None) -> dict[str, dict]:
 
     Only includes records with source_type == "url" that this device
     recorded: an imported record (from sync) is evidence, not authority to
-    fetch on this machine. Deduplicates on source_url (picks first hit per
-    URL — all chunks of one URL share the same etag/last_modified).
+    fetch on this machine. Deduplicates on source_url (first project per URL).
+
+    A URL whose chunks disagree on etag, last_modified or version, or do not
+    match its published snapshot, was left half replaced: its etag and
+    last_modified are blank, so the next refresh fetches it again and the
+    replacement prunes what is left of the old version.
     """
     from .device import recorded_here
-    out: dict[str, dict] = {}
+    found: dict[tuple[str, str], dict] = {}
+    unfinished = set()
+    seen = {}
     try:
+        metadata, heads = _snapshot_heads(workspace)
         for pl in _scroll_all(
-            ["source", "source_url", "source_type", "etag", "last_modified", "project", "recorded_device"],
+            ["_mid", "source", "source_url", "source_type", "etag", "last_modified", "project", "recorded_device",
+             "source_version", "source_format"],
             workspace=workspace,
         ):
-            if pl.get("source_type") != "url" or not recorded_here(pl):
+            key = (pl.get("project", "") or "", pl.get("source", "") or "")
+            if pl.get("source_type") != "url":
+                continue  # a memory stored under the page's address is not one of its chunks
+            seen.setdefault(key, set()).add(pl.get("_mid"))
+            if not recorded_here(pl):
                 continue
             url = pl.get("source_url") or pl.get("source")
-            if not url or url in out:
+            if not url:
                 continue
-            out[url] = {
-                "etag": pl.get("etag", "") or "",
-                "last_modified": pl.get("last_modified", "") or "",
-                "source": pl.get("source", "") or url,
-                "project": pl.get("project", "") or "",
-            }
+            version = (pl.get("etag", "") or "", pl.get("last_modified", "") or "", pl.get("source_version"))
+            first = found.setdefault(key, {"url": url, "version": version})
+            if first["version"] != version or _behind_head(pl, heads):
+                unfinished.add(key)
+        unfinished |= _unlike_manifest(metadata, seen) & found.keys()
     except Exception:
         pass
+    out: dict[str, dict] = {}
+    for key, first in found.items():
+        if first["url"] in out:
+            continue
+        etag, last_modified, _ = ("", "", None) if key in unfinished else first["version"]
+        out[first["url"]] = {"etag": etag, "last_modified": last_modified,
+                             "source": key[1] or first["url"], "project": key[0]}
     return out
 
 
@@ -1345,16 +1606,14 @@ def list_sources(
     if layer:
         tag_filters["layer"] = layer
     flt = _build_filter(project=project, tag_filters=tag_filters or None)
-    try:
-        resp = client.facet(
-            collection_name=coll,
-            key="source",
-            facet_filter=flt,
-            limit=limit,
-        )
-        return [(hit.value, hit.count) for hit in resp.hits]
-    except Exception:
-        return []
+    # A failing store raises: an empty list would say nothing is indexed.
+    resp = client.facet(
+        collection_name=coll,
+        key="source",
+        facet_filter=flt,
+        limit=limit,
+    )
+    return [(hit.value, hit.count) for hit in resp.hits]
 
 
 def get_source_summary(

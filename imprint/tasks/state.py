@@ -9,18 +9,23 @@ from .actors import _who
 
 def _created(state: dict | None, event: dict) -> dict:
     data = event['data']
-    return {
+    assignees = list(data.get('assignees', []))
+    state = {
         'uid': event['task'], 'id': data['id'], 'title': data['title'],
         'description': data.get('description', ''), 'appended': [], 'project': data['project'],
         'status': data.get('status', 'backlog'), 'priority': data.get('priority', 'P2'), 'position': None,
         'acceptance': list(data.get('acceptance', [])), 'tags': list(data.get('tags', [])),
-        'assignees': list(data.get('assignees', [])), 'feature': data.get('feature'),
+        'assignees': assignees, 'feature': data.get('feature'),
         'kind': data.get('kind', 'task'), 'blockers': list(data.get('blockers', [])), 'blocked': None,
         'holder': None, 'previous_holder': None, 'worked_by': None, 'lost_claims': [],
         'last_checkpoint': None, 'checkpoints': 0, 'comments': [], 'comment_count': 0,
         'created_at': event['recorded_at'], 'created_hlc': event['hlc'], 'created_by': _who(event),
         'updated_at': event['recorded_at'], 'ended_at': None, 'status_at': event['recorded_at'], 'former_ids': [],
     }
+    # Needs-you versions an assigned row by when the person was last added (ADR 0370).
+    if 'user' in assignees:
+        state['user_assigned_at'] = event['recorded_at']
+    return state
 
 
 _EDITABLE = ('title', 'description', 'project', 'priority', 'acceptance', 'position', 'kind', 'dispatch')
@@ -90,6 +95,11 @@ def _tagged(state: dict, event: dict) -> dict:
 
 def _assigned(state: dict, event: dict) -> dict:
     state['assignees'] = _set_changes(state['assignees'], event['data'])
+    # Last time the person was added: Needs-you dismissal version (ADR 0370).
+    if 'user' in (event['data'].get('add') or []):
+        state['user_assigned_at'] = event['recorded_at']
+    elif 'user' not in state['assignees']:
+        state.pop('user_assigned_at', None)
     return state
 
 

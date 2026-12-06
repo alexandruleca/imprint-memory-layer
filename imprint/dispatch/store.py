@@ -29,17 +29,26 @@ SWITCH_ROLES = ('work', 'review')
 # Roles that start agent sessions and may pin a client of their own (amends ADR 0261).
 # Land and Mend join the strip when those roles exist; Deploy never does (no agent).
 CLIENT_ROLES = ('work', 'review', 'refine', 'land', 'mend')
+DASHBOARD_SHUTDOWN = 'was stopped because the dashboard server stopped'
 REMOTE_STOP_PREFIX = 'was stopped by the person from '
 
 COLUMNS = ('id', 'workspace', 'task', 'title', 'project', 'client', 'role', 'session', 'conversation', 'claim',
            'pid', 'worktree', 'branch', 'base', 'started_at', 'ended_at', 'exit_code', 'outcome', 'detail',
-           'watcher', 'stop_reason', 'distro', 'cleaned', 'pid_started', 'watcher_started', 'refs', 'handback')
+           'watcher', 'stop_reason', 'distro', 'cleaned', 'pid_started', 'watcher_started', 'refs', 'handback',
+           'guard', 'task_uid')
 # Columns later Tasks of the Dispatcher added to a store that existed before them. ``pid_started``
 # and ``watcher_started`` identify the processes behind ``pid`` and ``watcher`` (processes.started),
 # so a pid the system gave to another process later is never taken for them. ``refs``: where a failed
 # deploy's branch and base stood, or the landing session's plan and validated result, as JSON.
+# ``guard``: the repository's refs as the run started, which it must leave alone (refguard), as JSON,
+# until its end compares them; lists of runs leave it out (``_LISTED``).
+# ``task_uid``: the Board Task's stable identity so a sync id collision that keeps the old public
+# id on another Task cannot retarget this run (ADR 0376 / T-ytc4j).
 _ADDED = {'watcher': 'INTEGER', 'stop_reason': 'TEXT', 'distro': 'TEXT', 'cleaned': 'REAL', 'pid_started': 'TEXT',
-          'watcher_started': 'TEXT', 'refs': 'TEXT', 'handback': 'INTEGER'}
+          'watcher_started': 'TEXT', 'refs': 'TEXT', 'handback': 'INTEGER', 'guard': 'TEXT', 'task_uid': 'TEXT'}
+# The columns a list of runs reads: every one but ``guard``, which only the run's own end needs
+# and which may hold thousands of refs.
+_LISTED = ', '.join(column for column in COLUMNS if column != 'guard')
 
 
 def _db_path() -> Path:
@@ -129,6 +138,10 @@ def _prepare(conn: sqlite3.Connection) -> None:
         with _write_locked(conn):
             for column in _missing_columns(conn):
                 conn.execute(f'ALTER TABLE runs ADD COLUMN {column} {_ADDED[column]}')
+    if conn.execute('SELECT 1 FROM runs WHERE guard IS NOT NULL AND ended_at IS NOT NULL LIMIT 1').fetchone():
+        # Runs that ended under a release that kept their recorded refs: those were compared already.
+        with _write_locked(conn):
+            conn.execute('UPDATE runs SET guard = NULL WHERE guard IS NOT NULL AND ended_at IS NOT NULL')
     conn.execute('CREATE TABLE IF NOT EXISTS switches (workspace TEXT PRIMARY KEY, enabled INTEGER NOT NULL,'
                  ' changed_at REAL NOT NULL)')
     conn.execute('CREATE TABLE IF NOT EXISTS refine_switches (workspace TEXT PRIMARY KEY, enabled INTEGER NOT NULL,'
@@ -153,6 +166,11 @@ def _prepare(conn: sqlite3.Connection) -> None:
     # The projects this device's Dispatcher cloned because it had no folder for them (ADR 0253).
     conn.execute('CREATE TABLE IF NOT EXISTS clones (workspace TEXT NOT NULL, project TEXT NOT NULL, path TEXT NOT NULL,'
                  ' distro TEXT, remote TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (workspace, project))')
+    # Each base's tip as Imprint's own fetch last brought it, by the repository's git folder: where a
+    # failed fetch starts work from, rather than a remote-tracking ref anything in the repository may move.
+    conn.execute('CREATE TABLE IF NOT EXISTS fetched_tips (repository TEXT NOT NULL, remote TEXT NOT NULL,'
+                 ' branch TEXT NOT NULL, tip TEXT NOT NULL, at REAL NOT NULL,'
+                 ' PRIMARY KEY (repository, remote, branch))')
     # Pass-over reasons the Dispatcher has been holding, with when each reason started (ADR 0299).
     # Device-local like the rest of this store, so CLI status and a restarted dashboard share them.
     # ``check``: 'guard' when a check before any start gave the reason (its project's folder, a
@@ -263,6 +281,22 @@ def add_clone(workspace: str, project: str, path: str, distro: str | None, remot
     with closing(_connect()) as conn, conn:
         conn.execute('INSERT OR REPLACE INTO clones (workspace, project, path, distro, remote, created_at)'
                      ' VALUES (?, ?, ?, ?, ?, ?)', (workspace, project, path, distro, remote, time.time()))
+
+
+def remember_fetched(repository: str, remote: str, branch: str, tip: str) -> None:
+    """Record ``tip`` as ``branch``'s commit on ``remote`` as Imprint's own fetch brought it."""
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT INTO fetched_tips VALUES (?, ?, ?, ?, ?) ON CONFLICT (repository, remote, branch)'
+                     ' DO UPDATE SET tip = excluded.tip, at = excluded.at',
+                     (repository, remote, branch, tip, time.time()))
+
+
+def fetched_tip(repository: str, remote: str, branch: str) -> str | None:
+    """``branch``'s commit on ``remote`` as Imprint last fetched it into ``repository``, if ever."""
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT tip FROM fetched_tips WHERE repository = ? AND remote = ? AND branch = ?',
+                           (repository, remote, branch)).fetchone()
+    return row['tip'] if row else None
 
 
 def clones(workspace: str | None = None) -> list[dict]:
@@ -471,10 +505,26 @@ def mark_run_cleaned(run_id: str) -> None:
         conn.execute('UPDATE runs SET cleaned = ? WHERE id = ? AND cleaned IS NULL', (time.time(), run_id))
 
 
-def add(run: dict) -> dict:
+# Roles that share dispatch.concurrency (Land and Deploy do not; ADR 0239).
+_SESSION_ROLES = frozenset({'work', 'review', 'refine', 'mend', 'shepherd'})
+
+
+def add(run: dict, *, concurrency: int | None = None) -> dict:
+    """Record a new run. With ``concurrency``, refuse under the same write
+    lock when that many unfinished session runs already exist, so the CLI and
+    the dashboard loop cannot both start past the limit (T-ytc4j)."""
     run = {column: run.get(column) for column in COLUMNS}
     run['started_at'] = run['started_at'] or time.time()
-    with closing(_connect()) as conn, conn:
+    with closing(_connect()) as conn, _write_locked(conn):
+        if concurrency is not None and (run.get('role') or '') in _SESSION_ROLES:
+            held = conn.execute(
+                f"SELECT COUNT(*) FROM runs WHERE ended_at IS NULL AND role IN "
+                f"({','.join('?' * len(_SESSION_ROLES))})", tuple(_SESSION_ROLES)).fetchone()[0]
+            if held >= max(0, concurrency):
+                raise PermissionError(
+                    f'Not started: {concurrency} Dispatched session'
+                    f'{"s" if concurrency != 1 else ""} already run on this device, '
+                    'the limit (dispatch.concurrency)')
         conn.execute(f'INSERT INTO runs ({", ".join(COLUMNS)}) VALUES ({", ".join("?" * len(COLUMNS))})',
                      [run[column] for column in COLUMNS])
     return run
@@ -489,6 +539,13 @@ def update(run_id: str, **fields) -> None:
                      [*fields.values(), run_id])
 
 
+def stop_watched(watcher: int, identity: str | None, reason: str) -> None:
+    """Preserve the stop reason for unfinished runs watched by this process."""
+    with closing(_connect()) as conn, conn:
+        conn.execute('UPDATE runs SET stop_reason = ? WHERE watcher = ? AND watcher_started IS ? '
+                     'AND ended_at IS NULL AND stop_reason IS NULL', (reason, watcher, identity))
+
+
 def get(run_id: str) -> dict | None:
     with closing(_connect()) as conn:
         row = conn.execute('SELECT * FROM runs WHERE id = ?', (run_id,)).fetchone()
@@ -498,7 +555,7 @@ def get(run_id: str) -> dict | None:
 def runs_of(task: str) -> list[dict]:
     """Every run this device started on ``task``, newest first."""
     with closing(_connect()) as conn:
-        return [dict(row) for row in conn.execute('SELECT * FROM runs WHERE task = ? ORDER BY started_at DESC', (task,))]
+        return [dict(row) for row in conn.execute(f'SELECT {_LISTED} FROM runs WHERE task = ? ORDER BY started_at DESC', (task,))]
 
 
 def remote_stops(session: str) -> list[dict]:
@@ -516,7 +573,7 @@ def remote_stops(session: str) -> list[dict]:
 def unfinished() -> list[dict]:
     """Runs that have not recorded how they ended, oldest first."""
     with closing(_connect()) as conn:
-        return [dict(row) for row in conn.execute('SELECT * FROM runs WHERE ended_at IS NULL ORDER BY started_at')]
+        return [dict(row) for row in conn.execute(f'SELECT {_LISTED} FROM runs WHERE ended_at IS NULL ORDER BY started_at')]
 
 
 def uncleaned(known_workspaces: set[str]) -> list[dict]:
@@ -524,7 +581,7 @@ def uncleaned(known_workspaces: set[str]) -> list[dict]:
     the latest run determines cleanup for the Task's shared worktree. Landing
     sessions each have an independent worktree."""
     with closing(_connect()) as conn:
-        rows = conn.execute('SELECT * FROM runs WHERE ended_at IS NOT NULL AND cleaned IS NULL AND worktree IS NOT NULL '
+        rows = conn.execute(f'SELECT {_LISTED} FROM runs WHERE ended_at IS NOT NULL AND cleaned IS NULL AND worktree IS NOT NULL '
                             'ORDER BY started_at DESC').fetchall()
     seen, found = set(), []
     for row in rows:
@@ -551,7 +608,7 @@ def distributions() -> list[str]:
 
 def recent(limit: int = 20) -> list[dict]:
     with closing(_connect()) as conn:
-        return [dict(row) for row in conn.execute('SELECT * FROM runs ORDER BY started_at DESC LIMIT ?', (limit,))]
+        return [dict(row) for row in conn.execute(f'SELECT {_LISTED} FROM runs ORDER BY started_at DESC LIMIT ?', (limit,))]
 
 
 def remember_pass_over(workspace: str, task: str, role: str, reason: str, since: float, *,

@@ -12,7 +12,7 @@ from __future__ import annotations
 import sqlite3
 
 from . import config
-from .config_schema import read_config, resolve, write_config
+from .config_schema import ConfigFileError, read_config_for_change, resolve, write_config
 
 # Evidence of earlier use: a job the queue ran, or an agent session.
 _HISTORY = (("queue.sqlite3", "jobs"), ("agent_activity.sqlite3", "agent_sessions"))
@@ -39,8 +39,12 @@ def used_before() -> bool:
 def settle() -> str | None:
     """Write this installation's first ``ui.mode`` and return it; None when
     config.json already holds one. A used installation also gets
-    ``ui.tutorials`` off unless it was set."""
-    cfg = read_config()
+    ``ui.tutorials`` off unless it was set. A config.json Imprint cannot
+    read is left as it is, and the next start tries again."""
+    try:
+        cfg = read_config_for_change()
+    except ConfigFileError:
+        return None
     ui = cfg.get("ui")
     if isinstance(ui, dict) and "mode" in ui:
         return None

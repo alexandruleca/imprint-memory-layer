@@ -2,6 +2,7 @@
 documents with nothing to index."""
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -160,7 +161,7 @@ class MoveTests(ProjectStoreTests):
     def sync(self, source, target):
         buffer = Path(self.data.name) / 'sync-buffer.jsonl'
         buffer.write_text('\n'.join(sync_ws.stream_export_lines(source)))
-        sync_ws.process_import_buffer(str(buffer), target)
+        sync_ws.process_import_buffer(str(buffer), target, datasets=sync_ws.ALL_DATASETS)
 
     def test_merging_a_project_keeps_note_ids_and_places_later_writes(self):
         note = 'A decision about the scanned forms'
@@ -216,6 +217,108 @@ class MoveTests(ProjectStoreTests):
         for args in [('Desktop', 'Desktop', None), ('Desktop', ' padded', None), ('Desktop', 'x', [])]:
             with self.assertRaises(ValueError):
                 projects.move(*args)
+
+
+class WorktreeConversationRepairTests(ProjectStoreTests):
+    def test_worktree_folder_resolves_a_board_project_or_mapping(self):
+        from imprint import tasks
+        from imprint.dispatch.worktrees import _folder_name
+
+        task = tasks.create('Document the project', project='My Notes')['id']
+        home = Path(self.data.name) / 'home'
+        worktrees = home / '.imprint' / 'worktrees'
+        folder = worktrees / _folder_name('My Notes')
+        self.assertEqual(projects.derive_project(str(folder / f'{task}.landing-review' / 'docs')), 'My Notes')
+        self.assertEqual(projects.derive_project(str(folder / 'unrecorded-task')), 'My Notes')
+        self.assertEqual(projects.derive_project(str(worktrees / 'unknown-name' / 'task')), 'unknown-name')
+
+        home.mkdir()
+        policy.map_project('A Project', str(home))
+        self.assertEqual(projects.derive_project(str(worktrees / _folder_name('A Project') / 'task')), 'A Project')
+        tasks.create('Name another project', project='My-Notes')
+        self.assertEqual(projects.derive_project(str(folder / 'unrecorded-task')), '')
+        self.assertEqual(projects.derive_project(str(folder / task)), 'My Notes')
+
+    def test_repair_previews_and_moves_only_worktree_conversation_sources(self):
+        from imprint import cli_conversations as learner, tasks
+
+        tasks.create('Document the project', project='My Notes')
+        base = Path(self.data.name)
+        client_store = base / 'claude'
+        transcripts = client_store / 'projects' / 'sessions'
+        transcripts.mkdir(parents=True)
+        worktree = base / '.imprint' / 'worktrees' / 'My-Notes' / 'T-task'
+        ordinary = base / 'code' / 'manifest-name'
+        inputs = [('abcd0123', 'manifest-name', worktree), ('abcd0124', '', worktree / 'docs'),
+                  ('abcd0125', 'manifest-name', ordinary), ('abcd0126', 'manifest-name', worktree)]
+        for name, old, cwd in inputs:
+            (transcripts / f'{name}.jsonl').write_text(json.dumps({'type': 'user', 'cwd': str(cwd)}))
+            vs.store_batch(self.records([name], project=old, source=f'conversation/{name}'))
+
+        (transcripts / 'abcd0127.jsonl').write_bytes(bytes([255]))
+        vs.store_batch(self.records(['abcd0127'], project='manifest-name', source='conversation/abcd0127'))
+
+        other_store = base / 'other-claude'
+        other_transcripts = other_store / 'projects' / 'sessions'
+        other_transcripts.mkdir(parents=True)
+        (other_transcripts / 'abcd0126.jsonl').write_text(json.dumps({'type': 'user', 'cwd': str(ordinary)}))
+        evidence = [learner.worktree_evidence([('claude-code', str(store))]) for store in (client_store, other_store)]
+        original = self.placed()
+        preview = learner.repair_worktrees(evidence)
+        self.assertEqual(self.placed(), original)
+        self.assertEqual(self.rules(), {})
+        self.assertEqual([(move['project'], move['target'], move['source_keys']) for move in preview], [
+            ('', 'My Notes', ['conversation/abcd0124']),
+            ('manifest-name', 'My Notes', ['conversation/abcd0123']),
+        ])
+        self.assertEqual(len(learner.repair_worktrees(evidence, apply=True)), 2)
+        self.assertEqual(self.placed(), [
+            ('My Notes', 'conversation/abcd0123', 'abcd0123'),
+            ('My Notes', 'conversation/abcd0124', 'abcd0124'),
+            ('manifest-name', 'conversation/abcd0125', 'abcd0125'),
+            ('manifest-name', 'conversation/abcd0126', 'abcd0126'),
+            ('manifest-name', 'conversation/abcd0127', 'abcd0127'),
+        ])
+        self.assertEqual(learner.repair_worktrees(evidence), [])
+
+    def test_unreadable_codex_duplicate_preserves_the_full_source_key(self):
+        from imprint import cli_conversations as learner
+
+        base = Path(self.data.name)
+        session = '019a9876-1234-7654-8123-123456789abc'
+        name = f'rollout-2026-12-05T12-00-00-{session}.jsonl'
+        good, bad = base / 'good', base / 'bad'
+        for root in (good, bad):
+            (root / 'sessions').mkdir(parents=True)
+        cwd = base / '.imprint' / 'worktrees' / 'notes' / 'T-task'
+        (good / 'sessions' / name).write_text(json.dumps({
+            'type': 'session_meta', 'payload': {'id': session, 'cwd': str(cwd)}}))
+        key = f'conversation/{session}'
+        vs.store_batch(self.records(['old'], project='old', source=key))
+        for damaged in (bytes([255]), b'{"type": "session_meta", "payload"'):
+            with self.subTest(damaged=damaged):
+                (bad / 'sessions' / name).write_bytes(damaged)
+                evidence = learner.worktree_evidence([('codex', str(good)), ('codex', str(bad))])
+                self.assertEqual(evidence[key], ['notes', ''])
+                self.assertEqual(learner.repair_worktrees([evidence], apply=True), [])
+                self.assertIn(('old', key, 'old'), self.placed())
+
+
+    def test_stop_extraction_uses_the_worktree_conversations_project(self):
+        from imprint import cli_conversations as learner, cli_extract, tasks
+
+        tasks.create('Document the project', project='My Notes')
+        root = Path(self.data.name)
+        transcript = root / 'session.jsonl'
+        cwd = root / '.imprint' / 'worktrees' / 'My-Notes' / 'T-task' / 'docs'
+        message = 'We decided to preserve this design because the root cause was clear. ' * 4
+        transcript.write_text(json.dumps({'type': 'assistant', 'cwd': str(cwd),
+                                          'message': {'content': message}}))
+        with patch.object(cli_extract.tagger, 'build_payload_tags', return_value={}), \
+             patch.object(vs, 'store') as store:
+            self.assertEqual(cli_extract.extract(str(transcript)), 1)
+        self.assertEqual(store.call_args.kwargs['project'], learner.identify(str(transcript))[1])
+        self.assertEqual(store.call_args.kwargs['project'], 'My Notes')
 
 
 class MovedPathHintTests(ProjectStoreTests):

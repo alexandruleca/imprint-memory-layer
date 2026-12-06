@@ -14,6 +14,8 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 
+from . import git_isolation
+
 FOLDER = 'docs/adr'
 INDEX = f'{FOLDER}/README.md'
 RECORD = re.compile(r'^(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$')
@@ -33,7 +35,9 @@ class GitFailed(RuntimeError):
 
 
 def _plain(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
-    return ['git', '-C', path, *args], {'env': {**os.environ, **env}} if env else {}
+    """As Imprint's own git: history as the remote has it, and no hook or
+    fsmonitor program the repository's settings name (``git_isolation``)."""
+    return git_isolation.native_command(path, *args, extra=env)
 
 
 _command, _error = _plain, GitFailed
@@ -61,7 +65,8 @@ class Landing:
     index: str | None = None
 
 
-def land(path: str, target: str, work: str, message: str) -> Landing | None:
+def land(path: str, target: str, work: str, message: str, *,
+         sign: tuple[str, ...] | None = None) -> Landing | None:
     """Land ``work`` on ``target`` in the repository at ``path``; None when
     ``target`` keeps no ADR index or ``work`` changed nothing in its folder,
     for an ordinary merge."""
@@ -71,11 +76,13 @@ def land(path: str, target: str, work: str, message: str) -> Landing | None:
     if base and not _run(path, 'diff', '--name-only', base, work, '--', FOLDER).strip():
         return None
     renumbered = numbering(path, target, work, base)
-    source = renumber(path, work, base, renumbered) if renumbered else work
+    sign = _sign(path) if sign is None else sign
+    source = renumber(path, work, base, renumbered, sign=sign) if renumbered else work
     landing = Landing(source=source, renumbered=renumbered)
     tree, landing.conflicts, landing.index = _merge_tree(path, target, source)
     if not landing.conflicts:
-        landing.commit = _run(path, 'commit-tree', tree, '-p', target, '-p', source, '-m', message).strip()
+        landing.commit = _run(path, 'commit-tree', tree, '-p', target, '-p', source,
+                              *sign, '-m', message).strip()
     return landing
 
 
@@ -191,7 +198,8 @@ def rewrite(text: str, renumbered: dict[str, str]) -> str:
     return names.sub(lambda match: renumbered[match.group(1)], text)
 
 
-def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str]) -> str:
+def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str], *,
+             sign: tuple[str, ...] | None = None) -> str:
     """A commit on top of ``work`` that gives its records their landing
     numbers. Only files ``work`` changed since ``base`` are rewritten: a
     number new on the branch can be mentioned only by the branch's lines."""
@@ -199,7 +207,7 @@ def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str])
         if base else _run(path, 'ls-tree', '-r', '--name-only', '-z', work).split('\0')
     tree = _rewrite_tree(path, work, changed, renumbered)
     moves = ', '.join(f'{old[:4]} → {new[:4]}' for old, new in renumbered.items())
-    return _run(path, 'commit-tree', tree, '-p', work, '-m',
+    return _run(path, 'commit-tree', tree, '-p', work, *(_sign(path) if sign is None else sign), '-m',
                 f'docs(adr): number the records as they land ({moves})').strip()
 
 
@@ -261,7 +269,7 @@ def pick_series(path: str, target: str, picks: list[str], *, prefix: int = 0,
         if not replay.pending:
             tree, conflicts, _ = _merge_tree(path, replay.tip, source, base, validate_index=i == len(picks) - 1)
             if not conflicts:
-                replay.tip = _picked_commit(path, pick, replay.tip, tree)
+                replay.tip = _picked_commit(path, pick, replay.tip, tree, sign=_sign(path))
                 continue
         if not mapping:
             source = _picked_commit(path, pick, base, _run(path, 'rev-parse', f'{source}^{{tree}}').strip())
@@ -269,12 +277,14 @@ def pick_series(path: str, target: str, picks: list[str], *, prefix: int = 0,
     return replay
 
 
-def _picked_commit(path: str, original: str, parent: str, tree: str) -> str:
+def _picked_commit(path: str, original: str, parent: str, tree: str, *,
+                   sign: tuple[str, ...] = ()) -> str:
     name, email, date = _run(path, 'show', '-s', '--format=%an%x00%ae%x00%aI', original).strip().split('\0')
     message = _run(path, 'show', '-s', '--format=%B', original).rstrip()
     message += f'\n\n(cherry picked from commit {original})\n'
     env = {'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': date}
-    return _git(path, 'commit-tree', tree, '-p', parent, data=message.encode(), env=env)[1].decode().strip()
+    return _git(path, 'commit-tree', tree, '-p', parent, *sign,
+                data=message.encode(), env=env)[1].decode().strip()
 
 
 def consistent(path: str, target: str, tip: str) -> bool:
@@ -507,7 +517,32 @@ def _merge_entry_amendments(base: str, ours: str, theirs: str, allowed: set[str]
 
 def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
          env: dict | None = None) -> tuple[int, bytes]:
-    argv, options = _command(path, *args, **({'env': env} if env else {}))
+    if (foreign := git_isolation.foreign_pack_option(args)) is not None:
+        raise _error(f'{path}: refusing {foreign!r}: only Imprint names the program at the other end '
+                     'of a fetch or push')
+    args = git_isolation.out_of_submodules(args)
+    if git_isolation.needs_drivers_off(args):
+        # No merge driver, filter or diff program the repository's own settings define (ADR 0387).
+        _, listing = _git(path, *git_isolation.DRIVERS_QUERY, ok=(0, 1))
+
+        def read(*query: str, stdin: bytes | None = None) -> tuple[int, bytes]:
+            return _git(path, *query, data=stdin, ok=range(256))
+
+        try:
+            submodules = git_isolation.submodules_by_commit_settings(args, listing, read)
+            # Counted after this process's own; the Dispatcher's command
+            # numbers them from 0 again for git inside a WSL distribution.
+            env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})},
+                                                              submodules), **git_isolation.lazy_fetch_env(listing)}
+            args = git_isolation.pack_programs(args, listing)
+        except git_isolation.SettingsRefused as error:
+            raise _error(f'{path}: {error}') from None
+    elif args != git_isolation.DRIVERS_QUERY:
+        env = {**(env or {}), **git_isolation.lazy_fetch_env(None)}
+    try:
+        argv, options = _command(path, *args, **({'env': env} if env else {}))
+    except git_isolation.NoHooksFileReplaced as error:
+        raise _error(str(error)) from None
     try:
         proc = subprocess.run(argv, input=data, capture_output=True, timeout=TIMEOUT, check=False, **options)
     except FileNotFoundError:
@@ -516,7 +551,7 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
         raise _error(f'git did not answer within {TIMEOUT:g} seconds on {path}') from None
     if proc.returncode not in ok:
         lines = (proc.stderr or proc.stdout).decode('utf-8', 'replace').strip().splitlines()
-        raise _error(lines[-1] if lines else f'git {args[0]} exited with {proc.returncode}')
+        raise _error(lines[-1] if lines else f'git {git_isolation.subcommand(args)} exited with {proc.returncode}')
     return proc.returncode, proc.stdout
 
 
@@ -572,6 +607,14 @@ def _record_texts(path: str, commit: str) -> dict[str, str]:
 
 # Identity for the one-file commits ``_merge_file`` writes and leaves for git's gc.
 _SCRATCH_IDENTITY = ('-c', 'user.name=Imprint', '-c', 'user.email=imprint@localhost')
+
+
+def _sign(path: str) -> tuple[str, ...]:
+    """``commit-tree`` options that sign a published landing commit the way the
+    project's own merges are signed: by its ``commit.gpgSign`` and key, with
+    the person's signing program (ADRs 0394, 0395). Scratch commits omit this."""
+    from .dispatch.merge_repo import signing
+    return signing({'path': path}, path)
 
 
 def _merge_file(path: str, ours: str, base: str, theirs: str) -> str:

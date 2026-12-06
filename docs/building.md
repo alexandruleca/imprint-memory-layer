@@ -95,6 +95,21 @@ conditional hashed audio/ONNX requirements in an empty one. Hash enforcement and
 platform-specific package pins remain required. See
 [ADR 0104](adr/0104-bundle-uv-with-conditional-hash-lock-support.md).
 
+## Dashboard development
+
+The API accepts browser requests only from the dashboard's own origin ([ADR 0355](adr/0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md)).
+To work on the dashboard with Next.js's development server, start the API without its static dashboard and name the development server's origin, then point the pages at the API:
+
+```bash
+python -m imprint.api --dev --no-browser --dev-origin http://localhost:3000
+cd imprint/ui && NEXT_PUBLIC_API_URL=http://127.0.0.1:8420 npm run dev
+```
+
+Open the exact origin you named, here `http://localhost:3000`.
+`--dev-origin` may be repeated and requires `--dev`; no setting or environment variable turns it on.
+Voice and wake still require the API's own origin, so try them on the built dashboard (`make dashboard-build`, then the API without `--dev`).
+The API refuses what the development server's pages load without an Origin, such as a recording's player or a download link, as it refuses any other site's ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)); try those on the built dashboard too.
+
 ## Release workflow
 
 `release.yml` runs only by hand, once CI has passed on the commit: `gh workflow run release.yml --ref main` for a stable release, `--ref dev` for a prerelease, or Actions → Release → Run workflow ([ADR 0293](adr/0293-dev-prereleases-are-published-on-demand.md), [ADR 0335](adr/0335-releases-start-only-by-hand.md)). It does not wait for CI itself. It selects a version and calls `build-release.yml`, the same build for both branches. Conventional commits retain the existing bump rules: `feat` minor, `fix`/`perf` patch, breaking changes major; documentation-only changes do not release. A manual run can force a bump.

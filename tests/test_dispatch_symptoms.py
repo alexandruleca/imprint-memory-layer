@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import agent_activity, landing, needs_you, tasks, workspace_policy
-from imprint.dispatch import loop, status, store, symptoms
+from imprint.dispatch import loop, mending, status, store, symptoms
 from imprint.tasks.actors import SYSTEM
 
 
@@ -260,10 +260,29 @@ class FailuresAndSwitchOffTests(BoardCase):
 
 
 class NotLandedTests(BoardCase):
+    def test_unknown_landing_does_not_count_as_a_symptom(self):
+        self._mark_done()
+        old = landing._answer(landed=False, reason=landing.UNKNOWN, unknown=True, since=time.time() - 3 * 3600)
+        with patch.object(landing, 'refresh', return_value={self.task: old}):
+            self.assertEqual([s for s in symptoms.compute('default', show_unknown_landing=True)
+                              if s['kind'] == symptoms.NOT_LANDED], [])
+
+    def test_unknown_landing_with_a_checkout_is_visible_only_in_the_strip(self):
+        self._mark_done()
+        answer = landing._answer(landed=False, reason=landing.UNKNOWN, unknown=True,
+                                 since=time.time() - 3 * 3600, action=landing.STALE_COPY.format(base='origin/dev'))
+        with patch.object(landing, 'refresh', return_value={self.task: {**answer, 'has_checkout': True}}):
+            shown = [s for s in symptoms.compute('default', show_unknown_landing=True)
+                     if s['kind'] == symptoms.NOT_LANDED]
+            self.assertEqual((shown[0]['cause'], shown[0]['action']), ('unknown here', None))
+            self.assertEqual([s for s in symptoms.compute('default') if s['kind'] == symptoms.NOT_LANDED], [])
+
     def test_done_not_landed_past_the_threshold_is_a_symptom(self):
         self._mark_done()
         since = time.time() - 3 * 3600
-        answer = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=since)
+        links = [{'label': 'Pull request', 'url': 'https://github.com/example/shop/pull/42'}]
+        answer = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=since, links=links,
+                                 action=f"{landing.ACTIONS[landing.WAITING_MERGE]} Pull request: {links[0]['url']}")
         with patch.object(landing, 'refresh', return_value={self.task: answer}):
             found = [s for s in symptoms.compute('default') if s['kind'] == symptoms.NOT_LANDED]
         self.assertEqual(len(found), 1)
@@ -272,6 +291,7 @@ class NotLandedTests(BoardCase):
         # The strip groups alike symptoms by these: the reason's label and its action.
         self.assertEqual(found[0]['cause'], 'waiting for your merge')
         self.assertEqual(found[0]['action'], landing.ACTIONS[landing.WAITING_MERGE])
+        self.assertEqual(found[0]['links'], links)
 
     def test_landing_clears_the_not_landed_symptom(self):
         self._mark_done()
@@ -365,23 +385,68 @@ class DeployConflictTests(BoardCase):
 
 
 class CiFailedTests(BoardCase):
+    HEAD = 'a' * 40
+
     def test_a_failed_finished_ci_run_is_a_symptom(self):
         project = {'ok': True, 'path': '/tmp/repo', 'project': 'shop', 'branch': 'dev'}
         run = {
-            'conclusion': 'failure', 'url': 'https://github.com/o/r/actions/runs/1',
-            'databaseId': 1, 'displayTitle': 'CI', 'workflowName': 'ci',
-            'updatedAt': '2026-12-01T04:00:00Z',
+            'conclusion': 'failure', 'url': 'https://github.com/o/r/actions/runs/1', 'headSha': self.HEAD,
+            'databaseId': 1, 'displayTitle': 'CI', 'workflowName': 'CI', 'workflowDatabaseId': 11,
+            'updatedAt': '2026-12-01T04:00:00Z', 'event': 'push',
         }
+        unrelated = {'conclusion': 'success', 'databaseId': 2, 'workflowName': 'Free runners for CI',
+                     'workflowDatabaseId': 22, 'event': 'push'}
+        runs = [
+            {'conclusion': 'failure', 'databaseId': 4, 'workflowName': 'Release',
+             'workflowDatabaseId': 44, 'event': 'workflow_dispatch'},
+            {'conclusion': 'failure', 'databaseId': 3, 'workflowName': 'Nightly',
+             'workflowDatabaseId': 33, 'event': 'schedule'},
+            unrelated, run,
+        ]
+
+        def gh(*args, optional=True):
+            if args[:2] != ('run', 'list'):
+                return '[]'
+            if '--event' in args:
+                event = args[args.index('--event') + 1]
+                return json.dumps([run for run in runs if run['event'] == event])
+            return json.dumps(runs)
+
         with patch.object(symptoms.folders, 'open_projects', return_value=[project]), \
              patch.object(symptoms.prs, 'available', return_value=True), \
              patch.object(symptoms.prs, 'github_repo', return_value='o/r'), \
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch.object(symptoms, '_ci_answer', return_value=run):
+             patch.object(symptoms, '_ci_head', return_value=self.HEAD), \
+             patch.object(symptoms.prs, '_gh', side_effect=gh):
             found = [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED]
         self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]['title'], 'CI')
         self.assertIn('failed', found[0]['facts'])
+
+    def test_same_github_repository_aliases_use_one_authenticated_head_and_ci_query(self):
+        projects = [{'ok': True, 'path': '/tmp/first', 'project': 'first'},
+                    {'ok': True, 'path': '/tmp/second', 'project': 'second'}]
+        failed = {'conclusion': 'failure', 'workflowDatabaseId': 11, 'headSha': self.HEAD}
+
+        def git_call(path, *args):
+            self.assertEqual(args, ('remote', 'get-url', 'origin'))
+            return 'git@github.com:' + ('ORG/repo' if path.endswith('/first') else 'org/repo') + '.git'
+
+        with patch.object(symptoms.folders, 'open_projects', return_value=projects), \
+                patch.object(symptoms.prs, 'available', return_value=True), \
+                patch.object(symptoms.pr_ci, 'check'), patch.object(symptoms.releases, 'check'), \
+                patch('imprint.dispatch.guards.project_base', return_value='release/dev'), \
+                patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
+                patch('imprint.dispatch.git.run', side_effect=git_call), \
+                patch.object(symptoms.prs, '_gh', side_effect=[self.HEAD, json.dumps([failed])]) as gh:
+            [row] = symptoms._ci_failed('default', now=time.time())
+        self.assertIn('org/repo:release/dev', row['id'])
+        self.assertEqual(gh.call_count, 2)
+        self.assertEqual(gh.call_args_list[0].args, ('api', 'repos/org/repo/branches/release%2Fdev',
+                                                      '--jq', '.commit.sha'))
+        self.assertTrue(all(call.kwargs['optional'] for call in gh.call_args_list))
 
     def test_a_green_ci_run_clears_the_symptom(self):
         project = {'ok': True, 'path': '/tmp/repo', 'project': 'shop', 'branch': 'dev'}
@@ -391,30 +456,57 @@ class CiFailedTests(BoardCase):
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch.object(symptoms, '_ci_answer', return_value={'conclusion': 'success', 'databaseId': 2}):
+             patch.object(symptoms, '_ci_head', return_value=self.HEAD), \
+             patch.object(symptoms, '_ci_answer', return_value={11: {'conclusion': 'success', 'databaseId': 2}}):
             self.assertEqual(
                 [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED], [])
 
-    def test_a_cancelled_ci_run_is_no_answer(self):
-        """A cancelled conclusion is not the base's state (T-xw650 / ADR 0294)."""
-        project = {'ok': True, 'path': '/tmp/repo', 'project': 'shop', 'branch': 'dev'}
-        with patch.object(symptoms.folders, 'open_projects', return_value=[project]), \
-             patch.object(symptoms.prs, 'available', return_value=True), \
-             patch.object(symptoms.prs, 'github_repo', return_value='o/r'), \
-             patch('imprint.dispatch.guards.project_base', return_value='dev'), \
-             patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
-             patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch.object(symptoms, '_ci_answer',
-                          return_value={'conclusion': 'cancelled', 'databaseId': 5}):
-            self.assertEqual(
-                [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED], [])
+    def test_cancelled_and_skipped_runs_neither_create_nor_clear_a_ci_answer(self):
+        failed = {'conclusion': 'failure', 'databaseId': 3, 'workflowDatabaseId': 11, 'headSha': self.HEAD}
+        cancelled = {**failed, 'conclusion': 'cancelled', 'databaseId': 4}
+        skipped = {**failed, 'conclusion': 'skipped', 'databaseId': 5}
+        succeeded = {**failed, 'conclusion': 'success', 'databaseId': 6}
+        with patch.object(symptoms.prs, 'available', return_value=True), \
+             patch.object(symptoms.prs, '_gh') as gh:
+            gh.return_value = json.dumps([skipped, cancelled])
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev', self.HEAD), {})
+            gh.return_value = json.dumps([skipped, cancelled, failed])
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev', self.HEAD, refresh=True), {11: failed})
+            gh.return_value = json.dumps([skipped, cancelled])
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev', self.HEAD, refresh=True), {11: failed})
+            gh.return_value = json.dumps([succeeded, skipped, cancelled, failed])
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev', self.HEAD, refresh=True), {11: succeeded})
+
+
+
+    def test_old_head_workflows_are_ignored_and_failure_conclusions_are_grouped(self):
+        old = 'b' * 40
+        runs = [{'workflowDatabaseId': 90, 'workflowName': 'Retired', 'headSha': old, 'conclusion': 'failure'}]
+        for number, result in enumerate(('failure', 'timed_out', 'startup_failure', 'action_required'), 91):
+            runs.append({'workflowDatabaseId': number, 'workflowName': result, 'headSha': self.HEAD,
+                         'conclusion': result, 'databaseId': number})
+        with patch.object(symptoms.prs, 'available', return_value=True), \
+                patch.object(symptoms.prs, '_gh', return_value=json.dumps(runs)):
+            answer = symptoms._ci_answer('o/r', 'dev', self.HEAD)
+        self.assertEqual(len(answer), 4)
+        findings = [('shop', 'o/r', 'dev', run) for run in answer.values()]
+        with patch.object(symptoms, '_ci_runs', return_value=findings):
+            [row] = symptoms._ci_failed('default', now=time.time())
+        self.assertTrue(row['id'].endswith(self.HEAD))
+        self.assertNotIn('Retired', row['facts'])
+        with patch.object(symptoms, '_ci_runs', return_value=findings[:1]):
+            [earlier] = symptoms._ci_failed('default', now=time.time())
+        self.assertNotEqual(row['facts'], earlier['facts'])
+        self.assertEqual(mending.attempt_key(row), mending.attempt_key(earlier))
+        for result in ('failure', 'timed_out', 'startup_failure', 'action_required'):
+            self.assertIn(result, row['facts'])
 
 
 class CiInNeedsYouTests(BoardCase):
     def test_needs_you_shows_what_the_last_check_found_and_never_asks_gh(self):
         """Needs you answers in about a second (T-9chy8): no gh or git for CI there."""
         project = {'ok': True, 'path': '/tmp/repo', 'project': 'shop', 'branch': 'dev'}
-        failed = {'conclusion': 'failure', 'databaseId': 3, 'workflowName': 'ci',
+        failed = {'conclusion': 'failure', 'headSha': 'a' * 40, 'databaseId': 3, 'workflowName': 'ci',
                   'updatedAt': '2026-12-01T04:00:00Z'}
         with patch.object(symptoms.prs, '_gh', side_effect=AssertionError('Needs you asked gh')), \
              patch.object(symptoms.folders, 'open_projects', side_effect=AssertionError('Needs you read projects')):
@@ -425,7 +517,8 @@ class CiInNeedsYouTests(BoardCase):
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch.object(symptoms, '_ci_answer', return_value=failed):
+             patch.object(symptoms, '_ci_head', return_value='a' * 40), \
+             patch.object(symptoms, '_ci_answer', return_value={11: failed}):
             self.assertTrue([s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED])
         with patch.object(symptoms.prs, '_gh', side_effect=AssertionError('Needs you asked gh')), \
              patch.object(symptoms.folders, 'open_projects', side_effect=AssertionError('Needs you read projects')):
@@ -433,7 +526,7 @@ class CiInNeedsYouTests(BoardCase):
         self.assertEqual([r['symptom'] for r in rows], [symptoms.CI_FAILED])
 
     def test_the_strip_checks_ci_in_the_background_and_shows_the_last_answer(self):
-        failed = ('shop', 'o/r', 'dev', {'conclusion': 'failure', 'databaseId': 4, 'workflowName': 'ci'})
+        failed = ('shop', 'o/r', 'dev', {'conclusion': 'failure', 'headSha': 'a' * 40, 'databaseId': 4, 'workflowName': 'ci'})
         checked = threading.Event()
 
         def check(workspace):

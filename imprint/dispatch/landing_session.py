@@ -47,7 +47,7 @@ def prepare(folder: dict, state: dict, run_id: str, landing: dict) -> dict:
     path = worktrees.location(folder, state['id']) + f'.landing-{run_id}'
     branch = f'land/{state["id"][2:]}-session-{run_id}'
     worktrees._make_parent(folder, path)
-    git.run(folder['path'], 'worktree', 'add', '-b', branch, path, landing['target'])
+    worktrees.add(folder, path, landing['target'], '-b', branch)
     where = worktrees.wsl_native(folder, path)
     join = posixpath.join if folder.get('distro') else os.path.join
     cwd = join(path, *folder['subfolder'].split('/')) if folder.get('subfolder') else path

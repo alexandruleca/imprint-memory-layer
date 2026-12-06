@@ -220,6 +220,25 @@ class RestartEndpointTests(unittest.TestCase):
         self.addCleanup(setattr, api.app.state, 'server', None)
         self.assertEqual(server.config.timeout_graceful_shutdown, api.GRACEFUL_SHUTDOWN_SECONDS)
 
+    def test_dashboard_records_dispatch_shutdown_before_draining_requests(self):
+        import asyncio
+        from imprint import api
+        from imprint.dispatch import loop
+
+        server = api.DashboardServer(port=0)
+        self.addCleanup(setattr, api.app.state, 'server', None)
+
+        async def drain(sockets):
+            begin.assert_called_once_with()
+
+        with tempfile.TemporaryDirectory() as data, \
+                patch.object(api, 'registration_path', return_value=Path(data) / 'server.json'), \
+                patch.object(api, '_shutdown_event', threading.Event()), \
+                patch.object(loop, 'begin_shutdown') as begin, \
+                patch.object(api.uvicorn.Server, 'shutdown', side_effect=drain) as shutdown:
+            asyncio.run(server.shutdown())
+        shutdown.assert_awaited_once()
+
     def test_an_app_served_without_a_dashboard_server_cannot_restart(self):
         from imprint import api
         with patch.object(api.app.state, 'server', None):

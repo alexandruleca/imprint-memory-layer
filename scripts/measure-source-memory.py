@@ -9,7 +9,6 @@ small source files. This measures evidence availability, not general task qualit
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -58,7 +57,7 @@ def fixtures():
             'merging only the Imprint entry', 'What caused refresh to lose unrelated client configuration?'),
         {'name': 'tiny-code', 'kind': 'code', 'text': 'FEATURE_ENABLED = True\n', 'marker': 'FEATURE_ENABLED',
          'query': 'Which feature enabled constant turns the feature on?'},
-        {'name': 'fallback-import', 'kind': 'code', 'fallback': True,
+        {'name': 'fallback-import', 'kind': 'code',
          'text': 'import ledger_protocol\n\ndef enqueue_recovery():\n' + '    # Preserve the recovery order while checking every queued operation.\n' * 5 + '    return True\n',
          'marker': 'import ledger_protocol', 'query': 'Which protocol module does enqueue recovery import?'},
         {'name': 'normal-code', 'kind': 'code',
@@ -79,40 +78,36 @@ def prepare_worker(root, dataset, output, candidate):
     from imprint import cli_conversations as learner
     from imprint.redaction import redact_all
     result = []
-    with patch.object(chunker, '_get_semantic_chunker', return_value=None):
-        for row in json.loads(Path(dataset).read_text()):
-            path = Path(row['path'])
-            if candidate:
-                from imprint import source_memory as sm
-                if row['kind'] == 'conversation':
-                    from imprint.conversation_source import prepare
-                    doc = prepare(str(path))
-                    chunks = sm.records(doc)
-                else:
-                    with path.open(encoding='utf-8', newline='') as stream:
-                        doc = sm.document(stream.read())
-                    filename = row.get('filename', row['name'] + '.py')
-                    chunks = sm.records(doc, prefix=f"[{filename}]\n", code=Path(filename).suffix.lower() in chunker._CODE_LANG)
-                verified = sm.reconstruct(chunks, len(doc['text'])) == doc['text']
-                bodies = [chunk['content'] for chunk in chunks]
-                snapshot_bytes = len(zlib.compress(doc['text'].encode(), 6))
-                canonical = doc['text']
+    for row in json.loads(Path(dataset).read_text()):
+        path = Path(row['path'])
+        if candidate:
+            from imprint import source_memory as sm
+            if row['kind'] == 'conversation':
+                from imprint.conversation_source import prepare
+                doc = prepare(str(path))
+                chunks = sm.records(doc)
             else:
-                if row['kind'] == 'conversation':
-                    bodies = [piece for ex in learner.parse_exchanges(str(path)) if len(ex['text']) >= learner.MIN_EXCHANGE_LEN
-                              for piece in (chunker.chunk_conversation(ex['text']) or [ex['text']])]
-                else:
-                    with path.open(encoding='utf-8', newline='') as stream:
-                        content = stream.read()
-                    with ExitStack() as stack:
-                        if row.get('fallback'):
-                            stack.enter_context(patch.object(chunker, '_get_code_chunker', return_value=None))
-                        bodies = [text for text, _ in chunker.chunk_file(content, row.get('filename', row['name'] + '.py'))]
-                bodies = redact_all(bodies)
-                canonical, snapshot_bytes, verified = '\n'.join(bodies), 0, False
-            result.append({**{k: row[k] for k in ('name', 'kind', 'marker', 'query')}, 'chunks': bodies,
-                           'canonical_chars': len(canonical), 'snapshot_compressed_bytes': snapshot_bytes,
-                           'reconstructs_snapshot': verified})
+                with path.open(encoding='utf-8', newline='') as stream:
+                    doc = sm.document(stream.read())
+                filename = row.get('filename', row['name'] + '.py')
+                chunks = sm.records(doc, prefix=f"[{filename}]\n", code=Path(filename).suffix.lower() in chunker._CODE_LANG)
+            verified = sm.reconstruct(chunks, len(doc['text'])) == doc['text']
+            bodies = [chunk['content'] for chunk in chunks]
+            snapshot_bytes = len(zlib.compress(doc['text'].encode(), 6))
+            canonical = doc['text']
+        else:
+            if row['kind'] == 'conversation':
+                bodies = [piece for ex in learner.parse_exchanges(str(path)) if len(ex['text']) >= learner.MIN_EXCHANGE_LEN
+                          for piece in (chunker.chunk_conversation(ex['text']) or [ex['text']])]
+            else:
+                with path.open(encoding='utf-8', newline='') as stream:
+                    content = stream.read()
+                bodies = [text for text, _ in chunker.chunk_file(content, row.get('filename', row['name'] + '.py'))]
+            bodies = redact_all(bodies)
+            canonical, snapshot_bytes, verified = '\n'.join(bodies), 0, False
+        result.append({**{k: row[k] for k in ('name', 'kind', 'marker', 'query')}, 'chunks': bodies,
+                       'canonical_chars': len(canonical), 'snapshot_compressed_bytes': snapshot_bytes,
+                       'reconstructs_snapshot': verified})
     Path(output).write_text(json.dumps(result, ensure_ascii=False))
 
 

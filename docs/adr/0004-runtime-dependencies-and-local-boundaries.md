@@ -5,7 +5,9 @@ description: Resolve base dependencies, restrict browser origins and make proces
 
 - Status: Amended
 - Date: 2026-10-23
-- Amended by: [ADR 0007](0007-verified-runtime-and-desktop-baseline.md) — implements the deferred hash locks, Electron upgrade and Host defense; the consequences below preserve the original decision context
+- Amended by:
+  - [ADR 0007](0007-verified-runtime-and-desktop-baseline.md) — implements the deferred hash locks, Electron upgrade and Host defense; the consequences below preserve the original decision context
+  - [ADR 0355](0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md) — browser requests and CORS only for the dashboard's own origin, and a development server's origin only when the launcher names it
 - Restructured: 2026-10-25
 
 ## Context

@@ -4,12 +4,18 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
+const os = require('node:os');
 const vm = require('node:vm');
 const path = require('node:path');
 
 // Exercise the actual main process with Electron windows and processes replaced
 // by observable doubles; these do not establish native graphical behavior.
 const RUNTIME_ARGS = ['--project-dir=/source', '--data-dir=/data', '--python=/writable/venv/python'];
+function secretFile(secret) {
+  const file = path.join(os.tmpdir(), `imprint-secret-test.${process.pid}.${Date.now()}`);
+  fs.writeFileSync(file, secret, { mode: 0o600 });
+  return file;
+}
 function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, dashboardPending = false, packaged = true, savedPosition = null,
   runtimeArgs = RUNTIME_ARGS, cli = () => [new Error('spawn ENOENT'), ''], platform = 'darwin',
   mediaStatus = 'granted', consent = async () => true, activity = null, servicePending = false, messageBox = async () => ({ response: 1 }),
@@ -174,12 +180,15 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
   } };
   const modules = { electron, 'node:path': path, 'node:http': http, 'node:child_process': childProcess, './runtime': require('./runtime'),
     'node:fs': { readFileSync: file => {
+      // One-shot dashboard secret files are real temp paths from the test harness.
+      if (typeof file === 'string' && file.includes('imprint-secret-test.')) return fs.readFileSync(file, 'utf8');
       if (file.endsWith('imprint_ui.json')) { if (daemonUp) return JSON.stringify({ pid: 4242, port: 8420 }); throw Error('Not registered'); }
       if (file.endsWith('wake.json')) { if (wakeFile) return wakeFile; throw Error('No choice'); }
       if (file.endsWith('theme.json')) { if (themeFile) return themeFile; throw Error('No theme'); }
       if (savedPosition) return JSON.stringify(savedPosition); throw Error('No saved position');
     }, mkdirSync() {}, writeFileSync(file, data) { calls.push(['write', path.basename(file), data]); }, renameSync() {},
-    unlinkSync(file) { calls.push(['unlink', path.basename(file)]); } },
+    unlinkSync(file) { calls.push(['unlink', path.basename(file)]); try { fs.unlinkSync(file); } catch { /* harness doubles */ } },
+    existsSync: file => { try { return fs.existsSync(file); } catch { return false; } } },
     './companion': require('./companion'),
     './navigation': require('./navigation'), './service': { DesktopService: Service },
     './activity': { readActivity: dir => { calls.push(['activity', dir]); return typeof activity === 'function' ? activity() : activity; },
@@ -1205,7 +1214,7 @@ test('the owned service credential reaches new and existing Agents windows with 
   const secret = 'from-launcher';
   let needsYou = 0;
   const h = harness({
-    runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`],
+    runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret-file=${secretFile(secret)}`],
     waiting: () => ({ count: 0, agents: [], needs_you: needsYou, needs_you_listed: needsYou }),
   });
   await settle();
@@ -1232,9 +1241,20 @@ test('the owned service credential reaches new and existing Agents windows with 
   assert.equal(agents.url, `${ORIGIN}/agents/?window=agents&needs=1#dashboard=${secret}`);
 });
 
+test('Echo gets the person-acting secret too: its Companion settings are the person\'s writes (ADR 0344)', async () => {
+  const secret = 'from-launcher';
+  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret-file=${secretFile(secret)}`] });
+  await settle();
+  const dashboard = h.windows[1];
+  dashboard.url = `${ORIGIN}/voice/`;
+  h.emit('voice-open-companion', dashboard);
+  await settle();
+  assert.equal(h.windows.at(-1).url, `${ORIGIN}/companion/#dashboard=${secret}`);
+});
+
 test('a desktop reload re-adds the person-acting secret after the page stripped it (ADR 0330)', async () => {
   const secret = 'from-launcher';
-  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`] });
+  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret-file=${secretFile(secret)}`] });
   await settle();
   const dashboard = h.windows[1];
   // The page consumes the fragment into memory; a bare reload would open without it.
@@ -1262,6 +1282,44 @@ test('a desktop reload re-adds the person-acting secret after the page stripped 
   });
   assert.equal(agentsReload.prevented, true);
   assert.equal(agents.url, `${ORIGIN}/agents/?window=agents#dashboard=${secret}`);
+});
+
+test('a trusted window gets the person-acting secret over IPC when the fragment is gone (ADR 0368)', async () => {
+  const secret = 'from-launcher';
+  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret-file=${secretFile(secret)}`] });
+  await settle();
+  const dashboard = h.windows[1];
+  dashboard.url = `${ORIGIN}/agents/`;
+  const main = {};
+  dashboard.webContents.mainFrame = main;
+  const asked = { sender: dashboard.webContents, senderFrame: main, returnValue: undefined };
+  h.ipcMain.emit('dashboard-person-acting-secret', asked);
+  assert.equal(asked.returnValue, secret);
+
+  const noFrame = { sender: dashboard.webContents, senderFrame: null, returnValue: 'leak' };
+  h.ipcMain.emit('dashboard-person-acting-secret', noFrame);
+  assert.equal(noFrame.returnValue, null, 'a missing frame must not receive the secret');
+
+  h.calls.menu.find(item => item.label === 'Open Agents').click();
+  await settle();
+  const agents = h.windows.at(-1);
+  agents.url = `${ORIGIN}/agents/?window=agents`;
+  const agentsMain = {};
+  agents.webContents.mainFrame = agentsMain;
+  const fromAgents = { sender: agents.webContents, senderFrame: agentsMain, returnValue: undefined };
+  h.ipcMain.emit('dashboard-person-acting-secret', fromAgents);
+  assert.equal(fromAgents.returnValue, secret);
+
+  dashboard.emit('minimize');
+  await settle();
+  const launcher = h.windows.find(w => (w.url || '').includes('/launcher/'));
+  assert.ok(launcher);
+  launcher.url = `${ORIGIN}/launcher/`;
+  const orbMain = {};
+  launcher.webContents.mainFrame = orbMain;
+  const fromOrb = { sender: launcher.webContents, senderFrame: orbMain, returnValue: 'leak' };
+  h.ipcMain.emit('dashboard-person-acting-secret', fromOrb);
+  assert.equal(fromOrb.returnValue, null, 'the orb must not receive the secret');
 });
 
 test('closing the Agents window keeps the app, the dashboard and the orb; it minimizes and maximizes itself', async () => {

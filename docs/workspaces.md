@@ -81,6 +81,27 @@ approve filesystem roots, run ingestion, move prior imports or follow the active
 workspace. Changing the inbox changes future imports; it does not erase sources
 already imported into the previous workspace. See [ADR 0100](adr/0100-explicit-workspace-inbox-for-unassigned-conversations.md).
 
+### Conversations from Dispatcher worktrees
+
+A conversation recorded under `~/.imprint/worktrees/<project>/<task>` uses the Dispatcher project's name, including in review and landing worktrees or after the worktree has been removed.
+Imprint maps the folder name back to a known Board project or an approved local project mapping.
+It uses the folder name when neither source identifies the project and leaves ambiguous names unassigned.
+The Stop hook uses the same working-directory rule when it extracts memories from a session.
+
+To fix previously indexed worktree conversations in the active workspace, preview the project moves and apply them once the listed sources look right.
+
+```bash
+imprint learn --repair-worktrees
+imprint learn --repair-worktrees --apply
+```
+
+The preview checks available transcripts in the configured coding-client stores and shows the source keys and their current and destination projects.
+It can find conversations stored with an empty project.
+It leaves ordinary checkouts, unreadable transcripts and conflicting source keys alone.
+Preview and apply run in the foreground. If another operation holds the queue lock, the command reports the holder and exits.
+A conversation needs an available transcript with a recorded working directory to be repaired.
+Apply uses the [source-specific placement rules](adr/0134-placement-rules-and-organize-proposals-sync.md) and can be run again after an interrupted move.
+
 ## Move memories between projects
 
 A catch-all project such as `Desktop` can be sorted afterwards. On the dashboard's **Projects** page, pick a project, select sources on its **Sources** tab and choose **Move N to…**; **Sources** does the same for sources of one project. Use **Move or merge…** to move the whole project; moving into an existing project merges into it. Either way you review what moves before confirming. From the CLI:
@@ -102,7 +123,8 @@ Moves preview by default, share the ingestion lock, and apply only to the worksp
 
 ## Workspaces
 
-Workspaces provide isolated memory environments. Each workspace gets its own Qdrant collection, SQLite knowledge graph, [Board](tasks.md) of Tasks, and write-ahead log — complete data isolation on the same Qdrant server.
+Workspaces provide separate memory environments. Each workspace gets its own Qdrant collection, SQLite knowledge graph, [Board](tasks.md) of Tasks, and change log (`wal.jsonl`, which records writes and is never replayed) on the same Qdrant server.
+Workspaces separate storage, not access: an agent connected to Imprint can name any workspace on a call, so they keep projects apart rather than keeping secrets from agents.
 
 ```mermaid
 graph LR
@@ -159,7 +181,7 @@ In the dashboard, the workspace menu at the top right of every page shows the ac
 
 **Data per workspace:**
 
-| Workspace | Collection | SQLite | Board | WAL |
+| Workspace | Collection | SQLite | Board | Change log |
 |---|---|---|---|---|
 | `default` | `memories` | `imprint_graph.sqlite3` | `tasks.sqlite3` | `wal.jsonl` |
 | `research` | `memories_research` | `imprint_graph_research.sqlite3` | `tasks_research.sqlite3` | `wal_research.jsonl` |
@@ -195,7 +217,19 @@ imprint workspace use client-acme --allow-overlap   # when another workspace's r
 
 The file goes in the project folder: the nearest folder, from the current directory up, that holds a `.imprint/workspace.json` or is a git repository's root, else the current directory. A `.git` directory without `HEAD`, which git itself passes over, makes no repository root ([ADR 0263](adr/0263-a-git-entry-git-passes-over-makes-no-repository.md)). A home directory or a filesystem root is refused, since a file there would assign everything beneath it. `imprint workspace use` changes neither the active workspace nor any running session; sessions started in the project afterwards use it.
 
-Agents do the same through the `use_workspace` MCP tool. When a session starts in a project no workspace is assigned to, or whose file names a workspace this device has not approved, the session-start hook (Claude Code, Codex, GitHub Copilot) and the first Imprint tool result tell the agent to ask you once: pick an existing workspace, confirm the proposed one or name a new one. The agent then calls `use_workspace`, which creates the workspace if needed, approves the project folder as a root, writes the file and switches the running session without a restart. Until you answer, the session keeps its default, so nothing breaks.
+Agents ask through the `use_workspace` MCP tool. When a session starts in a project no workspace is assigned to, or whose file names a workspace this device has not approved, the session-start hook (Claude Code, Codex, GitHub Copilot) and the first Imprint tool result tell the agent to ask you once: pick an existing workspace, confirm the proposed one or name a new one. The agent then calls `use_workspace` with your answer.
+
+When a root of that workspace already contains the project folder, this device approved it before, so `use_workspace` writes the file and switches the running session without a restart.
+Otherwise approving the folder is yours, not the agent's ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)).
+The tool creates the workspace if it is new, adds no root and writes no file, and puts a request on the dashboard's **Needs you** list (Home, the Board and the Agents page's Needs-you tab), then tells the agent so.
+**Approve** there does what `imprint workspace use` does in the folder; it reads **Approve and share** when other workspaces' roots cover the folder, and approving confirms that sharing.
+**Decline**, or dismissing the entry, forgets the request and changes nothing.
+Running `imprint workspace use <name>` in the folder approves it too and clears the request.
+Once you approve, the agent calls `use_workspace` again to switch its session; meanwhile it passes `workspace` on calls meant for that workspace.
+Until then the session keeps its default, so nothing breaks.
+Requests stay on this device, in `data/workspace-policy.sqlite3`, and are never synced.
+Approve refuses when the folder's path now leads somewhere else than when the agent asked, for example after a link took its name.
+The terminal is your path: `imprint workspace use`, `imprint workspace roots add` and `imprint ingest` approve at once, and an agent that can run shell commands can run them too, as it can any other command.
 
 ### Which workspace a directory uses
 
@@ -241,7 +275,7 @@ Live sync works on one workspace, end-to-end encrypted, and never switches the a
 
 ## Approved roots and sharing
 
-The first ingest binds a directory (a single file binds its parent). Later ingest/refresh targets must stay inside approved roots. Additional roots require explicit approval:
+The first ingest binds a directory (a single file binds its parent): in a terminal, or from the dashboard. A queued or scheduled job the person did not start there gives no workspace its first root ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)). Later ingest/refresh targets must stay inside approved roots. Additional roots require explicit approval:
 
 ```bash
 imprint workspace roots
@@ -250,7 +284,7 @@ imprint workspace roots add /code/shared --workspace research --allow-overlap
 imprint workspace roots remove /code/my-project --workspace research
 ```
 
-Roots resolve symlinks and use path-component boundaries. An overlap error identifies the other workspaces; `--allow-overlap` explicitly confirms sharing. The dashboard offers the same action with confirmation under **Sources → Roots** for the active workspace, and under **Manage workspaces → Edit** for any workspace. Removing a root retains indexed data. Policy is stored separately in `data/workspace-policy.sqlite3`.
+Roots resolve symlinks and use path-component boundaries. An overlap error identifies the other workspaces; `--allow-overlap` explicitly confirms sharing. The dashboard offers the same action with confirmation under **Sources → Roots** for the active workspace, and under **Manage workspaces → Edit** for any workspace; like its other writes for you, it needs the dashboard opened from the desktop app or `imprint ui open` ([ADR 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)). Removing a root retains indexed data. Policy is stored separately in `data/workspace-policy.sqlite3`.
 
 An ingest or refresh started from the dashboard (quick actions, Commands) that the roots would refuse is checked before it is queued. Instead of a job that fails later, the dashboard asks whether to approve the folder as a root of the active workspace and names any other workspace that already has it, so approving confirms that sharing. Once approved, the job is submitted again. Declining queues nothing.
 

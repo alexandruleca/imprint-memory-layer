@@ -1,0 +1,83 @@
+{
+  "started_at": "2026-12-05T13:05:15+00:00",
+  "commit": "cde4d2fc9ee75d38207572acdc41812725e59cb7",
+  "imprint_dirty": false,
+  "dataset": "evals/memory/dataset/lifecycle-v2.json",
+  "dataset_sha256": "67d92d5a4b7d80d32ee49293a0de6ed56270975404777dbbfc2b83c91f5df7f3",
+  "corpus_revision": "088a054b",
+  "engineering_share": 0.15,
+  "chat_dataset": "~/code/imprint-memory-layer/evals/longmemeval/datasets/longmemeval_s.json",
+  "sizes": [
+    0,
+    1000,
+    10000,
+    100000
+  ],
+  "modes": [
+    "semantic",
+    "lexical",
+    "hybrid"
+  ],
+  "views": {
+    "default": [
+      5,
+      4000,
+      null
+    ],
+    "tight": [
+      3,
+      1200,
+      null
+    ],
+    "limit10": [
+      10,
+      4000,
+      null
+    ],
+    "wide": [
+      10,
+      12000,
+      null
+    ],
+    "ungated": [
+      5,
+      4000,
+      [
+        0.2,
+        0.0
+      ]
+    ]
+  },
+  "cache": [
+    "~/.cache/imprint-eval/memeval/cache-100k",
+    "~/.cache/imprint-eval/memeval/cache-v2-extra"
+  ],
+  "collect": false,
+  "latency_repeats": 3,
+  "fusion_floors": [],
+  "model": {
+    "name": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+    "file": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+    "dim": 1024,
+    "seq_length": 2048,
+    "threads": 12
+  },
+  "python": "3.12.16",
+  "llama_cpp": "0.3.36",
+  "qdrant_client": null,
+  "hardware": {
+    "cpu": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+    "logical_cpus": 24,
+    "memory_gib": 31.3,
+    "os": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "wsl": true,
+    "gpu_present": "NVIDIA GeForce GTX 1060 6GB, 6144 MiB",
+    "loadavg_at_start": [
+      2.2,
+      4.77,
+      5.88
+    ]
+  },
+  "command": "~/code/imprint-wt-eval/evals/memory/harness.py run --sizes 0,1000,10000,100000 --cache ~/.cache/imprint-eval/memeval/cache-100k ~/.cache/imprint-eval/memeval/cache-v2-extra --chat-dataset ~/code/imprint-memory-layer/evals/longmemeval/datasets/longmemeval_s.json --latency-repeats 3 --data-dir ~/.cache/imprint-eval/memeval/data --qdrant-port 17533 --label confirm-2"
+}

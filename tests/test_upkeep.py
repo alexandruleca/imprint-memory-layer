@@ -1,5 +1,6 @@
 """Synced memories keep the time they were first stored (ADR 0200), and
 upkeep brings what is stored up to date in the idle slot (ADR 0201)."""
+import base64
 import contextlib
 import io
 import json
@@ -7,6 +8,8 @@ import os
 import tempfile
 import time
 import unittest
+import uuid
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +18,8 @@ from qdrant_client import QdrantClient, models as qm
 import test_indexing_retrieval as indexing
 from imprint import config, device, imprint_graph as kg, queue, tag_backlog, upkeep
 from imprint import source_snapshots as ss, vectorstore as vs
+
+_write_log = vs._wal_log
 
 A = {'id': 'aaaaaaaa', 'name': 'laptop-A', 'os': 'windows'}
 B = {'id': 'bbbbbbbb', 'name': 'desktop-B', 'os': 'linux'}
@@ -75,6 +80,7 @@ class Store(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        self.addCleanup(kg._close_all)  # Windows cannot delete an open database
         self.data = Path(self.temp.name) / 'data'
         self.data.mkdir()
         env = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.data), 'IMPRINT_WORKSPACE': 'default',
@@ -264,6 +270,125 @@ class TimestampStepTests(Store):
         self.assertEqual(upkeep.due(fresh=True), [])
 
 
+class OriginStepTests(Store):
+    """Memories stored before write-path origin was stamped get one (ADR 0372)."""
+
+    LEGACY = {  # content: (payload without origin, the origin upkeep derives)
+        'note': ({'type': 'decision'}, 'agent-store'),
+        'chat': ({'source_type': 'conversation', 'source': 'conversation/abc'}, 'learned'),
+        'file': ({'source_type': 'file', 'source': 'app/main.py'}, 'indexed'),
+        'page': ({'source_type': 'url', 'source': 'https://example.com'}, 'agent-ingest'),
+        'profile': ({'source': 'profile/app'}, 'model-summary'),
+    }
+
+    def setUp(self):
+        super().setUp()
+        client, coll = vs._ensure_collection()
+        client.upsert(coll, points=[qm.PointStruct(
+            id=index + 1, vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'content': name, 'project': 'p', **payload})
+            for index, (name, (payload, _)) in enumerate(self.LEGACY.items())] + [qm.PointStruct(
+            id=99, vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'content': 'kept', 'project': 'p', 'origin': 'sync-legacy'})])
+        # Written to by a release before origins were stamped.
+        (self.data / 'wal.jsonl').write_text('{"ts": 1, "op": "store_batch", "count": 6}\n', encoding='utf-8')
+
+    def origins(self):
+        client, coll = vs._ensure_collection()
+        points, _ = client.scroll(coll, limit=100, with_payload=['content', 'origin'])
+        return {p.payload['content']: p.payload.get('origin') for p in points}
+
+    def test_memories_without_an_origin_get_the_one_their_fields_give_once(self):
+        self.assertIn(('default', 'origins'), upkeep.due(fresh=True))
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.origins(), {**{name: derived for name, (_, derived) in self.LEGACY.items()},
+                                          'kept': 'sync-legacy'})
+        self.assertIn('5 memories stamped with write-path origin', out)
+        self.assertEqual((self.ledger('origins')['version'], self.ledger('origins')['fixed']), (1, 5))
+        self.assertNotIn(('default', 'origins'), upkeep.due(fresh=True))
+
+    def assert_origins_due_without_store(self, workspace):
+        with patch.object(vs, '_get_client', side_effect=AssertionError('store reached')) as client, \
+                patch.object(vs, '_ensure_collection', side_effect=AssertionError('store reached')) as collection:
+            self.assertIn((workspace, 'origins'), upkeep.due(fresh=True))
+        client.assert_not_called()
+        collection.assert_not_called()
+
+    def test_migrated_workspace_is_due_and_stamped(self):
+        from imprint import cli_migrate
+
+        with patch.object(vs, '_wal_log', wraps=_write_log):
+            cli_migrate.migrate('default', 'migrated', project='p', copy=True, batch_size=2)
+        self.assert_origins_due_without_store('migrated')
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        points, _ = self.client.scroll(config.collection_name('migrated'), limit=100)
+        self.assertEqual({p.payload['content']: p.payload.get('origin') for p in points},
+                         {**{name: derived for name, (_, derived) in self.LEGACY.items()}, 'kept': 'sync-legacy'})
+
+    def test_snapshot_import_without_archive_is_due_and_stamped(self):
+        from imprint import cli_sync
+
+        config.register_workspace('restored')
+        source = self.data / 'bundle'
+        source.mkdir()
+        (source / 'qdrant.snapshot').touch()
+        (source / 'manifest.json').write_text(json.dumps({'embedding_identity': config.embedding_identity()}))
+
+        def recover(*, collection_name, location):
+            self.client.upsert(collection_name, points=[qm.PointStruct(
+                id=1, vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+                payload={'content': 'legacy snapshot note', 'type': 'decision'})])
+
+        with patch.object(self.client, 'recover_snapshot', side_effect=recover), \
+                patch.object(vs, '_wal_log', wraps=_write_log):
+            cli_sync.import_snapshot(source, workspace='restored')
+        self.assert_origins_due_without_store('restored')
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        [point] = self.client.retrieve(config.collection_name('restored'), [1], with_payload=True)
+        self.assertEqual(point.payload['origin'], 'agent-store')
+
+    def test_snapshot_head_without_a_write_log_can_make_origins_due(self):
+        with ss._db() as conn:
+            conn.execute('INSERT INTO heads VALUES (?, ?, ?, ?, ?, ?, ?)',
+                         ('archived', 'p', 'p/old.txt', 'v1', 1, '{}', b''))
+        config.register_workspace('archived')
+        config.register_workspace('fresh')
+        self.assertFalse(config.wal_path('archived').exists())
+        self.assert_origins_due_without_store('archived')
+        self.assertNotIn(('fresh', 'origins'), upkeep.due(fresh=True))
+
+    def test_writes_go_in_small_requests_and_it_steps_aside_between_them(self):
+        writes = []
+        real = self.client.batch_update_points
+
+        def counted(collection, operations, **options):
+            writes.append(sum(len(op.set_payload.points) for op in operations))
+            return real(collection, operations, **options)
+
+        asked = []
+        with patch.object(upkeep, '_WRITE', 2), patch.object(self.client, 'batch_update_points', side_effect=counted):
+            # Asked at the page's start, then before its second write.
+            code, _ = self.run_upkeep(lambda: asked.append(1) or len(asked) == 2)
+            self.assertEqual(code, tag_backlog.YIELDED)
+            self.assertEqual(writes, [2])
+            code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(writes, [2, 2, 1])  # the stamped two no longer match when the page is read again
+        self.assertEqual(self.ledger('origins')['fixed'], 5)
+        self.assertNotIn(None, self.origins().values())
+
+    def test_a_workspace_without_a_collection_is_settled_without_creating_one(self):
+        config.register_workspace('empty')
+        (self.data / 'wal_empty.jsonl').write_text('{"ts": 1, "op": "store", "count": 1}\n', encoding='utf-8')
+        self.assertIn(('empty', 'origins'), upkeep.due(fresh=True))
+        self.run_upkeep()
+        self.assertFalse(self.client.collection_exists(config.collection_name('empty')))
+        self.assertNotIn(('empty', 'origins'), upkeep.due(fresh=True))
+
+
 def records(n):
     return json.dumps([{'id': i, 'room': f'Room {i}', 'polygon': [[i, 0], [i + 1, 0], [i + 1, 1], [i, 1]],
                         'tags': ['floor', 'import', 'fixture']} for i in range(n)], indent=2)
@@ -449,11 +574,13 @@ class BackgroundTests(Store):
         self.assertEqual(upkeep.due(fresh=True), [])
         self.assertEqual(queue._work_total(), 0)
         # An unpaired device that received a share-code sync says so in its write log.
+        # A store written to may hold memories from before origins were
+        # stamped (ADR 0372); dating back still needs a sync import.
         (self.data / 'wal.jsonl').write_text('{"ts": 1, "op": "store", "count": 1}\n', encoding='utf-8')
-        self.assertEqual(upkeep.due(fresh=True), [])
+        self.assertEqual(upkeep.due(fresh=True), [('default', 'origins')])
         with open(self.data / 'wal.jsonl', 'a', encoding='utf-8') as log:
             log.write('{"ts": 2, "op": "store_batch_precomputed", "count": 3}\n')
-        self.assertEqual(upkeep.due(fresh=True), [('default', 'timestamps')])
+        self.assertEqual(upkeep.due(fresh=True), [('default', 'timestamps'), ('default', 'origins')])
 
 
 class BoardProjectStepTests(Store):
@@ -505,6 +632,199 @@ class BoardProjectStepTests(Store):
                 self.assertEqual(upkeep.due(fresh=True), [('default', 'board-projects')])
             self.folder_task(os.path.join(plain, 'elsewhere'), task)
             self.assertEqual(upkeep.due(fresh=True), [('default', 'board-projects')])
+
+
+class OrphanHeadStepTests(Store):
+    """Snapshot heads an interrupted move or purge leaves without chunks
+    are removed, and a purged source's head never leaves for a peer."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(kg._close_all)
+        self.folder = Path(self.temp.name) / 'app'
+        self.folder.mkdir()
+        (self.folder / 'main.py').write_text('def main():\n    return "the moved file"\n' * 12, encoding='utf-8')
+        (self.folder / 'notes.md').write_text('Design notes nobody should read again.\n\n' * 12, encoding='utf-8')
+        self.index('ingest')
+        self.code, self.notes = 'app/main.py', 'app/notes.md'
+
+    def index(self, command):
+        """Ingest or refresh the folder; returns how many sources it indexed."""
+        from imprint import cli_index
+        with patch('sys.argv', [command, str(self.folder), f'{self.folder}:app']), \
+                patch.object(vs, 'replace_source', wraps=vs.replace_source) as replaced, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            cli_index.main(command=command)
+        return replaced.call_count
+
+    def projects_of(self, source):
+        return [head['project'] for head in ss.list_files() if head['source'] == source]
+
+    def chunks(self, source):
+        return DataFileStepTests.chunks(self, source)
+
+    def exported(self):
+        """The sources whose snapshots an export sends."""
+        blobs = {}
+        for frame in ss.export_parts('default'):
+            blobs.setdefault(frame['transfer'], []).append(base64.b64decode(frame['data']))
+        return {json.loads(zlib.decompress(b''.join(parts)))['metadata']['source'] for parts in blobs.values()}
+
+    def interrupted(self, function, *args, **kwargs):
+        """``function`` stopped where it would remove a snapshot head."""
+        with patch.object(ss, 'remove', side_effect=RuntimeError('interrupted')), \
+                self.assertRaisesRegex(RuntimeError, 'interrupted'):
+            function(*args, **kwargs)
+
+    def move(self):
+        """A move of main.py stopped after it published the moved head."""
+        from imprint import projects
+        self.interrupted(projects.move, 'app', 'moved', [self.code], apply=True)
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+
+    def purge(self, target, **options):
+        """A purge stopped after it deleted the chunks."""
+        from imprint import purge
+        self.interrupted(purge.purge, target, apply=True, **options)
+
+    def test_after_an_interrupted_move_one_pass_leaves_one_head_and_refresh_does_not_index_again(self):
+        self.move()
+        with self.assertRaisesRegex(ValueError, 'multiple projects'):
+            ss.get(self.code)
+        self.assertIn(('default', 'orphan-heads'), upkeep.due(fresh=True))
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'removed the snapshot of {self.code} in app: its chunks are in moved', out)
+        self.assertEqual(self.projects_of(self.code), ['moved'])
+        self.assertEqual(ss.get(self.code)['metadata']['project'], 'moved')
+        self.assertTrue(ss.integrity(ss.get(self.code))['complete'])
+        self.assertEqual(self.index('refresh'), 0)
+        self.assertEqual(upkeep.due(fresh=True), [])
+
+    def test_a_refresh_after_an_interrupted_move_indexes_the_source_once_not_every_time(self):
+        self.move()
+        self.assertEqual(self.index('refresh'), 1)
+        self.assertEqual(self.projects_of(self.code), ['moved'])
+        self.assertEqual(self.index('refresh'), 0)
+
+    def test_after_an_interrupted_purge_one_pass_removes_the_head_and_sync_never_sends_it(self):
+        from imprint import sync_delta
+        self.purge(self.notes, kind='source')
+        self.assertEqual(self.chunks(self.notes), [])
+        self.assertIsNotNone(ss.get(self.notes, 'app'))  # readable here until upkeep runs
+        key = sync_delta._source_key({'project': 'app', 'source': self.notes})
+        offered = sync_delta.manifest('default')['sources']
+        self.assertNotIn(key, offered)
+        self.assertIn(sync_delta._source_key({'project': 'app', 'source': self.code}), offered)
+        self.assertEqual(list(sync_delta.export_chunks('default', {'sources': [key]})), [])
+        self.assertEqual(self.exported(), {self.code})
+        self.assertIn(('default', 'orphan-heads'), upkeep.due(fresh=True))
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'removed the snapshot of {self.notes} in app: its source was purged', out)
+        self.assertIsNone(ss.get(self.notes, 'app'))
+        self.assertIsNotNone(ss.get(self.code, 'app'))
+        self.assertEqual(upkeep.due(fresh=True), [])
+
+    def test_a_folder_purge_interrupted_leaves_heads_one_pass_removes(self):
+        self.purge(str(self.folder), kind='path')
+        self.assertEqual(len(ss.list_files()), 2)
+        self.assertEqual(self.exported(), set())
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(ss.list_files(), [])
+
+    def test_a_purged_source_that_still_has_chunks_keeps_its_head_but_is_never_sent(self):
+        from imprint import workspace_policy as policy
+        policy.exclude(self.notes, 'source', False, 'default')  # a purge stopped before deleting chunks
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'{self.notes} in app is excluded but still has', out)
+        self.assertIsNotNone(ss.get(self.notes, 'app'))
+        self.assertTrue(self.chunks(self.notes))
+        self.assertEqual(self.exported(), {self.code})
+        self.assertEqual(upkeep.due(fresh=True), [])
+
+    def test_a_head_marked_missing_or_without_a_live_head_beside_it_stays(self):
+        # Beside a live head, one marked missing from disk keeps its snapshot (ADR 0196).
+        self.move()
+        ss.mark_missing(self.code, 'app')
+        # A paired device's copy of a file gone from its disk arrives unmarked
+        # and without chunks; here no head of that source has chunks either.
+        ss.publish(ss.rehome(ss.get(self.notes, 'app'), 'peer'))
+        vs.delete_by_source(self.notes, project='app', keep_snapshot=True)
+        ss.unmark_missing(self.notes, 'app')
+        self.assertEqual(self.chunks(self.notes), [])
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('removed', out)
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+        self.assertEqual(self.projects_of(self.notes), ['app', 'peer'])
+        self.assertEqual(upkeep.due(fresh=True), [])
+
+    def test_a_refresh_keeps_a_head_under_another_project_that_chunks_still_back(self):
+        self.move()
+        client, coll = vs._ensure_collection()
+        (point,) = client.retrieve(coll, [self.chunks(self.code)[0].id], with_vectors=True)
+        client.upsert(coll, [qm.PointStruct(id=str(uuid.uuid4()), vector=point.vector,
+                                            payload={**point.payload, 'project': 'app'})])
+        self.assertEqual(vs.source_chunk_count('app', self.code), 1)
+        self.assertEqual(self.index('refresh'), 1)  # indexes it again under moved
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+
+    def test_replacing_a_source_keeps_a_head_marked_missing_under_another_project(self):
+        # Refresh clears the mark of a file it finds on disk first; any other
+        # replacement of the source keeps a head that is gone from disk (ADR 0196).
+        self.move()
+        ss.mark_missing(self.code, 'app')
+        client, coll = vs._ensure_collection()
+        vs._drop_stale_heads(client, coll, self.code, 'moved', 'default')
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+        ss.unmark_missing(self.code, 'app')
+        vs._drop_stale_heads(client, coll, self.code, 'moved', 'default')
+        self.assertEqual(self.projects_of(self.code), ['moved'])
+
+    def test_a_paired_devices_head_under_a_purged_folder_keeps_syncing(self):
+        from imprint import sync_delta
+        from imprint import workspace_policy as policy
+        # The peer's copy names a path under the purged folder, on its own disk.
+        self.assertTrue(ss.publish(ss.rehome(ss.get(self.code, 'app'), 'peer'), imported=True))
+        policy.exclude(str(self.folder), 'path', True, 'default')
+        offered = sync_delta.manifest('default')['sources']
+        self.assertIn(sync_delta._source_key({'project': 'peer', 'source': self.code}), offered)
+        self.assertNotIn(sync_delta._source_key({'project': 'app', 'source': self.code}), offered)
+        self.assertEqual(self.exported(), {self.code})  # the peer's head only
+        self.assertEqual(len([h for h in ss.list_files() if h['project'] == 'app']), 2)
+
+    def test_a_chunk_stored_without_a_project_backs_the_empty_project_s_head(self):
+        client, coll = vs._ensure_collection()
+        ids = [point.id for point in self.chunks(self.notes)]
+        client.delete_payload(coll, ['project'], points=ids)
+        self.assertEqual(vs.source_chunk_count('', self.notes), len(ids))
+        self.assertEqual(vs.source_chunk_count('app', self.notes), 0)
+
+    def test_a_head_published_since_the_check_stays(self):
+        self.move()
+        (stale,) = [head for head in ss.heads_of(self.code) if head['project'] == 'app']
+        self.assertFalse(ss.discard({**stale, 'version': 'another'}, forget_associations=False))
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+        self.assertTrue(ss.discard(stale, forget_associations=False))
+        self.assertEqual(self.projects_of(self.code), ['moved'])
+
+    def test_a_dry_run_names_the_heads_and_changes_nothing(self):
+        self.move()
+        code, out = self.run_upkeep(dry_run=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'would remove the snapshot of {self.code} in app', out)
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+        self.assertIn(('default', 'orphan-heads'), upkeep.due(fresh=True))
+
+    def test_checking_what_is_due_never_reaches_the_store(self):
+        self.move()
+        self.purge(self.notes, kind='source')
+        with patch.object(vs, '_get_client', side_effect=AssertionError('store reached')), \
+                patch.object(vs, '_ensure_collection', side_effect=AssertionError('store reached')):
+            self.assertEqual(upkeep.due(fresh=True), [('default', 'origins'), ('default', 'orphan-heads')])
 
 
 class CommandTests(unittest.TestCase):

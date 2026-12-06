@@ -12,7 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from imprint import cli_tasks, processes, tasks
-from imprint.dispatch import dispatched, loop, setup, store
+from imprint.dispatch import dispatched, guards, loop, setup, store
 
 from test_dispatch_run import DispatchCase
 
@@ -243,6 +243,22 @@ class RecoveryTests(LoopCase):
         self.dispatcher.recover()
 
         self.assertEqual(store.get(run['id'])['detail'], 'ended while no Dispatcher watched it')
+
+    def test_recovery_keeps_a_run_interrupted_by_dashboard_shutdown_out_of_failures(self):
+        gone = subprocess.Popen([sys.executable, '-c', 'pass'])
+        gone.wait()
+        run = self._run(pid=gone.pid, watcher=os.getpid())
+        crashed = store.add({**run, 'id': 'crashed', 'watcher': gone.pid, 'watcher_started': None})
+        self.dispatcher.begin_shutdown()
+
+        recovered = loop.Dispatcher()
+        with patch.object(guards, 'after_failure') as after_failure:
+            recovered.recover()
+        ended = store.get(run['id'])
+        self.assertEqual(ended['outcome'], 'stopped')
+        self.assertEqual(ended['detail'], 'was stopped because the dashboard server stopped')
+        self.assertEqual(store.get(crashed['id'])['outcome'], 'failed')
+        after_failure.assert_called_once_with(store.get(crashed['id']))
 
     def test_a_running_session_whose_watcher_went_away_is_adopted(self):
         alive = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)

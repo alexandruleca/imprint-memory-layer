@@ -23,8 +23,8 @@ import time
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 import httpx
 
-from . import config, config_schema, lfm_audio as lfm, voice_runtime, voice_setup, wake
-from .http_security import local_host, local_origin, loopback_address
+from . import config, config_schema, lfm_audio as lfm, voice_runtime, voice_setup, voice_supertonic, wake
+from .http_security import from_another_site, local_host, local_origin, loopback_address
 from .voice_memory import INSTRUCTIONS, VoiceMemoryError, _json
 
 router = APIRouter(prefix="/api/voice")
@@ -171,6 +171,7 @@ class Sessions:
     def __init__(self):
         self.leases: dict[str, dict] = {}
         self.worker = Worker()
+        self.supertonic = voice_supertonic.SpeechWorker()
         # One worker request at a time: a question heard during a reply is
         # transcribed between its sentences (ADR 0145).
         self.speech = asyncio.Lock()
@@ -178,6 +179,10 @@ class Sessions:
         # (ADR 0145); `claimed` covers a window connecting to it.
         self.conversation: Conversation | None = None
         self.claimed = False
+
+    async def stop_speech(self) -> None:
+        await self.worker.stop()
+        await self.supertonic.stop()
 
     @property
     def active(self) -> bool:
@@ -264,8 +269,8 @@ async def setup_cancel(request: Request):
 @router.post("/sessions")
 async def create_session(request: Request):
     origin = request.headers.get("origin", f"http://{request.headers.get('host', '')}")
-    # Voice requires same-origin even though the general dashboard API allows
-    # other loopback development origins. No extension/container exception.
+    # Voice requires same-origin even where the general dashboard API also
+    # accepts a named development origin (ADR 0355). No extension/container exception.
     if (not request.client or not loopback_address(request.client.host)
             or origin != f"http://{request.headers.get('host', '')}" or not local_origin(origin)):
         raise HTTPException(403, "Voice requires the local dashboard origin")
@@ -301,10 +306,13 @@ async def create_session(request: Request):
 
 
 def check_socket(websocket: WebSocket) -> bool:
+    # The API's HTTP middleware does not see WebSockets, so the socket checks
+    # what the browser says itself: the Origin and Sec-Fetch-Site (ADR 0367).
     origin = websocket.headers.get("origin", "")
     return bool(websocket.client and loopback_address(websocket.client.host)
                 and local_host(websocket.headers.get("host", "")) and local_origin(origin)
-                and origin == f"http://{websocket.headers.get('host', '')}")
+                and origin == f"http://{websocket.headers.get('host', '')}"
+                and not from_another_site(websocket.headers))
 
 
 async def audio_content(encoded: str) -> list:
@@ -327,10 +335,9 @@ async def audio_content(encoded: str) -> list:
 
 
 async def memory_prompt(question: str, workspace: str) -> str:
-    # The actual registered MCP implementation, pinned to this session's
-    # workspace. Only retrieval; no model-selected write authority.
-    from . import server
-    evidence = await asyncio.to_thread(server.search, query=question, workspace=workspace,
+    # Search the workspace pinned to this voice session.
+    from . import read_api
+    evidence = await asyncio.to_thread(read_api.search, query=question, workspace=workspace,
                                        detail="compact", max_chars=1600, limit=5)
     return INSTRUCTIONS + await asyncio.to_thread(_guidelines) + _json({"workspace": workspace, "evidence": evidence})
 
@@ -891,7 +898,7 @@ class Conversation:
                 await self.switch(lease)
                 await self.send(self.ready(False))
             if self.socket is None and not sessions.claimed and not self.queue and not self.ended:
-                await sessions.worker.stop()  # held only while a window or a question needs it
+                await sessions.stop_speech()  # held only while a window or a question needs it
             if not self.queue:
                 return
 
@@ -918,7 +925,7 @@ class Conversation:
             stopped.append(current.id)
         # A window connecting meanwhile is booting the worker for itself.
         if (identifier is None or stopped) and (self.socket is not None or not sessions.claimed):
-            await sessions.worker.stop()
+            await sessions.stop_speech()
         return stopped
 
     async def end(self) -> None:
@@ -940,6 +947,9 @@ class Conversation:
 
     async def speak(self, text: str, emit) -> None:
         """Read text aloud in bounded phrases, unless no window would hear it."""
+        supertonic = (self.engine == "chat"
+                      and config_schema.resolve("voice.tts_backend")[0] == "supertonic")
+        language = config_schema.resolve("voice.tts_language")[0] if supertonic else None
         speaker = VOICES[self.voice][0]
         while text.strip():
             end = min(len(text), 240)
@@ -950,6 +960,12 @@ class Conversation:
             part, text = text[:end], text[end:]
             if self.socket is None:
                 continue  # the text is kept; nobody would hear the audio
+            if supertonic:
+                part = part.strip()
+                if part:
+                    async for audio in sessions.supertonic.stream(part, self.voice, language, worker_threads()):
+                        await emit(audio)
+                continue
             async with sessions.speech:
                 async for audio in sessions.worker.stream(f"Perform TTS. Use the {speaker} voice.", part):
                     if audio["type"] == "audio":
@@ -1097,7 +1113,7 @@ class Conversation:
             turn.error = (str(error) if isinstance(error, VoiceMemoryError)
                           else "Echo couldn't finish this answer. Try again, or ask a shorter question.")
             await emit({"type": "error", "error": turn.error})
-            await sessions.worker.stop()
+            await sessions.stop_speech()
         finally:
             # A reply that ends while its question waits stops waiting with it (ADR 0159).
             self.close_question(turn)
@@ -1271,7 +1287,7 @@ async def stream(websocket: WebSocket):
                     if sessions.conversation is conversation:
                         sessions.conversation = None
                 if not sessions.claimed:
-                    await sessions.worker.stop()  # held again when a window or a question needs it
+                    await sessions.stop_speech()  # held again when a window or a question needs it
         with contextlib.suppress(Exception):
             await websocket.close()
 
@@ -1590,6 +1606,6 @@ async def shutdown() -> None:
     if sessions.conversation is not None:
         await sessions.conversation.end()
     wake_sessions.leases.clear()
-    await sessions.worker.stop()
+    await sessions.stop_speech()
     if wake_sessions.worker:
         await wake_sessions.worker.stop()

@@ -6,13 +6,37 @@ import os
 from pathlib import Path
 import random
 import re
-import resource
 import statistics
 import sys
 import time
 
+
+def _peak_rss_mib() -> float:
+    if os.name == 'nt':  # no resource module: the peak working set
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):
+            _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD),
+                        ('PeakWorkingSetSize', ctypes.c_size_t), ('WorkingSetSize', ctypes.c_size_t),
+                        ('QuotaPeakPagedPoolUsage', ctypes.c_size_t), ('QuotaPagedPoolUsage', ctypes.c_size_t),
+                        ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t), ('QuotaNonPagedPoolUsage', ctypes.c_size_t),
+                        ('PagefileUsage', ctypes.c_size_t), ('PeakPagefileUsage', ctypes.c_size_t)]
+        counters = Counters(cb=ctypes.sizeof(Counters))
+        psapi = ctypes.WinDLL('psapi')
+        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+        process = ctypes.WinDLL('kernel32').GetCurrentProcess
+        process.restype = wintypes.HANDLE
+        if not psapi.GetProcessMemoryInfo(process(), ctypes.byref(counters), counters.cb):
+            raise ctypes.WinError()
+        return counters.PeakWorkingSetSize / 1024**2
+    import resource
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (
+        1024 if sys.platform != 'darwin' else 1024**2)
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from benchmark.analysis import percentile, retrieval_metrics, retrieval_comparison
+from benchmark.analysis import retrieval_metrics, retrieval_summary
 from benchmark.corpus import passages, digest
 
 
@@ -47,61 +71,69 @@ def prepare(state):
             'embeddingIdentity': config.embedding_identity(), 'model': config.MODEL_NAME,
             'modelRevision': config.MODEL_REVISION, 'modelFile': config.MODEL_FILE,
             'dimensions': config.EMBEDDING_DIM, 'sequenceLength': config.MAX_SEQ_LENGTH,
-            'threads': int(os.environ['IMPRINT_ONNX_THREADS']),
+            # What llama.cpp runs with: model.threads, or half the logical CPUs when it is 0.
+            'threads': config.CPU_THREADS, 'device': config.DEVICE,
+            'ranOn': 'gpu' if embeddings.on_gpu() else 'cpu',
             'passageWindowChars': 1800, 'passageOverlapChars': 180,
             'tagging': 'disabled; retrieval benchmark uses declared source/project metadata',
-            'dependencies': {name: importlib.metadata.version(name) for name in ('onnxruntime', 'qdrant-client', 'mcp')},
-            'peakRssMiB': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 if sys.platform != 'darwin' else 1024**2)}
+            'dependencies': {name: importlib.metadata.version(name) for name in ('llama_cpp_python', 'qdrant-client', 'mcp')},
+            'peakRssMiB': _peak_rss_mib()}
 
 
 def evaluate(state, dataset, repeats, seed):
-    from imprint import embeddings, vectorstore as vs
+    from imprint import config, embeddings, vectorstore as vs
     started = time.perf_counter()
     embeddings.embed_query('benchmark warmup')
     cold = (time.perf_counter() - started) * 1000
     rng = random.Random(seed)
     tasks = [(q, mode, repeat) for q in dataset for mode in ('semantic', 'hybrid') for repeat in range(repeats)]
     rng.shuffle(tasks)
+    # Embeddings keep a repeated query's vector (dda2e954), so without this
+    # every repeat after the first would time a dictionary lookup. Each timed
+    # search starts without it, as a new question does, and the embedding's
+    # share is timed apart.
+    embed = embeddings.embed_query
+    embedded = []
+
+    def timed_embed(text):
+        began = time.perf_counter()
+        try:
+            return embed(text)
+        finally:
+            embedded.append((time.perf_counter() - began) * 1000)
+
     rows = []
-    for q, mode, repeat in tasks:
-        start = time.perf_counter()
-        hits = vs.search(q['query'], limit=10, mode=mode, workspace=q.get('workspace', 'benchmark'),
-                         project=q.get('project', ''), source=q.get('source', ''))
-        duration = (time.perf_counter() - start) * 1000
-        sources = [h['source'] for h in hits]
-        scores = {str(k): retrieval_metrics(sources, q.get('relevance', {}), k) for k in (1, 5, 10)}
-        boundary = (not hits if q.get('expect_empty') else all(h['project'] != 'unrelated' for h in hits))
-        boundary = boundary and all(not q.get('project') or h['project']==q['project'] for h in hits)
-        boundary = boundary and all(not q.get('source') or h['source']==q['source'] for h in hits)
-        rows.append({'id': q['id'], 'family': q['family'], 'mode': mode, 'repeat': repeat,
-                     'durationMs': duration, 'sources': sources, 'scores': scores,
-                     'projects': [h['project'] for h in hits],
-                     'negative': not q.get('relevance'),
-                     'boundaryCase': not q.get('relevance') or bool(q.get('project') or q.get('source')),
-                     'boundaryPass': boundary})
-    groups = {}
-    for mode in ('semantic', 'hybrid'):
-        subset = [r for r in rows if r['mode'] == mode]
-        # Each query gets one vote, regardless of timing repetitions.
-        first = [r for r in subset if r['repeat'] == 0 and not r['negative']]
-        groups[mode] = {'queries': len(first), 'timedSearches': len(subset),
-                        'p50Ms': percentile([r['durationMs'] for r in subset], .5),
-                        'p95Ms': percentile([r['durationMs'] for r in subset], .95),
-                        'boundaryPasses': sum(r['boundaryPass'] for r in subset if r['boundaryCase']),
-                        'boundaryChecks': sum(r['boundaryCase'] for r in subset),
-                        'workspaceIsolationPasses': sum(r['boundaryPass'] for r in subset),
-                        'at': {str(k): {metric: statistics.mean(r['scores'][str(k)][metric] for r in first)
-                                       for metric in ('recall', 'reciprocal_rank', 'ndcg', 'hit')}
-                               for k in (1, 5, 10)}}
+    embeddings.embed_query = timed_embed
+    try:
+        for q, mode, repeat in tasks:
+            embeddings._query_cache.clear()
+            embedded.clear()
+            start = time.perf_counter()
+            hits = vs.search(q['query'], limit=10, mode=mode, workspace=q.get('workspace', 'benchmark'),
+                             project=q.get('project', ''), source=q.get('source', ''))
+            duration = (time.perf_counter() - start) * 1000
+            sources = [h['source'] for h in hits]
+            scores = {str(k): retrieval_metrics(sources, q.get('relevance', {}), k) for k in (1, 5, 10)}
+            boundary = (not hits if q.get('expect_empty') else all(h['project'] != 'unrelated' for h in hits))
+            boundary = boundary and all(not q.get('project') or h['project']==q['project'] for h in hits)
+            boundary = boundary and all(not q.get('source') or h['source']==q['source'] for h in hits)
+            rows.append({'id': q['id'], 'family': q['family'], 'mode': mode, 'repeat': repeat,
+                         'durationMs': duration, 'embedMs': sum(embedded), 'sources': sources, 'scores': scores,
+                         'projects': [h['project'] for h in hits],
+                         'negative': not q.get('relevance'),
+                         'boundaryCase': not q.get('relevance') or bool(q.get('project') or q.get('source')),
+                         'boundaryPass': boundary})
+    finally:
+        embeddings.embed_query = embed
     return {'schemaVersion': 2, 'seed': seed, 'repetitions': repeats,
-            'coldModelLoadAndFirstQueryMs': cold, 'groups': groups, 'queries': rows,
-            'comparison': retrieval_comparison(rows),
-            'rankingRepeatDisagreements': sum(len({tuple(r['sources']) for r in rows if r['id']==q['id'] and r['mode']==mode})>1 for q in dataset for mode in ('semantic','hybrid')),
+            'embedding': {'modelFile': config.MODEL_FILE, 'threads': config.CPU_THREADS,
+                          'ranOn': 'gpu' if embeddings.on_gpu() else 'cpu'},
+            'coldModelLoadAndFirstQueryMs': cold, **retrieval_summary(rows), 'queries': rows,
             'metricUnit': 'Distinct gold sources in the first k returned chunks; duplicate source gains are zero.',
             'limitations': ['Fixed public task suite, not unseen customer workloads.',
                             'Source relevance does not establish generated-answer correctness.',
-                            'Warm timings exclude model download and run serially on this host.'],
-            'peakRssMiB': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 if sys.platform != 'darwin' else 1024**2)}
+                            'Warm timings exclude model download and run serially on this host; each search embeds its query anew.'],
+            'peakRssMiB': _peak_rss_mib()}
 
 
 # sequential first: recall_plan_matched gets the characters it returned.

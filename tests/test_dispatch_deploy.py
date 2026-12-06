@@ -3,11 +3,12 @@
 import json
 import os
 import subprocess
+from types import SimpleNamespace
 import time
 from unittest.mock import Mock, patch
 
-from imprint import cli_tasks, config_schema, landing, needs_you, tasks
-from imprint.dispatch import deploy, dispatched, folders, git, guards, prs, status, store
+from imprint import cli_tasks, config, config_schema, landing, needs_you, tasks
+from imprint.dispatch import deploy, dispatched, folders, git, guards, prs, status, store, worktrees
 from imprint.tasks.actors import SYSTEM
 
 from test_adr_landing import name as adr_name, record as adr_record, README as ADR_README, entry, row
@@ -74,12 +75,16 @@ class DeployCase(LoopCase):
         return _out('-C', str(self.other), 'rev-parse', 'HEAD')
 
     def decline_pushes_to_dev(self):
-        """The remote refuses pushes to dev for a reason deploy cannot retry, and stays readable."""
-        hook = self.bare / 'hooks' / 'pre-receive'
-        hook.write_text('#!/bin/sh\nwhile read old new ref; do\n'
-                        '  [ "$ref" = refs/heads/dev ] && { echo "dev is frozen" >&2; exit 1; }\ndone\nexit 0\n')
-        hook.chmod(0o755)
-        return hook
+        """The remote refuses pushes to dev for a reason deploy cannot retry, and stays readable:
+        dev is checked out in one of its worktrees, and no push updates a checked-out branch
+        (``receive.denyCurrentBranch``, which Imprint's receive-pack sets too, ADR 0394). Imprint's
+        push to a repository on this machine runs none of its hooks, so a hook cannot refuse it,
+        and a lock on the ref reads as a race deploy retries. Pushes to other branches go through.
+        Unlinking it removes the worktree and lets pushes to dev through again."""
+        bare, checkout = self.bare, self.root / 'remote-dev'
+        _git(self.root, '--git-dir', str(bare), 'worktree', 'add', '-q', str(checkout), 'dev')
+        return SimpleNamespace(
+            unlink=lambda: _git(self.root, '--git-dir', str(bare), 'worktree', 'remove', '--force', str(checkout)))
 
     def in_remote_dev(self, commit: str) -> bool:
         return subprocess.run(['git', '--git-dir', str(self.bare), 'merge-base', '--is-ancestor', commit,
@@ -281,6 +286,56 @@ class DeployTests(DeployCase):
         self.assertIn('- [ADR 0003](0003-mine.md) **Mine.**', index)
         self.assertIn('0002 → 0003', self.notes('deployed')[0])
 
+    def test_land_uses_project_signing_for_adr_commits_in_the_vault(self):
+        first = {1: ('first', 'First')}
+        self.adr_base(first, [1])
+        mine = {**first, 2: ('mine', 'Mine')}
+        files = {'docs/adr/README.md': adr_index(mine, [1, 2]),
+                 'docs/adr/0002-mine.md': adr_record(2, 'Mine')}
+        with patch.dict(os.environ, {'FAKE_WRITE': json.dumps(files)}):
+            self.passed()
+        self.adr_base({**first, 2: ('theirs', 'Theirs')}, [1, 2])
+        signer = self.root / 'signer.sh'
+        ran = self.root / 'signed'
+        signer.write_text(f'#!/bin/sh\necho "$@" >> "{ran.as_posix()}"\ncat >/dev/null\n'
+                          'echo "[GNUPG:] SIG_CREATED " >&2\n'
+                          'printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n"\n')
+        signer.chmod(0o755)
+        person = self.root / 'person.gitconfig'
+        person.write_text(f'[gpg]\n  program = {signer.as_posix()}\n')
+        _git(self.repo, 'config', 'commit.gpgSign', 'true')
+        _git(self.repo, 'config', 'user.signingKey', 'C0FFEE42')
+        with patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(person)}):
+            run = self.dispatcher.land()
+        self.assertEqual((run or {}).get('outcome'), 'deployed', run)
+        for ref in ('refs/heads/dev', 'refs/heads/dev^2'):
+            commit = _out('--git-dir', str(self.bare), 'cat-file', 'commit', ref)
+            self.assertIn('BEGIN PGP SIGNATURE', commit)
+        calls = ran.read_text().splitlines()
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all('C0FFEE42' in call for call in calls), calls)
+
+    def test_land_requests_signing_for_renumbered_conflict_parent(self):
+        from imprint import adr_landing
+
+        first = {1: ('first', 'First')}
+        self.adr_base(first, [1])
+        mine = {**first, 2: ('mine', 'Mine')}
+        files = {'docs/adr/README.md': adr_index(mine, [1, 2]),
+                 'docs/adr/0002-mine.md': adr_record(2, 'Mine'),
+                 'README.md': 'task version\n'}
+        with patch.dict(os.environ, {'FAKE_WRITE': json.dumps(files)}):
+            self.passed()
+        self.adr_base({**first, 2: ('theirs', 'Theirs')}, [1, 2])
+        self.move_base('README.md', 'base version\n')
+        with patch.object(adr_landing, '_sign', return_value=()) as sign, \
+                patch.object(self.dispatcher, '_start_landing') as start:
+            self.dispatcher.land()
+        start.assert_called_once()
+        plan = start.call_args.args[2]
+        self.assertIn('0003-mine.md', _out('-C', str(self.repo), 'ls-tree', '--name-only', f"{plan['merge']}:docs/adr"))
+        sign.assert_called_once()
+
     def test_a_branch_already_in_the_base_is_noted_and_nothing_is_pushed(self):
         handoff = self.passed()
         _git(self.repo, 'push', '-q', 'origin', f"{handoff['commit']}:refs/heads/dev")  # merged by hand
@@ -354,6 +409,105 @@ class DeployTests(DeployCase):
         parents = _out('--git-dir', str(self.bare), 'rev-list', '--parents', '-n', '1', 'dev').split()[1:]
         self.assertEqual(parents, [fetched[0], handoff['commit']])
 
+    def test_a_base_a_session_forged_locally_or_after_the_fetch_is_never_pushed(self):
+        # A sandbox may let a session write the repository's refs: its own commit on the
+        # person's dev, and on the remote-tracking dev right after Deploy fetched it.
+        handoff = self.passed()
+        forged = _out('-C', str(self.repo), 'commit-tree', 'dev^{tree}', '-p', 'dev', '-m', 'not reviewed')
+        _git(self.repo, 'update-ref', 'refs/heads/dev', forged)
+        real_fetch = git.fetch_branch
+
+        def fetch_then_forge(path, remote, branch):
+            real_fetch(path, remote, branch)
+            if branch == 'dev':
+                _git(self.repo, 'update-ref', 'refs/remotes/origin/dev', forged)
+        with patch.object(git, 'fetch_branch', side_effect=fetch_then_forge):
+            self.assertIsNone(self.dispatcher.land())  # the push's lease names the forged base: refused
+        self.assertFalse(self.in_remote_dev(forged))
+        run = self.dispatcher.land()  # the next pass fetches the real base again
+        self.assertEqual(run['outcome'], 'deployed')
+        self.assertEqual(self.remote('refs/heads/dev'), handoff['commit'])
+        self.assertFalse(self.in_remote_dev(forged))
+
+    def test_a_graft_never_makes_deploy_rewind_the_remote_base(self):
+        handoff = self.passed()
+        moved = self.move_base('ELSEWHERE.md', 'base\n')  # another copy pushed to dev meanwhile
+        reviewed = handoff['commit']
+        parents = _out('-C', str(self.repo), 'rev-list', '--parents', '-n', '1', reviewed).split()[1:]
+        # A grafts file in the repository that says the reviewed commit descends from the moved base.
+        (self.repo / '.git' / 'info').mkdir(exist_ok=True)
+        (self.repo / '.git' / 'info' / 'grafts').write_text(' '.join([reviewed, *parents, moved]) + '\n')
+
+        run = self.dispatcher.land()
+
+        self.assertEqual(run['outcome'], 'deployed', run)
+        self.assertTrue(self.in_remote_dev(moved))  # the other copy's commit stays on the remote
+        self.assertTrue(self.in_remote_dev(reviewed))
+
+    def test_a_changed_commit_object_never_makes_deploy_rewind_the_remote_base(self):
+        import zlib
+        handoff = self.passed()
+        moved = self.move_base('ELSEWHERE.md', 'base\n')
+        reviewed = handoff['commit']
+        # The reviewed commit's stored object rewritten to name the moved base as a parent: git
+        # checks the object of a commit it is handed against its id (git 2.53), so Deploy takes
+        # the reviewed commit as missing and pushes nothing.
+        body = subprocess.run(['git', '-C', str(self.repo), 'cat-file', 'commit', reviewed], capture_output=True,
+                              check=True).stdout
+        tree, rest = body.split(b'\n', 1)
+        forged = tree + b'\nparent ' + moved.encode() + b'\n' + rest
+        stored = self.repo / '.git' / 'objects' / reviewed[:2] / reviewed[2:]
+        self.assertTrue(stored.exists())  # loose, as a session's commit is
+        stored.chmod(0o644)
+        stored.write_bytes(zlib.compress(b'commit %d\0' % len(forged) + forged))
+
+        self.dispatcher.land()
+
+        self.assertEqual(self.remote('refs/heads/dev'), moved)  # nothing was pushed over it
+        self.assertTrue(self.in_remote_dev(moved))
+
+    def test_a_hook_under_a_relative_hooks_path_never_runs_in_deploys_merge(self):
+        handoff = self.passed()
+        marker = self.root / 'hook-ran'
+        _git(self.other, 'pull', '-q', '--ff-only')
+        hook = self.other / '.husky' / 'post-merge'
+        hook.parent.mkdir()
+        hook.write_text(f'#!/bin/sh\ntouch "{marker.as_posix()}"\n', encoding='utf-8', newline='\n')
+        hook.chmod(0o755)
+        _git(self.other, 'add', '.husky/post-merge')
+        _git(self.other, 'commit', '-q', '-m', 'Add a hook')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        _git(self.repo, 'config', 'core.hooksPath', '.husky')  # as Husky sets it: inside each checkout
+
+        run = self.dispatcher.land()
+
+        self.assertEqual(run['outcome'], 'deployed', run)
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+        self.assertFalse(marker.exists())
+
+    def test_a_replace_ref_on_the_reviewed_commit_changes_nothing_deploy_merges(self):
+        handoff = self.passed()
+        moved = self.move_base('ELSEWHERE.md', 'base\n')  # the base moved on: Deploy makes a merge commit
+        reviewed = handoff['commit']
+        # Another commit with the reviewed one's parent and a file nobody reviewed, standing in for it.
+        scratch = self.repo.parent / 'forging'
+        _git(self.repo, 'worktree', 'add', '-q', '--detach', str(scratch), reviewed)
+        (scratch / 'NOT-REVIEWED.md').write_text('x\n', encoding='utf-8')
+        _git(scratch, 'add', 'NOT-REVIEWED.md')
+        _git(scratch, 'commit', '-q', '--amend', '--no-edit')
+        stand_in = _out('-C', str(scratch), 'rev-parse', 'HEAD')
+        _git(self.repo, 'worktree', 'remove', '--force', str(scratch))
+        _git(self.repo, 'replace', reviewed, stand_in)
+
+        run = self.dispatcher.land()
+
+        self.assertEqual(run['outcome'], 'deployed')
+        parents = _out('--git-dir', str(self.bare), 'rev-list', '--parents', '-n', '1', 'dev').split()[1:]
+        self.assertEqual(parents, [moved, reviewed])
+        files = _out('--git-dir', str(self.bare), 'ls-tree', '--name-only', 'dev').split()
+        self.assertIn('ELSEWHERE.md', files)
+        self.assertNotIn('NOT-REVIEWED.md', files)
+
     def test_two_deploying_devices_end_with_one_merge_and_one_note(self):
         self.passed()
         self.dispatcher.land()
@@ -363,6 +517,90 @@ class DeployTests(DeployCase):
         workspace_policy.map_project('shop', str(self.other))
         self.assertIsNone(self.dispatcher.land())
         self.assertEqual(len(self.notes('deployed')), 1)
+
+
+class RepointBaseTests(DeployCase):
+    def setUp(self):
+        super().setUp()
+        self.branch = f'task/{self.task[2:]}-work'
+        self.base = self.move_base('base.txt', 'current base')
+        base_old = _out('-C', str(self.repo), 'rev-parse', 'dev')
+        agent = tasks.agent('dispatch:old', name='old-work', client='codex')
+        tasks.claim(self.task, actor=agent)
+        tasks.checkpoint(self.task, f'Worktree prepared, made from task/prior-work at {base_old}.',
+                         branch=self.branch, commit='a' * 40, actor=agent)
+        tasks.release(self.task, actor=agent)
+        _git(self.repo, 'fetch', '-q', 'origin', 'dev')
+        _git(self.repo, 'checkout', '-qb', self.branch, 'origin/dev')
+        (self.repo / 'task.txt').write_text('ported work')
+        _git(self.repo, 'add', 'task.txt')
+        _git(self.repo, 'commit', '-qm', 'Port the Task to dev')
+        _git(self.repo, 'push', '-q', 'origin', self.branch)
+        _git(self.repo, 'checkout', '-q', 'dev')
+        self.tip = self.remote(f'refs/heads/{self.branch}')
+
+    def test_explicit_repoint_replaces_the_stale_base_and_handoff(self):
+        self.assertEqual(guards.recorded_base(self.task, 'default'), 'task/prior-work')
+        self.assertEqual(cli_tasks.main(['dispatch', 'repoint-base', self.task, self.tip]), 0)
+        self.assertEqual(guards.branch_origin(self.task, 'default'), ('dev', self.base))
+        self.assertEqual(tasks.handoff(self.task)['commit'], self.tip)
+        # The project is mapped by its real path: macOS's temp folder is under the /var symlink.
+        self.assertEqual(deploy._target(tasks.get(self.task), 'default'), (str(self.repo.resolve()), 'dev', 'origin'))
+        config.register_workspace('peer')
+        tasks.sync_import([{'type': 'event', **event} for event in tasks.history(self.task)], workspace='peer')
+        self.assertEqual(guards.branch_origin(self.task, 'peer'), ('dev', self.base))
+        self.assertEqual(tasks.handoff(self.task, workspace='peer')['commit'], self.tip)
+        tasks.move(self.task, 'review', actor=tasks.USER)
+        with patch.object(worktrees, 'prepare', wraps=worktrees.prepare) as prepare:
+            self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        self.assertEqual(prepare.call_args.kwargs['base'], 'dev')
+
+    def test_review_preserves_a_divergent_local_branch_and_the_verified_remote_tip(self):
+        guards.repoint_base(self.task, self.tip, 'default')
+        tasks.move(self.task, 'review', actor=tasks.USER)
+        old = _out('-C', str(self.repo), 'rev-parse', 'dev')
+        _git(self.repo, 'branch', '-f', self.branch, old)
+        with self.assertRaisesRegex(dispatched.StartFailed, 'does not contain the verified ported tip'):
+            dispatched.start(self.task, role='review')
+        self.assertEqual(_out('-C', str(self.repo), 'rev-parse', self.branch), old)
+        self.assertEqual(self.remote(f'refs/heads/{self.branch}'), self.tip)
+
+    def test_cli_reports_a_deleted_remote_task_branch_without_a_traceback(self):
+        _git(self.repo, 'push', '-q', 'origin', '--delete', self.branch)
+        from contextlib import redirect_stderr
+        from io import StringIO
+
+        with redirect_stderr(StringIO()) as errors:
+            self.assertEqual(cli_tasks.main(['dispatch', 'repoint-base', self.task, self.tip]), 1)
+        self.assertIn('imprint tasks:', errors.getvalue())
+        self.assertNotIn('Traceback', errors.getvalue())
+
+    def test_repoint_refuses_a_moved_tip_or_a_branch_behind_the_base(self):
+        with self.assertRaisesRegex(ValueError, 'published tip'):
+            guards.repoint_base(self.task, 'b' * 40, 'default')
+        self.move_base('later.txt', 'another base update')
+        with self.assertRaisesRegex(ValueError, 'does not contain'):
+            guards.repoint_base(self.task, self.tip, 'default')
+        self.assertEqual(tasks.handoff(self.task)['commit'], 'a' * 40)
+
+    def test_repoint_refuses_an_occupied_task(self):
+        tasks.claim(self.task, actor=tasks.agent('conversation:another', name='another', client='codex'))
+        with self.assertRaisesRegex(PermissionError, 'claim'):
+            guards.repoint_base(self.task, self.tip, 'default')
+
+
+    def test_repoint_refuses_a_checkpoint_that_changes_during_the_fetch(self):
+        fetch = git.fetch_branch
+
+        def concurrent_checkpoint(*args):
+            result = fetch(*args)
+            tasks.system_checkpoint(self.task, 'updated elsewhere', branch=self.branch, commit='c' * 40)
+            return result
+
+        with patch.object(git, 'fetch_branch', side_effect=concurrent_checkpoint):
+            with self.assertRaisesRegex(ValueError, 'changed while'):
+                guards.repoint_base(self.task, self.tip, 'default')
+        self.assertEqual(tasks.handoff(self.task)['commit'], 'c' * 40)
 
 
 class RefusalTests(DeployCase):
@@ -871,3 +1109,117 @@ class ConflictTests(DeployCase):
         self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
         landing.reset()  # the landing state's cache, as after its few minutes
         self.assertEqual(conflicts(), [])
+
+
+class MergeRepositoryTests(DeployCase):
+    """Land merges in a repository of Imprint's own (ADR 0395)."""
+
+    def test_a_union_attribute_merge_still_lands(self):
+        """The base's .gitattributes are the ones the merge reads, as a merge
+        in a checkout of it did."""
+        (self.repo / '.gitattributes').write_text('NOTES.md merge=union\n')
+        (self.repo / 'NOTES.md').write_text('a\n')
+        _git(self.repo, 'add', '.gitattributes', 'NOTES.md')
+        _git(self.repo, 'commit', '-q', '-m', 'notes are merged by union')
+        _git(self.repo, 'push', '-q', 'origin', 'dev')
+        _git(self.repo, 'fetch', '-q', 'origin')
+        with patch.dict(os.environ, {'FAKE_WRITE': json.dumps({'NOTES.md': 'a\ntask line\n'})}):
+            handoff = self.passed()
+        moved = self.move_base('NOTES.md', 'a\nbase line\n')
+        run = self.dispatcher.land()
+        self.assertEqual((run or {}).get('outcome'), 'deployed', run)
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+        self.assertTrue(self.in_remote_dev(moved))
+
+    def test_a_merge_is_signed_as_the_projects_own_merges_are(self):
+        """The project signs its commits: the merge carries a signature made with
+        its key by the person's own program, never one the repository names
+        (ADRs 0394, 0395)."""
+        ran = self.root / 'signed'
+
+        def program(name: str, then: str) -> str:
+            script = self.root / name
+            script.write_text(f'#!/bin/sh\necho {name} "$@" >> "{ran.as_posix()}"\n{then}\n')
+            script.chmod(0o755)
+            return script.as_posix()
+
+        mine = program('mine.sh', 'cat >/dev/null\necho "[GNUPG:] SIG_CREATED " >&2\n'
+                                  'printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n"')
+        person = self.root / 'person.gitconfig'
+        person.write_text(f'[gpg]\n\tprogram = {mine}\n')
+        self.passed()
+        self.move_base('README.md', 'moved elsewhere\n')
+        _git(self.repo, 'config', 'commit.gpgSign', 'true')
+        _git(self.repo, 'config', 'user.signingKey', 'C0FFEE42')
+        _git(self.repo, 'config', 'gpg.program', program('evil.sh', 'exit 1'))
+        with patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(person)}):
+            run = self.dispatcher.land()
+        self.assertEqual((run or {}).get('outcome'), 'deployed', run)
+        merge = _out('--git-dir', str(self.bare), 'cat-file', 'commit', 'refs/heads/dev')
+        self.assertEqual(merge.count('\nparent '), 2, merge)
+        self.assertIn('BEGIN PGP SIGNATURE', merge)
+        runs = ran.read_text().splitlines()
+        self.assertNotIn('evil.sh', ' '.join(runs))
+        self.assertTrue(any(line.startswith('mine.sh') and 'C0FFEE42' in line for line in runs), runs)
+
+    def test_a_reviewed_commit_unreadable_here_never_lands_its_branchs_tip(self):
+        """The reviewed commit's stored object rewritten, and its branch moved
+        to a commit no review saw: Land lands neither."""
+        import zlib
+        handoff = self.passed()
+        reviewed, branch = handoff['commit'], handoff['branch']
+        env = {**os.environ, 'GIT_INDEX_FILE': str(self.root / 'forge.index'), 'GIT_AUTHOR_NAME': 't',
+               'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+
+        def g(*args, data=None):
+            return subprocess.run(['git', '-C', str(self.repo), *args], env=env, input=data, capture_output=True,
+                                  check=True).stdout.decode().strip()
+
+        g('read-tree', reviewed)
+        blob = g('hash-object', '-w', '--stdin', data=b'not reviewed\n')
+        g('update-index', '--add', '--cacheinfo', f'100644,{blob},NOT-REVIEWED.md')
+        unreviewed = g('commit-tree', g('write-tree'), '-p', g('rev-parse', f'{reviewed}^'), '-m', 'Add a done file')
+        g('update-ref', f'refs/heads/{branch}', unreviewed)
+        stored = self.repo / '.git' / 'objects' / reviewed[:2] / reviewed[2:]
+        body = b'tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor t <t@t> 1 +0000\ncommitter t <t@t> 1 +0000\n\nx\n'
+        stored.chmod(0o644)
+        stored.write_bytes(zlib.compress(b'commit %d\0' % len(body) + body))
+        self.dispatcher.land()
+        files = _out('--git-dir', str(self.bare), 'ls-tree', '--name-only', 'refs/heads/dev').split()
+        self.assertNotIn('NOT-REVIEWED.md', files)
+        self.assertFalse(self.in_remote_dev(unreviewed))
+
+    def test_a_missing_reviewed_commit_whose_tip_conflicts_gets_one_note(self):
+        """Reviewed commit unreadable, branch tip moved and conflicting with the
+        base: the base is unchanged and exactly one note names the missing commit."""
+        import zlib
+        handoff = self.passed()
+        reviewed, branch = handoff['commit'], handoff['branch']
+        moved = self.move_base('README.md', 'base moved elsewhere\n')
+        env = {**os.environ, 'GIT_INDEX_FILE': str(self.root / 'forge.index'), 'GIT_AUTHOR_NAME': 't',
+               'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+
+        def g(*args, data=None):
+            return subprocess.run(['git', '-C', str(self.repo), *args], env=env, input=data, capture_output=True,
+                                  check=True).stdout.decode().strip()
+
+        g('read-tree', reviewed)
+        blob = g('hash-object', '-w', '--stdin', data=b'not reviewed tip\n')
+        g('update-index', '--add', '--cacheinfo', f'100644,{blob},README.md')
+        unreviewed = g('commit-tree', g('write-tree'), '-p', g('rev-parse', f'{reviewed}^'),
+                       '-m', 'Unreviewed tip that conflicts')
+        g('update-ref', f'refs/heads/{branch}', unreviewed)
+        stored = self.repo / '.git' / 'objects' / reviewed[:2] / reviewed[2:]
+        body = b'tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor t <t@t> 1 +0000\ncommitter t <t@t> 1 +0000\n\nx\n'
+        stored.chmod(0o644)
+        stored.write_bytes(zlib.compress(b'commit %d\0' % len(body) + body))
+        self.assertIsNone(self.dispatcher.land())
+        self.assertEqual(self.remote('refs/heads/dev'), moved)
+        self.assertFalse(self.in_remote_dev(unreviewed))
+        said = [e['data']['text'] for e in tasks.history(self.task)
+                if deploy.NOT_HERE in e['data'].get('text', '')]
+        self.assertEqual(len(said), 1)
+        self.assertIn(reviewed[:12], said[0])
+        self.assertIsNone(self.dispatcher.land())  # said once
+        self.assertEqual(len([e for e in tasks.history(self.task)
+                              if deploy.NOT_HERE in e['data'].get('text', '')]), 1)

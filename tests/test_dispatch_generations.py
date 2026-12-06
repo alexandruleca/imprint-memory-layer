@@ -1,6 +1,7 @@
 """Work a Dispatched session creates is dispatched for one Generation (ADR 0259)."""
 
 import os
+import re
 import unittest
 import uuid
 from unittest.mock import patch
@@ -12,6 +13,7 @@ from imprint.dispatch import guards, loop, status
 from imprint.tasks.actors import SYSTEM
 
 from test_dispatch_loop import LoopCase
+from dashboard_client import dashboard_client
 
 
 def dispatched_on(task, client='claude-code'):
@@ -196,6 +198,67 @@ class CreatingTests(GenerationCase):
         self.assertEqual(tasks.listing(text='Unclaimed')[0]['status'], 'backlog')
         self.assertIn('start in Backlog', reply)
 
+    def test_a_follow_up_run_that_never_took_its_claim_over_readies_at_generation_2(self):
+        """A Dispatched run's MCP server inherits IMPRINT_DISPATCH_RUN; Ready
+        moves count as that run even before the client takes the claim over,
+        while the event keeps the caller's session for authorization."""
+        first = dispatched_on(self.task)
+        follow_up = ready('Follow-up', first)
+        tasks.move(self.task, 'review', actor=first)
+        run_id = uuid.uuid4().hex[:12]
+        tasks.claim(follow_up, actor=tasks.agent(f'dispatch:{run_id}', client='claude-code'))
+        idea = tasks.create('Idea without takeover', project='shop', acceptance=['ok'])['id']
+        stranger = tasks.agent('conversation:never-took-over', client='claude-code')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': run_id}):
+            tasks_tool.change('move', idea, status='Ready', actor=stranger, workspace='default')
+        self.assertEqual(tasks.get(idea)['status'], 'ready')
+        self.assertEqual(tasks.generation(idea), 2)
+        self.assertTrue(guards.waits_for_person(idea, tasks.generations('default')))
+        self.assertNotIn(idea, self.candidates())
+        moved = next(e for e in tasks.history(idea) if e['kind'] == 'moved')
+        self.assertEqual(moved['session'], stranger['session'])
+        self.assertEqual(moved['data'].get('generation_session'), f'dispatch:{run_id}')
+
+    def test_after_claim_takeover_the_client_can_still_move_to_review(self):
+        """IMPRINT_DISPATCH_RUN must not rewrite the holder after takeover."""
+        worker = dispatched_on(self.task)
+        dispatch_session = next(e['session'] for e in tasks.history(self.task) if e['kind'] == 'claimed'
+                                and (e['session'] or '').startswith('dispatch:'))
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': dispatch_session.removeprefix('dispatch:')}):
+            tasks_tool.change('move', self.task, status='Review', actor=worker, workspace='default')
+        self.assertEqual(tasks.get(self.task)['status'], 'review')
+        moved = next(e for e in tasks.history(self.task) if e['kind'] == 'moved' and e['data'].get('status') == 'review')
+        self.assertEqual(moved['session'], worker['session'])
+        self.assertNotIn('generation_session', moved['data'])
+
+    def test_imprint_dispatch_run_does_not_borrow_the_runs_claim_for_moves(self):
+        """Before takeover, IMPRINT_DISPATCH_RUN must not authorize moves as the run."""
+        worker = dispatched_on(self.task)
+        dispatch_session = next(e['session'] for e in tasks.history(self.task) if e['kind'] == 'claimed'
+                                and (e['session'] or '').startswith('dispatch:'))
+        stranger = tasks.agent('conversation:not-the-holder', client='claude-code')
+        holder = tasks.get(self.task)['holder']
+        who = holder.get('name') or holder['session']
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': dispatch_session.removeprefix('dispatch:')}):
+            with self.assertRaisesRegex(PermissionError, rf'held by {re.escape(who)}'):
+                tasks_tool.change('move', self.task, status='Review', actor=stranger, workspace='default')
+        self.assertEqual(tasks.get(self.task)['holder']['session'], worker['session'])
+
+    def test_non_string_generation_session_in_synced_data_is_ignored(self):
+        """Board sync can carry arbitrary event data; only a nonempty string counts."""
+        import json
+        from imprint.tasks import store as task_store
+        idea = tasks.create('Idea with bad override', project='shop', acceptance=['ok'])['id']
+        agent = tasks.agent('conversation:interactive', client='claude-code')
+        tasks.move(idea, 'ready', actor=agent)
+        with task_store._writing('default') as conn:
+            row = conn.execute("SELECT id, data FROM events WHERE kind='moved' ORDER BY hlc DESC LIMIT 1").fetchone()
+            data = json.loads(row['data'])
+            data['generation_session'] = ['not', 'a', 'string']
+            conn.execute('UPDATE events SET data=? WHERE id=?', (json.dumps(data), row['id']))
+        self.assertEqual(tasks.generation(idea), 0)
+        self.assertFalse(guards.waits_for_person(idea, tasks.generations('default')))
+
     def test_an_interactive_agents_new_task_can_be_ready(self):
         agent = tasks.agent('conversation:interactive', client='claude-code')
         tasks_tool.create(title='Planned', project='shop', status='Ready', acceptance=['ok'], actor=agent,
@@ -214,7 +277,7 @@ class ShownTests(GenerationCase):
 
     def test_the_dashboards_task_details_carry_its_generation(self):
         from imprint.api import app
-        api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        api = dashboard_client(app)
         _, follow_up, second = self.chain()
         later = ready('Found later', second)
         self.assertEqual(api.get(f'/api/tasks/{self.task}').json()['task']['generation'], 0)

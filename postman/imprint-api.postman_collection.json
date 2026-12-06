@@ -17,6 +17,12 @@
       "value": "default",
       "type": "string",
       "description": "Active workspace name. Used by endpoints that accept a ?workspace= filter."
+    },
+    {
+      "key": "dashboard_secret",
+      "value": "",
+      "type": "string",
+      "description": "The dashboard's per-launch secret (X-Imprint-Dashboard), for routes that act for the person; see docs/api.md."
     }
   ],
   "item": [
@@ -542,14 +548,14 @@
         {
           "name": "Download snapshot (browser)",
           "request": {
-            "method": "GET",
-            "header": [],
+            "method": "POST",
+            "header": [{ "key": "X-Imprint-Dashboard", "value": "{{dashboard_secret}}" }],
             "url": {
               "raw": "{{base_url}}/api/sync/export/download",
               "host": ["{{base_url}}"],
               "path": ["api", "sync", "export", "download"]
             },
-            "description": "Create + zip snapshot and stream to client."
+            "description": "Create + zip a snapshot of the active workspace and stream it to the client. A POST that needs the dashboard's per-launch secret (ADR 0367)."
           }
         },
         {
@@ -588,7 +594,7 @@
           }
         },
         {
-          "name": "Approve sync session (provider-side [y/n/t])",
+          "name": "Approve sync session (provider-side [y/n])",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -601,7 +607,7 @@
               "host": ["{{base_url}}"],
               "path": ["api", "sync", "approve"]
             },
-            "description": "Resolve a pending provider-side approval after /api/sync/serve emits `approval_required`. `decision` must be one of `accept` (one-time), `trust` (accept + persist fingerprint), or `reject`. 404 if no approval is pending (already decided, cancelled, or auto-accepted because the peer fingerprint is already trusted)."
+            "description": "Resolve a pending provider-side approval after /api/sync/serve emits `approval_required`. `decision` must be `accept` (this session) or `reject`; `trust`, sent by earlier dashboards, accepts this session too. 404 if no approval is pending (already decided or cancelled)."
           }
         },
         {

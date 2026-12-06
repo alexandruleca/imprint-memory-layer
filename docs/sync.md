@@ -31,7 +31,7 @@ sequenceDiagram
 
     B->>R: sealed HELLO (hostname, user, os, fingerprint)
     R->>A: forward
-    Note over A: cannot open it: wrong PIN, session ends<br/>trusted fingerprint: accept, else ask [y/n/t]
+    Note over A: cannot open it: wrong PIN, session ends<br/>paired session: accept, else ask [y/N]
     A-->>R: sealed 200 + grant {pull, push} + A's device, or 403
     R-->>B: forward
     Note over B: plan = grant AND own policy (receive-only by default)<br/>push planned: show A's device, ask [y/N]<br/>no phase left: fail with nothing to sync
@@ -51,14 +51,26 @@ sequenceDiagram
     Note over A,B: a request outside the grant gets 403 and ends the session<br/>a frame that fails authentication ends the session, nothing from it is stored
 ```
 
-The public relay at `wss://sync.alexandruleca.com` is the default — pass `--relay` to use your own. The relay pairs one provider and one consumer per room and refuses a second connection for a taken role, caps messages at 80 MiB, and closes rooms still waiting for their second peer after 1 hour (a paired transfer runs as long as it needs). Frames a peer sends before the other one joins are held, up to 1 MiB, and delivered first when it joins, so paired devices that reconnect at the same moment can arrive in either order. Relays before v0.20.1 dropped those frames: when the consumer joined first, its key exchange was lost and automatic sync failed with "The other machine did not answer the key exchange" until one side's timing changed. Only WebSocket requests reach rooms, so protocol errors go to sync clients alone; a browser on any address of the relay gets a static page that explains it ([`cmd/relay.html`](../cmd/relay.html), 404 off the root). The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner: Google Analytics loads only after a visitor accepts, then reports page views as `/` or `/not-found`, never the address itself, since a path may carry a share code; `--privacy-url https://…` gives the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)). `GET /health` returns `{"status","version","rooms","sessions","since"}`: open rooms, rooms both peers joined since the relay started (paired devices reconnect about once a minute, and each reconnect counts), and that start time. Counters live in memory and reset on restart. Any origin may read it, so the website can show the public relay's status.
+The public relay at `wss://sync.alexandruleca.com` is the default. Pass `--relay` to use your own. Each room pairs one provider and one consumer. Frames sent before the other peer joins are delivered first and in order, so paired devices can reconnect in either order. Relays before v0.20.1 dropped those frames: when the consumer joined first, its key exchange was lost and automatic sync failed with "The other machine did not answer the key exchange" until one side's timing changed.
+
+Each relay process accepts up to 128 rooms and 256 WebSocket connections, at most 64 of them from one client address.
+Behind a reverse proxy every connection comes from the proxy's address, so without more, the proxy's clients share one address's limits: 64 connections and 4 MiB of waiting data for all of them.
+`imprint relay --trusted-proxy <ranges>` (addresses or CIDR ranges, comma-separated) counts a connection from those addresses under the client its `X-Forwarded-For` names: the right-most address there that is not itself a trusted proxy.
+Trust only addresses that nothing but your proxies can connect from. When a CDN sits in front of your proxy, the proxy must trust the CDN's forwarded header and the relay must list the CDN's ranges too; [`docker-compose.relay.yml`](../docker-compose.relay.yml) trusts the private ranges of its overlay network, where only Traefik reaches the relay.
+From any other address the header is ignored.
+A waiting room can hold up to 64 messages or 1 MiB. Up to 32 MiB is held across all rooms in a shared pool, with at most 4 MiB from one client address, and each room may always keep 16 KiB for its handshake outside those shared caps.
+A paired room passes each message on as it arrives, in 64 KiB pieces, so a connection holds one piece rather than the message (up to 80 MiB); each piece read or written re-arms a two-minute deadline, and a message the relay stops partway, too large or stalled, never reaches the other peer as a whole message.
+An unpaired room expires after an hour. A paired room stays open until a peer disconnects or a transfer stalls, so a one-shot pull whose silent side only receives can finish.
+HTTP headers have a ten-second deadline, and idle HTTP keep-alive connections close after one minute. See [ADR 0383](adr/0383-relay-work-is-bounded-by-connection-and-message-limits.md) and [ADR 0388](adr/0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md).
+
+Only WebSocket requests reach rooms, so protocol errors go to sync clients alone; a browser on any address of the relay gets a static page that explains it ([`cmd/relay.html`](../cmd/relay.html), 404 off the root). The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner: Google Analytics loads only after a visitor accepts, then reports page views as `/` or `/not-found`, never the address itself, since a path may carry a share code; `--privacy-url https://…` gives the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)). `GET /health` returns `{"status","version","rooms","sessions","since"}`: open rooms, rooms both peers joined since the relay started (paired devices reconnect about once a minute, and each reconnect counts), and that start time. Counters live in memory and reset on restart. Any origin may read it, so the website can show the public relay's status.
 
 **What transfers** (from the selected workspace only):
 
 - Qdrant points — content, metadata **and the stored vector**, streamed in batches. Each record carries the sender's `embedding_identity`; the importer rejects a missing or mismatched identity before any upsert, so both machines need the same embedding profile (see [embedding profile compatibility](#embedding-profile-compatibility)). Imports dedup by the record's logical ID.
 - Tags follow the latest retag. A memory the receiver already has keeps its content and vector, but takes the sender's tags, type and LLM-tagged flag when they were set more recently (`tagged_at`, stamped by `imprint retag` and background LLM tagging). So a memory created on one machine and retagged on the other gets the new tags on both. Ties keep the local tags. A retag always stamps past the tags it replaced, so the order holds even when the devices' clocks disagree. Memories retagged before this existed carry no stamp and stay as they are until their next retag ([ADR 0051](adr/0051-synced-tags-follow-the-latest-retag.md)).
-- Complete redacted source snapshots and character-span manifests, as bounded compressed checksummed frames after the point batches. Only complete validated transfers publish. Newer source update times win for heads; points still merge without deletions. Purge exclusions and project placement apply. Snapshot bundles include `source-snapshots.jsonl`. See [source memory](source-memory.md) for version compatibility and clock-skew limits.
-- Knowledge graph facts (SQLite `facts` table) — streamed in batches, deduped by `(subject, predicate, object, valid_from)`.
+- Complete redacted source snapshots and character-span manifests, as bounded compressed checksummed frames after the point batches. Only complete validated transfers publish. Newer source update times win for heads; points still merge without deletions. Purge exclusions and project placement apply: a source a purge excluded is neither offered nor sent, even while an interrupted purge has left its snapshot here. Snapshot bundles include `source-snapshots.jsonl`. See [source memory](source-memory.md) for version compatibility and clock-skew limits.
+- Knowledge graph facts are streamed in batches and deduplicated by `(subject, predicate, object, valid_from)`. An open copy cannot reopen an ended fact. Capable paired devices propagate the latest end time. A pair with an older release exchanges missing facts by key until both devices support updating end times ([ADR 0350](adr/0350-fact-ends-sync-between-capable-peers.md)).
 - Project placement rules (moves), with when each last changed and moves back as removed rules, to a peer that offers them. The receiver takes a rule newer than its own and moves its own copies of the memories it governs, as a move made there; when a job holds the queue, an `apply-placements` job does it next. Rules stream before memories, so memories that follow are placed by them ([ADR 0134](adr/0134-placement-rules-and-organize-proposals-sync.md)).
 - Organize's proposals and decisions, newest change winning, to a peer that offers them, with quotes and previews redacted again on arrival.
 - Memories that wait for LLM tagging, to a peer that offers them: the receiver marks those it has not classified as waiting too, so a device that runs LLM tagging tags them, and their tags come back like any classification. Each sync also says whether the device runs LLM tagging; with `tagger.llm` off and `tagger.peer` on (the default), a device paired with one that tags marks its new memories for it and never loads a tagging model itself ([ADR 0138](adr/0138-memories-that-wait-for-llm-tagging-travel-to-a-paired-device-that-tags.md)).
@@ -70,6 +82,11 @@ The public relay at `wss://sync.alexandruleca.com` is the default — pass `--re
 
 Core memories ([ADR 0129](adr/0129-core-memories-are-user-approved-and-start-every-session.md)), guidelines and records alike ([ADR 0143](adr/0143-agents-receive-generalised-guidelines-core-memories-are-kept-as-records.md)), belong to no workspace, so every paired workspace's sync carries them. Each is one record, and the newest change wins: approving, retiring or editing one on any device holds on all of them. A device sends them only to a peer whose handshake offers them and says it tells guidelines from records (`core_tiers`); a release before that would give every record to its sessions, so it is sent none, though its own still arrive and take the tier their origin gives. Only the device that runs LLM tagging for a pair drafts guidelines in the background, so two devices do not propose the same ones. Meeting recordings' transcripts sync as ordinary memories; their audio syncs only where both devices turn it on (below).
 
+A received core memory is kept only in a state a change on a device could give it ([ADR 0381](adr/0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md)).
+One held here keeps its tier, since no change moves a core memory between guidelines and records.
+A guideline is active only with the stamp the person's approval gives it (`approved_at`); one that arrives active without it waits as a proposal on the Core memories page.
+A core memory without an origin, or that names `user` without that stamp, is kept as an agent's.
+
 ### Meeting recordings
 
 Recordings stay on the device that made them unless **Settings → Device sync → Sync recordings** (`sync.recordings`, off by default) is on at both ends ([ADR 0177](adr/0177-recordings-travel-between-devices-that-both-turned-it-on.md)). Then each finished recording, its audio, details, transcript and speakers' names, reaches the other device by itself, end-to-end encrypted like the rest of sync; the transcript's memories sync either way, as memories. The audio goes in 1 MiB pieces, each stored and acknowledged before the next, into a partial file that becomes the recording only once its size and SHA-256 match, so an interrupted transfer resumes where it stopped, and audio the other device already holds is not sent again. Deleting a recording, or only its audio, on one device does the same on the other. A recording larger than `audio.max_file_size_mb` is not received. Audio from a release that did not yet give it its length and seek index is given them on arrival, and that newer version goes back to the sender ([ADR 0184](adr/0184-a-recordings-audio-states-its-length-and-can-be-sought.md)); audio that cannot replace the copy held, as when Windows has it open, is sent again by the next sync. The relay forwards ciphertext and keeps nothing, but sees how much passes and when, so it can tell roughly how long a recording is.
@@ -77,6 +94,8 @@ Recordings stay on the device that made them unless **Settings → Device sync �
 ### Skills and personas
 
 Skills and personas ([ADR 0168](adr/0168-skills-and-personas-are-kept-once-and-synced-to-paired-devices.md)) also belong to no workspace, and travel the same way: one record per item, the newest change wins, sent only to a peer whose handshake offers them. The version a received change replaces stays in the receiving device's history, which never syncs. A device writes the items it receives into its own clients' folders at once ([ADR 0169](adr/0169-skills-and-personas-are-written-into-the-folders-clients-read.md)); see [skills and personas](skills.md).
+
+An item whose origin is missing or unknown here is kept with the origin `agent`, not as yours ([ADR 0381](adr/0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md)).
 
 A workspace's [Board](tasks.md) travels with that workspace between paired devices, as the extra dataset `tasks`, sent only to a peer whose handshake offers it ([ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md)). Its manifest lists the Board's events, which never change and merge by union; each claim's latest lease renewal; the workspace's settings, such as what agents take unasked, where the newest change wins; and the comments you have read. Arriving text is redacted again, a deleted Task's events lose their content on every device, and two Tasks given the same id are told apart the same way everywhere ([ADR 0218](adr/0218-imprint-renames-a-task-whose-id-another-device-gave-out.md)). Agents' names and what each agent session has read stay on its device. A one-shot `imprint sync` session and snapshot files do not carry the Board.
 
@@ -102,16 +121,16 @@ The backend reconnects through the same relay using a new, private pair capabili
 not the old share PIN or a device fingerprint. It verifies the paired workspace
 mapping and only runs the approved directions. About once a minute, when both
 workers can connect, each device lists what sync can change without reading
-vectors (each memory with its classification stamp, each fact, each source
-snapshot with its update time), the devices swap these lists, and each sends
+vectors (each memory with its classification stamp, each fact with its end time
+when supported, each source snapshot with its update time), the devices swap these lists, and each sends
 only what the other lacks or holds an older version of. An unchanged workspace
 sends nothing else. The records travel in chunks of up to 200 memories (with
 their vectors) or facts, or one source snapshot, and the receiver stores and
 acknowledges each before the next, so an interrupted sync keeps what arrived
 and the next attempt sends the rest. The sender prepares the next chunk while the other device stores the last ([ADR 0123](adr/0123-a-paired-sender-prepares-the-next-chunk-while-the-last-is-stored.md)). An attempt runs as long as it makes
-progress; it stops after 10 minutes without any. Both devices need the same
-release for this; a device on an older one gets and sends whole workspaces, as
-before ([ADR 0116](adr/0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)).
+progress and stops after 10 minutes without any. Both devices need a compatible
+delta protocol version. A peer without it gets and sends whole workspaces
+([ADR 0116](adr/0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)).
 Received records are redacted again before they are stored; with
 `redact.privacy_filter` on, that takes about a second a memory on a CPU, so a
 first sync of a large workspace can store for hours, unless the sending device
@@ -145,8 +164,8 @@ imprint sync remove <pair-id>  # this device only, now; asks for confirmation
 ```
 
 **Forget on both devices…** requires confirmation and affects **all paired workspaces
-with that device**. It revokes automatic transfer locally and removes its old
-fingerprint trust immediately. When both workers reconnect, an encrypted
+with that device**. It revokes automatic transfer locally and removes the device
+from the trust list earlier releases kept immediately. When both workers reconnect, an encrypted
 notification causes the other device to forget this one too. While it is offline,
 the interface says **remote removal pending**. Keep Imprint running on both to
 finish; the relay does not store an offline revocation mailbox. A lost final
@@ -158,7 +177,7 @@ already shared. Pair again with a fresh code to restore authorization.
 reset or lost. It has its own confirmation, also affects all paired workspaces
 with that device, and deletes this device's side at once: the pair records with
 their relay room, pair secret and sync checkpoints (the store overwrites deleted
-rows), the old fingerprint trust, and any session running for it (a worker in
+rows), its entry in the trust list earlier releases kept, and any session running for it (a worker in
 another process stops within its two-second management tick). Nothing is sent;
 neither the relay nor the other device is contacted. It works on an active or
 paused pairing and on one whose removal is pending. **Paired devices** highlights
@@ -209,6 +228,24 @@ named, so no device learns the ID of a memory it did not have. The other device
 deletes its copy when it is older than the deletion and passes the deletion on
 to its own pairings, and no device imports a memory older than a deletion it
 holds, so one that was away cannot bring it back. Deletions are kept 180 days.
+A copy is older when it was recorded before the deletion, or at or before the
+copy the deletion deleted, by the time that copy's origin recorded it, which
+the deletion carries ([ADR 0353](adr/0353-a-deletion-also-covers-the-copy-it-deleted-by-its-origins-time.md)).
+So a device whose clock lags keeps its deletions. A memory stored again after
+a deletion stays when the device that stores it again records it no earlier
+than the deletion and later than the copy deleted. A device on an older release
+compares by the deletion's time alone.
+A deletion's time from another device is held to at most a day past this device's clock, and a copy counts as recorded at most a day after it was first stored here, so a deletion still expires after its 180 days and a later deletion still reaches every copy; a copy's own time stays as its origin recorded it ([ADR 0384](adr/0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
+
+A device that only receives from another, as a join does by default, cannot make it delete anything.
+It names its deletions to that device as refused instead ([ADR 0365](adr/0365-a-device-that-only-receives-keeps-refusing-what-it-deleted-and-its-sender-stops-offering-it.md)).
+The sender keeps its copies and stops sending those the refusal covers; a copy it records again later still comes through.
+The receiving device keeps each refused deletion past the 180 days, for as long as the sender holds the memory and the pairing lasts.
+It drops one when the sender no longer holds the memory or it holds the memory again itself, and drops them all when the pairing is removed or the device is paired again.
+A refused recording lasts until this device holds it again or the pairing ends, since the sender lists only finished recordings; it is refreshed only while both devices sync recordings ([ADR 0385](adr/0385-a-refused-recording-lasts-while-its-pairing-does-and-a-removed-pairings-refusals-are-swept.md)).
+Refusals of a pairing that no longer exists are swept at the next sync.
+Past the 180 days it asks no device to delete that memory, since a device that applied the deletion would drop it at once as expired; a device it also receives from is told the memory is refused, and stops sending it.
+A sender on an older release ignores the refusal and keeps sending the memory, which the receiving device keeps out.
 
 | Deleted here by | Deleted on paired devices |
 | --- | --- |
@@ -278,7 +315,7 @@ Joining defaults to receive-only because the code is all a machine needs to join
 
 - **Handshake.** The serving side's sealed `200` reply body is the grant plus its device: `{"pull": bool, "push": bool, "device": {hostname, user, os, fingerprint}}`. `pull` means the serving side sends; `push` means it imports.
 - **Plan.** The joining side runs `pull = grant.pull AND it may receive` and `push = grant.push AND it may send`, prints the plan (`Plan: pull only — push skipped (this machine is receive-only)`) and skips the other phase. The dashboard shows the same line from a `{"type":"plan",...}` event. If no phase remains, it fails before transferring anything: `nothing to sync: pull skipped (this machine is send-only), push skipped (the provider is send-only)`.
-- **Confirmation.** When the plan includes a push, the joining side first shows the serving machine and asks: `Send your workspace 'team' to studio (alice, Linux, id a3f2c1d4)? [y/N]`. Anything but yes skips the push — the pull still runs, or the session ends with `nothing to sync: … push skipped (you chose not to send)` if there is none. The dashboard asks with **Send** / **Don't send** buttons (a `confirm_push` event answered through `/api/sync/approve`). Trusting a device skips the serving side's approval, never this question.
+- **Confirmation.** When the plan includes a push, the joining side first shows the serving machine and asks: `Send your workspace 'team' to studio (alice, Linux, id a3f2c1d4)? [y/N]`. Anything but yes skips the push — the pull still runs, or the session ends with `nothing to sync: … push skipped (you chose not to send)` if there is none. The dashboard asks with **Send** / **Don't send** buttons (a `confirm_push` event answered through `/api/sync/approve`). A paired session skips the serving side's approval, never this question.
 - **Enforcement.** The serving side applies its own policy whatever the joining side requests: a request outside the grant gets `{"status":403,"body":"provider is serving send-only: pushes are refused"}` (or the receive-only equivalent) and ends the session without importing or sending anything.
 - Unknown flags are errors, so a misspelled flag cannot widen a sync. `--fresh` with `--send-only` is rejected because nothing is downloaded.
 
@@ -329,14 +366,13 @@ The serving side prints the share code with the relay address in front when it i
 
 The share code authenticates the session. On top of it, the serving machine decides which devices may sync, and the joining machine sees the serving device before it sends anything ([confirmation](#direction-who-sends)):
 
-- **Device fingerprint** — stable 8-char hex ID persisted at `data/device_id.txt`, one per machine. It arrives inside the sealed HELLO. The serving machine asks you to accept an unknown fingerprint; fingerprints in `data/trusted_devices.json` are accepted without asking. A fingerprint is an identifier, not a secret — trust skips the question, never the code.
+- **Device fingerprint** — stable 8-char hex ID persisted at `data/device_id.txt`, one per machine. It arrives inside the sealed HELLO. A fingerprint is an identifier, not a secret: it names the device on the prompt and proves nothing, so the serving machine asks about every one-time session, whatever fingerprint it names ([ADR 0366](adr/0366-every-one-time-sync-waits-for-the-serving-sides-approval.md)). Devices that sync again without asking are [paired](#automatic-sync-between-paired-devices): their pairing was approved on both sides and carries its own secret.
 
 Prompt options on the serving side:
-- `y` / `yes` — accept this session only
-- `t` / `trust` — accept and remember the fingerprint
+- `y` / `yes` — accept this session
 - anything else — reject
 
-The dashboard surfaces the same gate: after the key exchange, the server emits an `approval_required` event with the peer's hostname / user / os / fingerprint, and waits. The UI renders **Accept once** / **Trust & accept** / **Reject** buttons that POST `/api/sync/approve` with `{session_id, decision}`; any other decision rejects. Previously-trusted fingerprints auto-accept (emitting `auto_accepted` instead). The trust list is shared between CLI and dashboard sessions.
+The dashboard surfaces the same gate: after the key exchange, the server emits an `approval_required` event with the peer's hostname / user / os / fingerprint, and waits. The UI renders **Accept** / **Reject** buttons that POST `/api/sync/approve` with `{session_id, decision}`; any other decision rejects. `trust`, which dashboards and CLIs of earlier releases send, accepts that session only. Sessions between paired devices, which the paired-sync worker runs rather than this stream, are accepted without asking. Earlier releases kept a list of trusted fingerprints in `data/trusted_devices.json`; nothing accepts a session by it any more, and removing a pairing still removes that device from it.
 
 ```bash
 # Use the default public relay
@@ -354,12 +390,23 @@ imprint sync serve --relay sync.yourdomain.com
 # → prints: imprint sync wss://sync.yourdomain.com/7f3a9c21-Ab3xY9Kq
 
 imprint sync wss://sync.yourdomain.com/7f3a9c21-Ab3xY9Kq --two-way
-# → Machine A sees hostname/user/os/fingerprint + prompts [y/n/t]
+# → Machine A sees hostname/user/os/fingerprint + prompts [y/N]
 # → Machine B sees Machine A's device and is asked before sending [y/N]
 # → on both yes: two-way merge of the active workspace, done
 ```
 
 Prebuilt relay images are on GHCR — see the [Docker deployment guide](./docker.md) for pinned tags, `docker compose`, and TLS termination.
+
+### What sync guarantees
+
+Sync converges once each device has received the other's changes for the datasets the pairing offers.
+It keeps no single global order.
+Memories merge by logical ID, tags follow the latest retag, deletions win over older copies, Board events merge by union, and leases, settings and skills take the newest changes.
+For knowledge graph facts, the latest end wins and an open copy cannot reopen an ended fact ([ADR 0350](adr/0350-fact-ends-sync-between-capable-peers.md)).
+The CLI and dashboard report an end received for an existing fact as an update.
+Rules that take the newest change compare the devices' clocks.
+Where a time another device sends meets this device's clock it counts as at most a day ahead, and the Board's clock never moves past that bound for an imported event ([ADR 0384](adr/0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
+The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) lists these guarantees and what a paired device is trusted with.
 
 ## Dashboard
 

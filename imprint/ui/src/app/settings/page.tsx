@@ -44,6 +44,7 @@ const GROUPS: Record<string, { title: string; desc: string; icon: LucideIcon }> 
   dispatch: { title: "Dispatcher", desc: "The limits of this device's Dispatcher, which starts agent sessions for Tasks with the Mend, Refine, Work, Review and Land roles you tick on the Board. Set how many sessions run at once, how many start a day, how long each may run, Mend's own daily cap, and after how many failures in a row it switches itself off. Changes apply on its next pass. Which clients it may start is set on the Board too.", icon: Workflow },
   instructions: { title: "Client rules", desc: "The rules block setup gives each connected AI client. Clients that load skills get a short block pointing to Imprint's skill; the clients listed here get the full block.", icon: ScrollText },
   recall: { title: "Recall", desc: "The recall tool lets agents run several memory lookups in one call; optionally, a model on this computer plans those lookups and answers with citations.", icon: Search },
+  mcp: { title: "MCP tools", desc: "Which tools coding-client sessions list: the smaller core set by default, or the full list. Desktop app registrations and Dispatched sessions keep the full tools they need.", icon: SquareTerminal },
   workspace: {
     title: "Workspace selection",
     desc: "A project's approved .imprint/workspace.json or roots choose an agent session's workspace; this covers the rest.",

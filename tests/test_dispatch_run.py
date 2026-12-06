@@ -44,6 +44,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
     temp = os.environ.get('TMPDIR')
     open(os.environ['FAKE_RECORD'], 'w').write(json.dumps({{'argv': args, 'prompt': prompt, 'cwd': os.getcwd(),
         'workspace': os.environ.get('IMPRINT_WORKSPACE'), 'run': os.environ.get('IMPRINT_DISPATCH_RUN'),
+        'no_replace': os.environ.get('GIT_NO_REPLACE_OBJECTS'),
         'temp': {{name: os.environ.get(name) for name in ('TMPDIR', 'TMP', 'TEMP')}},
         'temp_writable': bool(temp) and os.path.isdir(temp) and os.access(temp, os.W_OK)}}))
     if temp and os.path.isdir(temp):
@@ -238,6 +239,9 @@ FAKE_CLAUDE = textwrap.dedent('''\
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': result}}))
         sys.exit(0)
     print(json.dumps({{'type': 'assistant', 'message': {{'content': [{{'type': 'text', 'text': 'Working on it'}}]}}}}))
+    for command in json.loads(os.environ.get('FAKE_GIT') or '[]'):  # git it runs in its worktree first
+        import subprocess
+        subprocess.run(['git', *command], check=True, capture_output=True)
     if mode == 'review':
         open('done.txt', 'w').write('done')
         tasks.checkpoint(task, 'All criteria hold: done.txt exists', actor=me)
@@ -261,8 +265,11 @@ FAKE_CLAUDE = textwrap.dedent('''\
         tasks.move(task, 'review', actor=me)
         if mode == 'commit-then-hang':
             # Stays up so the person can move the Task on before the run is recorded (ADR 0296).
+            # A sibling ``.stop`` file ends it without a signal (sandboxes that refuse kill).
             open(os.environ['FAKE_RECORD'] + '.reviewed', 'w').write('1')
-            time.sleep(600)
+            stop, until = os.environ['FAKE_RECORD'] + '.stop', time.time() + 600
+            while time.time() < until and not os.path.exists(stop):
+                time.sleep(0.05)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Moved it to Review'}}))
         sys.exit(0)
     print(json.dumps({{'type': 'result', 'subtype': 'error', 'result': 'The test suite would not start'}}))
@@ -320,24 +327,24 @@ def _git(folder, *args):
                         'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'})
 
 
-def landing_settled(seconds: float = 30) -> None:
+def landing_settled(seconds: float = 60) -> None:
     """Wait until landing's background refresh (ADR 0302) has ended, at most ``seconds``."""
     from imprint import landing
-    end_by = time.time() + seconds
-    while landing._refreshing and time.time() < end_by:
+    end_by = time.monotonic() + seconds
+    while landing._refreshing and time.monotonic() < end_by:
         time.sleep(0.01)
+    if landing._refreshing:
+        raise AssertionError('Landing refresh was still running at fixture teardown')
 
 
 class DispatchCase(unittest.TestCase):
     def setUp(self):
-        from imprint.dispatch import folders
+        from imprint.dispatch import folders, git
         folders._running.update(at=0.0, names=None)  # which WSL distributions run: asked afresh in each test
+        git._never_fetched.clear()  # a base whose first fetch failed is not fetched again for a while
+        self.addCleanup(git._never_fetched.clear)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        # A read can start landing's background refresh (ADR 0302), which runs git in this folder's
-        # project and reads its data. Windows deletes neither while it does (WinError 32 on CI,
-        # 2026-12-03), so the folder goes only once the refresh has ended.
-        self.addCleanup(landing_settled)
         # A read answers landing within landing.READ_BUDGET (1 s) and leaves the rest to that
         # refresh, so on a slow runner a test's read saw an answer the refresh changed moments
         # later (T-xjgr5; Windows and macOS CI, 2026-12-03). These tests' reads answer in full;
@@ -392,6 +399,12 @@ class DispatchCase(unittest.TestCase):
         self.task = tasks.create('Add a done file', project='shop', status='ready',
                                  acceptance=['done.txt exists'])['id']
 
+    def tearDown(self):
+        # A Needs-you read may start landing's background Git and database work.
+        # Let it finish while the fixture's environment and files still exist.
+        landing_settled()
+        super().tearDown()
+
     def recorded(self):
         return json.loads(self.record.read_text())
 
@@ -413,6 +426,7 @@ class DispatchRunTests(DispatchCase):
         self.assertEqual(branch, f'task/{self.task[2:].lower()}-add-a-done-file')
         self.assertEqual(seen['workspace'], 'default')
         self.assertEqual(seen['run'], run['id'])
+        self.assertEqual(seen['no_replace'], '1')  # its git reads objects as Imprint merges them
 
     def test_the_prompt_carries_the_task_the_token_and_the_skill(self):
         dispatched.run(self.task)
@@ -576,6 +590,127 @@ class CommandLineTests(DispatchCase):
         self.assertEqual(raised.exception.code, 1)
 
 
+class RefGuardTests(DispatchCase):
+    """A run that moves the repository's branches, tags or main checkout HEAD
+    outside the Task branches is reported to the person when it ends."""
+
+    def notes(self):
+        return [e['data']['text'] for e in tasks.history(self.task)
+                if e['kind'] == 'comment' and 'Imprint did not make these changes' in e['data']['text']]
+
+    def test_a_run_that_moves_another_branch_and_the_main_head_is_reported_to_the_person(self):
+        _git(self.repo, 'branch', 'feature')
+        before = subprocess.run(['git', '-C', str(self.repo), 'rev-parse', 'dev'], capture_output=True,
+                                text=True, check=True).stdout.strip()
+        # In a worktree, symbolic-ref changes the worktree's own HEAD: the main checkout's is the common dir's.
+        moves = [['commit', '--allow-empty', '-q', '-m', 'its own work'],
+                 ['update-ref', 'refs/heads/dev', 'HEAD'],
+                 ['branch', '-D', 'feature'],
+                 ['tag', 'v9'],
+                 ['--git-dir', str(self.repo / '.git'), 'symbolic-ref', 'HEAD', 'refs/heads/elsewhere']]
+        with patch.dict(os.environ, {'FAKE_GIT': json.dumps(moves), 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t',
+                                     'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}):
+            run = dispatched.run(self.task)
+
+        self.assertEqual(run['outcome'], 'review', run)
+        [note] = self.notes()
+        self.assertIn(f'refs/heads/dev moved from {before[:12]} to ', note)
+        self.assertIn('refs/heads/feature was deleted', note)
+        self.assertIn('refs/tags/v9 was created', note)
+        self.assertIn("the main checkout's HEAD changed from refs/heads/dev to refs/heads/elsewhere", note)
+        self.assertNotIn('refs/heads/task/', note)  # its own branch moved as it should
+        comment = next(e for e in tasks.history(self.task) if e['kind'] == 'comment' and e['data']['text'] == note)
+        self.assertEqual(comment['data'].get('to'), ['user'])
+
+    def test_a_run_that_commits_only_on_its_own_branch_reports_nothing(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
+            run = dispatched.run(self.task)
+
+        self.assertEqual(run['outcome'], 'review', run)
+        self.assertEqual(self.notes(), [])
+        # Compared once at its end, the record leaves the run's row, and lists of runs never read it.
+        self.assertIsNone(store.get(run['id'])['guard'])
+        self.assertNotIn('guard', store.recent(1)[0])
+        self.assertNotIn('guard', store.runs_of(self.task)[0])
+        # A store an earlier release left with ended runs' records is cleared when a process first opens it.
+        store.update(run['id'], guard=json.dumps({'path': str(self.repo), 'refs': {}, 'head': ''}))
+        store._ready.clear()
+        self.assertIsNone(store.get(run['id'])['guard'])
+
+    def test_no_list_of_runs_reads_a_runs_recorded_refs(self):
+        from imprint import agents_live
+        run = dispatched.run(self.task)
+        recorded = json.dumps({'path': str(self.repo), 'refs': {}, 'head': ''})
+        store.update(run['id'], ended_at=None, guard=recorded)  # as while it is under way
+        self.assertEqual(store.get(run['id'])['guard'], recorded)
+        [running] = [r for r in store.unfinished() if r['id'] == run['id']]
+        self.assertNotIn('guard', running)
+        self.assertNotIn('guard', store.recent(1)[0])
+        self.assertNotIn('guard', store.runs_of(self.task)[0])
+        [shown] = agents_live._dispatch_runs([run['conversation']], [run['session']])
+        self.assertNotIn('guard', shown)
+        store.update(run['id'], ended_at=time.time())
+        self.assertTrue(store.uncleaned({'default'}))
+        self.assertTrue(all('guard' not in r for r in store.uncleaned({'default'})))
+
+    def during_end(self, change):
+        """``change`` made as the run's end begins, after its session exited: as the session or
+        the person would have made it while the run was under way."""
+        remove_temp = dispatched._remove_temp
+
+        def changed_then_removed(run):
+            change()
+            return remove_temp(run)
+        return patch.object(dispatched, '_remove_temp', changed_then_removed)
+
+    def test_a_task_deleted_during_the_run_still_has_the_runs_end_recorded(self):
+        def person():
+            _git(self.repo, 'branch', 'mine')  # the person's own work meanwhile
+            tasks.delete(self.task)
+
+        with self.during_end(person), self.assertLogs('imprint.dispatch.dispatched', 'WARNING') as logged:
+            run = dispatched.run(self.task)
+
+        self.assertIsNotNone(run['ended_at'])
+        self.assertEqual(run['outcome'], 'stopped', run)
+        self.assertIn('refs/heads/mine was created', '\n'.join(logged.output))
+        self.assertIsNone(store.get(run['id'])['guard'])
+
+    def test_hundreds_of_new_refs_are_counted_and_the_run_still_ends(self):
+        head = subprocess.run(['git', '-C', str(self.repo), 'rev-parse', 'HEAD'], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        made = ''.join(f'create refs/tags/release-candidate-build-{n:04d}-of-the-nightly-train {head}\n'
+                       for n in range(400))
+
+        def session():  # bytes: text mode would write CRLF on Windows, which update-ref refuses
+            subprocess.run(['git', '-C', str(self.repo), 'update-ref', '--stdin'], input=made.encode(),
+                           check=True, capture_output=True)
+
+        with patch.dict(os.environ, {'FAKE_MODE': 'crash'}), self.during_end(session):
+            run = dispatched.run(self.task)
+
+        self.assertIsNotNone(run['ended_at'])
+        self.assertEqual(run['outcome'], 'failed', run)
+        self.assertIsNone(tasks.get(self.task).get('holder'))  # its claim is released
+        [note] = self.notes()
+        self.assertIn('refs/tags/release-candidate-build-0000-of-the-nightly-train was created', note)
+        self.assertIn('\nand 350 more\n', note)
+        self.assertTrue(any('Its claim is released.' in e['data'].get('text', '')
+                            for e in tasks.history(self.task) if e['kind'] == 'comment'))
+
+    def test_a_ref_name_that_reads_as_a_mention_addresses_no_one(self):
+        moves = [['branch', 'x-@' + 'a' * 70], ['branch', 'y-@codex']]
+        with patch.dict(os.environ, {'FAKE_GIT': json.dumps(moves)}):
+            run = dispatched.run(self.task)
+
+        self.assertEqual(run['outcome'], 'review', run)
+        [note] = self.notes()
+        self.assertIn('refs/heads/y-@codex was created', note)
+        self.assertIn('refs/heads/x-@' + 'a' * 70 + ' was created', note)
+        comment = next(e for e in tasks.history(self.task) if e['kind'] == 'comment' and e['data']['text'] == note)
+        self.assertEqual(comment['data'].get('to'), ['user'])
+
+
 class SkillTests(DispatchCase):
     def test_the_instructions_are_a_built_in_skill(self):
         found = registry.find('imprint-dispatch', 'skill')
@@ -590,6 +725,21 @@ class SkillTests(DispatchCase):
         dispatched.run(self.task)
 
         self.assertIn('# You are a forked Dispatched session', self.recorded()['prompt'])
+
+    def test_a_disabled_fork_gives_way_to_the_built_in(self):
+        fork = registry.fork('imprint-dispatch')
+        text = registry.get(fork['id'])['files']['SKILL.md']
+        registry.update(fork['id'], files={'SKILL.md': text.replace('# You are a Dispatched session',
+                                                                    '# You are a forked Dispatched session')})
+        registry.update(fork['id'], state='disabled')
+        self.assertIn('# You are a Dispatched session', dispatched.instructions())
+        self.assertNotIn('forked', dispatched.instructions())
+        registry.update(fork['id'], state='active')
+        self.assertIn('# You are a forked Dispatched session', dispatched.instructions())
+
+    def test_a_disabled_built_in_still_instructs_the_session(self):
+        registry.update(registry.builtin_id('skill', 'imprint-dispatch'), state='disabled')
+        self.assertIn('# You are a Dispatched session', dispatched.instructions())
 
 
 class PromptTests(unittest.TestCase):
@@ -657,13 +807,13 @@ class RunnerTests(unittest.TestCase):
     def test_codex_runs_with_approvals_reviewed_in_its_workspace_write_sandbox(self):
         self.assertEqual(runners.CODEX.argv('codex', self.CONTEXT),
                          ['codex', 'exec', '--approve-for-me', '-C', '/wt',
-                          '-c', 'sandbox_workspace_write.writable_roots=["/repo/.git"]', '--json',
+                          '-c', 'sandbox_workspace_write.writable_roots=[]', '--json',
                           '--output-last-message', '/data/run.last'])
 
     def test_codex_may_use_loopback_behind_its_proxy_where_its_detection_offers_it(self):
         argv = runners.CODEX.argv('codex', {**self.CONTEXT, 'loopback': True})
         self.assertEqual(argv, ['codex', 'exec', '--approve-for-me', '-C', '/wt',
-                                '-c', 'sandbox_workspace_write.writable_roots=["/repo/.git"]',
+                                '-c', 'sandbox_workspace_write.writable_roots=[]',
                                 '--enable', 'network_proxy',
                                 '-c', 'default_permissions="imprint-dispatch"',
                                 '-c', 'permissions.imprint-dispatch.extends=":workspace"',
@@ -906,13 +1056,18 @@ class RunnerTests(unittest.TestCase):
             code, output = where()(['sh', '-c', runners.LINUX_PROBE, 'sh', str(root / 'link')])
             self.assertEqual((code, output.splitlines()), (0, ['@probe', true, runners.ELF, '@end']))
 
-    def test_codex_gets_its_git_folder_as_one_toml_string_whatever_the_path(self):
-        for git_dir in ("/home/o'brien/repo/.git", 'C:\\Users\\a "b"\\repo\\.git', '/tmp/ünï/😀/.git'):
-            with self.subTest(git_dir=git_dir):
-                argv = runners.CODEX.argv('codex', {**self.CONTEXT, 'git_dir': git_dir})
+    def test_codex_gets_its_temp_folder_as_one_toml_string_whatever_the_path(self):
+        for tmp_dir in ("/home/o'brien/.imprint/tmp/r1", 'C:\\Users\\a "b"\\tmp\\r1', '/tmp/ünï/😀/r1'):
+            with self.subTest(tmp_dir=tmp_dir):
+                argv = runners.CODEX.argv('codex', {**self.CONTEXT, 'tmp_dir': tmp_dir})
                 key, value = argv[argv.index('-c') + 1].split('=', 1)
                 self.assertEqual(key, 'sandbox_workspace_write.writable_roots')
-                self.assertEqual(tomllib.loads(f'roots = {value}')['roots'], [git_dir])  # Codex parses it as TOML
+                self.assertEqual(tomllib.loads(f'roots = {value}')['roots'], [tmp_dir])  # Codex parses it as TOML
+
+    def test_codex_never_gets_the_repositorys_git_folder_to_write(self):
+        # It holds the settings and hooks git runs outside the sandbox (ADR 0347).
+        argv = runners.CODEX.argv('codex', {**self.CONTEXT, 'tmp_dir': '/home/me/.imprint/tmp/r1'})
+        self.assertFalse(any('/repo/.git' in item for item in argv), argv)
 
     def test_cursor_cli_runs_print_mode_in_its_sandbox_trusting_its_worktree(self):
         argv = runners.CURSOR.argv('cursor-agent', self.CONTEXT)

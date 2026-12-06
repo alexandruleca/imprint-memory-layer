@@ -28,7 +28,7 @@ from typing import Any, Callable, Generator, NamedTuple
 from . import config
 from . import config_schema
 from . import model_profiles as profiles
-from . import server as _mcp_server
+from . import read_api
 from . import tool_formats
 from . import chat_memory
 from . import chat_research
@@ -122,11 +122,11 @@ def _tool_search(query: str, workspace: str = "", **filters: Any) -> str:
     # (project stats, essential context, facets) easily eats 3-4k chars,
     # leaving little room for actual results. The agent can call wake_up
     # or status explicitly when it needs an overview.
-    ws, error = _mcp_server._validate_ws(workspace)
+    ws, error = read_api.validate_workspace(workspace)
     if error:
         return error
-    _mcp_server._woken_workspaces.add(ws)
-    result = _mcp_server.search(query=query, workspace=workspace, **filters)
+    read_api.woken_workspaces.add(ws)
+    result = read_api.search(query=query, workspace=workspace, **filters)
     guessed = {key: value for key, value in filters.items() if key in _GUESSED_FILTERS and value}
     if not guessed:
         return result
@@ -134,7 +134,7 @@ def _tool_search(query: str, workspace: str = "", **filters: Any) -> str:
     # the answer (the chat eval's Qdrant question lost ADR 0063 this way).
     kept = set(re.findall(r"\bid:([0-9a-f]{8,})", result))
     loose = {key: value for key, value in filters.items() if key not in guessed}
-    unfiltered = _mcp_server.search(query=query, workspace=workspace, **loose)
+    unfiltered = read_api.search(query=query, workspace=workspace, **loose)
     extra = [block for block in re.split(r"\n(?=\[\d+\] id:)", unfiltered)
              if (match := re.match(r"\[\d+\] id:([0-9a-f]{8,})", block)) and match.group(1) not in kept]
     if not extra:
@@ -164,22 +164,32 @@ def _tool_get_memory(memory_id: str = "", id: str = "", workspace: str = "", sta
     # models also write id, the MCP tool's alias.
     if not (memory_id or id):
         return "[tool error] bad args for get_memory: missing required memory_id"
-    return _mcp_server.get_memory(memory_id=memory_id or id, workspace=workspace, start=start, max_chars=max_chars)
+    return read_api.get_memory(memory_id=memory_id or id, workspace=workspace, start=start, max_chars=max_chars)
 
 
 def _tool_kg_add(subject: str, predicate: str, object: str, workspace: str = "", source: str = "") -> str:
-    return _mcp_server.kg_edit(op="add", subject=subject, predicate=predicate, object=object,
+    from .server import kg_edit
+    return kg_edit(op="add", subject=subject, predicate=predicate, object=object,
                                source=source, workspace=workspace)
 
 
 def _tool_kg_invalidate(fact_id: int, workspace: str = "") -> str:
-    return _mcp_server.kg_edit(op="end", fact_id=fact_id, workspace=workspace)
+    from .server import kg_edit
+    return kg_edit(op="end", fact_id=fact_id, workspace=workspace)
 
 
 def _tool_skills(action: str = "list", name: str = "", kind: str = "", path: str = "", start: int = 0,
                  workspace: str = "") -> str:
     """The user's skills and personas belong to no workspace (ADR 0170)."""
-    return _mcp_server.skills(action=action, name=name, kind=kind, path=path, start=start)
+    return read_api.skills(action=action, name=name, kind=kind, path=path, start=start)
+
+
+def _write_tool(name: str) -> Callable[..., str]:
+    """The chat write tools still share the MCP commands at call time."""
+    def run(**args):
+        from . import server
+        return getattr(server, name)(**args)
+    return run
 
 
 _PROJECT = _param("string", "Only this project")
@@ -217,7 +227,7 @@ TOOLS: dict[str, Tool] = {
         },
     ),
     "neighbors": Tool(
-        _mcp_server.neighbors,
+        read_api.neighbors,
         "Memories most similar to one memory, across projects. Use after search to find related decisions, "
         "code or conversations the query words missed.",
         {
@@ -227,7 +237,7 @@ TOOLS: dict[str, Tool] = {
         required=("id",),
     ),
     "graph_scope": Tool(
-        _mcp_server.graph_scope,
+        read_api.graph_scope,
         "Browse memory as a graph: a project's topics and sources, a topic's sources, a source's chunks. "
         "Use when search is too narrow or to see what a project holds.",
         {
@@ -236,7 +246,7 @@ TOOLS: dict[str, Tool] = {
         },
     ),
     "kg_query": Tool(
-        _mcp_server.kg_query,
+        read_api.kg_query,
         "Query the temporal knowledge graph for structured facts (subject -> predicate -> object). "
         "Use for 'what does X use?', 'what was decided about Y?' and other relationship lookups. "
         "Each fact starts with its id, fact:<id>.",
@@ -247,16 +257,16 @@ TOOLS: dict[str, Tool] = {
         },
     ),
     "status": Tool(
-        _mcp_server.status,
+        read_api.status,
         "Quick stats: total memories, active facts and memories per project.",
     ),
     "wake_up": Tool(
-        _mcp_server.wake_up,
+        read_api.wake_up,
         "Full session context: projects, essential decisions, recent activity and active facts. "
         "Use when the user asks for a broad overview or what is in memory.",
     ),
     "list_sources": Tool(
-        _mcp_server.list_sources,
+        read_api.list_sources,
         "List indexed source files with chunk counts. Start here to discover what code is in the knowledge base.",
         {
             "project": _PROJECT,
@@ -266,14 +276,14 @@ TOOLS: dict[str, Tool] = {
         },
     ),
     "file_summary": Tool(
-        _mcp_server.file_summary,
+        read_api.file_summary,
         "Overview of one indexed file: chunk count, tags, modification date and a preview. "
         "Use it before file_chunks to learn how many chunks exist.",
         {"source": _SOURCE, "project": _PROJECT},
         required=("source",),
     ),
     "file_chunks": Tool(
-        _mcp_server.file_chunks,
+        read_api.file_chunks,
         "Read the indexed content of one file by chunk index range.",
         {
             "source": _SOURCE,
@@ -284,7 +294,7 @@ TOOLS: dict[str, Tool] = {
         required=("source",),
     ),
     "read_source": Tool(
-        _mcp_server.read_source,
+        read_api.read_source,
         "Read the authoritative redacted source and check whether all indexed chunks are present. "
         "Use next_start and the returned version to continue reading without mixing versions.",
         {"source": _SOURCE, "project": _PROJECT,
@@ -305,7 +315,7 @@ TOOLS: dict[str, Tool] = {
          "start": _param("integer", "Character offset to continue from (next_start)")},
     ),
     "store": Tool(
-        _mcp_server.store,
+        _write_tool("store"),
         "Store a new memory: a self-contained note that makes sense months later and explains the WHY, not just the WHAT.",
         {
             "content": _param("string", "The note"),
@@ -337,7 +347,7 @@ TOOLS: dict[str, Tool] = {
         writes=True,
     ),
     "ingest_url": Tool(
-        _mcp_server.ingest_url,
+        _write_tool("ingest_url"),
         "Fetch a URL (web page, PDF, ...), extract its content and store it as memories. "
         "Unchanged pages are skipped unless force is true.",
         {
@@ -1069,6 +1079,7 @@ def stream_reply(
     *,
     cancel_event: threading.Event | None = None,
     read_only: bool = False,
+    spoken: bool | None = None,
     summary: dict | None = None,
     ask: Callable[[dict], Any] | None = None,
 ) -> Generator[dict, None, None]:
@@ -1083,6 +1094,11 @@ def stream_reply(
     event and returns what to wait on, an object whose ``wait(timeout)``
     gives the answer, or None when the reply was stopped or nobody answered.
     Without it, ask_user is not offered.
+
+    ``read_only`` offers only read tools and the personal ones (reminders,
+    timers, scheduled jobs). ``spoken`` shapes the reply for speech; it
+    follows ``read_only`` unless given, since Echo's voice is both. A
+    scheduled question that voice made is read-only but written.
 
     Event types:
       {"type": "download_start", "file", "repo", "path"} / {"type": "download_progress", "downloaded", "total"}
@@ -1169,11 +1185,18 @@ def stream_reply(
         'Original paths in historical text and tool results are provenance, not local file instructions. '
         'Only path_context.local_source_path is a verified local path hint; verify live contents before edits.')
     instructions += _guidelines(llm, remote, searchable=bool(tools))
-    if read_only:
+    if spoken is None:
+        spoken = read_only
+    if spoken:
         instructions += (
             '\n\nThis is an English voice conversation. Keep spoken replies brief, usually two or three sentences. '
-            'Use plain speech without markdown or code blocks. Only read tools are available in voice mode. '
-            'Do not attempt to save, change, ingest or delete anything; direct changes to the dashboard. '
+            'Use plain speech without markdown or code blocks.'
+        )
+    if read_only:
+        instructions += (
+            (' ' if spoken else '\n\n') + 'Only read tools are available'
+            + (' in voice mode. ' if spoken else ' in this reply. ')
+            + 'Do not attempt to save, change, ingest or delete anything; direct changes to the dashboard. '
             'Reminders, timers and scheduled jobs are the exception: you may set, list and cancel them.'
         )
     # The model cannot know the date or time; reminders need them (ADR 0158).
@@ -1402,7 +1425,7 @@ def stream_reply(
             yield {'type': 'notice', 'code': 'research_complete', 'title': 'Finishing the answer',
                    'text': explanation + ' Answering with the information gathered so far.'}
             found = chat_research.notes(messages)
-            messages = _final_messages(messages, found, explanation, spoken=read_only)
+            messages = _final_messages(messages, found, explanation, spoken=spoken)
         active_offers = (lambda: None) if finalizing else offered_tools
         try:
             messages = yield from analysis.prepare(messages, active_offers)
@@ -1412,13 +1435,13 @@ def stream_reply(
             if not finalizing:
                 finish_reason = error.reason
                 continue
-            fallback = _research_fallback(found, spoken=read_only)
+            fallback = _research_fallback(found, spoken=spoken)
             yield {'type': 'token', 'text': fallback}
             final_assistant_chunks.append(fallback)
             break
         except Exception as e:
             if finalizing:
-                fallback = _research_fallback(found, spoken=read_only)
+                fallback = _research_fallback(found, spoken=spoken)
                 yield {'type': 'token', 'text': fallback}
                 final_assistant_chunks.append(fallback)
                 break
@@ -1475,7 +1498,7 @@ def stream_reply(
             if finalizing:
                 # Preserve any streamed answer and end it with what research
                 # found. A bounded research stop is never a failed reply.
-                ending = _cut_short(text, found, read_only)
+                ending = _cut_short(text, found, spoken)
                 yield {'type': 'token', 'text': ending}
                 final_assistant_chunks.append(text + ending)
                 break
@@ -1489,9 +1512,9 @@ def stream_reply(
             # Keep parsing local markup so models that ignore the no-tools
             # instruction cannot leak calls or execute a final mutation.
             if not text.strip() or calls:
-                ending = _cut_short(text, found, read_only)
+                ending = _cut_short(text, found, spoken)
             else:
-                cited = '' if read_only else chat_research.sources(text, found)
+                cited = '' if spoken else chat_research.sources(text, found)
                 ending = f'\n\n**Sources**\n{cited}' if cited else ''
             if ending:
                 yield {'type': 'token', 'text': ending}

@@ -15,11 +15,13 @@ Start with the [architecture overview](architecture.md), then the subsystems: [i
 
 ## Building and operating
 
-[Building and releases](building.md), [Docker](docker.md) and [nightly security scanning](security-scanning.md).
+[Building and releases](building.md), [Docker](docker.md), the [threat model](threat-model.md) and [nightly security scanning](security-scanning.md).
 
 ## Evidence and measurement
 
 [Platform validation](platform-validation.md) records what was executed, on which platform, and what remains unverified. The measurements behind retrieval and model choices are in the [benchmark assessment and methodology](benchmarks.md), [local model selection](local-model-selection.md) and [context budgets and cost experiments](context-budgets.md).
+
+The 2026-12 evaluation scores production readiness in a [scorecard](evaluation/scorecard.md), from the [engineering baseline](evaluation/baseline.md), the [memory lifecycle evaluation](evaluation/memory-lifecycle.md) at up to 100,000 memories, an [agent pilot](evaluation/agent-pilot.md) with and without Imprint, and [reliability under faults](evaluation/reliability.md); its [log](evaluation/log.md) records every run.
 
 ## Research and experiments
 

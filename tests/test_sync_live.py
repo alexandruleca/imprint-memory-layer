@@ -80,7 +80,7 @@ class LiveSyncTests(unittest.TestCase):
         self.export = Mock(return_value=EXPORT)
         self.received: list[str] = []
 
-        def importer(path, workspace, on_progress=None):
+        def importer(path, workspace, on_progress=None, datasets=None):
             self.received.append((workspace, Path(path).read_text()))
             if on_progress:
                 on_progress('memories', 1, 1)
@@ -264,17 +264,22 @@ class LiveSyncTests(unittest.TestCase):
         _, consumer, _ = self.sync(decision='maybe')
         self.assertEqual(consumer[-1]['message'], 'Handshake rejected: rejected by provider')
 
-    def test_trusted_device_is_accepted_without_a_prompt(self):
-        with patch.object(sync_ws, 'load_trusted_devices', return_value={self.identity['fingerprint']: {}}):
-            provider, consumer, _ = self.sync()
-        self.assertIn('auto_accepted', self.kinds(provider))
-        self.assertNotIn('approval_required', self.kinds(provider))
-        self.assertEqual(consumer[-1]['type'], 'done')
+    def test_a_one_shot_session_waits_for_approval_whatever_fingerprint_it_names(self):
+        # ADR 0366: a fingerprint earlier releases trusted names the device but proves nothing.
+        trusted = config.get_data_dir() / 'trusted_devices.json'
+        trusted.parent.mkdir(parents=True, exist_ok=True)
+        trusted.write_text(json.dumps([{'Fingerprint': self.identity['fingerprint'], 'Hostname': 'h', 'Added': 1}]))
+        provider, consumer, _ = self.sync(decision='reject')
+        self.assertIn('approval_required', self.kinds(provider))
+        self.assertNotIn('auto_accepted', self.kinds(provider))
+        self.assertEqual(consumer[-1], {'type': 'error', 'message': 'Handshake rejected: rejected by provider'})
+        self.export.assert_not_called()
 
-    def test_trust_decision_is_remembered(self):
-        provider, _, _ = self.sync(decision='trust')
-        self.assertIn('trusted', self.kinds(provider))
-        self.assertIn(self.identity['fingerprint'], sync_ws.load_trusted_devices())
+    def test_an_earlier_dashboards_trust_answer_accepts_this_session_only(self):
+        provider, consumer, _ = self.sync(decision='trust')
+        self.assertEqual(consumer[-1]['type'], 'done')
+        self.assertNotIn('trusted', self.kinds(provider))
+        self.assertFalse((config.get_data_dir() / 'trusted_devices.json').exists())
 
     def test_altered_frame_stops_the_sync_and_stores_nothing(self):
         def flip(role, index, frame):
@@ -368,6 +373,27 @@ class LiveSyncTests(unittest.TestCase):
                                                            'records': [{'content': 'no vector'}]}), EXPORT[2]]
         _, consumer, _ = self.sync(provider=SEND)
         self.assertEqual(consumer[-1], {'type': 'error', 'message': 'Pull failed: unexpected frame in data stream'})
+        self.importer.assert_not_called()
+
+    def test_a_one_shot_stream_carrying_device_wide_data_is_refused(self):
+        # Guidelines, skills and the Board travel only between paired devices
+        # that offered them; a share code alone carries memories and facts.
+        for dataset in ('core', 'registry', 'tasks', 'placements', 'recordings'):
+            with self.subTest(dataset=dataset):
+                self.importer.reset_mock()
+                self.export.return_value = [
+                    json.dumps({'kind': 'meta', 'datasets': {'memories': 1, dataset: 1}, 'vectors': True}),
+                    EXPORT[1],
+                    json.dumps({'kind': 'batch', 'dataset': dataset, 'seq': 2, 'records': [{'id': 'x'}]}),
+                    EXPORT[2]]
+                _, consumer, _ = self.sync(provider=SEND)
+                self.assertEqual(consumer[-1], {'type': 'error', 'message': 'Pull failed: unexpected frame in data stream'})
+                self.importer.assert_not_called()
+
+    def test_a_one_shot_push_carrying_device_wide_data_is_refused(self):
+        self.export.return_value = [EXPORT[0], json.dumps({'kind': 'batch', 'dataset': 'core', 'seq': 1,
+                                                           'records': [{'id': 'x'}]}), EXPORT[2]]
+        self.sync(consumer=SEND)
         self.importer.assert_not_called()
 
     def test_malformed_stream_header_leaves_no_buffer(self):
@@ -519,7 +545,7 @@ class LiveSyncTests(unittest.TestCase):
         if os.name == 'posix':  # Windows files carry no permission bits; the data directory's ACL applies
             self.assertEqual(buffer.stat().st_mode & 0o777, 0o600)
 
-        self.importer.side_effect = lambda path, workspace, on_progress=None: STATS
+        self.importer.side_effect = lambda path, workspace, on_progress=None, datasets=None: STATS
         events = asyncio.run(self.collect(sync_ws.resume_session(pending)))
         self.assertEqual(events[-1], {'type': 'done', 'pull_stats': STATS, 'push_stats': None})
         self.assertFalse(buffer.exists())

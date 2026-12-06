@@ -1,14 +1,20 @@
 import type { SyncDirection, SyncEvent } from "./types";
 
+import { personHeaders, refusalMessage } from "./api";
 import { API_BASE } from "./api-base";
 
 // ── Snapshot export / import ───────────────────────────────────
 
+/** The export hands over the whole workspace, so the API makes it only for a POST
+ * that carries the launch secret (ADR 0367); the answer is saved from a blob. */
 export async function downloadExport(): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/sync/export/download`);
+  const res = await fetch(`${API_BASE}/api/sync/export/download`, {
+    method: "POST",
+    headers: personHeaders(),
+  });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || `Export failed: ${res.status}`);
+    throw new Error(refusalMessage(res.status, err, `Export failed: ${res.status}`));
   }
   const blob = await res.blob();
   const disposition = res.headers.get("Content-Disposition") || "";
@@ -30,11 +36,12 @@ export async function uploadImport(file: File): Promise<{ ok: boolean }> {
   form.append("file", file);
   const res = await fetch(`${API_BASE}/api/sync/import/upload`, {
     method: "POST",
+    headers: personHeaders(),
     body: form,
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || `Import failed: ${res.status}`);
+    throw new Error(refusalMessage(res.status, err, `Import failed: ${res.status}`));
   }
   return res.json();
 }
@@ -80,7 +87,7 @@ export interface SyncSessionOptions {
 /** Report a rejected request with the server's reason when it gave one. */
 async function failure(res: Response): Promise<SyncEvent> {
   const body = await res.json().catch(() => ({}));
-  return { type: "error", message: body.error || `Server error: ${res.status}` };
+  return { type: "error", message: refusalMessage(res.status, body, `Server error: ${res.status}`) };
 }
 
 export function streamSyncServe(
@@ -90,7 +97,7 @@ export function streamSyncServe(
   const ctrl = new AbortController();
   fetch(`${API_BASE}/api/sync/serve`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...personHeaders() },
     body: JSON.stringify({ workspace: options.workspace, direction: options.direction, relay: options.relay || "", ...(options.remember ? { remember: true } : {}) }),
     signal: ctrl.signal,
   }).then(async (res) => {
@@ -115,7 +122,7 @@ export function streamSyncReceive(
   const ctrl = new AbortController();
   fetch(`${API_BASE}/api/sync/receive`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...personHeaders() },
     body: JSON.stringify({ code, workspace: options.workspace, direction: options.direction, ...(options.remember ? { remember: true } : {}) }),
     signal: ctrl.signal,
   }).then(async (res) => {
@@ -135,12 +142,12 @@ export function streamSyncReceive(
 export async function cancelSync(sessionId: string): Promise<void> {
   await fetch(`${API_BASE}/api/sync/cancel`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...personHeaders() },
     body: JSON.stringify({ session_id: sessionId }),
   });
 }
 
-export type SyncApprovalDecision = "accept" | "trust" | "reject";
+export type SyncApprovalDecision = "accept" | "reject";
 
 export interface PairedDevice {
   id: string;
@@ -194,10 +201,10 @@ export type PairedDeviceAction = "enabled" | "lets_peer_answer" | "forget" | "re
 
 export async function controlPairedDevice(id: string, action: PairedDeviceAction, enabled?: boolean): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sync/peers/${encodeURIComponent(id)}`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST", headers: { "Content-Type": "application/json", ...personHeaders() },
     body: JSON.stringify(action === "enabled" || action === "lets_peer_answer" ? { action, enabled } : { action, confirm: true }),
   });
-  if (!res.ok) throw new Error((await res.json()).error || "Could not update paired device");
+  if (!res.ok) throw new Error(refusalMessage(res.status, await res.json().catch(() => ({})), "Could not update paired device"));
 }
 
 export async function approveSync(
@@ -206,11 +213,11 @@ export async function approveSync(
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sync/approve`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...personHeaders() },
     body: JSON.stringify({ session_id: sessionId, decision }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || `Approval failed: ${res.status}`);
+    throw new Error(refusalMessage(res.status, err, `Approval failed: ${res.status}`));
   }
 }
