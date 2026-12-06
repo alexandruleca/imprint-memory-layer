@@ -290,6 +290,16 @@ class WaitTests(DataCase):
             handle.write(line(tool_result('c1')))
         self.assertTrue(settlement.settled())
 
+    def test_a_recent_subagents_task_does_not_hide_the_main_agents_call(self):
+        self.subagent('agent-5', {'type': 'user', 'message': {'role': 'user', 'content': 'Review the change'}})
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_use('c1', 'Bash', {'command': 'npm test', 'description': 'Run the tests'})))
+        settlement = pp.Settlement(str(self.transcript), 'Bash', {'command': 'npm test', 'description': 'Run the tests'})
+        self.assertFalse(settlement.settled())
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_result('c1')))
+        self.assertTrue(settlement.settled())
+
     def test_an_interrupt_in_a_subagent_begun_after_the_hook_started_ends_it(self):
         settlement = pp.Settlement(str(self.transcript), 'Bash', {'command': 'npm test', 'description': 'Run the tests'})
         self.subagent('agent-4', {'type': 'user', 'message': {'role': 'user', 'content': 'Run the suite'}},
