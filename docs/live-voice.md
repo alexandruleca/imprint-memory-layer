@@ -91,7 +91,8 @@ Once installed, speech runs offline and uses Echo's existing playback, avatar ef
 
 First complete standard Echo setup.
 Use the same runtime directory that Echo uses for LFM.
-Review the archived [Supertonic model terms](https://huggingface.co/supertone-oss-archive/supertonic-3), then run the following with your installation's Python.
+Review the archived [Supertonic model terms](https://huggingface.co/supertone-oss-archive/supertonic-3).
+Run the following from the Imprint installation or checkout root using its Python executable.
 The command verifies revision-pinned assets and prints the path where Supertonic expects its Python environment.
 Allow about 400 MB for model files plus space for the separate Python environment.
 
