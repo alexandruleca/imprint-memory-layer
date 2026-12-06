@@ -60,8 +60,8 @@ def _whole(folder: dict) -> str:
 def ensure(folder: dict) -> str:
     """The project's merge repository, made when missing, in the project's
     object format; its path as this runtime reaches it. GitError when
-    something else is in its place, or the project's repository lacks
-    history it would need."""
+    something else is in its place, the vault's object format differs from
+    the project's, or the project's repository lacks history it would need."""
     object_format = _whole(folder)
     path = location(folder)
     native = worktrees.wsl_native(folder, path)
@@ -73,6 +73,12 @@ def ensure(folder: dict) -> str:
         join = posixpath if folder.get('distro') else os.path
         parent = worktrees.wsl_native(folder, join.dirname(path))
         git.run(parent, 'init', '--quiet', '--bare', f'--object-format={object_format}', join.basename(path))
+    else:
+        have = git.run(native, 'rev-parse', '--show-object-format')
+        if have != object_format:
+            raise git.GitError(
+                f"{path} is a {have} repository, but {folder['project']} is {object_format}: "
+                f"move {path} away so Imprint can make a {object_format} merge repository")
     # The project's repository fetches the merge back by its id.
     git.run(native, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
     return native

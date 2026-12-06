@@ -697,6 +697,14 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             elif prepared and not can_open_pr and git.is_ancestor(path, prepared['tip'], target):
                 found = 'evidence', prepared['tip']
             elif not prepared and not pr_work:
+                if commit and not work.startswith(commit):
+                    # The reviewed commit is not readable here; work_commit fell back to
+                    # the branch tip. That tip answers whether the work already landed,
+                    # never what to land — including when it would conflict (ADR 0395).
+                    _say_once(task, workspace, NOT_HERE, f'The Dispatcher on this device {NOT_HERE} ({commit[:12]} on '
+                              f'{branch or "its branch"}). Push it, and deploy runs on the next pass, or merge it '
+                              f'yourself. {_merge_link(folder, remote, into, branch)}')
+                    return None
                 stacked = pr_landing.stacked_on(path, state, workspace, base, work, target)
                 conflicted, merge = [], None
                 if not stacked:

@@ -1138,3 +1138,38 @@ class MergeRepositoryTests(DeployCase):
         files = _out('--git-dir', str(self.bare), 'ls-tree', '--name-only', 'refs/heads/dev').split()
         self.assertNotIn('NOT-REVIEWED.md', files)
         self.assertFalse(self.in_remote_dev(unreviewed))
+
+    def test_a_missing_reviewed_commit_whose_tip_conflicts_gets_one_note(self):
+        """Reviewed commit unreadable, branch tip moved and conflicting with the
+        base: the base is unchanged and exactly one note names the missing commit."""
+        import zlib
+        handoff = self.passed()
+        reviewed, branch = handoff['commit'], handoff['branch']
+        moved = self.move_base('README.md', 'base moved elsewhere\n')
+        env = {**os.environ, 'GIT_INDEX_FILE': str(self.root / 'forge.index'), 'GIT_AUTHOR_NAME': 't',
+               'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+
+        def g(*args, data=None):
+            return subprocess.run(['git', '-C', str(self.repo), *args], env=env, input=data, capture_output=True,
+                                  check=True).stdout.decode().strip()
+
+        g('read-tree', reviewed)
+        blob = g('hash-object', '-w', '--stdin', data=b'not reviewed tip\n')
+        g('update-index', '--add', '--cacheinfo', f'100644,{blob},README.md')
+        unreviewed = g('commit-tree', g('write-tree'), '-p', g('rev-parse', f'{reviewed}^'),
+                       '-m', 'Unreviewed tip that conflicts')
+        g('update-ref', f'refs/heads/{branch}', unreviewed)
+        stored = self.repo / '.git' / 'objects' / reviewed[:2] / reviewed[2:]
+        body = b'tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor t <t@t> 1 +0000\ncommitter t <t@t> 1 +0000\n\nx\n'
+        stored.chmod(0o644)
+        stored.write_bytes(zlib.compress(b'commit %d\0' % len(body) + body))
+        self.assertIsNone(self.dispatcher.land())
+        self.assertEqual(self.remote('refs/heads/dev'), moved)
+        self.assertFalse(self.in_remote_dev(unreviewed))
+        said = [e['data']['text'] for e in tasks.history(self.task)
+                if deploy.NOT_HERE in e['data'].get('text', '')]
+        self.assertEqual(len(said), 1)
+        self.assertIn(reviewed[:12], said[0])
+        self.assertIsNone(self.dispatcher.land())  # said once
+        self.assertEqual(len([e for e in tasks.history(self.task)
+                              if deploy.NOT_HERE in e['data'].get('text', '')]), 1)
