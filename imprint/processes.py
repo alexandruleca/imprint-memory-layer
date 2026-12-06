@@ -8,7 +8,10 @@ import sys
 def is_alive(pid: int | None) -> bool:
     if not isinstance(pid, int) or pid <= 0:
         return False
-    if sys.platform == 'win32':
+    # The system that runs, not sys.platform, which tests set to another
+    # platform's name: on Windows os.kill(pid, 0) sends Ctrl-C to every
+    # process of the console, the caller's included.
+    if os.name == 'nt':
         import ctypes
         from ctypes import wintypes
 

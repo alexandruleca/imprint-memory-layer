@@ -77,6 +77,12 @@ class ProcIdentityTests(unittest.TestCase):
             self.assertFalse(processes.same(os.getpid(), 'linux:0'))
         ps.assert_not_called()
 
+    @unittest.skipUnless(os.name == 'nt', "Windows' console interrupt")
+    def test_another_platform_s_name_never_sends_windows_a_console_interrupt(self):
+        with patch.object(processes.os, 'kill') as kill:
+            self.assertTrue(processes.is_alive(os.getpid()))
+        kill.assert_not_called()
+
 
 @unittest.skipIf(sys.platform == 'win32', 'job-control stops are POSIX')
 class StoppedTests(unittest.TestCase):
