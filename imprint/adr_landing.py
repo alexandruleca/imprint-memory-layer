@@ -269,7 +269,7 @@ def pick_series(path: str, target: str, picks: list[str], *, prefix: int = 0,
         if not replay.pending:
             tree, conflicts, _ = _merge_tree(path, replay.tip, source, base, validate_index=i == len(picks) - 1)
             if not conflicts:
-                replay.tip = _picked_commit(path, pick, replay.tip, tree)
+                replay.tip = _picked_commit(path, pick, replay.tip, tree, sign=_sign(path))
                 continue
         if not mapping:
             source = _picked_commit(path, pick, base, _run(path, 'rev-parse', f'{source}^{{tree}}').strip())
@@ -277,12 +277,13 @@ def pick_series(path: str, target: str, picks: list[str], *, prefix: int = 0,
     return replay
 
 
-def _picked_commit(path: str, original: str, parent: str, tree: str) -> str:
+def _picked_commit(path: str, original: str, parent: str, tree: str, *,
+                   sign: tuple[str, ...] = ()) -> str:
     name, email, date = _run(path, 'show', '-s', '--format=%an%x00%ae%x00%aI', original).strip().split('\0')
     message = _run(path, 'show', '-s', '--format=%B', original).rstrip()
     message += f'\n\n(cherry picked from commit {original})\n'
     env = {'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': date}
-    return _git(path, 'commit-tree', tree, '-p', parent, *_sign(path),
+    return _git(path, 'commit-tree', tree, '-p', parent, *sign,
                 data=message.encode(), env=env)[1].decode().strip()
 
 

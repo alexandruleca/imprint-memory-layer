@@ -328,7 +328,10 @@ class LandTests(LandingCase):
         self.commit('Link to my ADR (T-mine)')
         second = self.head()
 
-        replay = adr_landing.pick_series(path, published, [first, second])
+        from unittest.mock import patch
+        with patch.object(adr_landing, '_sign', return_value=()) as sign:
+            replay = adr_landing.pick_series(path, published, [first, second])
+        self.assertEqual(sign.call_count, 2, 'only published picks should request signing')
         self.assertFalse(replay.pending)
         self.assertEqual(self.git('rev-parse', f'{replay.tip}^^'), published)
         self.assertIn(f'(cherry picked from commit {first})', self.git('show', '-s', '--format=%B', f'{replay.tip}^'))
