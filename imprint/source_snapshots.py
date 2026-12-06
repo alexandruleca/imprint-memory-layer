@@ -193,15 +193,15 @@ def _align_received_chunks(meta, text, workspace):
     The accepted head, rather than arrival order of point batches, selects
     which source version annotates reused chunks.
     """
-    from . import vectorstore as vs
+    from . import note_journal, vectorstore as vs
     from qdrant_client import models as qm
     client, coll = vs._ensure_collection(workspace)
     for start in range(0, len(meta['manifest']), 256):
         rows = meta['manifest'][start:start + 256]
         points = client.retrieve(coll, ids=[vs._point_uuid(row['id']) for row in rows],
-                                 with_payload=['content', '_mid'], with_vectors=False)
+                                 with_payload=['content', '_mid', 'source_format'], with_vectors=False)
         existing = {point.id: point.payload or {} for point in points}
-        operations = []
+        operations, chunked = [], []
         for row in rows:
             point_id = vs._point_uuid(row['id'])
             stored = existing.get(point_id)
@@ -213,8 +213,12 @@ def _align_received_chunks(meta, text, workspace):
                        'source_profile': meta['indexer_profile'], 'source_chunk_count': len(meta['manifest']),
                        'source_content_hash': meta['content_hash']}
             operations.append(qm.SetPayloadOperation(set_payload=qm.SetPayload(payload=payload, points=[point_id])))
+            if note_journal.is_note(stored):
+                chunked.append(row['id'])
         if operations:
             client.batch_update_points(coll, update_operations=operations, wait=True)
+            # A note that became a source's chunk leaves the journal (still under the guard).
+            note_journal.forget(chunked, workspace)
 
 
 def _validate(meta, text):
