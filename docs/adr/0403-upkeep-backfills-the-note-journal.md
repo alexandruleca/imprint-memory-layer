@@ -16,6 +16,8 @@ A note that remains only in the pre-upgrade collection can still be lost when th
 ## Decision
 
 A versioned upkeep step scans each workspace in pages of at most 200 points and saves the cursor in the existing upkeep ledger.
+Local collection folders and write history identify existing managed stores without starting Qdrant on a fresh install.
+An explicitly external Qdrant server is also eligible.
 It adds missing journal rows for live notes and leaves the collection and its vectors alone.
 Before inserting, it applies the current redaction policy, re-reads the candidates under the workspace write guard and journal transaction, and checks current purge exclusions.
 A note deleted or replaced between discovery and the guarded read cannot be journaled from the earlier payload.

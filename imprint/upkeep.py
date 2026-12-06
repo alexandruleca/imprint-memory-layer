@@ -729,7 +729,13 @@ def _origins_run(workspace: str, entry: dict, run: Pass) -> bool:
 
 
 def _notes_due(workspace: str, entry: dict) -> bool:
-    return int(entry.get('version') or 0) < NOTE_JOURNAL_VERSION
+    from . import qdrant_runner
+
+    if int(entry.get('version') or 0) >= NOTE_JOURNAL_VERSION:
+        return False
+    # Fresh managed installations should not start Qdrant for an empty backfill.
+    folder = qdrant_runner._storage_dir() / 'collections' / config.collection_name(workspace)
+    return qdrant_runner.DISABLE_SPAWN or folder.is_dir() or _logged(workspace, _STORE_MARKERS)
 
 
 def _notes_run(workspace: str, entry: dict, run: Pass) -> bool:

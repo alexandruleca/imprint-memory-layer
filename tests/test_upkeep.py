@@ -129,7 +129,10 @@ class Store(unittest.TestCase):
 
 class NoteJournalStepTests(Store):
     def legacy_note(self, content, source='', **extra):
+        from imprint import qdrant_runner
+
         client, coll = vs._ensure_collection()
+        (qdrant_runner._storage_dir() / 'collections' / coll).mkdir(parents=True, exist_ok=True)
         mid = vs._make_id(content, 'p', source)
         client.upsert(coll, [qm.PointStruct(
             id=vs._point_uuid(mid), vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
@@ -582,9 +585,9 @@ class BackgroundTests(Store):
         with patch.object(tag_backlog, 'deferring', return_value=False), \
                 patch.object(queue, 'foreground_waiting', return_value=False), \
                 patch.object(queue, '_organizing', return_value=False):
-            self.assertEqual(queue._work_total(), 2)  # timestamps and journal, once
+            self.assertEqual(queue._work_total(), 1)  # timestamps, once; no data file is indexed
             state = queue.background_state()
-            self.assertEqual((state['enabled'], state['upkeep']), (True, {'enabled': True, 'due': 2}))
+            self.assertEqual((state['enabled'], state['upkeep']), (True, {'enabled': True, 'due': 1}))
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(tag_backlog._upkeep(), 0)
             upkeep.reset()
@@ -639,28 +642,26 @@ class BackgroundTests(Store):
     def test_checking_what_is_due_never_reaches_the_store(self):
         with patch.object(vs, '_get_client', side_effect=AssertionError('store reached')), \
                 patch.object(vs, '_ensure_collection', side_effect=AssertionError('store reached')):
-            self.assertEqual(upkeep.due(fresh=True), [('default', 'timestamps'), ('default', 'note-journal')])
+            self.assertEqual(upkeep.due(fresh=True), [('default', 'timestamps')])
 
-    def test_a_fresh_store_settles_the_note_journal_check_once(self):
+    def test_a_fresh_store_has_nothing_due(self):
         import sqlite3
         conn = sqlite3.connect(self.data / 'sync-pairs.sqlite3')
         with conn:
             conn.execute('DELETE FROM pairs')  # forgotten, or created empty by the API
         conn.close()
         upkeep._wal_scan.clear()
-        self.assertEqual(upkeep.due(fresh=True), [('default', 'note-journal')])
-        self.assertEqual(self.run_upkeep()[0], 0)
-        self.assertFalse(self.client.collection_exists(config.collection_name('default')))
         self.assertEqual(upkeep.due(fresh=True), [])
         self.assertEqual(queue._work_total(), 0)
         # An unpaired device that received a share-code sync says so in its write log.
         # A store written to may hold memories from before origins were
         # stamped (ADR 0372); dating back still needs a sync import.
         (self.data / 'wal.jsonl').write_text('{"ts": 1, "op": "store", "count": 1}\n', encoding='utf-8')
-        self.assertEqual(upkeep.due(fresh=True), [('default', 'origins')])
+        self.assertEqual(upkeep.due(fresh=True), [('default', 'origins'), ('default', 'note-journal')])
         with open(self.data / 'wal.jsonl', 'a', encoding='utf-8') as log:
             log.write('{"ts": 2, "op": "store_batch_precomputed", "count": 3}\n')
-        self.assertEqual(upkeep.due(fresh=True), [('default', 'timestamps'), ('default', 'origins')])
+        self.assertEqual(upkeep.due(fresh=True),
+                         [('default', 'timestamps'), ('default', 'origins'), ('default', 'note-journal')])
 
 
 class BoardProjectStepTests(Store):
@@ -680,7 +681,6 @@ class BoardProjectStepTests(Store):
         return task
 
     def test_a_folder_project_takes_its_name_once_as_imprint_without_reaching_the_store(self):
-        self.assertEqual(self.run_upkeep()[0], 0)  # settle the journal check
         from imprint import tasks
         task = self.folder_task('/home/alex/code/gdpr-web-compliance')
         named = tasks.create('Already named', project='gdpr-web-compliance', workspace='default')['id']
@@ -905,8 +905,7 @@ class OrphanHeadStepTests(Store):
         self.purge(self.notes, kind='source')
         with patch.object(vs, '_get_client', side_effect=AssertionError('store reached')), \
                 patch.object(vs, '_ensure_collection', side_effect=AssertionError('store reached')):
-            self.assertEqual(upkeep.due(fresh=True),
-                             [('default', 'origins'), ('default', 'note-journal'), ('default', 'orphan-heads')])
+            self.assertEqual(upkeep.due(fresh=True), [('default', 'origins'), ('default', 'orphan-heads')])
 
 
 class CommandTests(unittest.TestCase):
