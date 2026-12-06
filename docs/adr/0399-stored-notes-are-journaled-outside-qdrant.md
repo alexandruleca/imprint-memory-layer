@@ -34,7 +34,10 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
   and then left for a later truncate, so overlapping forgets never raise after
   the journal row is gone and strand the Qdrant delete.
 - Snapshot-import rebuild materialises the note rows before taking the journal
-  writer lock, so scrolling the collection does not block an MCP `store`.
+  writer lock, so scrolling the collection does not block an MCP `store`, then
+  compare-and-swaps under the lock: forgotten mids are not reinserted, concurrent
+  stores are kept, and an optional live mid set from a second scroll drops
+  deletes that landed after the first.
 - Classification updates (`set_classifications`, sync retag) patch the journaled payload so a restore does not revive stale tags.
 - Wipe and workspace delete remove the journal with the other per-workspace SQLite stores.
 - The journal is local. Sync already carries notes as the `memories` dataset; a peer journals what it receives.

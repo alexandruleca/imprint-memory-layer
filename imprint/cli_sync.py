@@ -187,7 +187,11 @@ def import_snapshot(
         from .cli_scrub import scrub, summary
         print(summary(scrub(workspace, apply=True, record=record)), file=sys.stderr)
         from . import note_journal
-        note_journal.rebuild(vectorstore._scroll_all(True, workspace), workspace)
+        # Scroll once for payloads, again for mids still in the collection so a
+        # delete between the two does not get reinserted into the journal.
+        scanned = list(vectorstore._scroll_all(True, workspace))
+        alive = {pl.get('_mid') for pl in vectorstore._scroll_all(['_mid'], workspace) if pl.get('_mid')}
+        note_journal.rebuild(scanned, workspace, alive=alive)
         task.update(4)
         task.finish("Import complete.")
 

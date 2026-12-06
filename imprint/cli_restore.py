@@ -301,11 +301,35 @@ def _workspace(args) -> tuple[str, str]:
 
 
 def _notes_collection_repair(detail: str) -> str:
-    """How to recover when the notes collection cannot be read or created."""
+    """How to recover when the notes collection folder is damaged and unloaded."""
     return (
         f'{detail} Stop Qdrant (`imprint server stop`), move the damaged collection '
         'folder under data/qdrant_set_aside, start Qdrant again (`imprint server start`), '
         'then re-run `imprint restore --notes --apply`.')
+
+
+def _notes_qdrant_error(error: BaseException) -> str:
+    """Guidance for a Qdrant HTTP failure while comparing the notes journal.
+
+    Move-aside steps are only for positively identified damage (unloaded
+    collection, or a 5xx from Qdrant). Authentication and other client errors
+    get their own message so a 403 is not treated as a corrupt index.
+    """
+    status = getattr(error, 'status_code', None)
+    if status is None and getattr(error, 'response', None) is not None:
+        status = getattr(error.response, 'status_code', None)
+    if status in (401, 403):
+        return (f'Could not compare the notes journal with Qdrant ({error}). '
+                'Check the Qdrant API key (qdrant.api_key) and that this device '
+                'may read the collection.')
+    if isinstance(status, int) and 400 <= status < 500:
+        return (f'Could not compare the notes journal with Qdrant ({error}). '
+                'Check qdrant.host/port and that the collection exists.')
+    if isinstance(status, int) and status >= 500:
+        return _notes_collection_repair(
+            f'Qdrant returned {status} while reading the notes collection ({error}).')
+    return (f'Could not compare the notes journal with Qdrant ({error}). '
+            'Check that Qdrant is running (`imprint server status`) and reachable.')
 
 
 def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
@@ -344,8 +368,7 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
             result['missing'] = len(candidates)
             result['mids'] = [row['mid'] for row in candidates]
         except (ResponseHandlingException, UnexpectedResponse) as error:
-            result['error'] = _notes_collection_repair(
-                f'Could not compare the notes journal with Qdrant ({error}).')
+            result['error'] = _notes_qdrant_error(error)
         return result
 
     fd = queue_lock.acquire('restore-notes', '', block=False)
@@ -363,8 +386,7 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
         try:
             missing, present = against_collection()
         except (ResponseHandlingException, UnexpectedResponse) as error:
-            result['error'] = _notes_collection_repair(
-                f'Could not compare the notes journal with Qdrant ({error}).')
+            result['error'] = _notes_qdrant_error(error)
             return result
         if not missing:
             return result

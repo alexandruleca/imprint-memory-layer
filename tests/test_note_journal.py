@@ -207,9 +207,25 @@ class NoteJournalTests(indexing.StorageTests):
         rows = note_journal.all_payloads()
         self.assertEqual([row['mid'] for row in rows], [mid])
         self.assertEqual(rows[0]['payload']['content'], 'rebuilt note')
-        # A concurrent upsert during preparation is not blocked by rebuild's lock.
-        note_journal.upsert([{'_mid': 'side', 'content': 'after rebuild', 'project': 'p', 'source': ''}])
-        self.assertEqual(sorted(row['mid'] for row in note_journal.all_payloads()), [mid, 'side'])
+
+    def test_rebuild_does_not_resurrect_a_forget_or_erase_a_concurrent_store(self):
+        kept = vs.store('Still in the collection after rebuild.', project='p')
+        gone = vs.store('Forgotten after the scan started.', project='p')
+
+        def scanned():
+            yield {'_mid': kept, 'content': 'Still in the collection after rebuild.',
+                   'project': 'p', 'source': ''}
+            yield {'_mid': gone, 'content': 'Forgotten after the scan started.',
+                   'project': 'p', 'source': ''}
+            # Interleaved after rebuild's pre-scan journal snapshot.
+            note_journal.forget([gone])
+            note_journal.upsert([{'_mid': 'side', 'content': 'stored during the scroll',
+                                  'project': 'p', 'source': ''}])
+
+        note_journal.rebuild(scanned(), alive={kept})
+        mids = sorted(row['mid'] for row in note_journal.all_payloads())
+        self.assertEqual(mids, sorted([kept, 'side']))
+        self.assertNotIn(gone, mids)
 
     def test_restore_skips_a_purge_excluded_note_and_restores_its_neighbours(self):
         kept = vs.store('Eligible neighbour for restore.', project='p', type='decision',
@@ -237,6 +253,14 @@ class NoteJournalTests(indexing.StorageTests):
         self.assertIn('qdrant_set_aside', preview['error'])
         self.assertIn('imprint server stop', preview['error'])
         self.assertIn('restore --notes --apply', preview['error'])
+
+    def test_restore_does_not_advise_set_aside_for_an_auth_error(self):
+        vs.store('Auth failure is not index damage.', project='p')
+        err = UnexpectedResponse(403, 'Forbidden', b'forbidden', Headers())
+        with patch.object(vs, '_scroll_all', side_effect=err):
+            preview = cli_restore.restore_notes(apply=False)
+        self.assertNotIn('qdrant_set_aside', preview['error'])
+        self.assertIn('API key', preview['error'])
 
 
 if __name__ == '__main__':

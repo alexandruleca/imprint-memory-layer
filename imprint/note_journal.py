@@ -130,17 +130,50 @@ def upsert(payloads: Iterable[dict], workspace: str | None = None) -> int:
     return len(rows)
 
 
-def rebuild(payloads: Iterable[dict], workspace: str | None = None) -> None:
+def rebuild(payloads: Iterable[dict], workspace: str | None = None,
+            *, alive: set[str] | None = None) -> None:
     """Replace the journal with notes from a scrubbed snapshot import.
 
-    Rows are materialised before the writer lock so scrolling Qdrant (or any
-    slow producer) does not block unrelated journal writes.
+    Rows are materialised before the writer lock so scrolling Qdrant does not
+    block unrelated journal writes. Under the lock the replacement is a
+    compare-and-swap against the journal: scanned mids forgotten meanwhile are
+    not reinserted; rows written after the scan started and absent from the
+    scan (a concurrent store) are kept; other journal rows the scan did not
+    see are removed. ``alive``, when given, is the mid set still in the
+    collection just before the lock — mids absent from it are not inserted.
     """
+    started = time.time()
+    with _reading(workspace) as conn:
+        before = ({row['mid'] for row in conn.execute('SELECT mid FROM notes')}
+                  if conn is not None else set())
     rows = list(_rows(payloads))
+    scanned = {row[0] for row in rows}
     with _writing(workspace, truncate=True) as conn:
-        conn.execute('DELETE FROM notes')
-        if rows:
-            conn.executemany(_UPSERT, rows)
+        present = {row['mid']: row['updated_at']
+                   for row in conn.execute('SELECT mid, updated_at FROM notes')}
+        upserts = []
+        kept = set()
+        for row in rows:
+            mid = row[0]
+            if alive is not None and mid not in alive:
+                continue
+            if mid in present:
+                upserts.append(row)
+                kept.add(mid)
+            elif mid not in before:
+                # New since the scan started (typical of a snapshot import).
+                upserts.append(row)
+                kept.add(mid)
+            # else: was journaled at scan start and is gone → forgotten; do not
+            # resurrect it for restore.
+        for mid, updated_at in present.items():
+            if mid in kept:
+                continue
+            if mid not in scanned and updated_at >= started:
+                continue  # concurrent store while we scrolled
+            conn.execute('DELETE FROM notes WHERE mid=?', (mid,))
+        if upserts:
+            conn.executemany(_UPSERT, upserts)
 
 
 def unrecorded(mids: Iterable[str], workspace: str | None = None) -> list[str]:
