@@ -3,10 +3,12 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
-from imprint import config, workspace_policy as policy
+from imprint import config, placement_sync, projects, workspace_policy as policy
 
 
 class WorkspacePolicyTests(unittest.TestCase):
@@ -62,6 +64,41 @@ class WorkspacePolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             policy.ensure_ingest_paths([str(self.a), str(self.b)], 'alpha')
         self.assertEqual(policy.roots('alpha'), [])
+
+    def test_policy_reads_do_not_wait_for_a_held_write_guard(self):
+        policy.add_root(str(self.a), 'alpha')
+        policy.map_project('proj', str(self.a), 'alpha')
+        policy.exclude('gone/secret.md', 'source', False, 'alpha')
+        held, release = threading.Event(), threading.Event()
+
+        def store():  # as a store holds the guard across its Qdrant write
+            with policy.write_guard([], 'alpha'):
+                held.set()
+                release.wait(30)
+
+        writer = threading.Thread(target=store, daemon=True)
+        writer.start()
+        self.addCleanup(writer.join, 30)
+        self.addCleanup(release.set)
+        self.assertTrue(held.wait(10))
+        started = time.monotonic()
+        root = str(policy.canonical(str(self.a)))
+        self.assertEqual(policy.roots('alpha'), [root])
+        self.assertEqual(policy.mapped_roots('alpha'), [root])
+        self.assertEqual(policy.project_root('proj', 'alpha'), root)
+        self.assertEqual([rule['path'] for rule in policy.exclusions('alpha')], ['gone/secret.md'])
+        self.assertIsNone(policy.unapproved_root(str(self.a), 'alpha'))
+        self.assertEqual(policy.place(policy.canonical(str(self.a)), git=False).roots, ['alpha'])
+        transcript = self.root / 'session.jsonl'
+        transcript.write_text(json.dumps({'type': 'user', 'cwd': str(self.a)}) + '\n')
+        self.assertTrue(policy.transcript_allowed(transcript, 'alpha'))
+        # Readers outside this module: placement, projects and sync's rule listing.
+        self.assertEqual(projects.place([], 'alpha'), [])
+        self.assertIn('proj', projects._known_projects('alpha'))
+        projects.derive_project(str(self.a))
+        self.assertEqual(placement_sync.manifest('alpha'), {})
+        self.assertEqual(placement_sync.export('alpha', []), [])
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_concurrent_first_claim_has_one_owner(self):
         def claim(ws):

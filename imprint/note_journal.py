@@ -171,23 +171,66 @@ def backfill_page(mids: Iterable[str], workspace: str, *, dry_run: bool = False)
                 'ON CONFLICT(mid) DO NOTHING', rows).rowcount
 
 
+# IDs per Qdrant request: the full read before the guard, and the check of
+# which notes exist under it, whose small replies make large batches cheap.
+_READ_BATCH = 1024
+_CHECK_BATCH = 4096
+
+
+def _versions(conn: sqlite3.Connection | None) -> dict[str, float]:
+    if conn is None:
+        return {}
+    return {row['mid']: row['updated_at'] for row in conn.execute('SELECT mid, updated_at FROM notes')}
+
+
+def _prepared(payloads: Iterable[dict]) -> dict[str, tuple]:
+    """Each note's classification stamp, what purge exclusions read, and its row text."""
+    return {payload['_mid']: (payload.get('tagged_at'),
+                              {key: payload[key] for key in ('source', 'source_path', 'source_path_local')
+                               if key in payload},
+                              json.dumps(payload, ensure_ascii=False, sort_keys=True))
+            for payload in payloads if is_note(payload)}
+
+
 def rebuild(workspace: str | None = None) -> None:
-    """Replace the journal with live notes after a scrubbed snapshot import."""
+    """Replace the journal with live notes after a scrubbed snapshot import.
+
+    Stores and deletes change Qdrant and the journal under the policy guard,
+    so the journal is replaced under it too. That guard holds every
+    workspace's writes, so the slow reads come before it: the ID scan and
+    every note's payload. Under it, a light read says which notes exist and
+    when each was last classified, and a note is read in full again only when
+    it is new since, was classified since or its journal row changed since.
+    """
     from . import vectorstore, workspace_policy
 
+    started = time.time()
+    with _reading(workspace) as conn:
+        before = _versions(conn)
     # Discover candidates without blocking note writes or copying source chunks.
     mids = {payload['_mid'] for payload in
             vectorstore._scroll_all(['_mid', 'source_format'], workspace) if is_note(payload)}
-    # Stores and deletes use the same policy guard for the Qdrant and journal writes.
-    # Include notes stored during discovery, then re-read the current payloads by ID.
+    notes = _prepared(vectorstore.retrieve_payloads(mids, True, workspace, batch=_READ_BATCH))
     with workspace_policy.write_guard([], workspace) as rules:
         with _writing(workspace, truncate=True) as conn:
-            mids.update(row['mid'] for row in conn.execute('SELECT mid FROM notes'))
-            payloads = vectorstore.retrieve_payloads(mids, True, workspace)
-            conn.execute('DELETE FROM notes')
-            conn.executemany(_UPSERT, _rows(
-                payload for payload in payloads
-                if is_note(payload) and not workspace_policy.record_excluded(payload, rules)))
+            now = _versions(conn)
+            # Notes stored during discovery have a journal row.
+            live = {payload['_mid']: payload.get('tagged_at') for payload in vectorstore.retrieve_payloads(
+                mids | now.keys(), ['_mid', 'tagged_at'], workspace, batch=_CHECK_BATCH) if payload.get('_mid')}
+            # Rows written since the start: at or after it, or at any other time if the clock moved back.
+            changed = [mid for mid, tagged_at in live.items()
+                       if mid not in notes or notes[mid][0] != tagged_at
+                       or now.get(mid) != before.get(mid) or now.get(mid, 0) >= started]
+            # Every note's delete forgets its row first, which waits for this lock: each is re-read.
+            notes.update(_prepared(vectorstore.retrieve_payloads(changed, True, workspace)))
+            kept = {mid: text for mid, (_, provenance, text) in notes.items()
+                    if mid in live and not workspace_policy.record_excluded(provenance, rules)}
+            identity, written = config.embedding_identity(), time.time()
+            # Writes are what stores wait for: rows already right stay as they are.
+            conn.executemany('DELETE FROM notes WHERE mid=?', [(mid,) for mid in now.keys() - kept.keys()])
+            conn.executemany(_UPSERT + ' WHERE notes.payload IS NOT excluded.payload'
+                             ' OR notes.embedding_identity IS NOT excluded.embedding_identity',
+                             [(mid, text, identity, written) for mid, text in kept.items()])
 
 
 def unrecorded(mids: Iterable[str], workspace: str | None = None) -> list[str]:

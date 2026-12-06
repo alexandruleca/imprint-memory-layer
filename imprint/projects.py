@@ -66,7 +66,7 @@ def _known_projects(workspace: str | None) -> set[str]:
     from .tasks.view import project_names
 
     known = project_names(workspace)
-    with policy._db() as conn:
+    with policy._db(immediate=False) as conn:
         known.update(name for name, in conn.execute('SELECT project FROM project_roots WHERE workspace=?',
                                                    (policy.workspace_name(workspace),)))
     return known
@@ -138,7 +138,7 @@ def derive_project(cwd: str) -> str:
         if not path.is_absolute() or not path.is_dir():
             return ''
         path = path.resolve()
-        with policy._db() as conn:
+        with policy._db(immediate=False) as conn:
             mappings = list(conn.execute('SELECT project, path FROM project_roots WHERE workspace=?', (policy.workspace_name(),)))
         for name, root in sorted(mappings, key=lambda row: -len(row[1])):
             if path == Path(root) or Path(root) in path.parents:
@@ -341,7 +341,7 @@ def place(records: list[dict], workspace: str | None = None) -> list[dict]:
     from . import workspace_policy as policy
     from .device import origin_project
     ws = policy.workspace_name(workspace)
-    with policy._db() as conn:
+    with policy._db(immediate=False) as conn:
         rules = _placement_rules(conn, ws)
     from .project_associations import accepted
     associations = accepted(ws)

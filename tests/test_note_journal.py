@@ -5,6 +5,7 @@ import sqlite3
 import time
 import unittest
 from contextlib import contextmanager, closing
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from httpx import Headers
@@ -215,6 +216,146 @@ class NoteJournalTests(indexing.StorageTests):
             with self.assertRaisesRegex(RuntimeError, 'lookup failed'):
                 note_journal.rebuild()
         self.assertEqual(note_journal.all_payloads(), before)
+
+    @contextmanager
+    def before_the_guard(self, action):
+        """Run ``action`` after the rebuild read every note, as it takes the guard."""
+        real, ran = policy.write_guard, []
+
+        @contextmanager
+        def guard(records, workspace=None):
+            if not ran:
+                ran.append(True)
+                action()
+            with real(records, workspace) as rules:
+                yield rules
+
+        with patch.object(policy, 'write_guard', guard):
+            yield
+        self.assertTrue(ran)
+
+    def test_rebuild_reads_notes_in_full_only_before_the_guard(self):
+        mids = sorted(vs.store(f'Note {i} kept through the import.', project='p') for i in range(3))
+        held, calls = [], []
+        real_guard, real_retrieve = policy.write_guard, vs.retrieve_payloads
+
+        @contextmanager
+        def guard(records, workspace=None):
+            with real_guard(records, workspace) as rules:
+                held.append(True)
+                try:
+                    yield rules
+                finally:
+                    held.pop()
+
+        def retrieve(ids, fields, *args, **kwargs):
+            ids = list(ids)
+            calls.append((bool(held), fields, sorted(ids)))
+            return real_retrieve(ids, fields, *args, **kwargs)
+
+        with patch.object(policy, 'write_guard', guard), patch.object(vs, 'retrieve_payloads', retrieve):
+            note_journal.rebuild()
+        self.assertEqual([call for call in calls if not call[0]], [(False, True, mids)])
+        under = [call[1:] for call in calls if call[0]]
+        self.assertEqual(under[0], (['_mid', 'tagged_at'], mids))
+        self.assertEqual([ids for fields, ids in under if fields is True and ids], [])
+        self.assertEqual(sorted(row['mid'] for row in note_journal.all_payloads()), mids)
+
+    def test_rebuild_leaves_out_a_note_deleted_after_its_first_read(self):
+        kept = vs.store('Kept through the import.', project='p')
+        gone = vs.store('Deleted by an agent during the import.', project='p')
+        with self.before_the_guard(lambda: vs.delete(gone)):
+            note_journal.rebuild()
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
+
+    def test_rebuild_leaves_out_an_unjournaled_note_deleted_after_its_first_read(self):
+        snap = vs.store('Came with the imported snapshot.', project='p')
+        note_journal.forget([snap])  # no row, so its delete changes nothing in the journal
+        with self.before_the_guard(lambda: vs.delete(snap)):
+            note_journal.rebuild()
+        self.assertEqual(note_journal.all_payloads(), [])
+
+    def test_rebuild_keeps_a_note_stored_after_the_first_read(self):
+        made = []
+        with self.before_the_guard(lambda: made.append(vs.store('Stored during the import.', project='p'))):
+            note_journal.rebuild()
+        rows = note_journal.all_payloads()
+        self.assertEqual([row['mid'] for row in rows], made)
+        self.assertEqual(rows[0]['payload']['content'], 'Stored during the import.')
+
+    def test_rebuild_takes_a_classification_made_after_the_first_read(self):
+        snap = vs.store('Classified while the import ran.', project='p')
+        note_journal.forget([snap])  # tagging patches no row the journal lacks
+        client, coll = vs._ensure_collection()
+        with self.before_the_guard(lambda: vs.set_classifications(
+                client, coll, [(vs._point_uuid(snap), {'topics': ['imports']}, 'decision')])):
+            note_journal.rebuild()
+        [row] = note_journal.all_payloads()
+        self.assertEqual((row['payload']['type'], row['payload']['llm_tagged']), ('decision', True))
+
+    def relate(self, mid):
+        client, coll = vs._ensure_collection()
+        client.set_payload(coll, {'related_projects': ['q']}, points=[vs._point_uuid(mid)], wait=True)
+        note_journal.patch(mid, {'related_projects': ['q']})
+
+    def test_rebuild_takes_a_journaled_change_made_after_the_first_read(self):
+        mid = vs.store('Related to another project during the import.', project='p')
+        with self.before_the_guard(lambda: self.relate(mid)):
+            note_journal.rebuild()
+        [row] = note_journal.all_payloads()
+        self.assertEqual(row['payload']['related_projects'], ['q'])
+
+    def rewritten_by_the_clock(self, later):
+        """A row rewritten after the rebuild started, its clock reading ``later`` then."""
+        clock = SimpleNamespace(now=1000.0, monotonic=time.monotonic, sleep=time.sleep)
+        clock.time = lambda: clock.now
+
+        def relate():
+            clock.now = later
+            self.relate(mid)
+
+        with patch.object(note_journal, 'time', clock):
+            mid = vs.store('Rewritten while the rebuild ran.', project='p')
+            with self.before_the_guard(relate):
+                note_journal.rebuild()
+        [row] = note_journal.all_payloads()
+        return row['payload']
+
+    def test_a_row_rewritten_within_one_clock_tick_still_counts(self):
+        self.assertEqual(self.rewritten_by_the_clock(later=1000.0)['related_projects'], ['q'])
+
+    def test_a_row_rewritten_after_the_clock_moved_back_still_counts(self):
+        self.assertEqual(self.rewritten_by_the_clock(later=900.0)['related_projects'], ['q'])
+
+    def test_rebuild_leaves_out_a_note_excluded_after_the_first_read(self):
+        kept = vs.store('Kept through the import.', project='p', source='keep/a.md')
+        vs.store('Purged during the import.', project='p', source='gone/secret.md')
+        with self.before_the_guard(lambda: policy.exclude('gone/secret.md', 'source', False, 'default')):
+            note_journal.rebuild()
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
+
+    def versions(self):
+        with closing(note_journal._open(note_journal.notes_db_path())) as conn:
+            return note_journal._versions(conn)
+
+    def test_rebuild_writes_only_the_rows_that_differ(self):
+        clock = SimpleNamespace(now=1000.0, monotonic=time.monotonic, sleep=time.sleep)
+        clock.time = lambda: clock.now
+        with patch.object(note_journal, 'time', clock):
+            same = vs.store('Unchanged by the import.', project='p')
+            moved = vs.store('Related to another project by the import.', project='p')
+            note_journal.upsert([{'_mid': 'f' * 16, 'content': 'Replaced by the snapshot.'}])
+            client, coll = vs._ensure_collection()
+            client.set_payload(coll, {'related_projects': ['q']}, points=[vs._point_uuid(moved)], wait=True)
+            clock.now = 2000.0
+            note_journal.rebuild()
+        self.assertEqual(self.versions(), {same: 1000.0, moved: 2000.0})
+        rows = {row['mid']: row['payload'] for row in note_journal.all_payloads()}
+        self.assertEqual(rows[moved]['related_projects'], ['q'])
+
+        with patch.object(config, 'embedding_identity', return_value='another-model'):
+            note_journal.rebuild()
+        self.assertEqual({row['embedding_identity'] for row in note_journal.all_payloads()}, {'another-model'})
 
     def test_restore_skips_a_purge_excluded_note_and_restores_its_neighbours(self):
         kept = vs.store('Eligible neighbour for restore.', project='p', type='decision',
