@@ -8,7 +8,8 @@ pushes and counts as an ancestor while every commit id stays the reviewed one.
 A hook, or an fsmonitor program, that the repository's settings name may sit
 inside the worktree being merged. Hooks the settings define themselves (git
 2.54 and later) run whatever ``core.hooksPath`` says, so every one is
-switched off by its event and by its name (ADR 0397).
+switched off by its event and by its name, and no command that could start
+one runs under settings that name a hook after an event (ADR 0397).
 
 Where nothing can be made: on Linux, macOS and inside WSL, ``/dev/null`` is a
 device, so git finds no file or folder under it. Git for Windows maps only the
@@ -27,6 +28,7 @@ import re
 import shlex
 import stat
 import sys
+import urllib.parse
 from pathlib import Path
 
 POSIX_NO_GRAFTS = '/dev/null/no-grafts'  # under a device: no such file, and git says nothing
@@ -54,7 +56,9 @@ _QUIET_GRAFTS = ('advice.graftFileDeprecated', 'false')
 # can define a hook themselves (hook.<name>.command, run on each
 # hook.<name>.event), which core.hooksPath does not reach; since git 2.55
 # hook.<event>.enabled=false switches off every hook of an event, whoever's
-# settings define it. Older git ignores these keys (ADR 0397).
+# settings define it, unless the settings also give a hook that event's name,
+# which Imprint's git refuses (``hooks_off``). Older git ignores these keys
+# (ADR 0397).
 HOOK_EVENTS = (
     'applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit',
     'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout', 'post-merge',
@@ -62,11 +66,18 @@ HOOK_EVENTS = (
     'reference-transaction', 'push-to-checkout', 'pre-auto-gc', 'post-rewrite', 'sendemail-validate',
     'fsmonitor-watchman', 'p4-changelist', 'p4-prepare-changelist', 'p4-post-changelist', 'p4-pre-submit',
     'post-index-change')
-_EVENTS_OFF = tuple(f'hook.{event}.enabled=false' for event in HOOK_EVENTS)
+# Every event's switch, and the name switch of the hook whose name is empty
+# ([hook ""]; git 2.54 also reads a bare [hook] section as it), on every
+# command and every receive-pack Imprint starts. Older git takes these keys
+# without a word (ADR 0397).
+_EVENTS_OFF = (*(f'hook.{event}.enabled=false' for event in HOOK_EVENTS), 'hook..enabled=false')
 HOOK_EVENTS_OFF = tuple(arg for setting in _EVENTS_OFF for arg in ('-c', setting))
 # A hook the settings define, by its name: hook.<name>.<variable>, the name
-# kept as written (git compares it case for case).
-_HOOK_NAME = re.compile(r'^hook\.(.+)\.([^.]+)$', re.S)
+# kept as written (git compares it case for case), the empty one included.
+_HOOK_NAME = re.compile(r'^hook\.(.*)\.([^.]+)$', re.S)
+# The variables that make a name a hook's to git 2.55 and later, whatever its
+# events; on an event's name, ``hooks_off`` refuses them.
+_DEFINES_A_HOOK = ('command', 'parallel')
 
 
 class NoHooksFileReplaced(OSError):
@@ -305,25 +316,46 @@ def is_local_url(url: str, windows: bool = False) -> bool:
     return colon < 0 or 0 <= slash < colon
 
 
-def local_receive_pack(hooks_path: str) -> str:
-    """The receive-pack a push to a repository on this machine runs. That
-    repository's settings may be anyone's, so none of the programs they
-    can name for a receive runs: no hooks, no alternate refs command, no
-    fetch of an object it lacks, no gc after the push, and no update of a
-    branch it has checked out, which would run its filters (ADR 0394)."""
-    events_off = ' '.join(f'-c {setting}' for setting in _EVENTS_OFF)
-    return (f'GIT_NO_LAZY_FETCH=1 git -c core.hooksPath={shlex.quote(hooks_path)} {events_off} '
-            '-c core.alternateRefsCommand=true -c receive.autogc=false -c core.fsmonitor=false '
-            '-c core.unsetenvvars=PERL5LIB -c receive.denyCurrentBranch=refuse receive-pack')
+def local_receive_pack(hooks_path: str, repository: str, hooks=()) -> str:
+    """The receive-pack a push to ``repository``, the git folder of a
+    repository on this machine, runs. That repository's settings may be
+    anyone's, so none of the programs they can name for a receive runs: no
+    hooks (none by event, nor by any name in ``hooks``, the switches
+    ``receive_hooks_off`` gives for its settings; ADR 0397), no alternate refs
+    command, no fetch of an object it lacks, no gc after the push, and no
+    update of a branch it has checked out, which would run its filters (ADR
+    0394).
+
+    It receives into ``repository`` itself, the folder whose settings Imprint
+    read, not into one git derives from the URL: git appends the path it
+    derived to this command, which a shell runs, and the function takes it as
+    an argument it never uses."""
+    switches = ' '.join(f'-c {setting}' for setting in _EVENTS_OFF)
+    names = ''.join(f' -c {shlex.quote(f"{key}={value}")}' for key, value in dict.fromkeys(hooks))
+    receive = (f'GIT_NO_LAZY_FETCH=1 git -c core.hooksPath={shlex.quote(hooks_path)} {switches}{names} '
+               '-c core.alternateRefsCommand=true -c receive.autogc=false -c core.fsmonitor=false '
+               '-c core.unsetenvvars=PERL5LIB -c receive.denyCurrentBranch=refuse '
+               f'receive-pack {shlex.quote(repository)}')
+    return f'imprint_receive_pack() {{ {receive}; }}; imprint_receive_pack'
 
 
-def receive_hooks_switchable(version: str) -> bool:
-    """Whether the git that prints ``version`` (``git version``'s output)
-    can switch off every hook of a repository it pushes to on this machine,
-    whose settings Imprint never reads: git 2.54 runs hooks those settings
-    define and can switch them off only by name (ADR 0397)."""
-    match = re.search(r'(\d+)\.(\d+)', version)
-    return not match or (int(match[1]), int(match[2])) != (2, 54)
+def local_repository_path(url: str, windows: bool = False) -> str | None:
+    """The absolute path a URL ``is_local_url`` accepts names, from which
+    Imprint finds the repository a push to it reaches; None for one Imprint
+    pushes to no repository by: a relative or ``~`` path, a ``file://`` URL
+    naming a host, and, where Git for Windows runs (``windows``), any path but
+    one that starts with a drive letter and holds no ``:``, ``;`` or ``=``
+    after it, as the shell that starts receive-pack there may rewrite others."""
+    path = url
+    if url.startswith('file://'):
+        path = urllib.parse.unquote_to_bytes(url[len('file://'):]).decode('utf-8', 'surrogateescape')
+        if windows and re.match(r'^/[A-Za-z]:/', path):
+            path = path[1:]  # file:///C:/x
+    if '\0' in path:
+        return None
+    if windows:
+        return path if re.fullmatch(r'[A-Za-z]:[\\/][^:;=]*', path) else None
+    return path if path.startswith('/') else None
 
 
 def first_positional(args) -> tuple[int, str] | tuple[None, None]:
@@ -550,9 +582,22 @@ def submodules_by_commit_settings(args, listing: bytes, read) -> list[tuple[str,
     return [(f'submodule.{name}.ignore', 'dirty') for name in sorted(names)]
 
 
-class UnpassableSetting(ValueError):
-    """A repository setting Imprint must replace has a name that is not
-    valid UTF-8, which Windows cannot pass to git exactly."""
+class SettingsRefused(ValueError):
+    """Settings under which Imprint's git does not run; the message says
+    which and why."""
+
+
+class UnpassableSetting(SettingsRefused):
+    """A setting Imprint must replace or switch off has a name it cannot pass
+    to git exactly: one that is not valid UTF-8, which Windows cannot carry,
+    or, on a receive-pack's command line, one holding ``=`` (or, with Git for
+    Windows, ``/``)."""
+
+
+class HookNamedAfterEvent(SettingsRefused):
+    """The settings define a hook named after a git event, under which git
+    2.55 and later no longer switch off that event's hooks by the event's
+    name (ADR 0397)."""
 
 
 def hooks_off(listing: bytes) -> list[tuple[str, str]]:
@@ -561,11 +606,42 @@ def hooks_off(listing: bytes) -> list[tuple[str, str]]:
     as no hook folder of theirs runs for Imprint's git either. git 2.54
     has only this switch; later versions also have ``prefix``'s switch by
     event, which reaches names a command's settings gain while it runs, such
-    as through an ``includeIf "onbranch:…"`` (ADR 0397)."""
-    names = sorted({match[1] for _, key, _ in _entries(listing)
-                    # A name with nothing but a switch defines no hook: prefix's own switches by event.
-                    if (match := _HOOK_NAME.match(key)) and match[2] != 'enabled'})
+    as through an ``includeIf "onbranch:…"`` (ADR 0397).
+    HookNamedAfterEvent when a name with a ``command`` or ``parallel`` setting
+    is one of ``HOOK_EVENTS``: no command that could start a hook runs then."""
+    found = [(match[1], match[2]) for _, key, _ in _entries(listing) if (match := _HOOK_NAME.match(key))]
+    if named := sorted({f'hook.{name}.{variable}' for name, variable in found
+                        if name in HOOK_EVENTS and variable in _DEFINES_A_HOOK}):
+        raise HookNamedAfterEvent(f'the settings define a hook named after a git event ({", ".join(named)}): '
+                                  "Imprint's git runs nothing that could start a hook under them until it is removed")
+    # A name with nothing but a switch defines no hook: prefix's own switches by event.
+    names = sorted({name for name, variable in found if variable != 'enabled'})
     return [(f'hook.{name}.enabled', 'false') for name in names]
+
+
+def receive_hooks_off(listing: bytes, windows: bool = False) -> list[tuple[str, str]]:
+    """``hooks_off`` for the settings of a repository on this machine Imprint
+    pushes to, whose receive-pack carries them as ``-c`` settings
+    (``local_receive_pack``): with git 2.54, which has no switch by event,
+    they are all that keeps its hooks from running. UnpassableSetting for a
+    name the command line may not carry exactly: one holding ``=``, where git
+    splits a ``-c`` setting; one holding ``/`` where Git for Windows runs the
+    push (``windows``), as the shell that starts receive-pack there rewrites
+    arguments that look like paths; or one that is not UTF-8 on Windows."""
+    switches = hooks_off(listing)
+    for key, _ in switches:
+        name = key[len('hook.'):-len('.enabled')]
+        shown = name.encode('utf-8', 'surrogateescape').decode('utf-8', 'backslashreplace')
+        if '=' in name or (windows and '/' in name):
+            raise UnpassableSetting(f'the settings define a hook named {shown!r}, which Imprint cannot switch '
+                                    "off exactly on the receive-pack's command line")
+        if windows_host():
+            try:
+                name.encode('utf-8')
+            except UnicodeEncodeError:
+                raise UnpassableSetting(f'the settings define a hook named {shown!r}, which is not UTF-8 and '
+                                        'which Imprint cannot switch off on Windows') from None
+    return switches
 
 
 def drivers_env(listing: bytes, args, environ: dict | None = None,
@@ -579,7 +655,7 @@ def drivers_env(listing: bytes, args, environ: dict | None = None,
     UnpassableSetting on Windows when one has a name that is not valid UTF-8:
     Windows carries a process's environment and command line as UTF-16, so
     git there could not be given that name byte for byte, and nothing that
-    could run the driver runs."""
+    could run the driver runs. HookNamedAfterEvent from ``hooks_off``."""
     entries = _entries(listing)
     settings = [*drivers_off(listing, favor(args)), *hooks_off(listing), *extra, *_credential_helpers(entries)]
     inherited = (environ or {}) if inherited_network is None else inherited_network

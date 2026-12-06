@@ -4,7 +4,9 @@ defines it, and none of a repository on this machine it pushes to (ADR 0397)."""
 
 import os
 import re
+import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,7 +29,8 @@ def _git_version() -> tuple[int, int]:
 
 VERSION = _git_version()
 NO_CONFIG_HOOKS = 'git before 2.54 runs no hook its settings define (hook.<name>.command), so there is nothing to stop'
-NO_EVENT_SWITCH = 'git before 2.55 has no switch by event (hook.<event>.enabled) for a pushed-to repository'
+# The events a push fires in the repository it pushes to.
+RECEIVE_EVENTS = ('pre-receive', 'update', 'post-receive', 'post-update', 'reference-transaction')
 # The events git can fire on the paths Imprint's git takes.
 EVENTS = ('post-checkout', 'reference-transaction', 'post-index-change', 'pre-commit', 'prepare-commit-msg',
           'commit-msg', 'post-commit', 'pre-merge-commit', 'post-merge', 'post-rewrite', 'pre-rebase', 'pre-push',
@@ -52,10 +55,11 @@ class SwitchTests(unittest.TestCase):
                         ('worktree', 'hook.tree.event', 'post-checkout'), ('global', 'hook.mine.command', 'y'),
                         ('system', 'hook.with.dots.command', 'z'), ('local', 'hook.jobs', '4'),
                         ('local', 'core.hookspath', '.husky'), ('command', 'hook.pre-commit.enabled', 'false'),
-                        ('local', 'hook.switch-only.enabled', 'true'))
+                        ('local', 'hook.switch-only.enabled', 'true'), ('local', 'hook..command', 'e'),
+                        ('local', 'hook..event', 'pre-commit'))
         self.assertEqual(git_isolation.hooks_off(found), [
-            ('hook.Repo-Lint.enabled', 'false'), ('hook.mine.enabled', 'false'), ('hook.tree.enabled', 'false'),
-            ('hook.with.dots.enabled', 'false')])
+            ('hook..enabled', 'false'), ('hook.Repo-Lint.enabled', 'false'), ('hook.mine.enabled', 'false'),
+            ('hook.tree.enabled', 'false'), ('hook.with.dots.enabled', 'false')])
         env = git_isolation.drivers_env(found, ('merge', 'task'))
         keys = {env[f'GIT_CONFIG_KEY_{index}']: env[f'GIT_CONFIG_VALUE_{index}']
                 for index in range(int(env['GIT_CONFIG_COUNT']))}
@@ -68,9 +72,113 @@ class SwitchTests(unittest.TestCase):
                 argv = git_isolation.prefix(windows=windows)
                 for event in git_isolation.HOOK_EVENTS:
                     self.assertIn(f'hook.{event}.enabled=false', argv, (windows, event))
-        receive = git_isolation.local_receive_pack('/dev/null')
+                self.assertIn('hook..enabled=false', argv, windows)  # the hook with an empty name
+        receive = git_isolation.local_receive_pack('/dev/null', '/srv/x.git')
         for event in git_isolation.HOOK_EVENTS:
             self.assertIn(f'-c hook.{event}.enabled=false', receive)
+        self.assertIn('-c hook..enabled=false', receive)
+
+    def test_settings_that_name_a_hook_after_an_event_are_refused(self):
+        for key in ('hook.pre-receive.command', 'hook.post-checkout.parallel', 'hook.reference-transaction.command'):
+            for scope in ('local', 'worktree', 'global', 'system', 'command'):
+                found = listing((scope, key, 'true'), ('local', 'hook.lint.command', 'x'))
+                with self.assertRaisesRegex(git_isolation.HookNamedAfterEvent, re.escape(key)):
+                    git_isolation.hooks_off(found)
+                with self.assertRaises(git_isolation.SettingsRefused):
+                    git_isolation.drivers_env(found, ('merge', 'task'))
+                with self.assertRaises(git_isolation.SettingsRefused):
+                    git_isolation.receive_hooks_off(found)
+        # A switch or an event's own setting defines no hook, and git compares
+        # names case for case (checked with Git for Windows 2.56).
+        self.assertEqual(git_isolation.hooks_off(listing(
+            ('command', 'hook.pre-receive.enabled', 'false'), ('local', 'hook.post-receive.jobs', '4'),
+            ('local', 'hook.Pre-Receive.command', 'x'), ('local', 'hook.pre-receive-lint.command', 'x'))),
+            [('hook.Pre-Receive.enabled', 'false'), ('hook.post-receive.enabled', 'false'),
+             ('hook.pre-receive-lint.enabled', 'false')])
+        # Before git runs the command: the helper and the landing script read
+        # the settings (and, for a merge, what names submodules), then refuse.
+        found = listing(('local', 'hook.pre-commit.command', 'true'))
+        reads = {'config', 'cat-file', 'rev-parse'}
+        for module, refused, error in ((git, lambda: git.result('/repo', 'merge', '--no-edit', 'task'), git.GitError),
+                                       (adr_landing, lambda: adr_landing._git('/repo', 'merge', '--no-edit', 'task'),
+                                        adr_landing.GitFailed)):
+            with patch.object(module, 'command' if module is git else '_command',
+                              side_effect=lambda path, *args, **_: (['git', *args], {})), \
+                    patch.object(adr_landing, '_error', adr_landing.GitFailed), \
+                    patch.object(module.subprocess, 'run',
+                                 return_value=subprocess.CompletedProcess([], 0, found, b'')) as run:
+                with self.assertRaisesRegex(error, 'named after a git event'):
+                    refused()
+                ran = {git_isolation.subcommand(call.args[0][1:]) for call in run.call_args_list}
+                self.assertTrue(ran and ran <= reads, ran)
+
+    def test_a_pushed_to_repositorys_hooks_are_switched_off_by_every_name_or_refused(self):
+        found = listing(('local', 'hook..command', 'e'), ('local', 'hook.it\'s.command', 'x'),
+                        ('global', 'hook.mine.command', 'y'))
+        switches = git_isolation.receive_hooks_off(found)
+        receive = git_isolation.local_receive_pack('/dev/null', '/srv/x.git', switches)
+        for setting in ("hook..enabled=false", "'hook.it'\"'\"'s.enabled=false'", 'hook.mine.enabled=false'):
+            self.assertIn(f'-c {setting}', receive)
+        # -c splits a setting at its first '=', so such a name cannot be switched off by it.
+        with self.assertRaisesRegex(git_isolation.UnpassableSetting, 'a=b'):
+            git_isolation.receive_hooks_off(listing(('local', 'hook.a=b.command', 'x')))
+        with patch.object(git_isolation, 'windows_host', return_value=True), \
+                self.assertRaises(git_isolation.UnpassableSetting):
+            git_isolation.receive_hooks_off(b'local\0hook.\xff.command\nx\0')
+
+    def test_a_push_reaches_a_repository_on_this_machine_only_by_an_absolute_path(self):
+        for url, path in (('/srv/x.git', '/srv/x.git'), ('file:///srv/x.git', '/srv/x.git'),
+                          ('file:///srv/a%20b.git', '/srv/a b.git'), ('../x.git', None), ('x.git', None),
+                          ('~/x.git', None), ('file://host/x.git', None), ('file:///srv/x%00y', None)):
+            self.assertEqual(git_isolation.local_repository_path(url), path, url)
+        for url, path in (('C:\\x\\y.git', 'C:\\x\\y.git'), ('C:/x/y.git', 'C:/x/y.git'),
+                          ('file://C:/x/y.git', 'C:/x/y.git'), ('file:///C:/x/y.git', 'C:/x/y.git'),
+                          ('C:x', None), ('g:org/repo.git', None), ('/c/x/y.git', None),
+                          ('\\\\server\\share\\x', None), ('//server/share/x', None), ('x.git', None),
+                          ('C:/a=/b.git', None), ('C:/a;b.git', None), ('C:/a:/b.git', None)):
+            self.assertEqual(git_isolation.local_repository_path(url, windows=True), path, url)
+
+    def test_a_push_goes_into_the_repository_whose_settings_imprint_read(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(config, 'get_data_dir', return_value=Path(temp)), \
+                patch.dict(os.environ, WHO):
+            root = Path(temp)
+            repo = root / 'repo'
+            sh(root, 'init', '-q', '-b', 'dev', str(repo))
+            sh(repo, 'commit', '-q', '--allow-empty', '-m', 'a')
+            # git derives the path it gives receive-pack from the URL by rules of
+            # its own; Imprint names the repository it found and read itself.
+            odd = root / 'a@[b]' / 'r.git'
+            odd.parent.mkdir()
+            sh(root, 'init', '-q', '--bare', str(odd))
+            sh(repo, 'remote', 'add', 'odd', str(odd))
+            code, out, err = git.result(str(repo), 'push', '-q', 'odd', 'dev', network=True)
+            self.assertEqual(code, 0, out + err)
+            self.assertEqual(sh(odd, 'rev-parse', 'dev'), sh(repo, 'rev-parse', 'dev'))
+            # Two push URLs for one repository, as a path and as a URL; then for two.
+            one = root / 'one.git'
+            sh(root, 'init', '-q', '--bare', str(one))
+            sh(repo, 'remote', 'add', 'both', str(one))
+            sh(repo, 'config', 'remote.both.pushurl', str(one))
+            sh(repo, 'config', '--add', 'remote.both.pushurl', one.as_uri())
+            code, out, err = git.result(str(repo), 'push', '-q', 'both', 'dev', network=True)
+            self.assertEqual(code, 0, out + err)
+            sh(repo, 'config', '--add', 'remote.both.pushurl', str(odd))
+            with self.assertRaisesRegex(git.GitError, '2 repositories'):
+                git.result(str(repo), 'push', '-q', 'both', 'dev:refs/heads/two', network=True)
+            # A repository's git folder that holds another repository, which
+            # receive-pack given that folder would take instead.
+            nested = root / 'nested'
+            sh(root, 'init', '-q', '--bare', str(nested / '.git'))
+            sh(root, 'init', '-q', '--bare', str(nested / '.git' / '.git'))
+            sh(repo, 'remote', 'add', 'nested', str(nested))
+            with self.assertRaisesRegex(git.GitError, 'alone'):
+                git.result(str(repo), 'push', '-q', 'nested', 'dev', network=True)
+            # A path relative to wherever git runs.
+            sh(repo, 'remote', 'add', 'relative', '../one.git')
+            with self.assertRaisesRegex(git.GitError, 'absolute path'):
+                git.result(str(repo), 'push', '-q', 'relative', 'dev:refs/heads/three', network=True)
+            self.assertEqual(sh(nested / '.git', 'for-each-ref') + sh(nested / '.git' / '.git', 'for-each-ref'), '')
+            self.assertEqual(sh(one, 'for-each-ref', '--format=%(refname)'), 'refs/heads/dev')
 
     def test_commands_that_write_a_ref_read_the_settings_first(self):
         for args in (('update-ref', 'refs/heads/x', 'HEAD'), ('symbolic-ref', 'HEAD', 'refs/heads/x'),
@@ -80,25 +188,67 @@ class SwitchTests(unittest.TestCase):
                      ('remote', 'get-url', 'origin'), ('remote',), ('remote', '-v')):
             self.assertFalse(git_isolation.needs_drivers_off(args), args)
 
-    def test_only_git_2_54_cannot_switch_off_a_pushed_to_repositorys_hooks(self):
-        for version, switchable in (('git version 2.53.0', True), ('git version 2.54.0', False),
-                                    ('git version 2.54.1.windows.1', False), ('git version 2.55.0', True),
-                                    ('git version 2.56.0.windows.4', True), ('', True)):
-            self.assertEqual(git_isolation.receive_hooks_switchable(version), switchable, version)
-
-    def test_a_push_to_this_machine_with_git_2_54_is_refused(self):
+    def test_a_push_to_this_machine_switches_off_every_hook_name_the_target_defines(self):
+        """git 2.54 has the switches by name alone; git before it ignores them."""
         with tempfile.TemporaryDirectory() as temp, patch.object(config, 'get_data_dir', return_value=Path(temp)), \
                 patch.dict(os.environ, WHO):
             root = Path(temp)
-            sh(root, 'init', '-q', '--bare', str(root / 'remote.git'))
+            remote = root / 'remote.git'
+            sh(root, 'init', '-q', '--bare', str(remote))
+            sh(remote, 'config', 'hook.remote-hook.command', 'x')
+            sh(remote, 'config', 'hook..command', 'x')
             sh(root, 'init', '-q', '-b', 'dev', str(root / 'repo'))
             sh(root / 'repo', 'commit', '-q', '--allow-empty', '-m', 'a')
-            sh(root / 'repo', 'remote', 'add', 'origin', str(root / 'remote.git'))
-            with patch.object(git, '_version', return_value='git version 2.54.1\n'), \
-                    self.assertRaisesRegex(git.GitError, 'git 2.54 cannot switch off'):
-                git.run(str(root / 'repo'), 'push', 'origin', 'dev', network=True)
-            self.assertEqual(sh(root / 'remote.git', 'for-each-ref'), '')
+            sh(root / 'repo', 'remote', 'add', 'origin', str(remote))
+            args, env = git._push_route(str(root / 'repo'), ('push', 'origin', 'dev'), 5)
+            self.assertEqual(env, {})
+            receive = args[1].removeprefix('--receive-pack=')
+            for setting in ('hook.remote-hook.enabled=false', 'hook..enabled=false'):
+                self.assertIn(f'-c {setting}', receive)
+            self.assertIn(f'receive-pack {shlex.quote(sh(remote, "rev-parse", "--absolute-git-dir"))};',
+                          receive)
+            code, out, err = git.result(str(root / 'repo'), 'push', 'origin', 'dev', network=True)
+            self.assertEqual(code, 0, out + err)
+            self.assertEqual(sh(remote, 'rev-parse', 'dev'), sh(root / 'repo', 'rev-parse', 'dev'))
+            # A name the receive-pack's command line cannot carry exactly, and a
+            # hook named after an event: nothing is pushed.
+            sh(remote, 'config', 'hook.a=b.command', 'x')
+            with self.assertRaisesRegex(git.GitError, 'a=b'):
+                git.result(str(root / 'repo'), 'push', 'origin', 'dev:refs/heads/other', network=True)
+            sh(remote, 'config', '--remove-section', 'hook.a=b')
+            sh(remote, 'config', 'hook.pre-receive.command', 'true')
+            with self.assertRaisesRegex(git.GitError, 'named after a git event'):
+                git.result(str(root / 'repo'), 'push', 'origin', 'dev:refs/heads/other', network=True)
+            self.assertEqual(sh(remote, 'rev-parse', '--verify', '--quiet', 'other', check=False), '')
 
+    def test_a_push_reads_the_target_settings_as_its_receive_pack_opens_them(self):
+        """An include that applies only as receive-pack opens the target (its
+        git folder's path as ``<folder>/.``, or a path relative to its current
+        folder) adds hooks Imprint switches off, and refuses, as well."""
+        with tempfile.TemporaryDirectory() as temp, patch.object(config, 'get_data_dir', return_value=Path(temp)), \
+                patch.dict(os.environ, WHO):
+            root = Path(temp)
+            remote = root / 'remote.git'
+            sh(root, 'init', '-q', '--bare', str(remote))
+            (remote / 'opened.cfg').write_text('[hook "by-folder"]\n\tcommand = x\n')
+            sh(remote, 'config', 'includeIf.gitdir:**/remote.git/.path', 'opened.cfg')
+            names = ['by-folder']
+            if sys.platform == 'linux':
+                (remote / 'cwd.cfg').write_text('[hook "by-cwd"]\n\tcommand = x\n')
+                sh(remote, 'config', '--add', 'include.path', '/proc/self/cwd/cwd.cfg')
+                names.append('by-cwd')
+            sh(root, 'init', '-q', '-b', 'dev', str(root / 'repo'))
+            sh(root / 'repo', 'commit', '-q', '--allow-empty', '-m', 'a')
+            sh(root / 'repo', 'remote', 'add', 'origin', str(remote))
+            args, _ = git._push_route(str(root / 'repo'), ('push', 'origin', 'dev'), 5)
+            receive = args[1].removeprefix('--receive-pack=')
+            for name in names:
+                self.assertIn(f'-c hook.{name}.enabled=false', receive)
+            with (remote / 'opened.cfg').open('a') as settings:
+                settings.write('[hook "pre-receive"]\n\tcommand = true\n')
+            with self.assertRaisesRegex(git.GitError, 'named after a git event'):
+                git.result(str(root / 'repo'), 'push', 'origin', 'dev', network=True)
+            self.assertEqual(sh(remote, 'rev-parse', '--verify', '--quiet', 'dev', check=False), '')
 
 @unittest.skipIf(VERSION < (2, 54), NO_CONFIG_HOOKS)
 class ConfigHookTests(unittest.TestCase):
@@ -137,12 +287,13 @@ class ConfigHookTests(unittest.TestCase):
         sh(self.repo, 'add', 'd.txt')
         sh(self.repo, 'commit', '-qm', 'dev')
 
-    def define(self, name: str, *where: str) -> None:
-        """A hook called ``name`` on each of ``EVENTS``, recording its run in
-        ``ran``, in the settings ``where`` picks (``git config`` options)."""
+    def define(self, name: str, *where: str, mark: str = '', events=EVENTS) -> None:
+        """A hook called ``name`` on each of ``events``, recording its run in
+        ``ran`` as ``mark`` (its name by default), in the settings ``where``
+        picks (``git config`` options)."""
         folder, *scope = where
-        sh(folder, 'config', *scope, f'hook.{name}.command', f'echo {name} >> "{self.ran.as_posix()}"')
-        for event in EVENTS:
+        sh(folder, 'config', *scope, f'hook.{name}.command', f'echo {mark or name} >> "{self.ran.as_posix()}"')
+        for event in events:
             sh(folder, 'config', *scope, '--add', f'hook.{name}.event', event)
 
     def hooks_run(self) -> set[str]:
@@ -223,9 +374,88 @@ class ConfigHookTests(unittest.TestCase):
 
         self.assertEqual(self.hooks_run(), set())
 
-    @unittest.skipIf(VERSION < (2, 55), NO_EVENT_SWITCH)
+    def some_commands(self, folder: Path, branch: str) -> None:
+        """Imprint's git on a few paths that fire hooks, any number of times:
+        checkout, commit, reset, update-ref and push."""
+        path = str(folder)
+        git.run(path, 'checkout', '-q', '-b', branch, 'dev')
+        git.run(path, 'commit', '-q', '--allow-empty', '-m', branch)
+        git.run(path, 'update-ref', f'refs/heads/{branch}-kept', 'HEAD')
+        git.run(path, 'reset', '-q', '--hard', 'HEAD~1')
+        git.run(path, 'push', 'origin', f'{branch}-kept', network=True)
+        git.run(path, 'checkout', '-q', 'dev')
+
+    def test_a_hook_with_an_empty_name_never_runs(self):
+        self.define('', self.repo, mark='empty')
+        self.assertIn('[hook ""]', (self.repo / '.git' / 'config').read_text())
+        sh(self.repo, 'checkout', '-q', '-b', 'control')  # plain git runs it: the setting is live
+        self.assertIn('empty', self.hooks_run())
+        sh(self.repo, 'checkout', '-q', 'dev')
+        self.hooks_run()
+
+        self.imprints_git(self.repo)
+        self.assertEqual(self.hooks_run(), set())
+        # By its name alone, as git 2.54 has no switch by event.
+        with patch.object(git_isolation, 'HOOK_EVENTS_OFF', ()):
+            self.some_commands(self.repo, 'by-name')
+        self.assertEqual(self.hooks_run(), set())
+
+    def test_settings_that_name_a_hook_after_an_event_run_no_imprint_git_that_could_start_one(self):
+        self.define('repo-hook', self.repo)
+        sh(self.repo, 'config', 'hook.post-checkout.command', 'true')
+        sh(self.repo, 'checkout', '-q', '-b', 'control')  # plain git runs the hook: the setting is live
+        self.assertIn('repo-hook', self.hooks_run())
+        sh(self.repo, 'checkout', '-q', 'dev')
+        self.hooks_run()
+        before = sh(self.repo, 'for-each-ref')
+        path = str(self.repo)
+
+        for args in (('checkout', '-q', '-b', 'imprint'), ('commit', '-q', '--allow-empty', '-m', 'x'),
+                     ('merge', '--no-ff', '--no-edit', 'task'), ('update-ref', 'refs/heads/made', 'HEAD'),
+                     ('reset', '-q', '--hard', 'HEAD~1'), ('push', 'origin', 'dev')):
+            with self.assertRaisesRegex(git.GitError, 'named after a git event'):
+                git.run(path, *args, network=args[0] == 'push')
+        with self.assertRaisesRegex(adr_landing.GitFailed, 'named after a git event'):
+            adr_landing._git(path, 'merge', '--no-ff', '--no-edit', 'task')
+
+        self.assertEqual(self.hooks_run(), set())
+        self.assertEqual(sh(self.repo, 'for-each-ref'), before)
+        self.assertEqual(sh(self.remote, 'rev-parse', 'dev'), sh(self.repo, 'rev-parse', 'origin/dev'))
+        # Reads, which start no hook, still run.
+        self.assertEqual(git.run(path, 'rev-parse', 'dev'), sh(self.repo, 'rev-parse', 'dev'))
+
+    def test_imprint_pushes_nothing_to_a_repository_whose_settings_name_a_hook_after_an_event(self):
+        self.define('remote-hook', self.remote, events=RECEIVE_EVENTS)
+        for event in RECEIVE_EVENTS:
+            sh(self.remote, 'config', f'hook.{event}.command', 'true')
+        sh(self.repo, 'push', '-q', 'origin', 'task:control')  # plain git's push runs it: the setting is live
+        self.assertIn('remote-hook', self.hooks_run())
+
+        with self.assertRaisesRegex(git.GitError, 'named after a git event'):
+            git.result(str(self.repo), 'push', 'origin', 'dev', 'task', network=True)
+
+        self.assertEqual(self.hooks_run(), set())
+        self.assertEqual(sh(self.remote, 'rev-parse', '--verify', '--quiet', 'task', check=False), '')
+        self.assertNotEqual(sh(self.remote, 'rev-parse', 'dev'), sh(self.repo, 'rev-parse', 'dev'))
+
+    def test_no_hook_of_a_pushed_to_repository_runs_whatever_its_name(self):
+        self.define('', self.remote, mark='empty', events=RECEIVE_EVENTS)
+        self.define('named', self.remote, events=RECEIVE_EVENTS)
+        sh(self.repo, 'push', '-q', 'origin', 'task:control')  # plain git's push runs both
+        self.assertEqual(self.hooks_run(), {'empty', 'named'})
+
+        code, out, err = git.result(str(self.repo), 'push', 'origin', 'dev', 'task', network=True)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.hooks_run(), set())
+        # By their names alone, as git 2.54 has no switch by event.
+        with patch.object(git_isolation, '_EVENTS_OFF', ()):
+            code, out, err = git.result(str(self.repo), 'push', 'origin', 'task:by-name', network=True)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.hooks_run(), set())
+        self.assertEqual(sh(self.remote, 'rev-parse', 'by-name'), sh(self.repo, 'rev-parse', 'task'))
+
     def test_no_hook_of_a_repository_on_this_machine_runs_when_imprint_pushes_to_it(self):
-        events = ('pre-receive', 'update', 'post-receive', 'post-update', 'reference-transaction')
+        events = RECEIVE_EVENTS
         sh(self.remote, 'config', 'hook.remote-hook.command', f'echo remote-hook >> "{self.ran.as_posix()}"')
         for event in events:
             sh(self.remote, 'config', '--add', 'hook.remote-hook.event', event)

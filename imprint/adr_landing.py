@@ -529,7 +529,7 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
             env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})},
                                                               submodules), **git_isolation.lazy_fetch_env(listing)}
             args = git_isolation.pack_programs(args, listing)
-        except git_isolation.UnpassableSetting as error:
+        except git_isolation.SettingsRefused as error:
             raise _error(f'{path}: {error}') from None
     elif args != git_isolation.DRIVERS_QUERY:
         env = {**(env or {}), **git_isolation.lazy_fetch_env(None)}
