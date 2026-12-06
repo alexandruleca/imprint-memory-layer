@@ -300,13 +300,45 @@ def _workspace(args) -> tuple[str, str]:
     return policy.workspace_name(), 'IMPRINT_WORKSPACE' if os.environ.get('IMPRINT_WORKSPACE') else 'the active workspace'
 
 
+def _notes_collection_repair(detail: str) -> str:
+    """How to recover when the notes collection folder is damaged and unloaded."""
+    return (
+        f'{detail} Stop Qdrant (`imprint server stop`), move the damaged collection '
+        'folder under data/qdrant_set_aside, start Qdrant again (`imprint server start`), '
+        'then re-run `imprint restore --notes --apply`.')
+
+
+def _notes_qdrant_error(error: BaseException) -> str:
+    """Guidance for a Qdrant HTTP failure while comparing the notes journal.
+
+    Move-aside steps are only for positively identified damage (unloaded
+    collection, or a 5xx from Qdrant). Authentication and other client errors
+    get their own message so a 403 is not treated as a corrupt index.
+    """
+    status = getattr(error, 'status_code', None)
+    if status is None and getattr(error, 'response', None) is not None:
+        status = getattr(error.response, 'status_code', None)
+    if status in (401, 403):
+        return (f'Could not compare the notes journal with Qdrant ({error}). '
+                'Check the Qdrant API key (qdrant.api_key) and that this device '
+                'may read the collection.')
+    if isinstance(status, int) and 400 <= status < 500:
+        return (f'Could not compare the notes journal with Qdrant ({error}). '
+                'Check qdrant.host/port and that the collection exists.')
+    if isinstance(status, int) and status >= 500:
+        return _notes_collection_repair(
+            f'Qdrant returned {status} while reading the notes collection ({error}).')
+    return (f'Could not compare the notes journal with Qdrant ({error}). '
+            'Check that Qdrant is running (`imprint server status`) and reachable.')
+
+
 def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
     """Re-embed journaled notes the collection lacks (ADR 0399)."""
     from qdrant_client import models as qm
     from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
     from . import config, embeddings, note_journal, queue_lock, vectorstore
-    from .workspace_policy import write_guard
+    from .workspace_policy import exclusions, record_excluded, write_guard
 
     rows = note_journal.all_payloads(workspace)
     identity = config.embedding_identity()
@@ -315,7 +347,7 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
     result = {
         'applied': apply, 'journaled': len(rows), 'missing': 0, 'restored': 0,
         'already_present': 0, 'skipped_identity': len(skipped_identity),
-        'error': '', 'mids': [],
+        'skipped_excluded': 0, 'error': '', 'mids': [],
     }
     if not candidates and not skipped_identity:
         return result
@@ -332,11 +364,11 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
         try:
             against_collection()
         except vectorstore.CollectionUnavailableError as error:
-            result['error'] = str(error)
+            result['error'] = _notes_collection_repair(str(error))
             result['missing'] = len(candidates)
             result['mids'] = [row['mid'] for row in candidates]
         except (ResponseHandlingException, UnexpectedResponse) as error:
-            result['error'] = f'Could not compare the notes journal with Qdrant: {error}'
+            result['error'] = _notes_qdrant_error(error)
         return result
 
     fd = queue_lock.acquire('restore-notes', '', block=False)
@@ -347,13 +379,27 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
         try:
             client, coll = vectorstore._ensure_collection(workspace)
         except vectorstore.CollectionUnavailableError as error:
-            result['error'] = str(error)
+            result['error'] = _notes_collection_repair(str(error))
             result['missing'] = len(candidates)
             result['mids'] = [row['mid'] for row in candidates]
             return result
-        missing, present = against_collection()
+        try:
+            missing, present = against_collection()
+        except (ResponseHandlingException, UnexpectedResponse) as error:
+            result['error'] = _notes_qdrant_error(error)
+            return result
         if not missing:
             return result
+        rules = exclusions(workspace)
+        excluded = [row for row in missing if record_excluded(row['payload'], rules)]
+        if excluded:
+            note_journal.forget([row['mid'] for row in excluded], workspace)
+            result['skipped_excluded'] = len(excluded)
+            missing = [row for row in missing if row not in excluded]
+            result['missing'] = len(missing)
+            result['mids'] = [row['mid'] for row in missing]
+            if not missing:
+                return result
         prepared = {}
         sources = {}
         superseded = {}

@@ -30,11 +30,18 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
   corresponding Qdrant points, so a failed deletion can be retried from the
   Qdrant metadata. An operation that fails after the journal removal can
   temporarily leave the old point in Qdrant. SQLite overwrites removed record
-  bytes and truncates its WAL. Failure to truncate is reported for retry.
+  bytes and truncates its WAL. A busy truncate after COMMIT is retried briefly
+  and then left for a later truncate, so overlapping forgets never raise after
+  the journal row is gone and strand the Qdrant delete.
+- Snapshot-import rebuild materialises the note rows before taking the journal
+  writer lock, so scrolling the collection does not block an MCP `store`, then
+  compare-and-swaps under the lock: forgotten mids are not reinserted, concurrent
+  stores are kept, and an optional live mid set from a second scroll drops
+  deletes that landed after the first.
 - Classification updates (`set_classifications`, sync retag) patch the journaled payload so a restore does not revive stale tags.
 - Wipe and workspace delete remove the journal with the other per-workspace SQLite stores.
 - The journal is local. Sync already carries notes as the `memories` dataset; a peer journals what it receives.
-- `imprint restore --notes` (preview by default; `--apply` takes the ingest lock) re-embeds journal rows the collection lacks whose embedding identity matches this device. It applies the current redaction policy before embedding. It refuses when the collection folder is damaged and unloaded (`CollectionUnavailableError`), and skips rows for a different embedding identity.
+- `imprint restore --notes` (preview by default; `--apply` takes the ingest lock) re-embeds journal rows the collection lacks whose embedding identity matches this device. It applies the current redaction policy before embedding. It refuses when the collection folder is damaged and unloaded (`CollectionUnavailableError`), naming stopping Qdrant, setting the folder aside under `data/qdrant_set_aside`, and re-running `--notes --apply`. It skips rows for a different embedding identity, and forgets purge-excluded journal rows so eligible neighbours still restore.
 
 ## Rejected alternatives
 
@@ -63,9 +70,11 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
 On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment,
 at the merged commit `48b7ea6b`:
 
-- 211 focused Python tests and 9,269 subtests passed, with one skip. They
-  cover redaction before restore, strict sync replacements, write and delete
-  retries, removal of journal bytes, and rebuilding after snapshot scrub.
+- Focused Python tests cover redaction before restore, strict sync replacements,
+  write and delete retries, removal of journal bytes, rebuilding after snapshot
+  scrub, a busy WAL truncate that does not strand a forget, rebuild preparing
+  rows before the writer lock, restore skipping a purge-excluded note while
+  restoring its neighbours, and damaged-collection recovery wording.
 - The Go `cmd` suite passed, including a test that runs `wipe --all` against
   disposable journal files and SQLite sidecars.
 - `python -m evals.reliability.run exp5` finished in 137.4 seconds. It reported

@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import config
-from .sqlite_wal import enable_wal
+from .sqlite_wal import _busy, enable_wal
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS notes (
@@ -52,6 +52,29 @@ def _open(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _truncate_wal(conn: sqlite3.Connection, timeout: float = 1.0) -> None:
+    """Best-effort WAL truncate after a successful COMMIT.
+
+    SQLite returns busy at once when another connection holds the WAL, so
+    overlapping forgets would raise after COMMIT and leave the Qdrant delete
+    unrun. Retry briefly; if it stays busy, leave the WAL for a later truncate
+    — the journal change is already durable.
+    """
+    deadline = time.monotonic() + timeout
+    delay = 0.005
+    while True:
+        try:
+            if not conn.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]:
+                return
+        except sqlite3.OperationalError as error:
+            if not _busy(error):
+                raise
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(delay)
+        delay = min(delay * 2, 0.1)
+
+
 @contextmanager
 def _writing(workspace: str | None, *, truncate: bool = False):
     conn = _open(notes_db_path(workspace))
@@ -63,8 +86,8 @@ def _writing(workspace: str | None, *, truncate: bool = False):
             conn.execute('ROLLBACK')
             raise
         conn.execute('COMMIT')
-        if truncate and conn.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]:
-            raise sqlite3.OperationalError('Could not truncate the notes journal WAL; retry the operation')
+        if truncate:
+            _truncate_wal(conn)
     finally:
         conn.close()
 
@@ -107,11 +130,50 @@ def upsert(payloads: Iterable[dict], workspace: str | None = None) -> int:
     return len(rows)
 
 
-def rebuild(payloads: Iterable[dict], workspace: str | None = None) -> None:
-    """Replace the journal with notes from a scrubbed snapshot import."""
+def rebuild(payloads: Iterable[dict], workspace: str | None = None,
+            *, alive: set[str] | None = None) -> None:
+    """Replace the journal with notes from a scrubbed snapshot import.
+
+    Rows are materialised before the writer lock so scrolling Qdrant does not
+    block unrelated journal writes. Under the lock the replacement is a
+    compare-and-swap against the journal: scanned mids forgotten meanwhile are
+    not reinserted; rows written after the scan started and absent from the
+    scan (a concurrent store) are kept; other journal rows the scan did not
+    see are removed. ``alive``, when given, is the mid set still in the
+    collection just before the lock — mids absent from it are not inserted.
+    """
+    started = time.time()
+    with _reading(workspace) as conn:
+        before = ({row['mid'] for row in conn.execute('SELECT mid FROM notes')}
+                  if conn is not None else set())
+    rows = list(_rows(payloads))
+    scanned = {row[0] for row in rows}
     with _writing(workspace, truncate=True) as conn:
-        conn.execute('DELETE FROM notes')
-        conn.executemany(_UPSERT, _rows(payloads))
+        present = {row['mid']: row['updated_at']
+                   for row in conn.execute('SELECT mid, updated_at FROM notes')}
+        upserts = []
+        kept = set()
+        for row in rows:
+            mid = row[0]
+            if alive is not None and mid not in alive:
+                continue
+            if mid in present:
+                upserts.append(row)
+                kept.add(mid)
+            elif mid not in before:
+                # New since the scan started (typical of a snapshot import).
+                upserts.append(row)
+                kept.add(mid)
+            # else: was journaled at scan start and is gone → forgotten; do not
+            # resurrect it for restore.
+        for mid, updated_at in present.items():
+            if mid in kept:
+                continue
+            if mid not in scanned and updated_at >= started:
+                continue  # concurrent store while we scrolled
+            conn.execute('DELETE FROM notes WHERE mid=?', (mid,))
+        if upserts:
+            conn.executemany(_UPSERT, upserts)
 
 
 def unrecorded(mids: Iterable[str], workspace: str | None = None) -> list[str]:

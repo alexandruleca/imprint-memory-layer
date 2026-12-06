@@ -99,7 +99,7 @@ With the collection's `config.json` put back after the fix, Qdrant loaded all 10
 ADR 0399 keeps new note writes in a per-workspace SQLite journal beside the Board.
 Notes that predate the journal still need a backfill (T-dsbs1).
 `imprint restore --notes --apply` re-embeds what the collection lacks.
-When the collection folder is damaged so Qdrant cannot serve it (truncated payload, overwritten ID tracker, missing `config.json`), the documented recovery is to move that folder under `data/qdrant_set_aside`, let Imprint create an empty collection, then run `--notes` again: all ten notes return.
+When the collection folder is damaged so Qdrant cannot serve it (truncated payload, overwritten ID tracker, missing `config.json`), the documented recovery is to stop Qdrant first (`imprint server stop`), move that folder under `data/qdrant_set_aside`, start Qdrant again, let Imprint create an empty collection, then run `--notes --apply`: all ten notes return. A damaged-collection error from `--notes` names those steps.
 Before 2e4a7d08, `imprint doctor` reported only that Qdrant was ready. It now compares the collection folders with what Qdrant lists, and reads every point's payload: it names the two damages that leave something wrong to see. The journal is the record of which notes should be there (E1, T-fsmp5).
 
 ## Disk full
