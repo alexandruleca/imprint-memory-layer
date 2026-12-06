@@ -96,12 +96,16 @@ class StoppedTests(unittest.TestCase):
         return processes.stopped(pid)
 
     def test_a_stopped_process_is_stopped_until_it_is_resumed(self):
-        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+        child = subprocess.Popen([sys.executable, '-c', 'import time; print("up", flush=True); time.sleep(60)'],
+                                 stdout=subprocess.PIPE, text=True)
+        self.addCleanup(child.stdout.close)
         self.addCleanup(child.wait)
         self.addCleanup(child.kill)
+        # Stopped once it runs Python, past any launcher that starts it.
+        self.assertEqual(child.stdout.readline().strip(), 'up')
         self.assertFalse(processes.stopped(child.pid))
         os.kill(child.pid, signal.SIGSTOP)
-        self.assertTrue(self.wait_for(child.pid, True))
+        self.assertTrue(self.wait_for(child.pid, True), f'child exit status {child.poll()}')
         os.kill(child.pid, signal.SIGCONT)
         self.assertFalse(self.wait_for(child.pid, False))
 
