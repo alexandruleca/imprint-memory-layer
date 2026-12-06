@@ -95,6 +95,7 @@ class WorkspacePolicyTests(unittest.TestCase):
         # Readers outside this module: placement, projects and sync's rule listing.
         self.assertEqual(projects.place([], 'alpha'), [])
         self.assertIn('proj', projects._known_projects('alpha'))
+        projects.derive_project(str(self.a))
         self.assertEqual(placement_sync.manifest('alpha'), {})
         self.assertEqual(placement_sync.export('alpha', []), [])
         self.assertLess(time.monotonic() - started, 5)
