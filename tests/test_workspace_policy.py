@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from imprint import config, workspace_policy as policy
+from imprint import config, placement_sync, projects, workspace_policy as policy
 
 
 class WorkspacePolicyTests(unittest.TestCase):
@@ -89,6 +89,14 @@ class WorkspacePolicyTests(unittest.TestCase):
         self.assertEqual([rule['path'] for rule in policy.exclusions('alpha')], ['gone/secret.md'])
         self.assertIsNone(policy.unapproved_root(str(self.a), 'alpha'))
         self.assertEqual(policy.place(policy.canonical(str(self.a)), git=False).roots, ['alpha'])
+        transcript = self.root / 'session.jsonl'
+        transcript.write_text(json.dumps({'type': 'user', 'cwd': str(self.a)}) + '\n')
+        self.assertTrue(policy.transcript_allowed(transcript, 'alpha'))
+        # Readers outside this module: placement, projects and sync's rule listing.
+        self.assertEqual(projects.place([], 'alpha'), [])
+        self.assertIn('proj', projects._known_projects('alpha'))
+        self.assertEqual(placement_sync.manifest('alpha'), {})
+        self.assertEqual(placement_sync.export('alpha', []), [])
         self.assertLess(time.monotonic() - started, 5)
 
     def test_concurrent_first_claim_has_one_owner(self):

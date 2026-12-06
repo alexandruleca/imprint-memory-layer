@@ -171,7 +171,7 @@ def projects(workspace: str | None, *, limit: int = 60) -> list[dict]:
     from ..dispatch import folders
     seen: dict[str, dict] = {}
     try:
-        with workspace_policy._db() as conn:
+        with workspace_policy._db(immediate=False) as conn:
             mapped = list(conn.execute('SELECT project, path FROM project_roots WHERE workspace=? ORDER BY project',
                                        (workspace_policy.workspace_name(workspace),)))
     except Exception:  # noqa: BLE001 - the form lists the recent folders without the mappings

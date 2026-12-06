@@ -100,7 +100,7 @@ def catalog(workspace=None):
     from . import vectorstore as vs, workspace_policy as policy
     ws = _workspace(workspace)
     names = {name for name, _ in vs.facet_counts('project', limit=500, workspace=ws) if name}
-    with policy._db() as conn:
+    with policy._db(immediate=False) as conn:
         mappings = {row[0]: row[1] for row in conn.execute(
             'SELECT project, path FROM project_roots WHERE workspace=?', (ws,))}
     names.update(mappings)

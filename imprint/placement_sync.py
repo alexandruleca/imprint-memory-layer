@@ -25,7 +25,7 @@ def _key(origin: str, source: str) -> str:
 def manifest(workspace: str) -> dict[str, float]:
     """Every rule of the workspace, removed ones included, by its change time."""
     from . import workspace_policy as policy
-    with policy._db() as conn:
+    with policy._db(immediate=False) as conn:
         return {_key(project, source): float(updated or 0) for project, source, updated in conn.execute(
             'SELECT project, source, updated_at FROM placements WHERE workspace=?', (workspace,))}
 
@@ -33,7 +33,7 @@ def manifest(workspace: str) -> dict[str, float]:
 def export(workspace: str, keys) -> list[dict]:
     from . import workspace_policy as policy
     wanted = set(keys)
-    with policy._db() as conn:
+    with policy._db(immediate=False) as conn:
         rows = conn.execute('SELECT project, source, target, updated_at FROM placements WHERE workspace=?',
                             (workspace,)).fetchall()
     return [{'origin': project, 'source': source, 'target': target, 'updated_at': float(updated or 0)}
@@ -109,7 +109,7 @@ def apply(workspace: str, projects: set[str] | None = None) -> int:
         queue.submit(COMMAND, {'workspace': workspace})
         return 0
     try:
-        with policy._db() as conn:
+        with policy._db(immediate=False) as conn:
             rules = _placement_rules(conn, workspace)
         return _apply_rules(workspace, rules, projects)
     finally:
@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     workspace = policy.workspace_name(None)
     fd = queue_lock.acquire(COMMAND, '', block=True)
     try:
-        with policy._db() as conn:
+        with policy._db(immediate=False) as conn:
             rules = _placement_rules(conn, workspace)
         moved = _apply_rules(workspace, rules)
         print(f'Placed {moved} memories by the project rules paired devices sent.', flush=True)

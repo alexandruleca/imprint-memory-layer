@@ -109,8 +109,13 @@ rebuild held the policy write guard for these times (T-f4jqh):
 |---:|---|---:|---:|
 | 20,000 | matches the collection | 2.52 s | 0.46 s |
 | 20,000 | empty | 2.35 s | 0.58 s |
+| 20,000 | differs in every row | 2.44 s | 0.62 s |
 | 100,000 | matches the collection | 12.21 s | 2.52 s |
 | 100,000 | empty | 11.66 s | 2.66 s |
+| 100,000 | differs in every row | 12.32 s | 3.56 s |
+
+Every row differs after an import from this same device, which marks every
+point's paths as not local.
 
 A store waits 10 seconds for the guard, so at 100,000 notes the earlier rebuild
 made overlapping stores fail. Reading only `_mid` and `tagged_at` for 100,000
