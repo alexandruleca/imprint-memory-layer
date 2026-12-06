@@ -30,8 +30,9 @@ func SetupOpenClaw(backend func() backendPaths) {
 		"command": bp.VenvPython,
 		"args":    []any{"-m", "imprint"},
 		"env": map[string]any{
-			"PYTHONPATH":       bp.ProjectDir,
-			"IMPRINT_DATA_DIR": bp.DataDir,
+			"PYTHONPATH":        bp.ProjectDir,
+			"IMPRINT_DATA_DIR":  bp.DataDir,
+			"IMPRINT_MCP_TOOLS": "full",
 		},
 	}
 	added, err := jsonutil.EnsureMCPServerNested(mcpPath, []string{"mcp", "servers"}, "imprint", spec)

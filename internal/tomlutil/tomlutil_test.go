@@ -48,6 +48,32 @@ func TestEnsureMCPServer_CreatesFile(t *testing.T) {
 	}
 }
 
+func TestEnsureMCPServer_WritesEnvVars(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	s := spec("/venv/bin/python")
+	s["env_vars"] = []any{"IMPRINT_DISPATCH_RUN", "IMPRINT_WORKSPACE"}
+
+	if _, err := EnsureMCPServer(path, "imprint", s); err != nil {
+		t.Fatalf("EnsureMCPServer: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	content := string(data)
+	want := `env_vars = ["IMPRINT_DISPATCH_RUN", "IMPRINT_WORKSPACE"]`
+	if !strings.Contains(content, want) {
+		t.Fatalf("missing %q in:\n%s", want, content)
+	}
+	added, err := EnsureMCPServer(path, "imprint", s)
+	if err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	if added {
+		t.Fatalf("expected idempotent env_vars write")
+	}
+}
+
 func TestEnsureMCPServer_Idempotent(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")

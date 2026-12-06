@@ -9,7 +9,7 @@ from fastmcp import Client
 
 
 class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
-    async def test_stdio_lists_full_by_default_core_by_setting_and_full_when_dispatched(self):
+    async def test_stdio_lists_core_by_default_full_by_setting_and_full_when_dispatched(self):
         import sys
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -27,9 +27,9 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
             (cwd / '.imprint').mkdir(parents=True)
             (cwd / '.imprint' / 'workspace.json').write_text(json.dumps({'workspace': 'team'}))
             data = str(Path(data) / 'data')
-            # The default is full (ADR 0393); core is the person's choice, and
-            # a Dispatched session stays full even when core is chosen.
-            for profile in ('default', 'core', 'dispatched'):
+            # The default is core (ADR 0393 amended by T-y91xj); full is the
+            # person's choice, and a Dispatched session stays full.
+            for profile in ('default', 'full', 'dispatched'):
                 with self.subTest(profile=profile):
                     env = {'IMPRINT_DATA_DIR': data, 'IMPRINT_MCP_TOOLS': '', 'IMPRINT_WORKSPACE': '',
                            'IMPRINT_DISPATCH_RUN': 'test-run' if profile == 'dispatched' else ''}
@@ -38,20 +38,29 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
                             if profile == 'default':
                                 config_schema.reset_value('mcp.tools')
                             else:
-                                config_schema.set_value('mcp.tools', 'core')
+                                config_schema.set_value('mcp.tools', 'full' if profile == 'full' else 'core')
                     transport = StdioTransport(sys.executable, ['-m', 'imprint'],
                                                env={**env, 'PYTHONPATH': str(Path(__file__).resolve().parents[1])},
                                                cwd=str(cwd))
                     async with Client(transport) as client:
-                        shown = {tool.name for tool in await client.list_tools()}
-                        self.assertEqual(shown, core if profile == 'core' else full)
-                        if profile == 'core':
+                        tools = await client.list_tools()
+                        shown = {tool.name for tool in tools}
+                        self.assertEqual(shown, full if profile in ('full', 'dispatched') else core)
+                        if profile == 'default':
                             self.assertIn('imprint config set mcp.tools full', client.instructions)
+                            for name in ('file_chunks', 'neighbors', 'graph_scope', 'use_workspace', 'ingest_content'):
+                                self.assertNotIn(name, client.instructions)
+                            recall = next(tool for tool in tools if tool.name == 'recall')
+                            plan = recall.input_schema['properties']['plan']
+                            self.assertEqual(plan.get('description'),
+                                             'Optional concurrent evidence reads (tool + args); omit for a default search')
+                            self.assertNotIn('title', plan)
                             response = await client.call_tool('device_context', {})
                             self.assertIn('imprint workspace use', str(response.content))
                             self.assertNotIn('then call use_workspace', str(response.content))
                             hidden = await client.call_tool('status', {}, raise_on_error=False)
                             self.assertTrue(hidden.is_error)
+                            self.assertIn('Unknown tool', str(hidden.content))
 
     def test_tool_profile_rejects_an_unknown_setting(self):
         from imprint import config_schema

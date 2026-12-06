@@ -368,8 +368,8 @@ HELP: dict[str, dict[str, str]] = {
     },
     # ── Recall ───────────────────────────────────────────────────────────
     "mcp.tools": {
-        "help": "Which tools every new Imprint MCP session on this device lists, desktop apps included. \"full\" (the default) lists every Imprint tool. \"core\" lists ten: search, recall, get_memory, read_source, store, tasks, task_edit, device_context, skills and skill_edit, with shorter schemas, so every request carries fewer tokens; the other tools are refused there. Dispatched sessions always get the full list. Clients read it when they connect, so reconnect after changing it.",
-        "example": "core: when your agents mostly search and store and you want each request to carry fewer tool schema tokens.",
+        "help": "Which tools every new coding-client Imprint MCP session on this device lists. \"core\" (the default) lists ten: search, recall, get_memory, read_source, store, tasks, task_edit, device_context, skills and skill_edit, with shorter schemas, so every request carries fewer tokens; the other tools are refused there. \"full\" lists every Imprint tool. Claude Desktop and OpenClaw registrations pin full so those apps keep ingestion and graph tools; Dispatched sessions always get the full list. Clients read it when they connect, so reconnect after changing it.",
+        "example": "full: when agents need file_chunks, neighbors, graph_scope, ingest_content or use_workspace as MCP tools.",
     },
     "recall.llm": {
         "help": "Lets the recall tool, which agents use to gather several memory lookups in one call, ask a model on this computer to plan extra lookups and write a short answer with numbered citations. It only works when tagger.llm_provider is \"local\", or ollama/vllm at a localhost address, and never uses a remote provider, so questions and evidence stay on the machine. Recall does not download the model; if it is missing, slow or fails, recall returns the plain results with a note. Off by default.",

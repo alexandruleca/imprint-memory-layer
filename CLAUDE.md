@@ -16,34 +16,25 @@ Store durable decisions with their reasons.
 A successful MCP `store` response means persistence completed; errors are visible.
 Use explicit workspace/project filters when context must stay isolated.
 
-## MCP Tools (24 total)
+## MCP Tools
+
+Coding-client sessions list **ten core tools** by default (`mcp.tools=core`): `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`.
+`imprint config set mcp.tools full` and a reconnect expose all 24; Dispatched sessions and Claude Desktop / OpenClaw registrations keep the full list ([ADR 0393](docs/adr/0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md)).
 
 | Tool | Purpose |
 |------|---------|
 | `search` | Hybrid search with bounded excerpts, semantic-only option and provenance. |
-| `recall` | Several read steps (search/get_memory/neighbors/file_chunks/file_summary/list_sources/kg_query) in one call: concurrent, merged by id, one budget. Without a plan = `search`. Optional local model (`recall.llm`) plans and answers with citations (ADR 0058). |
-| `graph_scope` | Navigate projects/topics/sources/chunks as a graph; `lens="topics"`: topics alone, linked and grouped around hubs (ADR 0199) |
-| `neighbors` | KNN over embeddings for one memory id |
+| `recall` | Several read steps in one call: concurrent, merged by id, one budget. Without a plan = `search`. Optional local model (`recall.llm`) plans and answers with citations (ADR 0058). |
 | `get_memory` | Read one memory by public ID; content bounded to 12,000 characters |
-| `store` | Persist a memory before acknowledgement; deterministic tags and explicit domain tags |
-| `delete` | Remove a memory by id |
-| `kg_query` | Query temporal facts |
-| `kg_edit` | `op="add"` or `op="end"` for facts |
-| `status` | Overview stats |
-| `list_sources` | Indexed files + chunk counts |
-| `file_summary` | One file: chunk count, tags, preview |
-| `file_chunks` | Chunks of a file by index range |
 | `read_source` | A source's complete redacted text from its snapshot, paged; `verify=True` checks its chunks against the index |
-| `ingest_url` | Fetch + chunk + store a URL |
-| `ingest_content` | Chunk + store an inline blob (text/markdown/csv/json/`code:<lang>`). Dedup + replace by `name`. |
-| `purge_sources` | Preview, then (apply=True) purge a file/directory from one workspace and exclude re-ingestion |
+| `store` | Persist a memory before acknowledgement; deterministic tags and explicit domain tags |
 | `device_context` | Current device, working directory, the session's workspace and why, and approved roots |
-| `use_workspace` | On the user's choice: create a workspace if new; a folder already approved for it gets `.imprint/workspace.json` and the session switches, any other waits for the person's approval on Needs you or `imprint workspace use` (ADR 0386; no project folder: create only, pass `workspace` per call) |
 | `skills` | The user's skills and personas: `list`, or `get` one's file (read-only; ADR 0170) |
 | `skill_edit` | Create or change a skill or persona (`create`/`edit`, `state` disabled/active); written into the clients' folders at once |
 | `tasks` | Read the workspace's Board: `board`/`list`/`get`/`history`, `next` (the standalone Task to take unasked; a Feature's frontier when asked), `handoff`, `inbox`, `progress` (how long is left) |
 | `task_edit` | Change the Board as this agent session: create/edit/append/move/tag/assign/link/block/cancel, `claim`/`checkpoint`/`release`, `name`, `comment` |
-| `mend_repair` | A running mending asks for one of five repairs; Imprint re-checks and performs only when the check holds (ADR 0313) |
+
+Full profile also lists `graph_scope`, `neighbors`, `delete`, `kg_query`, `kg_edit`, `status`, `list_sources`, `file_summary`, `file_chunks`, `ingest_url`, `ingest_content`, `purge_sources`, `use_workspace` and `mend_repair`.
 
 `wake_up` is internal — `search` auto-loads session context on first call.
 `refresh_urls` is CLI-only (`imprint refresh-urls`).

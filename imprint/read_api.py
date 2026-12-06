@@ -50,8 +50,8 @@ def validate_workspace(workspace: str) -> tuple[str | None, str | None]:
     if workspace not in config.get_known_workspaces():
         # Other workspaces' names stay out of the error (ADR 0386): the person lists them.
         return None, (f"Unknown workspace '{workspace}'. Ask the user which workspace to use; "
-                      f"`imprint workspace` lists this device's workspaces, and use_workspace creates "
-                      f"a new one once the user chooses it.")
+                      f"`imprint workspace` lists this device's workspaces, and "
+                      f"`imprint workspace use <name>` creates or assigns one once the user chooses it.")
     return workspace, None
 
 
@@ -182,7 +182,8 @@ def search(query: str, *, workspace: str = "", **options) -> str:
 def search_response(query: str, *, workspace: str, detail: str = "compact", max_chars: int = 4000,
                     limit: int = 5, offset: int = 0, read_rows=None,
                     relevance: tuple[float, float] | None = None,
-                    full_context: Callable[[str], str | None] | None = None, **filters) -> str:
+                    full_context: Callable[[str], str | None] | None = None,
+                    graph_followups: bool = True, **filters) -> str:
     """Read and format one page in an already validated workspace."""
     if detail not in {'compact', 'full'} or not 1200 <= max_chars <= 12000:
         return 'Error: detail must be compact or full; max_chars must be 1200–12000'
@@ -318,16 +319,26 @@ def search_response(query: str, *, workspace: str, detail: str = "compact", max_
                 top_topics[t] = top_topics.get(t, 0) + 1
 
     followups: list[str] = []
-    if top_projects:
-        proj = max(top_projects, key=top_projects.get)
-        followups.append(f'graph_scope("project:{proj}")')
-    if top_topics:
-        topic = max(top_topics, key=top_topics.get)
-        followups.append(f'graph_scope("topic:{topic}")')
-    if relevant:
+    if graph_followups:
+        if top_projects:
+            proj = max(top_projects, key=top_projects.get)
+            followups.append(f'graph_scope("project:{proj}")')
+        if top_topics:
+            topic = max(top_topics, key=top_topics.get)
+            followups.append(f'graph_scope("topic:{topic}")')
+        if relevant:
+            first_id = relevant[0].get("id") or ""
+            if first_id:
+                followups.append(f'neighbors(id="{first_id}")')
+    elif relevant:
         first_id = relevant[0].get("id") or ""
         if first_id:
-            followups.append(f'neighbors(id="{first_id}")')
+            followups.append(f'get_memory(memory_id="{first_id}")')
+        source = relevant[0].get("source") or ""
+        project = relevant[0].get("project") or ""
+        if source:
+            args = f'source="{source}"' + (f', project="{project}"' if project else '')
+            followups.append(f'read_source({args})')
 
     if followups:
         lines.append("")
