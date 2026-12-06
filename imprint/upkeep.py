@@ -18,6 +18,8 @@ Steps, each finite, resumable and safe to repeat:
 - ``origins`` (ADR 0372): memories stored before write-path origin was stamped
   get an ``origin`` derived from ``source_type`` and ``source``. Once per
   workspace; does not need a sync history.
+- ``note-journal``: back up pre-upgrade notes in the workspace journal.
+  Once per workspace.
 - ``data-files`` (ADR 0195): data files this device indexed, still held as
   record chunks although ingest now keeps them whole, are indexed again from
   disk, one file at a time, as a refresh would. A file in a WSL distribution
@@ -73,6 +75,7 @@ RETRY_DAYS = 7           # a file a step could not handle is tried again after t
 TOLERANCE = 60.0         # seconds an arrival may follow its origin's record time unrepaired
 TIMESTAMPS_VERSION = 1
 ORIGINS_VERSION = 1
+NOTE_JOURNAL_VERSION = 1
 _PAGE = 1000
 _WRITE = 200             # points per payload write: each rewrites a point Qdrant may have to copy
 _DUE_TTL = 30.0
@@ -725,11 +728,54 @@ def _origins_run(workspace: str, entry: dict, run: Pass) -> bool:
     return True
 
 
+def _notes_due(workspace: str, entry: dict) -> bool:
+    return int(entry.get('version') or 0) < NOTE_JOURNAL_VERSION
+
+
+def _notes_run(workspace: str, entry: dict, run: Pass) -> bool:
+    from . import note_journal, vectorstore as vs
+
+    client = vs._get_client()
+    coll = config.collection_name(workspace)
+    if not client.collection_exists(coll):
+        unloaded = vs._unloaded_on_disk(coll)
+        if unloaded is not None:
+            raise vs.CollectionUnavailableError(coll, unloaded)
+        entry.update(version=NOTE_JOURNAL_VERSION, cursor=None, fixed=0, done_at=time.time())
+        run.save()
+        return True
+    client, coll = vs._ensure_collection(workspace)
+    offset = entry.get('cursor')
+    fixed = int(entry.get('fixed') or 0)
+    total = client.count(coll, exact=False).count
+    seen = 0
+    while not run.halt():
+        started = time.monotonic()
+        points, offset = client.scroll(
+            coll, limit=_WRITE, offset=offset, with_payload=['_mid', 'source_format'], with_vectors=False)
+        fixed += note_journal.backfill_page(
+            (point.payload['_mid'] for point in points if note_journal.is_note(point.payload)),
+            workspace, dry_run=run.dry_run)
+        seen += len(points)
+        run.progress(seen, max(total, seen), 'memories', workspace)
+        entry.update(cursor=offset, fixed=fixed)
+        if offset is None:
+            entry.update(version=NOTE_JOURNAL_VERSION, done_at=time.time())
+            run.save()
+            verb = 'would journal' if run.dry_run else 'journaled'
+            print(f'  {verb} {fixed:,} existing notes', flush=True)
+            return True
+        run.save()
+        run.rest(time.monotonic() - started)
+    return False
+
+
 STEPS: tuple[Step, ...] = (
     Step('timestamps', 'memories from paired devices dated to when they were first stored',
          _timestamps_due, _timestamps_run),
     Step('origins', 'write-path origin on memories stored before it was stamped',
          _origins_due, _origins_run),
+    Step('note-journal', 'existing notes backed up for recovery', _notes_due, _notes_run, vectors=False),
     Step('data-files', 'large data files kept whole', _data_due, _data_run),
     Step('search-first', 'whether agents still search Imprint first with the short rules block',
          _search_first_due, _search_first_run, device=True),

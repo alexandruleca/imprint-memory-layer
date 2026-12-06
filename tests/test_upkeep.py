@@ -16,7 +16,9 @@ from unittest.mock import patch
 from qdrant_client import QdrantClient, models as qm
 
 import test_indexing_retrieval as indexing
-from imprint import config, device, imprint_graph as kg, queue, tag_backlog, upkeep
+from imprint import cli_restore, cli_scrub, config, device, imprint_graph as kg, note_journal, queue, tag_backlog, upkeep
+from imprint.redaction import redact
+from imprint import workspace_policy as policy
 from imprint import source_snapshots as ss, vectorstore as vs
 
 _write_log = vs._wal_log
@@ -123,6 +125,81 @@ class Store(unittest.TestCase):
 
     def ledger(self, step, workspace='default'):
         return upkeep.read().get('workspaces', {}).get(workspace, {}).get(step, {})
+
+
+class NoteJournalStepTests(Store):
+    def legacy_note(self, content, source='', **extra):
+        client, coll = vs._ensure_collection()
+        mid = vs._make_id(content, 'p', source)
+        client.upsert(coll, [qm.PointStruct(
+            id=vs._point_uuid(mid), vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'_mid': mid, 'content': content, 'project': 'p', 'source': source, **extra})])
+        return mid
+
+    def test_upgraded_store_resumes_then_recovers_legacy_notes(self):
+        kept = self.legacy_note('A note saved before the upgrade.')
+        raw = 'The old AWS access key is ' + 'AKIA' + 'IOSFODNN7EXAMPLE'
+        clean = redact(raw)
+        self.assertIn('[REDACTED:', clean)
+        redacted = self.legacy_note(raw)
+        self.legacy_note('A purged source must stay absent.', source='removed.md')
+        self.legacy_note('A snapshot chunk has its own recovery path.', source_format=1)
+        policy.exclude('removed.md', 'source', False, 'default')
+        self.assertEqual(note_journal.count(), 0)
+        with patch.object(upkeep, '_WRITE', 1), \
+                patch('imprint.embeddings.embed_documents_batch', side_effect=AssertionError('backfill embedded')), \
+                patch('imprint.embeddings.embed_document', side_effect=AssertionError('backfill embedded')):
+            self.assertEqual(self.run_upkeep(dry_run=True)[0], 0)
+            self.assertEqual(note_journal.count(), 0)
+            self.assertEqual(upkeep.read(), {})
+            polls = iter([False, True])
+            self.assertEqual(self.run_upkeep(lambda: next(polls))[0], tag_backlog.YIELDED)
+            self.assertIsNotNone(self.ledger('note-journal')['cursor'])
+            self.assertNotIn('version', self.ledger('note-journal'))
+            self.assertEqual(self.run_upkeep()[0], 0)
+            rows = note_journal.all_payloads()
+            self.assertEqual({row['mid'] for row in rows}, {kept, redacted})
+            self.assertEqual(self.ledger('note-journal')['fixed'], 2)
+            self.assertEqual(self.run_upkeep()[0], 0)
+            self.assertEqual(note_journal.all_payloads(), rows)
+            # If the ledger is lost, a fresh scan still leaves the journal intact.
+            ledger = upkeep.read()
+            del ledger['workspaces']['default']['note-journal']
+            upkeep._write(ledger)
+            self.assertEqual(self.run_upkeep()[0], 0)
+            self.assertEqual(self.ledger('note-journal')['fixed'], 0)
+            self.assertEqual(note_journal.all_payloads(), rows)
+        self.assertEqual({row['payload']['content'] for row in rows},
+                         {'A note saved before the upgrade.', clean})
+        client, coll = vs._ensure_collection()
+        client.delete_collection(coll)
+        vs._collections_ready.discard(coll)
+        with patch('imprint.queue_lock.acquire', return_value=3), patch('imprint.queue_lock.release'):
+            self.assertEqual(cli_restore.restore_notes(apply=True)['restored'], 2)
+        self.assertEqual({payload['_mid'] for payload in vs._scroll_all(['_mid'])},
+                         {kept, vs._make_id(clean, 'p', '')})
+        self.assertEqual({row['payload']['content'] for row in note_journal.all_payloads()},
+                         {'A note saved before the upgrade.', clean})
+
+    def test_deleted_or_scrubbed_note_is_not_backfilled_after_redaction(self):
+        gone = self.legacy_note('A note deleted during backfill.')
+        raw = 'The old AWS access key is ' + 'AKIA' + 'IOSFODNN7EXAMPLE'
+        clean = redact(raw)
+        old = self.legacy_note(raw)
+        redactor = vs._redacted
+
+        def interleave(records, workspace):
+            result = redactor(records, workspace)
+            vs.delete(gone)
+            with patch.object(vs, '_redacted', redactor):
+                cli_scrub.scrub(workspace, apply=True, record=False)
+            return result
+
+        with patch.object(vs, '_redacted', side_effect=interleave):
+            self.assertEqual(self.run_upkeep()[0], 0)
+        self.assertEqual([row['payload']['content'] for row in note_journal.all_payloads()], [clean])
+        self.assertNotIn(old, {payload['_mid'] for payload in vs._scroll_all(['_mid'])})
+
 
 
 class TimestampStepTests(Store):
@@ -505,9 +582,9 @@ class BackgroundTests(Store):
         with patch.object(tag_backlog, 'deferring', return_value=False), \
                 patch.object(queue, 'foreground_waiting', return_value=False), \
                 patch.object(queue, '_organizing', return_value=False):
-            self.assertEqual(queue._work_total(), 1)  # timestamps, once; no data file is indexed
+            self.assertEqual(queue._work_total(), 2)  # timestamps and journal, once
             state = queue.background_state()
-            self.assertEqual((state['enabled'], state['upkeep']), (True, {'enabled': True, 'due': 1}))
+            self.assertEqual((state['enabled'], state['upkeep']), (True, {'enabled': True, 'due': 2}))
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(tag_backlog._upkeep(), 0)
             upkeep.reset()
@@ -562,15 +639,18 @@ class BackgroundTests(Store):
     def test_checking_what_is_due_never_reaches_the_store(self):
         with patch.object(vs, '_get_client', side_effect=AssertionError('store reached')), \
                 patch.object(vs, '_ensure_collection', side_effect=AssertionError('store reached')):
-            self.assertEqual(upkeep.due(fresh=True), [('default', 'timestamps')])
+            self.assertEqual(upkeep.due(fresh=True), [('default', 'timestamps'), ('default', 'note-journal')])
 
-    def test_a_fresh_store_has_nothing_due(self):
+    def test_a_fresh_store_settles_the_note_journal_check_once(self):
         import sqlite3
         conn = sqlite3.connect(self.data / 'sync-pairs.sqlite3')
         with conn:
             conn.execute('DELETE FROM pairs')  # forgotten, or created empty by the API
         conn.close()
         upkeep._wal_scan.clear()
+        self.assertEqual(upkeep.due(fresh=True), [('default', 'note-journal')])
+        self.assertEqual(self.run_upkeep()[0], 0)
+        self.assertFalse(self.client.collection_exists(config.collection_name('default')))
         self.assertEqual(upkeep.due(fresh=True), [])
         self.assertEqual(queue._work_total(), 0)
         # An unpaired device that received a share-code sync says so in its write log.
@@ -600,6 +680,7 @@ class BoardProjectStepTests(Store):
         return task
 
     def test_a_folder_project_takes_its_name_once_as_imprint_without_reaching_the_store(self):
+        self.assertEqual(self.run_upkeep()[0], 0)  # settle the journal check
         from imprint import tasks
         task = self.folder_task('/home/alex/code/gdpr-web-compliance')
         named = tasks.create('Already named', project='gdpr-web-compliance', workspace='default')['id']
@@ -824,7 +905,8 @@ class OrphanHeadStepTests(Store):
         self.purge(self.notes, kind='source')
         with patch.object(vs, '_get_client', side_effect=AssertionError('store reached')), \
                 patch.object(vs, '_ensure_collection', side_effect=AssertionError('store reached')):
-            self.assertEqual(upkeep.due(fresh=True), [('default', 'origins'), ('default', 'orphan-heads')])
+            self.assertEqual(upkeep.due(fresh=True),
+                             [('default', 'origins'), ('default', 'note-journal'), ('default', 'orphan-heads')])
 
 
 class CommandTests(unittest.TestCase):

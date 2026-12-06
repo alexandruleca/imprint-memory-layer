@@ -409,14 +409,15 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
         superseded = {}
         clean = vectorstore._redacted([row['payload'] for row in missing], workspace)
         for row, payload in zip(missing, clean):
-            mid = row['mid']
+            original = row['mid']
+            mid = payload.get('_mid') or original
             if payload['content'] != row['payload']['content']:
-                replacement = vectorstore.relabeled_id(mid, row['payload'], content=payload['content'])
-                superseded[mid] = replacement
-                mid = replacement
+                mid = vectorstore.relabeled_id(mid, row['payload'], content=payload['content'])
+            if mid != original:
+                superseded[original] = mid
             if mid not in present:
                 prepared.setdefault(mid, {**payload, '_mid': mid})
-                sources.setdefault(mid, row['mid'])
+                sources.setdefault(mid, original)
         vectors = []
         if prepared:
             vectors = embeddings.embed_documents_batch([row['content'] for row in prepared.values()])

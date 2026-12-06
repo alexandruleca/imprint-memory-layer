@@ -130,6 +130,47 @@ def upsert(payloads: Iterable[dict], workspace: str | None = None) -> int:
     return len(rows)
 
 
+def backfill_page(mids: Iterable[str], workspace: str, *, dry_run: bool = False) -> int:
+    """Journal live legacy notes from one upkeep page, without writing vectors."""
+    from . import vectorstore as vs, workspace_policy as policy
+
+    missing = unrecorded(mids, workspace)
+    if not missing:
+        return 0
+    rules = policy.exclusions(workspace)
+    candidates = [
+        payload for payload in vs.retrieve_payloads(missing, True, workspace)
+        if is_note(payload) and payload.get('content') and not policy.record_excluded(payload, rules)
+    ]
+    if dry_run or not candidates:
+        return len(candidates)
+
+    # Redaction can require inference. Do it before taking the write guard,
+    # then compare the inputs that determined the result with the live note.
+    clean = vs._redacted(candidates, workspace)
+    prepared = {old['_mid']: (old, new['content']) for old, new in zip(candidates, clean)}
+    with policy.write_guard([], workspace) as rules:
+        with _writing(workspace) as conn:
+            rows = []
+            identity = config.embedding_identity()
+            for live in vs.retrieve_payloads(prepared, True, workspace):
+                if not is_note(live) or policy.record_excluded(live, rules):
+                    continue
+                mid = live['_mid']
+                old, content = prepared[mid]
+                if any(live.get(key) != old.get(key)
+                       for key in ('content', 'project', 'source', 'chunk_index', 'source_prefix')):
+                    continue
+                restored_mid = mid if content == live['content'] else vs.relabeled_id(mid, live, content=content)
+                payload = {**live, '_mid': restored_mid, 'content': content}
+                # Forget addresses the original ID. The payload carries the
+                # ID its redacted content takes if the original is lost.
+                rows.append((mid, json.dumps(payload, ensure_ascii=False, sort_keys=True), identity, time.time()))
+            return conn.executemany(
+                'INSERT INTO notes(mid, payload, embedding_identity, updated_at) VALUES(?,?,?,?) '
+                'ON CONFLICT(mid) DO NOTHING', rows).rowcount
+
+
 def rebuild(workspace: str | None = None) -> None:
     """Replace the journal with live notes after a scrubbed snapshot import."""
     from . import vectorstore, workspace_policy
