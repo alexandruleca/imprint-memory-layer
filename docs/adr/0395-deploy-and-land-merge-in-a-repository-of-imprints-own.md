@@ -6,7 +6,7 @@ description: Deploy and Land make the merge they push in a bare repository of Im
 - Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — where Deploy merges: a repository of Imprint's own rather than a throwaway worktree of the project
-- Amended by: [ADR 0400](0400-adr-landing-commits-are-signed-like-the-projects-merges.md) — published ADR renumbering and landing `commit-tree` commits are signed the same way
+- Amended by: [ADR 0402](0402-adr-landing-commits-are-signed-like-the-projects-merges.md) — published ADR renumbering and landing `commit-tree` commits are signed the same way
 - Related: [ADR 0295](0295-the-persons-done-means-land-it.md) (Land), [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) (the person's signing programs), [ADR 0349](0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md), [ADR 0378](0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md), [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md), [landing](../dispatcher/landing.md), [threat model](../threat-model.md)
 
 ## Context

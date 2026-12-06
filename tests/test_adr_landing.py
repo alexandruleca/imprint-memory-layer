@@ -228,7 +228,7 @@ class LandTests(LandingCase):
     def test_published_landing_commits_are_signed_when_the_project_signs(self):
         """commit.gpgSign: the renumbering commit and the landing merge carry a
         signature from the person's program; scratch commits and a repository
-        program never run (ADRs 0394, 0395, 0400)."""
+        program never run (ADRs 0394, 0395, 0402)."""
         from unittest.mock import patch
 
         ran = self.root / 'signed'

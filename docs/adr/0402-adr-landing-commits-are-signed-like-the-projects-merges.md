@@ -1,5 +1,5 @@
 ---
-title: ADR 0400 — ADR landing commits are signed like the project's merges
+title: ADR 0402 — ADR landing commits are signed like the project's merges
 description: When a project signs its commits, Imprint's published ADR renumbering and landing merge commits are signed the same way Deploy's merges are.
 ---
 
