@@ -370,6 +370,8 @@ The records in force, by area. An amended record is listed with the records that
 
 ### Voice and Echo
 
+- [ADR 0400](0400-echo-can-speak-with-an-optional-cpu-model.md) **Echo can speak with an optional CPU model.** Supertonic 3 synthesizes local Chat phrases with a separate user-installed runtime.
+
 - [ADR 0118](0118-personaplex-prototype-removed.md) **The PersonaPlex prototype is removed; the voice memory snapshot stays.** The unused PersonaPlex runtime adapter, launcher and test-only dependencies are gone; the live voice's read-only memory snapshot lives in `imprint/voice_memory.py`.
 - [ADR 0042](0042-lfm-audio-cpu-experiment.md) **Small LFM audio experiment on CPU.** Small, verified native LFM2.5-Audio Q4 inference on Linux x64 CPU with read-only MCP snapshots (experimental offline turns).
 - [ADR 0043](0043-live-voice-and-echo-companion.md) **Local live voice and the Echo companion.** Private local speech worker, same-chat reasoning, opt-in VAD and a floating Echo companion (experimental live pilot). Amended by [ADR 0044](0044-native-desktop-voice-platforms.md) (native platforms), [ADR 0048](0048-anime-echo-and-desktop-recovery.md) (avatar asset), [ADR 0069](0069-echo-opens-the-microphone-only-on-the-users-intent.md) (microphone on Start), [ADR 0092](0092-voice-generation-follows-playback.md) (playback pacing), [ADR 0137](0137-echo-wakes-on-hey-echo-from-a-hidden-desktop-listener.md) (the wake listener), [ADR 0141](0141-chat-summarizes-what-no-longer-fits-and-can-look-back.md) (the conversation's history and summary) , [ADR 0145](0145-a-request-runs-until-it-is-answered-or-explicitly-stopped.md) (speech queues instead of interrupting; the conversation outlives its window) and [ADR 0146](0146-echo-saves-its-conversations-in-chat-history-and-carries-chats-on.md) (transcripts saved in Chat history unless turned off).
@@ -870,6 +872,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md) | 2026-12-05 | Accepted | Imprint's git runs no hook its settings define, the person's included |
 | [0398](0398-imprints-git-uses-the-persons-network-credential-programs.md) | 2026-12-05 | Accepted | Imprint's git uses the person's network credential programs |
 | [0399](0399-stored-notes-are-journaled-outside-qdrant.md) | 2026-12-05 | Accepted | Stored notes are journaled outside Qdrant |
+| [0400](0400-echo-can-speak-with-an-optional-cpu-model.md) | 2026-12-06 | Accepted | Echo can speak with an optional CPU model |
 
 ## How to write and maintain ADRs
 
