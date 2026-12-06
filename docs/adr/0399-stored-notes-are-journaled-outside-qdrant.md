@@ -3,8 +3,9 @@ title: ADR 0399 — Stored notes are journaled outside Qdrant
 description: Every note written straight to the collection is also kept in a per-workspace SQLite journal beside the Board; deletes, scrubs and moves keep it in step; imprint restore --notes re-embeds what Qdrant lacks.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
+- Amended by: [ADR 0403](0403-upkeep-backfills-the-note-journal.md) — recovery coverage for pre-upgrade notes
 - Related: [ADR 0081](0081-verifiable-redacted-source-snapshots.md), [ADR 0197](0197-restore-writes-indexed-files-back-from-their-snapshots.md), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md), [docs/evaluation/reliability.md](../evaluation/reliability.md#corrupted-index)
 
 ## Context

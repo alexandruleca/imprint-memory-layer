@@ -22,7 +22,7 @@ Two findings went to the audit first and are described below now that its fixes 
 | Qdrant cannot start | Degraded: 30-122 s per call | Degraded: 0.3-3.3 s (audit); a missing binary offline 32 s for the first call, 2 s after it (0b31c2ad) |
 | Another installation's Qdrant on the port | Fail: its notes went into the other installation's collection | OK: refused, with how to fix it (audit) |
 | Malformed `config.json` | Fail | OK (73a5af09, f1435933) |
-| Corrupted index | Fail in 4 of 7 corruptions | Journaled notes recovered in all seven cases (ADR 0399); notes from before the upgrade still need backfill (T-dsbs1). File chunks restore from snapshots. |
+| Corrupted index | Fail in 4 of 7 corruptions | Journaled notes recovered in all seven cases (ADR 0399). An isolated upgrade test also recovered pre-upgrade notes after upkeep backfilled them (ADR 0403). File chunks restore from snapshots. |
 | Disk full | Degraded: raw Qdrant errors | Degraded: refused writes name the disk and its free space (a312c65b); `imprint doctor` warns below 1 GiB free (6b1964ff); SQLite's errors unchanged |
 | Two writers at once | Fail for one source | OK (4c4164f8) |
 | Oversized inputs | OK; one 20,000-character note takes 18 s and 3.6 GB on the CPU | |
@@ -97,7 +97,8 @@ Where two figures are given, the two passes differed: what a deleted WAL or segm
 With the collection's `config.json` put back after the fix, Qdrant loaded all 10 notes again.
 `imprint restore` wrote all twelve files back byte for byte in every case, because source snapshots live outside Qdrant.
 ADR 0399 keeps new note writes in a per-workspace SQLite journal beside the Board.
-Notes that predate the journal still need a backfill (T-dsbs1).
+The isolated Linux upgrade test in `tests/test_upkeep.py` starts with legacy notes only in Qdrant, pauses and resumes the backfill, removes the disposable collection, and restores the eligible notes from the journal.
+The backfill applies current redaction and purge exclusions ([ADR 0403](../adr/0403-upkeep-backfills-the-note-journal.md)).
 `imprint restore --notes --apply` re-embeds what the collection lacks.
 When the collection folder is damaged so Qdrant cannot serve it (truncated payload, overwritten ID tracker, missing `config.json`), the documented recovery is to stop Qdrant first (`imprint server stop`), move that folder under `data/qdrant_set_aside`, start Qdrant again, let Imprint create an empty collection, then run `--notes --apply`: all ten notes return. A damaged-collection error from `--notes` names those steps.
 Before 2e4a7d08, `imprint doctor` reported only that Qdrant was ready. It now compares the collection folders with what Qdrant lists, and reads every point's payload: it names the two damages that leave something wrong to see. The journal is the record of which notes should be there (E1, T-fsmp5).
