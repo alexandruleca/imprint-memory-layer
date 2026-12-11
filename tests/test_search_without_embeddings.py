@@ -18,6 +18,7 @@ BLOCKED = OSError('[WinError 4551] An Application Control policy has blocked thi
                   'Traceback (most recent call last):\n  File "llama_cpp.py", line 1')
 
 
+@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class SearchWithoutEmbeddingsTests(unittest.TestCase):
     """A store of four memories; the query's terms are in two of them."""
 
@@ -254,6 +255,7 @@ class VerifiedOnceTests(unittest.TestCase):
             downloads.verify_once(self.path, self.digest)
         self.assertEqual([p.name for p in self.folder.iterdir()], ['model.gguf'])
 
+    @patch("imprint.mlx_runtime.enabled", new=lambda: False)
     def test_each_process_loading_the_default_gguf_hashes_it_once(self):
         key = hashlib.sha256(f'{profiles.EMBEDDING_REPO}@{profiles.EMBEDDING_REVISION}'.encode()).hexdigest()[:16]
         path = self.folder / 'models' / 'embeddings' / key / profiles.EMBEDDING_FILE

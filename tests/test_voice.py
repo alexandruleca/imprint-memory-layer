@@ -24,9 +24,9 @@ from test_chat_stream import call_chunk, remote_provider, text_chunk, tool
 from test_lfm_audio import wav_bytes
 
 
-@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class VoiceBoundaryTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("imprint.mlx_runtime.enabled", return_value=False))
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

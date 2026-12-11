@@ -59,6 +59,10 @@ class HubTokenTests(unittest.TestCase):
         self.assertEqual(config_schema.display_value(setting, ''), '')
 
     def test_embedding_download_sends_the_token(self):
+        from imprint import model_profiles
+
+        self.enterContext(patch("imprint.mlx_runtime.enabled", return_value=False))
+        self.enterContext(patch.object(config, "MODEL_FILE", model_profiles.EMBEDDING_FILE))
         config_schema.set_value('huggingface.token', TOKEN)
         with patch.object(embeddings, '_model', None), \
              patch.object(embeddings, 'hf_hub_download', side_effect=Stop) as download, \

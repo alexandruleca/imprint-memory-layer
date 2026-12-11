@@ -78,6 +78,12 @@ class OneBlockPerResultTests(unittest.TestCase):
 class RelevanceGateTests(unittest.TestCase):
     """Which ranked results reach the agent (ADR 0364)."""
 
+    def setUp(self):
+        from imprint import config, model_profiles
+
+        self.enterContext(patch.multiple(config, MODEL_NAME=model_profiles.EMBEDDING_REPO,
+                                        MODEL_FILE=model_profiles.EMBEDDING_FILE))
+
     rows = [{'id': 'similar', 'content': 'Retry the reconnect with backoff.', 'similarity': .62, 'lexical_score': 0},
             {'id': 'weak', 'content': 'A note on the reconnect screen.', 'similarity': .45, 'lexical_score': 1.2},
             {'id': 'exact', 'content': 'RECONNECT_MAX_TRIES is 5.', 'similarity': .31, 'lexical_score': 3.4}]

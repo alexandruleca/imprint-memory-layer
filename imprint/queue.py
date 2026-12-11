@@ -632,7 +632,7 @@ def _schedule_sigkill(pgid: int | None, pid: int | None, delay: float = 3.0) -> 
 # CLI's acquireOrEnqueue, or queue_lock.acquire in Python).
 LOCKED_COMMANDS = frozenset({"ingest", "refresh", "ingest-url", "refresh-urls", "learn", "retag", "scrub",
                              "upkeep", "organize", "associate-projects", "apply-placements",
-                             "transcribe-recording", "browser-capture", BACKGROUND})
+                             "transcribe-recording", "browser-capture", BACKGROUND, embedding_migration.COMMAND})
 
 
 def recover_on_startup() -> None:

@@ -77,8 +77,8 @@ class StaleHolderTests(QueueCase):
         self.assertIn('transcribe-recording', names)
         self.assertEqual(names - in_process - queue.LOCKED_COMMANDS, set())
 
-    def test_a_crashed_recording_capture_or_placement_job_no_longer_blocks_the_queue(self):
-        for command in ('transcribe-recording', 'browser-capture', 'apply-placements'):
+    def test_a_crashed_python_worker_no_longer_blocks_the_queue(self):
+        for command in ('transcribe-recording', 'browser-capture', 'apply-placements', 'reindex-embeddings'):
             with self.subTest(command=command):
                 crashed = self.running(command, self.unrelated.pid)
                 queue.recover_on_startup()
