@@ -124,6 +124,7 @@ class EncodingTests(unittest.TestCase):
                     patch.object(config, 'MODEL_FAMILY', family), patch.object(config, 'POOLING', pooling), \
                     patch.object(embeddings, '_model', None), patch.object(embeddings, '_on_gpu', False), \
                     patch.object(embeddings, '_specials', 0), patch.object(embeddings, '_pooling', return_value=0), \
+                    patch.object(config, 'MODEL_FILE', 'embedding.gguf'), \
                     patch.object(embeddings, 'hf_hub_download', return_value='/models/embedding.gguf'), \
                     patch('imprint.downloads.verify_once'), \
                     patch('imprint.llama_runtime.load', return_value=(model, False)) as load:

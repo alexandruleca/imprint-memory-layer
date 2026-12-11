@@ -164,7 +164,8 @@ class SearchWithoutEmbeddingsTests(unittest.TestCase):
         path.write_bytes(b'GGUF')
         model = MagicMock()
         model.tokenize.side_effect = lambda text, add_bos=True: [0, 1] if add_bos else [1]
-        with patch('imprint.llama_runtime.load', return_value=(model, False)) as load:
+        with patch.object(embeddings, '_pooling', return_value=0), \
+                patch('imprint.llama_runtime.load', return_value=(model, False)) as load:
             self.assertIs(embeddings._load(download=False), model)
         self.assertEqual(load.call_args.args[0], str(path))
         download.assert_not_called()
@@ -268,6 +269,7 @@ class VerifiedOnceTests(unittest.TestCase):
                 patch.object(config, 'MODEL_REVISION', profiles.EMBEDDING_REVISION), \
                 patch.object(config, 'MODEL_FILE', profiles.EMBEDDING_FILE), \
                 patch.object(profiles, 'EMBEDDING_SHA256', self.digest), \
+                patch.object(embeddings, '_pooling', return_value=0), \
                 patch('imprint.llama_runtime.load', return_value=(model, False)) as load:
             for _ in range(3):  # three processes, each loading the model once
                 with patch.object(embeddings, '_model', None):

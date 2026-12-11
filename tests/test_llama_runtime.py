@@ -12,10 +12,8 @@ from unittest.mock import MagicMock, patch
 
 from imprint import config, llama_runtime, mlx_runtime
 
-if mlx_runtime.enabled():
-    raise unittest.SkipTest("The Apple Silicon runtime uses MLX")
-
-import llama_cpp
+if not mlx_runtime.enabled():
+    import llama_cpp
 from imprint.llama_runtime import Gpu
 
 # An RTX 4080 Laptop listed after a GTX 1060, as Vulkan enumerates them on the
@@ -43,6 +41,7 @@ class ChooseTests(unittest.TestCase):
         self.assertEqual(llama_runtime.choose('1', EGPU).name, 'AMD Radeon(TM) 8060S Graphics')
 
 
+@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class WhyCpuTests(unittest.TestCase):
     """An index can outlive its GPU: with the enclosure unplugged, EGPU's 8060S
     is GPU 0 and a saved 1 names nothing (2026-11-23, the owner's desktop)."""
@@ -92,6 +91,7 @@ class CpuProfileTests(unittest.TestCase):
             self.assertFalse(llama_runtime.cpu_profile())
 
 
+@unittest.skipIf(mlx_runtime.enabled(), "The Apple Silicon runtime uses MLX")
 class PlacementTests(unittest.TestCase):
     def test_the_whole_model_goes_on_the_chosen_gpu(self):
         with patch.object(config, 'GPU_DEVICE', 'auto'), patch.object(llama_runtime, 'gpus', return_value=GPUS):
@@ -140,6 +140,7 @@ class PlacementTests(unittest.TestCase):
         self.assertIn('devices', dict(llama_cpp.llama_model_params._fields_))
 
 
+@unittest.skipIf(mlx_runtime.enabled(), "The Apple Silicon runtime uses MLX")
 class LoadTests(unittest.TestCase):
     def test_a_gpu_that_cannot_hold_the_model_leaves_it_on_the_cpu(self):
         model = MagicMock(verbose=True)
