@@ -69,6 +69,11 @@ case "$ARCH" in
     *)             fail "Unsupported architecture: $ARCH" ;;
 esac
 
+if [ "$PLATFORM" = "darwin" ] && [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 14 ]; then
+    echo "Imprint requires macOS 14 or newer on Apple Silicon." >&2
+    exit 1
+fi
+
 # Intel Macs are not supported (ADR 0111): no release ships darwin/amd64.
 # A shell under Rosetta on Apple silicon also reports x86_64; that Mac gets
 # the Apple silicon build.

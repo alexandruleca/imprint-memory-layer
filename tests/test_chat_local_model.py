@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 from imprint import chat, config_schema as schema, local_llm, model_profiles as profiles
 
 
+@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class ValueTests(unittest.TestCase):
     def test_named_choices_paths_and_repository_files_are_accepted(self):
         for value in ('default', 'qwen3.5-35b-a3b', '/models/mine.gguf', 'C:\\models\\mine.gguf',
@@ -46,6 +47,7 @@ class ValueTests(unittest.TestCase):
         self.assertTrue(memory is None or memory > 256 * 1024 ** 2)
 
 
+@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class SourceTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -99,6 +101,34 @@ class SourceTests(unittest.TestCase):
             chat.download_model()
         download.assert_called_once_with(profiles.CHAT_MOE_REPO, profiles.CHAT_MOE_FILE,
                                          self.tmp / profiles.CHAT_MOE_FILE, None)
+
+
+class MLXSourceTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("imprint.mlx_runtime.enabled", return_value=True))
+        self.directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch("imprint.config.get_data_dir", return_value=Path(self.directory)))
+
+    def test_chat_and_tagger_resolve_the_same_pinned_default_checkpoint(self):
+        from imprint import mlx_runtime, tagger
+
+        settings = {'chat.local_model': 'default', 'chat.model_repo': profiles.HELPER_REPO, 'chat.model_path': ''}
+        with patch.object(chat, '_cfg', side_effect=settings.__getitem__), \
+                patch.object(tagger, '_tagger_cfg', side_effect={
+                    'tagger.local.model_path': '', 'tagger.local.model_repo': profiles.HELPER_REPO,
+                }.__getitem__):
+            self.assertEqual(chat._resolve_local_model_path(), tagger._resolve_tagger_model_path())
+            self.assertEqual(chat._resolve_local_model_path(), (mlx_runtime.model_path(*mlx_runtime.HELPER), None))
+
+    def test_existing_gguf_choice_reports_an_actionable_error(self):
+        with patch.object(chat, '_cfg', return_value='owner/repo/model.gguf'):
+            target, error = chat._resolve_local_model_path()
+            self.assertIsNone(target)
+            self.assertIn('MLX model repository', error)
+
+    def test_custom_checkpoints_accept_repositories_and_model_directories(self):
+        self.assertEqual(schema.local_chat_model('owner/model'), 'owner/model')
+        self.assertEqual(schema.local_chat_model('/opt/models/helper'), '/opt/models/helper')
 
 
 class SwitchTests(unittest.TestCase):

@@ -77,27 +77,35 @@ jobs:
         with:
           node-version: '22'
       - name: Install locked runtime dependencies
+        if: runner.os != 'macOS'
         run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt
+      - name: Install locked MLX runtime
+        if: runner.os == 'macOS'
+        run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/mlx.lock.txt
       - name: Select native bundle
+        if: runner.os != 'macOS'
         shell: bash
         run: python -c "from imprint.voice_runtime import target; print('VOICE_TARGET=' + target())" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
+        if: runner.os != 'macOS'
         with:
           name: voice-engine-${{ env.VOICE_TARGET }}
           path: imprint/voice-engine/
       - name: Restore bundle executable permission
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         shell: bash
         run: python -c "from imprint.voice_runtime import native_binary; from pathlib import Path; native_binary(Path('imprint/voice-engine')).chmod(0o755)"
       - name: Voice regressions
         run: python -m unittest discover -s tests -p "test_voice*.py" -v
       - name: Restore portable model weights
+        if: runner.os != 'macOS'
         id: weights-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.VOICE_CACHE }}/*.gguf
           key: lfm-voice-q4-7d525f883a077e20afb782f2ff618edcae0e39e4
       - name: Install and verify bundled engine with portable weights
+        if: runner.os != 'macOS'
         shell: bash
         run: |
           python - <<'PY'
@@ -110,14 +118,18 @@ jobs:
           verify(root)
           PY
       - name: Save verified weights before graphical checks
-        if: steps.weights-cache.outputs.cache-hit != 'true'
+        if: runner.os != 'macOS' && steps.weights-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.VOICE_CACHE }}/*.gguf
           key: lfm-voice-q4-7d525f883a077e20afb782f2ff618edcae0e39e4
       - name: Verify idempotent bundled setup
+        if: runner.os != 'macOS'
         shell: bash
         run: python -c "from imprint.voice_bundle import install; from pathlib import Path; import os; install(Path(os.environ['VOICE_CACHE']))"
+      - name: Provision and verify the MLX speech checkpoint
+        if: runner.os == 'macOS'
+        run: python -c "import os; from pathlib import Path; from imprint.voice_runtime import install, verify; root = Path(os.environ['VOICE_CACHE']); install(root); verify(root); install(root)"
       - name: Exercise real speech, transport and cancellation
         shell: bash
         run: python scripts/smoke-live-voice.py --runtime-dir "$VOICE_CACHE" --output-dir "$RUNNER_TEMP/voice-evidence" --native-logs
@@ -156,7 +168,11 @@ jobs:
             node ui-electron/smoke-companion-controls.mjs imprint/ui/out "$RUNNER_TEMP/voice-controls"
             node ui-electron/smoke-orb.mjs imprint/ui/out "$RUNNER_TEMP/voice-controls"
             node ui-electron/smoke-wake.mjs imprint/ui/out
-            python scripts/smoke-voice-desktop.py --runtime-dir "$VOICE_CACHE" --output-dir "$RUNNER_TEMP/voice-desktop" --native-logs --bundled-setup
+            if [ "$RUNNER_OS" = macOS ]; then
+              python scripts/smoke-voice-desktop.py --runtime-dir "$VOICE_CACHE" --output-dir "$RUNNER_TEMP/voice-desktop" --native-logs
+            else
+              python scripts/smoke-voice-desktop.py --runtime-dir "$VOICE_CACHE" --output-dir "$RUNNER_TEMP/voice-desktop" --native-logs --bundled-setup
+            fi
           fi
       - name: Preserve native evidence
         if: always()

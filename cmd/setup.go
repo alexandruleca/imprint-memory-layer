@@ -435,9 +435,37 @@ func removeDistributions(uv, venvPython, venvPip string, names, removed []string
 	}
 }
 
+func installModelRuntime(uv, venvPython, venvPip, projectDir, profile string) {
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		installLlama(uv, venvPython, venvPip, projectDir, profile)
+		return
+	}
+	lock := requirementsFile(projectDir, "mlx")
+	if err := pipInstall(uv, venvPython, venvPip, requirementInstallArgs(lock)...); err != nil {
+		output.Fail("Installing MLX failed: " + err.Error())
+	}
+	if out, err := runner.RunCapture(venvPython, "-c", "import mlx.core as mx; import mlx_lm; from mlx_audio.sts.models.lfm_audio import LFM2AudioModel; mx.eval(mx.ones(1) + 1)"); err != nil {
+		output.Fail("MLX does not load after installing:\n" + lastNonBlankLines(out, 3))
+	}
+	_, err := runner.RunCapture(venvPython, "-c", "from importlib.metadata import version; version('llama-cpp-python')")
+	if err == nil {
+		// Old model servers may still have the GGUF runtime and collection
+		// profile cached. Stop this installation's processes before it can reindex.
+		freeRuntime()
+		roots := []string{platform.VenvDir(projectDir), platform.UvPythonInstallDir(projectDir)}
+		if err := stopOwnedProcesses(roots, ""); err != nil {
+			output.Fail(err.Error() + " — close the old Imprint sessions and run setup again")
+		}
+		if err := pipUninstall(uv, venvPython, venvPip, "llama-cpp-python"); err != nil {
+			output.Fail("Removing the previous llama.cpp binding failed: " + err.Error())
+		}
+	}
+	output.Success("MLX is ready for embeddings, local chat and Echo")
+}
+
 // installLlama installs llama.cpp's binding, which runs embeddings and the
 // local LLM (ADR 0086). The gpu and auto profiles install its GPU build
-// (Vulkan on Windows and Linux x64, Metal on macOS) and keep it only when
+// (Vulkan on Windows and Linux x64, CPU elsewhere) and keep it only when
 // llama.cpp finds a GPU; otherwise the CPU build replaces it (ADR 0049).
 // Both are the same version, so uv swaps them by wheel URL.
 func installLlama(uv, venvPython, venvPip, projectDir, profile string) {
@@ -494,7 +522,7 @@ func resolveInstallProfile(stored profileState) profileState {
 		profile, chosen = stored.Profile, true
 	}
 	if !chosen && stored.Profile == "cpu" {
-		output.Info("The cpu profile was an installer default — trying llama.cpp's GPU build (imprint profile set cpu keeps the CPU)")
+		output.Info("The cpu profile was an installer default — switching to auto (imprint profile set cpu keeps the CPU profile)")
 	}
 	if profile == "" {
 		profile = "auto"
@@ -667,11 +695,10 @@ func setupBackend() backendPaths {
 		usedLegacyFallback = true
 	}
 
-	// ── Dependencies, ONNX Runtime and llama.cpp ───────────────
+	// ── Dependencies, ONNX Runtime and model runtime ────────────
 	// One complete environment with exactly one ONNX Runtime distribution
 	// (ADR 0032), the CPU build or, unless the profile is cpu, a GPU build
-	// for the Privacy Filter (ADR 0122), and llama.cpp, which runs embeddings
-	// and the local LLM; the install profile selects llama.cpp's build (ADR 0086).
+	// for the Privacy Filter (ADR 0122), and the platform’s local model runtime.
 	// Setup changes the venv once running jobs and setups are done.
 	holdRuntime(projectDir)
 	defer releaseRuntime()
@@ -691,8 +718,8 @@ func setupBackend() backendPaths {
 		output.Success("Core dependencies installed")
 	}
 
-	setupStep(2, 4, "installing llama.cpp")
-	installLlama(uv, venvPython, venvPip, projectDir, profile)
+	setupStep(2, 4, "installing the local model runtime")
+	installModelRuntime(uv, venvPython, venvPip, projectDir, profile)
 
 	// Persist the effective profile so subsequent runs without flags stay
 	// consistent. Skip when we fell back to the legacy path — that run

@@ -10,6 +10,7 @@ import numpy as np
 from imprint import config, embeddings, local_llm, tagger
 
 
+@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class EncodingTests(unittest.TestCase):
     def test_snapshot_mismatch_fails_before_storage_or_recovery(self):
         from imprint.cli_sync import import_snapshot
@@ -21,6 +22,9 @@ class EncodingTests(unittest.TestCase):
             storage.assert_not_called()
 
     def test_pooling_follows_the_model_family_or_the_gguf(self):
+        from importlib.util import find_spec
+        if find_spec('llama_cpp') is None:
+            self.skipTest("llama.cpp is unavailable in this runtime")
         import llama_cpp
         cases = [('auto', 'qwen3', llama_cpp.LLAMA_POOLING_TYPE_LAST), ('auto', 'bge-m3', llama_cpp.LLAMA_POOLING_TYPE_CLS),
                  ('auto', 'custom', llama_cpp.LLAMA_POOLING_TYPE_UNSPECIFIED), ('mean', 'qwen3', llama_cpp.LLAMA_POOLING_TYPE_MEAN)]
@@ -133,6 +137,7 @@ class EncodingTests(unittest.TestCase):
             with patch.object(config, key, value):
                 self.assertNotEqual(config.embedding_identity(), original)
 
+@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class LocalHelperTests(unittest.TestCase):
     def test_queued_reindex_retains_force_and_batch_size(self):
         from imprint.queue import build_command_args

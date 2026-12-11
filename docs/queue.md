@@ -171,3 +171,8 @@ indexing. Capture text is retained in the job body/history; the browser status
 endpoint exposes only state and timestamps. The dashboard keeps normal local
 queue visibility and cancellation. Revocation is not cancellation of a job
 already indexing; multi-message captures can partly complete before a failure.
+
+
+## Apple Silicon embedding reindex
+
+On dashboard startup, eligible workspaces receive a **Reindex workspace embeddings** job. It uses the same queue lock and progress reporting as ingestion. Retry resumes at the last acknowledged checkpoint. Workspace payloads and IDs stay in place. [Upgrade details](embeddings.md#apple-silicon-upgrades) · [ADR 0405](adr/0405-reindex-apple-silicon-workspaces-in-place.md)

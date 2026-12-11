@@ -17,6 +17,7 @@ description: Embeddings use Qwen's Q8_0 GGUF of Qwen3-Embedding-0.6B through lla
 - Amended by:
   - [ADR 0090](0090-macos-installs-llama-cpp-wheels-built-here.md) — macOS installs prebuilt wheels and needs no compiler
   - [ADR 0122](0122-the-sending-device-filters-on-its-gpu.md) — ONNX Runtime may be a GPU build again, for the Privacy Filter only
+  - [ADR 0404](0404-apple-silicon-models-run-on-mlx.md) — Apple Silicon model execution
 - Related: [ADR 0049](0049-llama-gpu-offload-through-vulkan-wheels.md), [ADR 0067](0067-background-llm-tagging-that-yields-to-every-job.md), [ADR 0087](0087-llama-cpp-runs-each-model-on-one-gpu.md)
 
 ## Context

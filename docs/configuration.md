@@ -34,7 +34,7 @@ imprint config set tagger.llm true
 imprint config set tagger.llm_provider ollama
 imprint config set tagger.llm_model llama3.2
 
-# Or fully in-process via llama-cpp (no server to run)
+# Or fully in-process through the local model runtime
 imprint config set tagger.llm true
 imprint config set tagger.llm_provider local
 
@@ -97,7 +97,7 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `model.name` | `Qwen/Qwen3-Embedding-0.6B-GGUF` | HuggingFace embedding model repo (GGUF) |
 | `model.revision` | `auto` | Pinned default export revision; custom repos use main unless pinned |
 | `model.file` | `auto` | GGUF file in the model repo (auto = the default model's file; a custom repo must name its file) |
-| `model.device` | `auto` | Compute device: auto / cpu / gpu. `auto` embeds on a GPU when llama.cpp finds one, else on the CPU; `cpu` forces the CPU; `gpu` asks for the GPU and warns, then uses the CPU, when there is none. Any GPU llama.cpp's build supports: Vulkan on Windows and Linux x64, Metal on macOS. Changing it installs nothing; running processes use it once they restart. Settings marks `gpu` unavailable where llama.cpp finds no GPU ([ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)) |
+| `model.device` | `auto` | Compute device: auto / cpu / gpu. `auto` embeds on a GPU when llama.cpp finds one, else on the CPU; `cpu` forces the CPU; `gpu` asks for the GPU and warns, then uses the CPU, when there is none. Any GPU llama.cpp's build supports: Vulkan on Windows and Linux x64. Apple Silicon uses the integrated GPU through MLX. Changing it installs nothing; running processes use it once they restart. Settings marks `gpu` unavailable where llama.cpp finds no GPU ([ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)) |
 | `model.dim` | `1024` | Embedding vector dimension (1 to 65536) |
 | `model.seq_length` | `2048` | Token cap per embed call |
 | `model.threads` | `0` | CPU threads for CPU embedding and the privacy filter (0 = half the logical CPUs) |
@@ -283,7 +283,7 @@ For a shared workspace, the host's **Let `<device>` answer my agents** switch co
 
 The `recall` MCP tool ([MCP tools](mcp.md#recall-several-reads-in-one-call)) works without any model. `recall.llm` lets a model plan its reads and condense the evidence into a cited answer, but only a model on this computer:
 
-- `tagger.llm_provider=local`: the GGUF configured under `tagger.local.*`, loaded by llama.cpp inside each MCP server process on its first recall. Recall does not download it; until the file exists (LLM tagging or the dashboard chat downloads the default one), recall notes that the model is missing and runs without it.
+- `tagger.llm_provider=local`: the model configured under `tagger.local.*`, loaded by MLX on Apple Silicon or llama.cpp on Windows and Linux inside each MCP server process on its first recall. Recall does not download it; until the file exists (LLM tagging or the dashboard chat downloads the default one), recall notes that the model is missing and runs without it.
 - `tagger.llm_provider=ollama` or `vllm`, when `tagger.llm_base_url` (or the provider's default `localhost` URL) points to a loopback address. A server elsewhere on the network does not count.
 - Any other provider (`anthropic`, `openai`, `gemini`) leaves recall without a model, with a one-line note. Recall questions and evidence are never sent to a remote API.
 

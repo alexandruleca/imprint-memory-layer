@@ -23,7 +23,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 import httpx
 
-from . import config, config_schema, lfm_audio as lfm, voice_runtime, voice_setup, voice_supertonic, wake
+from . import config, config_schema, lfm_audio as lfm, mlx_runtime, voice_runtime, voice_setup, voice_supertonic, wake
 from .http_security import from_another_site, local_host, local_origin, loopback_address
 from .voice_memory import INSTRUCTIONS, VoiceMemoryError, _json
 
@@ -85,22 +85,29 @@ class Worker:
         binary = await asyncio.to_thread(voice_runtime.verify, root)
         token = secrets.token_urlsafe(48)
         threads = str(worker_threads())
+        environment = voice_runtime.child_environment()
+        environment.update(IMPRINT_VOICE_BACKEND_TOKEN=token, IMPRINT_VOICE_LIFETIME_PIPE="1", OMP_NUM_THREADS=threads)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
-        command = [str(binary), "-m", str(root / lfm.MODEL), "-mm", str(root / lfm.PROJECTOR),
-                   "-mv", str(root / lfm.VOCODER), "--tts-speaker-file", str(root / lfm.TOKENIZER),
-                   "-t", threads, "-tb", threads, "--poll", "0", "--poll-batch", "0",
-                   "-c", "4096", "-ngl", "0", "--no-mmproj-offload", "--offline",
-                   "--host", "127.0.0.1", "--port", str(port), "--seed", "42"]
-        environment = voice_runtime.child_environment()
-        environment.update(IMPRINT_VOICE_BACKEND_TOKEN=token, IMPRINT_VOICE_LIFETIME_PIPE="1", OMP_NUM_THREADS=threads)
-        # Upstream logs can echo private prompts. Never publish or retain them.
-        # Popen works on both Windows Selector and Proactor loops (including
-        # uvicorn/threaded test servers); asyncio subprocess pipes do not.
-        self.process = subprocess.Popen(
-            command, cwd=root, env=environment, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, **voice_runtime.child_options())
+            options = voice_runtime.child_options()
+            if mlx_runtime.enabled():
+                listener.listen()
+                options["pass_fds"] = (listener.fileno(),)
+                command = [sys.executable, "-m", "imprint.voice_mlx", str(binary), str(listener.fileno())]
+                project = str(Path(__file__).resolve().parent.parent)
+                environment["PYTHONPATH"] = project
+            else:
+                listener.close()
+                command = [str(binary), "-m", str(root / lfm.MODEL), "-mm", str(root / lfm.PROJECTOR),
+                           "-mv", str(root / lfm.VOCODER), "--tts-speaker-file", str(root / lfm.TOKENIZER),
+                           "-t", threads, "-tb", threads, "--poll", "0", "--poll-batch", "0",
+                           "-c", "4096", "-ngl", "0", "--no-mmproj-offload", "--offline",
+                           "--host", "127.0.0.1", "--port", str(port), "--seed", "42"]
+            # The worker may see private prompts. Do not retain its output.
+            self.process = subprocess.Popen(
+                command, cwd=root, env=environment, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, **options)
         self.client = httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False,
                                         headers={"Authorization": f"Bearer {token}"}, timeout=90)
         try:

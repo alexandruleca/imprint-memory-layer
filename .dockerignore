@@ -1,4 +1,5 @@
 .git
+.scratch/
 .venv
 **/node_modules
 **/.next

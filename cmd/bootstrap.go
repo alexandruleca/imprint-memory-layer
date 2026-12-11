@@ -23,7 +23,7 @@ import (
 //	IMPRINT_PROFILE={cpu|gpu|auto}
 func Bootstrap(args []string) {
 	fs := flag.NewFlagSet("bootstrap", flag.ExitOnError)
-	profile := fs.String("profile", "", "llama.cpp build: cpu | gpu | auto (default: auto, the GPU build when llama.cpp finds a GPU)")
+	profile := fs.String("profile", "", "install profile: cpu | gpu | auto (default: auto)")
 	nonInteractive := fs.Bool("non-interactive", false, "never prompt; fail fast if a choice is required")
 	fs.Parse(args)
 

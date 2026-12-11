@@ -3,9 +3,10 @@ title: ADR 0007 — Verified runtime and desktop baseline
 description: Hashed Python profiles, checksum-verified downloads, Electron 45 and the macOS 13 desktop floor.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-10-23
 - Amends: [ADR 0004](0004-runtime-dependencies-and-local-boundaries.md) — supersedes its deferred hash-lock, Electron and Host-defense items
+- Amended by: [ADR 0404](0404-apple-silicon-models-run-on-mlx.md) — macOS minimum version
 - Restructured: 2026-10-25
 
 ## Context

@@ -4,10 +4,12 @@
 #   requirements/base.txt   — always installed (fastmcp, qdrant, extractors, FastAPI)
 #   requirements/cpu.txt    — onnxruntime CPU build (OCR, privacy filter)
 #   requirements/llm.txt    — llama-cpp-python CPU build: embeddings, local tagger + chat
-#   requirements/llm-gpu.txt — its GPU build (Vulkan/Metal), used instead of llm.txt when llama.cpp finds a GPU
+#   requirements/llm-gpu.txt — its GPU build (Vulkan), used instead of llm.txt when llama.cpp finds a GPU
+#   requirements/mlx.txt    — Apple Silicon runtime for embeddings, local text and Echo
 #
 # This file is a dev convenience: `pip install -r requirements.txt` installs
-# the CPU stack. Production installers use `imprint bootstrap --profile
+# the CPU stack on Linux and Windows. On Apple Silicon install requirements/mlx.lock.txt
+# alongside base.lock.txt and cpu.lock.txt, or use bootstrap. Production installers use `imprint bootstrap --profile
 # <cpu|gpu|auto>` instead, which shells out to the bundled `uv` and composes
 # these files.
 -r requirements/base.txt

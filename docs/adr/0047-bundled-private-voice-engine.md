@@ -3,11 +3,12 @@ title: ADR 0047 — Bundle the private voice engine
 description: Native release engines remove the end-user compiler requirement while preserving explicit model downloads and verification.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-10-24
 - Amends:
   - [ADR 0044](0044-native-desktop-voice-platforms.md) — ships the engine and its pinned source archive in release archives, where ADR 0044 kept source caches as optional developer installs; linked on restructuring, confirmed by the owner on 2026-10-25
   - [ADR 0046](0046-visible-echo-runtime-setup.md) — its release-time prerequisite/build policy; its download, consent and cancellation policy remains in force
+- Amended by: [ADR 0404](0404-apple-silicon-models-run-on-mlx.md) — Apple Silicon release packaging
 - Restructured: 2026-10-25
 
 ## Context

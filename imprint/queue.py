@@ -38,7 +38,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Iterable
 
-from . import queue_lock, tag_backlog
+from . import embedding_migration, queue_lock, tag_backlog
 from .processes import is_alive
 from .sqlite_wal import enable_wal
 
@@ -1054,7 +1054,7 @@ async def _run_job(job: dict, after_job=None) -> None:
                 (time.time(), job_id),
             )
 
-        argv = (_build_argv(command, body, job_id=job_id) if command in ('browser-capture', BACKGROUND)
+        argv = (_build_argv(command, body, job_id=job_id) if command in ('browser-capture', BACKGROUND, embedding_migration.COMMAND)
                 else _build_argv(command, body))
         log_path = _logs_dir() / f"{job_id}.log"
 
@@ -1235,10 +1235,12 @@ def _build_argv(command: str, body: dict, *, job_id: str | None = None) -> list[
         if not re.fullmatch(r'[a-f0-9]{32}', str(body.get('id', ''))):
             raise ValueError('transcribe-recording requires a recording ID')
         return [sys.executable, '-m', 'imprint.recordings', 'transcribe', body['id']]
-    if command in ('browser-capture', BACKGROUND):
+    if command in ('browser-capture', BACKGROUND, embedding_migration.COMMAND):
         if not job_id or not re.fullmatch(r'[a-f0-9]{32}', job_id):
             raise ValueError(f'{command} requires a queue job ID')
-        module = 'imprint.browser_worker' if command == 'browser-capture' else 'imprint.tag_backlog'
+        module = {'browser-capture': 'imprint.browser_worker',
+                  BACKGROUND: 'imprint.tag_backlog',
+                  embedding_migration.COMMAND: 'imprint.embedding_migration'}[command]
         return [sys.executable, '-m', module, job_id]
     imprint_bin = find_imprint_binary()
     argv = [imprint_bin, command]

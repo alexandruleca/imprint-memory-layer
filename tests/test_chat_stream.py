@@ -13,6 +13,7 @@ from emulation import slack
 from dashboard_client import person_headers
 
 
+@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class ProvisioningTests(unittest.TestCase):
     """The first local chat downloads the model; every installation already
     has the binding (ADR 0086)."""

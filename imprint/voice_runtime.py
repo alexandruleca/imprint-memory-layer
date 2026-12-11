@@ -20,6 +20,8 @@ from .downloads import expected_digest
 SOURCE_REVISION = "ec9d1fdd9cc18643c5e161b65b8053f6f6f34a4b"
 SOURCE_SHA256 = expected_digest("lfm-audio-live-source", SOURCE_REVISION, "live-source.tar.gz")
 PATCH_VERSION = 2
+from . import mlx_runtime
+
 SERVER = "llama-liquid-audio-server"
 BUILD_VERSION = 3
 
@@ -120,6 +122,10 @@ def patched_server(source: str) -> str:
 
 
 def install(root: Path, *, cmake: str = "cmake", jobs: int = 4, progress=None, download_prefix="") -> None:
+    if mlx_runtime.enabled():
+        from . import voice_mlx
+        voice_mlx.install(root, progress=progress)
+        return
     if not 1 <= jobs <= 16:
         raise VoiceMemoryError("Build jobs must be 1–16.")
     if not shutil.which(cmake):
@@ -130,6 +136,8 @@ def install(root: Path, *, cmake: str = "cmake", jobs: int = 4, progress=None, d
 
 def build_engine(root: Path, *, cmake: str = "cmake", jobs: int = 4, progress=None, download_prefix="") -> None:
     """Native release builder. Engine compilation never downloads model weights."""
+    if mlx_runtime.enabled():
+        raise VoiceMemoryError("Apple Silicon provisions Echo through MLX Audio.")
     current = target()
     if not 1 <= jobs <= 16:
         raise VoiceMemoryError("Build jobs must be 1–16.")
@@ -209,12 +217,21 @@ def build_engine(root: Path, *, cmake: str = "cmake", jobs: int = 4, progress=No
 
 
 def verify(root: Path) -> Path:
+    if mlx_runtime.enabled():
+        from . import voice_mlx
+        return voice_mlx.verify(root)
     lfm.verify_weights(root)
     return verify_engine(root)
 
 
 def installed(root: Path) -> bool:
-    """Cheap compatibility check for UI polling; launch still verifies hashes."""
+    """Cheap compatibility check for UI polling."""
+    if mlx_runtime.enabled():
+        try:
+            verify(root)
+            return True
+        except VoiceMemoryError:
+            return False
     try:
         metadata = json.loads((root / "live-build.json").read_text(encoding="utf-8"))
         return (isinstance(metadata, dict) and metadata.get("source_revision") == SOURCE_REVISION and metadata.get("patch_version") == PATCH_VERSION

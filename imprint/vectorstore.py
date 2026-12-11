@@ -196,6 +196,10 @@ def _ensure_collection(workspace: str | None = None) -> tuple[QdrantClient, str]
     dense = vectors.get(config.QDRANT_VECTOR_NAME) if isinstance(vectors, dict) else None
     identity = (info.config.metadata or {}).get("imprint_embedding_identity")
     if dense is None or dense.size != config.EMBEDDING_DIM or (identity and identity != config.embedding_identity()):
+        from . import embedding_migration
+        if embedding_migration.pending(info):
+            raise EmbeddingProfileError(coll, f"Workspace collection {coll!r} needs its MLX embeddings. "
+                                        "Open the dashboard to start reindexing and check progress in Queue.")
         raise EmbeddingProfileError(coll, f"Embedding profile mismatch for collection {coll!r}. Create a new workspace and reindex your sources; --force cannot change a collection's embedding profile. See docs/embeddings.md.")
     if not identity:
         if client.count(coll, exact=True).count:

@@ -57,7 +57,7 @@ func printProfile() {
 	if err := json.Unmarshal(data, &st); err != nil {
 		output.Fail("profile.json is corrupt: " + err.Error())
 	}
-	fmt.Printf("Profile: %s (llama.cpp build for embeddings and the local LLM)\n", st.Profile)
+	fmt.Printf("Profile: %s\n", st.Profile)
 	fmt.Printf("State file: %s\n", p)
 	fmt.Printf("Venv:  %s\n", filepath.Dir(filepath.Dir(platform.VenvPython(projectDir))))
 }

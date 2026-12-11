@@ -60,12 +60,17 @@ def download(repo: str, filename: str, target: Path, progress_cb=None) -> Path:
 
 def load(path: Path, n_ctx: int, n_gpu_layers: int, *, expected_sha256: str | None = None):
     """Reuse identical configurations in one process; serialize all inference."""
+    from . import mlx_runtime
+
     key = (str(path.resolve()), n_ctx, n_gpu_layers)
     with _load_lock:
         if expected_sha256:
             from .downloads import verify_archive
             verify_archive(path, expected_sha256)
         if key in _models:
+            return _models[key]
+        if mlx_runtime.enabled():
+            _models[key] = mlx_runtime.TextModel(path, n_ctx, n_gpu_layers)
             return _models[key]
         from . import llama_runtime
         llm, _ = llama_runtime.load(key[0], n_gpu_layers, n_ctx=n_ctx, n_threads=4, n_threads_batch=4, n_batch=256)
@@ -254,8 +259,18 @@ def generate(llm, messages: list[dict], max_tokens: int, temperature: float, *,
     ``stable`` is the start of the system message that later requests repeat
     (chat's instructions): the prompt up to its end, with the tools, is kept
     evaluated in memory and restored for them (ADR 0161)."""
-    from llama_cpp import LlamaGrammar, llama_vocab_is_eog
+    from .mlx_runtime import TextModel
+
     _before(deadline)
+    if isinstance(llm, TextModel):
+        if not max_tokens:
+            return
+        fitted = fit_messages(llm, messages, max_tokens, tools)
+        prompt = llm._imprint_formatter(messages=fitted, tools=tools).prompt
+        yield from llm.generate(llm.tokenize(prompt.encode(), add_bos=False, special=True),
+                                max_tokens, temperature, _before, deadline, schema)
+        return
+    from llama_cpp import LlamaGrammar, llama_vocab_is_eog
     messages = fit_messages(llm, messages, max_tokens, tools)
     prompt = llm._imprint_formatter(messages=messages, tools=tools).prompt
     grammar = LlamaGrammar.from_json_schema(json.dumps(schema), verbose=False) if schema else None

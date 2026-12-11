@@ -22,9 +22,6 @@ llama-cpp-python @ https://github.com/abetlen/llama-cpp-python/releases/download
 llama-cpp-python @ https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.36/llama_cpp_python-0.3.36-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl ; platform_machine == 'aarch64' and sys_platform == 'linux' \
     --hash=sha256:410bdf3cf66478f55de0ad51dd6ab241424591bdd36aff086b000d155ac182c6
     # via -r requirements/llm-gpu.txt
-llama-cpp-python @ https://github.com/alexandruleca/imprint-memory-layer/releases/download/llama-cpp-python-v0.3.36/llama_cpp_python-0.3.36-py3-none-macosx_13_0_arm64.whl ; platform_machine == 'arm64' and sys_platform == 'darwin' \
-    --hash=sha256:ac70c14058b7324d12287e9e6591561318d54a625baa09c5c6995973757b36ec
-    # via -r requirements/llm-gpu.txt
 markupsafe==3.0.4 \
     --hash=sha256:007e1ffd9bf65bb6ee96df7b258fc632a4868dd5566037986c64781f35a36e98 \
     --hash=sha256:02fa4acbc6a3fc5c693c34d4dd8c1130b7fe99cc915181b0ddd6f72aeb296002 \

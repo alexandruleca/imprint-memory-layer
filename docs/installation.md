@@ -4,7 +4,7 @@ description: Install Imprint on macOS, Linux, or Windows in 30 seconds — one-l
 ---
 ## Requirements
 
-**Desktop platform target:** macOS 13+ on Apple silicon for the Electron app/pkg; Intel Macs are not supported, and `install.sh` and `imprint update` stop with a message on one ([ADR 0111](adr/0111-intel-macs-are-not-supported.md)); Windows x64 and Linux x64/ARM artifacts have separate native validation gates. Native Windows/macOS execution of the current fixes is pending; see [platform validation](platform-validation.md).
+**Desktop platform target:** macOS 14+ on Apple silicon for the Electron app/pkg; Intel Macs are not supported, and `install.sh` and `imprint update` stop with a message on one ([ADR 0111](adr/0111-intel-macs-are-not-supported.md)); Windows x64 and Linux x64/ARM artifacts have separate native validation gates. Native Windows/macOS execution of the current fixes is pending; see [platform validation](platform-validation.md).
 
 **Core:**
 - [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code/overview)
@@ -13,9 +13,9 @@ description: Install Imprint on macOS, Linux, or Windows in 30 seconds — one-l
 
 **Host Python is *not* required.** Every release archive now ships Astral's `uv` binary alongside `imprint`; on first run `uv` downloads a pinned Python 3.12 via python-build-standalone into the install dir's `.venv/`. Nothing is installed system-wide.
 
-**Local models — llama.cpp:** every installation includes `llama-cpp-python` 0.3.36, llama.cpp's Python binding, which runs embeddings, the local tagger, summaries and chat ([ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)). Windows x64 and Linux x64/arm64 install upstream's prebuilt wheel ([ADR 0035](adr/0035-prebuilt-llama-wheels-and-chat-provisioning.md)), and macOS the prebuilt Metal wheel this repository publishes ([ADR 0090](adr/0090-macos-installs-llama-cpp-wheels-built-here.md)), so no compiler is needed. ONNX Runtime's CPU build (about 15 MB) is installed for OCR and the opt-in privacy filter.
+**Local models.** On Apple Silicon, the installer provisions MLX for embeddings, local chat, tagging, summaries and Echo. The dashboard reindexes compatible workspaces in place when you first open it after upgrading. Windows and Linux use llama.cpp for embeddings and local text inference. Setup also installs ONNX Runtime for OCR and the opt-in privacy filter. [Apple Silicon runtime](adr/0404-apple-silicon-models-run-on-mlx.md) · [Reindexing](embeddings.md#apple-silicon-upgrades)
 
-**Optional — GPU acceleration:** any NVIDIA, AMD or Intel GPU through its graphics driver; no CUDA or other toolkit is installed. On Windows x64 and Linux x64 the `gpu` and `auto` install profiles install llama.cpp's Vulkan build (a 40 MB wheel on Windows, 121 MB on Linux) and keep it only when it finds a GPU; macOS uses Metal ([ADR 0049](adr/0049-llama-gpu-offload-through-vulkan-wheels.md)). Embeddings and the local LLM then run on one GPU: on an RTX 4080 Laptop, embedding ran at 7,316 tokens/s against 438 on the CPU, and a tagging call took about 4 s against 38 s. Pick the profile with `--profile gpu` at install, or `imprint profile set gpu` later. `model.device` (default `auto`) decides whether embeddings use the GPU ([embeddings](./embeddings.md#gpu-embeddings)).
+**Optional — GPU acceleration:** any NVIDIA, AMD or Intel GPU through its graphics driver; no CUDA or other toolkit is installed. On Windows x64 and Linux x64 the `gpu` and `auto` install profiles install llama.cpp's Vulkan build (a 40 MB wheel on Windows, 121 MB on Linux) and keep it only when it finds a GPU; Apple Silicon uses MLX with Metal ([ADR 0049](adr/0049-llama-gpu-offload-through-vulkan-wheels.md)). Embeddings and the local LLM then run on one GPU: on an RTX 4080 Laptop, embedding ran at 7,316 tokens/s against 438 on the CPU, and a tagging call took about 4 s against 38 s. Pick the profile with `--profile gpu` at install, or `imprint profile set gpu` later. `model.device` (default `auto`) decides whether embeddings use the GPU ([embeddings](./embeddings.md#gpu-embeddings)).
 
 **LLM topic tagging** (`IMPRINT_LLM_TAGS=1`) — `anthropic` and `openai` SDKs are installed automatically in the base profile. No extra steps needed for any provider.
 
@@ -154,7 +154,7 @@ curl -fsSL .../install.sh | bash -s -- --profile cpu
 curl -fsSL .../install.sh | bash -s -- --non-interactive
 ```
 
-The profile selects llama.cpp's build, which runs embeddings and the local LLM: `cpu` installs the CPU build, and `gpu` and `auto` (the default of `imprint setup` and `imprint bootstrap`) install the GPU build and keep it when llama.cpp finds a GPU, so the two behave the same ([ADR 0049](adr/0049-llama-gpu-offload-through-vulkan-wheels.md), [ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)). On `gpu` and `auto` it also picks ONNX Runtime's build for the Privacy Filter ([below](#privacy-filter-on-a-gpu)); `cpu` keeps ONNX Runtime's CPU build. `data/profile.json` records it. Swap it later with `imprint profile set cpu|gpu|auto`, which re-runs the installer's bootstrap step via `uv`. Whether embeddings use the GPU is `model.device`, which installs nothing.
+On Windows and Linux, the profile selects llama.cpp's build, which runs embeddings and the local LLM: `cpu` installs the CPU build, and `gpu` and `auto` (the default of `imprint setup` and `imprint bootstrap`) install the GPU build and keep it when llama.cpp finds a GPU, so the two behave the same ([ADR 0049](adr/0049-llama-gpu-offload-through-vulkan-wheels.md), [ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)). On `gpu` and `auto` it also picks ONNX Runtime's build for the Privacy Filter ([below](#privacy-filter-on-a-gpu)); `cpu` keeps ONNX Runtime's CPU build. `data/profile.json` records it. Swap it later with `imprint profile set cpu|gpu|auto`, which re-runs the installer's bootstrap step via `uv`. Whether embeddings use the GPU is `model.device`, which installs nothing. On Apple Silicon, model placement is controlled by the individual model settings.
 
 ## Supported hosts
 
@@ -299,11 +299,12 @@ IMPRINT_ASSUME_YES=1 curl -fsSL .../install.sh | bash
 curl -fsSL .../install.sh | bash -s -- --yes
 ```
 
-### llama.cpp and ONNX Runtime
+### Local model runtimes and ONNX Runtime
 
-Setup installs two native runtimes into the venv ([ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)):
+Setup installs a local model runtime and ONNX Runtime.
 
-- **llama.cpp's binding** runs embeddings, the local tagger, summaries and chat. The install profile picks its build: the GPU build from `requirements/llm-gpu.txt`, kept when llama.cpp finds a GPU (`llama_supports_gpu_offload()`), otherwise the CPU build from `requirements/llm.txt`. On those profiles setup checks the GPU build on every run, so after installing or updating a graphics driver another `imprint setup` picks it up. Setup fails when the binding does not load. A binding that stops loading later is a damaged installation: chat, the tagger and `imprint doctor` say to run `imprint bootstrap --non-interactive`.
+- **MLX** runs the local text, embedding and Echo models on Apple Silicon. Setup uses the hashed MLX lock and validates the runtime.
+- **llama.cpp's binding** runs on Windows and Linux for embeddings, the local tagger, summaries and chat. The install profile picks its build: the GPU build from `requirements/llm-gpu.txt`, kept when llama.cpp finds a GPU (`llama_supports_gpu_offload()`), otherwise the CPU build from `requirements/llm.txt`. On those profiles setup checks the GPU build on every run, so after installing or updating a graphics driver another `imprint setup` picks it up. Setup fails when the binding does not load. A binding that stops loading later is a damaged installation: chat, the tagger and `imprint doctor` say to run `imprint bootstrap --non-interactive`.
 - **ONNX Runtime** runs OCR, audio VAD and the opt-in privacy filter: its CPU build (`requirements/cpu.txt`), or a GPU build in its place for the privacy filter (below). ONNX Runtime's builds share one package directory, so setup keeps exactly one: it removes any other build, with what only that build brought in, and reinstalls a build with missing files. Rerunning `imprint bootstrap --non-interactive` repairs `module 'onnxruntime' has no attribute 'InferenceSession'`, and `imprint doctor` reports the damage ([ADR 0032](adr/0032-one-onnx-runtime-per-environment.md)).
 
 #### Privacy Filter on a GPU

@@ -28,7 +28,6 @@ VOICE_TARGET=""
 case "$PLATFORM" in
     linux/amd64) VOICE_TARGET=linux-x64 ;;
     windows/amd64) VOICE_TARGET=windows-x64 ;;
-    darwin/arm64) VOICE_TARGET=macos-arm64 ;;
 esac
 if [ -n "$VOICE_TARGET" ]; then
     ENGINE="build/voice/voice-engine-$VOICE_TARGET"

@@ -23,7 +23,7 @@ Packaging requires Bash, rsync, Python 3, downloaded uv and the selected CLI bin
 
 Normalized Electron files live in `build/electron/linux-{amd64,arm64}/imprint-ui`, `build/electron/imprint-ui.app` and `build/electron/imprint-ui.exe`. Packaging never substitutes one Linux architecture for the other. Set `REQUIRE_ELECTRON=1` to fail when a desktop shell is missing; without it a local archive may provide the browser dashboard only.
 
-`scripts/validate-release.py` checks runtime files, dashboard JavaScript, CLI/uv architecture and Linux AppImage architecture, and excludes development/user state. Runtime Python dependencies use the hashed locks: `base.lock.txt`, `cpu.lock.txt` (ONNX Runtime's CPU build), at most one GPU build of ONNX Runtime for the Privacy Filter in place of the CPU build's `onnxruntime` (`onnx-cuda.lock.txt`, `onnx-directml.lock.txt`, or `onnx-rocm.lock.txt` with AMD's wheel from `onnx-rocm.json`; [ADR 0122](adr/0122-the-sending-device-filters-on-its-gpu.md)) and one llama.cpp build, `llm.lock.txt` or its GPU build `llm-gpu.lock.txt` ([ADR 0032](adr/0032-one-onnx-runtime-per-environment.md), [ADR 0049](adr/0049-llama-gpu-offload-through-vulkan-wheels.md), [ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)). Refresh them deliberately; uv keeps the pins already present in each output file:
+`scripts/validate-release.py` checks runtime files, dashboard JavaScript, CLI/uv architecture and Linux AppImage architecture, and excludes development/user state. Runtime Python dependencies use the hashed locks: `base.lock.txt`, `cpu.lock.txt` (ONNX Runtime's CPU build), at most one GPU build of ONNX Runtime for the Privacy Filter in place of the CPU build's `onnxruntime` (`onnx-cuda.lock.txt`, `onnx-directml.lock.txt`, or `onnx-rocm.lock.txt` with AMD's wheel from `onnx-rocm.json`; [ADR 0122](adr/0122-the-sending-device-filters-on-its-gpu.md)) and, on Linux and Windows, one llama.cpp build, `llm.lock.txt` or its GPU build `llm-gpu.lock.txt` ([ADR 0032](adr/0032-one-onnx-runtime-per-environment.md), [ADR 0049](adr/0049-llama-gpu-offload-through-vulkan-wheels.md), [ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)). Refresh them deliberately; uv keeps the pins already present in each output file:
 
 ```bash
 uv pip compile requirements/base.txt --universal --python-version 3.12 --generate-hashes -o requirements/base.lock.txt
@@ -37,12 +37,14 @@ done
 
 Setup installs a GPU build with `base` and `cpu` and uv's `--excludes` naming `onnxruntime`, so the CPU build that faster-whisper requires is left out and the venv keeps one ONNX Runtime ([ADR 0032](adr/0032-one-onnx-runtime-per-environment.md)). AMD publishes `onnxruntime-migraphx` only at `repo.radeon.com/rocm/manylinux/rocm-rel-<ROCm version>/`, one wheel per ROCm release and none on PyPI. `requirements/onnx-rocm.json` pins the cp312 wheel's URL and SHA-256 per ROCm release (`7.2.0` for the `rocm-rel-7.2` folder); add a release by downloading its wheel and recording its digest. Older ROCm releases only have `onnxruntime_rocm` builds of ONNX Runtime 1.21–1.22, whose ROCm provider upstream has since removed, and are not pinned. Keep every NVIDIA pin in `onnx-cuda.txt` at a version with both win_amd64 and manylinux x86_64 wheels.
 
-The base interpreter is managed Python 3.12. Base/CPU/LLM locks enforce hashes; local source-build paths (platforms without a prebuilt llama.cpp wheel) still require separate reproducibility work and a C/C++ toolchain at install time. macOS installs the wheels the `Build llama.cpp wheels for macOS` workflow builds from the locked source and publishes as the prerelease `llama-cpp-python-v<version>` ([ADR 0090](adr/0090-macos-installs-llama-cpp-wheels-built-here.md)). To change the binding's version, update `llm.txt` and `llm-gpu.txt`, lock the new source, run that workflow with the version, then pin its wheels and lock again. uv and Qdrant archives are verified against `requirements/runtime-manifest.json`; unknown versions require a manifest update or an explicitly managed binary. Release install/update verifies `SHA256SUMS`. Model downloads are separate. An installer with bundled uv still needs a network for first-run downloads; it is not an offline distribution.
+The base interpreter is managed Python 3.12. Apple Silicon installs the hash-locked MLX packages in `requirements/mlx.lock.txt` for macOS 14+. Refresh that lock with `MACOSX_DEPLOYMENT_TARGET=14.0 uv pip compile --python-version 3.12 --python-platform aarch64-apple-darwin --generate-hashes -c requirements/base.lock.txt -c requirements/cpu.lock.txt requirements/mlx.txt -o requirements/mlx.lock.txt`. Linux and Windows use the existing llama.cpp locks. [ADR 0404](adr/0404-apple-silicon-models-run-on-mlx.md)
+
+uv and Qdrant archives are verified against `requirements/runtime-manifest.json`; unknown versions require a manifest update or an explicitly managed binary. Release install/update verifies `SHA256SUMS`. Model downloads are separate. An installer with bundled uv still needs a network for first-run downloads; it is not an offline distribution.
 
 The smaller [LFM audio experiment](lfm-audio-prototype.md) uses explicitly downloaded native CPU artifacts, with model/runner SHA256 digests in `runtime-manifest.json` (ADR 0042). It adds no Python profile dependencies, implicit model download or supported installer target. Keep its runtime cache and private speech exports outside release sources.
 
 The [live Echo companion](live-voice.md) has a separate explicit source-build
-command for Windows x64, macOS on Apple silicon (13+) and Linux x64. It shares
+command for Windows x64, macOS on Apple silicon (14+) and Linux x64. It shares
 portable GGUF weights and verifies the patched native worker, without downloading
 the historical Linux CLI on other operating systems. Windows builds need CMake
 and Visual Studio C++ Build Tools; Macs need CMake and Xcode Command Line Tools.
@@ -170,7 +172,7 @@ The relay Dockerfile accepts `--build-arg VERSION=vX.Y.Z`. See [Docker](docker.m
 
 ## Desktop compatibility
 
-Electron is pinned to 45.0.0. The macOS desktop app/pkg now requires macOS 13, recorded in [ADR 0007](adr/0007-verified-runtime-and-desktop-baseline.md). This is an explicit compatibility change from the old installer metadata. Native signing/notarization and OS execution remain required before declaring a release validated.
+Electron is pinned to 45.0.0. The Apple Silicon app/pkg requires macOS 14 for MLX. [ADR 0404](adr/0404-apple-silicon-models-run-on-mlx.md) Native signing/notarization and OS execution remain required before declaring a release validated.
 
 ## Full runtime container
 
@@ -214,7 +216,7 @@ fixtures; run it on each target before declaring platform execution validated.
 ## Bundled Echo speech engine
 
 Release packaging requires native `voice-engine-*` artifacts from the reusable
-`voice-engine.yml` workflow for Linux x64, Windows x64 and Apple silicon macOS.
+`voice-engine.yml` workflow for Linux x64 and Windows x64. Apple Silicon uses the locked MLX Audio packages.
 Linux builds run in manylinux_2_28 and link the C++/GCC runtime statically. Model
 weights are excluded; engine source, integrity metadata and notices are included.
 Archive staging verifies target architecture, fingerprints and executability.
@@ -238,8 +240,7 @@ prove managed setup does not discover developer tools. See
 ## macOS laptop runners
 
 Trusted push/manual macOS jobs run on the owner's Apple silicon laptop instead of
-hosted macOS: native CI, bundled voice engines, native voice checks, macOS installer
-packaging, Electron packaging and the llama.cpp wheel. Each job runs in its own
+hosted macOS: native CI, native voice checks, macOS installer packaging and Electron packaging. Each job runs in its own
 disposable Tart VM ([ADR 0115](adr/0115-apple-silicon-jobs-run-in-disposable-tart-vms.md)).
 Pull requests run no macOS jobs ([ADR 0112](adr/0112-ci-runs-on-the-owners-machines.md));
 the other runners are described in [CI runners](ci-runners.md). There are no Intel

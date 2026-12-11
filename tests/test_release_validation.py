@@ -78,6 +78,8 @@ class ReleaseValidationTests(unittest.TestCase):
         for rel in ('imprint/__main__.py', 'imprint/desktop_server.py', 'imprint/wsl_bridge.py', 'imprint/wsl_paths.py', 'requirements/base.txt', 'requirements/base.lock.txt', 'requirements/cpu.txt', 'requirements/cpu.lock.txt',
                     'requirements/llm.txt', 'requirements/llm.lock.txt',
                     'requirements/llm-gpu.txt', 'requirements/llm-gpu.lock.txt',
+                    'requirements/mlx.txt', 'requirements/mlx.lock.txt',
+                    'imprint/mlx_runtime.py', 'imprint/voice_mlx.py', 'imprint/embedding_migration.py',
                     'requirements/kreuzberg.txt', 'requirements/kreuzberg.lock.txt',
                     'requirements/onnx-cuda.txt', 'requirements/onnx-cuda.lock.txt',
                     'requirements/onnx-directml.txt', 'requirements/onnx-directml.lock.txt',

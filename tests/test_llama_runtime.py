@@ -10,9 +10,12 @@ import weakref
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import llama_cpp
+from imprint import config, llama_runtime, mlx_runtime
 
-from imprint import config, llama_runtime
+if mlx_runtime.enabled():
+    raise unittest.SkipTest("The Apple Silicon runtime uses MLX")
+
+import llama_cpp
 from imprint.llama_runtime import Gpu
 
 # An RTX 4080 Laptop listed after a GTX 1060, as Vulkan enumerates them on the

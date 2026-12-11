@@ -24,6 +24,7 @@ from test_chat_stream import call_chunk, remote_provider, text_chunk, tool
 from test_lfm_audio import wav_bytes
 
 
+@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class VoiceBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -891,6 +892,7 @@ class VoiceRunsToCompletionTests(unittest.TestCase):
             self.assertFalse(wake.stop_phrase(text), text)
 
 
+@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class VoiceValidationTests(unittest.IsolatedAsyncioTestCase):
     async def test_audio_window_waits_for_playback_and_rejects_invented_progress(self):
         window = voice.PlaybackWindow()
@@ -1018,6 +1020,7 @@ class VoiceChatPolicyTests(unittest.TestCase):
                                    "set_timer", "schedule_job", "schedule_prompt", "list_reminders", "cancel_reminder"])
 
 
+@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class LiveRuntimeIntegrityTests(unittest.TestCase):
     @patch.object(voice_runtime, "target", return_value="linux-x64")
     def test_worker_verification_rejects_binary_source_and_patch_drift(self, _target):

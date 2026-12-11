@@ -103,7 +103,10 @@ jobs:
         shell: pwsh
         run: ./scripts/test-windows-launcher.ps1
       - run: go build -o build/ .
-      - run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/llm.lock.txt
+      - if: runner.os != 'macOS'
+        run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/llm.lock.txt
+      - if: runner.os == 'macOS'
+        run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/mlx.lock.txt
       - run: python -m pip check
       # Parallel workers, packed by scripts/test-durations.json (ADR 0333). Each runs with
       # faulthandler, so a crash or a hang prints every thread's Python stack.

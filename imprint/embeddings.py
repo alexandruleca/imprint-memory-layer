@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 from huggingface_hub import hf_hub_download
 
-from . import config
+from . import config, mlx_runtime
 
 _model = None
 _on_gpu = False
@@ -87,6 +87,12 @@ def _load(download: bool = True):
     with _lock:
         if _model is not None:
             return _model
+        if mlx_runtime.enabled():
+            _model = mlx_runtime.EmbeddingModel(download=download)
+            _on_gpu = _model.on_gpu
+            if config.DEVICE == "gpu" and not _on_gpu:
+                print("imprint: MLX Metal is unavailable; embedding on the CPU", file=sys.stderr)
+            return _model
         path = _model_file(download)
         from . import model_profiles as profiles
         if (config.MODEL_NAME, config.MODEL_REVISION, config.MODEL_FILE) == (profiles.EMBEDDING_REPO, profiles.EMBEDDING_REVISION, profiles.EMBEDDING_FILE):
@@ -134,8 +140,11 @@ def _embed_raw(texts: list[str], *, download: bool = True) -> np.ndarray:
     """Embed texts into L2-normalized vectors (dimension per config.EMBEDDING_DIM)."""
     with _lock:
         model = _load(download)
-        raw = np.array(model.embed([_fit(model, text) for text in texts], normalize=False, truncate=False),
-                       dtype=np.float32)
+        if mlx_runtime.enabled():
+            raw = model.embed(texts)
+        else:
+            raw = np.array(model.embed([_fit(model, text) for text in texts], normalize=False, truncate=False),
+                           dtype=np.float32)
     if raw.ndim != 2 or len(raw) != len(texts):
         raise ValueError(f"Invalid embedding output {raw.shape} for {len(texts)} inputs")
     if config.MODEL_FAMILY == "qwen3" and 32 <= config.EMBEDDING_DIM <= raw.shape[-1]:

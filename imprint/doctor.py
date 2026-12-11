@@ -41,7 +41,18 @@ def _onnx_runtime_check() -> tuple[str, bool, str, str]:
 
 def _embedding_device_check() -> tuple[str, bool, str, str]:
     """Where llama.cpp runs embeddings here (ADR 0086)."""
-    from . import config, llama_runtime
+    from . import config, llama_runtime, mlx_runtime
+    if mlx_runtime.enabled():
+        key = 'runtime:embedding-device'
+        try:
+            metal = mlx_runtime.check()
+        except (ImportError, OSError, RuntimeError) as error:
+            return key, False, f'MLX does not load: {error}', 'Run imprint bootstrap --non-interactive.'
+        if config.DEVICE == 'cpu':
+            return key, True, 'MLX CPU (model.device cpu)', ''
+        if metal:
+            return key, True, 'MLX GPU (Apple Silicon)', ''
+        return key, config.DEVICE != 'gpu', 'MLX CPU (Metal unavailable)', ''
     try:
         available = llama_runtime.gpus()
         gpu = llama_runtime.choose(str(config.GPU_DEVICE), available)

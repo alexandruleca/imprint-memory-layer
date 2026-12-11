@@ -980,3 +980,9 @@ Executed on Linux x64: `go vet ./...`, `go test ./...` and the touched Python
 tests (release validation, voice targets, downloads, ADR records). Not executed:
 `install.sh` on an Intel Mac or under Rosetta, the arm64-only Electron build and
 `.pkg` on the Apple silicon runner, and a full release run without the Intel jobs.
+
+## Apple Silicon MLX migration
+
+The macOS 14/ARM64 Python 3.12 lock resolved with hash enforcement and binary-only dependencies. On Linux x86_64, MLX's CPU backend loaded the pinned Qwen embedding checkpoint, produced normalized 1024-dimensional vectors, and returned text and schema-constrained JSON from the pinned Qwen3.5 helper. The pinned LFM2.5 Audio checkpoint streamed PCM and transcribed the generated speech through the authenticated worker. A disposable Linux Qdrant v1.17.1 collection retained its point IDs and payloads through a deliberately interrupted migration and retry.
+
+The macOS package smoke now checks structured chat and exercises in-place reindexing against native Qdrant. The Native voice workflow provisions and exercises the MLX speech worker on macOS. Native installer execution, Metal inference and comparative speed remain unverified for this change. [ADR 0404](adr/0404-apple-silicon-models-run-on-mlx.md) · [ADR 0405](adr/0405-reindex-apple-silicon-workspaces-in-place.md)

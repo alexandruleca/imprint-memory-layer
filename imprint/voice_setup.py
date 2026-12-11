@@ -14,10 +14,10 @@ import subprocess
 import sys
 import threading
 
-from . import config, config_schema, lfm_audio, voice_runtime, voice_bundle
+from . import config, config_schema, lfm_audio, voice_runtime, voice_bundle, mlx_runtime, voice_mlx
 from .voice_memory import VoiceMemoryError
 
-TOTAL_BYTES = sum(size for name, size in lfm_audio.ASSETS.items() if name != lfm_audio.ARCHIVE)
+TOTAL_BYTES = voice_mlx.TOTAL_BYTES if mlx_runtime.enabled() else sum(size for name, size in lfm_audio.ASSETS.items() if name != lfm_audio.ARCHIVE)
 STAGES = {"checking", "verifying", "downloading", "engine", "preparing", "building", "finishing"}
 
 
@@ -27,6 +27,12 @@ def runtime_root() -> Path:
 
 
 def prerequisites(root: Path) -> str | None:
+    if mlx_runtime.enabled():
+        try:
+            mlx_runtime.check()
+        except (ImportError, OSError, RuntimeError) as error:
+            raise VoiceMemoryError("MLX is unavailable. Run imprint bootstrap.") from error
+        return "disk" if shutil.disk_usage(root).free < voice_mlx.TOTAL_BYTES else None
     if voice_bundle.available():
         voice_bundle.verify()
         return "disk" if shutil.disk_usage(root).free < 2_000_000_000 else None
@@ -104,7 +110,7 @@ def run_worker(root: Path, job_id: str) -> int:
                 emit({"stage": "blocked", "problem": problem})
                 return 2
             with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
-                if voice_bundle.available():
+                if not mlx_runtime.enabled() and voice_bundle.available():
                     voice_bundle.install(root, progress=emit, download_prefix=f".voice-{job_id}-")
                 else:
                     voice_runtime.install(root, jobs=min(4, os.cpu_count() or 1), progress=emit,
@@ -117,7 +123,7 @@ def run_worker(root: Path, job_id: str) -> int:
         emit({"stage": "blocked", "problem": "in_use"})
     except subprocess.CalledProcessError:
         emit({"stage": "error", "problem": "build"})
-    except (OSError, ValueError, VoiceMemoryError, subprocess.TimeoutExpired):
+    except (ImportError, OSError, ValueError, VoiceMemoryError, subprocess.TimeoutExpired):
         emit({"stage": "error", "problem": "download"})
     return 1
 
@@ -132,7 +138,7 @@ class Setup:
         with self.lock:
             return {**self.state, "busy": self.process is not None,
                     "installed": voice_runtime.installed(runtime_root()),
-                    "bundled_engine": voice_bundle.available(),
+                    "bundled_engine": mlx_runtime.enabled() or voice_bundle.available(),
                     "supported": voice_runtime.supported(), "platform": sys.platform}
 
     def start(self) -> dict:

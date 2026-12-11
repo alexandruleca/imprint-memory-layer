@@ -18,24 +18,14 @@ jobs:
             target: linux-x64
           - os: windows-latest
             target: windows-x64
-          - os: macos-latest
-            target: macos-arm64
     # Every job runs on the owner's machines (ADR 0112).
     runs-on: >-
-      ${{ fromJSON('{"ubuntu-latest": ["self-hosted", "linux", "x64"], "ubuntu-24.04-arm": ["imprint-arm64"], "windows-latest": ["self-hosted", "windows", "x64", "imprint-windows"], "macos-latest": ["self-hosted", "macOS", "ARM64", "imprint-apple-silicon"]}')[matrix.os] }}
+      ${{ fromJSON('{"ubuntu-latest": ["self-hosted", "linux", "x64"], "ubuntu-24.04-arm": ["imprint-arm64"], "windows-latest": ["self-hosted", "windows", "x64", "imprint-windows"]}')[matrix.os] }}
     env:
       PYTHONPATH: .
     steps:
       - uses: actions/checkout@v4
-      - name: Isolated Python on the laptop
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          python3.12 -m venv "$RUNNER_TEMP/imprint-python"
-          echo "$RUNNER_TEMP/imprint-python/bin" >> "$GITHUB_PATH"
-          echo "VIRTUAL_ENV=$RUNNER_TEMP/imprint-python" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
-        if: runner.os != 'macOS'
         with:
           python-version: '3.12'
       - name: Configure Windows compiler

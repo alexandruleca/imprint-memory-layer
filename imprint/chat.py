@@ -42,9 +42,16 @@ _llama_import_error: str | None = None
 
 
 def _llama() -> Any:
-    """The llama.cpp binding, or None when it does not load. Every
-    installation has it (ADR 0086), so None means a damaged one."""
+    """The installed local model runtime, or None when its imports fail."""
     global llama_cpp, _llama_import_error
+    from . import mlx_runtime
+    if mlx_runtime.enabled():
+        try:
+            mlx_runtime.check()
+        except (ImportError, OSError, RuntimeError) as error:
+            _llama_import_error = str(error)
+            return None
+        return mlx_runtime
     if llama_cpp is None:
         try:
             import llama_cpp as module  # type: ignore
@@ -597,6 +604,14 @@ def _model_source() -> dict:
     custom GGUF, kept in its own folder per repository."""
     from . import config_schema as schema
     choice = _cfg("chat.local_model") or schema.CHAT_MODEL_DEFAULT
+    from . import mlx_runtime
+    if mlx_runtime.enabled() and choice in (schema.CHAT_MODEL_DEFAULT, schema.CHAT_MODEL_MOE):
+        explicit = _cfg("chat.model_path") if choice == schema.CHAT_MODEL_DEFAULT else None
+        repo, revision = mlx_runtime.MOE if choice == schema.CHAT_MODEL_MOE else mlx_runtime.HELPER
+        if choice == schema.CHAT_MODEL_DEFAULT and _cfg("chat.model_repo") != profiles.HELPER_REPO:
+            repo, revision = _cfg("chat.model_repo"), "main"
+        return {"choice": choice, "repo": repo, "revision": revision, "file": "Safetensors",
+                "path": explicit or None, "local": None}
     if choice == schema.CHAT_MODEL_DEFAULT:
         explicit = _cfg("chat.model_path")
         return {"choice": choice, "repo": _cfg("chat.model_repo"), "file": _cfg("chat.model_file"),
@@ -606,6 +621,9 @@ def _model_source() -> dict:
                 "path": None, "local": profiles.CHAT_MOE_FILE}
     if os.path.isabs(choice) or ntpath.isabs(choice):
         return {"choice": choice, "repo": "", "file": Path(choice).name, "path": choice, "local": None}
+    if mlx_runtime.enabled() and not choice.lower().endswith(".gguf"):
+        return {"choice": choice, "repo": choice, "revision": "main", "file": "Safetensors",
+                "path": None, "local": None}
     owner, name, file = choice.split("/", 2)
     return {"choice": choice, "repo": f"{owner}/{name}", "file": file, "path": None,
             "local": f"{owner}--{name}/{file}"}
@@ -614,9 +632,17 @@ def _model_source() -> dict:
 def _resolve_local_model_path() -> tuple[Path | None, str | None]:
     """Resolve where the model SHOULD live without downloading.
     Returns (path, error). path may not yet exist."""
+    from . import mlx_runtime
+
     source = _model_source()
     if source["path"]:
+        if mlx_runtime.enabled() and source["path"].lower().endswith(".gguf"):
+            return None, "Apple Silicon chat requires a Safetensors model directory"
         return Path(source["path"]), None
+    if mlx_runtime.enabled() and "revision" not in source:
+        return None, "Apple Silicon chat requires an MLX model repository or a Safetensors directory"
+    if "revision" in source:
+        return mlx_runtime.model_path(source["repo"], source["revision"]), None
     if not source["local"]:
         return None, "chat.model_file is empty"
     return _models_dir() / source["local"], None
@@ -624,8 +650,7 @@ def _resolve_local_model_path() -> tuple[Path | None, str | None]:
 
 def download_model(progress_cb: Callable[[int, int], None] | None = None,
                    ) -> tuple[Path | None, str | None]:
-    """Download the configured GGUF directly from HF resolve URL with
-    incremental progress reported via progress_cb(downloaded, total).
+    """Download the configured model and report progress as downloaded bytes.
 
     Returns (final_path, error)."""
     target, err = _resolve_local_model_path()
@@ -638,6 +663,9 @@ def download_model(progress_cb: Callable[[int, int], None] | None = None,
     if source["path"]:
         return None, f"model_path does not exist: {target}"
     try:
+        if "revision" in source:
+            from .mlx_runtime import snapshot
+            return snapshot(source["repo"], source["revision"], target, progress=progress_cb), None
         from .local_llm import download
         return download(source["repo"], source["file"], target, progress_cb), None
     except Exception as exc:
@@ -709,7 +737,7 @@ def _release_chat_model(path: Path | None) -> None:
 # every chat stream that needs it follows the job's events. A stream that
 # closes never interrupts the job, which other chats may be following.
 
-_BINDING_BROKEN = "llama.cpp does not load ({}). Run: imprint bootstrap --non-interactive"
+_BINDING_BROKEN = "The local model runtime does not load ({}). Run: imprint bootstrap --non-interactive"
 
 class _Provisioning:
     def __init__(self) -> None:
@@ -810,7 +838,8 @@ def status() -> dict:
     installed = _llama() is not None
     broken = None if installed else _BINDING_BROKEN.format(_llama_import_error)
     source = _model_source()
-    path, _ = _resolve_local_model_path()
+    path, path_error = _resolve_local_model_path()
+    broken = broken or path_error
     loaded = _llm is not None and path == _llm_path
     if source["path"]:
         p = Path(source["path"])
@@ -851,8 +880,10 @@ def _local_format(llm: Any) -> tuple[tool_formats.Format | None, str | None]:
             raise ValueError(f"unknown chat.tool_format: {choice}")
         return tool_formats.FORMATS[choice], None
     formatter = llm._imprint_formatter
-    fmt = tool_formats.detect(lambda messages, tools: formatter(messages=messages, tools=tools).prompt,
-                              formatter.eos_token)
+    eos = getattr(formatter, "eos_token", None)
+    if eos is None:
+        eos = llm.tokenizer.eos_token or ""
+    fmt = tool_formats.detect(lambda messages, tools: formatter(messages=messages, tools=tools).prompt, eos)
     if fmt is None:
         return None, ("This model's chat template writes tool calls in no format Imprint recognizes, so this chat "
                       "runs without memory tools. If the model can call tools, choose its format in Settings, "

@@ -28,10 +28,7 @@ show_error() {
     echo "[x] $title: $msg" >&2
 }
 
-# The profile picks llama.cpp's build, which runs embeddings and the local
-# LLM. "auto" keeps the GPU build (Metal on macOS) when llama.cpp finds a GPU
-# and installs the CPU build otherwise (ADR 0049, 0086), so first-run setup
-# asks nothing.
+# Apple Silicon uses the MLX runtime provisioned by bootstrap.
 PROFILE=auto
 
 run_bootstrap_in_window() {
@@ -85,7 +82,7 @@ fi
 # would otherwise send us straight to `ui open`, which then fails with
 # "venv not found". Gate the sentinel on the venv actually existing.
 VENV_PY="$WRITABLE_HOME/.venv/bin/python"
-if [ ! -f "$SENTINEL" ] || [ ! -x "$VENV_PY" ]; then
+if [ ! -f "$SENTINEL" ] || [ ! -x "$VENV_PY" ] || ! "$VENV_PY" -c 'import mlx.core, mlx_lm, mlx_audio' >/dev/null 2>&1; then
     [ -f "$SENTINEL" ] && rm -f "$SENTINEL"
     # run_bootstrap_in_window execs the helper (replacing this process) or
     # opens Terminal.app as fallback, then exits.

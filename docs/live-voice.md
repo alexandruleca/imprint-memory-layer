@@ -40,13 +40,9 @@ offline exports from the [earlier CLI](lfm-audio-prototype.md) remain separate.
 ## First-time setup in Imprint
 
 Open **Voice** or turn on **Floating Echo**. If the speech files are missing,
-**Set up Echo, once** shows the approximately **1.07 GB** English model download
-and the **2 GB** of free space needed during setup in a release installation.
+**Set up Echo, once** shows the English model download size. It is approximately **1.8 GB** on Apple Silicon and **1.07 GB** on Windows and Linux.
 Choose **Download & set up Echo** to begin. Opening the page never starts a download
-automatically. The native speech engine is included: no CMake or C++ compiler is
-needed. Imprint verifies the engine before downloading the models. Damaged engine
-files produce an update/reinstall message. Developer checkouts without an engine
-bundle retain the source-build path and need CMake, a compiler and 4 GB free space.
+automatically. Apple Silicon uses the MLX runtime provisioned at bootstrap. Windows and Linux releases include a verified native speech worker. Windows and Linux developer checkouts can build the worker with CMake, a C++ compiler and 4 GB free space.
 [ADR 0047](adr/0047-bundled-private-voice-engine.md) records the release policy.
 
 The UI shows actual downloaded model bytes and verification, followed by engine
@@ -117,27 +113,15 @@ To return to the default voice backend, run `imprint config reset voice.tts_back
 If an asset is missing or damaged, rerun the model install command.
 [The runtime decision](adr/0400-echo-can-speak-with-an-optional-cpu-model.md) records dependency and packaging details.
 
+## Echo on Apple Silicon
+
+Echo uses MLX Audio on macOS 14+. **Set up voice** downloads a revision-pinned LFM2.5 Audio Safetensors checkpoint and reuses the already provisioned MLX runtime. An existing GGUF download stays in the voice cache. The MLX worker serves the same authenticated private loopback stream and exits when its owner closes the lifetime pipe. [ADR 0404](adr/0404-apple-silicon-models-run-on-mlx.md)
+
 ## Build the optional speech runtime manually
 
-Platform follow-up ([ADR 0044](adr/0044-native-desktop-voice-platforms.md)) adds
-native source builds for Windows x64 and macOS on Apple silicon (Intel Macs are not
-supported, [ADR 0111](adr/0111-intel-macs-are-not-supported.md)). The developer source
-installer downloads portable weights without the Linux CLI archive, builds
-per-target executables and verifies their target/source/build fingerprints.
-Release installations use the prebuilt engine described above.
-Executed native results and remaining manual gates are recorded in
-[platform validation](platform-validation.md#native-echo-and-transparent-desktop-2026-10-24).
+Source builds of the private llama.cpp worker are available for Windows x64 and Linux x64, including WSL2. On Windows, use CMake and Visual Studio C++ Build Tools (x64). Apple Silicon installs the MLX checkpoint through the same command using its configured Imprint Python. [ADR 0044](adr/0044-native-desktop-voice-platforms.md)
 
-On Windows use CMake and Visual Studio C++ Build Tools (x64); on macOS use CMake
-and Xcode Command Line Tools, with macOS 13 or later. Run the same command below
-using the native Python executable. Windows paths such as `C:\imprint-voice`
-can avoid excessively long build paths. CPU builds do not require CUDA or Metal.
-
-The live speech worker has native CPU targets for **Windows x64, macOS on Apple
-silicon (13+), and Linux x64 including WSL2**. Platform validation records
-executed results separately from enabled targets.
-There is no PyTorch dependency and no implicit model download on Start conversation. Install a
-C++ compiler and CMake, then from the repository root run:
+There is no PyTorch dependency and no implicit model download on Start conversation. For a Windows or Linux source build, install a C++ compiler and CMake. From the repository root run:
 
 ```bash
 /path/to/imprint-python -m imprint.voice_runtime \
@@ -163,7 +147,7 @@ imprint config set voice.runtime_dir "$HOME/Library/Caches/Imprint/voice"
 verified 1.07 GB Q4 weights from the offline experiment, downloads a hash-pinned
 source archive, applies Imprint's private-worker patch and builds a static native
 speech server in a per-platform directory. It handles Windows `.exe`/Release
-output and explicit macOS architectures. Source patches always use UTF-8.
+output. Source patches always use UTF-8.
 Compiler/system-library requirements are local build dependencies,
 not additions to Imprint's base Python profile. The source/build cache can be
 several hundred MB. Notices remain in that cache. Model licensing remains Liquid

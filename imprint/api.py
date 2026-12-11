@@ -214,6 +214,14 @@ def _scheduled_prompt(entry: dict) -> dict:
 @app.on_event("startup")
 async def _start_queue_dispatcher():
     job_queue.recover_on_startup()
+    from . import embedding_migration
+    if embedding_migration.supported():
+        async def schedule_reindex():
+            try:
+                await asyncio.to_thread(embedding_migration.schedule)
+            except Exception as error:
+                print(f"[imprint] could not schedule embedding reindex: {error}", file=sys.stderr)
+        asyncio.create_task(schedule_reindex())
     # The first start with the two dashboards chooses one for this installation (ADR 0182).
     from . import ui_mode
     try:

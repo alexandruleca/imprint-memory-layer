@@ -26,6 +26,7 @@ def get_data_dir() -> Path:
 #   env var > data/config.json > hardcoded default
 from .config_schema import resolve as _resolve
 from . import model_profiles as _profiles
+from . import mlx_runtime
 
 
 def _get(key: str):
@@ -36,11 +37,23 @@ def _get(key: str):
 # ── Embedding model ─────────────────────────────────────────────
 MODEL_NAME = _get("model.name")
 DEVICE = str(_get("model.device")).lower()
-MODEL_FAMILY = _profiles.family(MODEL_NAME)
 _revision_raw = _get("model.revision")
-MODEL_REVISION = (_profiles.EMBEDDING_REVISION if MODEL_NAME == _profiles.EMBEDDING_REPO else "main") if _revision_raw == "auto" else _revision_raw
-# A custom model repo names its GGUF file; there is no file to guess.
 _model_file_raw = _get("model.file")
+if (mlx_runtime.enabled() and MODEL_NAME == _profiles.EMBEDDING_REPO
+        and _revision_raw in ("auto", _profiles.EMBEDDING_REVISION)
+        and _model_file_raw in ("auto", _profiles.EMBEDDING_FILE)):
+    MODEL_NAME = mlx_runtime.EMBEDDING[0]
+    _revision_raw, _model_file_raw = "auto", "auto"
+MODEL_FAMILY = _profiles.family(MODEL_NAME)
+if _revision_raw != "auto":
+    MODEL_REVISION = _revision_raw
+elif mlx_runtime.enabled() and MODEL_NAME == mlx_runtime.EMBEDDING[0]:
+    MODEL_REVISION = mlx_runtime.EMBEDDING[1]
+elif MODEL_NAME == _profiles.EMBEDDING_REPO:
+    MODEL_REVISION = _profiles.EMBEDDING_REVISION
+else:
+    MODEL_REVISION = "main"
+# A custom GGUF model repo must name its file. MLX uses the checkpoint directory.
 MODEL_FILE = ((_profiles.EMBEDDING_FILE if MODEL_NAME == _profiles.EMBEDDING_REPO else "")
               if _model_file_raw == "auto" else _model_file_raw)
 EMBEDDING_DIM, _dim_source = _resolve("model.dim")
@@ -61,11 +74,14 @@ def shipped_embedding() -> bool:
             and QUERY_INSTRUCTION == _profiles.QUERY_INSTRUCTION)
 
 
-def embedding_identity() -> str:
+def embedding_identity(*, legacy_mlx: bool = False) -> str:
     """Fingerprint vector semantics, including templates and truncation policy."""
-    profile = {"encoder": 2, "repo": MODEL_NAME, "revision": MODEL_REVISION,
+    profile = {"encoder": 3 if mlx_runtime.enabled() else 2, "repo": MODEL_NAME, "revision": MODEL_REVISION,
                "file": MODEL_FILE, "dim": EMBEDDING_DIM, "seq_length": MAX_SEQ_LENGTH,
                "pooling": POOLING, "instruction": QUERY_INSTRUCTION}
+    if legacy_mlx:
+        profile.update(encoder=2, repo=_profiles.EMBEDDING_REPO, revision=_profiles.EMBEDDING_REVISION,
+                       file=_profiles.EMBEDDING_FILE)
     return hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
 
 # ── Qdrant ──────────────────────────────────────────────────────

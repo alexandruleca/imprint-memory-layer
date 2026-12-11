@@ -241,6 +241,9 @@ def _gpus():
 
 
 def _gpu_devices() -> tuple[Choice, ...]:
+    from . import mlx_runtime
+    if mlx_runtime.enabled():
+        return (Choice("auto", "Apple Silicon", "MLX selects the integrated GPU"),)
     return (Choice("auto", "Auto", "The discrete GPU with the most memory"),
             *(Choice(str(gpu.index), f"{gpu.index}: {gpu.name}",
                      f"{gpu.memory_mb / 1024:.0f} GB" + (", integrated" if gpu.integrated else ""))
@@ -251,7 +254,16 @@ def _embedding_devices() -> tuple[Choice, ...]:
     """What each ``model.device`` value does on this device (ADR 0086), with
     the saved ``model.gpu_device``, as the GPU device field shows it; the
     running server's own copy is read once, at start."""
-    from . import llama_runtime
+    from . import llama_runtime, mlx_runtime
+    if mlx_runtime.enabled():
+        try:
+            available_on_mlx = mlx_runtime.check()
+        except (ImportError, OSError, RuntimeError):
+            available_on_mlx = False
+        return (Choice("auto", "Auto", "Apple Silicon GPU" if available_on_mlx else "CPU"),
+                Choice("cpu", "CPU"),
+                Choice("gpu", "GPU", "Apple Silicon GPU" if available_on_mlx else "",
+                       "" if available_on_mlx else "MLX Metal is unavailable"))
     available = _gpus()
     setting = str(resolve("model.gpu_device")[0])
     gpu = llama_runtime.choose(setting, available)
@@ -313,6 +325,11 @@ def local_chat_model(raw: Any) -> str:
     value = str(raw).strip()
     if value in (CHAT_MODEL_DEFAULT, CHAT_MODEL_MOE):
         return value
+    from . import mlx_runtime
+    if mlx_runtime.enabled() and not value.lower().endswith(".gguf"):
+        if os.path.isabs(value) or re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", value):
+            return value
+        raise ValueError("expected default, qwen3.5-35b-a3b, an absolute MLX model directory or owner/repo")
     if match := _HF_FILE_URL.fullmatch(value.split("?", 1)[0]):
         value = f"{match[1]}/{match[2]}"
     if not value.lower().endswith(".gguf"):
@@ -376,7 +393,7 @@ SETTINGS: list[Setting] = [
     # ── Embedding model ───────────────────────────────────────
     Setting("model.name",       "IMPRINT_MODEL_NAME",       EMBEDDING_REPO,  str,   "HuggingFace embedding model repo"),
     Setting("model.revision",   "IMPRINT_MODEL_REVISION",   "auto",           str,   "HF revision (auto = pinned default export, main for custom repos)", choices=AUTO, custom=True),
-    Setting("model.file",       "IMPRINT_MODEL_FILE",       "auto",           str,   "GGUF file in the model repo (auto = the default model's file)", choices=AUTO, custom=True),
+    Setting("model.file",       "IMPRINT_MODEL_FILE",       "auto",           str,   "GGUF file on Windows or Linux (Apple Silicon uses auto)", choices=AUTO, custom=True),
     Setting("model.device",     "IMPRINT_DEVICE",           "auto",           str,   "Compute device: auto / cpu / gpu (any GPU llama.cpp can use: Vulkan on Windows and Linux, Metal on macOS)",
             choices=_embedding_devices),
     Setting("model.dim",        "IMPRINT_EMBEDDING_DIM",    EMBEDDING_DIM,    embedding_dimensions, "Embedding vector dimension, 1 to 65536 (known model defaults inferred unless overridden)"),
@@ -426,7 +443,7 @@ SETTINGS: list[Setting] = [
     # ── Tagger local model (llama-cpp) ───────────────────────
     Setting("tagger.local.model_repo",   "IMPRINT_TAGGER_MODEL_REPO",       HELPER_REPO,                    str,  "HF repo for local tagger GGUF"),
     Setting("tagger.local.model_file",   "IMPRINT_TAGGER_MODEL_FILE",       HELPER_FILE,                    str,  "GGUF filename within repo"),
-    Setting("tagger.local.model_path",   "IMPRINT_TAGGER_MODEL_PATH",       "",                              str,  "Absolute path to GGUF (overrides repo/file)"),
+    Setting("tagger.local.model_path",   "IMPRINT_TAGGER_MODEL_PATH",       "",                              str,  "Absolute path to GGUF or, on Apple Silicon, an MLX model directory (overrides repo/file)"),
     Setting("tagger.local.n_ctx",        "IMPRINT_TAGGER_N_CTX",            8192,                            int,  "Tagger model context window tokens"),
     Setting("tagger.local.n_gpu_layers", "IMPRINT_TAGGER_N_GPU_LAYERS",     -1,                              int,  "GPU layers to offload (-1 = all)", choices=GPU_LAYERS, custom=True),
 
@@ -499,7 +516,7 @@ SETTINGS: list[Setting] = [
             choices=_chat_models, custom=True),
     Setting("chat.model_repo",     "IMPRINT_CHAT_MODEL_REPO",     HELPER_REPO,                      str,   "HF repo for GGUF auto-download (local provider)"),
     Setting("chat.model_file",     "IMPRINT_CHAT_MODEL_FILE",     HELPER_FILE,                      str,   "GGUF filename within repo (local provider)"),
-    Setting("chat.model_path",     "IMPRINT_CHAT_MODEL_PATH",     "",                               str,   "Absolute path to GGUF (overrides repo/file, local provider)"),
+    Setting("chat.model_path",     "IMPRINT_CHAT_MODEL_PATH",     "",                               str,   "Absolute path to GGUF or, on Apple Silicon, an MLX model directory (overrides repo/file)"),
     Setting("chat.n_ctx",          "IMPRINT_CHAT_N_CTX",          8192,                             int,   "Chat context window tokens"),
     Setting("chat.n_gpu_layers",   "IMPRINT_CHAT_N_GPU_LAYERS",   -1,                               int,   "GPU layers to offload (-1 = all)", choices=GPU_LAYERS, custom=True),
     Setting("chat.max_tokens",     "IMPRINT_CHAT_MAX_TOKENS",     1024,                             int,   "Max tokens per chat response"),

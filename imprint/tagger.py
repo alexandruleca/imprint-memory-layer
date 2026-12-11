@@ -451,10 +451,20 @@ def _resolve_tagger_model_path() -> tuple[Path | None, str | None]:
     explicit = _tagger_cfg("tagger.local.model_path")
     if explicit:
         return Path(explicit), None
+    from . import mlx_runtime
+    if mlx_runtime.enabled():
+        return mlx_runtime.model_path(*_mlx_tagger_source()), None
     fname = _tagger_cfg("tagger.local.model_file")
     if not fname:
         return None, "tagger.local.model_file is empty"
     return _tagger_models_dir() / fname, None
+
+
+def _mlx_tagger_source() -> tuple[str, str]:
+    from . import mlx_runtime, model_profiles
+
+    repo = _tagger_cfg("tagger.local.model_repo")
+    return mlx_runtime.HELPER if repo == model_profiles.HELPER_REPO else (repo, "main")
 
 
 def _download_tagger_model() -> tuple[Path | None, str | None]:
@@ -468,6 +478,9 @@ def _download_tagger_model() -> tuple[Path | None, str | None]:
     if _tagger_cfg("tagger.local.model_path"):
         return None, f"tagger model_path does not exist: {target}"
     try:
+        from . import mlx_runtime
+        if mlx_runtime.enabled():
+            return mlx_runtime.snapshot(*_mlx_tagger_source(), target), None
         from .local_llm import download
         return download(_tagger_cfg("tagger.local.model_repo"), _tagger_cfg("tagger.local.model_file"), target), None
     except Exception as exc:
@@ -480,12 +493,16 @@ def _load_tagger_model() -> tuple[Any, str | None]:
     if _tagger_llm is not None:
         return _tagger_llm, None
 
+    from . import mlx_runtime
     try:
-        import llama_cpp  # type: ignore
-        from imprint import _llama_compat
-        _llama_compat.apply()
-    except ImportError as e:
-        return None, f"llama.cpp does not load ({e}). Run: imprint bootstrap --non-interactive"
+        if mlx_runtime.enabled():
+            mlx_runtime.check()
+        else:
+            import llama_cpp
+            from . import _llama_compat
+            _llama_compat.apply()
+    except (ImportError, OSError, RuntimeError) as error:
+        return None, f"The local model runtime does not load ({error}). Run: imprint bootstrap --non-interactive"
 
     with _tagger_llm_lock:
         if _tagger_llm is not None:
@@ -505,7 +522,7 @@ def _load_tagger_model() -> tuple[Any, str | None]:
         try:
             from .local_llm import load
             from . import model_profiles as profiles
-            pin = None if _tagger_cfg("tagger.local.model_path") else profiles.pinned(
+            pin = None if mlx_runtime.enabled() or _tagger_cfg("tagger.local.model_path") else profiles.pinned(
                 _tagger_cfg("tagger.local.model_repo"), _tagger_cfg("tagger.local.model_file"))
             _tagger_llm = load(path, n_ctx, n_gpu, expected_sha256=pin[1] if pin else None)
         except Exception as e:

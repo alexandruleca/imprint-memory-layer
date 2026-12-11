@@ -115,7 +115,7 @@ def require_signed_bundle(bundle: Path, arch: str) -> None:
 def validate(root: Path, platform: str, *, require_voice: bool = False) -> None:
     os_name, arch = platform.split('/')
     ext = '.exe' if os_name == 'windows' else ''
-    targets = {'linux/amd64': 'linux-x64', 'windows/amd64': 'windows-x64', 'darwin/arm64': 'macos-arm64'}
+    targets = {'linux/amd64': 'linux-x64', 'windows/amd64': 'windows-x64'}
     engine = root / 'imprint' / 'voice-engine'
     if engine.exists() or (require_voice and platform in targets):
         if platform not in targets:
@@ -136,6 +136,8 @@ def validate(root: Path, platform: str, *, require_voice: bool = False) -> None:
     for rel in ('imprint/__main__.py', 'imprint/desktop_server.py', 'imprint/wsl_bridge.py', 'imprint/wsl_paths.py', 'requirements/base.txt', 'requirements/base.lock.txt', 'requirements/cpu.txt', 'requirements/cpu.lock.txt',
                 'requirements/llm.txt', 'requirements/llm.lock.txt',
                 'requirements/llm-gpu.txt', 'requirements/llm-gpu.lock.txt',
+                'requirements/mlx.txt', 'requirements/mlx.lock.txt',
+                'imprint/mlx_runtime.py', 'imprint/voice_mlx.py', 'imprint/embedding_migration.py',
                 'requirements/kreuzberg.txt', 'requirements/kreuzberg.lock.txt',
                 'requirements/onnx-cuda.txt', 'requirements/onnx-cuda.lock.txt',
                 'requirements/onnx-directml.txt', 'requirements/onnx-directml.lock.txt',

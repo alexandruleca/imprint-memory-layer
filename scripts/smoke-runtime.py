@@ -75,6 +75,23 @@ def main():
             assert client.get('/api/ping', headers={'Origin': 'http://localhost:8420'}).status_code == 403
             assert client.get('/api/ping', headers={'Origin': 'http://127.0.0.1:8420'}).status_code == 200
             print('API health, static dashboard and origin boundary passed')
+        if '--with-mlx-chat' in sys.argv:
+            import json
+            from imprint import chat, local_llm
+
+            llm, error = chat.load_model()
+            assert llm is not None, error
+            schema = {
+                "type": "object",
+                "properties": {"a": {"type": "boolean"}},
+                "required": ["a"],
+                "additionalProperties": False,
+            }
+            reply = local_llm.complete(llm, 'Answer compactly with {"a":true}.', max_tokens=32, schema=schema)
+            assert json.loads(reply) == {"a": True}, reply
+            assert chat._local_format(llm)[0] is not None
+            print('MLX chat, constrained decoding and tool template passed')
+
         if '--with-storage' in sys.argv or '--with-embeddings' in sys.argv:
             from imprint import qdrant_runner
             from qdrant_client import models
@@ -90,6 +107,29 @@ def main():
                 print('Native Qdrant download, startup and write/read passed')
                 if '--with-embeddings' in sys.argv:
                     from imprint import vectorstore
+                    from imprint import config, embedding_migration, mlx_runtime, queue_lock
+                    if mlx_runtime.enabled():
+                        coll = config.collection_name()
+                        client = vectorstore._get_client()
+                        client.create_collection(
+                            coll, vectors_config={config.QDRANT_VECTOR_NAME: models.VectorParams(
+                                size=config.EMBEDDING_DIM, distance=models.Distance.COSINE)},
+                            metadata={"imprint_embedding_identity": config.embedding_identity(legacy_mlx=True)},
+                        )
+                        old_payload = {"content": "A stored manual memory with no source file.", "saved_at": 42}
+                        client.upsert(coll, [models.PointStruct(
+                            id=1, vector={config.QDRANT_VECTOR_NAME: [1.] + [0.] * (config.EMBEDDING_DIM - 1)},
+                            payload=old_payload,
+                        )], wait=True)
+                        descriptor = queue_lock.acquire(embedding_migration.COMMAND, "native-smoke", block=True)
+                        try:
+                            embedding_migration.run()
+                        finally:
+                            queue_lock.release(descriptor)
+                        assert client.retrieve(coll, [1])[0].payload == old_payload
+                        assert client.get_collection(coll).config.metadata["imprint_embedding_identity"] == config.embedding_identity()
+                        print("MLX in-place reindex verified against native Qdrant")
+                        del client
                     memory_id = vectorstore.store('Use native CI runners to validate desktop installers.', project='smoke')
                     hits = vectorstore.search('How should desktop installers be validated?', project='smoke')
                     assert hits and hits[0]['id'] == memory_id, hits
@@ -103,7 +143,7 @@ def main():
                     from imprint import config
                     config.register_workspace('alternate')
                     assert vectorstore.search('rotate_refresh_token_v2', workspace='alternate') == []
-                    print('Default ONNX semantic/hybrid retrieval, exact identifiers, filters, IDs and workspace isolation passed')
+                    print('Default semantic/hybrid retrieval, exact identifiers, filters, IDs and workspace isolation passed')
             finally:
                 from imprint import vectorstore, embeddings
                 vectorstore._close_client()

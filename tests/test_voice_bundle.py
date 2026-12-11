@@ -12,6 +12,7 @@ from imprint import voice_bundle as bundle, voice_runtime as runtime, voice_setu
 from imprint.voice_memory import VoiceMemoryError
 
 
+@patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class VoiceBundleTests(unittest.TestCase):
     def fixture(self, root):
         archive = root / 'live-source.tar.gz'
