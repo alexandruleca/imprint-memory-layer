@@ -72,8 +72,11 @@ class CreateAndPublishTests(ArtifactsTestCase):
         artifacts.publish(first['id'], base=first['latest'], files={'style.css': 'h1{}'}, note='One', actor=AGENT)
         with self.assertRaisesRegex(artifacts.Conflict, 'newer Version'):
             artifacts.publish(first['id'], base=first['latest'], files={'style.css': 'h2{}'}, note='Two', actor=OTHER)
-        with self.assertRaisesRegex(artifacts.Conflict, 'Name the Version you read'):
-            artifacts.publish(first['id'], base='', files={'style.css': 'h2{}'}, note='Two', actor=OTHER)
+        for vague in ('', 'latest', 'LATEST'):
+            with self.subTest(base=vague), self.assertRaisesRegex(artifacts.Conflict, 'Name the Version you read'):
+                artifacts.publish(first['id'], base=vague, files={'style.css': 'h2{}'}, note='Two', actor=OTHER)
+            with self.subTest(base=vague), self.assertRaisesRegex(artifacts.Conflict, 'Name the Version you read'):
+                artifacts.edit(first['id'], base=vague, edits=[{'old': 'Plans', 'new': 'x'}], note='Two', actor=OTHER)
 
     def test_a_change_note_title_and_description_are_required(self):
         with self.assertRaisesRegex(ValueError, 'title is required'):
@@ -107,6 +110,18 @@ class CreateAndPublishTests(ArtifactsTestCase):
             self.make(kind='canvas')
         with self.assertRaisesRegex(ValueError, 'not an image'):
             self.make(files={'notes.md': '# Notes'}, kind='image')
+
+    def test_a_kind_given_stays_while_the_entry_does(self):
+        state = self.make(files={'flow.md': 'graph TD; a-->b'}, kind='diagram')
+        state = artifacts.edit(state['id'], base=state['latest'], edits=[{'old': 'a-->b', 'new': 'a-->c'}],
+                               note='Arrow', actor=AGENT)
+        self.assertEqual(state['kind'], 'diagram')
+        state = artifacts.publish(state['id'], base=state['latest'], files={'notes.txt': 'x'}, note='Notes',
+                                  actor=AGENT)
+        self.assertEqual(state['kind'], 'diagram')
+        state = artifacts.publish(state['id'], base=state['latest'], files={'index.html': '<p></p>'},
+                                  entry='index.html', note='A page now', actor=AGENT)
+        self.assertEqual(state['kind'], 'page')
 
     def test_file_paths_inside_an_artifact_stay_relative_and_plain(self):
         for bad in ('../x.html', '/abs.html', 'a\\b.html', '.hidden/x.html', 'a//b.html', 'a b.html'):
@@ -156,6 +171,23 @@ class ConcurrencyAndPruningTests(ArtifactsTestCase):
 
 
 class PersonOnlyTests(ArtifactsTestCase):
+    def test_a_file_that_cannot_be_removed_yet_leaves_the_change_standing(self):
+        state = self.make()
+        with patch.object(Path, 'unlink', side_effect=PermissionError('in use')), \
+                self.assertLogs('imprint.artifacts.store', 'WARNING'):
+            artifacts.delete(state['id'])  # the change committed before its files were released
+        with self.assertRaisesRegex(LookupError, 'was deleted'):
+            artifacts.get(state['id'])
+
+    def test_only_the_winning_thumbnail_keeps_its_file(self):
+        state = self.make()
+        first, second = PNG + b'1', PNG + b'2'
+        artifacts.set_thumbnail(state['id'], state['latest'], first, actor=AGENT)
+        state = artifacts.set_thumbnail(state['id'], state['latest'], second, actor=OTHER)
+        self.assertEqual(state['versions'][-1]['thumbnail'], F.digest(first))
+        self.assertTrue(store.has_file('default', F.digest(first)))
+        self.assertFalse(store.has_file('default', F.digest(second)))
+
     def test_agents_cannot_delete_keep_or_restore(self):
         state = self.make()
         for action in (lambda: artifacts.delete(state['id'], actor=AGENT),
@@ -208,6 +240,30 @@ class IntakeTests(ArtifactsTestCase):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                 self.make(paths={'x.png': str(local)}, files={'index.html': '<p></p>'}, roots=[str(self.root)])
 
+    def test_a_filesystem_root_or_the_home_folder_is_no_root(self):
+        here = Path(__file__).resolve()
+        repository = here.parents[1]
+        for root in (here.anchor, str(Path.home()), str(Path.home().parent)):
+            with self.subTest(root=root), self.assertRaisesRegex(ValueError, 'outside'):
+                F.read_local(str(here), [root])
+        self.assertEqual(F.read_local(str(here), [str(repository)]), here.read_bytes())
+
+    def test_the_session_roots_are_its_project_folder_and_the_temp_folders(self):
+        with patch('tempfile.gettempdir', return_value='/var/folders/ab/T'):
+            roots = F.session_roots('/work/demo')
+        self.assertEqual(roots[:2], ['/work/demo', '/var/folders/ab/T'])
+        if os.name == 'posix':
+            self.assertIn('/tmp', roots)  # agents write there whatever TMPDIR says
+
+    def test_the_mcp_tool_reads_files_from_the_project_folder_not_the_clients_start_folder(self):
+        from imprint import server
+        with patch.dict(server._session, {'directory': '/', 'project_dir': str(self.root)}, clear=True), \
+                patch.object(artifacts, 'session_roots', wraps=artifacts.session_roots) as roots:
+            text = server.artifact_edit('create', title='Home shot', description=DESCRIPTION,
+                                        paths={'home.png': str(self.root / 'shots' / 'home.png')}, workspace='default')
+        roots.assert_called_once_with(str(self.root))
+        self.assertTrue(text.startswith('Created'), text)
+
     @unittest.skipIf(os.name == 'nt', 'symbolic links need privileges on Windows')
     def test_a_link_inside_the_root_to_a_file_outside_is_refused(self):
         (self.root / 'link.png').symlink_to(self.outside)
@@ -219,6 +275,35 @@ class IntakeTests(ArtifactsTestCase):
             self.make(files={'index.html': '<p></p>', 'app.js': f'const token = "{GITHUB_TOKEN}"'})
         self.assertEqual(artifacts.listing(), [])
         self.assertEqual(self.files_on_disk(), set())
+        with self.assertRaisesRegex(ValueError, r'shot\.png holds what looks like a credential'):
+            self.make(files={'index.html': '<p></p>', 'shot.png': f'token={GITHUB_TOKEN}'})
+        state = self.make(files={'index.html': '<p>token</p>'})
+        with self.assertRaisesRegex(ValueError, 'index.html holds what looks like a credential'):
+            artifacts.edit(state['id'], base=state['latest'], edits=[{'old': 'token', 'new': GITHUB_TOKEN}],
+                           note='Leak', actor=AGENT)
+        self.assertEqual(artifacts.get(state['id'])['number'], 1)
+
+    def test_the_credential_scan_runs_before_the_store_is_locked(self):
+        import sqlite3
+        state = self.make()
+        locked = []
+
+        def scan(texts):
+            probe = sqlite3.connect(config.artifacts_db_path('default'), timeout=0)
+            try:
+                probe.execute('BEGIN IMMEDIATE')
+                probe.execute('ROLLBACK')
+            except sqlite3.OperationalError:
+                locked.append(sorted(texts))
+            finally:
+                probe.close()
+
+        with patch.object(F, 'refuse_credentials', side_effect=scan):
+            state = artifacts.publish(state['id'], base=state['latest'], files={'style.css': 'h1{}'}, note='One',
+                                      actor=AGENT)
+            artifacts.edit(state['id'], base=state['latest'], edits=[{'old': 'Plans', 'new': 'Pricing'}],
+                           note='Two', actor=AGENT)
+        self.assertEqual(locked, [])
 
     def test_limits_on_files_and_versions(self):
         with patch.object(F, 'MAX_FILES', 3), self.assertRaisesRegex(ValueError, 'at most 3'):

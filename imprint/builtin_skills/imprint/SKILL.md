@@ -7,7 +7,7 @@ description: How to use Imprint, the memory this agent shares across sessions, c
 
 Imprint is a local memory server connected to this session. It holds the user's indexed project files, their past conversations from every client they use, the decisions and patterns earlier sessions stored, and facts that change over time. It keeps them per workspace and shares them between the user's paired devices. Its tools carry the server's name: `mcp__imprint__search` in Claude Code, `imprint_search` in OpenCode, `search` on the `imprint` server elsewhere.
 
-Coding-client sessions list ten core tools by default (`search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`). `imprint config set mcp.tools full` and a reconnect bring back the full list. Dispatched sessions and Claude Desktop / OpenClaw registrations keep the full list. The instructions below only name tools available in core.
+Coding-client sessions list twelve core tools by default (`search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`, `artifacts`, `artifact_edit`). `imprint config set mcp.tools full` and a reconnect bring back the full list. Dispatched sessions and Claude Desktop / OpenClaw registrations keep the full list. The instructions below only name tools available in core.
 
 ## Search first
 

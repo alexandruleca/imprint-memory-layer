@@ -1243,7 +1243,7 @@ def artifact_edit(
         return err
     from . import artifacts as artifact_store, artifacts_tool, tasks_tool
     who = tasks_tool.actor(_calling_client(ctx), ws)
-    roots = artifact_store.session_roots(_session.get('directory'))
+    roots = artifact_store.session_roots(_session.get('project_dir'))
     return artifacts_tool.change(action, artifact=artifact, base=base, title=title, description=description,
                                  project=project, kind=kind, entry=entry, files=files, paths=paths, path=path,
                                  edits=edits, note=note, tags=tags, pinned=pinned, thumbnail=thumbnail, actor=who,

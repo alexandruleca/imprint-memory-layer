@@ -136,6 +136,8 @@ def read_local(local: str, roots: list[str]) -> bytes:
     for root in roots:
         try:
             base = Path(native_path(root)).expanduser().resolve(strict=True)
+            if _too_wide(base):
+                continue
             relative = target.relative_to(base)
         except (OSError, ValueError):
             continue
@@ -152,15 +154,32 @@ def read_local(local: str, roots: list[str]) -> bytes:
     raise ValueError(f'{raw} is outside this session\'s project folder and the temp folder')
 
 
-def session_roots(directory: str | None) -> list[str]:
-    """Where a publish may read files from: the session's folder and the
-    temp folders (this system's, and a WSL client's /tmp)."""
+def _too_wide(root: Path) -> bool:
+    """A filesystem or drive root, a home folder or one holding the home
+    folder: a session started there (a desktop app starts servers in /)
+    would open every file of the person's to a publish. The usual home
+    layouts count too, so a WSL distribution's home reached as a
+    \\\\wsl.localhost path is one."""
+    parts = [part.lower() for part in root.relative_to(root.anchor).parts]
+    if not parts or parts == ['root'] or (parts[0] in ('home', 'users') and len(parts) <= 2):
+        return True
+    try:
+        return Path.home().resolve().is_relative_to(root)
+    except (OSError, RuntimeError):
+        return False
+
+
+def session_roots(project_dir: str | None) -> list[str]:
+    """Where a publish may read files from: the session's project folder
+    (its repository or the folder of its .imprint/workspace.json, never just
+    the folder the client started in) and the temp folders: this system's,
+    /tmp, which agents use whatever TMPDIR says, and a WSL client's /tmp."""
     import tempfile
-    roots = [directory] if directory else []
+    roots = [project_dir] if project_dir else []
     roots.append(tempfile.gettempdir())
-    if os.environ.get('IMPRINT_WSL_DISTRO'):
+    if os.name == 'posix' or os.environ.get('IMPRINT_WSL_DISTRO'):
         roots.append('/tmp')
-    return roots
+    return list(dict.fromkeys(roots))
 
 
 def refuse_credentials(texts: dict[str, str]) -> None:

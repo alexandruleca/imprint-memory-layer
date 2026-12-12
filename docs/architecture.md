@@ -22,7 +22,7 @@ graph LR
     end
 
     subgraph "Python (imprint/)"
-        MCP[FastMCP Server<br/><small>10 core / 24 full</small>]
+        MCP[FastMCP Server<br/><small>12 core / 26 full</small>]
         VS[vectorstore.py<br/><small>Qdrant HTTP client</small>]
         RED[redaction.py<br/><small>secrets → placeholders</small>]
         QR[qdrant_runner.py<br/><small>auto-spawn daemon</small>]
@@ -98,7 +98,7 @@ graph LR
 | Source memory | SQLite + zlib | Complete redacted readable sources and versioned span manifests, published after vector replacement. [Read and verify](source-memory.md). |
 | Imprint graph | SQLite | Temporal facts with valid_from/ended |
 | Redaction | `redaction.py` + opt-in `privacy_filter.py` | Every memory and fact write, and every tagger or summarizer prompt, replaces credentials with `[REDACTED:<kind>:<length>]` before IDs and embeddings are computed or a model sees the text: deterministic rules always, OpenAI Privacy Filter's secret and account-number spans when `redact.privacy_filter` is on. Sync imports are redacted on arrival, and each write keeps the most redacted version of a memory, so one `imprint scrub` reaches every synced device. See [secret redaction](redaction.md) and [ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md). |
-| MCP server | FastMCP (Python) | Ten core tools by default (`search`/`recall`/`get_memory`/`read_source`/`store`/`tasks`/`task_edit`/`device_context`/`skills`/`skill_edit`); `mcp.tools=full` adds `neighbors`/`graph_scope`/`list_sources`/`file_summary`/`file_chunks`/`delete`/`ingest_url`/`ingest_content`/`purge_sources`/`kg_query`/`kg_edit`/`status`/`use_workspace` and `mend_repair`. Connects to Qdrant via HTTP. See [MCP tools](mcp.md). |
+| MCP server | FastMCP (Python) | Twelve core tools by default (`search`/`recall`/`get_memory`/`read_source`/`store`/`tasks`/`task_edit`/`device_context`/`skills`/`skill_edit`/`artifacts`/`artifact_edit`); `mcp.tools=full` adds `neighbors`/`graph_scope`/`list_sources`/`file_summary`/`file_chunks`/`delete`/`ingest_url`/`ingest_content`/`purge_sources`/`kg_query`/`kg_edit`/`status`/`use_workspace` and `mend_repair`. Connects to Qdrant via HTTP. See [MCP tools](mcp.md). |
 | CLI | Go | `setup`, `status`, `enable`, `disable`, `update`, `uninstall`, `ingest`, `learn`, `ingest-url`, `refresh`, `refresh-urls`, `retag`, `scrub`, `restore`, `migrate`, `server`, `workspace`, `wipe`, `sync`, `relay`, `ui`, `config` |
 | Relay | Go (nhooyr/websocket) | Stateless WebSocket forwarder for P2P sync; sees only ciphertext |
 | Peer sync | `imprint/sync_ws.py` + `imprint/sync_crypto.py` | The one sync implementation, used by `imprint sync` (`imprint/cli_sync.py`) and the dashboard. End-to-end encrypted: SPAKE2 from the PIN in the one-time share code, then AES-256-GCM per direction. Joining receives only unless the user opts in and confirms the receiving device. See [sync](sync.md). |

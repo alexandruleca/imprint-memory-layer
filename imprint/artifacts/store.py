@@ -4,6 +4,7 @@ each Artifact's state, and its files, kept once by their SHA-256."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -15,6 +16,8 @@ from pathlib import Path
 from .. import config, event_clock
 from ..sqlite_wal import enable_wal
 from .state import fold
+
+log = logging.getLogger(__name__)
 
 
 # Crockford's base32 in lower case, as the Board draws Task ids.
@@ -252,7 +255,12 @@ def has_file(workspace: str, sha: str) -> bool:
 
 
 def _remove_file(workspace: str, sha: str) -> None:
+    """Remove a file no Artifact needs. One that cannot go now (open on
+    Windows) stays and is logged: the write that released it has already
+    committed, so it must not fail on that."""
     try:
         file_path(workspace, sha).unlink()
     except FileNotFoundError:
         pass
+    except OSError as error:
+        log.warning('Could not remove the unneeded Artifact file %s: %s', sha, error)

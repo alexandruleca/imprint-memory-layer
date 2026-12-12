@@ -11,7 +11,7 @@ from ..tasks.actors import USER, _actor
 from . import files as F
 from .state import version_of
 from .store import append, artifact_ref, draw_id, draw_version_id, put_file, project, remove_unneeded, state_of, \
-    uid_of, workspace_name, writing
+    reading, uid_of, workspace_name, writing
 
 
 TITLE_CHARS = 120
@@ -88,10 +88,25 @@ def _incoming(inline: dict | None, paths: dict | None, roots: list[str]) -> dict
     return found
 
 
+def _refuse_credentials(incoming: dict[str, bytes | None]) -> None:
+    """ValueError when a file that reads as text holds a credential (ADR
+    0410), whatever its name says it is. Run before the store's write lock:
+    a large Version takes seconds to scan."""
+    texts = {}
+    for path, data in incoming.items():
+        text = None if data is None else F.as_text(data)
+        if text is not None:
+            texts[path] = text
+    F.refuse_credentials(texts)
+
+
 def _build(base_files: list[dict] | None, incoming: dict[str, bytes | None], entry: str, kind: str,
-           base_entry: str | None, workspace: str) -> tuple[dict, dict[str, bytes]]:
+           base: dict | None, workspace: str) -> tuple[dict, dict[str, bytes]]:
     """The new Version's fields (entry, kind, files) and the bytes it adds,
-    checked against every limit and for credentials. Nothing is stored yet."""
+    checked against every limit. The Kind is the one given, else the base
+    Version's while its entry stays, else the entry's. Nothing is stored
+    yet; ``_refuse_credentials`` has already seen the incoming files."""
+    base_entry = (base or {}).get('entry')
     manifest = {item['path']: item for item in (base_files or [])}
     added: dict[str, bytes] = {}
     for path, data in incoming.items():
@@ -117,16 +132,13 @@ def _build(base_files: list[dict] | None, incoming: dict[str, bytes | None], ent
     if chosen not in manifest:
         raise ValueError(f'The entry {chosen} is not among the Version\'s files')
     entry_bytes = added[chosen] if chosen in added else _stored(workspace, manifest[chosen]['sha256'])
+    if not kind and base and chosen == base_entry:
+        kind = base['kind']
+        try:
+            F.check_kind(kind, chosen, entry_bytes)
+        except ValueError:
+            kind = ''
     found_kind = F.check_kind(kind, chosen, entry_bytes)
-    texts = {}
-    for path, data in added.items():
-        shown_as = F.media_type(path)
-        if shown_as.startswith('image/') and shown_as != 'image/svg+xml':
-            continue
-        text = F.as_text(data)
-        if text is not None:
-            texts[path] = text
-    F.refuse_credentials(texts)
     fields = {'entry': chosen, 'kind': found_kind,
               'files': [manifest[path] for path in sorted(manifest)]}
     return fields, added
@@ -162,7 +174,7 @@ def _note(value, number: int) -> str:
 
 def _check_base(state: dict, base: str) -> None:
     latest = state['latest']
-    if not (base or '').strip():
+    if (base or '').strip().lower() in ('', 'latest'):
         raise Conflict(f'Name the Version you read as base: {state["id"]}\'s latest is v{state["number"]} '
                        f'({latest})')
     try:
@@ -191,6 +203,7 @@ def create(*, title: str, description: str, files: dict | None = None, paths: di
     incoming = _incoming(files, paths, roots or [])
     if any(data is None for data in incoming.values()):
         raise ValueError('A new Artifact has no earlier files to remove')
+    _refuse_credentials(incoming)
     fields, added = _build(None, incoming, entry, kind, None, ws)
     uid = uuid.uuid4().hex
     with writing(ws) as conn:
@@ -211,6 +224,7 @@ def publish(artifact: str, *, base: str, files: dict | None = None, paths: dict 
     incoming = _incoming(files, paths, roots or [])
     if not incoming and not entry and not kind:
         raise ValueError('Nothing to publish: give files, paths, an entry or a kind')
+    _refuse_credentials(incoming)
     released: set[str] = set()
     with writing(ws) as conn:
         uid = uid_of(conn, artifact)
@@ -218,7 +232,7 @@ def publish(artifact: str, *, base: str, files: dict | None = None, paths: dict 
         _check_base(state, base)
         current = version_of(state, None)
         note = _note(note, state['number'] + 1)
-        fields, added = _build(current['files'], incoming, entry, kind or '', current['entry'], ws)
+        fields, added = _build(current['files'], incoming, entry, kind or '', current, ws)
         _version_event(conn, uid, state, fields, added, note=note, task=task, actor=actor, workspace=ws)
         state = project(conn, uid, released)
     remove_unneeded(ws, released)
@@ -234,8 +248,7 @@ def edit(artifact: str, *, base: str, path: str = '', edits: list[dict] | None =
     actor = _agent_or_user(actor)
     if not edits:
         raise ValueError('edits is required: a list of {"old": ..., "new": ...}')
-    released: set[str] = set()
-    with writing(ws) as conn:
+    with reading(ws) as conn:
         uid = uid_of(conn, artifact)
         state = state_of(conn, uid)
         _check_base(state, base)
@@ -255,7 +268,14 @@ def edit(artifact: str, *, base: str, path: str = '', edits: list[dict] | None =
                 raise ValueError(f'Edit {number}: its old text {where} {target}; give enough text to match once')
             text = text.replace(old, new, 1)
         note = _note(note, state['number'] + 1)
-        fields, added = _build(current['files'], {target: text.encode('utf-8')}, '', '', current['entry'], ws)
+    changed = {target: text.encode('utf-8')}
+    _refuse_credentials(changed)
+    released: set[str] = set()
+    with writing(ws) as conn:
+        state = state_of(conn, uid_of(conn, artifact))
+        _check_base(state, base)  # nobody published while the edit was scanned
+        current = version_of(state, None)
+        fields, added = _build(current['files'], changed, '', '', current, ws)
         _version_event(conn, uid, state, fields, added, note=note, task=task, actor=actor, workspace=ws)
         state = project(conn, uid, released)
     remove_unneeded(ws, released)
@@ -356,13 +376,16 @@ def set_thumbnail(artifact: str, version: str, data: bytes, *, actor: dict | Non
         raise ValueError('A thumbnail may hold at most 2 MB')
     ws = workspace_name(workspace)
     who = _agent_or_user(actor)
+    sha = F.digest(data)
+    released: set[str] = {sha}  # kept only when it is the Version's thumbnail
     with writing(ws) as conn:
         uid = uid_of(conn, artifact)
         found = version_of(state_of(conn, uid), version)
-        sha = F.digest(data)
         put_file(ws, sha, data)
         append(conn, uid, 'thumbnail', {'version': found['id'], 'sha256': sha}, who)
-        return project(conn, uid)
+        state = project(conn, uid, released)
+    remove_unneeded(ws, released)
+    return state
 
 
 __all__ = ['Conflict', 'create', 'publish', 'edit', 'rename', 'describe', 'move', 'tag', 'pin', 'keep', 'restore',
