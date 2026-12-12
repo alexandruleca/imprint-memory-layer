@@ -117,17 +117,21 @@ def pack(state: dict, version: dict | str, workspace: str | None, expires_at: in
             media = F.media_type(item['path'])
         entries.append({'path': item['path'], 'type': media, 'size': len(data), 'sha256': item['sha256']})
         contents.append(data)
-    entry = found['entry']
-    shown = next((data for item, data in zip(found['files'], contents) if item['path'] == entry), b'')
-    page = render.view(found['kind'], entry, shown, state['title'])
+    header = {'format': FORMAT, 'title': state['title'], 'kind': found['kind'], 'number': found['number'],
+              'entry': found['entry'], 'expires_at': expires_at, 'files': entries}
+    shown = next((data for item, data in zip(found['files'], contents) if item['path'] == found['entry']), b'')
+    page = render.view(found['kind'], found['entry'], shown, state['title'])
     if page is not None:
         data = page.encode('utf-8')
-        entry = str(PurePosixPath(entry).parent / VIEW_NAME).removeprefix('./')
-        entries.append({'path': entry, 'type': 'text/html; charset=utf-8', 'size': len(data),
-                        'sha256': F.digest(data)})
-        contents.append(data)
-    header = {'format': FORMAT, 'title': state['title'], 'kind': found['kind'], 'number': found['number'],
-              'entry': entry, 'expires_at': expires_at, 'files': entries}
+        entry = str(PurePosixPath(found['entry']).parent / VIEW_NAME).removeprefix('./')
+        viewed = _packed({**header, 'entry': entry, 'files': [*entries, {'path': entry, 'type': 'text/html',
+                                                                          'size': len(data),
+                                                                          'sha256': F.digest(data)}]},
+                         [*contents, data])
+        # A view is several times its source; one that cannot travel leaves
+        # the entry to show itself, so every Version Imprint keeps fits.
+        if sealed_size(len(viewed)) <= MAX_BUNDLE:
+            return viewed
     return _packed(header, contents)
 
 
@@ -146,7 +150,7 @@ def unpack(plain: bytes) -> tuple[dict, dict[str, bytes]]:
         raise BundleError('The bundle\'s header is cut')
     try:
         header = json.loads(plain[4:4 + length].decode('utf-8'))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise BundleError('The bundle\'s header is not JSON') from None
     entries = _check_header(header)
     body = memoryview(plain)[4 + length:]
@@ -179,7 +183,7 @@ def _check_header(header) -> list[dict]:
         if entry['path'] in paths:
             raise BundleError(f'The bundle lists {entry["path"]} twice')
         paths.add(entry['path'])
-    if header.get('entry') not in paths:
+    if not isinstance(header.get('entry'), str) or header['entry'] not in paths:
         raise BundleError('The bundle\'s entry is not one of its files')
     return entries
 

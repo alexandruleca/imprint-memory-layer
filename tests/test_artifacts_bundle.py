@@ -83,23 +83,55 @@ def _vector_files() -> dict[str, str]:
     return {'index.html': page, 'style.css': style, 'data.json': data}
 
 
-def share_vector() -> dict:
-    """The test vector, made by this module from a real Version in a data
-    folder of its own."""
+# The second vector: a document, which travels with its view as its entry,
+# packed to exactly two chunks, so its last chunk is full (ADR 0412).
+VIEW_VECTOR = Path(__file__).parent / 'fixtures' / 'share-bundle-v1-view.json'
+VIEW_TITLE = 'Release notes — test vector'
+
+
+def _view_files(padding: int, newline: bool) -> dict[str, str]:
+    rows = ''.join(f'| Plan {n:04d} | {n * 7 % 500} EUR a month |\n' for n in range(1, 1100))
+    return {'notes.md': f'# Release notes\n\n| Plan | Price |\n|---|---|\n{rows}\n{"a" * padding}\n'
+                        + ('\n' if newline else '')}
+
+
+def _packed_in_a_folder(title: str, files: dict, **given) -> bytes:
     with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
         for patcher in (patch.object(config, 'get_data_dir', return_value=Path(folder)),
                         patch.object(tasks.actors, '_device', return_value='device-a'),
                         patch.object(store, '_device', return_value='device-a'),
                         patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''})):
             stack.enter_context(patcher)
-        state = artifacts.create(title=VECTOR_TITLE, description=DESCRIPTION, files=_vector_files(), actor=AGENT)
-        plain = bundle.pack(state, state['latest'], None, VECTOR_EXPIRES)
+        state = artifacts.create(title=title, description=DESCRIPTION, files=files, actor=AGENT, **given)
+        return bundle.pack(state, state['latest'], None, VECTOR_EXPIRES)
+
+
+def _vector(plain: bytes) -> dict:
     header, contents = bundle.unpack(plain)
     return {'about': VECTOR_ABOUT, 'key': bundle.b64(VECTOR_KEY), 'proof': bundle.b64(VECTOR_PROOF),
             'link': bundle.link_id(VECTOR_PROOF), 'nonce_prefix': bundle.b64(VECTOR_PREFIX),
             'bundle': base64.b64encode(bundle.seal(plain, VECTOR_KEY, prefix=VECTOR_PREFIX)).decode('ascii'),
             'header': header,
             'files': {path: base64.b64encode(data).decode('ascii') for path, data in contents.items()}}
+
+
+def share_vector() -> dict:
+    """The test vector, made by this module from a real Version in a data
+    folder of its own."""
+    return _vector(_packed_in_a_folder(VECTOR_TITLE, _vector_files()))
+
+
+def view_vector() -> dict:
+    """The second vector: a padding of letters adds a byte to the source and
+    one to its view, a closing newline only to the source."""
+    padding, newline = 0, False
+    for _ in range(40):
+        plain = _packed_in_a_folder(VIEW_TITLE, _view_files(padding, newline), kind='document')
+        short = 2 * bundle.CHUNK - len(plain)
+        if short == 0:
+            return _vector(plain)
+        padding, newline = padding + short // 2, bool(short % 2) if short > 0 else newline
+    raise AssertionError('no padding packs the notes to exactly two chunks')
 
 
 class LinkTests(unittest.TestCase):
@@ -174,13 +206,26 @@ class PackTests(ArtifactsTestCase):
         self.assertEqual([f['path'] for f in header['files']], ['docs/notes.md', 'docs/.imprint-view.html'])
         view = contents['docs/.imprint-view.html'].decode('utf-8')
         self.assertIn('<table>', view)
-        self.assertEqual(header['files'][1]['type'], 'text/html; charset=utf-8')
+        self.assertEqual(header['files'][1]['type'], 'text/html')  # the view says its charset itself
         # An image's view sits beside it, so its relative address reaches it.
         shot = artifacts.create(title='Shot', description=DESCRIPTION, actor=AGENT, kind='image', entry='shot.png',
                                 files={'shot.png': PNG})
         header, contents = bundle.unpack(bundle.pack(shot, shot['latest'], None, 0))
         self.assertEqual(header['entry'], '.imprint-view.html')
         self.assertIn('src="shot.png"', contents['.imprint-view.html'].decode('utf-8'))
+
+    def test_a_view_too_large_to_travel_leaves_the_entry_to_show_itself(self):
+        data = artifacts.create(title='Results', description=DESCRIPTION, actor=AGENT, kind='code',
+                                entry='results.json', files={'results.json': json.dumps({'rows': list(range(5000))},
+                                                                                         indent=2)})
+        with_view = bundle.pack(data, data['latest'], None, 0)
+        self.assertEqual(bundle.unpack(with_view)[0]['entry'], '.imprint-view.html')
+        source = data['versions'][0]['files'][0]['size']
+        # A limit the view does not fit under, though the source does.
+        with patch.object(bundle, 'MAX_BUNDLE', bundle.sealed_size(len(with_view)) - 1):
+            header, contents = bundle.unpack(bundle.pack(data, data['latest'], None, 0))
+        self.assertEqual((header['entry'], list(contents)), ('results.json', ['results.json']))
+        self.assertEqual(len(contents['results.json']), source)
 
     def test_a_type_a_header_cannot_carry_gives_way_to_the_files_name(self):
         state = self.make_page()
@@ -362,6 +407,11 @@ class UnpackTests(unittest.TestCase):
         self.assertRefused((5).to_bytes(4, 'big') + b'{"a":' + self.PAGE, 'not JSON')
         self.assertRefused((2).to_bytes(4, 'big') + b'\xff\xfe', 'not JSON')
 
+    def test_a_header_nested_too_deep_or_with_an_entry_that_is_not_a_path_fails(self):
+        self.assertRefused((200_000).to_bytes(4, 'big') + b'[' * 200_000, 'not JSON')
+        for entry in (['index.html'], {'index.html': 1}, None, 3):
+            self.assertRefused(self.packed(self.header(entry=entry)), 'entry is not one of its files')
+
     def test_another_format_fails(self):
         self.assertRefused(self.packed(self.header(format=2)), 'format 2')
         self.assertRefused(self.packed(self.header(format=True)), 'not a header')
@@ -421,9 +471,24 @@ class VectorTests(unittest.TestCase):
     def test_the_vector_is_what_this_module_seals(self):
         self.assertEqual(share_vector(), self.vector)
 
+    def test_the_view_vector_is_a_document_whose_last_chunk_is_full(self):
+        vector = json.loads(VIEW_VECTOR.read_text('utf-8'))
+        sealed = base64.b64decode(vector['bundle'], validate=True)
+        plain = open_by_the_adr(sealed, bundle.unb64(vector['key']))
+        self.assertEqual(len(plain), 2 * 65536)
+        self.assertEqual(len(sealed), 16 + 8 + 2 * (65536 + 16))  # no empty chunk after the last
+        header, contents = bundle.unpack(plain)
+        self.assertEqual(header, vector['header'])
+        self.assertEqual((header['kind'], header['entry']), ('document', '.imprint-view.html'))
+        self.assertEqual([(f['path'], f['type']) for f in header['files']],
+                         [('notes.md', 'text/markdown'), ('.imprint-view.html', 'text/html')])
+        self.assertIn('<table>', contents['.imprint-view.html'].decode('utf-8'))
+        self.assertEqual(view_vector(), vector)
+
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--write-vector']:
         VECTOR.write_text(json.dumps(share_vector(), indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+        VIEW_VECTOR.write_text(json.dumps(view_vector(), indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     else:
         unittest.main()
