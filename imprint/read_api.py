@@ -249,6 +249,9 @@ def search_response(query: str, *, workspace: str, detail: str = "compact", max_
             meta.append(r["project"])
         if r["source"]:
             meta.append(r["source"])
+        if str(r["source"] or "").startswith("artifact/"):
+            from .artifacts.search import hit_label
+            meta.append(hit_label(r["source"], workspace))
         if day := recorded_date(r):
             meta.append('recorded ' + day)
         origin = r.get('recorded_device') or {}

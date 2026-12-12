@@ -40,9 +40,10 @@ def recorded_date(result: dict) -> str:
     return ''
 
 
-def memory_meta(result: dict, label: str) -> list[str]:
-    """Provenance fields of one memory: label, project/type/source, write origin,
-    date, hash, device and path (ADR 0372)."""
+def memory_meta(result: dict, label: str, workspace: str | None = None) -> list[str]:
+    """Provenance fields of one memory: label, project/type/source, the
+    Artifact an ``artifact/<id>`` source is with its link in ``workspace``
+    (ADR 0406), write origin, date, hash, device and path (ADR 0372)."""
     from . import origin as write_origin
     device = result.get('recorded_device') or {}
     path = result.get('path_context') or {}
@@ -50,6 +51,9 @@ def memory_meta(result: dict, label: str) -> list[str]:
     for key in ('project', 'type', 'source'):
         if result.get(key):
             meta.append(f'{key}:{str(result[key])[:256]}')
+    if str(result.get('source') or '').startswith('artifact/'):
+        from .artifacts.search import hit_label
+        meta.append(hit_label(result['source'], workspace))
     meta.append(write_origin.label(result))
     if day := recorded_date(result):
         meta.append('recorded ' + day)
@@ -108,7 +112,7 @@ def compact_search(results, query, workspace, offset, limit, max_chars, threshol
         rid = result.get('id', '')
         origin = result.get('recorded_device') or {}
         path = result.get('path_context') or {}
-        meta = memory_meta(result, f"[{offset + index + 1}] id:{rid} {match_label(result)}")
+        meta = memory_meta(result, f"[{offset + index + 1}] id:{rid} {match_label(result)}", workspace)
         content = result.get('content', '')
         width = min(900 if not blocks else 300, max_chars - used - len(' | '.join(meta)) - 300)
         if width < 100:

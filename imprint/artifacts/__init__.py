@@ -11,6 +11,9 @@ hold and how its files come in, ADR 0410), ``store`` (events, projection,
 files on disk), ``state`` (folding events into an Artifact's state),
 ``changes`` (what agents and the person do) and ``view`` (reading them and
 their links). Callers use the names below.
+
+``search`` keeps each Artifact's latest Version in memory search as the
+source ``artifact/<id>``; callers import it as a module of its own.
 """
 
 from __future__ import annotations

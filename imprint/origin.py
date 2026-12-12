@@ -12,6 +12,7 @@ from __future__ import annotations
 ORIGINS = frozenset({
     'agent-store', 'agent-ingest', 'learned', 'indexed', 'captured',
     'export', 'model-summary', 'recording', 'sync-legacy',
+    'artifact',  # an Artifact's latest Version (ADR 0406)
 })
 
 # Trust bands shown next to origin (T4 highest). Derived only.
@@ -52,6 +53,8 @@ def for_write(record: dict, *, imported: bool = False) -> str:
         return 'export'
     if source_type == 'recording':
         return 'recording'
+    if source_type == 'artifact':
+        return 'artifact'
     if source_type in _INGEST_TYPES:
         return 'agent-ingest'
     if source.startswith('profile/') or (kind == 'summary' and source.startswith('session/')):
@@ -71,6 +74,9 @@ def trust(result: dict) -> str:
         return 'T2'
     if origin in ('agent-ingest', 'captured', 'export', 'recording') or source_type in _INGEST_TYPES:
         return 'T0'
+    if origin == 'artifact':
+        # Work an agent made for the person, which the person may have restored.
+        return 'T1'
     if origin == 'sync-legacy':
         # Peers without origin: treat like agent-authored until upkeep or a
         # capable peer rewrites them.

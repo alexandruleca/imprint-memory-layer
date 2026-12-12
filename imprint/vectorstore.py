@@ -1137,10 +1137,12 @@ def _unavailable(error: Exception) -> str:
 def search(
     query: str, limit: int = 10, offset: int = 0, project: str = "", type: str = "",
     tag_filters: dict | None = None, workspace: str | None = None,
-    mode: str = "hybrid", source: str = "", *, notes: list[str] | None = None,
+    mode: str = "hybrid", source: str | list[str] = "", *, notes: list[str] | None = None,
 ) -> list[dict]:
     """Bounded semantic/lexical search. Similarity is not answer confidence.
 
+    ``source`` restricts both channels to one source, or to any of a list
+    (the library's Artifacts, ADR 0406).
     When the query cannot be embedded, hybrid search ranks the lexical
     channel alone and appends a note saying so to ``notes``; semantic search
     raises (ADR 0356)."""
@@ -1162,7 +1164,8 @@ def search(
     flt = _build_filter(project=project, type=type, tag_filters=tag_filters)
     conditions = list(flt.must or []) if flt else []
     if source:
-        conditions.append(qm.FieldCondition(key="source", match=qm.MatchValue(value=source)))
+        match = qm.MatchAny(any=list(source)) if isinstance(source, (list, tuple)) else qm.MatchValue(value=source)
+        conditions.append(qm.FieldCondition(key="source", match=match))
     flt = qm.Filter(must=conditions) if conditions else None
     try:
         vector = embeddings.embed_query(query)
