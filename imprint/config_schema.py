@@ -221,6 +221,28 @@ def thumbnail_browser(raw):
     return value
 
 
+_SHARE_TOKEN_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*"
+                               r"|\[[0-9a-f:.]{2,45}\])(?::[0-9]{1,5})?")
+_SHARE_TOKEN = re.compile(r"[A-Za-z0-9_-]{32,512}")
+
+
+def share_token(raw):
+    """Empty, or a relay operator's share token as ``<relay host>/<token>``:
+    the host the person's devices pair with the relay by, with its port if
+    it has one, then 32 to 512 base64url characters (ADR 0413). Devices send
+    the token to that relay alone. A ws(s):// or http(s):// prefix is
+    dropped. The message never repeats the value: it is a secret."""
+    value = re.sub(r"^(?:wss?|https?)://", "", str(raw).strip(), flags=re.IGNORECASE)
+    if not value:
+        return ""
+    host, _, token = value.rpartition("/")
+    host = host.lower()
+    if not _SHARE_TOKEN_HOST.fullmatch(host) or not _SHARE_TOKEN.fullmatch(token):
+        raise ValueError("a share token is <relay host>/<token>, as the relay's operator gave it: the host your "
+                         "devices pair with the relay by, then 32 to 512 letters, digits, - and _")
+    return f"{host}/{token}"
+
+
 def embedding_dimensions(raw):
     return _bounded_integer(raw, 1, 65536)  # Qdrant's largest vector
 
@@ -438,6 +460,12 @@ SETTINGS: list[Setting] = [
             "the desktop app, or the path of a Chromium browser (ADR 0409)",
             choices=(Choice("auto", "Auto", "Chrome or Edge, if installed"),
                      Choice("off", "Off", "Only the desktop app renders thumbnails, while it runs")), custom=True),
+
+    # ── Public links (ADR 0413) ───────────────────────────────
+    Setting("share.token",      "IMPRINT_SHARE_TOKEN",      "",               share_token,
+            "Share token from your relay's operator, as <relay host>/<token>, which lets this device answer for "
+            "Public links through that relay",
+            secret=True),
 
     # ── Chunker ───────────────────────────────────────────────
     Setting("chunker.overlap",             "IMPRINT_CHUNK_OVERLAP",        400,   chunk_overlap, "Sliding overlap chars between chunks (0 to 1,000,000)"),

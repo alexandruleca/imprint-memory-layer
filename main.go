@@ -156,12 +156,16 @@ Usage:
   imprint sync import <dir>   Import snapshot bundle from another device
   imprint sync peers          List paired devices; enable|disable <id> resumes|pauses one,
                              forget <id> unpairs on both devices, remove <id> on this one now
-  imprint relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…] [--public-links HOST]
+  imprint relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…]
+                [--public-links HOST (--public-links-tokens FILE | --public-links-open) [--public-links-block FILE]]
                              Run the sync relay server; --ga4-id adds Google Analytics, behind a consent
                              banner, to its browser page; --privacy-url is the policy the banner links;
                              --trusted-proxy counts the clients behind those proxies by X-Forwarded-For;
                              --public-links serves Public links at https://<id>.HOST/ (wildcard DNS + TLS);
-                             HOST is a domain of its own, such as examplelinks.net, on the Public Suffix List
+                             HOST is a domain of its own, such as examplelinks.net, on the Public Suffix List;
+                             --public-links-tokens lets only devices with a token from FILE ("<label> <token>"
+                             lines, reread when it changes) share, --public-links-open lets every device share;
+                             --public-links-block takes down the link ids FILE lists, one per line
   imprint ui [--port N]      Dashboard UI foreground (FastAPI + Next.js; Ctrl+C to stop)
   imprint ui start [--port N]  Start the UI server detached in the background
   imprint ui stop            Stop the running UI server (also the desktop app's)

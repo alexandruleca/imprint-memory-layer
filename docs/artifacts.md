@@ -95,6 +95,13 @@ A **Public link** shows one Version to people without Imprint, for a time you ch
 
 The link is `https://<id>.<share host>/#<key>`.
 The share host belongs to the relay your devices sync through, which serves Public links only when its operator starts it with `--public-links` (see [Docker](docker.md#public-links-on-your-relay)); otherwise Share says why it cannot make a link.
+A relay whose operator lets only the people they give a share token share through it ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)) needs yours on each device that should answer for your links.
+The operator gives it as `<relay host>/<token>`, the relay's host as your devices pair with it (with its port, if it has one): `imprint config set share.token sync.example.com/<token>`, or Settings → Public links.
+The host binds the token to the relay that issued it. Your devices send it to that relay alone, only over TLS (`wss://`, or plain `ws://` to a relay on this computer under `localhost`), and only when its `/health` asks for a token.
+Another relay you sync a workspace through never sees it: relays are untrusted ([ADR 0018](adr/0018-single-sync-implementation-and-end-to-end-encryption.md)), and one that collected your token could share under your name.
+The token stays on that device: it is never synced, and Imprint shows only its last four characters.
+Share says when the relay asks for a token and none is set for it, naming the relay; when this device reaches it without TLS; and when it refused the one set.
+A device whose token the relay refuses tries again once a minute, so a token the operator lists again works without a restart.
 
 How a visitor's page reaches them:
 
@@ -106,6 +113,7 @@ How a visitor's page reaches them:
 A document, diagram, code or picture Version travels with the view the dashboard shows of it.
 A link works only while one of your devices holding its Version is online; when none is, the visitor reads that the person who shared it is offline.
 A revoked or expired link tells its visitors so for a day, then no device answers it.
+The relay's operator can also take a link down, after a report ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)): its visitors read that the operator took it down, while your Public links list still shows it as live until it expires.
 A Version with a live link is never pruned, so its files stay on your devices until the link ends.
 Each device counts the visits it served and adds them to the link's views at most every ten minutes.
 

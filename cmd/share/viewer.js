@@ -26,6 +26,8 @@
     offline: ['The person who shared this is offline',
       'Their devices show this page only while one of them is online. Try again later.'],
     gone: ['This link has expired or was revoked', 'Ask the person who shared it for a new link.'],
+    takendown: ['This link was taken down by the relay\'s operator',
+      'The people who run the service that carries Public links removed it, usually after a report.'],
     missing: ['This link shows nothing',
       'The device that answered does not hold this page. Ask the person who shared it for a new link.'],
     busy: ['This link has many visitors right now', 'Try again in a moment.'],
@@ -320,6 +322,9 @@
     // Only 410 says the link is over: a 404 comes from one device that lacks
     // the page, and the visitor's other tabs of the link may be showing it.
     if (response.status === 410) forget(origin);
+    if (response.status === 410 && response.headers.get('Imprint-Share-Ended') === 'taken-down') {
+      return show('takendown');
+    }
     if (!response.ok) return show(BY_STATUS[response.status] || 'failed');
     const skew = skewOf(response);
     let bundle;

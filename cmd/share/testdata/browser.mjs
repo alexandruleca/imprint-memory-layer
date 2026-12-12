@@ -1,7 +1,8 @@
 // The Public link viewer in a real browser (ADR 0412): the relay binary on
-// loopback with --public-links share.localhost:<port>, provider.py as the
-// person's device, and Chromium, for which http://*.localhost is a secure
-// context, so service workers and WebCrypto run without TLS.
+// loopback with --public-links share.localhost:<port> --public-links-open and
+// a block list, provider.py as the person's device, and Chromium, for which
+// http://*.localhost is a secure context, so service workers and WebCrypto
+// run without TLS.
 //
 //   go build -o /tmp/imprint . &&
 //   node cmd/share/testdata/browser.mjs --relay /tmp/imprint --python .venv/bin/python \
@@ -12,7 +13,7 @@
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {get} from 'node:http';
-import {mkdirSync, writeFileSync} from 'node:fs';
+import {mkdirSync, renameSync, utimesSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {createRequire} from 'node:module';
 import {dirname, join, resolve} from 'node:path';
@@ -82,7 +83,19 @@ process.on('exit', () => children.forEach((child) => child.kill()));
 
 let browser;
 try {
-  const relay = start(options.relay, ['relay', '--port', String(port), '--public-links', host], 'relay');
+  const blockList = join(out, 'share-block');
+  writeFileSync(blockList, '# Public links taken down\n');
+  // Changed as docs/docker.md says, a new list moved over the old one; dated
+  // a while back, since the relay leaves a list changed in the last 2 seconds
+  // for a later check.
+  const replaceBlockList = (text) => {
+    writeFileSync(`${blockList}.new`, text);
+    const earlier = new Date(Date.now() - 5000);
+    utimesSync(`${blockList}.new`, earlier, earlier);
+    renameSync(`${blockList}.new`, blockList);
+  };
+  const relay = start(options.relay, ['relay', '--port', String(port), '--public-links', host, '--public-links-open',
+    '--public-links-block', blockList], 'relay');
   relay.stdout.on('data', (data) => writeFileSync(join(out, 'relay.log'), data, {flag: 'a'}));
   const health = await waitFor('the relay', async () => (await fetch(`http://127.0.0.1:${port}/health`)).json());
   check('/health reports the share host', health.public_links === host, JSON.stringify(health));
@@ -262,7 +275,36 @@ try {
     await page.close();
   }
 
-  // 8. What goes wrong, as the visitor sees it.
+  // 8. A link its relay's operator takes down after a visit: the viewer says
+  // who ended it and removes what the visit left; removing the id brings the
+  // link back (ADR 0414).
+  {
+    const {page, frame} = await framed(context, 'takedown', 'index.html');
+    const kept = await frame.evaluate(async () => caches.keys());
+    await page.close();
+    replaceBlockList(`# Public links taken down\n${links.takedown.id}  # reported 2026-12-12\n`);
+    const {page: again, found} = await state(context, viewerURL('takedown'));
+    const top = await context.newPage();
+    await top.goto(`${pageOrigin('takedown')}/`);
+    const left = await waitFor('the taken-down link\'s files to go', async () => {
+      const now = await top.evaluate(async () => ({
+        caches: await caches.keys(), workers: (await navigator.serviceWorker.getRegistrations()).length}));
+      return now.caches.length === 0 && now.workers === 0 ? now : null;
+    }, 10000).catch(() => null);
+    check('a taken-down link: the viewer says the operator took it down and removes the files and the worker',
+      kept.includes('imprint-share') && found.state === 'takendown' &&
+      /taken down by the relay's operator/.test(found.text) && left !== null,
+      `kept ${JSON.stringify(kept)}, ${found.state}: ${found.text || ''}, left ${JSON.stringify(left)}`);
+    await again.screenshot({path: join(out, 'state-takendown.png')});
+    await top.close();
+    await again.close();
+    replaceBlockList('# Public links taken down\n');
+    const back = await framed(context, 'takedown', 'index.html').catch((error) => ({error}));
+    check('a link taken off the block list shows again', !back.error, back.error ? String(back.error) : '');
+    if (back.page) await back.page.close();
+  }
+
+  // 9. What goes wrong, as the visitor sees it.
   const randomID = 'aaaaaaaaaaaaaaaaaaaaaaaa';
   for (const [name, url, want] of [
     ['a bundle with one bit flipped', viewerURL('tampered'), 'decrypt'],
@@ -281,7 +323,7 @@ try {
     await page.close();
   }
 
-  // 9. The page origin alone shows nothing.
+  // 10. The page origin alone shows nothing.
   {
     const page = await context.newPage();
     const fresh = await browser.newContext();
@@ -295,7 +337,7 @@ try {
     await page.close();
   }
 
-  // 10. A browser without service workers is told so.
+  // 11. A browser without service workers is told so.
   {
     const blocked = await browser.newContext({serviceWorkers: 'block'});
     const {page, found} = await state(blocked, viewerURL('page'), {framed: false});

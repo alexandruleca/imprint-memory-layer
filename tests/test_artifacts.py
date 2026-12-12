@@ -33,6 +33,7 @@ class ArtifactsTestCase(unittest.TestCase):
                         patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        os.environ.pop('IMPRINT_SHARE_TOKEN', None)  # restored with the environment
         config.register_workspace('work')
 
     def make(self, **overrides):

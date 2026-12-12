@@ -42,6 +42,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"math/rand/v2"
 	"net"
@@ -162,7 +163,15 @@ type shareRelay struct {
 	pingEvery, pingWait  time.Duration
 	queued               atomic.Int64
 
+	// Who may connect to /_share: the holders of the tokens listed in the
+	// operator's file, or every device when nil (--public-links-open; ADR
+	// 0413).
+	access *shareAccess
+	// The links the operator took down, or nil (ADR 0414).
+	blocks *shareBlocks
+
 	mu        sync.Mutex
+	providers map[*shareProvider]struct{}
 	announced map[string]map[*shareProvider]struct{}
 	running   map[string]int             // link id → requests running
 	visitors  map[netip.Addr]int         // visitor address → requests running
@@ -171,6 +180,9 @@ type shareRelay struct {
 
 type shareProvider struct {
 	conn *websocket.Conn
+	// The listed token the device connected with, on a relay that asks for
+	// one: its connection ends when the token leaves the file.
+	token shareToken
 	// Under shareRelay.mu.
 	links  map[string]struct{}
 	gets   map[uint32]*shareRequest
@@ -236,6 +248,7 @@ func newShareRelay(host string) *shareRelay {
 		queueAll:   128 << 20,
 		pingEvery:  30 * time.Second,
 		pingWait:   10 * time.Second,
+		providers:  make(map[*shareProvider]struct{}),
 		announced:  make(map[string]map[*shareProvider]struct{}),
 		running:    make(map[string]int),
 		visitors:   make(map[netip.Addr]int),
@@ -405,6 +418,10 @@ func (s *shareRelay) serveBundle(w http.ResponseWriter, r *http.Request, id stri
 		return
 	}
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	if s.takenDown(id) {
+		refuseTakenDown(w)
+		return
+	}
 	req, status := s.open(id, relayClientAddress(r))
 	if req == nil {
 		shareRefuse(w, status)
@@ -697,6 +714,10 @@ func (s *shareRelay) serveProvider(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a share provider is a device, not a web page", http.StatusForbidden)
 		return
 	}
+	token, admitted := s.admit(w, r)
+	if !admitted {
+		return
+	}
 	ip := relayClientAddress(r)
 	if !reserveRelayConnection(ip) {
 		http.Error(w, "relay connection limit reached", http.StatusTooManyRequests)
@@ -708,7 +729,12 @@ func (s *shareRelay) serveProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(4 + shareChunkLimit)
-	p := &shareProvider{conn: conn, links: make(map[string]struct{}), gets: make(map[uint32]*shareRequest)}
+	p := &shareProvider{conn: conn, token: token, links: make(map[string]struct{}), gets: make(map[uint32]*shareRequest)}
+	if !s.join(p) {
+		s.dropProvider(p)
+		conn.Close(websocket.StatusPolicyViolation, shareTokenWithdrawn)
+		return
+	}
 	alive, stop := context.WithCancel(context.Background())
 	go s.keepAlive(alive, p)
 	reason := s.readProvider(p)
@@ -719,6 +745,69 @@ func (s *shareRelay) serveProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.Close(websocket.StatusNormalClosure, "")
+}
+
+// shareTokenWithdrawn is why a connection whose token left the file ends.
+const shareTokenWithdrawn = "the relay's operator withdrew this share token"
+
+// admit lets a device connect when the relay is open or the upgrade carries
+// a listed token; otherwise it answers 401 (ADR 0413). The file is read
+// again first if it changed, so a token just listed works at once.
+func (s *shareRelay) admit(w http.ResponseWriter, r *http.Request) (shareToken, bool) {
+	if s.access == nil {
+		return shareToken{}, true
+	}
+	s.refreshTokens()
+	token, err := s.access.admit(r.Header.Get("Authorization"))
+	if err == nil {
+		return token, true
+	}
+	if err == errShareTokenRefused {
+		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		http.Error(w, "this relay does not list that share token", http.StatusUnauthorized)
+		return shareToken{}, false
+	}
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	http.Error(w, "this relay shares Public links only for holders of its operator's share tokens", http.StatusUnauthorized)
+	return shareToken{}, false
+}
+
+// join records a connection, so a reread that drops its token can close it.
+// A token dropped between admit and join is seen here, after the provider
+// is recorded, or by that reread, which looks at the providers after it.
+func (s *shareRelay) join(p *shareProvider) bool {
+	s.mu.Lock()
+	s.providers[p] = struct{}{}
+	s.mu.Unlock()
+	return s.access == nil || s.access.holds(p.token.digest)
+}
+
+// refreshTokens reads the tokens file again if it changed, and closes the
+// connections whose token it no longer lists.
+func (s *shareRelay) refreshTokens() {
+	if s.access == nil || !s.access.refresh() {
+		return
+	}
+	s.mu.Lock()
+	var withdrawn []*shareProvider
+	for p := range s.providers {
+		if !s.access.holds(p.token.digest) {
+			withdrawn = append(withdrawn, p)
+		}
+	}
+	s.mu.Unlock()
+	for _, p := range withdrawn {
+		log.Printf("share tokens: closing a connection of %s, whose token left the file", p.token.label)
+		go p.conn.Close(websocket.StatusPolicyViolation, shareTokenWithdrawn)
+	}
+}
+
+// accessMode is what /health reports as public_links_access.
+func (s *shareRelay) accessMode() string {
+	if s.access == nil {
+		return "open"
+	}
+	return "token"
 }
 
 // keepAlive pings the device's connection. A device that sleeps or lost its
@@ -883,6 +972,7 @@ func (s *shareRelay) unannounce(p *shareProvider, id string) {
 func (s *shareRelay) dropProvider(p *shareProvider) {
 	s.mu.Lock()
 	p.gone = true
+	delete(s.providers, p)
 	for id := range p.links {
 		s.unannounce(p, id)
 	}

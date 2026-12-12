@@ -88,6 +88,7 @@ Imprint downloads the embedding model and the optional local helper GGUF from th
 Every Imprint process reads the token when it downloads, so a token saved in the dashboard applies to the running dashboard server and to the ingest, refresh and learn processes it starts. It is also used by MCP and hook processes, with no restart needed. Embedding downloads pass it to `huggingface_hub`, and GGUF downloads send it as an `Authorization` header to `huggingface.co`. httpx drops that header if a redirect leaves the host. With neither `HF_TOKEN` nor a stored token set, downloads use huggingface_hub's own login (`hf auth login`).
 
 `huggingface.token` is a **secret** setting. `imprint config`, `imprint config get`/`set`, `imprint status` and `GET /api/config` show only `****` plus its last four characters, and only for tokens of 12 characters or more. The raw value is stored only in `data/config.json`. Imprint writes that file through a temporary file created with owner-only permissions (`0600` on macOS/Linux). On Windows it inherits the per-user install directory's ACL. Uninstalling without keeping data deletes it. See [ADR 0033](adr/0033-stored-secret-settings.md).
+`share.token`, the share token a relay's operator gives you for [Public links](artifacts.md#public-links), is a secret setting in the same way.
 
 ## All Settings
 
@@ -116,6 +117,8 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | **Artifacts** ([guide](artifacts.md)) | | |
 | `artifacts.port` | `8421` | Loopback port of the Artifact origin, which serves Artifacts' files sandboxed; a port another program holds is reported on the Artifacts page and by `imprint doctor` ([ADR 0407](adr/0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md)) |
 | `artifacts.thumbnail_browser` | `auto` | Browser that renders Artifact thumbnails headless, in the background: `auto` finds Google Chrome or Microsoft Edge (Chromium too on Linux, never a Windows browser from WSL), `off` leaves them to the desktop app while it runs, or the path of a Chromium browser; images are scaled without one ([ADR 0409](adr/0409-each-artifact-version-gets-a-thumbnail-one-device-renders.md)) |
+| **Public links** ([guide](artifacts.md#public-links)) | | |
+| `share.token` | — | The share token from your relay's operator, as `<relay host>/<token>`, sent when this device connects to answer for your Public links; a relay that lists tokens serves no device without one ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)). The host is the relay's as your devices pair with it, with its port if it has one; the token goes to that relay alone, only over TLS (or to `localhost`) and only when it asks for one. The token is 32 to 512 base64url characters. Secret: displayed masked, never synced |
 | **Chunker** | | |
 | `chunker.overlap` | `400` | Sliding overlap chars between chunks (0 to 1,000,000) |
 | `chunker.size_code` | `4000` | Soft target chunk size for code (200 to 1,000,000) |

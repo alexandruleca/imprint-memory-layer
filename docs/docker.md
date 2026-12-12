@@ -259,9 +259,52 @@ It forwards each visitor's encrypted request to the sharing person's device and 
 2. **Point a wildcard at the relay**: `*.examplelinks.net` to the relay's address.
    Each link uses two names, `<id>.examplelinks.net` (the viewer) and `<id>-p.examplelinks.net` (the page), both one label deep.
 3. **Get a wildcard certificate** for `*.examplelinks.net`, which needs a DNS challenge.
-4. **Start the relay with `--public-links examplelinks.net`**; `/health` then reports `"public_links": "examplelinks.net"`, and devices that sync through the relay offer Public links.
+4. **Decide who may share** through it, since you answer for every page on the domain ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)).
+   Give each person a token of their own, so you can withdraw one without re-issuing the others, and hand it out as `<relay host>/<token>`, such as `sync.yourdomain.com/q5Yv3Jx2…`, with the host your devices pair with (and its port, if it has one): devices send a token only to the relay it names, so another relay their workspaces sync through never sees it:
+
+   ```bash
+   python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+   ```
+
+   List the tokens in a file, one person per line, `<label> <token>`; the label is how the relay's log names the person:
+
+   ```text
+   # Public links on examplelinks.net
+   alex  q5Yv3Jx2mWnR8sKdT0bLhPzA7uEgC1oFiN4yVwX6eQ9
+   maria Zk8_Ue2-Wq5Lr1Xc9Vb3Nm7Ah0Sd4Fg6Jh2Kl8Pt1Qy
+   ```
+
+   Keep the file out of the command line and the image: mount it as a Docker secret, as [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml) shows commented out, and pass `--public-links-tokens /run/secrets/share-tokens`.
+   The relay runs as the image's `imprint` user, so the file must be readable by it; Swarm secrets are, by default.
+   Each person sets it on every device that should answer for their links: `imprint config set share.token sync.yourdomain.com/<token>`, or Settings → Public links.
+   Devices send it only over TLS, so pair them through `wss://`.
+   To let every device that syncs through the relay share instead, pass `--public-links-open`; with neither flag the relay refuses to start.
+5. **Start the relay with `--public-links examplelinks.net`** and the access flag; `/health` then reports `"public_links": "examplelinks.net"` and `"public_links_access": "token"` (or `"open"`), and devices that sync through the relay, with a token it lists when it asks for one, offer Public links.
    Devices connect to `/_share` on the relay's usual address, so the sync host's proxy needs nothing new.
-5. **Stream responses through the proxy**: a Version can be up to 64 MiB, a visitor's request waits up to two minutes for a device, and buffering a whole response first delays every visitor.
+6. **Stream responses through the proxy**: a Version can be up to 64 MiB, a visitor's request waits up to two minutes for a device, and buffering a whole response first delays every visitor.
+
+**Taking a link down.** When someone reports a link, take its id, the first label of its address (`<id>` in `https://<id>.examplelinks.net/#…`, or `<id>-p` from the page's own address), and add it to a block list the relay reads with `--public-links-block` ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)):
+
+```text
+# Public links taken down
+lfbger5mmzeezshjx2yj3yrm  # phishing, reported 2026-12-12
+```
+
+Within seconds, and without a restart, its visitors read that the relay's operator took it down, the page's origin is cleared in their browsers, and no device is asked for it.
+The sharer is not told: their dashboard shows the link as live until it expires.
+Remove the line to bring the link back. A link expires within 7 days anyway, so ids older than that can be pruned.
+Unlike the tokens, the block list needs editing, so keep it in a folder bind-mounted from the host rather than a secret (`./share:/run/share:ro`, with `--public-links-block /run/share/share-block`), created before the relay starts (`touch share/share-block`; the relay refuses to start without it).
+Change it as the tokens file below: write the new list beside it and move it over the old one (`mv share-block.new share-block`), then check the relay's log for `share block list: read <file> again`, which counts the links taken down.
+A list the relay cannot read keeps the links last taken down, so a takedown written to it does not apply; the log then says `share block list: keeping the N link(s) last read` and why.
+In a Swarm, pin the relay to the node that holds the folder.
+
+**Adding or removing a person.** The relay reads the tokens file again whenever it changes, once it has not changed for 2 seconds, and closes the connections of a token that left it; the person's devices then get 401 and Share tells them the relay refused their token.
+Write the new list to a temporary file beside it and move it over the old one (`mv share-tokens.new share-tokens`): a rename is atomic, so the relay never reads a half-written list.
+Writing in place (`cat > share-tokens`, or an editor that saves in place) empties the file first; the relay waits out 2 quiet seconds before it reads, but a slower write could still be read half done.
+Outside Swarm, bind-mount the folder that holds the list (`./share:/run/share:ro`, with `--public-links-tokens /run/share/share-tokens`), not the file: a bind mount of one file, which `docker compose up` makes of `secrets: file:`, keeps the file it started with, so a list moved over it on the host never reaches the container.
+After each change, check the relay's log for `share tokens: read <file> again`, which names the labels it now holds.
+A list the relay cannot read, such as one with an owner or mode that the image's `imprint` user cannot read, keeps the list last read, so a withdrawal written to it does not apply; the log then says `share tokens: keeping the N token(s) last read` and why.
+A Swarm secret cannot change: create the new list as a new secret (`docker secret create share-tokens-2 ./share-tokens`) and swap it in with `docker service update --secret-rm <current secret> --secret-add source=share-tokens-2,target=share-tokens <relay service>`, which restarts the relay; devices reconnect within a minute.
 
 Caddy, with a DNS provider module for the wildcard certificate:
 
@@ -311,7 +354,8 @@ Every share response says `Cache-Control: no-store, no-transform`, so Cloudflare
   tails the FastAPI / Qdrant output.
 - **imprint-relay** — healthcheck hits `GET /health` (returns
   `{"status":"ok","version":"vX.Y.Z","rooms":N,"sessions":N,"since":"<start time>"}`,
-  and `"public_links":"<share host>"` when the relay serves Public links).
+  and `"public_links":"<share host>"` with `"public_links_access":"token"` or `"open"`
+  when the relay serves Public links).
 
 ## Building from source
 

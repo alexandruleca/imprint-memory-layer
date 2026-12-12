@@ -46,7 +46,7 @@ func newShareTestWith(t *testing.T, host string, set func(*shareRelay)) *shareTe
 	t.Helper()
 	share := newShareRelay(host)
 	set(share)
-	srv := httptest.NewServer(share.handler(relayMux("v1.2.3", relayPage, host)))
+	srv := httptest.NewServer(share.handler(relayMux("v1.2.3", relayPage, share)))
 	t.Cleanup(srv.Close)
 	return &shareTest{t: t, share: share, srv: srv}
 }
@@ -230,7 +230,7 @@ func waitVisit(t *testing.T, ch <-chan visitResult) visitResult {
 }
 
 func TestRelayWithoutPublicLinksIsUnchanged(t *testing.T) {
-	srv := httptest.NewServer(relayServer("v1.2.3", relayPage, ""))
+	srv := httptest.NewServer(relayServer("v1.2.3", relayPage, nil))
 	t.Cleanup(srv.Close)
 	_, id := testProof("unchanged")
 	for host, want := range map[string]int{id + "." + shareTestHost: 200, "localhost": 200} {
@@ -281,7 +281,7 @@ func TestRelayWithoutPublicLinksIsUnchanged(t *testing.T) {
 }
 
 func TestRelayHealthReportsPublicLinks(t *testing.T) {
-	srv := httptest.NewServer(relayServer("v1.2.3", relayPage, shareTestHost))
+	srv := httptest.NewServer(relayServer("v1.2.3", relayPage, newShareRelay(shareTestHost)))
 	t.Cleanup(srv.Close)
 	resp, err := http.Get(srv.URL + "/health")
 	if err != nil {

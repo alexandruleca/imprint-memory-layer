@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import threading
 from contextlib import redirect_stdout
@@ -13,7 +14,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from imprint import artifacts, artifacts_tool, cli_artifacts, sync_ws
+from imprint import artifacts, artifacts_tool, cli_artifacts, config_schema, sync_ws
 from imprint.artifacts import bundle, links, store, sync as artifact_sync
 
 from dashboard_client import dashboard_client
@@ -25,6 +26,7 @@ HOST = 'share.example'
 def forget_relays():
     links._hosts.clear()
     links._failed.clear()
+    links._verdicts.clear()
 
 
 class LinksTestCase(ArtifactsTestCase):
@@ -45,6 +47,26 @@ class LinksTestCase(ArtifactsTestCase):
     def secrets(self, link):
         data = links.secrets_of('default', link)
         return data['key'], data['proof']
+
+    def serve(self, body, name='127.0.0.1'):
+        """A relay's /health answering ``body``, reached by ``name``."""
+        class Health(BaseHTTPRequestHandler):
+            def do_GET(self):
+                payload = json.dumps(body).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Health)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return sync_ws.Relay('ws', f'{name}:{server.server_address[1]}')
 
 
 class LinkStateTests(LinksTestCase):
@@ -300,25 +322,6 @@ class SyncTests(LinksTestCase):
 
 
 class ShareHostTests(LinksTestCase):
-    def serve(self, body):
-        class Health(BaseHTTPRequestHandler):
-            def do_GET(self):
-                payload = json.dumps(body).encode()
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.send_header('Content-Length', str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            def log_message(self, *args):
-                pass
-
-        server = ThreadingHTTPServer(('127.0.0.1', 0), Health)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        return sync_ws.Relay('ws', f'127.0.0.1:{server.server_address[1]}')
-
     def test_no_paired_device_means_no_public_links(self):
         with patch('imprint.sync_pairs.pairs', return_value=[]):
             host, why = links.share_host('default')
@@ -377,7 +380,7 @@ class ShareHostTests(LinksTestCase):
                 connection.recv(1024)
                 connection.sendall(b'\x15\x03\x01\x00\x02\x02\x46')  # a TLS alert, not HTTP
         threading.Thread(target=garbage, daemon=True).start()
-        host, why, answered = links._asked(f'http://127.0.0.1:{listener.getsockname()[1]}/health')
+        host, why, answered, _ = links._asked(f'http://127.0.0.1:{listener.getsockname()[1]}/health')
         self.assertIsNone(host)
         self.assertFalse(answered)
         self.assertIn('did not answer', why)
@@ -385,7 +388,7 @@ class ShareHostTests(LinksTestCase):
     def test_an_answer_is_trusted_for_ten_minutes_unless_asked_afresh(self):
         relay = sync_ws.Relay('wss', 'relay.example')
         with patch.object(links, '_relays', return_value=[relay]), \
-                patch.object(links, '_asked', return_value=('share.example', '', True)) as asked:
+                patch.object(links, '_asked', return_value=('share.example', '', True, 'open')) as asked:
             links.share_host('default')
             links.share_host('default')
             self.assertEqual(asked.call_count, 1)
@@ -398,7 +401,7 @@ class ShareHostTests(LinksTestCase):
     def test_a_relay_that_stops_answering_keeps_what_it_said_and_one_never_heard_is_asked_again_soon(self):
         relay = sync_ws.Relay('wss', 'relay.example')
         clock = [1000.0]
-        answers = [('share.example', '', True), (None, 'Your relay did not answer (timed out)', False)]
+        answers = [('share.example', '', True, 'open'), (None, 'Your relay did not answer (timed out)', False, 'open')]
         with patch.object(links, '_relays', return_value=[relay]), \
                 patch.object(links.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(links, '_asked', side_effect=lambda url: answers[0]) as asked:
@@ -415,14 +418,190 @@ class ShareHostTests(LinksTestCase):
             self.assertEqual(asked.call_count, 3)  # ... but well before ten minutes
         forget_relays()
         with patch.object(links, '_relays', return_value=[relay]), \
-                patch.object(links, '_asked', return_value=(None, 'Your relay did not answer (offline)', False)):
+                patch.object(links, '_asked', return_value=(None, 'Your relay did not answer (offline)', False, 'open')):
             self.assertEqual(links.share_host('default'), (None, 'Your relay did not answer (offline)'))
 
     def test_a_relay_that_does_not_answer_says_so(self):
-        host, why, answered = links._asked('http://127.0.0.1:9/health')
+        host, why, answered, _ = links._asked('http://127.0.0.1:9/health')
         self.assertFalse(answered)
         self.assertIsNone(host)
         self.assertIn('did not answer', why)
+
+
+TOKEN = 'q5Yv3Jx2mWnR8sKdT0bLhPzA7uEgC1oFiN4yVwX6eQ9'
+OTHER_TOKEN = 'Zk8_Ue2-Wq5Lr1Xc9Vb3Nm7Ah0Sd4Fg6Jh2Kl8Pt1Qy'
+
+
+class ShareTokenTests(LinksTestCase):
+    """ADR 0413: a relay that asks for its operator's share token serves
+    this device only with one it takes, and Share says why not. The token
+    goes to the relay that issued it alone, protected, and only when asked."""
+
+    def setUp(self):
+        super().setUp()
+        self.tokened = self.serve({'ok': True, 'public_links': HOST, 'public_links_access': 'token'}, 'localhost')
+        self.mine = f'{self.tokened.host}/{TOKEN}'
+
+    def test_the_relay_reports_who_may_share(self):
+        for body, access in (({'public_links': HOST, 'public_links_access': 'token'}, 'token'),
+                             ({'public_links': HOST, 'public_links_access': 'open'}, 'open'),
+                             ({'public_links': HOST}, 'open'),  # a relay built before ADR 0413
+                             ({'public_links': HOST, 'public_links_access': ['token']}, 'open')):
+            with self.subTest(body=body):
+                self.assertEqual(links._asked(links.health_url(self.serve(body)))[3], access)
+
+    def test_the_setting_is_a_relay_host_and_a_token(self):
+        for given, kept in ((f'sync.Example.com/{TOKEN}', f'sync.example.com/{TOKEN}'),
+                            (f'wss://sync.example.com:8443/{TOKEN}', f'sync.example.com:8443/{TOKEN}'),
+                            (f'[::1]:8430/{TOKEN}', f'[::1]:8430/{TOKEN}'), ('', '')):
+            with self.subTest(given=given):
+                config_schema.set_value('share.token', given)
+                self.assertEqual(config_schema.resolve('share.token')[0], kept)
+        for bad in (TOKEN, f'/{TOKEN}', f'sync.example.com/{TOKEN[:31]}', f'sync.example.com/{TOKEN}\r\nX: 1',
+                    f'sync example.com/{TOKEN}', f'sync.example.com/{TOKEN}=', f'user@sync.example.com/{TOKEN}'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError) as refused:
+                config_schema.set_value('share.token', bad)
+            self.assertNotIn(TOKEN[:31], str(refused.exception))
+
+    def test_without_a_token_for_the_relay_share_names_it(self):
+        for setting in ('', f'other.example/{TOKEN}'):
+            with self.subTest(setting=setting), patch.object(links, '_relays', return_value=[self.tokened]), \
+                    patch.object(links, '_check_token') as check:
+                forget_relays()
+                config_schema.set_value('share.token', setting)
+                host, why = links.share_host('default')
+                self.assertIsNone(host)
+                self.assertEqual(why, links.token_missing(self.tokened.host))
+                self.assertIn(f'imprint config set share.token {self.tokened.host}/<token>', why)
+                with self.assertRaises(links.Unavailable):
+                    links.create(self.state['id'])
+                # The share provider does not connect either: the relay would refuse it.
+                self.assertEqual(links.share_relay('default', answering=True),
+                                 (None, None, links.token_missing(self.tokened.host)))
+                self.assertEqual(links.token_for(self.tokened), '')
+                check.assert_not_called()
+
+    def test_a_token_is_checked_once_and_again_when_asked_afresh(self):
+        config_schema.set_value('share.token', self.mine)
+        with patch.object(links, '_relays', return_value=[self.tokened]), \
+                patch.object(links, '_check_token', return_value=True) as check:
+            self.assertEqual(links.share_host('default'), (HOST, ''))
+            self.assertEqual(links.share_host('default'), (HOST, ''))
+            check.assert_called_once_with(self.tokened, TOKEN)
+            links.share_host('default', fresh=True)
+            self.assertEqual(check.call_count, 2)
+            created = links.create(self.state['id'])
+            self.assertTrue(created['url'].startswith(f'https://{created["link"]}.{HOST}/#'))
+        self.assertEqual(links.token_for(self.tokened), TOKEN)
+
+    def test_a_refused_token_says_so_until_another_is_set_or_the_relay_takes_it(self):
+        config_schema.set_value('share.token', self.mine)
+        refused = links.token_refused(self.tokened.host)
+        with patch.object(links, '_relays', return_value=[self.tokened]), \
+                patch.object(links, '_check_token', return_value=False) as check:
+            self.assertEqual(links.share_host('default'), (None, refused))
+            self.assertIn(f'imprint config set share.token {self.tokened.host}/<token>', refused)
+            with self.assertRaises(links.Unavailable):
+                links.create(self.state['id'])
+            self.assertEqual(check.call_count, 1)
+            # The provider keeps the relay, to notice when the operator lists the token again.
+            self.assertEqual(links.share_relay('default', answering=True), (self.tokened, HOST, ''))
+            self.assertEqual(check.call_count, 1)
+            # A share connection the relay takes clears the refusal.
+            links.token_verdict(self.tokened, TOKEN, True)
+            self.assertEqual(links.share_host('default'), (HOST, ''))
+            links.token_verdict(self.tokened, TOKEN, False)
+            self.assertEqual(links.share_host('default'), (None, refused))
+            # Another token is asked about afresh.
+            config_schema.set_value('share.token', f'{self.tokened.host}/{OTHER_TOKEN}')
+            check.return_value = True
+            self.assertEqual(links.share_host('default'), (HOST, ''))
+            check.assert_called_with(self.tokened, OTHER_TOKEN)
+        self.assertNotIn(TOKEN.encode(), b''.join(digest for digest, _ in links._verdicts.values()))
+
+    def test_only_the_relay_that_issued_the_token_is_asked_with_it(self):
+        # Another relay the workspace syncs through, asking for a token too:
+        # the same name on another port is another relay.
+        other = self.serve({'ok': True, 'public_links': HOST, 'public_links_access': 'token'}, 'localhost')
+        config_schema.set_value('share.token', self.mine)
+        with patch.object(links, '_relays', return_value=[other, self.tokened]), \
+                patch.object(links, '_check_token', return_value=True) as check:
+            self.assertEqual(links.share_relay('default'), (self.tokened, HOST, ''))
+            self.assertEqual(links.share_relay('default', answering=True), (self.tokened, HOST, ''))
+            self.assertEqual(links.share_relay('default', fresh=True), (self.tokened, HOST, ''))
+        self.assertEqual([call.args for call in check.call_args_list], [(self.tokened, TOKEN)] * 2)
+        self.assertEqual(links.token_for(other), '')
+        # Hosts compare without case, and only whole.
+        for host, given in (('Sync.Example.com', TOKEN), ('sync.example.com:443', ''), ('example.com', ''),
+                            ('evil-sync.example.com', ''), ('sync.example.com.evil', '')):
+            with self.subTest(host=host):
+                config_schema.set_value('share.token', f'sync.example.com/{TOKEN}')
+                self.assertEqual(links.token_for(sync_ws.Relay('wss', host), 'token'), given)
+
+    def test_an_unprotected_relay_never_gets_the_token(self):
+        plain = self.serve({'ok': True, 'public_links': HOST, 'public_links_access': 'token'})  # ws://127.0.0.1
+        config_schema.set_value('share.token', f'{plain.host}/{TOKEN}')
+        with patch.object(links, '_relays', return_value=[plain]), patch.object(links, '_check_token') as check:
+            self.assertEqual(links.share_host('default'), (None, links.token_unprotected(plain.host)))
+        check.assert_not_called()
+        self.assertEqual(links.token_for(plain), '')
+        self.assertEqual(links.token_for(sync_ws.Relay('wss', plain.host), 'token'), TOKEN)
+
+    def test_a_relay_that_cannot_be_asked_about_the_token_is_not_called_refused(self):
+        config_schema.set_value('share.token', self.mine)
+        with patch.object(links, '_relays', return_value=[self.tokened]):
+            self.assertIsNone(links._check_token(sync_ws.Relay('ws', 'localhost:9'), TOKEN))
+            with patch.object(links, '_check_token', return_value=None):
+                self.assertEqual(links.share_host('default'), (HOST, ''))
+
+    def test_an_open_relay_needs_and_gets_no_token(self):
+        open_relay = self.serve({'ok': True, 'public_links': HOST, 'public_links_access': 'open'}, 'localhost')
+        config_schema.set_value('share.token', f'{open_relay.host}/{TOKEN}')
+        with patch.object(links, '_relays', return_value=[open_relay]), \
+                patch.object(links, '_check_token') as check:
+            self.assertEqual(links.share_host('default'), (HOST, ''))
+            self.assertEqual(links.share_host('default', fresh=True), (HOST, ''))
+        check.assert_not_called()
+        self.assertEqual(links.token_for(open_relay), '')
+        self.assertEqual(links.share_headers(''), {})
+
+    def test_the_token_never_leaves_this_device_but_in_its_header(self):
+        refused = links.token_refused(self.tokened.host)
+        output = io.StringIO()
+        with redirect_stdout(output), self.assertLogs(level='DEBUG') as logs:
+            logging.getLogger('imprint').debug('captured')
+            config_schema.cli_set('share.token', self.mine)
+            config_schema.cli_get('share.token')
+            config_schema.cli_list()
+            config_schema.cli_status_overrides()
+            with patch.object(links, '_relays', return_value=[self.tokened]), \
+                    patch.object(links, '_check_token', return_value=True):
+                created = links.create(self.state['id'])
+            with patch.dict(os.environ, {'IMPRINT_SHARE_TOKEN': self.mine[:30] + ' ' + self.mine[30:]}):
+                config_schema.resolve('share.token')  # an invalid value warns, masked
+        self.assertNotIn(TOKEN, output.getvalue())
+        self.assertIn('****' + TOKEN[-4:], output.getvalue())
+        self.assertNotIn(TOKEN[:20], '\n'.join(logs.output))
+        self.assertEqual(json.loads((self.data / 'config.json').read_text())['share']['token'], self.mine)
+        with self.assertRaises(ValueError):
+            config_schema.set_value('share.token', self.mine, until_tasks=['T-aaaaa'])
+        # Nothing synced carries it.
+        self.assertEqual(len(self.events(kind='shared')), 1)
+        self.assertNotIn(TOKEN, json.dumps(self.events(), default=str))
+        self.assertNotIn(TOKEN, json.dumps(artifacts.get(self.state['id']), default=str))
+        self.assertNotIn(TOKEN, created['url'])
+        # Nor any route the dashboard reads.
+        from imprint.api import app
+        client = dashboard_client(app)
+        with patch.object(links, '_relays', return_value=[self.tokened]), \
+                patch.object(links, '_check_token', return_value=False):
+            for path in ('/api/config', '/api/config/share.token', '/api/artifacts/links/share-host?fresh=true',
+                         f'/api/artifacts/{self.state["id"]}'):
+                answer = client.get(path)
+                self.assertEqual(answer.status_code, 200, (path, answer.text))
+                self.assertNotIn(TOKEN, answer.text)
+            self.assertEqual(client.get('/api/artifacts/links/share-host').json()['reason'], refused)
+        self.assertEqual(client.get('/api/config/share.token').json()['value'], '****' + TOKEN[-4:])
 
 
 class ApiTests(LinksTestCase):
