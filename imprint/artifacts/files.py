@@ -27,6 +27,10 @@ MAX_PATH = 240
 # mockups and slides (ADR 0406).
 KINDS = ('page', 'document', 'diagram', 'svg', 'image', 'code')
 RESERVED_KINDS = ('canvas', 'deck')
+# Where a page may load scripts, styles, fonts and images from besides its
+# own files (ADR 0407); the imprint-artifacts skill names each one.
+CDNS = ('https://cdnjs.cloudflare.com', 'https://cdn.jsdelivr.net', 'https://unpkg.com',
+        'https://fonts.googleapis.com', 'https://fonts.gstatic.com')
 
 _KIND_BY_SUFFIX = {
     '.html': 'page', '.htm': 'page',

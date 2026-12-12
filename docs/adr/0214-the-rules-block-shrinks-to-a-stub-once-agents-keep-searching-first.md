@@ -3,9 +3,10 @@ title: ADR 0214 — The rules block shrinks to a stub once agents keep searching
 description: The Imprint block that setup writes into each client's global rules file becomes a few always-on lines pointing to the built-in imprint skill, kept only if the share of agent sessions whose first Imprint call is search does not fall by more than 10 points.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-27
 - Scope: The short block for Claude Code, Codex, Cursor, Copilot and OpenCode, natively and in WSL profiles; the measurement on each device from its own agent sessions.
+- Amended by: [ADR 0411](0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) — the short and full blocks gain one line making Imprint Artifacts the first pick for work made to be looked at; a comparison spanning its release notes it
 - Related: [ADR 0213](0213-built-in-skills-ship-with-each-release-and-a-fork-replaces-them.md) (built-in skills), [ADR 0117](0117-the-dashboard-shows-each-agent-session-and-its-calls.md) (agent sessions and their calls), [ADR 0006](0006-durable-mcp-and-preserved-client-config.md) (managed client configuration), [ADR 0201](0201-upkeep-brings-what-is-stored-up-to-date-in-the-idle-slot.md) (upkeep)
 
 ## Context

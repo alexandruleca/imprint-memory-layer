@@ -15,13 +15,13 @@ their links). Callers use the names below.
 
 from __future__ import annotations
 
-from .files import KINDS, MAX_FILE, MAX_FILES, MAX_VERSION, RESERVED_KINDS, session_roots
+from .files import CDNS, KINDS, MAX_FILE, MAX_FILES, MAX_VERSION, RESERVED_KINDS, session_roots
 from .state import KEEP_VERSIONS, version_of
 from .store import artifact_ref
 from .changes import Conflict, create, publish, edit, rename, describe, move, tag, pin, keep, restore, delete, \
     set_thumbnail
 from .view import get, listing, read_file, link
 
-__all__ = ['KINDS', 'MAX_FILE', 'MAX_FILES', 'MAX_VERSION', 'RESERVED_KINDS', 'session_roots', 'KEEP_VERSIONS',
+__all__ = ['CDNS', 'KINDS', 'MAX_FILE', 'MAX_FILES', 'MAX_VERSION', 'RESERVED_KINDS', 'session_roots', 'KEEP_VERSIONS',
            'version_of', 'artifact_ref', 'Conflict', 'create', 'publish', 'edit', 'rename', 'describe', 'move',
            'tag', 'pin', 'keep', 'restore', 'delete', 'set_thumbnail', 'get', 'listing', 'read_file', 'link']

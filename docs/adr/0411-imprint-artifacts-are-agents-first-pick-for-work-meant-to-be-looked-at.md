@@ -3,8 +3,9 @@ title: ADR 0411 — Imprint Artifacts are agents' first pick for work meant to b
 description: Imprint's handshake, its rules blocks and a built-in imprint-artifacts skill tell agents to publish anything made to be looked at as an Imprint Artifact and give its link, unless the person asks for another place.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-12
+- Amends: [ADR 0214](0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md) — the short block gains one line, the rule below, so a search-first comparison spanning its release compares blocks that differ by it
 - Related: [ADR 0410](0410-agents-publish-artifacts-through-two-core-mcp-tools.md), [ADR 0170](0170-skills-and-personas-reach-every-mcp-client-through-imprints-server.md), [ADR 0213](0213-built-in-skills-ship-with-each-release-and-a-fork-replaces-them.md), [ADR 0214](0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md)
 
 ## Context
@@ -48,4 +49,8 @@ A Dispatched session publishes an Artifact only when its Task calls for somethin
 
 ## Validation
 
-Nothing is implemented yet; this records the design agreed on 2026-12-12.
+- The rule is one sentence in each language: `ArtifactRule` in `internal/instructions/instructions.go`, which the full block's "Work made to be looked at" section and the short block's last line carry, and `ARTIFACT_RULE` in `imprint/server.py`, which ends both handshake profiles.
+- Go `internal/instructions/instructions_test.go`: every client's block, full and short, holds the rule and names `imprint-artifacts`; the `cmd` rules, setup and profile tests pass with the longer blocks.
+- `tests/test_artifacts_first_pick.py` (6 tests): both handshake profiles carry the rule and name the skill; the Go constant is the same sentence as the Python one; the release lists `imprint-artifacts` as an active built-in; the skill calls only `artifacts` and `artifact_edit` with actions they have, names every Kind and every CDN the sandbox allows (`artifacts.CDNS`), and states the store's limits. `tests/test_builtin_skills.py` checks every tool call in it against the server.
+- Linux (WSL Ubuntu, Python 3.12 venv, Go 1.27.5): the Go suite and the MCP, skills, registry, search-first and Dispatcher suites passed on 2026-12-12.
+- Not run: a session in each client that makes an Artifact unasked; the invalidation condition's 20-session count; Windows and macOS.
