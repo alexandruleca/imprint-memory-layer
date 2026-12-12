@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .. import browsers, config
+from .. import browsers, config, event_clock
 from ..tasks.actors import SYSTEM
 from . import files as F, origin
 from .changes import set_thumbnail
@@ -112,6 +112,9 @@ class Job:
     entry_sha: str
     at: float
     latest: bool
+    # The publication's clock stamp: it orders Versions published within one
+    # millisecond, where `at` ties.
+    hlc: str = ''
 
     @property
     def key(self) -> tuple[str, str, str]:
@@ -121,6 +124,13 @@ class Job:
         """Where the Artifact origin serves it, through the viewer page when
         it is not a page; None while the origin does not serve."""
         return origin.version_url(self.workspace, self.artifact, self.version, self.entry, view=self.kind != 'page')
+
+
+def _order(hlc: str, at: float) -> int:
+    """A Version's place in time, counter included: the stamp's 13 digits of
+    milliseconds and 4 of counter as one number, or `at` without one."""
+    found = event_clock.HLC.match(hlc)
+    return int(found.group(1) + found.group(2)) if found else int(at * 1000) * 10000
 
 
 def pending(workspaces: list[str] | None = None) -> list[Job]:
@@ -146,8 +156,8 @@ def pending(workspaces: list[str] | None = None) -> list[Job]:
                 entry = next((f['sha256'] for f in version['files'] if f['path'] == version['entry']), '')
                 jobs.append(Job(workspace, state['uid'], state['id'], version['id'], version['number'],
                                 version['kind'], version['entry'], entry, version['at'],
-                                version['id'] == state.get('latest')))
-    jobs.sort(key=lambda job: (not job.latest, -job.at, job.artifact, job.version))
+                                version['id'] == state.get('latest'), version.get('hlc') or ''))
+    jobs.sort(key=lambda job: (not job.latest, -_order(job.hlc, job.at), job.artifact, job.version))
     return jobs
 
 

@@ -96,6 +96,15 @@ class PendingTests(ThumbnailTestCase):
                           ('default', first['id'], 1, False)])
         self.assertEqual(jobs[1].version, second['latest'])
 
+    def test_versions_published_within_one_millisecond_keep_the_order_they_were_published_in(self):
+        # Both stamps share their milliseconds; only the clock's counter
+        # tells them apart, and the newer one still comes first.
+        with patch('imprint.event_clock.time.time', return_value=1_800_000_000.0):
+            names = [self.make(title=f'Same moment {n}')['id'] for n in range(6)]
+        jobs = thumbnails.pending()
+        self.assertEqual(len({job.at for job in jobs}), 1)
+        self.assertEqual([job.artifact for job in jobs], names[::-1])
+
     def test_versions_with_a_thumbnail_pruned_or_deleted_or_without_their_files_are_left(self):
         done = self.make(title='Done')
         artifacts.set_thumbnail(done['id'], done['latest'], png((640, 400)), actor=AGENT)
