@@ -1945,9 +1945,24 @@ export type ArtifactVersion = {
   link: string;
   /** Where the Artifact origin shows it; null when pruned or while the origin is not serving. */
   view: string | null;
+  /** How many Public links show it now (ADR 0412). */
+  shared: number;
 };
 export type ArtifactOrigin = { port: number; url: string | null; error: string | null };
-export type ArtifactDetail = ArtifactCard & { workspace: string; versions: ArtifactVersion[]; origin?: ArtifactOrigin };
+/** A Public link to one Version (ADR 0412), newest first. Its address comes
+ * only in the answers to the person's POSTs, never in a GET. */
+export type ArtifactLink = {
+  link: string; version: string; number: number | null; host: string; expires_at: number; created_at: number;
+  created_by: ArtifactAuthor; views: number;
+  ended: null | { reason: "revoked" | "expired"; at: number; by: ArtifactAuthor };
+  /** Not ended and not past its expiry when the server answered. */
+  live: boolean;
+  /** The address, its key in the fragment; null when this device does not hold the key. */
+  url?: string | null;
+};
+export type ArtifactDetail = ArtifactCard & {
+  workspace: string; versions: ArtifactVersion[]; links: ArtifactLink[]; origin?: ArtifactOrigin;
+};
 export type ArtifactLibrary = {
   workspace: string; artifacts: ArtifactCard[]; total: number;
   /** How the search box found them: memory search, the words alone, or no query. */
@@ -2025,3 +2040,30 @@ export const restoreArtifactVersion = (id: string, version: string, workspace?: 
   changeArtifact(id, `/versions/${encodeURIComponent(version)}/restore`, {}, workspace);
 export const deleteArtifact = (id: string, workspace?: string) =>
   changeArtifact<{ deleted: string }>(id, "/delete", {}, workspace);
+
+// ── Public links (ADR 0412): every address arrives in the answer to a POST,
+// which carries the dashboard's secret, and never goes into an address or a GET.
+
+/** Whether this device can make Public links now, and why not. */
+export type ArtifactShareHost = { host: string | null; reason: string; default_hours: number; max_hours: number };
+/** An Artifact with every link's address. */
+export type ArtifactLinks = ArtifactDetail & { links: (ArtifactLink & { url: string | null })[] };
+/** The link a share made, and the Artifact after it. */
+export type ArtifactShared = ArtifactLinks & {
+  created: { link: string; url: string; version: string; number: number; expires_at: number; artifact: string };
+};
+
+/** The share host the relay reports; `fresh` asks the relay again. */
+export function getShareHost(workspace?: string, fresh = false) {
+  const qs = new URLSearchParams();
+  if (workspace) qs.set("workspace", workspace);
+  if (fresh) qs.set("fresh", "true");
+  const query = qs.toString();
+  return fetchAPI<ArtifactShareHost>(`/api/artifacts/links/share-host${query ? `?${query}` : ""}`);
+}
+export const shareArtifactVersion = (id: string, version: string, hours: number, workspace?: string) =>
+  changeArtifact<ArtifactShared>(id, `/versions/${encodeURIComponent(version)}/share`, { hours }, workspace);
+export const getArtifactLinkAddresses = (id: string, workspace?: string) =>
+  changeArtifact<ArtifactLinks>(id, "/links", {}, workspace);
+export const revokeArtifactLink = (id: string, link: string, workspace?: string) =>
+  changeArtifact<ArtifactLinks>(id, `/links/${encodeURIComponent(link)}/revoke`, {}, workspace);
