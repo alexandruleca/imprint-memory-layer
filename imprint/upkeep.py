@@ -43,6 +43,13 @@ Steps, each finite, resumable and safe to repeat:
   project that chunks back, unless marked missing from disk (ADR 0196).
   Due when the sources held under several projects or the purge
   exclusions changed since its last pass.
+- ``artifacts`` (ADR 0406): Artifacts whose latest Version, title,
+  description or Project search does not hold yet (a Version a paired
+  device published, the person's restore, an index a process ended before
+  it finished) are indexed as ``artifact/<id>``, and a deleted one's source
+  purged, one at a time. A Version waits until its files have all arrived;
+  one that fails waits a week, or until the Artifact changes. It reads the
+  Artifacts' stores, never the vector store, to know what is due.
 
 A device-local ledger, ``data/upkeep.json``, keeps each workspace's finished
 step versions, a step's resume point and the files a step could not handle
@@ -779,6 +786,50 @@ def _notes_run(workspace: str, entry: dict, run: Pass) -> bool:
     return False
 
 
+# ── artifacts (ADR 0406) ──────────────────────────────────────────────
+
+def _artifacts_pending(workspace: str, entry: dict) -> list[tuple[str, str]]:
+    """The Artifacts search does not hold as they are, less those that
+    failed in the last week unless they changed since."""
+    from .artifacts import search
+    failed, cutoff = entry.get('failed') or {}, time.time() - RETRY_DAYS * 86400
+    return [(artifact, key) for artifact, key in search.pending(workspace)
+            if not (isinstance(failed.get(artifact), dict) and failed[artifact].get('key') == key
+                    and float(failed[artifact].get('at') or 0) >= cutoff)]
+
+
+def _artifacts_due(workspace: str, entry: dict) -> bool:
+    return bool(_artifacts_pending(workspace, entry))
+
+
+def _artifacts_run(workspace: str, entry: dict, run: Pass) -> bool:
+    from .artifacts import search
+    failed = entry.setdefault('failed', {})
+    found = _artifacts_pending(workspace, entry)
+    for done, (artifact, key) in enumerate(found):
+        run.progress(done, len(found), 'artifacts', workspace)
+        if run.halt():
+            return False
+        if run.dry_run:
+            print(f'  would {"index" if key else "purge the source of deleted"} {artifact} for search', flush=True)
+            continue
+        started = time.monotonic()
+        try:
+            stored = search.index(workspace, artifact)
+        except Exception as error:  # noqa: BLE001 - one Artifact never stops the others
+            if _timed_out(error):
+                raise  # the store was busy: the next idle run goes on (ADR 0205)
+            failed[artifact] = {'key': key, 'at': time.time(), 'why': str(error)[:300]}
+            print(f'  {artifact}: not indexed: {error}', flush=True)
+        else:
+            failed.pop(artifact, None)
+            print(f'  {artifact}: ' + (f'{stored:,} chunks in search' if key else 'deleted; its source purged'),
+                  flush=True)
+        run.save()
+        run.rest(time.monotonic() - started)
+    return True
+
+
 STEPS: tuple[Step, ...] = (
     Step('timestamps', 'memories from paired devices dated to when they were first stored',
          _timestamps_due, _timestamps_run),
@@ -793,6 +844,7 @@ STEPS: tuple[Step, ...] = (
     Step('run-temp', 'temp folders of Dispatched runs that ended', _run_temp_due, _run_temp_run,
          device=True, vectors=False),
     Step(ORPHANS, 'snapshots an interrupted move or purge left without chunks', _orphans_due, _orphans_run),
+    Step('artifacts', 'Artifacts in memory search as they now are', _artifacts_due, _artifacts_run, vectors=False),
 )
 _BY_NAME = {step.name: step for step in STEPS}
 

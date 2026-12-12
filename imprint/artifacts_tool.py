@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 
 from . import artifacts
+from .artifacts import search as artifact_search
 
 
 READ_CHARS = 40_000
@@ -152,9 +153,11 @@ def change(action: str, *, artifact: str = '', base: str = '', title: str = '', 
             verb = 'Published'
         elif action == 'rename':
             state = artifacts.rename(artifact, title, actor=actor, workspace=workspace)
+            artifact_search.index_later(workspace, state['id'])
             return f'Renamed {state["id"]}: {state["title"]}'
         elif action == 'describe':
             state = artifacts.describe(artifact, description, actor=actor, workspace=workspace)
+            artifact_search.index_later(workspace, state['id'])
             return f'Described {state["id"]} anew.'
         elif action == 'tag':
             state = artifacts.tag(artifact, tags or [], actor=actor, workspace=workspace)
@@ -164,6 +167,7 @@ def change(action: str, *, artifact: str = '', base: str = '', title: str = '', 
             return f'{state["id"]} is {"pinned" if state["pinned"] else "no longer pinned"}.'
         elif action == 'move':
             state = artifacts.move(artifact, project or None, actor=actor, workspace=workspace)
+            artifact_search.index_later(workspace, state['id'])
             return f'{state["id"]} belongs to {state.get("project") or "no project"}.'
         else:
             return f'Error: unknown action {action!r}'
@@ -171,6 +175,8 @@ def change(action: str, *, artifact: str = '', base: str = '', title: str = '', 
         return f'Conflict: {error}'
     except (LookupError, ValueError, PermissionError) as error:
         return f'Error: {error}'
+    # Search holds the new Version once the background worker indexed it (ADR 0406).
+    artifact_search.index_later(workspace, state['id'])
     latest = artifacts.version_of(state, None)
     if thumbnail:
         try:

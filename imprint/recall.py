@@ -171,7 +171,7 @@ def _merge(per_step: list[list[Item]]) -> list[Item]:
     return list(merged.values())
 
 
-def _parts(item: Item, number: int) -> tuple[str, str, str]:
+def _parts(item: Item, number: int, workspace: str | None = None) -> tuple[str, str, str]:
     """(meta line, body, longest expand hint) of one item."""
     record = item.record
     if item.kind == "memory":
@@ -180,7 +180,8 @@ def _parts(item: Item, number: int) -> tuple[str, str, str]:
             label += f" sim:{record['similarity']:.3f}"
         content = record.get("content") or ""
         total = len(content)
-        return " | ".join(memory_meta(record, label)), content, expand_hint(record.get("id", ""), total, total, total)
+        return (" | ".join(memory_meta(record, label, workspace)), content,
+                expand_hint(record.get("id", ""), total, total, total))
     if item.kind == "fact":
         return f"[{number}] " + fact_line(record), "", ""
     meta = [f"[{number}] file:{str(record['source'])[:256]}", f"chunks:{record.get('chunk_count', 0)}"]
@@ -204,11 +205,11 @@ def _block(item: Item, parts: tuple[str, str, str], width: int) -> str:
     return block + "\n\n"
 
 
-def _fit(items: list[Item], budget: int) -> list[str]:
+def _fit(items: list[Item], budget: int, workspace: str | None = None) -> list[str]:
     """Blocks for the most items that fit the budget, every excerpt at the
     widest common width, at least MIN_WIDTH. Later items are dropped first;
     a shorter body is shown whole."""
-    parts = [_parts(item, number) for number, item in enumerate(items, 1)]
+    parts = [_parts(item, number, workspace) for number, item in enumerate(items, 1)]
     for count in range(len(parts), 0, -1):
         chosen = parts[:count]
 
@@ -231,15 +232,16 @@ def _hidden(count: int) -> str:
     return f"{count} more results not shown; raise max_chars (up to 12000) or narrow the plan.\n"
 
 
-def _evidence(head: list[str], items: list[Item], max_chars: int) -> tuple[str, list[str]]:
+def _evidence(head: list[str], items: list[Item], max_chars: int,
+              workspace: str | None = None) -> tuple[str, list[str]]:
     """The deterministic response: head lines, budgeted blocks and, when the
     budget hides results, how many."""
     text = "\n".join(head) + "\n\n"
     if not items:
         return text + "No relevant evidence. Read the relevant files directly if needed.\n", []
-    blocks = _fit(items, max_chars - len(text))
+    blocks = _fit(items, max_chars - len(text), workspace)
     if len(blocks) < len(items):
-        blocks = _fit(items, max_chars - len(text) - len(_hidden(len(items))))
+        blocks = _fit(items, max_chars - len(text) - len(_hidden(len(items))), workspace)
     hidden = len(items) - len(blocks)
     return text + "".join(blocks) + (_hidden(hidden) if hidden else ""), blocks
 
@@ -424,11 +426,11 @@ def _search(question: str, workspace: str, max_chars: int, notes: list[str]) -> 
 
 
 def _condensed(head: list[str], answer: str, answered: str, items: list[Item], cited: list[int],
-               max_chars: int) -> str:
+               max_chars: int, workspace: str | None = None) -> str:
     """Answer, the cited evidence's meta lines, and the other evidence keys
     while they fit."""
     lines = [*head, f"Answer{answered}:", answer, "Cited evidence (expand with get_memory):"]
-    lines += [_parts(items[number - 1], number)[0] for number in cited]
+    lines += [_parts(items[number - 1], number, workspace)[0] for number in cited]
     text = "\n".join(lines) + "\n"
     if len(text) > max_chars:
         raise ValueError("its answer did not fit max_chars")
@@ -484,7 +486,8 @@ def run(question: str, plan: list | None, max_chars: int, condense: bool, worksp
     def head(kind: str) -> list[str]:
         return [f"Workspace: {workspace}. {kind}", *notes, f"Plan{planned_by}:", *lines]
 
-    evidence, blocks = _evidence(head("Recall evidence; verify live sources before edits."), items, max_chars)
+    evidence, blocks = _evidence(head("Recall evidence; verify live sources before edits."), items, max_chars,
+                                 workspace)
     if not (provider and condense and blocks):
         return evidence
     answer_started = time.monotonic()
@@ -492,7 +495,8 @@ def run(question: str, plan: list | None, max_chars: int, condense: bool, worksp
         answer, cited = _answer(provider, question, blocks, deadline)
         answered = f" (local model, {time.monotonic() - answer_started:.1f} s)"
         return _condensed(head("Recall answer from the local model; verify the cited evidence before relying on it."),
-                          answer, answered, items[:len(blocks)], cited, max_chars)
+                          answer, answered, items[:len(blocks)], cited, max_chars, workspace)
     except Exception as error:
         notes.append(f"Local model did not answer ({_reason(error, timeout)}); the evidence follows.")
-        return _evidence(head("Recall evidence; verify live sources before edits."), items, max_chars)[0]
+        return _evidence(head("Recall evidence; verify live sources before edits."), items, max_chars,
+                         workspace)[0]
