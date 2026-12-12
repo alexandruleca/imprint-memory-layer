@@ -3,9 +3,11 @@ title: ADR 0406 — Artifacts are versioned records each Workspace keeps
 description: An Artifact is a log of immutable events in its Workspace's store, with its files kept once by SHA-256; every publish adds a numbered Version, agents publish and only the person deletes.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-12
 - Scope: the store, Versions and the agents' changes through MCP; the person's actions in the dashboard and CLI and the `artifact/<id>` search source arrive with their Tasks of Feature T-grphc
+- Amended by:
+  - [ADR 0408](0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md) — an Artifact whose id another device also drew takes one derived from its identity, by a `reidentified` event
 - Related: [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md), [ADR 0168](0168-skills-and-personas-are-kept-once-and-synced-to-paired-devices.md), [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md), [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)
 
 ## Context
