@@ -22,6 +22,7 @@ func newBlockShareTest(t *testing.T, text string) (*shareTest, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	blocks.list.settle = 0 // the tests write the list whole; TestShareBlockListRewrittenInPlace does not
 	return newShareTestWith(t, shareTestHost, func(s *shareRelay) { s.blocks = blocks }), path
 }
 
@@ -134,6 +135,39 @@ func TestShareTakesDownBlockedLinks(t *testing.T) {
 		if !strings.Contains(log, want) {
 			t.Fatalf("the log does not say %q: %s", want, log)
 		}
+	}
+}
+
+// A list rewritten in place is empty for a moment: a check then lifts no
+// takedown, and the list is read once it has settled.
+func TestShareBlockListRewrittenInPlace(t *testing.T) {
+	buf := captureLog(t)
+	first, firstID := testProof("first")
+	second, secondID := testProof("second")
+	both := firstID + "\n" + secondID + "\n"
+	st, path := newBlockShareTest(t, both)
+	st.share.blocks.list.settle = time.Second // far longer than a check takes, even on a loaded machine
+	p := st.provider()
+	p.announce(first, second)
+	st.waitAnnounced(secondID, 1)
+
+	rewriteInPlace(t, path, both, func() {
+		st.share.refreshBlocks()
+		st.takenDown(firstID)
+		st.takenDown(secondID)
+	})
+
+	// Lifting one, written the same way, applies at a check once the list settled.
+	rewriteInPlace(t, path, firstID+"\n", func() {
+		st.share.refreshBlocks()
+		st.takenDown(secondID)
+	})
+	time.Sleep(1200 * time.Millisecond)
+	st.share.refreshBlocks()
+	st.takenDown(firstID)
+	st.answers(p, secondID, "back")
+	if n := strings.Count(buf.String(), "share block list: read "); n != 1 {
+		t.Fatalf("the list was read %d times while it was rewritten: %s", n, buf.String())
 	}
 }
 

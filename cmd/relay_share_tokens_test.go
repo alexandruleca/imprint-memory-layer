@@ -62,6 +62,7 @@ func newTokenShareTest(t *testing.T, text string) (*shareTest, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	access.list.settle = 0 // the tests write the file whole; TestShareTokensFileRewrittenInPlace does not
 	return newShareTestWith(t, shareTestHost, func(s *shareRelay) { s.access = access }), path
 }
 
@@ -306,6 +307,88 @@ func TestRelayRefusesPublicLinksWithoutAnAccessRule(t *testing.T) {
 		err := checkPublicLinksAccess(c.host, c.tokens, c.open)
 		if c.problem == "" && err != nil || c.problem != "" && (err == nil || !strings.Contains(err.Error(), c.problem)) {
 			t.Errorf("checkPublicLinksAccess(%q, %q, %v) = %v, want %q", c.host, c.tokens, c.open, err, c.problem)
+		}
+	}
+}
+
+// rewriteInPlace writes a file as `cat > file` does: emptied first, written
+// after, with a check in between.
+func rewriteInPlace(t *testing.T, path, text string, between func()) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	between()
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	between()
+}
+
+func TestShareTokensFileRewrittenInPlace(t *testing.T) {
+	buf := captureLog(t)
+	both := "alice " + aliceToken + "\nbob " + bobToken + "\n"
+	st, path := newTokenShareTest(t, both)
+	st.share.access.list.settle = time.Second // far longer than a check takes, even on a loaded machine
+	alice, bob := st.tokenProvider(aliceToken), st.tokenProvider(bobToken)
+	held := func() int {
+		st.share.access.mu.Lock()
+		defer st.share.access.mu.Unlock()
+		return len(st.share.access.tokens)
+	}
+
+	// Checks while the file is empty, and just after it is written again,
+	// keep both tokens and close nobody.
+	rewriteInPlace(t, path, both, func() {
+		st.share.refreshTokens()
+		if _, _, err := st.dial("Bearer " + aliceToken); err != nil {
+			t.Fatalf("a token was refused while its file was rewritten: %v", err)
+		}
+		if held() != 2 {
+			t.Fatalf("%d tokens held while the file was rewritten", held())
+		}
+	})
+	st.serves(alice, "alice")
+	st.serves(bob, "bob")
+
+	// A removal written the same way applies at a check once the file settled.
+	rewriteInPlace(t, path, "alice "+aliceToken+"\n", func() { st.share.refreshTokens() })
+	if held() != 2 {
+		t.Fatalf("a check right after the rewrite read it: %d tokens", held())
+	}
+	time.Sleep(1200 * time.Millisecond)
+	st.share.refreshTokens()
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(10*time.Second))
+	defer cancel()
+	if _, _, err := bob.conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("bob's connection ended with %v once the file settled", err)
+	}
+	st.serves(alice, "alice again")
+	if strings.Count(buf.String(), "closing a connection of") != 1 {
+		t.Fatalf("connections closed while the file was rewritten: %s", buf.String())
+	}
+}
+
+func TestRelayArgsTakeBothSpellingsAndRefuseUnknownShareFlags(t *testing.T) {
+	got, err := relayArgs([]string{"--port=8431", "--public-links=examplelinks.net", "--public-links-tokens=/run/a=b",
+		"--public-links-open", "--trusted-proxy", "10.0.0.0/8"})
+	want := []string{"--port", "8431", "--public-links", "examplelinks.net", "--public-links-tokens", "/run/a=b",
+		"--public-links-open", "--trusted-proxy", "10.0.0.0/8"}
+	if err != nil || strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("relayArgs = %q, %v; want %q", got, err, want)
+	}
+	got, err = relayArgs([]string{"--public-links-block=/run/share/share-block"})
+	if err != nil || strings.Join(got, " ") != "--public-links-block /run/share/share-block" {
+		t.Fatalf("relayArgs = %q, %v for the block list", got, err)
+	}
+	for _, arg := range []string{"--public-links-token", "--public-links-tokens-file=x", "--public-links-open=true",
+		"--public-links-opn", "--public-linksx", "--public-links-blocks", "--public-links-blocklist=x"} {
+		if _, err := relayArgs([]string{"--public-links", "examplelinks.net", arg}); err == nil {
+			t.Errorf("relayArgs took %s", arg)
 		}
 	}
 }

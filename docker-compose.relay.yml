@@ -17,8 +17,9 @@ services:
     # "<label> <token>" line per person who may share; a Swarm secret cannot
     # change, so add or remove a person with a new secret (see the docs).
     # "--public-links-open" instead lets every device share. To take links
-    # down, add "--public-links-block", "/etc/imprint/share-block" and a bind
-    # mount of a file on the host that lists their ids, edited in place.
+    # down, add "--public-links-block", "/run/share/share-block" and a bind
+    # mount of the host folder that holds that list of ids ("./share:/run/share:ro",
+    # a folder, not the file, so a new list moved over it reaches the relay).
     # Compose reads `$` as a variable, so the rule ends its pattern with `$$`.
     # secrets:
     #   - share-tokens

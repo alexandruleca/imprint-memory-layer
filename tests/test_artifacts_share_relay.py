@@ -81,9 +81,11 @@ class RelayCase(ProviderTestCase):
             time.sleep(0.05)
         else:
             self.fail(f'the relay did not start: {self.relay_log.read_text()}')
-        # This device syncs the workspace through that relay.
+        # This device syncs the workspace through that relay, on this
+        # computer: by the name a share token can go to without TLS.
+        self.relay_host = f'localhost:{self.port}'
         pairs = patch('imprint.sync_pairs.pairs',
-                      return_value=[{'workspace': 'default', 'relay': f'ws://127.0.0.1:{self.port}'}])
+                      return_value=[{'workspace': 'default', 'relay': f'ws://{self.relay_host}'}])
         pairs.start()
         self.addCleanup(pairs.stop)
 
@@ -166,7 +168,10 @@ class TokenRelayEndToEndTests(RelayCase):
     def access(self) -> list[str]:
         self.tokens = self.folder / 'share-tokens'
         self.tokens.write_text(f'# who may share\nalice {TOKEN}\n')
-        return ['--public-links-tokens', str(self.tokens)]
+        return [f'--public-links-tokens={self.tokens}']  # the --flag=value spelling
+
+    def token(self, token: str) -> None:
+        config_schema.set_value('share.token', f'{self.relay_host}/{token}')
 
     async def answering(self, created: dict, want: int) -> None:
         """Run the dashboard's share provider until a visitor of the link
@@ -185,7 +190,8 @@ class TokenRelayEndToEndTests(RelayCase):
         with self.assertLogs(level='DEBUG') as logs:
             logging.getLogger('imprint').debug('captured')
             # No token: Share says how to set one, and no device answers.
-            self.assertEqual(links.share_host('default'), (None, links.TOKEN_MISSING))
+            missing, refusal = links.token_missing(self.relay_host), links.token_refused(self.relay_host)
+            self.assertEqual(links.share_host('default'), (None, missing))
             with self.assertRaises(links.Unavailable):
                 links.create(state['id'])
             created = links.create(state['id'], host=self.host)  # as made on a device that had the token
@@ -193,8 +199,8 @@ class TokenRelayEndToEndTests(RelayCase):
             self.run_async(self.answering(created, 503))
 
             # A token the relay does not list: refused when Share asks, and by the provider's connection.
-            config_schema.set_value('share.token', WRONG)
-            self.assertEqual(links.share_host('default', fresh=True), (None, links.TOKEN_REFUSED))
+            self.token(WRONG)
+            self.assertEqual(links.share_host('default', fresh=True), (None, refusal))
             links._verdicts.clear()
 
             async def refused():
@@ -210,10 +216,14 @@ class TokenRelayEndToEndTests(RelayCase):
                     manager.cancel()
                     await asyncio.gather(manager, return_exceptions=True)
             self.run_async(refused())
-            self.assertEqual(links.share_host('default'), (None, links.TOKEN_REFUSED))
+            self.assertEqual(links.share_host('default'), (None, refusal))
+
+            # The listed token for another relay: this one is not given it.
+            config_schema.set_value('share.token', f'sync.example.com/{TOKEN}')
+            self.assertEqual(links.share_host('default', fresh=True), (None, missing))
 
             # The listed token: Share works, and visitors get the page.
-            config_schema.set_value('share.token', TOKEN)
+            self.token(TOKEN)
             self.assertEqual(links.share_host('default'), (self.host, ''))
 
             async def withdrawn():
@@ -223,12 +233,13 @@ class TokenRelayEndToEndTests(RelayCase):
                     _, contents = bundle.unpack(bundle.open_sealed(sealed, key))
                     self.assertEqual(contents, {'index.html': b'<!DOCTYPE html><h1>Plans</h1>'})
                     # The operator removes the token: the next upgrade rereads the file, and the
-                    # provider's connection is closed.
+                    # provider's connection is closed. Written a while ago: the relay leaves a
+                    # file changed in the last 2 seconds for a later check.
                     self.tokens.write_text(f'bob {BOB}\n')
-                    later = time.time() + 2
-                    os.utime(self.tokens, (later, later))
+                    earlier = time.time() - 5
+                    os.utime(self.tokens, (earlier, earlier))
                     self.assertEqual(await asyncio.to_thread(links.share_host, 'default', fresh=True),
-                                     (None, links.TOKEN_REFUSED))
+                                     (None, refusal))
                     await self.visit(created['link'], 503)
                 finally:
                     manager.cancel()
@@ -264,6 +275,22 @@ class BlockRelayEndToEndTests(RelayCase):
         finally:
             connection.close()
 
+    def replace(self, text: str) -> None:
+        """Change the list as docs/docker.md says: a new file moved over it.
+        The relay reads it once it is 2 seconds old."""
+        new = self.blocks.with_name('share-block.new')
+        new.write_text(text)
+        os.replace(new, self.blocks)
+
+    async def taken_down(self, link: str) -> None:
+        for _ in range(200):
+            answer = await asyncio.to_thread(self.head, link)
+            if answer == (410, 'taken-down'):
+                return
+            self.assertEqual(answer, (200, None))  # served until the relay reads the list
+            await asyncio.sleep(0.05)
+        self.fail(f'{link} was never taken down')
+
     def test_a_link_taken_down_answers_410_until_its_id_leaves_the_list(self):
         state = artifacts.create(title='Pricing page', description=DESCRIPTION, actor=AGENT,
                                  files={'index.html': '<!DOCTYPE html><h1>Plans</h1>'})
@@ -274,11 +301,11 @@ class BlockRelayEndToEndTests(RelayCase):
             manager = asyncio.create_task(share_provider.manage(tick=0.1, views_every=0))
             try:
                 await self.visit(created['link'], 200)
-                self.blocks.write_text(f'# taken down\n{created["link"]}  # reported\n')
-                self.assertEqual(await asyncio.to_thread(self.head, created['link']), (410, 'taken-down'))
+                self.replace(f'# taken down\n{created["link"]}  # reported\n')
+                await self.taken_down(created['link'])
                 # The sharer's device still holds the link as live: it is not told.
                 self.assertIsNone((await asyncio.to_thread(artifacts.get, state['id']))['links'][0]['ended'])
-                self.blocks.write_text('# taken down\n')
+                self.replace('# taken down\n')
                 sealed = await self.visit(created['link'], 200)
                 _, contents = bundle.unpack(bundle.open_sealed(sealed, key))
                 self.assertEqual(contents, {'index.html': b'<!DOCTYPE html><h1>Plans</h1>'})
@@ -292,14 +319,30 @@ class BlockRelayEndToEndTests(RelayCase):
 @unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
 class RelayStartTests(unittest.TestCase):
     def test_public_links_without_an_access_rule_refuse_to_start(self):
+        unknown = "is not a flag of the relay's"
         for flags, problem in ((['--public-links', 'share.localhost'], '--public-links needs to know who may share'),
+                               (['--public-links=share.localhost'], '--public-links needs to know who may share'),
                                (['--public-links', 'share.localhost', '--public-links-tokens', '/nonexistent/tokens'],
                                 '--public-links-tokens: open /nonexistent/tokens'),
                                (['--public-links-block', '/nonexistent/block'],
                                 '--public-links-block applies only with --public-links'),
                                (['--public-links', 'share.localhost', '--public-links-open',
                                  '--public-links-block', '/nonexistent/block'],
-                                '--public-links-block: open /nonexistent/block')):
+                                '--public-links-block: open /nonexistent/block'),
+                               (['--public-links', 'share.localhost', '--public-links-open',
+                                 '--public-links-block=/nonexistent/block'],
+                                '--public-links-block: open /nonexistent/block'),
+                               (['--public-links', 'share.localhost', '--public-links-open', '--public-links-blocks', 'x'],
+                                f'--public-links-blocks {unknown}'),
+                               (['--public-links', 'share.localhost', '--public-links-tokens=/nonexistent/tokens'],
+                                '--public-links-tokens: open /nonexistent/tokens'),
+                               # A mistyped share flag never starts a relay without it.
+                               (['--public-links', 'share.localhost', '--public-links-token', '/run/tokens'],
+                                f'--public-links-token {unknown}'),
+                               (['--public-links', 'share.localhost', '--public-links-open=false'],
+                                '--public-links-open takes no value'),
+                               (['--public-links-host=share.localhost', '--public-links-open'],
+                                f'--public-links-host {unknown}')):
             with self.subTest(flags=flags):
                 ran = subprocess.run([relay_binary(), 'relay', '--port', str(free_port()), *flags],
                                      capture_output=True, text=True, timeout=30)

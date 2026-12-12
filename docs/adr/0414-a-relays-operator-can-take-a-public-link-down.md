@@ -19,7 +19,7 @@ On 2026-12-12 Alex, who operates the public relay, decided that the operator mus
 
 - **The operator keeps a block list.**
   - `--public-links-block <file>` lists link ids (the first label of a link's address), one per line; lines starting with `#` are comments. An id may be followed by `# note`, and `<id>-p`, the page's label, names the same link.
-  - The relay reads the file again whenever its modification time changes, without a restart: at each visitor's `/bundle` request and every 10 seconds. A file that cannot be read keeps the ids last read; one that cannot be read at start stops the relay.
+  - The relay reads the file again whenever it changes (another file, modification time or size), without a restart: at each visitor's `/bundle` request and every 10 seconds, once it has not changed for 2 seconds. A list rewritten in place is empty for a moment, and reading it then would lift every takedown; the operator's docs say to move a new file over the list, which is atomic. A file that cannot be read keeps the ids last read; one that cannot be read at start stops the relay.
   - A malformed line is reported in the relay's log and skipped, never treated as blocking everything.
 - **A blocked link is gone for its visitors.**
   - Its viewer's `/bundle` answers 410 with `Imprint-Share-Ended: taken-down`, and the viewer says the relay's operator took it down.
@@ -49,8 +49,8 @@ Ids in the block list stay there until the operator removes them. A blocked link
 
 Built in Task T-5qmxp.
 
-- `cmd/relay_share_block_test.go`: the list's format, with `<id>-p`, upper case and notes read and every malformed line skipped by its line number; a listed link answering 410 with `Imprint-Share-Ended: taken-down` at the next visit while the device gets no request for it, even announced again, and its other link goes on; a list that cannot be read keeping the ids last read; the id removed and the link served again without a new announcement; a visitor mid-bundle cut by the periodic check and the device told to cancel.
-- `tests/test_artifacts_share_relay.py`: the relay built from the checkout with a block list and the dashboard's share provider: a link served, taken down (410 with the header, the sharer's link still live), and served again once its id leaves the list; and the relay refusing to start with a block list but no `--public-links`, or with a block list that is missing.
+- `cmd/relay_share_block_test.go`: the list's format, with `<id>-p`, upper case and notes read and every malformed line skipped by its line number; a listed link answering 410 with `Imprint-Share-Ended: taken-down` at the next visit while the device gets no request for it, even announced again, and its other link goes on; a list that cannot be read keeping the ids last read; the id removed and the link served again without a new announcement; a visitor mid-bundle cut by the periodic check and the device told to cancel; a list truncated and then written in place, with checks and visits in between, lifting no takedown, and a removal written that way applied at the first check after it settled.
+- `tests/test_artifacts_share_relay.py`: the relay built from the checkout with a block list and the dashboard's share provider, the list changed by moving a new file over it: a link served, taken down (410 with the header, the sharer's link still live), and served again once its id leaves the list; and the relay refusing to start with a block list but no `--public-links`, with a block list that is missing in either spelling, or with a mistyped `--public-links-blocks`.
 - `cmd/share/testdata/browser.mjs` in headless Chromium: after a visit, the link taken down shows "This link was taken down by the relay's operator", the page's origin is left with no caches or service worker, and the link shows again once taken off the list; all 37 checks pass.
 
-Not yet run: a block list on a bind mount edited on a deployed relay.
+Not yet run: a block list moved over the old one in a bind-mounted folder on a deployed relay.

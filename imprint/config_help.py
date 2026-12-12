@@ -92,8 +92,8 @@ HELP: dict[str, dict[str, str]] = {
     },
     # ── Public links ─────────────────────────────────────────────────────
     "share.token": {
-        "help": "The share token the operator of the relay your devices sync through gave you. A relay that serves Public links may let only the people it gave a token to share through it; this device then sends the token when it connects to answer for your links, and Share in the dashboard says when a token is missing or the relay refused it. Set it on each device that should answer for your links. It stays on this device: it is never synced and is shown only as its last four characters. Leave it empty for a relay open to every device.",
-        "example": "\"q5Yv3Jx2…\": the 43-character token your relay's operator sent you, when Share says the relay shares links only for holders of its tokens.",
+        "help": "The share token the operator of a relay your devices sync through gave you, as <relay host>/<token>: the relay's host as your devices pair with it (with its port, if it has one), a slash, then the token. A relay that serves Public links may let only the people it gave a token to share through it; this device then sends the token when it connects to answer for your links, but only to that relay, only over TLS (or to a relay on this computer, under localhost), and only when the relay asks for a token, so another relay you sync through never sees it. Share in the dashboard says when a token is missing or the relay refused it. Set it on each device that should answer for your links. It stays on this device: it is never synced and is shown only as its last four characters. Leave it empty for a relay open to every device.",
+        "example": "\"sync.example.com/q5Yv3Jx2…\": the value your relay's operator sent you, when Share says the relay shares links only for holders of its tokens.",
     },
     # ── Chunking ─────────────────────────────────────────────────────────
     "chunker.overlap": {

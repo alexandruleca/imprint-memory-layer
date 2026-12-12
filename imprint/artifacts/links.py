@@ -60,12 +60,22 @@ _failed: dict[str, tuple[float, str]] = {}  # when each relay last did not answe
 _verdicts: dict[str, tuple[bytes, bool]] = {}
 _hosts_lock = threading.Lock()
 
-# Shown as plain text by the dashboard's Share.
-TOKEN_MISSING = ("Your relay shares Public links only for people its operator gave a share token: ask them for "
-                 "one, then set it on this device in Settings, Public links, or with "
-                 "imprint config set share.token <token>")
-TOKEN_REFUSED = ("Your relay refused this device's share token: ask its operator for a current one, then set it "
-                 "in Settings, Public links, or with imprint config set share.token <token>")
+
+# Why Share is unavailable, shown as plain text by the dashboard's Share.
+def token_missing(host: str) -> str:
+    return (f"Your relay {host} shares Public links only for people its operator gave a share token: ask them "
+            f"for one, then set a share token for {host} in Settings, Public links, or with "
+            f"imprint config set share.token {host}/<token>")
+
+
+def token_refused(host: str) -> str:
+    return (f"Your relay {host} refused this device's share token: ask its operator for a current one, then set "
+            f"it in Settings, Public links, or with imprint config set share.token {host}/<token>")
+
+
+def token_unprotected(host: str) -> str:
+    return (f"This device reaches your relay {host} without TLS, so it does not send it your share token: "
+            f"pair through wss://{host}")
 
 
 class Unavailable(RuntimeError):
@@ -128,11 +138,52 @@ def share_url(relay) -> str:
     return f'{relay.scheme}://{relay.host}/_share'
 
 
-def share_headers(token: str | None = None) -> dict[str, str]:
-    """The headers of a share connection: the device's share token, when it
-    has one. Never an Origin: the relay refuses web pages."""
-    token = config.share_token() if token is None else token
+def share_headers(token: str) -> dict[str, str]:
+    """The headers of a share connection: a share token, when there is one
+    for the relay (``token_for``). Never an Origin: the relay refuses web
+    pages."""
     return {'Authorization': f'Bearer {token}'} if token else {}
+
+
+def _setting() -> tuple[str, str] | None:
+    """The person's share token as (relay host, token): ``share.token`` is
+    ``<relay host>/<token>``, bound to the relay whose operator issued it."""
+    host, _, token = config.share_token().rpartition('/')
+    return (host.lower(), token) if host and token else None
+
+
+def _protected(relay) -> bool:
+    """Whether a token can travel to the relay: over TLS, or to a relay on
+    this computer, named as links name one (``address``)."""
+    if relay.scheme == 'wss':
+        return True
+    name = relay.host.lower().rsplit(':', 1)[0] if relay.host.count(':') == 1 else relay.host.lower()
+    return name == 'localhost' or name.endswith('.localhost')
+
+
+def forget_relay(relay) -> None:
+    """Ask the relay what it serves at the next look, sooner than HOST_TTL."""
+    with _hosts_lock:
+        _hosts.pop(health_url(relay), None)
+
+
+def _access(relay) -> str | None:
+    with _hosts_lock:
+        cached = _hosts.get(health_url(relay))
+    return cached[3] if cached is not None else None
+
+
+def token_for(relay, access: str | None = None) -> str:
+    """The share token to present to a relay, or '': only to the relay it
+    was issued for, only protected (``_protected``) and only when the
+    relay's /health asks for one (ADR 0413). Any other relay the person
+    syncs through is untrusted (ADR 0018) and must not collect it."""
+    if (access if access is not None else _access(relay)) != 'token' or not _protected(relay):
+        return ''
+    setting = _setting()
+    if setting is None or setting[0] != relay.host.lower():
+        return ''
+    return setting[1]
 
 
 def _digest(token: str) -> bytes:
@@ -176,22 +227,27 @@ def _check_token(relay, token: str) -> bool | None:
     return True
 
 
-def _token_problem(relay, access: str, token: str, *, check: bool, fresh: bool) -> str:
+def _token_problem(relay, access: str, *, check: bool, fresh: bool) -> tuple[bool, str]:
     """Why this device cannot share through a relay that serves Public
-    links, or '': a relay that asks for a token has none from this device,
-    or refused it. ``check`` asks the relay about a token it has not
-    answered for yet, or again when ``fresh``."""
+    links, or '': a relay that asks for a token has none for it from this
+    device, is not reached protected, or refused the token; with whether it
+    refused it. ``check`` asks the relay about a token it has not answered
+    for yet, or again when ``fresh``."""
     if access != 'token':
-        return ''
+        return False, ''
+    token = token_for(relay, access)
     if not token:
-        return TOKEN_MISSING
+        setting = _setting()
+        if setting is not None and setting[0] == relay.host.lower() and not _protected(relay):
+            return False, token_unprotected(relay.host)
+        return False, token_missing(relay.host)
     verdict = _verdict(relay, token)
     if check and (verdict is None or fresh):
         checked = _check_token(relay, token)
         if checked is not None:
             token_verdict(relay, token, checked)
             verdict = checked
-    return TOKEN_REFUSED if verdict is False else ''
+    return (True, token_refused(relay.host)) if verdict is False else (False, '')
 
 
 def share_relay(workspace: str | None = None, *, fresh: bool = False,
@@ -211,7 +267,6 @@ def share_relay(workspace: str | None = None, *, fresh: bool = False,
         return None, None, 'Public links go through the relay your devices sync with; pair a device first'
     reason = ''
     refused = None
-    token = config.share_token()
     now = time.monotonic()
     for relay in relays:
         url = health_url(relay)
@@ -229,10 +284,10 @@ def share_relay(workspace: str | None = None, *, fresh: bool = False,
         # A relay that does not answer now keeps what it last said: a moment
         # offline must not withdraw every link it serves (ADR 0412).
         if cached is not None and cached[1]:
-            why = _token_problem(relay, cached[3], token, check=not answering, fresh=fresh)
+            refusal, why = _token_problem(relay, cached[3], check=not answering, fresh=fresh)
             if not why:
                 return relay, cached[1], ''
-            if why == TOKEN_REFUSED and refused is None:
+            if refusal and refused is None:
                 refused = (relay, cached[1])
             reason = reason or why
             continue

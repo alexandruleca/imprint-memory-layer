@@ -29,7 +29,7 @@ type shareBlocks struct {
 }
 
 func loadShareBlocks(path string) (*shareBlocks, error) {
-	b := &shareBlocks{list: shareList{path: path}}
+	b := &shareBlocks{list: shareList{path: path, settle: shareListSettle}}
 	data, err := b.list.load()
 	if err != nil {
 		return nil, err

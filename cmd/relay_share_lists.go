@@ -17,14 +17,18 @@ const (
 	// How often the lists are checked for a change between the requests
 	// that check them.
 	shareListsCheck = 10 * time.Second
+	// A file changed more recently than this may be half written: rewriting
+	// it in place empties it first. It is read at a later check.
+	shareListSettle = 2 * time.Second
 )
 
 // shareList is one of the operator's files as last read. Its owner holds
 // its own lock around it.
 type shareList struct {
 	path    string
-	read    os.FileInfo // the file as it was when last read
-	problem string      // the last reason it could not be read, logged once
+	settle  time.Duration // how long a change must stand before it is read
+	read    os.FileInfo   // the file as it was when last read
+	problem string        // the last reason it could not be read, logged once
 }
 
 // load reads the file at the relay's start: one that cannot be read stops
@@ -41,11 +45,16 @@ func (l *shareList) load() ([]byte, error) {
 // changed reads the file again when it changed since it was last read: its
 // contents and true. A file that cannot be read now keeps what was last
 // read, since an editor rewriting it must not drop the list; why is
-// returned once, for the owner to log, and not again until it changes.
+// returned once, for the owner to log, and not again until it changes. Nor
+// is a file read in the moments after it changed, when it may be half
+// written: a later check reads it.
 func (l *shareList) changed() (data []byte, changed bool, problem string) {
 	info, err := os.Stat(l.path)
 	if err == nil && l.read != nil && os.SameFile(info, l.read) &&
 		info.ModTime().Equal(l.read.ModTime()) && info.Size() == l.read.Size() {
+		return nil, false, ""
+	}
+	if err == nil && settling(info.ModTime(), l.settle) {
 		return nil, false, ""
 	}
 	if err == nil {
@@ -60,6 +69,14 @@ func (l *shareList) changed() (data []byte, changed bool, problem string) {
 	}
 	l.read, l.problem = info, ""
 	return data, true, ""
+}
+
+// settling says whether a file changed at modified may still be being
+// written. A modification time far ahead of the clock never settles by
+// waiting, so it is read at once.
+func settling(modified time.Time, settle time.Duration) bool {
+	age := time.Since(modified)
+	return age < settle && age > -settle
 }
 
 func readShareList(path string) (os.FileInfo, []byte, error) {

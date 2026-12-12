@@ -46,7 +46,7 @@ type shareAccess struct {
 // loadShareAccess reads the tokens file at the relay's start: one that
 // cannot be read stops the relay rather than letting it serve no one.
 func loadShareAccess(path string) (*shareAccess, error) {
-	a := &shareAccess{list: shareList{path: path}}
+	a := &shareAccess{list: shareList{path: path, settle: shareListSettle}}
 	data, err := a.list.load()
 	if err != nil {
 		return nil, err
@@ -116,7 +116,8 @@ func shareTokenLabel(label string) bool {
 // refresh reads the file again when it changed since it was last read and
 // reports whether it did. A file that cannot be read now keeps the tokens
 // last read: an operator's editor rewriting it must not end every device's
-// connection; the reason is logged once.
+// connection; the reason is logged once. Nor is a file read in the moments
+// after it changed, when it may be half written: a later check reads it.
 func (a *shareAccess) refresh() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()

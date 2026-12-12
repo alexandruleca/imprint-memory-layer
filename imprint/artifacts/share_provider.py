@@ -177,8 +177,8 @@ class Provider:
     async def run(self) -> None:
         while True:
             # Read at each connection, so a token set in the dashboard applies
-            # at the next one (ADR 0413).
-            token = config.share_token()
+            # at the next one; only the relay that issued it gets it (ADR 0413).
+            token = links.token_for(self.relay)
             try:
                 # No Origin: the relay refuses one, so no web page can answer for a link.
                 # Sealed bundles do not compress.
@@ -198,7 +198,11 @@ class Provider:
                              error.response.status_code)
                 else:
                     # The dashboard's Share says why; asking again soon would not change the answer.
-                    links.token_verdict(self.relay, token, False)
+                    if token:
+                        links.token_verdict(self.relay, token, False)
+                    else:
+                        # It asks for a token since it last said what it serves: ask again.
+                        links.forget_relay(self.relay)
                     log.warning('The relay %s %s; Public links wait for a token it lists', self.relay,
                                 'refused this device\'s share token' if token else 'asks for a share token')
                     self.retry = RETRY_MAX
