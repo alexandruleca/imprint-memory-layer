@@ -116,7 +116,45 @@ const (
 	relayRoomIDLimit            = 128
 )
 
+// relayValueFlags are the relay's flags that take a value, as "--flag value"
+// or "--flag=value"; relayShareFlags are every --public-links flag there is.
+var (
+	relayValueFlags = map[string]bool{
+		"--port": true, "--ga4-id": true, "--privacy-url": true, "--trusted-proxy": true,
+		"--public-links": true, "--public-links-tokens": true,
+	}
+	relayShareFlags = map[string]bool{"--public-links": true, "--public-links-tokens": true, "--public-links-open": true}
+)
+
+// relayArgs spells every "--flag=value" of the relay's as "--flag value",
+// and refuses a --public-links flag it does not know, or one that takes no
+// value given one: a mistyped security flag must not start a relay without
+// it.
+func relayArgs(args []string) ([]string, error) {
+	out := make([]string, 0, len(args))
+	for _, arg := range args {
+		name, value, hasValue := strings.Cut(arg, "=")
+		if hasValue && relayValueFlags[name] {
+			out = append(out, name, value)
+			continue
+		}
+		if relayShareFlags[name] && hasValue {
+			return nil, fmt.Errorf("%s takes no value", name)
+		}
+		if strings.HasPrefix(name, "--public-links") && !relayShareFlags[name] {
+			return nil, fmt.Errorf("%s is not a flag of the relay's: Public links take --public-links <share host>, "+
+				"--public-links-tokens <file> and --public-links-open", name)
+		}
+		out = append(out, arg)
+	}
+	return out, nil
+}
+
 func Relay(args []string, version string) {
+	args, err := relayArgs(args)
+	if err != nil {
+		output.Fail(err.Error())
+	}
 	port := 8430
 	ga4ID := ""
 	privacyURL := ""

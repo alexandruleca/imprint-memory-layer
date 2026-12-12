@@ -50,7 +50,7 @@ const GROUPS: Record<string, { title: string; desc: string; icon: LucideIcon }> 
     desc: "A project's approved .imprint/workspace.json or roots choose an agent session's workspace; this covers the rest.",
     icon: FolderTree,
   },
-  share: { title: "Public links", desc: "The share token the operator of your relay gave you, which a relay that lets only token holders share needs before this device answers for your Public links. It stays on this device.", icon: KeyRound },
+  share: { title: "Public links", desc: "The share token the operator of your relay gave you, as <relay host>/<token>, which a relay that lets only token holders share needs before this device answers for your Public links. This device sends it to that relay alone, over TLS, and only when it asks; the token stays on this device.", icon: KeyRound },
   artifacts: { title: "Artifacts", desc: "What agents publish for you to look at: the loopback port that shows Artifacts in a sandbox, the browser that draws their thumbnails, and whether they reach your paired devices.", icon: Shapes },
   sync: { title: "Device sync", desc: "What paired devices exchange beyond memories. Recordings travel only between devices that both turned this on.", icon: RefreshCw },
   desktop: { title: "Desktop app", desc: "How the desktop app behaves on this computer while its dashboard is hidden.", icon: AppWindow },

@@ -13,7 +13,7 @@ from unittest.mock import patch
 import websockets
 from websockets.asyncio.server import serve
 
-from imprint import artifacts, sync_ws
+from imprint import artifacts, config_schema, sync_ws
 from imprint.artifacts import bundle, links, share_provider, store
 
 from test_artifacts import AGENT, DESCRIPTION, ArtifactsTestCase
@@ -26,7 +26,7 @@ class FakeRelay:
     """Accepts share connections on /_share and keeps the latest; reads
     nothing until asked."""
 
-    def __init__(self, token=None):
+    def __init__(self, token=None, name='127.0.0.1', access='open'):
         self.ws = None
         self.connections = 0
         self.connected = asyncio.Event()
@@ -34,14 +34,22 @@ class FakeRelay:
         self.origins = []
         self.req = 0
         # With a token, upgrades without "Bearer <token>" get 401, as from
-        # a relay that asks for its operator's tokens (ADR 0413).
-        self.token = token
-        self.authorizations = []
+        # a relay that asks for its operator's tokens (ADR 0413), and its
+        # /health says so; without one, /health reports ``access`` (None: a
+        # relay built before ADR 0413). Reached by ``name``.
+        self.token, self.name, self.access = token, name, access
+        self.authorizations = []  # of every request, /health's included
         self.refused = asyncio.Event()
 
     async def __aenter__(self):
         def check(connection, request):
             self.authorizations.append(request.headers.get('Authorization'))
+            if request.path == '/health':
+                body = {'ok': True, 'public_links': HOST}
+                access = 'token' if self.token is not None else self.access
+                if access is not None:
+                    body['public_links_access'] = access
+                return connection.respond(200, json.dumps(body))
             if self.token is not None and request.headers.get('Authorization') != f'Bearer {self.token}':
                 self.refused.set()
                 return connection.respond(401, 'no listed share token\n')
@@ -60,7 +68,7 @@ class FakeRelay:
         quiet.setLevel(logging.INFO)
         self.server = await serve(handler, '127.0.0.1', 0, max_queue=1, max_size=None, compression=None,
                                   process_request=check, logger=quiet)
-        self.relay = sync_ws.Relay('ws', f'127.0.0.1:{self.server.sockets[0].getsockname()[1]}')
+        self.relay = sync_ws.Relay('ws', f'{self.name}:{self.server.sockets[0].getsockname()[1]}')
         return self
 
     async def __aexit__(self, *exc):
@@ -350,34 +358,126 @@ class ProviderTests(ProviderTestCase):
 
 
 class ShareTokenTests(ProviderTestCase):
+    """ADR 0413: the share token goes to the relay that issued it alone,
+    protected, and only when that relay's /health asks for one: from the
+    provider and from Share's check alike. Any other relay is untrusted
+    (ADR 0018) and must never see it."""
     TOKEN = 'q5Yv3Jx2mWnR8sKdT0bLhPzA7uEgC1oFiN4yVwX6eQ9'
+    OTHER = 'Zk8_Ue2-Wq5Lr1Xc9Vb3Nm7Ah0Sd4Fg6Jh2Kl8Pt1Qy'
 
-    def test_the_provider_sends_its_token_and_waits_after_a_refusal(self):
-        from imprint import config_schema
+    def setUp(self):
+        super().setUp()
         _, created = self.make_shared()
-        proof = links.secrets_of('default', created['link'])['proof']
+        self.proof = links.secrets_of('default', created['link'])['proof']
 
+    @staticmethod
+    def bind(relay, token=None):
+        config_schema.set_value('share.token', f'{relay.relay.host}/{token or ShareTokenTests.TOKEN}')
+
+    @staticmethod
+    async def share_host(*relays):
+        """What Share says, asking each relay's /health and checking a token
+        it would take, as the dashboard does: off the loop the relays run on."""
+        def ask():
+            with patch.object(links, '_relays', return_value=[relay.relay for relay in relays]):
+                return links.share_host('default', fresh=True)
+        return await asyncio.to_thread(ask)
+
+    @staticmethod
+    async def answering(*relays):
+        """The relay a share provider would answer through."""
+        def ask():
+            with patch.object(links, '_relays', return_value=[relay.relay for relay in relays]):
+                return links.share_relay('default', answering=True)
+        return await asyncio.to_thread(ask)
+
+    async def refused(self, relay):
+        """One provider for the relay, until the relay refuses it and the
+        provider takes that in."""
+        provider = share_provider.Provider(relay.relay, HOST, {})
+        await provider.set_links(self.items())
+        task = asyncio.create_task(provider.run())
+        await asyncio.wait_for(relay.refused.wait(), 10)
+        for _ in range(500):
+            if provider.retry == share_provider.RETRY_MAX:
+                break
+            await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return provider
+
+    def test_an_open_relay_never_sees_the_token(self):
         async def scenario():
-            async with FakeRelay() as open_relay:
-                provider = share_provider.Provider(open_relay.relay, HOST, {})
-                await provider.set_links(self.items())
-                task = asyncio.create_task(provider.run())
-                await asyncio.wait_for(open_relay.connected.wait(), 10)
-                self.assertEqual(open_relay.authorizations, [None])  # none set, none sent
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+            for access in ('open', None):  # None: a relay built before ADR 0413
+                forget_relays()
+                async with FakeRelay(name='localhost', access=access) as relay:
+                    self.bind(relay)  # even one bound to it
+                    self.assertEqual(await self.share_host(relay), (HOST, ''))
+                    self.assertEqual(await self.answering(relay), (relay.relay, HOST, ''))
+                    provider = share_provider.Provider(relay.relay, HOST, {})
+                    await provider.set_links(self.items())
+                    task = asyncio.create_task(provider.run())
+                    await asyncio.wait_for(relay.connected.wait(), 10)
+                    self.assertEqual(await relay.frame(), {'type': 'announce', 'proofs': [self.proof]})
+                    self.assertEqual(relay.authorizations, [None, None])  # /health, then the provider
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
 
-            config_schema.set_value('share.token', self.TOKEN)
-            async with FakeRelay(token=self.TOKEN) as relay:
+        self.run_async(scenario())
+
+    def test_a_relay_that_did_not_issue_the_token_never_sees_it(self):
+        async def scenario():
+            # Two relays asking for tokens; the person's is bound to one. The
+            # same name on another port is another relay.
+            async with FakeRelay(token=self.OTHER, name='localhost') as other, \
+                    FakeRelay(token=self.TOKEN, name='localhost') as issuer:
+                self.bind(issuer)
+                # Share asks both what they serve and checks the token with the issuer alone.
+                self.assertEqual(await self.share_host(other, issuer), (HOST, ''))
+                self.assertEqual(other.authorizations, [None])
+                self.assertEqual(issuer.authorizations, [None, f'Bearer {self.TOKEN}'])
+                self.assertEqual(await self.answering(other, issuer), (issuer.relay, HOST, ''))
+                self.assertEqual(await self.share_host(other), (None, links.token_missing(other.relay.host)))
+                self.assertNotIn(f'Bearer {self.TOKEN}', other.authorizations)
+                # A provider for the other relay connects without it, is
+                # refused and asks again what the relay serves.
+                provider = await self.refused(other)
+                self.assertNotIn(f'Bearer {self.TOKEN}', other.authorizations)
+                self.assertEqual(other.authorizations[-1], None)
+                self.assertEqual(provider.retry, share_provider.RETRY_MAX)
+                self.assertIsNone(links._access(other.relay))
+                self.assertEqual(other.connections, 0)
+
+        with self.assertLogs(level='DEBUG') as logs:
+            self.run_async(scenario())
+        self.assertTrue(any('asks for a share token' in line for line in logs.output), logs.output)
+        self.assertNotIn(self.TOKEN, '\n'.join(logs.output))
+
+    def test_a_relay_reached_without_tls_off_this_computer_never_sees_it(self):
+        async def scenario():
+            async with FakeRelay(token=self.TOKEN, name='127.0.0.1') as relay:
+                self.bind(relay)  # bound to it, but reached by ws:// and not as localhost
+                self.assertEqual(await self.share_host(relay), (None, links.token_unprotected(relay.relay.host)))
+                provider = await self.refused(relay)
+                self.assertEqual(relay.authorizations, [None, None])  # /health, then the provider
+                self.assertEqual(provider.retry, share_provider.RETRY_MAX)
+
+        self.run_async(scenario())
+
+    def test_the_issuing_relay_gets_the_token_and_the_provider_waits_after_a_refusal(self):
+        async def scenario():
+            async with FakeRelay(token=self.TOKEN, name='localhost') as relay:
+                self.bind(relay)
+                self.assertEqual(await self.answering(relay), (relay.relay, HOST, ''))  # asks /health, checks nothing
                 provider = share_provider.Provider(relay.relay, HOST, {})
                 await provider.set_links(self.items())
                 task = asyncio.create_task(provider.run())
                 await asyncio.wait_for(relay.connected.wait(), 10)
-                self.assertEqual(relay.authorizations, [f'Bearer {self.TOKEN}'])
-                self.assertEqual(await relay.frame(), {'type': 'announce', 'proofs': [proof]})
+                self.assertEqual(relay.authorizations, [None, f'Bearer {self.TOKEN}'])
+                self.assertEqual(await relay.frame(), {'type': 'announce', 'proofs': [self.proof]})
                 self.assertIs(links._verdict(relay.relay, self.TOKEN), True)
                 # The operator withdraws the token: the connection ends and the next one is refused.
-                relay.token = 'Zk8_Ue2-Wq5Lr1Xc9Vb3Nm7Ah0Sd4Fg6Jh2Kl8Pt1Qy'
+                relay.token = self.OTHER
                 await relay.ws.close(1008, "the relay's operator withdrew this share token")
                 await asyncio.wait_for(relay.refused.wait(), 10)
                 for _ in range(100):
@@ -385,6 +485,7 @@ class ShareTokenTests(ProviderTestCase):
                         break
                     await asyncio.sleep(0.01)
                 self.assertIs(links._verdict(relay.relay, self.TOKEN), False)
+                self.assertEqual(relay.authorizations[-1], f'Bearer {self.TOKEN}')
                 self.assertEqual(provider.retry, share_provider.RETRY_MAX)  # not asked again for a minute
                 self.assertEqual(relay.connections, 1)
                 task.cancel()

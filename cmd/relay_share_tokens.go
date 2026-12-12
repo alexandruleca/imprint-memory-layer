@@ -32,6 +32,9 @@ const (
 	shareTokenLimit      = 512
 	// How often the tokens file is checked for a change between upgrades.
 	shareTokensCheck = 10 * time.Second
+	// A file changed more recently than this may be half written: rewriting
+	// it in place empties it first. It is read at a later check.
+	shareListSettle = 2 * time.Second
 )
 
 // At least 32 base64url characters: 192 bits.
@@ -45,7 +48,8 @@ type shareToken struct {
 // shareAccess is the tokens file as last read. The relay keeps no token,
 // only its digest, which a presented token's digest is compared with.
 type shareAccess struct {
-	path string
+	path   string
+	settle time.Duration
 
 	mu      sync.Mutex
 	read    os.FileInfo // the file as it was when last read
@@ -56,7 +60,7 @@ type shareAccess struct {
 // loadShareAccess reads the tokens file at the relay's start: one that
 // cannot be read stops the relay rather than letting it serve no one.
 func loadShareAccess(path string) (*shareAccess, error) {
-	a := &shareAccess{path: path}
+	a := &shareAccess{path: path, settle: shareListSettle}
 	info, data, err := readShareTokens(path)
 	if err != nil {
 		return nil, err
@@ -149,13 +153,17 @@ func shareTokenLabel(label string) bool {
 // refresh reads the file again when it changed since it was last read and
 // reports whether it did. A file that cannot be read now keeps the tokens
 // last read: an operator's editor rewriting it must not end every device's
-// connection; the reason is logged once.
+// connection; the reason is logged once. Nor is a file read in the moments
+// after it changed, when it may be half written: a later check reads it.
 func (a *shareAccess) refresh() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	info, err := os.Stat(a.path)
 	if err == nil && a.read != nil && os.SameFile(info, a.read) &&
 		info.ModTime().Equal(a.read.ModTime()) && info.Size() == a.read.Size() {
+		return false
+	}
+	if err == nil && settling(info.ModTime(), a.settle) {
 		return false
 	}
 	var data []byte
@@ -177,6 +185,14 @@ func (a *shareAccess) refresh() bool {
 	a.read, a.tokens = info, tokens
 	log.Printf("share tokens: read %s again: %s", a.path, shareTokenLabels(tokens))
 	return true
+}
+
+// settling says whether a file changed at modified may still be being
+// written. A modification time far ahead of the clock never settles by
+// waiting, so it is read at once.
+func settling(modified time.Time, settle time.Duration) bool {
+	age := time.Since(modified)
+	return age < settle && age > -settle
 }
 
 func shareTokenLabels(tokens []shareToken) string {
