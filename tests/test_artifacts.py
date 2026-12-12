@@ -270,5 +270,38 @@ class ToolTests(ArtifactsTestCase):
         self.assertIn('artifact_edit', server._CORE_TOOLS)
 
 
+
+class StdioTests(unittest.IsolatedAsyncioTestCase):
+    async def test_an_agent_creates_edits_and_reads_an_artifact_over_stdio_in_the_core_profile(self):
+        import sys
+        from fastmcp import Client
+        from fastmcp.client.transports import StdioTransport
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            cwd = Path(folder) / 'project'
+            cwd.mkdir()
+            (cwd / 'shot.png').write_bytes(PNG)
+            env = {'IMPRINT_DATA_DIR': str(Path(folder) / 'data'), 'IMPRINT_MCP_TOOLS': 'core', 'IMPRINT_WORKSPACE': '',
+                   'IMPRINT_DISPATCH_RUN': '', 'CLAUDE_CODE_SESSION_ID': 'stdio-test',
+                   'PYTHONPATH': str(Path(__file__).resolve().parents[1])}
+            transport = StdioTransport(sys.executable, ['-m', 'imprint'], env=env, cwd=str(cwd))
+            async with Client(transport) as client:
+                created = await client.call_tool('artifact_edit', {
+                    'action': 'create', 'title': 'Pricing page', 'description': DESCRIPTION,
+                    'files': {'index.html': '<!DOCTYPE html><h1>Plans</h1><img src="shot.png">'},
+                    'paths': {'shot.png': str(cwd / 'shot.png')}})
+                text = created.content[0].text
+                self.assertRegex(text, r'^Created A-\w{5} v1')
+                artifact = text.split()[1]
+                base = text.split('base="')[1].split('"')[0]
+                edited = await client.call_tool('artifact_edit', {
+                    'action': 'edit', 'artifact': artifact, 'base': base, 'note': 'Heading',
+                    'edits': [{'old': 'Plans', 'new': 'Pricing'}]})
+                self.assertIn(f'Published {artifact} v2', edited.content[0].text)
+                read = await client.call_tool('artifacts', {'action': 'read', 'artifact': artifact})
+                self.assertIn('<h1>Pricing</h1>', read.content[0].text)
+                listed = await client.call_tool('artifacts', {'action': 'versions', 'artifact': artifact})
+                self.assertIn('Heading', listed.content[0].text)
+
 if __name__ == '__main__':
     unittest.main()
