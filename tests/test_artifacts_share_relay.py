@@ -246,11 +246,60 @@ class TokenRelayEndToEndTests(RelayCase):
 
 
 @unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+class BlockRelayEndToEndTests(RelayCase):
+    """ADR 0414: the relay's operator takes a link down and puts it back."""
+
+    def access(self) -> list[str]:
+        self.blocks = self.folder / 'share-block'
+        self.blocks.write_text('# taken down\n')
+        return ['--public-links-open', '--public-links-block', str(self.blocks)]
+
+    def head(self, link: str) -> tuple[int, str | None]:
+        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
+        try:
+            connection.request('GET', '/bundle', headers={'Host': f'{link}.{self.host}'})
+            response = connection.getresponse()
+            response.read()
+            return response.status, response.getheader('Imprint-Share-Ended')
+        finally:
+            connection.close()
+
+    def test_a_link_taken_down_answers_410_until_its_id_leaves_the_list(self):
+        state = artifacts.create(title='Pricing page', description=DESCRIPTION, actor=AGENT,
+                                 files={'index.html': '<!DOCTYPE html><h1>Plans</h1>'})
+        created = links.create(state['id'])
+        key = bundle.unb64(urlsplit(created['url']).fragment)
+
+        async def scenario():
+            manager = asyncio.create_task(share_provider.manage(tick=0.1, views_every=0))
+            try:
+                await self.visit(created['link'], 200)
+                self.blocks.write_text(f'# taken down\n{created["link"]}  # reported\n')
+                self.assertEqual(await asyncio.to_thread(self.head, created['link']), (410, 'taken-down'))
+                # The sharer's device still holds the link as live: it is not told.
+                self.assertIsNone((await asyncio.to_thread(artifacts.get, state['id']))['links'][0]['ended'])
+                self.blocks.write_text('# taken down\n')
+                sealed = await self.visit(created['link'], 200)
+                _, contents = bundle.unpack(bundle.open_sealed(sealed, key))
+                self.assertEqual(contents, {'index.html': b'<!DOCTYPE html><h1>Plans</h1>'})
+            finally:
+                manager.cancel()
+                await asyncio.gather(manager, return_exceptions=True)
+
+        self.run_async(scenario())
+
+
+@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
 class RelayStartTests(unittest.TestCase):
     def test_public_links_without_an_access_rule_refuse_to_start(self):
         for flags, problem in ((['--public-links', 'share.localhost'], '--public-links needs to know who may share'),
                                (['--public-links', 'share.localhost', '--public-links-tokens', '/nonexistent/tokens'],
-                                '--public-links-tokens: open /nonexistent/tokens')):
+                                '--public-links-tokens: open /nonexistent/tokens'),
+                               (['--public-links-block', '/nonexistent/block'],
+                                '--public-links-block applies only with --public-links'),
+                               (['--public-links', 'share.localhost', '--public-links-open',
+                                 '--public-links-block', '/nonexistent/block'],
+                                '--public-links-block: open /nonexistent/block')):
             with self.subTest(flags=flags):
                 ran = subprocess.run([relay_binary(), 'relay', '--port', str(free_port()), *flags],
                                      capture_output=True, text=True, timeout=30)

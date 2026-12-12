@@ -109,6 +109,7 @@ How a visitor's page reaches them:
 A document, diagram, code or picture Version travels with the view the dashboard shows of it.
 A link works only while one of your devices holding its Version is online; when none is, the visitor reads that the person who shared it is offline.
 A revoked or expired link tells its visitors so for a day, then no device answers it.
+The relay's operator can also take a link down, after a report ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)): its visitors read that the operator took it down, while your Public links list still shows it as live until it expires.
 A Version with a live link is never pruned, so its files stay on your devices until the link ends.
 Each device counts the visits it served and adds them to the link's views at most every ten minutes.
 

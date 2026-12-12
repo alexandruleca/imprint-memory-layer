@@ -136,6 +136,8 @@ def links() -> dict[str, dict]:
         'revocable': _variant(page, 'revocable', page['bundle'], 'once'),
         # Served once, then answered by a device that lacks it: 404.
         'lacking': _variant(page, 'lacking', page['bundle'], 'once-404'),
+        # Served, then taken down by the relay's operator, then back (ADR 0414).
+        'takedown': _variant(page, 'takedown', page['bundle']),
     }
     for link in found.values():
         link.setdefault('mode', 'serve')

@@ -282,6 +282,19 @@ It forwards each visitor's encrypted request to the sharing person's device and 
    Devices connect to `/_share` on the relay's usual address, so the sync host's proxy needs nothing new.
 6. **Stream responses through the proxy**: a Version can be up to 64 MiB, a visitor's request waits up to two minutes for a device, and buffering a whole response first delays every visitor.
 
+**Taking a link down.** When someone reports a link, take its id, the first label of its address (`<id>` in `https://<id>.examplelinks.net/#…`, or `<id>-p` from the page's own address), and add it to a block list the relay reads with `--public-links-block` ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)):
+
+```text
+# Public links taken down
+lfbger5mmzeezshjx2yj3yrm  # phishing, reported 2026-12-12
+```
+
+Within seconds, and without a restart, its visitors read that the relay's operator took it down, the page's origin is cleared in their browsers, and no device is asked for it.
+The sharer is not told: their dashboard shows the link as live until it expires.
+Remove the line to bring the link back. A link expires within 7 days anyway, so ids older than that can be pruned.
+Unlike the tokens, the block list needs editing, so keep it in a file bind-mounted from the host rather than a secret, created before the relay starts (`touch share-block`; the relay refuses to start without it), and write it in place, as for the tokens file.
+In a Swarm, pin the relay to the node that holds the file.
+
 **Adding or removing a person.** The relay reads the tokens file again whenever its modification time changes, and closes the connections of a token that left it; the person's devices then get 401 and Share tells them the relay refused their token.
 A file bind-mounted from the host (`docker compose`'s `secrets: file:`, or a volume) can be edited in place, without a restart; write it in place (`cat > share-tokens`), since an editor that saves by renaming leaves the container reading the old file.
 A Swarm secret cannot change: create the new list as a new secret (`docker secret create share-tokens-2 ./share-tokens`) and swap it in with `docker service update --secret-rm <current secret> --secret-add source=share-tokens-2,target=share-tokens <relay service>`, which restarts the relay; devices reconnect within a minute.

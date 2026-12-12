@@ -123,6 +123,7 @@ func Relay(args []string, version string) {
 	publicLinks := ""
 	tokensFile := ""
 	openLinks := false
+	blockFile := ""
 	for i, arg := range args {
 		if arg == "--port" && i+1 < len(args) {
 			p, err := strconv.Atoi(args[i+1])
@@ -162,9 +163,18 @@ func Relay(args []string, version string) {
 		if arg == "--public-links-open" {
 			openLinks = true
 		}
+		if arg == "--public-links-block" {
+			if i+1 >= len(args) || args[i+1] == "" {
+				output.Fail("--public-links-block takes the file that lists the link ids taken down")
+			}
+			blockFile = args[i+1]
+		}
 	}
 	if err := checkPublicLinksAccess(publicLinks, tokensFile, openLinks); err != nil {
 		output.Fail(err.Error())
+	}
+	if blockFile != "" && publicLinks == "" {
+		output.Fail("--public-links-block applies only with --public-links <share host>")
 	}
 	if ga4ID != "" && !ga4IDPattern.MatchString(ga4ID) {
 		output.Fail("--ga4-id takes a GA4 measurement ID such as G-XXXXXXXXXX")
@@ -193,6 +203,13 @@ func Relay(args []string, version string) {
 		}
 		share.access = access
 	}
+	if blockFile != "" {
+		blocks, err := loadShareBlocks(blockFile)
+		if err != nil {
+			output.Fail("--public-links-block: " + err.Error())
+		}
+		share.blocks = blocks
+	}
 	handler := relayServer(version, relayPageFor(ga4ID, privacyURL), share)
 
 	addr := fmt.Sprintf("0.0.0.0:%d", port)
@@ -213,8 +230,11 @@ func Relay(args []string, version string) {
 		} else {
 			fmt.Printf("  Lets devices share Public links with the %s in %s\n",
 				shareTokenLabels(share.access.tokens), tokensFile)
-			go share.watchTokens(shareTokensCheck, nil)
 		}
+		if share.blocks != nil {
+			fmt.Printf("  Takes down the %d Public link(s) listed in %s\n", share.blocks.count(), blockFile)
+		}
+		go share.watchLists(shareListsCheck, nil)
 	}
 	fmt.Println()
 

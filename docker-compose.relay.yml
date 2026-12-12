@@ -16,8 +16,10 @@ services:
     # the bottom, and uncomment the share router below. The secret lists a
     # "<label> <token>" line per person who may share; a Swarm secret cannot
     # change, so add or remove a person with a new secret (see the docs).
-    # "--public-links-open" instead lets every device share. Compose reads `$`
-    # as a variable, so the rule ends its pattern with `$$`.
+    # "--public-links-open" instead lets every device share. To take links
+    # down, add "--public-links-block", "/etc/imprint/share-block" and a bind
+    # mount of a file on the host that lists their ids, edited in place.
+    # Compose reads `$` as a variable, so the rule ends its pattern with `$$`.
     # secrets:
     #   - share-tokens
     deploy:

@@ -211,7 +211,7 @@ func TestShareTokensFileChanges(t *testing.T) {
 	// periodic one, and leaves the others.
 	done := make(chan struct{})
 	defer close(done)
-	go st.share.watchTokens(10*time.Millisecond, done)
+	go st.share.watchLists(10*time.Millisecond, done)
 	writeTokens(t, path, "alice "+aliceToken+"\ncarol "+carolToken+"\n")
 	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(10*time.Second))
 	defer cancel()

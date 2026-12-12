@@ -14,24 +14,17 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
-	"io"
 	"log"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
-	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
 const (
-	// A token file larger than this is not a list of people.
-	shareTokensFileLimit = 1 << 20
 	shareTokenLabelLimit = 64
 	shareTokenLimit      = 512
-	// How often the tokens file is checked for a change between upgrades.
-	shareTokensCheck = 10 * time.Second
 )
 
 // At least 32 base64url characters: 192 bits.
@@ -45,19 +38,16 @@ type shareToken struct {
 // shareAccess is the tokens file as last read. The relay keeps no token,
 // only its digest, which a presented token's digest is compared with.
 type shareAccess struct {
-	path string
-
-	mu      sync.Mutex
-	read    os.FileInfo // the file as it was when last read
-	tokens  []shareToken
-	problem string // the last reason the file could not be read, logged once
+	mu     sync.Mutex
+	list   shareList
+	tokens []shareToken
 }
 
 // loadShareAccess reads the tokens file at the relay's start: one that
 // cannot be read stops the relay rather than letting it serve no one.
 func loadShareAccess(path string) (*shareAccess, error) {
-	a := &shareAccess{path: path}
-	info, data, err := readShareTokens(path)
+	a := &shareAccess{list: shareList{path: path}}
+	data, err := a.list.load()
 	if err != nil {
 		return nil, err
 	}
@@ -65,31 +55,8 @@ func loadShareAccess(path string) (*shareAccess, error) {
 	for _, problem := range problems {
 		log.Printf("share tokens: %s: %s (skipped)", path, problem)
 	}
-	a.read, a.tokens = info, tokens
+	a.tokens = tokens
 	return a, nil
-}
-
-func readShareTokens(path string) (os.FileInfo, []byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, nil, fmt.Errorf("%s is not a file", path)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, shareTokensFileLimit+1))
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(data) > shareTokensFileLimit {
-		return nil, nil, fmt.Errorf("%s is larger than %d bytes", path, shareTokensFileLimit)
-	}
-	return info, data, nil
 }
 
 // parseShareTokens reads "<label> <token>" lines; blank lines and lines
@@ -153,29 +120,19 @@ func shareTokenLabel(label string) bool {
 func (a *shareAccess) refresh() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	info, err := os.Stat(a.path)
-	if err == nil && a.read != nil && os.SameFile(info, a.read) &&
-		info.ModTime().Equal(a.read.ModTime()) && info.Size() == a.read.Size() {
+	data, changed, problem := a.list.changed()
+	if problem != "" {
+		log.Printf("share tokens: keeping the %d token(s) last read: %s", len(a.tokens), problem)
+	}
+	if !changed {
 		return false
 	}
-	var data []byte
-	if err == nil {
-		info, data, err = readShareTokens(a.path)
-	}
-	if err != nil {
-		if problem := err.Error(); problem != a.problem {
-			a.problem = problem
-			log.Printf("share tokens: keeping the %d token(s) last read: %v", len(a.tokens), err)
-		}
-		return false
-	}
-	a.problem = ""
 	tokens, problems := parseShareTokens(data)
 	for _, problem := range problems {
-		log.Printf("share tokens: %s: %s (skipped)", a.path, problem)
+		log.Printf("share tokens: %s: %s (skipped)", a.list.path, problem)
 	}
-	a.read, a.tokens = info, tokens
-	log.Printf("share tokens: read %s again: %s", a.path, shareTokenLabels(tokens))
+	a.tokens = tokens
+	log.Printf("share tokens: read %s again: %s", a.list.path, shareTokenLabels(tokens))
 	return true
 }
 

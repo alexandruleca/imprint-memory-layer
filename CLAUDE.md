@@ -87,7 +87,7 @@ Store cross-project findings with `type: "pattern"`.
 
 - **Artifacts** keep the versioned pages, documents, diagrams and code agents publish in [`imprint/artifacts/`](imprint/artifacts/__init__.py), served sandboxed on their own loopback origin by [`origin.py`](imprint/artifacts/origin.py).
   The person shares one Version for up to 7 days through a Public link: the relay that devices sync through, started with `--public-links`, forwards each visitor's request to a paired device whose dashboard server holds the Version ([`share_provider.py`](imprint/artifacts/share_provider.py)), which answers with a bundle encrypted under the key in the link's fragment ([`bundle.py`](imprint/artifacts/bundle.py), [`links.py`](imprint/artifacts/links.py), ADR 0412).
-  A relay started with `--public-links-tokens <file>` takes a device's share connection only with a token its operator listed there, which the person sets on each device as the secret setting `share.token`; `--public-links-open` takes every device ([`relay_share_tokens.go`](cmd/relay_share_tokens.go), ADR 0413).
+  A relay started with `--public-links-tokens <file>` takes a device's share connection only with a token its operator listed there, which the person sets on each device as the secret setting `share.token`; `--public-links-open` takes every device ([`relay_share_tokens.go`](cmd/relay_share_tokens.go), ADR 0413); `--public-links-block <file>` takes down the link ids it lists ([`relay_share_block.go`](cmd/relay_share_block.go), ADR 0414).
   See [Artifacts](docs/artifacts.md) for Versions, the sandbox, sync, thumbnails, search, Public links, the MCP tools and `imprint artifacts`.
 
 - **The Board** projects Task events in [`imprint/tasks/`](imprint/tasks/__init__.py).

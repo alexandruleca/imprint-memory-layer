@@ -167,6 +167,8 @@ type shareRelay struct {
 	// operator's file, or every device when nil (--public-links-open; ADR
 	// 0413).
 	access *shareAccess
+	// The links the operator took down, or nil (ADR 0414).
+	blocks *shareBlocks
 
 	mu        sync.Mutex
 	providers map[*shareProvider]struct{}
@@ -416,6 +418,10 @@ func (s *shareRelay) serveBundle(w http.ResponseWriter, r *http.Request, id stri
 		return
 	}
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	if s.takenDown(id) {
+		refuseTakenDown(w)
+		return
+	}
 	req, status := s.open(id, relayClientAddress(r))
 	if req == nil {
 		shareRefuse(w, status)
@@ -793,24 +799,6 @@ func (s *shareRelay) refreshTokens() {
 	for _, p := range withdrawn {
 		log.Printf("share tokens: closing a connection of %s, whose token left the file", p.token.label)
 		go p.conn.Close(websocket.StatusPolicyViolation, shareTokenWithdrawn)
-	}
-}
-
-// watchTokens checks the tokens file every interval until done closes, so
-// a token removed while no device connects still ends its connections.
-func (s *shareRelay) watchTokens(every time.Duration, done <-chan struct{}) {
-	if s.access == nil {
-		return
-	}
-	tick := time.NewTicker(every)
-	defer tick.Stop()
-	for {
-		select {
-		case <-done:
-			return
-		case <-tick.C:
-			s.refreshTokens()
-		}
 	}
 }
 

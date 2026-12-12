@@ -1,9 +1,9 @@
 ---
 title: ADR 0414 — A relay's operator can take a Public link down
-description: A relay serving Public links reads a block list of link ids its operator keeps; a blocked link answers its visitors 410 with a takedown notice and its device's announcements are ignored, so an abuse report can be acted on without the sharer.
+description: A relay serving Public links reads a block list of link ids its operator keeps; a blocked link answers its visitors 410 with a takedown notice and no device is asked for it, so an abuse report can be acted on without the sharer.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-12
 - Amends: [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) — how a link ends: besides its sharer revoking it and its expiry, the relay's operator may block it
 - Related: [ADR 0413](0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md) (only token holders may share through a relay)
@@ -18,14 +18,14 @@ On 2026-12-12 Alex, who operates the public relay, decided that the operator mus
 ## Decision
 
 - **The operator keeps a block list.**
-  - `--public-links-block <file>` lists link ids (the first label of a link's address), one per line; lines starting with `#` are comments.
-  - The relay reads the file again whenever its modification time changes, without a restart.
+  - `--public-links-block <file>` lists link ids (the first label of a link's address), one per line; lines starting with `#` are comments. An id may be followed by `# note`, and `<id>-p`, the page's label, names the same link.
+  - The relay reads the file again whenever its modification time changes, without a restart: at each visitor's `/bundle` request and every 10 seconds. A file that cannot be read keeps the ids last read; one that cannot be read at start stops the relay.
   - A malformed line is reported in the relay's log and skipped, never treated as blocking everything.
 - **A blocked link is gone for its visitors.**
-  - Its viewer's `/bundle` answers 410 with a header that marks it as taken down, and the viewer says the relay's operator took it down.
+  - Its viewer's `/bundle` answers 410 with `Imprint-Share-Ended: taken-down`, and the viewer says the relay's operator took it down.
   - Its page's origin is cleared as for any 410.
-  - Announcements of a blocked link are ignored, so no device answers for it.
-- **A link leaves the list as easily.** Once its id is removed and the file is reread, the link works again for as long as it has left.
+  - No device is asked for a blocked link, however often it is announced, and requests running for it when it is listed are cut.
+- **A link leaves the list as easily.** Once its id is removed and the file is reread, the link works again for as long as it has left. The relay keeps which device announced a blocked link, as for any other, so the link comes back without the device announcing it again: devices announce a link only when they connect or make it.
 - **The relay needs nothing else.** It still keeps no copy, key or record of the page. The block list holds only ids the operator chose.
 
 ## Rejected alternatives
@@ -47,4 +47,10 @@ Ids in the block list stay there until the operator removes them. A blocked link
 
 ## Validation
 
-Not implemented yet: Task T-5qmxp builds it, with Go tests for blocking, unblocking, rereading the file and a malformed line.
+Built in Task T-5qmxp.
+
+- `cmd/relay_share_block_test.go`: the list's format, with `<id>-p`, upper case and notes read and every malformed line skipped by its line number; a listed link answering 410 with `Imprint-Share-Ended: taken-down` at the next visit while the device gets no request for it, even announced again, and its other link goes on; a list that cannot be read keeping the ids last read; the id removed and the link served again without a new announcement; a visitor mid-bundle cut by the periodic check and the device told to cancel.
+- `tests/test_artifacts_share_relay.py`: the relay built from the checkout with a block list and the dashboard's share provider: a link served, taken down (410 with the header, the sharer's link still live), and served again once its id leaves the list; and the relay refusing to start with a block list but no `--public-links`, or with a block list that is missing.
+- `cmd/share/testdata/browser.mjs` in headless Chromium: after a visit, the link taken down shows "This link was taken down by the relay's operator", the page's origin is left with no caches or service worker, and the link shows again once taken off the list; all 37 checks pass.
+
+Not yet run: a block list on a bind mount edited on a deployed relay.
