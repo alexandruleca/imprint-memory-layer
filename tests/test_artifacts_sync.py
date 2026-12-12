@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -293,6 +294,7 @@ class ArtifactsSyncTests(unittest.TestCase):
                 dict(published['data']['files'][0], sha256='0' * 63)])),
             dict(published, id=os.urandom(16).hex(), data=dict(published['data'], number='2')),
             dict(published, id=os.urandom(16).hex(), data=dict(published['data'], entry='missing.html')),
+            dict(published, id=os.urandom(16).hex(), data=dict(published['data'], entry=['index.html'])),
             {'type': 'event'},
             'not a record',
         ]
@@ -358,6 +360,75 @@ class ArtifactsSyncTests(unittest.TestCase):
         self.assertEqual(self.files_on_disk('peer'), self.files_on_disk('default'))
         self.assertEqual(artifacts.read_file(state['id'], workspace='peer')[3],
                          artifacts.read_file(state['id'], workspace='default')[3])
+
+    def binary(self, body):
+        """An Artifact with a binary file of ``body``, its events on B, and
+        the pieces A sends of that file, 64 bytes each."""
+        (self.data / 'a.bin').write_bytes(body)
+        state = artifacts.create(title='Binary', description=DESCRIPTION, actor=AGENT, roots=[str(self.data)],
+                                 files={'index.html': '<!DOCTYPE html><img src="a.bin">'},
+                                 paths={'a.bin': str(self.data / 'a.bin')})
+        artifact_sync.import_records([dict(e, type='event') for e in self.events()], 'peer')
+        keys = sync_delta.wanted({'artifacts': artifact_sync.manifest('default')},
+                                 {'artifacts': artifact_sync.manifest('peer')})['artifacts']
+        with patch.object(artifact_sync, 'PIECE', 64):
+            planned = artifact_sync.plan('default', keys, artifact_sync.manifest('peer'))
+            records = [r for chunk in artifact_sync.export('default', planned, 200) for r in chunk]
+        sha = F.digest(body)
+        return state, sha, [r for r in records if r.get('sha256') == sha]
+
+    def test_a_whole_download_a_failed_replace_kept_back_is_kept_at_the_next_manifest(self):
+        body = bytes(range(256)) * 2 + b'tail'
+        state, sha, records = self.binary(body)
+        replace = os.replace
+
+        def in_use(source, target):
+            if str(source).endswith('.part'):
+                raise PermissionError('The file is being used by another process')
+            return replace(source, target)
+        with patch('os.replace', in_use), self.assertRaises(PermissionError):
+            artifact_sync.import_records(records, 'peer')
+        part = store.part_path('peer', sha)
+        self.assertEqual((part.stat().st_size, store.has_file('peer', sha)), (len(body), False))
+        # Listing it with every byte would ask no sender for it again: the
+        # manifest keeps it as the file instead.
+        self.assertEqual(artifact_sync.manifest('peer')[f'f:{sha}'], float(len(body)))
+        self.assertFalse(part.exists())
+        self.assertEqual(artifacts.read_file(state['id'], None, 'a.bin', 'peer')[3], body)
+
+    def test_a_partial_download_that_cannot_become_the_file_is_dropped_and_asked_for_again(self):
+        body = bytes(range(256)) * 2 + b'tail'
+        _, sha, _ = self.binary(body)
+        part = store.part_path('peer', sha)
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(b'x' * len(body))  # as large as the file, but not it
+        self.assertEqual(artifact_sync.manifest('peer')[f'f:{sha}'], artifact_sync.NONE)
+        self.assertFalse(part.exists())
+        part.write_bytes(body[:100])  # a transfer in progress resumes
+        self.assertEqual(artifact_sync.manifest('peer')[f'f:{sha}'], 100.0)
+        self.assertEqual(part.stat().st_size, 100)
+
+    def test_pieces_of_one_file_from_two_devices_at_once_never_keep_a_wrong_file(self):
+        body = bytes(range(256)) * 2 + b'tail'
+        state, sha, records = self.binary(body)
+        self.assertEqual(artifact_sync.import_records(records[:-1], 'peer')['pieces'], len(records) - 1)
+        # As the last piece's file is checked, another device's import sends
+        # the file again from its first piece: it waits, and finds it kept.
+        other = threading.Thread(target=artifact_sync.import_records, args=([records[0]], 'peer'))
+        checksum = artifact_sync._sha256
+
+        def checked_while_another_arrives(path):
+            if not other.is_alive() and other.ident is None:
+                other.start()
+                other.join(0.5)
+                self.assertTrue(other.is_alive(), 'the other import waits for the file being kept')
+            return checksum(path)
+        with patch.object(artifact_sync, '_sha256', checked_while_another_arrives):
+            self.assertEqual(artifact_sync.import_records(records[-1:], 'peer')['files'], 1)
+        other.join(5)
+        self.assertFalse(other.is_alive())
+        self.assertEqual(artifacts.read_file(state['id'], None, 'a.bin', 'peer')[3], body)
+        self.assertFalse(store.part_path('peer', sha).exists())
 
     def test_files_of_pruned_versions_are_never_asked_for(self):
         state = self.make()

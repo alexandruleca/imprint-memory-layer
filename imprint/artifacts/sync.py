@@ -40,6 +40,7 @@ import logging
 import math
 import os
 import re
+import threading
 
 from .. import event_clock, peer_clock
 from ..tasks.actors import ACTORS, SYSTEM, _actor
@@ -84,7 +85,31 @@ def _held(workspace: str, sha: str) -> float:
         partial = part_path(workspace, sha).stat().st_size
     except FileNotFoundError:
         return NONE
-    return float(partial) if partial else NONE
+    if not partial:
+        return NONE
+    settled = _settle(workspace, sha)
+    return float(settled) if settled else NONE
+
+
+def _settle(workspace: str, sha: str) -> int:
+    """The bytes a partial download holds that the next exchange can resume
+    from. A partial that already matches its SHA-256, kept back when its
+    last piece arrived (the process stopped, or the replace failed), is the
+    file now; one that cannot grow into the file is dropped, so the device
+    asks for the file again instead of listing bytes no sender tops up."""
+    part = part_path(workspace, sha)
+    with _piece_lock(workspace):
+        try:
+            partial = part.stat().st_size
+        except FileNotFoundError:
+            return 0
+        needed, known = _needs(workspace, sha)
+        if needed and _sha256(part) == sha:
+            return partial if _promote(workspace, sha, partial) == 'files' else 0
+        if not needed or (known is not None and partial >= known):
+            part.unlink(missing_ok=True)
+            return 0
+        return partial
 
 
 def manifest(workspace: str) -> dict[str, float]:
@@ -367,7 +392,7 @@ def _published(data: dict) -> bool:
     return (_text(data.get('version')) and bool(data['version']) and type(data.get('number')) is int
             and data['number'] >= 1 and _text(data.get('parent'), optional=True) and _text(data.get('kind'))
             and _version_files(data.get('files'))
-            and data.get('entry') in {item['path'] for item in data['files']}
+            and isinstance(data.get('entry'), str) and data['entry'] in {item['path'] for item in data['files']}
             and all(_text(data.get(key), optional=True) for key in ('note', 'task', 'restored_from')))
 
 
@@ -441,10 +466,49 @@ def _sha256(path) -> str:
     return digest.hexdigest()
 
 
+# Pieces of one workspace's files are stored one at a time: two paired
+# devices may send the same file at once, each import in its own thread,
+# and a partial file must not change between its check and its keeping.
+_PIECE_LOCKS: dict[str, threading.Lock] = {}
+_PIECE_LOCKS_GUARD = threading.Lock()
+
+
+def _piece_lock(workspace: str) -> threading.Lock:
+    with _PIECE_LOCKS_GUARD:
+        return _PIECE_LOCKS.setdefault(workspace, threading.Lock())
+
+
+def _promote(workspace: str, sha: str, size: int | None) -> str:
+    """Keep the partial file as the file when a kept Version still needs it
+    and it holds ``size`` bytes (any, when None) that match its SHA-256,
+    checked under the store's write lock, as every write that keeps a file
+    is, so a file a deletion has just released is not put back
+    (remove_unneeded). Returns ``files``, ``unneeded`` or ``mismatch``."""
+    part = part_path(workspace, sha)
+    with writing(workspace) as conn:
+        if conn.execute('SELECT 1 FROM refs WHERE sha = ?', (sha,)).fetchone() is None or has_file(workspace, sha):
+            part.unlink(missing_ok=True)
+            return 'unneeded'
+        try:
+            whole = (size is None or part.stat().st_size == size) and _sha256(part) == sha
+        except FileNotFoundError:
+            return 'mismatch'
+        if not whole:
+            part.unlink(missing_ok=True)
+            return 'mismatch'
+        os.replace(part, file_path(workspace, sha))
+    return 'files'
+
+
 def _store_piece(record: dict, workspace: str) -> str:
     """Append one piece of a file to what arrived of it, and keep the file
     once it is whole and matches its SHA-256. Returns the stat it counts
     under: ``files``, ``pieces`` or ``skipped``."""
+    with _piece_lock(workspace):
+        return _store_piece_locked(record, workspace)
+
+
+def _store_piece_locked(record: dict, workspace: str) -> str:
     sha, size, offset = record.get('sha256'), record.get('size'), record.get('offset')
     if not (isinstance(sha, str) and _SHA.fullmatch(sha) and type(size) is int and type(offset) is int
             and 0 <= offset <= size <= F.MAX_FILE):
@@ -467,21 +531,13 @@ def _store_piece(record: dict, workspace: str) -> str:
         if offset:
             log.warning('A piece of Artifact file %s arrived out of order; the next sync resumes it', sha[:12])
             return 'skipped'
-        part.unlink()  # sent again from the start
+        part.unlink(missing_ok=True)  # sent again from the start
     part.parent.mkdir(parents=True, exist_ok=True)
     with part.open('ab') as out:
         out.write(data)
     if offset + len(data) < size:
         return 'pieces'
-    if part.stat().st_size != size or _sha256(part) != sha:
+    kept = _promote(workspace, sha, size)
+    if kept == 'mismatch':
         log.warning('Artifact file %s did not arrive whole; the next sync sends it again', sha[:12])
-        part.unlink(missing_ok=True)
-        return 'skipped'
-    # Under the store's write lock, as every write that keeps a file is, so
-    # a file a deletion has just released is not put back (remove_unneeded).
-    with writing(workspace) as conn:
-        if conn.execute('SELECT 1 FROM refs WHERE sha = ?', (sha,)).fetchone() is None or has_file(workspace, sha):
-            part.unlink(missing_ok=True)
-            return 'skipped'
-        os.replace(part, file_path(workspace, sha))
-    return 'files'
+    return 'files' if kept == 'files' else 'skipped'
