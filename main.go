@@ -156,10 +156,11 @@ Usage:
   imprint sync import <dir>   Import snapshot bundle from another device
   imprint sync peers          List paired devices; enable|disable <id> resumes|pauses one,
                              forget <id> unpairs on both devices, remove <id> on this one now
-  imprint relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…]
+  imprint relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…] [--public-links HOST]
                              Run the sync relay server; --ga4-id adds Google Analytics, behind a consent
                              banner, to its browser page; --privacy-url is the policy the banner links;
-                             --trusted-proxy counts the clients behind those proxies by X-Forwarded-For
+                             --trusted-proxy counts the clients behind those proxies by X-Forwarded-For;
+                             --public-links serves Public links at https://<id>.HOST/ (wildcard DNS + TLS)
   imprint ui [--port N]      Dashboard UI foreground (FastAPI + Next.js; Ctrl+C to stop)
   imprint ui start [--port N]  Start the UI server detached in the background
   imprint ui stop            Stop the running UI server (also the desktop app's)

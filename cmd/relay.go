@@ -120,6 +120,7 @@ func Relay(args []string, version string) {
 	port := 8430
 	ga4ID := ""
 	privacyURL := ""
+	publicLinks := ""
 	for i, arg := range args {
 		if arg == "--port" && i+1 < len(args) {
 			p, err := strconv.Atoi(args[i+1])
@@ -140,6 +141,16 @@ func Relay(args []string, version string) {
 			}
 			relayTrustedProxies = append(relayTrustedProxies, prefixes...)
 		}
+		if arg == "--public-links" {
+			if i+1 >= len(args) {
+				output.Fail("--public-links takes the share host, such as share.example.com")
+			}
+			host, err := parseShareHost(args[i+1])
+			if err != nil {
+				output.Fail("--public-links takes the share host, such as share.example.com: " + err.Error())
+			}
+			publicLinks = host
+		}
 	}
 	if ga4ID != "" && !ga4IDPattern.MatchString(ga4ID) {
 		output.Fail("--ga4-id takes a GA4 measurement ID such as G-XXXXXXXXXX")
@@ -157,9 +168,7 @@ func Relay(args []string, version string) {
 		}
 	}()
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/health", relayHealth(version))
-	mux.HandleFunc("/", relayHandler(relayPageFor(ga4ID, privacyURL)))
+	handler := relayServer(version, relayPageFor(ga4ID, privacyURL), publicLinks)
 
 	addr := fmt.Sprintf("0.0.0.0:%d", port)
 	fmt.Println()
@@ -172,16 +181,38 @@ func Relay(args []string, version string) {
 	if len(relayTrustedProxies) > 0 {
 		fmt.Printf("  Counts clients by X-Forwarded-For from %d trusted proxy range(s)\n", len(relayTrustedProxies))
 	}
+	if publicLinks != "" {
+		fmt.Printf("  Forwards Public links at https://<id>.%s/ to the devices that announce them\n", publicLinks)
+	}
 	fmt.Println()
 
 	server := &http.Server{
-		Addr: addr, Handler: mux,
+		Addr: addr, Handler: handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
 	if err := server.ListenAndServe(); err != nil {
 		output.Fail("Relay error: " + err.Error())
 	}
+}
+
+// relayServer is the relay's whole HTTP side. Without publicLinks it serves
+// /health, the browser page and the sync rooms; with it, also the share
+// provider path and the share host's names (ADR 0412).
+func relayServer(version string, page []byte, publicLinks string) http.Handler {
+	mux := relayMux(version, page, publicLinks)
+	if publicLinks == "" {
+		return mux
+	}
+	return newShareRelay(publicLinks).handler(mux)
+}
+
+// relayMux serves /health, the browser page and the sync rooms.
+func relayMux(version string, page []byte, publicLinks string) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", relayHealthFor(version, publicLinks))
+	mux.HandleFunc("/", relayHandler(page))
+	return mux
 }
 
 // relayPageFor adds the consent banner to the relay page when the operator
@@ -243,7 +274,11 @@ func serveRelayPage(w http.ResponseWriter, r *http.Request, page []byte) {
 // relayHealth reports liveness, the running release (a deploy waits for it),
 // the number of open rooms and the sessions relayed since the relay started.
 // Any origin may read it: the Imprint website shows it live.
-func relayHealth(version string) http.HandlerFunc {
+func relayHealth(version string) http.HandlerFunc { return relayHealthFor(version, "") }
+
+// relayHealthFor adds the share host when the relay serves Public links:
+// devices offer links only through a relay that reports one.
+func relayHealthFor(version, publicLinks string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		roomsMu.Lock()
 		count := len(rooms)
@@ -251,12 +286,13 @@ func relayHealth(version string) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		_ = json.NewEncoder(w).Encode(struct {
-			Status   string    `json:"status"`
-			Version  string    `json:"version"`
-			Rooms    int       `json:"rooms"`
-			Sessions int64     `json:"sessions"`
-			Since    time.Time `json:"since"`
-		}{"ok", version, count, relayedSessions.Load(), relayStarted})
+			Status      string    `json:"status"`
+			Version     string    `json:"version"`
+			Rooms       int       `json:"rooms"`
+			Sessions    int64     `json:"sessions"`
+			Since       time.Time `json:"since"`
+			PublicLinks string    `json:"public_links,omitempty"`
+		}{"ok", version, count, relayedSessions.Load(), relayStarted, publicLinks})
 	}
 }
 
