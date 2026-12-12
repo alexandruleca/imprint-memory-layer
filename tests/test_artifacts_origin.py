@@ -9,7 +9,8 @@ import socket
 import urllib.error
 import urllib.request
 import zipfile
-from unittest.mock import patch
+import threading
+from unittest.mock import DEFAULT, patch
 
 from fastapi.testclient import TestClient
 
@@ -135,6 +136,12 @@ class ApiTests(ArtifactsTestCase):
                                project_name='demo', tags=['design'])
         self.second = artifacts.publish(self.state['id'], base=self.state['latest'], files={'style.css': 'h2{}'},
                                         note='Smaller heading', actor=AGENT)
+        # Memory search is tested in test_artifacts_search; here it cannot run,
+        # as before the embedding model is on a device, unless a test says so.
+        self.search = patch.multiple('imprint.artifacts_api.search', rank=DEFAULT, index_later=DEFAULT, purge=DEFAULT)
+        self.searched = self.search.start()
+        self.addCleanup(self.search.stop)
+        self.searched['rank'].side_effect = RuntimeError('the embedding model is not on this device')
 
     def test_the_library_lists_filters_and_offers_every_value(self):
         library = self.client.get('/api/artifacts').json()
@@ -148,6 +155,44 @@ class ApiTests(ArtifactsTestCase):
             with self.subTest(query=query):
                 self.assertEqual(self.client.get(f'/api/artifacts?{query}').json()['artifacts'], [])
         self.assertEqual(len(self.client.get('/api/artifacts?q=pricing&project=demo').json()['artifacts']), 1)
+
+    def test_the_search_box_ranks_by_memory_search_and_keeps_the_filters(self):
+        notes = self.make(title='Launch notes', description='What we ship on Monday.', project_name='demo',
+                          files={'notes.md': '# Launch'})
+        elsewhere = self.make(title='Pricing ideas', project_name='other', files={'ideas.md': '# Ideas'})
+        # Search ranks the notes first and finds the page by its text; the
+        # title "Pricing" alone finds the ideas, whose Project is filtered out.
+        self.searched['rank'].side_effect = None
+        self.searched['rank'].return_value = [(notes['id'], .8), (elsewhere['id'], .7), (self.state['id'], .5)]
+        library = self.client.get('/api/artifacts?q=pricing&project=demo').json()
+        self.assertEqual(([c['id'] for c in library['artifacts']], library['search']),
+                         ([notes['id'], self.state['id']], 'ranked'))
+        self.searched['rank'].assert_called_with('pricing', 'default', limit=200)
+        self.searched['rank'].return_value = [(notes['id'], .8)]
+        found = self.client.get('/api/artifacts?q=pricing').json()['artifacts']
+        # The words' finds follow, newest first.
+        self.assertEqual([c['id'] for c in found], [notes['id'], elsewhere['id'], self.state['id']])
+        # Without search the words still find what they name, filters kept.
+        self.searched['rank'].side_effect = RuntimeError('Qdrant is not running')
+        library = self.client.get('/api/artifacts?q=pricing&project=demo').json()
+        self.assertEqual(([c['id'] for c in library['artifacts']], library['search']), ([self.state['id']], 'text'))
+        self.assertEqual(self.client.get('/api/artifacts').json()['search'], '')
+
+    def test_memory_search_follows_the_persons_changes(self):
+        artifact, v1 = self.state['id'], self.state['latest']
+        for path, body in ((f'/api/artifacts/{artifact}/rename', {'title': 'Plans page'}),
+                           (f'/api/artifacts/{artifact}/describe', {'description': 'The three plans, priced for the launch.'}),
+                           (f'/api/artifacts/{artifact}/move', {'project': 'site'}),
+                           (f'/api/artifacts/{artifact}/versions/{v1}/restore', {})):
+            with self.subTest(path=path):
+                self.searched['index_later'].reset_mock()
+                self.assertEqual(self.client.post(path, json=body).status_code, 200)
+                self.searched['index_later'].assert_called_once_with('default', artifact)
+        purged = threading.Event()
+        self.searched['purge'].side_effect = lambda ws, a: purged.set()
+        self.assertEqual(self.client.post(f'/api/artifacts/{artifact}/delete', json={}).json(), {'deleted': artifact})
+        self.assertTrue(purged.wait(5))
+        self.searched['purge'].assert_called_once_with('default', artifact)
 
     def test_an_artifact_lists_its_versions_newest_first_with_their_history(self):
         detail = self.client.get(f'/api/artifacts/{self.state["id"]}').json()

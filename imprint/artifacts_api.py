@@ -10,6 +10,8 @@ the person's, and needs the dashboard's secret (``dashboard_auth``)."""
 from __future__ import annotations
 
 import io
+import logging
+import threading
 import zipfile
 from pathlib import PurePosixPath
 from urllib.parse import quote
@@ -18,11 +20,12 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from . import artifacts, config
-from .artifacts import files as F, origin
+from .artifacts import files as F, origin, search
 from .artifacts.store import get_file
 from .tasks import USER
 
 router = APIRouter(prefix="/api/artifacts")
+log = logging.getLogger(__name__)
 
 # A file read here never runs, whatever it holds.
 _INERT = {'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox",
@@ -133,13 +136,35 @@ def library(project: str = "", kind: str = "", client: str = "", agent: str = ""
         ws = _workspace(workspace)
         every = artifacts.listing(workspace=ws)
         shown = artifacts.listing(project=project or None, kind=kind or None, tag=tag or None, pinned=pinned,
-                                  text=q or None, workspace=ws)
+                                  workspace=ws)
     except (LookupError, ValueError) as error:
         return _refused(error)
     shown = [s for s in shown if _made_by(s, client=client, agent=agent, device=device)]
+    shown, searched = _searched(shown, q.strip(), ws)
     names = _device_names()
     return {'workspace': ws, 'artifacts': [_card(s, ws, names) for s in shown], 'total': len(every),
-            'options': _options(every, names), 'origin': origin.status()}
+            'search': searched, 'options': _options(every, names), 'origin': origin.status()}
+
+
+def _searched(shown: list[dict], query: str, ws: str) -> tuple[list[dict], str]:
+    """The filtered Artifacts that match ``query``, best first, and how they
+    were found: by memory search (``ranked``), the Artifacts it ranks first
+    and then those whose title, description, Project or tags hold the words;
+    by those words alone (``text``) while search cannot run here, such as
+    before the embedding model is on the device; ``''`` without a query."""
+    if not query:
+        return shown, ''
+    worded = {s['id'] for s in artifacts.listing(text=query, workspace=ws)}
+    texts = [s for s in shown if s['id'] in worded]
+    try:
+        ranked = [artifact for artifact, _ in search.rank(query, ws, limit=200)]
+    except Exception as error:  # the words still find what they name
+        log.info('The library searched Artifacts by their words only: %s', error)
+        return texts, 'text'
+    by_id = {s['id']: s for s in shown}
+    found = [by_id[a] for a in ranked if a in by_id]
+    seen = {s['id'] for s in found}
+    return found + [s for s in texts if s['id'] not in seen], 'ranked'
 
 
 @router.get("/origin")
@@ -227,11 +252,29 @@ async def _act(request: Request, change, workspace: str):
         state = change(body, ws)
     except (LookupError, ValueError, PermissionError) as error:
         return _refused(error)
+    _follow_in_search(ws, state)
     if state.get('deleted'):
         return {'deleted': state['id']}
     names = _device_names()
     return {**_card(state, ws, names), 'workspace': ws,
             'versions': [_version(state, v, ws, names) for v in reversed(state['versions'])]}
+
+
+def _follow_in_search(ws: str, state: dict) -> None:
+    """Memory search follows the person's change in the background: a
+    deleted Artifact leaves it, any other change is indexed again (a title,
+    description, Project or restored Version is part of what it holds).
+    What cannot be done now, upkeep does (ADR 0406)."""
+    if not state.get('deleted'):
+        search.index_later(ws, state['id'])
+        return
+
+    def purge():
+        try:
+            search.purge(ws, state['id'])
+        except Exception as error:
+            log.warning('The deleted Artifact %s stays in search until upkeep removes it: %s', state['id'], error)
+    threading.Thread(target=purge, name='artifact-purge', daemon=True).start()
 
 
 @router.post("/{artifact}/delete")

@@ -22,6 +22,7 @@ import {
   ChevronRight,
   Sparkles,
   Disc3,
+  Shapes,
   WandSparkles,
   AlarmClock,
   Puzzle,
@@ -113,7 +114,7 @@ type NavItem = { href: string; label: string; icon: typeof LayoutDashboard };
 
 const ICONS: Record<string, typeof LayoutDashboard> = {
   "/": LayoutDashboard, "/search": Search, "/chat": MessageSquare, "/voice": AudioLines, "/recordings": Disc3,
-  "/reminders": AlarmClock, "/core": Sparkles, "/skills": Puzzle, "/organize": WandSparkles, "/graph": Network,
+  "/reminders": AlarmClock, "/artifacts": Shapes, "/core": Sparkles, "/skills": Puzzle, "/organize": WandSparkles, "/graph": Network,
   "/topics": Tags, "/projects": FolderOpen, "/sources": FileCode, "/queue": ListOrdered, "/agents": Bot,
   "/sync": RefreshCw, "/settings": Settings, "/commands": Terminal,
 };
@@ -132,7 +133,7 @@ const ADVANCED_NAV: { title?: string; items: NavItem[] }[] = [
 
 // Simple (ADR 0182): the pages with a simple name, in three short runs that
 // never collapse. Chat comes before Search there: asking is the usual start.
-const SIMPLE_ORDER = ["/", "/chat", "/search", "/voice", "/recordings", "/reminders", "/agents", "/projects", "/core", "/skills", "/sync", "/settings"];
+const SIMPLE_ORDER = ["/", "/chat", "/search", "/voice", "/recordings", "/reminders", "/agents", "/artifacts", "/projects", "/core", "/skills", "/sync", "/settings"];
 const SIMPLE_PAGES = SIMPLE_ORDER.map((href) => PAGES.find((page) => page.href === href)!);
 const SIMPLE_NAV: { title?: string; plain?: boolean; items: NavItem[] }[] = [
   { items: items(SIMPLE_PAGES.filter((page) => page.simpleGroup === "everyday"), true) },
