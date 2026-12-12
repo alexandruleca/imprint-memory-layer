@@ -22,8 +22,8 @@ import urllib.request
 from ..tasks.actors import SYSTEM, USER, _actor
 from .bundle import b64, link_id, new_secrets
 from .state import version_of
-from .store import append, artifact_ref, project, reading, remove_unneeded, state_of, states, uid_of, \
-    workspace_name, writing
+from .store import append, artifact_ref, events, has_file, project, reading, \
+    remove_unneeded, state_of, states, uid_of, workspace_name, writing
 
 log = logging.getLogger(__name__)
 
@@ -58,11 +58,11 @@ def _person(actor: dict | None) -> dict:
 
 # ── The relay ──
 
-def _relays(workspace: str) -> list[str]:
-    """The ``/health`` addresses of the relays this device syncs the
-    workspace through, in the order its pairs were made."""
+def _relays(workspace: str) -> list:
+    """The relays (``sync_ws.Relay``) this device syncs the workspace
+    through, in the order its pairs were made."""
     from .. import sync_pairs, sync_ws
-    found: list[str] = []
+    found: list = []
     for pair in sync_pairs.pairs():
         if pair.get('workspace') != workspace or pair.get('enabled') is False:
             continue
@@ -70,10 +70,13 @@ def _relays(workspace: str) -> list[str]:
             relay = sync_ws.parse_relay(pair.get('relay'))
         except ValueError:
             continue
-        url = f'{"https" if relay.scheme == "wss" else "http"}://{relay.host}/health'
-        if url not in found:
-            found.append(url)
+        if relay not in found:
+            found.append(relay)
     return found
+
+
+def health_url(relay) -> str:
+    return f'{"https" if relay.scheme == "wss" else "http"}://{relay.host}/health'
 
 
 def _asked(url: str) -> tuple[str | None, str]:
@@ -93,16 +96,17 @@ def _asked(url: str) -> tuple[str | None, str]:
     return None, "Your relay does not serve Public links: its operator starts it with --public-links <share host>"
 
 
-def share_host(workspace: str | None = None, *, fresh: bool = False) -> tuple[str | None, str]:
-    """The share host of the first relay this device syncs the workspace
-    through that serves Public links, or None and why there is none."""
+def share_relay(workspace: str | None = None, *, fresh: bool = False) -> tuple[object | None, str | None, str]:
+    """The first relay this device syncs the workspace through that serves
+    Public links and its share host, or (None, None, why there is none)."""
     ws = workspace_name(workspace)
     relays = _relays(ws)
     if not relays:
-        return None, 'Public links go through the relay your devices sync with; pair a device first'
+        return None, None, 'Public links go through the relay your devices sync with; pair a device first'
     reason = ''
     now = time.monotonic()
-    for url in relays:
+    for relay in relays:
+        url = health_url(relay)
         with _hosts_lock:
             cached = _hosts.get(url)
         if cached is None or fresh or now - cached[0] > HOST_TTL:
@@ -111,9 +115,16 @@ def share_host(workspace: str | None = None, *, fresh: bool = False) -> tuple[st
             with _hosts_lock:
                 _hosts[url] = cached
         if cached[1]:
-            return cached[1], ''
+            return relay, cached[1], ''
         reason = reason or cached[2]
-    return None, reason
+    return None, None, reason
+
+
+def share_host(workspace: str | None = None, *, fresh: bool = False) -> tuple[str | None, str]:
+    """The share host links made now go through, or None and why there is
+    none."""
+    _, host, why = share_relay(workspace, fresh=fresh)
+    return host, why
 
 
 # ── The person's links ──
@@ -156,6 +167,7 @@ def create(artifact: str, version: str | None = None, hours: float = DEFAULT_HOU
                                      'host': host, 'expires_at': expires_at}, who)
         state = project(conn, uid, released)
     remove_unneeded(ws, released)
+    _wake_provider()
     return {'link': link, 'url': address(host, link, b64(key)), 'version': found['id'], 'number': found['number'],
             'expires_at': expires_at, 'artifact': state['id']}
 
@@ -172,7 +184,15 @@ def _end(artifact: str, link: str, reason: str, who: dict, workspace: str | None
             append(conn, uid, 'unshared', {'link': link, 'reason': reason}, who)
         state = project(conn, uid, released)
     remove_unneeded(ws, released)
+    _wake_provider()
     return state
+
+
+def _wake_provider() -> None:
+    """The share provider (ADR 0412) announces or withdraws the link now,
+    not at its next reading."""
+    from . import share_provider
+    share_provider.wake()
 
 
 def revoke(artifact: str, link: str, *, actor: dict | None = USER, workspace: str | None = None) -> dict:
@@ -207,7 +227,6 @@ def shared_until(state: dict, version: str, now: float | None = None) -> float |
 
 
 def _shared_events(conn, uid: str) -> dict[str, dict]:
-    from .store import events
     return {event['data']['link']: event['data'] for event in events(conn, uid)
             if event['kind'] == 'shared' and event['actor'] == 'user'}
 
@@ -230,6 +249,46 @@ def addresses(artifact: str, *, actor: dict | None = USER, workspace: str | None
     return shown
 
 
+def answerable(workspace: str, host: str | None = None, now: float | None = None) -> list[dict]:
+    """For the device that answers: each live link (made for ``host``, when
+    given) whose Version this device holds whole, with its Artifact, key and
+    proof."""
+    now = time.time() if now is None else now
+    found = []
+    with reading(workspace) as conn:
+        for state in states(conn) if conn is not None else []:
+            shown = [link for link in live(state, now) if host is None or link['host'] == host]
+            if not shown:
+                continue
+            secrets = _shared_events(conn, state['uid'])
+            versions = {version['id']: version for version in state['versions']}
+            for link in shown:
+                version, data = versions.get(link['version']), secrets.get(link['link'])
+                if version is None or data is None or version['pruned'] \
+                        or not all(has_file(workspace, item['sha256']) for item in version['files']):
+                    continue
+                found.append({'workspace': workspace, 'artifact': state['id'], 'uid': state['uid'], **data})
+    return found
+
+
+def record_views(workspace: str, artifact: str, link: str, served: int) -> None:
+    """Add ``served`` bundles to this device's count of a link: each device
+    records its own running total, and the fold keeps each one's highest."""
+    if served <= 0:
+        return
+    imprint = _actor(SYSTEM)
+    device = imprint['device']
+    released: set[str] = set()
+    with writing(workspace) as conn:
+        uid = uid_of(conn, artifact_ref(artifact))
+        counted = max((event['data']['count'] for event in events(conn, uid)
+                       if event['kind'] == 'share_views' and event['data']['link'] == link
+                       and event['data']['device'] == device), default=0)
+        append(conn, uid, 'share_views', {'link': link, 'device': device, 'count': counted + served}, imprint)
+        project(conn, uid, released)
+    remove_unneeded(workspace, released)
+
+
 def secrets_of(workspace: str, link: str) -> dict | None:
     """For the device that answers (ADR 0412): the Artifact, Version, key
     and proof of a link, or None when this device knows no such link."""
@@ -244,5 +303,6 @@ def secrets_of(workspace: str, link: str) -> dict | None:
     return None
 
 
-__all__ = ['DEFAULT_HOURS', 'MAX_HOURS', 'Unavailable', 'share_host', 'address', 'create', 'revoke', 'end_expired', 'live',
+__all__ = ['DEFAULT_HOURS', 'MAX_HOURS', 'Unavailable', 'share_relay', 'share_host', 'health_url', 'answerable',
+           'record_views', 'address', 'create', 'revoke', 'end_expired', 'live',
            'shared_until',            'addresses', 'secrets_of']

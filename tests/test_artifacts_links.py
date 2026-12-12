@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from imprint import artifacts, artifacts_tool, cli_artifacts
+from imprint import artifacts, artifacts_tool, cli_artifacts, sync_ws
 from imprint.artifacts import bundle, links, store, sync as artifact_sync
 
 from dashboard_client import dashboard_client
@@ -312,7 +312,7 @@ class ShareHostTests(LinksTestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        return f'http://127.0.0.1:{server.server_address[1]}/health'
+        return sync_ws.Relay('ws', f'127.0.0.1:{server.server_address[1]}')
 
     def test_no_paired_device_means_no_public_links(self):
         with patch('imprint.sync_pairs.pairs', return_value=[]):
@@ -329,7 +329,7 @@ class ShareHostTests(LinksTestCase):
                  {'workspace': 'work', 'relay': 'other.example'},
                  {'workspace': 'default', 'relay': 'off.example', 'enabled': False}]
         with patch('imprint.sync_pairs.pairs', return_value=pairs):
-            self.assertEqual(links._relays('default'),
+            self.assertEqual([links.health_url(relay) for relay in links._relays('default')],
                              ['https://relay.example/health', 'http://127.0.0.1:9000/health'])
 
     def test_a_relay_that_serves_links_gives_its_host_and_one_that_does_not_says_why(self):
@@ -343,6 +343,7 @@ class ShareHostTests(LinksTestCase):
                 links.create(self.state['id'])
         with patch.object(links, '_relays', return_value=[plain, serving]):
             self.assertEqual(links.share_host('default'), ('share.example', ''))
+            self.assertEqual(links.share_relay('default'), (serving, 'share.example', ''))
             created = links.create(self.state['id'])
             self.assertTrue(created['url'].startswith(f'https://{created["link"]}.share.example/#'))
 
@@ -376,8 +377,8 @@ class ShareHostTests(LinksTestCase):
         self.assertIn('did not answer', why)
 
     def test_an_answer_is_trusted_for_ten_minutes_unless_asked_afresh(self):
-        url = 'https://relay.example/health'
-        with patch.object(links, '_relays', return_value=[url]), \
+        relay = sync_ws.Relay('wss', 'relay.example')
+        with patch.object(links, '_relays', return_value=[relay]), \
                 patch.object(links, '_asked', return_value=('share.example', '')) as asked:
             links.share_host('default')
             links.share_host('default')
