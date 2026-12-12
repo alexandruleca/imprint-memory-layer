@@ -676,6 +676,12 @@ SETTINGS: list[Setting] = [
     Setting("sync.recordings", "IMPRINT_SYNC_RECORDINGS", False, bool,
             "Send meeting recordings, their audio included, to paired devices that also turned this on, and receive theirs"),
 
+    # ── Artifacts (ADR 0408) ──────────────────────────────────
+    # A Workspace's Artifacts reach every paired device that syncs it; one
+    # that turns this off keeps what it has and exchanges no more.
+    Setting("artifacts.sync", "IMPRINT_ARTIFACTS_SYNC", True, bool,
+            "Send each paired workspace's Artifacts, their files included, to paired devices that also sync them, and receive theirs"),
+
     # ── Desktop app (ADR 0174) ────────────────────────────────
     # Read by the desktop app each time the dashboard is hidden.
     Setting("desktop.floating_orb", "IMPRINT_DESKTOP_FLOATING_ORB", False, bool,

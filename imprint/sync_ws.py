@@ -762,10 +762,12 @@ def process_import_buffer(
                 import_memories(records)
             elif dataset == "facts":
                 import_facts(records)
-            elif dataset in ("core", "placements", "organize", "backlog", "registry", "recordings", "tasks"):
+            elif dataset in ("core", "placements", "organize", "backlog", "registry", "recordings", "tasks", "artifacts"):
                 from . import core_memories, organize, placement_sync, recording_sync, registry, tag_backlog, tasks
+                from .artifacts import sync as artifact_sync
                 stored = (core_memories.import_records(records) if dataset == "core"
                           else tasks.sync_import(records, workspace) if dataset == "tasks"
+                          else artifact_sync.import_records(records, workspace) if dataset == "artifacts"
                           else recording_sync.import_records(records) if dataset == "recordings"
                           else placement_sync.import_records(records, workspace) if dataset == "placements"
                           else tag_backlog.adopt(records, workspace) if dataset == "backlog"
@@ -985,7 +987,8 @@ async def _receive_stream(channel: _Channel, out, phase: str, cancel: asyncio.Ev
 
 
 # The record datasets a stream may carry; source snapshots travel as parts.
-_STREAM_DATASETS = ("memories", "facts", "core", "placements", "organize", "backlog", "registry", "recordings", "tasks")
+_STREAM_DATASETS = ("memories", "facts", "core", "placements", "organize", "backlog", "registry", "recordings", "tasks",
+                    "artifacts")
 # Those a one-shot session (a share code, no pairing) takes. The others are
 # the person's device-wide data and their Board: they travel only between
 # paired devices whose handshake offered them (sync_delta.extras_offered).

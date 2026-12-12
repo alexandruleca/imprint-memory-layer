@@ -58,6 +58,14 @@ def fold(events: list[dict]) -> dict:
             if version is not None and not version['thumbnail']:
                 version['thumbnail'] = data['sha256']  # the earliest thumbnail wins on every device
             continue
+        elif kind == 'reidentified':
+            # Another device drew the same id for an older Artifact (ADR 0408).
+            # Both devices may record it; each records the same new id.
+            former = state.setdefault('former_ids', [])
+            if data['was'] not in former and data['was'] != data['id']:
+                former.append(data['was'])
+            state['id'] = data['id']
+            continue
         elif kind == 'renamed':
             state['title'] = data['title']
         elif kind == 'described':

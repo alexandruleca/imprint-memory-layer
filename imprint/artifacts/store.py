@@ -231,6 +231,12 @@ def file_path(workspace: str, sha: str) -> Path:
     return config.artifacts_files_dir(workspace) / sha[:2] / sha
 
 
+def part_path(workspace: str, sha: str) -> Path:
+    """Where a file another device sends gathers, piece by piece, until
+    it is whole (ADR 0408)."""
+    return file_path(workspace, sha).with_name(f'{sha}.part')
+
+
 def put_file(workspace: str, sha: str, data: bytes) -> None:
     """Keep ``data`` under its SHA-256, once; a file already held is left.
     Call it inside the write that records the file's use."""
@@ -255,12 +261,14 @@ def has_file(workspace: str, sha: str) -> bool:
 
 
 def _remove_file(workspace: str, sha: str) -> None:
-    """Remove a file no Artifact needs. One that cannot go now (open on
-    Windows) stays and is logged: the write that released it has already
-    committed, so it must not fail on that."""
-    try:
-        file_path(workspace, sha).unlink()
-    except FileNotFoundError:
-        pass
-    except OSError as error:
-        log.warning('Could not remove the unneeded Artifact file %s: %s', sha, error)
+    """Remove a file no Artifact needs, and what arrived of it from
+    another device. One that cannot go now (open on Windows) stays and is
+    logged: the write that released it has already committed, so it must
+    not fail on that."""
+    for path in (file_path(workspace, sha), part_path(workspace, sha)):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            log.warning('Could not remove the unneeded Artifact file %s: %s', path.name, error)

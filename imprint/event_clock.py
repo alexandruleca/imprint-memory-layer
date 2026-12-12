@@ -73,6 +73,25 @@ def tick(conn: sqlite3.Connection, device: Callable[[], str]) -> str:
     return f'{wall:013d}.{counter:04d}'
 
 
+def observe(conn: sqlite3.Connection, hlc: str, latest: float | None = None) -> None:
+    """Move the clock past a timestamp of an event another device sent, so
+    what this device writes next sorts after it. Never past ``latest``, the
+    latest time a peer may send (ADR 0384, ``peer_clock.latest()`` when not
+    given): an event stamped later is kept as sent, but this device's next
+    timestamps do not follow it."""
+    found = HLC.match(str(hlc or ''))
+    if not found:
+        return
+    wall, counter = int(found.group(1)), int(found.group(2))
+    if wall > (peer_clock.latest() if latest is None else latest) * 1000:
+        return
+    row = conn.execute('SELECT wall, counter FROM clock').fetchone()
+    if row is None or (wall, counter) > (row['wall'], row['counter']):
+        conn.execute('INSERT INTO clock (one, wall, counter) VALUES (1, ?, ?) '
+                     'ON CONFLICT (one) DO UPDATE SET wall = excluded.wall, counter = excluded.counter',
+                     (wall, counter))
+
+
 def seconds(hlc: str) -> float:
     """The wall-clock time of a timestamp, in seconds."""
     found = HLC.match(str(hlc or ''))

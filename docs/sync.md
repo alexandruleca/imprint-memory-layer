@@ -99,6 +99,8 @@ An item whose origin is missing or unknown here is kept with the origin `agent`,
 
 A workspace's [Board](tasks.md) travels with that workspace between paired devices, as the extra dataset `tasks`, sent only to a peer whose handshake offers it ([ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md)). Its manifest lists the Board's events, which never change and merge by union; each claim's latest lease renewal; the workspace's settings, such as what agents take unasked, where the newest change wins; and the comments you have read. Arriving text is redacted again, a deleted Task's events lose their content on every device, and two Tasks given the same id are told apart the same way everywhere ([ADR 0218](adr/0218-imprint-renames-a-task-whose-id-another-device-gave-out.md)). Agents' names and what each agent session has read stay on its device. A one-shot `imprint sync` session and snapshot files do not carry the Board.
 
+A workspace's Artifacts travel with it too, as the extra dataset `artifacts`, while **`artifacts.sync`** is on, as it is by default, at both ends ([ADR 0408](adr/0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md)). Its manifest lists each Artifact event and each file a kept Version needs, with how many bytes of it the device holds. Events merge by union, as the Board's do, so Versions published at once on two devices both appear, with the same number, on both. A device sends the files the other device lacks and needs, and those of the new Versions it sends, end-to-end encrypted like the rest: at most 1 MiB of file bytes a stream, each stored and acknowledged before the next, into a partial file kept only once its size and SHA-256 match, so an interrupted transfer resumes where it stopped. No device asks for the files of a pruned Version or a deleted Artifact. A delete is an event and never expires: the Artifact and its files go on the other device, and one sync never deletes more than half of a workspace's Artifacts once that is 200 or more; a larger deletion is refused and reported like memories'. Two Artifacts given the same id on two devices are told apart as Tasks are. A device that turns `artifacts.sync` off keeps what it has and neither sends nor receives Artifacts; a one-shot session does not carry them.
+
 ### Automatic sync between paired devices
 
 A one-time sync stays one-time unless **both** devices enable automatic pairing.
@@ -401,11 +403,11 @@ Prebuilt relay images are on GHCR — see the [Docker deployment guide](./docker
 
 Sync converges once each device has received the other's changes for the datasets the pairing offers.
 It keeps no single global order.
-Memories merge by logical ID, tags follow the latest retag, deletions win over older copies, Board events merge by union, and leases, settings and skills take the newest changes.
+Memories merge by logical ID, tags follow the latest retag, deletions win over older copies, Board and Artifact events merge by union, and leases, settings and skills take the newest changes.
 For knowledge graph facts, the latest end wins and an open copy cannot reopen an ended fact ([ADR 0350](adr/0350-fact-ends-sync-between-capable-peers.md)).
 The CLI and dashboard report an end received for an existing fact as an update.
 Rules that take the newest change compare the devices' clocks.
-Where a time another device sends meets this device's clock it counts as at most a day ahead, and the Board's clock never moves past that bound for an imported event ([ADR 0384](adr/0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
+Where a time another device sends meets this device's clock it counts as at most a day ahead, and neither the Board's clock nor the Artifacts' moves past that bound for an imported event ([ADR 0384](adr/0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
 The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) lists these guarantees and what a paired device is trusted with.
 
 ## Dashboard

@@ -29,13 +29,15 @@ WAIT = 600
 # Records the sender's Privacy Filter goes over between checks for a
 # stopped session (ADR 0122): bounds how long a cancelled sync waits for it.
 FILTER_SLICE = 25
-DATASETS = ('memories', 'facts', 'sources', 'core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks')
+DATASETS = ('memories', 'facts', 'sources', 'core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks',
+            'artifacts')
 # Datasets a device receives only when its handshake offers each: core
 # memories (ADR 0129), placement rules and Organize's proposals (ADR 0134),
 # the memories that wait for LLM tagging (ADR 0138), skills and personas
 # (ADR 0168), meeting recordings, offered only when sync.recordings is on
-# (ADR 0177), and the workspace's Board of Tasks (ADR 0209).
-EXTRAS = ('core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks')
+# (ADR 0177), the workspace's Board of Tasks (ADR 0209), and its Artifacts,
+# offered while artifacts.sync is on (ADR 0408).
+EXTRAS = ('core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks', 'artifacts')
 # Skills and personas go in streams of at most this many bytes of files.
 REGISTRY_CHUNK_BYTES = 4 * 1024 * 1024
 
@@ -60,8 +62,9 @@ def extras_offered() -> dict[str, bool]:
     it swaps deletions after the manifests (ADR 0176). ``fact_ends``: it can
     update the end of a fact it already holds."""
     from . import recording_sync
+    from .artifacts import sync as artifact_sync
     return {**{dataset: True for dataset in EXTRAS}, 'recordings': recording_sync.enabled(),
-            'core_tiers': True, 'deletions': True, 'fact_ends': True}
+            'artifacts': artifact_sync.enabled(), 'core_tiers': True, 'deletions': True, 'fact_ends': True}
 
 
 def paired_datasets() -> frozenset:
@@ -127,10 +130,11 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
     # Core memories, skills and personas belong to no workspace: every
     # paired workspace carries them.
     from . import core_memories, organize, placement_sync, recording_sync, registry, tasks
+    from .artifacts import sync as artifact_sync
     return {'memories': memories, 'facts': facts, 'sources': sources, 'core': core_memories.manifest(),
             'placements': placement_sync.manifest(workspace), 'organize': organize.manifest(workspace),
             'backlog': backlog, 'registry': registry.manifest(), 'recordings': recording_sync.manifest(),
-            'tasks': tasks.sync_manifest(workspace)}
+            'tasks': tasks.sync_manifest(workspace), 'artifacts': artifact_sync.manifest(workspace)}
 
 
 def digest(local: dict, *, fact_ends: bool = False) -> str:
@@ -296,6 +300,13 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
         for start in range(0, len(records), CHUNK_RECORDS):
             yield _stream(tasks=records[start:start + CHUNK_RECORDS])
 
+    # Artifacts (ADR 0408): the deletions together, the other events, then
+    # the files' pieces, at most 1 MiB of them a stream.
+    if keys.get('artifacts'):
+        from .artifacts import sync as artifact_sync
+        for records in artifact_sync.export(workspace, keys['artifacts'], CHUNK_RECORDS):
+            yield _stream(artifacts=records)
+
     if keys.get('registry'):
         from . import registry
         batch, size = [], 0
@@ -418,6 +429,11 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
                 from . import recording_sync
                 keys['recordings'] = await asyncio.to_thread(recording_sync.plan, keys['recordings'],
                                                              remote.get('recordings', {}))
+            if keys.get('artifacts'):
+                # The files the other device asks for, and those its new Versions bring.
+                from .artifacts import sync as artifact_sync
+                keys['artifacts'] = await asyncio.to_thread(artifact_sync.plan, workspace, keys['artifacts'],
+                                                            remote.get('artifacts', {}))
             async for event in _send(channel, workspace, keys, cancel):
                 yield event
         else:
@@ -437,6 +453,9 @@ async def _send(channel, workspace: str, keys: dict, cancel: asyncio.Event):
     if keys.get('recordings'):
         from . import recording_sync
         totals['recordings'] = await asyncio.to_thread(recording_sync.pending_bytes, keys['recordings'])
+    if keys.get('artifacts'):
+        from .artifacts import sync as artifact_sync
+        totals['artifacts'] = await asyncio.to_thread(artifact_sync.pending, workspace, keys['artifacts'])
     sent = dict.fromkeys(totals, 0)
     stop = threading.Event()
     chunks = export_chunks(workspace, keys, stop=stop)
@@ -534,12 +553,19 @@ async def _receive(channel, workspace: str, keys: dict, cancel: asyncio.Event, r
         if 'sources' in stored['stats']:
             stats['sources'] = {'imported': stats.get('sources', {}).get('imported', 0)
                                 + stored['stats']['sources']['imported']}
+        # Deletions of Artifacts refused as too many at once (ADR 0408), reported as memories' are.
+        artifacts = stored['stats'].get('artifacts') or {}
+        refused, kept = artifacts.pop('deletions_refused', 0), artifacts.pop('held', 0)
         for dataset in EXTRAS:
             if dataset in stored['stats']:
                 held = stats.setdefault(dataset, {})
                 for key, value in stored['stats'][dataset].items():
                     held[key] = held.get(key, 0) + value
         await channel.send({'kind': 'ack', 'seq': seq})
+        if refused:
+            from .artifacts import sync as artifact_sync
+            result['deletions_refused'] = result.get('deletions_refused', 0) + refused
+            yield {'type': 'deletions_refused', 'asked': refused, 'message': artifact_sync.refusal(refused, kept)}
         result['received'] = stats
         for dataset in totals:
             done = sum(stats[dataset].values())
