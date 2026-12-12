@@ -327,6 +327,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0409](0409-each-artifact-version-gets-a-thumbnail-one-device-renders.md) **Each Artifact Version gets a thumbnail one device renders.** The dashboard server's background worker captures each Version from the Artifact origin with a headless Chrome or Edge, else the desktop app captures it offscreen and sends it as the person; images are scaled with Pillow, latest Versions go first, failures wait and stop after three, and the earliest thumbnail wins on every device.
 - [ADR 0410](0410-agents-publish-artifacts-through-two-core-mcp-tools.md) **Agents publish Artifacts through two core MCP tools.** `artifacts` reads and `artifact_edit` writes, both in the core profile; text inline, other files by path from the project or temp folder, and a credential refuses the publish.
 - [ADR 0411](0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) **Imprint Artifacts are agents' first pick for work meant to be looked at.** The handshake, the rules blocks and a built-in `imprint-artifacts` skill tell agents to publish what is made to be looked at as an Artifact and give its link, unless the person asks otherwise.
+- [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) **Public links pass through a relay that keeps nothing.** A Public link shows one Version for up to 7 days; the relay forwards ciphertext between a visitor and an online paired device that holds it, the key stays in the link's fragment, and links have a host of their own.
 
 ### Dashboard and desktop
 
@@ -479,7 +480,6 @@ Under consideration; not current behavior.
 - [ADR 0009](0009-model-profiles-and-embedding-identity.md) **Model profiles and embedding identity.** Evaluate local model profiles with explicit embedding identity and safe re-embedding.
 - [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) **Paired devices show each other's agents over a live link.** One encrypted relay room per paired device that sends both ways, keyed by the pair's secret, with a versioned hello and bounded frames; a device pushes its Live report every 3 s while the other watches and serves an agent's conversation on request, for the agents whose workspace a pair both devices have on covers; the Agents page shows each online device's agents as its own.
 - [ADR 0277](0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md) **The dashboard denies a Cursor CLI call before Cursor asks in its terminal.** Cursor's beforeShellExecution and beforeMCPExecution hooks run before its prompt and can refuse but not approve; for a call Cursor will ask about in an attended session, the hook offers it to the dashboard for 10 s, where Deny refuses it with a reason the agent sees and Allow stays in the terminal; Dispatched, print, Run Everything, sandboxed and allowlisted calls go on at once. Amends ADR 0249.
-- [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) **Public links pass through a relay that keeps nothing.** A Public link shows one Version for up to 7 days; the relay forwards ciphertext between a visitor and an online paired device that holds it, the key stays in the link's fragment, and links have a host of their own.
 
 ## Decision log
 
@@ -898,7 +898,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0409](0409-each-artifact-version-gets-a-thumbnail-one-device-renders.md) | 2026-12-12 | Accepted | Each Artifact Version gets a thumbnail one device renders |
 | [0410](0410-agents-publish-artifacts-through-two-core-mcp-tools.md) | 2026-12-12 | Accepted | Agents publish Artifacts through two core MCP tools |
 | [0411](0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) | 2026-12-12 | Accepted | Imprint Artifacts are agents' first pick for work meant to be looked at |
-| [0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) | 2026-12-12 | Proposed | Public links pass through a relay that keeps nothing |
+| [0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) | 2026-12-12 | Accepted | Public links pass through a relay that keeps nothing |
 
 ## How to write and maintain ADRs
 

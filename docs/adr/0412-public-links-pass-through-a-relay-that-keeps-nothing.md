@@ -3,7 +3,7 @@ title: ADR 0412 — Public links pass through a relay that keeps nothing
 description: A Public link shows one Version for up to 7 days from an origin of its own on a separate share domain; the relay forwards each visitor's request to an online paired device holding that Version and sees only ciphertext, since the key lives in the link's fragment.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-12
 - Related: [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md), [ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md), [ADR 0408](0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md), [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md), [ADR 0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md), [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md)
 
@@ -84,6 +84,7 @@ The design below was agreed with the owner on 2026-12-12, in a round of seven qu
 A Public link works only while one of the person's devices holding the Version is online and syncs through the relay that serves the link's host; an always-on device such as a home server covers a laptop that sleeps.
 The relay gains a WebSocket path, HTTP routing for the share host's names and three static files, and its explainer page must describe Public links.
 The share host needs wildcard DNS and a wildcard certificate, which the relay's operator sets up.
+It must be a registrable domain of its own, on the Public Suffix List: a page may set cookies for its registrable domain, so without that entry one link's page could set cookies every other link reads.
 A visitor's browser must support service workers; one that does not, such as some private windows, is told so.
 The key travels to every paired device inside end-to-end encrypted sync, so any of them can show the link again.
 
@@ -94,4 +95,13 @@ The key travels to every paired device inside end-to-end encrypted sync, so any 
 
 ## Validation
 
-Nothing is implemented yet; this records the design agreed on 2026-12-12. Feature T-fwn89 builds it in Tasks T-108zq (link state), T-5a7zy (bundle), T-zq8kj (relay and viewer), T-hv5js (answering devices), T-b0kjd (dashboard) and T-dfg3c (docs).
+Built in Feature T-fwn89 (Tasks T-108zq, T-5a7zy, T-zq8kj, T-hv5js, T-b0kjd, T-dfg3c), each reviewed independently before it landed.
+
+- `tests/test_artifacts_links.py`: the fold, the keep rule on every device, sync refusing each malformed or unauthorised link event (an agent's `shared`, a link its proof does not give, an expiry beyond 7 days, a host no device takes), the person-only API behind the dashboard secret, and no key or proof in GET routes, MCP tools or the CLI.
+- `tests/test_artifacts_bundle.py`: the format byte for byte, two test vectors (a page spanning two chunks, and a document whose view is its entry and whose last chunk is full) decrypted by an implementation written from this record's text, and every cut, reordered, extended or tampered bundle refused.
+- `tests/test_artifacts_share_provider.py`: the device's provider against a fake relay: announce, withdraw, answers in frames of at most 64 KiB, cancel, 404 and 410, one packing shared by simultaneous requests, a relay that misses a health check, views counted.
+- `tests/test_artifacts_share_relay.py`: the relay built from the checkout with `--public-links`, and a visitor's bundle that opens with the key from the link the dashboard made; 503 with no device, 410 once revoked.
+- The relay's Go tests (`cmd/relay_share_test.go`) cover the frame protocol and its limits, and `cmd/share/testdata/browser.mjs` opens both vectors in headless Chromium: the page runs on its own origin under the Artifact policy, cannot reach the viewer or navigate the top, and every error state shows.
+- `imprint/ui/tests/artifacts.spec.ts` covers Share, the Links list, Revoke and the unavailable state, and that no GET carries a link's address.
+
+Not yet run: Firefox and Safari, a relay behind real TLS with wildcard DNS, and the share host's Public Suffix List entry.
