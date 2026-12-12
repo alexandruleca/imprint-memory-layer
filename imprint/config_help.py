@@ -81,6 +81,11 @@ HELP: dict[str, dict[str, str]] = {
         "help": "When on, Imprint never starts its own Qdrant: it connects to qdrant.host and qdrant.port and reports an error if nothing answers. Turn it on when you run Qdrant yourself, for example in Docker or on another machine; leave it off for the normal setup, where Imprint downloads and runs Qdrant for you.",
         "example": "true: when you run Qdrant in Docker (`docker run -p 6333:6333 qdrant/qdrant`) and want Imprint to use that container.",
     },
+    # ── Artifacts ────────────────────────────────────────────────────────
+    "artifacts.port": {
+        "help": "The loopback port of the Artifact origin, a second address of the dashboard server that serves only Artifacts' files, each sandboxed so a page cannot reach the dashboard or your data. Change it when another program already uses 8421; the dashboard then reports the conflict on the Artifacts page and in `imprint doctor` instead of showing Artifacts. Takes effect when the dashboard server restarts.",
+        "example": "8521: when another local development server already listens on 8421.",
+    },
     # ── Chunking ─────────────────────────────────────────────────────────
     "chunker.overlap": {
         "help": "How many characters each chunk repeats from the end of the previous one, so text near a split is still found by search; it is limited to a third of the chunk size. More overlap helps recall at chunk edges but stores and embeds more duplicated text. The next index or refresh re-chunks and re-embeds affected sources; the workspace stays compatible.",

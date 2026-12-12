@@ -1,0 +1,285 @@
+"""The dashboard's /api/artifacts: the library of the workspace's Artifacts,
+each one's Versions and history, their files for comparing and downloading,
+and the person's actions on them (ADRs 0406, 0407).
+
+The API never serves an Artifact's HTML for a browser to run: Versions are
+shown from the Artifact origin (``artifacts.origin``), and a file read here
+comes as plain text or as a download, each in a sandbox. Every change here is
+the person's, and needs the dashboard's secret (``dashboard_auth``)."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+from pathlib import PurePosixPath
+from urllib.parse import quote
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
+
+from . import artifacts, config
+from .artifacts import files as F, origin
+from .artifacts.store import get_file
+from .tasks import USER
+
+router = APIRouter(prefix="/api/artifacts")
+
+# A file read here never runs, whatever it holds.
+_INERT = {'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox",
+          'Cache-Control': 'no-store'}
+
+
+def _refused(error: Exception) -> JSONResponse:
+    status = 404 if isinstance(error, LookupError) else 403 if isinstance(error, PermissionError) else \
+        409 if isinstance(error, artifacts.Conflict) else 400
+    return JSONResponse({"error": str(error)}, status_code=status)
+
+
+def _workspace(workspace: str) -> str:
+    name = workspace or config.get_active_workspace()
+    error = config.validate_workspace_name(name)
+    if error:
+        raise ValueError(error)
+    return name
+
+
+async def _body(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise ValueError("A JSON object is required.")
+    return body
+
+
+def _device_names() -> dict[str, str]:
+    """Device ids by the names the person knows them by: this device's and
+    its paired devices'."""
+    names: dict[str, str] = {}
+    try:
+        from . import device, sync_pairs
+        here = device.current()
+        names[here['id']] = here['name']
+        for pair in sync_pairs.pairs(public=True):
+            peer = pair.get('peer')
+            if isinstance(peer, dict) and peer.get('id') and peer.get('name'):
+                names.setdefault(peer['id'], peer['name'])
+    except Exception:
+        pass  # names are a courtesy; ids still tell devices apart
+    return names
+
+
+def _who(by: dict, names: dict[str, str]) -> dict:
+    return {**by, 'device_name': names.get(by.get('device') or '', '')}
+
+
+def _version(state: dict, version: dict, workspace: str, names: dict[str, str]) -> dict:
+    twins = sum(1 for v in state['versions'] if v['number'] == version['number'])
+    return {
+        'id': version['id'], 'number': version['number'], 'note': version['note'], 'at': version['at'],
+        'by': _who(version['by'], names), 'task': version['task'], 'kind': version['kind'],
+        'entry': version['entry'], 'parent': version['parent'], 'restored_from': version['restored_from'],
+        'kept': version['kept'], 'pruned': version['pruned'], 'thumbnail': bool(version['thumbnail']),
+        'files': [{'path': f['path'], 'size': f['size'], 'type': f['type']} for f in version['files']],
+        'size': sum(f['size'] for f in version['files']), 'concurrent': twins > 1,
+        'link': artifacts.link(state, version, workspace),
+        'view': None if version['pruned'] else origin.version_url(workspace, state['id'], version['id'],
+                                                                  version['entry'], view=version['kind'] != 'page'),
+    }
+
+
+def _card(state: dict, workspace: str, names: dict[str, str]) -> dict:
+    latest = state['versions'][-1]
+    return {
+        'id': state['id'], 'title': state['title'], 'description': state['description'], 'kind': state['kind'],
+        'project': state.get('project'), 'tags': state['tags'], 'pinned': state['pinned'],
+        'created_at': state['created_at'], 'updated_at': state['updated_at'], 'number': state['number'],
+        'latest': state['latest'], 'by': _who(latest['by'], names), 'created_by': _who(state['created_by'], names),
+        'thumbnail': bool(latest['thumbnail']), 'link': artifacts.link(state, None, workspace),
+    }
+
+
+def _authors(state: dict) -> list[dict]:
+    return [state['created_by'], *(v['by'] for v in state['versions'])]
+
+
+def _made_by(state: dict, *, client: str, agent: str, device: str) -> bool:
+    authors = _authors(state)
+    return ((not client or any((a.get('client') or a.get('kind')) == client for a in authors))
+            and (not agent or any(a.get('name') == agent for a in authors))
+            and (not device or any(a.get('device') == device for a in authors)))
+
+
+def _options(states: list[dict], names: dict[str, str]) -> dict:
+    authors = [a for s in states for a in _authors(s)]
+    devices = sorted({a['device'] for a in authors if a.get('device')})
+    return {
+        'projects': sorted({s['project'] for s in states if s.get('project')}, key=str.lower),
+        'kinds': sorted({s['kind'] for s in states if s.get('kind')}),
+        'tags': sorted({t for s in states for t in s['tags']}),
+        'clients': sorted({a.get('client') or a.get('kind') for a in authors if a.get('client') or a.get('kind')}),
+        'agents': sorted({a['name'] for a in authors if a.get('name')}, key=str.lower),
+        'devices': [{'id': d, 'name': names.get(d, '')} for d in devices],
+    }
+
+
+@router.get("")
+def library(project: str = "", kind: str = "", client: str = "", agent: str = "", device: str = "", tag: str = "",
+            pinned: bool | None = None, q: str = "", workspace: str = ""):
+    """The library: Artifacts filtered, pinned first and then the newest,
+    with the values every filter offers and where the origin serves."""
+    try:
+        ws = _workspace(workspace)
+        every = artifacts.listing(workspace=ws)
+        shown = artifacts.listing(project=project or None, kind=kind or None, tag=tag or None, pinned=pinned,
+                                  text=q or None, workspace=ws)
+    except (LookupError, ValueError) as error:
+        return _refused(error)
+    shown = [s for s in shown if _made_by(s, client=client, agent=agent, device=device)]
+    names = _device_names()
+    return {'workspace': ws, 'artifacts': [_card(s, ws, names) for s in shown], 'total': len(every),
+            'options': _options(every, names), 'origin': origin.status()}
+
+
+@router.get("/origin")
+def origin_status():
+    """Where the Artifact origin serves, or why it does not."""
+    return origin.status()
+
+
+@router.get("/{artifact}")
+def one(artifact: str, workspace: str = ""):
+    """An Artifact with every Version, newest first, and its links."""
+    try:
+        ws = _workspace(workspace)
+        state = artifacts.get(artifact, ws)
+    except (LookupError, ValueError) as error:
+        return _refused(error)
+    names = _device_names()
+    return {**_card(state, ws, names), 'workspace': ws,
+            'versions': [_version(state, v, ws, names) for v in reversed(state['versions'])],
+            'origin': origin.status()}
+
+
+def _version_files(artifact: str, version: str, workspace: str):
+    ws = _workspace(workspace)
+    state = artifacts.get(artifact, ws)
+    found = artifacts.version_of(state, version)
+    if found['pruned']:
+        raise LookupError(f'v{found["number"]} of {state["id"]} was pruned: only its line in the history is left')
+    return ws, state, found
+
+
+@router.get("/{artifact}/versions/{version}/files/{path:path}")
+def file(artifact: str, version: str, path: str, workspace: str = ""):
+    """One file of a Version, to compare or save: text as plain text, any
+    other file as a download."""
+    try:
+        state, found, item, data = artifacts.read_file(artifact, version, F.clean_path(path), _workspace(workspace))
+    except (LookupError, ValueError) as error:
+        return _refused(error)
+    if F.as_text(data) is not None and not item['type'].startswith('image/'):
+        return Response(data, media_type='text/plain; charset=utf-8', headers=_INERT)
+    name = PurePosixPath(item['path']).name
+    return Response(data, media_type='application/octet-stream',
+                    headers={**_INERT, 'Content-Disposition': f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
+@router.get("/{artifact}/versions/{version}/download")
+def download(artifact: str, version: str, workspace: str = ""):
+    """A Version to keep: its one file, or every file in a zip."""
+    try:
+        ws, state, found = _version_files(artifact, version, workspace)
+        contents = [(f['path'], get_file(ws, f['sha256'])) for f in found['files']]
+    except (LookupError, ValueError) as error:
+        return _refused(error)
+    if len(contents) == 1:
+        name, data = PurePosixPath(contents[0][0]).name, contents[0][1]
+    else:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for path, data in contents:
+                archive.writestr(path, data)
+        name, data = f'{state["id"]}-v{found["number"]}.zip', buffer.getvalue()
+    return Response(data, media_type='application/octet-stream',
+                    headers={**_INERT, 'Content-Disposition': f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
+@router.get("/{artifact}/versions/{version}/thumbnail")
+def thumbnail(artifact: str, version: str = "latest", workspace: str = ""):
+    """A Version's thumbnail, a PNG (ADR 0409)."""
+    try:
+        ws = _workspace(workspace)
+        found = artifacts.version_of(artifacts.get(artifact, ws), version)
+        if not found['thumbnail']:
+            raise LookupError(f'v{found["number"]} has no thumbnail yet')
+        data = get_file(ws, found['thumbnail'])
+    except (LookupError, ValueError) as error:
+        return _refused(error)
+    return Response(data, media_type='image/png', headers={**_INERT, 'Cache-Control': 'private, max-age=86400'})
+
+
+async def _act(request: Request, change, workspace: str):
+    try:
+        body = await _body(request) if request.headers.get('content-length') not in (None, '0') else {}
+        ws = _workspace(workspace or str(body.get('workspace') or ''))
+        state = change(body, ws)
+    except (LookupError, ValueError, PermissionError) as error:
+        return _refused(error)
+    if state.get('deleted'):
+        return {'deleted': state['id']}
+    names = _device_names()
+    return {**_card(state, ws, names), 'workspace': ws,
+            'versions': [_version(state, v, ws, names) for v in reversed(state['versions'])]}
+
+
+@router.post("/{artifact}/delete")
+async def delete(artifact: str, request: Request, workspace: str = ""):
+    return await _act(request, lambda body, ws: artifacts.delete(artifact, actor=USER, workspace=ws), workspace)
+
+
+@router.post("/{artifact}/versions/{version}/keep")
+async def keep(artifact: str, version: str, request: Request, workspace: str = ""):
+    return await _act(request, lambda body, ws: artifacts.keep(artifact, version, bool(body.get('kept', True)),
+                                                               actor=USER, workspace=ws), workspace)
+
+
+@router.post("/{artifact}/versions/{version}/restore")
+async def restore(artifact: str, version: str, request: Request, workspace: str = ""):
+    return await _act(request, lambda body, ws: artifacts.restore(artifact, version, actor=USER, workspace=ws),
+                      workspace)
+
+
+@router.post("/{artifact}/rename")
+async def rename(artifact: str, request: Request, workspace: str = ""):
+    return await _act(request, lambda body, ws: artifacts.rename(artifact, str(body.get('title') or ''),
+                                                                 actor=USER, workspace=ws), workspace)
+
+
+@router.post("/{artifact}/describe")
+async def describe(artifact: str, request: Request, workspace: str = ""):
+    return await _act(request, lambda body, ws: artifacts.describe(artifact, str(body.get('description') or ''),
+                                                                   actor=USER, workspace=ws), workspace)
+
+
+@router.post("/{artifact}/tag")
+async def tag(artifact: str, request: Request, workspace: str = ""):
+    def change(body, ws):
+        tags = body.get('tags')
+        if not isinstance(tags, list):
+            raise ValueError('tags must be a list')
+        return artifacts.tag(artifact, tags, actor=USER, workspace=ws)
+    return await _act(request, change, workspace)
+
+
+@router.post("/{artifact}/pin")
+async def pin(artifact: str, request: Request, workspace: str = ""):
+    return await _act(request, lambda body, ws: artifacts.pin(artifact, bool(body.get('pinned', True)),
+                                                              actor=USER, workspace=ws), workspace)
+
+
+@router.post("/{artifact}/move")
+async def move(artifact: str, request: Request, workspace: str = ""):
+    return await _act(request, lambda body, ws: artifacts.move(artifact, body.get('project') or None,
+                                                               actor=USER, workspace=ws), workspace)
