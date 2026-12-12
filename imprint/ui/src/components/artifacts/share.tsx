@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Check, Copy, Link2Off, RefreshCw, TriangleAlert } from "lucide-react";
 import {
@@ -79,7 +79,8 @@ function MadeLink({ created, now }: { created: ArtifactShared["created"]; now: D
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2">
-        <Input readOnly value={created.url} aria-label="Public link" className="font-mono text-xs"
+        {/* Takes the focus from "Create the link", which this replaces, and selects the link. */}
+        <Input readOnly value={created.url} aria-label="Public link" className="font-mono text-xs" autoFocus
           onFocus={(e) => e.currentTarget.select()} />
         <CopyLink url={created.url} />
       </div>
@@ -215,6 +216,10 @@ function standing(link: ArtifactLink, now: Date): "live" | "revoked" | "expired"
   return link.live && link.expires_at > now.getTime() / 1000 ? "live" : "expired";
 }
 
+/** When a link expired: its expiry, even when a device that slept past it
+ * recorded the end later (as `_ended_at` in imprint/artifacts/links.py). */
+const expiredAt = (link: ArtifactLink) => Math.min(link.ended?.at ?? link.expires_at, link.expires_at);
+
 const viewsLabel = (views: number) => (views === 0 ? "No views yet" : views === 1 ? "1 view" : `${views} views`);
 
 function LinkRow({ link, url, reading, now, onRevoke }: {
@@ -235,7 +240,7 @@ function LinkRow({ link, url, reading, now, onRevoke }: {
         {stands === "revoked" && link.ended && (
           <span>Revoked <Timestamp seconds={link.ended.at} now={now} /> by {authorName(link.ended.by)}</span>
         )}
-        {stands === "expired" && <span>Expired <Timestamp seconds={link.ended?.at ?? link.expires_at} now={now} /></span>}
+        {stands === "expired" && <span>Expired <Timestamp seconds={expiredAt(link)} now={now} /></span>}
         <span aria-hidden>·</span>
         <span>Made <Timestamp seconds={link.created_at} now={now} />{link.created_by.device_name ? ` on ${link.created_by.device_name}` : ""}</span>
         <span aria-hidden>·</span>
@@ -263,6 +268,10 @@ export function LinksDialog({ artifact, urls, workspace, now, onAnswer, onClose 
   const [revoking, setRevoking] = useState<ArtifactLink | null>(null);
   const [ending, setEnding] = useState(false);
   const took = useEffectEvent((answer: ArtifactLinks) => onAnswer(answer));
+  // A confirmed revoke removes the button that opened the confirmation, so
+  // the focus goes to Done instead, inside this dialog.
+  const done = useRef<HTMLButtonElement>(null);
+  const revoked = useRef(false);
 
   // Once as it opens: the detail is fetched again on every change, without addresses.
   useEffect(() => {
@@ -279,6 +288,7 @@ export function LinksDialog({ artifact, urls, workspace, now, onAnswer, onClose 
     try {
       onAnswer(await revokeArtifactLink(artifact.id, link.link, workspace));
       toast.success(`The link to v${link.number ?? "?"} is revoked`);
+      revoked.current = true;
       setRevoking(null);
     } catch (e) {
       toast.error("Could not revoke it", { description: message(e) });
@@ -300,16 +310,17 @@ export function LinksDialog({ artifact, urls, workspace, now, onAnswer, onClose 
           ? (
             <ul aria-label="Public links" className="min-h-0 flex-1 space-y-2 overflow-auto">
               {links.map((link) => (
-                <LinkRow key={link.link} link={link} url={urls[link.link]} reading={reading} now={now} onRevoke={() => setRevoking(link)} />
+                <LinkRow key={link.link} link={link} url={urls[link.link]} reading={reading} now={now}
+                  onRevoke={() => { revoked.current = false; setRevoking(link); }} />
               ))}
             </ul>
           )
           : <p className="text-sm text-muted-foreground">No Version of it has been shared yet.</p>}
         <DialogFooter>
-          <Button onClick={onClose}>Done</Button>
+          <Button ref={done} onClick={onClose}>Done</Button>
         </DialogFooter>
         <AlertDialog open={!!revoking} onOpenChange={(open) => { if (!open) setRevoking(null); }}>
-          <AlertDialogContent>
+          <AlertDialogContent finalFocus={() => (revoked.current ? done.current : true)}>
             <AlertDialogHeader>
               <AlertDialogTitle>Revoke the link to v{revoking?.number ?? "?"}?</AlertDialogTitle>
               <AlertDialogDescription>
