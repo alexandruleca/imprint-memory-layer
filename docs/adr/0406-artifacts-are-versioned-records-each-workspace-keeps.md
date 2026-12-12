@@ -3,8 +3,9 @@ title: ADR 0406 — Artifacts are versioned records each Workspace keeps
 description: An Artifact is a log of immutable events in its Workspace's store, with its files kept once by SHA-256; every publish adds a numbered Version, agents publish and only the person deletes.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-12
+- Scope: the store, Versions and the agents' changes through MCP; the person's actions in the dashboard and CLI and the `artifact/<id>` search source arrive with their Tasks of Feature T-grphc
 - Related: [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md), [ADR 0168](0168-skills-and-personas-are-kept-once-and-synced-to-paired-devices.md), [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md), [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)
 
 ## Context
@@ -69,4 +70,6 @@ The `artifact` origin needs a trust tier next to the others in `origin.py`.
 
 ## Validation
 
-Nothing is implemented yet; this records the design agreed on 2026-12-12.
+On Linux (WSL, Python 3.12), `tests/test_artifacts.py` passed: creating, publishing, find-and-replace edits and refusals of a stale base; two Versions made from one base on two devices keeping the same number, with links by Version id; the 50 newest Versions keeping their files beside a Version marked Keep, and pruned files removed; the person's Keep, restore and delete refused to agents; Workspaces kept apart.
+The Board's tests passed after its clock moved to `imprint/event_clock.py`, which both stores share.
+Windows and macOS have not run these tests yet.

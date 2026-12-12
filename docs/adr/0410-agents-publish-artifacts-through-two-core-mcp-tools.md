@@ -3,7 +3,7 @@ title: ADR 0410 — Agents publish Artifacts through two core MCP tools
 description: The core profile gains artifacts to read and artifact_edit to publish; text arrives inline, other files by path from the project folder or the temp folder, and a file that holds a credential refuses the publish.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-12
 - Related: [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md), [ADR 0393](0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), [ADR 0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md), [ADR 0168](0168-skills-and-personas-are-kept-once-and-synced-to-paired-devices.md), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md)
 
@@ -51,4 +51,6 @@ A page that must hold a key, such as a demo calling a public API, cannot be publ
 
 ## Validation
 
-Nothing is implemented yet; this records the design agreed on 2026-12-12.
+On Linux (WSL, Python 3.12), `tests/test_artifacts.py` passed for files by path inside and outside the allowed roots, hidden folders, secret-named files, a symbolic link out of the root, the file and Version limits, a credential refusing a publish with nothing stored, and results that give both links and the session's held Task; the MCP contract, core-guidance, recall and chat-coverage tests passed with the two tools in both profiles and out of the dashboard's chat.
+Listed in-process with the core profile, the tools' schemas and Imprint's instructions grew from 11,303 to 13,928 characters (the two tools 827 and 1,794), about 770 tokens at the pilot's 3.4 characters per token.
+Paths given by a WSL client to a Windows server, and Windows and macOS runs, are not verified yet.

@@ -51,7 +51,7 @@ workspace=<name> on every Imprint call in that conversation.
 
 
 _CORE_TOOLS = {'search', 'recall', 'get_memory', 'read_source', 'store', 'tasks', 'task_edit',
-               'device_context', 'skills', 'skill_edit'}
+               'device_context', 'skills', 'skill_edit', 'artifacts', 'artifact_edit'}
 _core_tool_profile = False
 
 _CORE_INSTRUCTIONS = """Imprint stores local project context and durable decisions.
@@ -120,6 +120,16 @@ _CORE_ARGUMENT_HINTS = {
     },
     'skills': {'path': 'File inside the named skill'},
     'skill_edit': {'files': 'Map of relative paths to contents; null removes a file'},
+    'artifacts': {'action': 'list, get, versions or read', 'version': 'A Version id, or v3; default the latest',
+                  'start': 'Character offset for read'},
+    'artifact_edit': {
+        'base': 'The latest Version id you read (publish, edit)',
+        'files': 'Text files by path in the Artifact; null removes one',
+        'paths': 'Other files: path in the Artifact to a file on this device',
+        'edits': 'For edit: [{"old": ..., "new": ...}], each old matching once',
+        'note': 'One line on what changed (required from v2)',
+        'thumbnail': 'A PNG on this device to show in the library',
+    },
 }
 
 
@@ -1137,6 +1147,107 @@ def task_edit(
                              acceptance=acceptance, feature=feature, add=add, remove=remove, text=text,
                              token=token, branch=branch, commit=commit, files=files, next_step=next_step, to=to,
                              kind=kind or None, options=options, recommendation=recommendation, category=category)
+
+
+# ── Artifacts (ADRs 0406, 0410) ──────────────────────────────────────────
+
+@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
+def artifacts(
+    action: Literal["list", "get", "versions", "read"] = "list",
+    artifact: str = "",
+    version: str = "",
+    path: str = "",
+    project: str = "",
+    kind: str = "",
+    tag: str = "",
+    text: str = "",
+    start: int = 0,
+    workspace: str = "",
+) -> str:
+    """The workspace's Artifacts: pages, documents, diagrams, images and other
+    work made for the person to look at, each a series of Versions that
+    Imprint keeps, shows in its dashboard and syncs to the person's devices.
+
+    Args:
+        action: "list" (filtered by project, kind, tag, text), "get" (one Artifact with its
+                latest Version and links), "versions" (its history) or "read" (a file of a Version)
+        artifact: The Artifact, e.g. "A-7k2pq"
+        version: For read, a Version id or "v3"; default the latest
+        path: For read, the file; default the entry file
+        project: Only this project's Artifacts
+        kind: Only this Kind: page, document, diagram, svg, image or code
+        tag: Only Artifacts with this tag
+        text: Only Artifacts whose id, title, description, project or tags contain this
+        start: For read, the character to start from
+        workspace: Target workspace (default: the session's)
+    """
+    ws, err = _validate_ws(workspace)
+    if err:
+        return err
+    from . import artifacts_tool
+    return artifacts_tool.read(action, artifact=artifact, version=version, path=path, project=project, kind=kind,
+                               tag=tag, text=text, start=start, workspace=ws)
+
+
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
+def artifact_edit(
+    action: Literal["create", "publish", "edit", "rename", "describe", "tag", "pin", "move"],
+    artifact: str = "",
+    base: str = "",
+    title: str = "",
+    description: str = "",
+    files: dict[str, str | None] | None = None,
+    paths: dict[str, str] | None = None,
+    entry: str = "",
+    kind: str = "",
+    path: str = "",
+    edits: list[dict[str, str]] | None = None,
+    note: str = "",
+    tags: list[str] | None = None,
+    pinned: bool | None = None,
+    project: str = "",
+    thumbnail: str = "",
+    workspace: str = "",
+    ctx: Context | None = None,
+) -> str:
+    """Publish work made for the person to look at (a page, report, document,
+    diagram, mockup, image) as an Imprint Artifact, and give them its link.
+    Every publish or edit adds a Version; name the latest Version you read
+    as base, or it is refused. Only the person deletes Artifacts.
+
+    Args:
+        action: "create" (title, description, files and/or paths), "publish" (a new Version: the
+                files given are added or replaced, null removes one, the rest carry over), "edit"
+                (find-and-replace in one text file), "rename" (title), "describe" (description),
+                "tag" (tags replace the old ones), "pin" (pinned) or "move" (project)
+        artifact: The Artifact, e.g. "A-7k2pq" (all but create)
+        base: For publish and edit, the id of the latest Version you read
+        title: Two to six words to find it by
+        description: Two to four sentences: what it is and what the person does with it
+        files: Text files by their path in the Artifact, e.g. {"index.html": "<!DOCTYPE html>..."}
+        paths: Images and other files by their path in the Artifact, each read from a file on this
+               device inside the project folder or the temp folder: {"img/shot.png": "/tmp/shot.png"}
+        entry: The file the viewer opens first (default index.html, or the only file)
+        kind: page, document, diagram, svg, image or code (default: from the entry's name)
+        path: For edit, the file to change (default the entry)
+        edits: For edit, [{"old": "text that occurs once", "new": "its replacement"}], applied in order
+        note: For publish and edit, one line on what changed
+        tags: For create and tag, the tags
+        pinned: For pin, true or false
+        project: For create (default this session's project) and move
+        thumbnail: A PNG on this device to show for the new Version in the library
+        workspace: Target workspace (default: the session's)
+    """
+    ws, err = _validate_ws(workspace)
+    if err:
+        return err
+    from . import artifacts as artifact_store, artifacts_tool, tasks_tool
+    who = tasks_tool.actor(_calling_client(ctx), ws)
+    roots = artifact_store.session_roots(_session.get('directory'))
+    return artifacts_tool.change(action, artifact=artifact, base=base, title=title, description=description,
+                                 project=project, kind=kind, entry=entry, files=files, paths=paths, path=path,
+                                 edits=edits, note=note, tags=tags, pinned=pinned, thumbnail=thumbnail, actor=who,
+                                 roots=roots, session_project=_board_project(), workspace=ws)
 
 
 @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})

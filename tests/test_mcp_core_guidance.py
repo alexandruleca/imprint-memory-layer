@@ -10,7 +10,7 @@ from imprint import read_api, server
 
 
 CORE = {'search', 'recall', 'get_memory', 'read_source', 'store', 'tasks', 'task_edit',
-        'device_context', 'skills', 'skill_edit'}
+        'device_context', 'skills', 'skill_edit', 'artifacts', 'artifact_edit'}
 HIDDEN = ('file_chunks', 'neighbors', 'graph_scope', 'ingest_content', 'use_workspace',
           'list_sources', 'file_summary', 'kg_query', 'kg_edit', 'status', 'purge_sources')
 

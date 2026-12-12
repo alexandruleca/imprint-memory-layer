@@ -1,0 +1,192 @@
+"""What a Version may hold, and how its files come in (ADR 0410).
+
+A file's path inside an Artifact is relative, with ``/`` between plain
+segments. Text arrives inline; any other file arrives as a path on this
+device that the MCP server reads, inside the roots the caller allows (the
+session's project folder and the temp folder) and never in a hidden folder
+or a file whose name marks it as holding secrets. A text file that holds
+what Imprint's redaction rules take for a credential refuses the publish.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import mimetypes
+import os
+import re
+from pathlib import Path, PurePosixPath
+
+
+MAX_FILE = 25 * 1024 * 1024
+MAX_VERSION = 50 * 1024 * 1024
+MAX_FILES = 200
+MAX_PATH = 240
+
+# The Kinds a Version can be today, and the ones reserved for design
+# mockups and slides (ADR 0406).
+KINDS = ('page', 'document', 'diagram', 'svg', 'image', 'code')
+RESERVED_KINDS = ('canvas', 'deck')
+
+_KIND_BY_SUFFIX = {
+    '.html': 'page', '.htm': 'page',
+    '.md': 'document', '.markdown': 'document',
+    '.mmd': 'diagram', '.mermaid': 'diagram',
+    '.svg': 'svg',
+    '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.gif': 'image', '.webp': 'image', '.avif': 'image',
+}
+_IMAGE_SUFFIXES = {suffix for suffix, kind in _KIND_BY_SUFFIX.items() if kind == 'image'}
+
+_TYPES = {
+    '.md': 'text/markdown', '.markdown': 'text/markdown', '.mmd': 'text/plain', '.mermaid': 'text/plain',
+    '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+    '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif', '.wasm': 'application/wasm',
+    '.ts': 'text/plain', '.tsx': 'text/plain', '.jsx': 'text/plain', '.py': 'text/plain', '.go': 'text/plain',
+    '.rs': 'text/plain', '.sh': 'text/plain', '.yaml': 'text/plain', '.yml': 'text/plain', '.toml': 'text/plain',
+    '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf',
+}
+
+_SEGMENT = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$')
+
+# Files a path may never name, by their name: keys, certificates, password
+# stores and environment files.
+_SECRET_NAMES = ('.env', '.env.*', '*.env', '*.pem', '*.key', '*.p12', '*.pfx', '*.jks', '*.keystore',
+                 '*.kdbx', 'id_rsa*', 'id_dsa*', 'id_ecdsa*', 'id_ed25519*', 'credentials', 'credentials.*',
+                 '*.ovpn', '.netrc', '.npmrc', '.pypirc', '.git-credentials')
+
+
+def clean_path(value: str) -> str:
+    """A file's path inside an Artifact, or ValueError saying what is wrong."""
+    text = str(value or '').strip()
+    if not text or len(text) > MAX_PATH or '\\' in text or text.startswith('/'):
+        raise ValueError(f'{value!r} is not a file path inside an Artifact: use relative paths such as '
+                         f'"index.html" or "img/logo.png", at most {MAX_PATH} characters')
+    parts = text.split('/')
+    if any(not _SEGMENT.match(part) for part in parts):
+        raise ValueError(f'{text!r}: each part of a path starts with a letter, digit or _ and holds only '
+                         'letters, digits, ".", "_" and "-"')
+    return text
+
+
+def kind_of(entry: str) -> str:
+    """The Kind an entry file makes a Version by its name: a page, document,
+    diagram, svg or image, else code."""
+    return _KIND_BY_SUFFIX.get(PurePosixPath(entry).suffix.lower(), 'code')
+
+
+def media_type(path: str) -> str:
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix in _TYPES:
+        return _TYPES[suffix]
+    guessed, _ = mimetypes.guess_type(path)
+    return guessed or 'application/octet-stream'
+
+
+def as_text(data: bytes) -> str | None:
+    """The file's text when it is UTF-8 text, else None."""
+    if b'\0' in data[:8192]:
+        return None
+    try:
+        return data.decode('utf-8')
+    except UnicodeDecodeError:
+        return None
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def check_kind(kind: str, entry: str, data: bytes) -> str:
+    """The Version's Kind: the one given, else the entry's; ValueError when
+    the entry cannot be shown as that Kind."""
+    given = (kind or '').strip().lower()
+    if given in RESERVED_KINDS:
+        raise ValueError(f'{given} is not available yet: it comes with design mockups and decks')
+    if given and given not in KINDS:
+        raise ValueError(f'Kind must be one of {", ".join(KINDS)}')
+    found = given or kind_of(entry)
+    suffix = PurePosixPath(entry).suffix.lower()
+    if found == 'image':
+        if suffix not in _IMAGE_SUFFIXES:
+            raise ValueError(f'{entry} is not an image Imprint can show (png, jpg, gif, webp, avif)')
+    elif as_text(data) is None:
+        raise ValueError(f'{entry} is not UTF-8 text, so it cannot be the entry of a {found}')
+    return found
+
+
+def _secret_named(name: str) -> bool:
+    lowered = name.lower()
+    return any(fnmatch.fnmatchcase(lowered, pattern) for pattern in _SECRET_NAMES)
+
+
+def read_local(local: str, roots: list[str]) -> bytes:
+    """The bytes of a file on this device that a publish names, or
+    ValueError: it must be a regular file inside one of ``roots``, reached
+    through no hidden folder, and not named like a secret."""
+    from ..wsl_paths import native_path
+    if not roots:
+        raise ValueError('This session has no project folder, so files can only be sent inline')
+    raw = str(local or '').strip()
+    if not raw:
+        raise ValueError('A file path is empty')
+    try:
+        target = Path(native_path(raw)).expanduser().resolve(strict=True)
+    except (OSError, ValueError) as error:
+        raise ValueError(f'{raw}: no such file ({error})') from None
+    for root in roots:
+        try:
+            base = Path(native_path(root)).expanduser().resolve(strict=True)
+            relative = target.relative_to(base)
+        except (OSError, ValueError):
+            continue
+        if any(part.startswith('.') for part in relative.parts):
+            raise ValueError(f'{raw} is inside a hidden folder or is a hidden file; publish it from elsewhere')
+        if _secret_named(target.name):
+            raise ValueError(f'{raw} is named like a file that holds secrets; it cannot be published')
+        if not target.is_file():
+            raise ValueError(f'{raw} is not a file')
+        size = target.stat().st_size
+        if size > MAX_FILE:
+            raise ValueError(f'{raw} is {size:,} bytes; a file may hold at most {MAX_FILE:,}')
+        return target.read_bytes()
+    raise ValueError(f'{raw} is outside this session\'s project folder and the temp folder')
+
+
+def session_roots(directory: str | None) -> list[str]:
+    """Where a publish may read files from: the session's folder and the
+    temp folders (this system's, and a WSL client's /tmp)."""
+    import tempfile
+    roots = [directory] if directory else []
+    roots.append(tempfile.gettempdir())
+    if os.environ.get('IMPRINT_WSL_DISTRO'):
+        roots.append('/tmp')
+    return roots
+
+
+def refuse_credentials(texts: dict[str, str]) -> None:
+    """ValueError naming the first text file that holds what looks like a
+    credential (ADR 0410); a Version never carries a redacted file."""
+    if not texts:
+        return
+    from .. import redaction
+    paths = list(texts)
+    for path, redacted in zip(paths, redaction.redact_all([texts[p] for p in paths])):
+        if redacted != texts[path]:
+            found = ', '.join(sorted(redaction.kinds(redacted) - redaction.kinds(texts[path])))
+            raise ValueError(f'{path} holds what looks like a credential ({found or "secret"}). '
+                             'Nothing was published: remove it, or load it at run time from somewhere the '
+                             'person controls.')
+
+
+def check_limits(files: dict[str, int]) -> None:
+    """ValueError when a Version's files (path → size) break a limit."""
+    if not files:
+        raise ValueError('A Version needs at least one file')
+    if len(files) > MAX_FILES:
+        raise ValueError(f'{len(files)} files; a Version may hold at most {MAX_FILES}')
+    for path, size in files.items():
+        if size > MAX_FILE:
+            raise ValueError(f'{path} is {size:,} bytes; a file may hold at most {MAX_FILE:,}')
+    total = sum(files.values())
+    if total > MAX_VERSION:
+        raise ValueError(f'The Version holds {total:,} bytes; at most {MAX_VERSION:,}')

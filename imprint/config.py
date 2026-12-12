@@ -229,6 +229,19 @@ def tasks_db_path(workspace: str | None = None) -> Path:
     return get_data_dir() / f"tasks_{ws}.sqlite3"
 
 
+def artifacts_db_path(workspace: str | None = None) -> Path:
+    """The workspace's Artifacts: their events and projection (ADR 0406)."""
+    ws = workspace or get_active_workspace()
+    if ws == "default":
+        return get_data_dir() / "artifacts.sqlite3"
+    return get_data_dir() / f"artifacts_{ws}.sqlite3"
+
+
+def artifacts_files_dir(workspace: str | None = None) -> Path:
+    """The workspace's Artifact files, each kept once by its SHA-256 (ADR 0406)."""
+    return get_data_dir() / "artifacts" / (workspace or get_active_workspace())
+
+
 def notes_db_path(workspace: str | None = None) -> Path:
     """The workspace's journal of stored notes outside Qdrant (ADR 0399)."""
     ws = workspace or get_active_workspace()

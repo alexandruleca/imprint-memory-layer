@@ -1,0 +1,258 @@
+"""A Workspace's store of Artifacts (ADR 0406): its events, the projection of
+each Artifact's state, and its files, kept once by their SHA-256."""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+from .. import config, event_clock
+from ..sqlite_wal import enable_wal
+from .state import fold
+
+
+# Crockford's base32 in lower case, as the Board draws Task ids.
+ID_ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'
+ID_LENGTH = 5
+VERSION_ID_LENGTH = 10
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+    id          TEXT PRIMARY KEY,
+    artifact    TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    data        TEXT NOT NULL,
+    hlc         TEXT NOT NULL,
+    device      TEXT NOT NULL,
+    actor       TEXT NOT NULL,
+    session     TEXT,
+    agent       TEXT,
+    client      TEXT,
+    recorded_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_by_artifact ON events (artifact, hlc, id);
+CREATE TABLE IF NOT EXISTS artifacts (
+    uid   TEXT PRIMARY KEY,
+    id    TEXT NOT NULL,
+    state TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS artifacts_by_id ON artifacts (id);
+CREATE TABLE IF NOT EXISTS refs (
+    sha      TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    PRIMARY KEY (sha, artifact)
+);
+""" + event_clock.CLOCK_TABLE
+
+
+def workspace_name(workspace: str | None) -> str:
+    name = workspace or config.get_active_workspace()
+    error = config.validate_workspace_name(name)
+    if error:
+        raise ValueError(f'Invalid workspace {name!r}: {error}')
+    if name not in config.get_known_workspaces():
+        raise ValueError(f'Unknown workspace {name!r}')
+    return name
+
+
+def _open(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=10, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    enable_wal(conn, 10)
+    conn.execute('PRAGMA busy_timeout=10000')
+    conn.executescript(_SCHEMA)
+    return conn
+
+
+@contextmanager
+def reading(workspace: str | None):
+    """A connection to the Workspace's store, or None when it has none yet."""
+    path = config.artifacts_db_path(workspace_name(workspace))
+    if not path.exists():
+        yield None
+        return
+    conn = _open(path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+@contextmanager
+def writing(workspace: str | None):
+    conn = _open(config.artifacts_db_path(workspace_name(workspace)))
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        try:
+            yield conn
+        except BaseException:
+            conn.execute('ROLLBACK')
+            raise
+        conn.execute('COMMIT')
+    finally:
+        conn.close()
+
+
+def _device() -> str:
+    try:
+        from ..device import current
+        return current()['id']
+    except (OSError, ValueError):
+        return ''
+
+
+def append(conn: sqlite3.Connection, artifact: str, kind: str, data: dict, actor: dict) -> dict:
+    """Add one event to an Artifact's log and return it."""
+    event = {'id': uuid.uuid4().hex, 'artifact': artifact, 'kind': kind, 'data': data,
+             'hlc': event_clock.tick(conn, _device), 'device': actor['device'], 'actor': actor['kind'],
+             'session': actor.get('session'), 'agent': actor.get('name'), 'client': actor.get('client'),
+             'recorded_at': time.time()}
+    conn.execute('INSERT INTO events (id, artifact, kind, data, hlc, device, actor, session, agent, client, '
+                 'recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                 (event['id'], artifact, kind, json.dumps(data, ensure_ascii=False), event['hlc'], event['device'],
+                  event['actor'], event['session'], event['agent'], event['client'], event['recorded_at']))
+    return event
+
+
+def _event(row: sqlite3.Row) -> dict:
+    event = dict(row)
+    event['data'] = json.loads(event['data'])
+    return event
+
+
+def events(conn: sqlite3.Connection, artifact: str) -> list[dict]:
+    rows = conn.execute('SELECT * FROM events WHERE artifact = ? ORDER BY hlc, id', (artifact,))
+    return [_event(row) for row in rows]
+
+
+def project(conn: sqlite3.Connection, artifact: str, released: set[str] | None = None) -> dict:
+    """Recompute one Artifact's state from its events and keep it, with the
+    files it still needs. Files it no longer needs go into ``released``, for
+    ``remove_unneeded`` once the write is committed. A deleted Artifact
+    leaves the projection."""
+    state = fold(events(conn, artifact))
+    before = {row['sha'] for row in conn.execute('SELECT sha FROM refs WHERE artifact = ?', (artifact,))}
+    needed = set() if state.get('deleted') else needed_files(state)
+    conn.execute('DELETE FROM refs WHERE artifact = ?', (artifact,))
+    conn.executemany('INSERT INTO refs (sha, artifact) VALUES (?, ?)', [(sha, artifact) for sha in needed])
+    if state.get('deleted'):
+        conn.execute('DELETE FROM artifacts WHERE uid = ?', (artifact,))
+    else:
+        conn.execute('INSERT INTO artifacts (uid, id, state) VALUES (?, ?, ?) '
+                     'ON CONFLICT (uid) DO UPDATE SET id = excluded.id, state = excluded.state',
+                     (artifact, state['id'], json.dumps(state, ensure_ascii=False)))
+    if released is not None:
+        released.update(before - needed)
+    return state
+
+
+def remove_unneeded(workspace: str, candidates: set[str]) -> None:
+    """Remove the files among ``candidates`` that no Artifact needs, after
+    the write that released them was committed. It holds the store's write
+    lock, as every write that keeps a file does (``put_file`` runs inside
+    one), so a file another write is about to need is either kept or
+    written again."""
+    if not candidates:
+        return
+    with writing(workspace) as conn:
+        for sha in candidates:
+            if conn.execute('SELECT 1 FROM refs WHERE sha = ?', (sha,)).fetchone() is None:
+                _remove_file(workspace, sha)
+
+
+def needed_files(state: dict) -> set[str]:
+    """The files an Artifact's kept Versions and their thumbnails need."""
+    needed = set()
+    for version in state.get('versions', []):
+        if version.get('pruned'):
+            continue
+        needed.update(item['sha256'] for item in version['files'])
+        if version.get('thumbnail'):
+            needed.add(version['thumbnail'])
+    return needed
+
+
+def states(conn: sqlite3.Connection | None) -> list[dict]:
+    if conn is None:
+        return []
+    return [json.loads(row['state']) for row in conn.execute('SELECT state FROM artifacts')]
+
+
+def artifact_ref(value: str) -> str:
+    """An Artifact id in its stored form, from ``A-7k2pq``, ``a-7K2PQ`` or ``7k2pq``."""
+    text = (value or '').strip()
+    if text[:2].lower() == 'a-':
+        text = text[2:]
+    return 'A-' + text.lower()
+
+
+def draw_id(conn: sqlite3.Connection) -> str:
+    while True:
+        candidate = 'A-' + ''.join(secrets.choice(ID_ALPHABET) for _ in range(ID_LENGTH))
+        if conn.execute('SELECT 1 FROM artifacts WHERE id = ?', (candidate,)).fetchone() is None:
+            return candidate
+
+
+def draw_version_id() -> str:
+    return 'v' + ''.join(secrets.choice(ID_ALPHABET) for _ in range(VERSION_ID_LENGTH))
+
+
+def uid_of(conn: sqlite3.Connection | None, ref: str) -> str:
+    artifact_id = artifact_ref(ref)
+    row = conn.execute('SELECT uid FROM artifacts WHERE id = ?', (artifact_id,)).fetchone() if conn else None
+    if row is None:
+        deleted = conn.execute("SELECT 1 FROM events e WHERE kind = 'deleted' AND EXISTS ("
+                               "SELECT 1 FROM events c WHERE c.artifact = e.artifact AND c.kind = 'created' "
+                               "AND json_extract(c.data, '$.id') = ?)", (artifact_id,)).fetchone() if conn else None
+        raise LookupError(f'Artifact {artifact_id} was deleted' if deleted else f'No Artifact {artifact_id}')
+    return row['uid']
+
+
+def state_of(conn: sqlite3.Connection, uid: str) -> dict:
+    return json.loads(conn.execute('SELECT state FROM artifacts WHERE uid = ?', (uid,)).fetchone()['state'])
+
+
+# ── Files, kept once by their SHA-256 ──
+
+def file_path(workspace: str, sha: str) -> Path:
+    if len(sha) != 64 or any(c not in '0123456789abcdef' for c in sha):
+        raise ValueError(f'{sha!r} is not a SHA-256')
+    return config.artifacts_files_dir(workspace) / sha[:2] / sha
+
+
+def put_file(workspace: str, sha: str, data: bytes) -> None:
+    """Keep ``data`` under its SHA-256, once; a file already held is left.
+    Call it inside the write that records the file's use."""
+    target = file_path(workspace, sha)
+    if target.is_file() and target.stat().st_size == len(data):
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(f'{sha}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp')
+    partial.write_bytes(data)
+    os.replace(partial, target)
+
+
+def get_file(workspace: str, sha: str) -> bytes:
+    try:
+        return file_path(workspace, sha).read_bytes()
+    except FileNotFoundError:
+        raise LookupError(f'This device does not hold file {sha[:12]} yet') from None
+
+
+def has_file(workspace: str, sha: str) -> bool:
+    return file_path(workspace, sha).is_file()
+
+
+def _remove_file(workspace: str, sha: str) -> None:
+    try:
+        file_path(workspace, sha).unlink()
+    except FileNotFoundError:
+        pass
