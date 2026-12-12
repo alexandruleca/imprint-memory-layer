@@ -252,20 +252,21 @@ server {
 A relay can also serve [Public links](artifacts.md#public-links), which show one Artifact Version to people without Imprint ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)).
 It forwards each visitor's encrypted request to the sharing person's device and keeps nothing.
 
-1. **Use a domain of its own** for links, such as `yourlinks.net`: a separate registrable domain, never a subdomain of a site with other uses.
+1. **Use a domain of its own** for links, such as `examplelinks.net`: a separate registrable domain, never a subdomain of a site with other uses.
    Every link's page runs on its own name under it, and browsers let pages under one registrable domain set cookies for each other, so a shared page could plant cookies other links (or your other sites) read.
    Ask for the domain to be added to the [Public Suffix List](https://publicsuffix.org/submit/) (private section); once browsers ship it, each link's cookies stay its own.
-2. **Point a wildcard at the relay**: `*.yourlinks.net` to the relay's address.
-   Each link uses two names, `<id>.yourlinks.net` (the viewer) and `<id>-p.yourlinks.net` (the page), both one label deep.
-3. **Get a wildcard certificate** for `*.yourlinks.net`, which needs a DNS challenge.
-4. **Start the relay with `--public-links yourlinks.net`**; `/health` then reports `"public_links": "yourlinks.net"`, and devices that sync through the relay offer Public links.
+   The list asks for at least two years of registration left and a `_psl` TXT record on the domain that holds the URL of your pull request.
+2. **Point a wildcard at the relay**: `*.examplelinks.net` to the relay's address.
+   Each link uses two names, `<id>.examplelinks.net` (the viewer) and `<id>-p.examplelinks.net` (the page), both one label deep.
+3. **Get a wildcard certificate** for `*.examplelinks.net`, which needs a DNS challenge.
+4. **Start the relay with `--public-links examplelinks.net`**; `/health` then reports `"public_links": "examplelinks.net"`, and devices that sync through the relay offer Public links.
    Devices connect to `/_share` on the relay's usual address, so the sync host's proxy needs nothing new.
 5. **Stream responses through the proxy**: a Version can be up to 64 MiB, a visitor's request waits up to two minutes for a device, and buffering a whole response first delays every visitor.
 
 Caddy, with a DNS provider module for the wildcard certificate:
 
 ```caddyfile
-*.yourlinks.net {
+*.examplelinks.net {
     tls {
         dns cloudflare {env.CLOUDFLARE_API_TOKEN}
     }
@@ -280,10 +281,10 @@ Nginx:
 ```nginx
 server {
     listen 443 ssl http2;
-    server_name ~^[a-z2-7]{24}(-p)?\.yourlinks\.net$;
+    server_name ~^[a-z2-7]{24}(-p)?\.examplelinks\.net$;
 
-    ssl_certificate     /etc/letsencrypt/live/yourlinks.net/fullchain.pem;   # *.yourlinks.net
-    ssl_certificate_key /etc/letsencrypt/live/yourlinks.net/privkey.pem;
+    ssl_certificate     /etc/letsencrypt/live/examplelinks.net/fullchain.pem;   # *.examplelinks.net
+    ssl_certificate_key /etc/letsencrypt/live/examplelinks.net/privkey.pem;
 
     location / {
         proxy_pass         http://127.0.0.1:8430;
@@ -296,6 +297,13 @@ server {
 ```
 
 With Traefik, [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml) carries the share router commented out: uncomment it, set your domain in its rule and in `--public-links`, and give it a certificate resolver that uses a DNS challenge.
+For a domain on Cloudflare, that resolver takes `dnschallenge.provider=cloudflare` and an API token from the "Edit zone DNS" template, limited to the share domain's zone, as `CF_DNS_API_TOKEN` (or a Swarm secret through `CF_DNS_API_TOKEN_FILE`).
+
+**Behind Cloudflare.** The simplest setup leaves the wildcard record DNS-only: Cloudflare answers DNS and the relay's own certificate serves visitors.
+A proxied record works too, since Cloudflare's Universal SSL covers one label under the domain, which is every link's names.
+Proxied, set SSL to Full (strict) with a certificate for `*.examplelinks.net` on the relay's proxy (a Cloudflare Origin CA certificate does), and leave Bot Fight Mode and "I'm Under Attack" off, because their challenge pages replace the viewer's requests.
+Cloudflare answers 524 when a device takes longer than 100 seconds to start its answer, before the relay's own two-minute limit.
+Every share response says `Cache-Control: no-store, no-transform`, so Cloudflare stores nothing and leaves the viewer's pinned scripts unchanged; it sees only encrypted bundles, since each link's key stays in the address's fragment, which browsers never send.
 
 ## Health & observability
 
