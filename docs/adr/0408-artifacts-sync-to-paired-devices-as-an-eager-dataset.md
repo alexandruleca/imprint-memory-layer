@@ -47,7 +47,7 @@ Every paired device stores every kept Version of every Artifact in the Workspace
 A file a device needs but no paired device holds whole stays listed as asked for; the exchange that finds it does not repeat for that reason alone, since the digest of the manifest does not change.
 The fold of an Artifact's events understands one more kind, `reidentified`; the Board's merge and the Artifacts' share the code that moves the clock past received events (`event_clock.observe`).
 The refusal threshold counts the deletions that remove an Artifact this device holds; the memories' rule refuses only above 200, this one at 200.
-A device that turns `artifacts.sync` off keeps what it has and neither sends nor receives Artifacts.
+A device that turns `artifacts.sync` off keeps what it has and neither sends nor receives Artifacts. The memory source `artifact/<id>`, the text search holds of an Artifact's latest Version, is a memory like any other and syncs with the workspace's memories either way, as a recording's transcript does with `sync.recordings` off; a peer that receives it without the Artifact names the hit by its id and link alone, without a title.
 A peer on an older release ignores the dataset, as it ignores any key it does not know.
 The sync's per-dataset progress shows `artifacts` with no change to the sync page.
 

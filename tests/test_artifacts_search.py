@@ -176,6 +176,65 @@ class IndexTests(SearchStore):
             search.index('default', state['id'])
 
 
+class ReidentifiedTests(SearchStore):
+    """Sync gives one of two Artifacts that drew the same id a new one
+    (ADR 0408): search follows each to the id it now has."""
+
+    def swap(self):
+        from imprint.artifacts.sync import SYSTEM, _actor
+        forge = self.make(title='Forge ledger', files={'notes.md': 'The forge ledger counts every anvil sold.'},
+                          project_name='alpha')
+        search.index('default', forge['id'])
+        rune = self.make(title='Rune notes', files={'notes.md': 'The rune of binding holds the anvil.'},
+                         project_name='beta')
+        old = forge['id']
+        with store.writing('default') as conn:
+            store.append(conn, forge['uid'], 'reidentified', {'id': 'A-zzzzz', 'was': old}, _actor(SYSTEM))
+            store.project(conn, forge['uid'])
+            store.append(conn, rune['uid'], 'reidentified', {'id': old, 'was': rune['id']}, _actor(SYSTEM))
+            store.project(conn, rune['uid'])
+        return old
+
+    def test_each_artifact_is_found_under_the_id_it_now_has(self):
+        old = self.swap()
+        self.assertEqual(sorted(artifact for artifact, _ in search.pending()), sorted([old, 'A-zzzzz']))
+        self.assertEqual(search.catch_up('default'), 2)
+        self.assertEqual(search.pending(), [])
+        self.assertIn('forge ledger counts', self.held('A-zzzzz'))
+        self.assertEqual({p['project'] for p in self.chunks('A-zzzzz')}, {'alpha'})
+        self.assertNotIn('forge ledger', self.held(old))
+        self.assertIn('rune of binding', self.held(old))
+        self.assertEqual({p['project'] for p in self.chunks(old)}, {'beta'})
+        self.assertIn('Rune notes', search.hit_label(search.source_of(old), 'default'))
+        self.assertEqual(search.rank('forge ledger anvil sold', 'default')[0][0], 'A-zzzzz')
+
+    def test_either_order_of_indexing_ends_the_same(self):
+        old = self.swap()
+        search.index('default', old)
+        search.index('default', 'A-zzzzz')
+        self.assertEqual(search.pending(), [])
+        self.assertNotIn('forge ledger', self.held(old))
+        self.assertIn('forge ledger counts', self.held('A-zzzzz'))
+
+    def test_deleting_the_one_with_the_new_id_settles_in_one_catch_up(self):
+        old = self.swap()
+        search.catch_up('default')
+        artifacts.delete('A-zzzzz', actor=USER)
+        search.purge('default', 'A-zzzzz')
+        search.catch_up('default')
+        self.assertEqual(search.pending(), [])
+        self.assertEqual(self.chunks('A-zzzzz'), [])
+        self.assertIn('rune of binding', self.held(old))
+
+    def test_deleting_it_before_search_follows_it_leaves_no_old_text_behind(self):
+        old = self.swap()
+        artifacts.delete('A-zzzzz', actor=USER)
+        search.catch_up('default')
+        self.assertEqual(search.pending(), [])
+        self.assertNotIn('forge ledger', self.held(old))
+        self.assertIn('rune of binding', self.held(old))
+
+
 class OriginTests(unittest.TestCase):
     def test_artifact_sources_have_their_own_origin_and_the_agent_authored_tier(self):
         record = {'source': 'artifact/A-7k2pq', 'source_type': 'artifact', 'type': 'architecture'}

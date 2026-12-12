@@ -557,7 +557,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "true on your laptop and your desktop: record a call on the laptop, listen to it or transcribe it again on the desktop.",
     },
     "artifacts.sync": {
-        "help": "Whether this device exchanges Artifacts, the pages, documents, diagrams and mockups agents make, with paired devices, end-to-end encrypted like the rest of sync. On by default: every kept Version of every Artifact in a paired workspace reaches the other device by itself, with its files in 1 MiB pieces that resume where an interrupted transfer stopped. Deleting an Artifact deletes it on the other device too, but one sync never deletes more than half of a workspace's Artifacts when that is 200 or more. Off, the device keeps the Artifacts it has and neither sends nor receives any; the other device must also have it on.",
+        "help": "Whether this device exchanges Artifacts, the pages, documents, diagrams and mockups agents make, with paired devices, end-to-end encrypted like the rest of sync. On by default: every kept Version of every Artifact in a paired workspace reaches the other device by itself, with its files in 1 MiB pieces that resume where an interrupted transfer stopped. Deleting an Artifact deletes it on the other device too, but one sync never deletes more than half of a workspace's Artifacts when that is 200 or more. Off, the device keeps the Artifacts it has and neither sends nor receives any; the other device must also have it on. What memory search holds of each Artifact, its latest Version's text, syncs either way, like any memories.",
         "example": "false on a device short of disk space, to keep only the Artifacts made on it.",
     },
     "desktop.floating_orb": {

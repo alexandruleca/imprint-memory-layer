@@ -88,8 +88,9 @@ def project_of(state: dict) -> str:
 
 def _key(state: dict) -> str:
     """What search holds of an Artifact, in a few bytes: it changes with a
-    new latest Version, title, description or Project."""
-    parts = [FORMAT, state.get('latest'), state['title'], state['description'], project_of(state)]
+    new latest Version, title, description or Project, and with its id, which
+    sync gives anew to one of two Artifacts that drew the same id."""
+    parts = [FORMAT, state.get('latest'), state['title'], state['description'], project_of(state), state['id']]
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode('utf-8')).hexdigest()[:24]
 
 
@@ -171,13 +172,15 @@ def _record(workspace: str, state: dict) -> None:
                      (state['uid'], state['id'], state['latest'], _key(state), project_of(state), time.time()))
 
 
-def _forget(workspace: str, artifact: str) -> None:
+def _forget(workspace: str, artifact: str, *, keep: str | None = None) -> None:
+    """Forget what search held under the id ``artifact``, except the record
+    of the Artifact ``keep`` (a uid)."""
     from .. import config
     if not config.artifacts_db_path(workspace).exists():
         return
     with writing(workspace) as conn:
         conn.execute(_TABLE)
-        conn.execute('DELETE FROM search_index WHERE id = ?', (artifact,))
+        conn.execute('DELETE FROM search_index WHERE id = ? AND uid IS NOT ?', (artifact, keep))
 
 
 def _files_here(workspace: str, state: dict) -> bool:
@@ -241,12 +244,17 @@ def index(workspace: str | None, artifact: str) -> int:
             return 0
         body = text(state, ws)
         version = version_of(state, None)
-        project, source = project_of(state), source_of(artifact)
+        project, source = project_of(state), source_of(state['id'])
         with reading(ws) as conn:
-            before = _held(conn).get(state['uid']) if conn is not None else None
-        if before and before['project'] != project:
-            # Moved to another Project: replacing prunes only the new one's chunks.
+            held = _held(conn) if conn is not None else {}
+        before = held.get(state['uid'])
+        others = [uid for uid, row in held.items() if row['id'] == state['id'] and uid != state['uid']]
+        if others or (before and before['project'] != project):
+            # What another Artifact held under this id before sync gave it a
+            # new one, or this one's chunks in the Project it left: replacing
+            # prunes only this Project's chunks of the source.
             vs.delete_by_source(source, ws, propagate='own')
+            _forget(ws, state['id'], keep=state['uid'])
         code = version['kind'] == 'code'
         suffix = PurePosixPath(version['entry']).suffix.lower() if code else ''
         stored, status = store_inline_content(
@@ -255,7 +263,20 @@ def index(workspace: str | None, artifact: str) -> int:
         if status != 'stored':
             raise RuntimeError(f'Storing {artifact} for search failed: {status}')
         _record(ws, state)
-        return stored
+    if before and before['id'] != state['id']:
+        _release(ws, before['id'], state['uid'])
+    return stored
+
+
+def _release(workspace: str, artifact: str, uid: str) -> None:
+    """After sync gave the Artifact ``uid`` a new id, the source of its old
+    one, ``artifact``, belongs to the Artifact that kept that id: drop this
+    one's chunks there and forget the other's record, so it is indexed again
+    on its own."""
+    from .. import vectorstore as vs
+    with _locked(workspace, artifact):
+        vs.delete_by_source(source_of(artifact), workspace, propagate='own')
+        _forget(workspace, artifact, keep=uid)
 
 
 def _purge(workspace: str, artifact: str) -> None:

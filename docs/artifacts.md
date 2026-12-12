@@ -69,6 +69,8 @@ A delete reaches every device and is never undone by an older copy; an exchange 
 The latest Version's readable text, with its title, description and Project, is the memory source `artifact/<id>` in its workspace, replaced at each publish and purged when the Artifact is deleted.
 `search` and `recall` find Artifacts like any memory and name a hit with its title and link, and the Artifacts page's search box ranks Artifacts the same way.
 When the embedding model is not on the device yet, the search box matches titles, descriptions, Projects and tags, and upkeep indexes what is waiting once it can.
+The source is a memory like any other, so it syncs with the workspace's memories even on a device with `artifacts.sync` off; there a hit on an Artifact the device does not hold is named by its id and link alone.
+When sync gives one of two Artifacts that drew the same id a new one, search follows each to the id it now has.
 
 ## The Artifacts page
 
