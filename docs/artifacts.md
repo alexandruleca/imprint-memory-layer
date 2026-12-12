@@ -1,0 +1,116 @@
+---
+title: Artifacts
+description: How agents publish pages, documents, diagrams, mockups and code as versioned Artifacts, how you browse and share them, and how they stay sandboxed and in step across your devices.
+---
+
+An **Artifact** is something an agent made for you to look at rather than to keep in a codebase: a page, a report, a diagram, a mockup, a picture or a piece of code.
+Agents publish Artifacts through Imprint's MCP tools, and you open them on the dashboard's **Artifacts** page, on every device you pair.
+Every change is a new **Version**, so you can open, compare, keep, restore or link to any Version an Artifact had.
+[ADR 0406](adr/0406-artifacts-are-versioned-records-each-workspace-keeps.md) records how Artifacts and their Versions are kept,
+[ADR 0407](adr/0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md) the sandbox they run in,
+[ADR 0408](adr/0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md) how they sync,
+[ADR 0409](adr/0409-each-artifact-version-gets-a-thumbnail-one-device-renders.md) their thumbnails,
+[ADR 0410](adr/0410-agents-publish-artifacts-through-two-core-mcp-tools.md) the MCP tools and
+[ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Imprint Artifacts first.
+
+## Kinds
+
+Each Artifact has one **Kind**, which says how it is shown:
+
+| Kind | What it holds | How it is shown |
+| --- | --- | --- |
+| `page` | HTML, with its CSS, scripts, data and images as further files | As a web page, in a sandbox |
+| `document` | Markdown | Rendered by Imprint, with tables and strikethrough |
+| `diagram` | Mermaid | Drawn with Mermaid, or shown as source while Mermaid cannot load |
+| `svg` | An SVG drawing | As an image, so it runs no script |
+| `image` | PNG, JPEG, GIF, WebP or AVIF | As an image |
+| `code` | Source code in any language | Highlighted by Imprint |
+
+The Kind follows from the entry file's name unless the agent names one.
+`canvas` and `deck` are reserved for design canvases and slide decks.
+Every Artifact has a title and a description of two to four sentences, and may belong to a Project, carry tags and be pinned.
+
+## Versions
+
+A Version never changes: an edit publishes a new one, numbered one higher, with a one-line note on what changed and who made it (the agent, its client, its device and the Task it worked on).
+A publish names the Version it was made from, and Imprint refuses it when a newer one exists, so one agent never overwrites another's change without reading it.
+Two devices that publish from the same Version while apart both keep their Version and its number; the history shows them side by side, and the latest is the higher number, then the later one.
+Restoring an old Version publishes a copy of it as the newest, so nothing is lost.
+An Artifact keeps its 50 newest Versions; a Version you mark **Keep** is never pruned, and a pruned Version keeps its line in the history.
+Only you delete an Artifact or mark a Version Keep, from the dashboard or the CLI; agents create, publish, edit, rename, describe, tag, pin and move them.
+
+Each Artifact has two links on the dashboard: `http://127.0.0.1:8420/artifacts/?id=A-xxxxx` follows the latest Version, and the same link with `&v=<version id>` always opens that one Version.
+
+## The sandbox
+
+The dashboard server also listens on a second loopback port, `artifacts.port` (8421 by default), the **Artifact origin**, which serves nothing but Artifacts' files.
+An Artifact's page runs there in a sandbox at an opaque origin: it cannot read the dashboard, its API, cookies or storage, nor another Artifact's files, and it cannot submit forms.
+Its scripts, styles and fonts load from its own files and from cdnjs, jsDelivr, unpkg and Google Fonts; links open in a new tab of your browser.
+Each address holds a token drawn when the dashboard server starts, so only the dashboard and the pages it shows know them, and they change when the server restarts.
+A Version that is not a page is shown through a viewer page Imprint renders, so a document, code or picture reads offline.
+When another program holds the port, the Artifacts page and `imprint doctor` say so; choose another with `imprint config set artifacts.port <port>`.
+
+## Thumbnails
+
+Each Version gets a 640×400 PNG thumbnail for its card in the library.
+A device that holds a Version without one renders it in the background, one at a time, with an installed Chrome or Edge, or in a hidden window of the desktop app, loading it from the Artifact origin under the same sandbox.
+A picture is scaled without a browser, and an agent may send its own thumbnail, such as a screenshot it already took.
+Thumbnails sync with their Version, and while a Version has none its card shows its Kind and description.
+
+## Sync
+
+Artifacts are the per-workspace sync dataset `artifacts`, on by default (`artifacts.sync`) and exchanged only with a paired device that offers it.
+Every change reaches the other device as an event, and each file a kept Version needs follows in pieces of at most 1 MiB, checked by size and SHA-256, so an interrupted transfer resumes where it stopped.
+No device fetches a pruned Version's files or a deleted Artifact's.
+A delete reaches every device and is never undone by an older copy; an exchange that would delete more than half of a workspace's Artifacts, and at least 200, is refused and reported, as memories' mass deletions are.
+
+## Search
+
+The latest Version's readable text, with its title, description and Project, is the memory source `artifact/<id>` in its workspace, replaced at each publish and purged when the Artifact is deleted.
+`search` and `recall` find Artifacts like any memory and name a hit with its title and link, and the Artifacts page's search box ranks Artifacts the same way.
+When the embedding model is not on the device yet, the search box matches titles, descriptions, Projects and tags, and upkeep indexes what is waiting once it can.
+
+## The Artifacts page
+
+The page lists the workspace's Artifacts as cards, pinned ones first, then the most recently changed, each with its thumbnail, Kind, Project, the agent that made it and when.
+Filters narrow it by Project, Kind, the agent or client that made it, device and tag.
+Opening a card shows its latest Version in a sandboxed frame, with its history below: every Version with its number, note, author, time, device and Task.
+From there you open any Version, compare two Versions of a text Artifact line by line, download a Version (its one file, or a zip), open it full screen, copy the link to the Artifact or to the Version, restore or keep a Version, and rename, describe, tag, pin, move or delete the Artifact.
+Home shows the four newest Artifacts.
+
+## For agents
+
+Two MCP tools in the core profile publish and read Artifacts:
+
+- `artifacts` lists them (by Project, Kind, tag and text), gets one with its Versions, reads a Version's file and gives the links;
+- `artifact_edit` creates one, publishes a Version (whole files), edits one file by find-and-replace, and renames, describes, tags, pins or moves one.
+
+A text file is sent inline; any other file is a path the MCP server reads inside the session's project folder or the temp folder, never a hidden folder or a file named like a secret.
+A file may hold 25 MB, a Version 50 MB and up to 200 files.
+A publish whose text holds what Imprint's redaction takes for a credential is refused, naming the file; nothing is stored.
+The rules block and the MCP handshake tell agents to publish work meant to be looked at as an Imprint Artifact and to give its link, unless you ask for another place, and the built-in `imprint-artifacts` skill says how to write one.
+
+## Command line
+
+`imprint artifacts` lists the workspace's Artifacts, and `show`, `open`, `export` and `delete` act on one:
+
+```bash
+imprint artifacts --project site --kind page   # list, pinned first
+imprint artifacts show A-7k2pq --version v3    # one Version and the history
+imprint artifacts open A-7k2pq                 # in the dashboard
+imprint artifacts export A-7k2pq --to plans.zip
+imprint artifacts delete A-7k2pq               # asks first; --yes to skip
+```
+
+Every command takes `--workspace` and `--json`; `delete` is refused inside a Dispatched session.
+
+## Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `artifacts.port` | `8421` | Loopback port of the Artifact origin |
+| `artifacts.sync` | `true` | Exchange Artifacts with paired devices that offer them |
+
+## Not yet
+
+Public links that someone without Imprint can open, through a relay that keeps nothing ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)), design canvases, slide decks and comments are planned, not built.

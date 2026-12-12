@@ -85,6 +85,9 @@ Store cross-project findings with `type: "pattern"`.
 - **Skills and personas** use the registry in [`registry.py`](imprint/registry.py).
   See [client delivery, built-ins and sync](docs/skills.md).
 
+- **Artifacts** keep the versioned pages, documents, diagrams and code agents publish in [`imprint/artifacts/`](imprint/artifacts/__init__.py), served sandboxed on their own loopback origin by [`origin.py`](imprint/artifacts/origin.py).
+  See [Artifacts](docs/artifacts.md) for Versions, the sandbox, sync, thumbnails, search, the MCP tools and `imprint artifacts`.
+
 - **The Board** projects Task events in [`imprint/tasks/`](imprint/tasks/__init__.py).
   See [the Board](docs/tasks.md) for claims, comments, Needs you and the Task workflow.
   A Stale claim's holder is told of a takeover, and nothing takes a Stale Task over unasked while its holder still runs here on work pushed nowhere ([ADR 0316](docs/adr/0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)).

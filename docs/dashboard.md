@@ -46,7 +46,7 @@ Nothing is turned off in either, and every address works in both.
 - **Which one shows** is the `ui.mode` setting of this device, so the browser, the desktop app and Echo's window agree.
   The first start of a version that has it chooses once: Advanced for an installation that had already run a job or served an agent session, Simple for a new one.
   The top-bar menu, the welcome and Settings switch it at any time; another open window follows at once.
-- **Simple lists twelve pages:** Home (Dashboard), Chat, Search, Echo (Voice), Recordings, Reminders and Tasks (the Agents page's Live and Board, [ADR 0217](adr/0217-the-simple-dashboard-lists-the-board-as-tasks.md), [ADR 0233](adr/0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md)); under *Your memory* Library (Projects), About you (Core memories) and Skills; under *This device* Devices (Sync) and Settings.
+- **Simple lists thirteen pages:** Home (Dashboard), Chat, Search, Echo (Voice), Recordings, Reminders, Tasks (the Agents page's Live and Board, [ADR 0217](adr/0217-the-simple-dashboard-lists-the-board-as-tasks.md), [ADR 0233](adr/0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md)) and [Artifacts](artifacts.md); under *Your memory* Library (Projects), About you (Core memories) and Skills; under *This device* Devices (Sync) and Settings.
   Graph, Topics, Sources, Organize, Queue and Commands are not listed.
   Opened by their address they work, under a note that says the page belongs to the advanced dashboard and offers **Switch to Advanced**.
 - **What Simple leaves out of the shared pages:**
@@ -413,6 +413,20 @@ They can also be set in Chat or by voice with Echo: "remind me at 10 to call Dan
   In the desktop app, a reminder also shows a system notification while the dashboard is hidden or in the background; clicking it opens the reminder here.
 - Entries stay on this device (`data/schedule.sqlite3`) and do not sync.
   They ring only while Imprint's service runs; one missed while it was stopped rings once, marked late, on the next start, and a job or question missed by more than 12 hours is not run late.
+
+### Artifacts
+
+What agents published for you to look at ([Artifacts](artifacts.md)).
+
+- The library shows the workspace's Artifacts as cards, pinned first and then the most recently changed: a thumbnail (or the Kind and description until one is rendered), the title, Kind, Project, the agent that made it and when.
+- The search box ranks Artifacts by memory search over their contents; filters narrow them by Project, Kind, the agent or client that made them, device and tag.
+- A card opens the Artifact: its latest Version in a sandboxed frame served by the Artifact origin, with **Pin**, **Compare**, **Download**, **Copy link** (the Artifact's, or this Version's) and, under **⋯**, rename, description, tags, move to a project and **Delete**, which asks first.
+  The frame's button opens it full screen.
+- **History** lists every Version with its number, note, author, time, device and Task; Versions two devices published at the same time sit side by side.
+  Each one opens, downloads, copies its link, is kept from pruning (**Keep**) or restored as the newest Version.
+  An older Version says so above the frame, with **Open the latest** and **Restore this Version**.
+- **Compare** shows two Versions of a text file line by line, removed lines red and added lines green, with three unchanged lines around each change.
+- Home shows the four newest Artifacts.
 
 ### Voice
 

@@ -11,7 +11,7 @@ Start with the [architecture overview](architecture.md), then the subsystems: [i
 
 ## Using it
 
-[Installation](installation.md), the [dashboard](dashboard.md), [MCP tools](mcp.md), the [HTTP API](api.md), [client integrations](integrations.md), [configuration](configuration.md) and [local helper models](local-models.md). Audio files: [multilingual audio ingestion](audio-ingestion.md), with local Romanian/English transcription, timestamped source reading and queued imports. Voice: the [Echo voice companion](live-voice.md), a floating hologram with push-to-talk, optional hands-free listening, streamed local speech and the local chat model. Experimental browser capture: the [Chrome extension](browser-extension.md).
+[Installation](installation.md), the [dashboard](dashboard.md), [Artifacts](artifacts.md) that agents publish for you to look at, [MCP tools](mcp.md), the [HTTP API](api.md), [client integrations](integrations.md), [configuration](configuration.md) and [local helper models](local-models.md). Audio files: [multilingual audio ingestion](audio-ingestion.md), with local Romanian/English transcription, timestamped source reading and queued imports. Voice: the [Echo voice companion](live-voice.md), a floating hologram with push-to-talk, optional hands-free listening, streamed local speech and the local chat model. Experimental browser capture: the [Chrome extension](browser-extension.md).
 
 ## Building and operating
 
