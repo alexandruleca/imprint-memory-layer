@@ -228,9 +228,45 @@
     }
   }
 
+  // forget frames the page origin's bootstrap out of sight to remove what an
+  // earlier visit left there: the link is gone, so its files must not stay.
+  function forget(origin) {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.tabIndex = -1;
+    frame.hidden = true;
+    const done = () => {
+      window.removeEventListener('message', listen);
+      frame.remove();
+    };
+    const listen = (event) => {
+      if (event.origin !== origin || event.source !== frame.contentWindow) return;
+      const message = event.data;
+      if (!message || typeof message !== 'object') return;
+      if (message.type === 'ready') {
+        frame.contentWindow.postMessage({type: 'clear'}, origin);
+      } else if (message.type === 'cleared' || message.type === 'failed') {
+        done();
+      }
+    };
+    window.addEventListener('message', listen);
+    setTimeout(done, 15000);
+    frame.src = origin + '/';
+    document.body.append(frame);
+  }
+
+  // skewOf is how far the relay's clock, which the response's Date gives, is
+  // ahead of this browser's, so the link expires on time here too.
+  function skewOf(response) {
+    const date = Date.parse(response.headers.get('Date') || '');
+    return Number.isFinite(date) ? date - Date.now() : 0;
+  }
+
   // start frames the page origin and answers its bootstrap: the files once,
   // moved rather than copied, and later only that they were sent.
-  function start(origin, entry, files, title) {
+  function start(origin, entry, files, title, expires) {
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -244,7 +280,7 @@
       if (message.type === 'ready') {
         if (waiting) {
           const transfer = waiting.map((file) => file.data);
-          frame.contentWindow.postMessage({type: 'files', entry, files: waiting}, origin, transfer);
+          frame.contentWindow.postMessage({type: 'files', entry, files: waiting, expires}, origin, transfer);
           waiting = null;
         } else {
           frame.contentWindow.postMessage({type: 'again'}, origin);
@@ -281,15 +317,20 @@
     } catch {
       return show('failed');
     }
+    if (response.status === 404 || response.status === 410) forget(origin);
     if (!response.ok) return show(BY_STATUS[response.status] || 'failed');
+    const skew = skewOf(response);
     let bundle;
     try {
       bundle = await unpack(await readBundle(response, key));
     } catch (error) {
       return show(error instanceof Failure ? error.state : 'decrypt');
     }
+    if (typeof bundle.header.expires_at !== 'number' || !Number.isFinite(bundle.header.expires_at)) {
+      return show('decrypt');
+    }
     showHeader(bundle.header);
-    start(origin, bundle.header.entry, bundle.files, bundle.header.title);
+    start(origin, bundle.header.entry, bundle.files, bundle.header.title, bundle.header.expires_at * 1000 - skew);
   }
 
   main();

@@ -24,6 +24,14 @@ package cmd
 // proof or more than 1,000 links ends the connection; a frame for a request
 // that already ended (cancelled, answered 404/410, or ended) is ignored, so
 // the device's end after a cancel and after a 404 or 410 needs no reply.
+//
+// The protocol has no flow control, and a connection carries all of a
+// device's requests: the relay reads it without waiting for any visitor.
+// What a visitor has not taken yet waits in its request's queue, and a
+// visitor who falls a queue behind is cut and its request cancelled, so one
+// who stops reading cannot hold up the device's other links. The relay pings
+// each connection, so a device that sleeps or loses its network stops
+// receiving visitors within a ping.
 
 import (
 	"context"
@@ -38,6 +46,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -57,6 +66,7 @@ const (
 	shareLinksPerConnection = 1000
 	shareGetsPerProvider    = 16
 	shareGetsPerLink        = 8
+	shareGetsPerAddress     = 32 // a visitor's address, across links
 	shareBundleLimit        = 64 << 20
 	shareChunkLimit         = 64 << 10
 	shareProofSize          = 32
@@ -124,7 +134,7 @@ func parseShareHost(raw string) (string, error) {
 	}
 	labels := strings.Split(name, ".")
 	if len(labels) < 2 {
-		return "", fmt.Errorf("%q has one label; links live under a domain such as share.example.com", raw)
+		return "", fmt.Errorf("%q has one label; links live under a domain such as examplelinks.net", raw)
 	}
 	for _, label := range labels {
 		if !shareHostLabel.MatchString(label) {
@@ -144,9 +154,18 @@ type shareRelay struct {
 	// HTTP: only there do links use http (links.py address).
 	local bool
 
+	// Bytes waiting for one visitor, and for all of them together: a request
+	// past its own limit is cut, and when the shared one is full the request
+	// furthest behind gives way. Tests lower them, and the ping timing.
+	queueLimit, queueAll int64
+	pingEvery, pingWait  time.Duration
+	queued               atomic.Int64
+
 	mu        sync.Mutex
 	announced map[string]map[*shareProvider]struct{}
-	running   map[string]int // link id → requests running
+	running   map[string]int             // link id → requests running
+	visitors  map[netip.Addr]int         // visitor address → requests running
+	requests  map[*shareRequest]struct{} // every request running
 }
 
 type shareProvider struct {
@@ -158,20 +177,30 @@ type shareProvider struct {
 	gone   bool
 }
 
-// A shareRequest is one visitor's GET /bundle. The provider's read loop hands
-// each frame to the visitor's handler and waits until it is written, so a
-// connection holds one frame at a time.
+// A shareRequest is one visitor's GET /bundle. The provider's read loop
+// queues what the device sends for it and never waits for the visitor's
+// handler, which writes the queue out at the visitor's pace.
 type shareRequest struct {
 	num      uint32
 	link     string
+	visitor  netip.Addr
 	provider *shareProvider
-	in       chan shareEvent
-	handled  chan struct{} // the handler finished with the last event
-	done     chan struct{} // closed when the handler returns
-	failed   chan struct{} // closed when the device broke the request or left
+	// Closed when the request cannot finish: the device broke it or left,
+	// or its visitor fell too far behind. The handler writes out what was
+	// queued before, then cuts the response.
+	failed   chan struct{}
 	failOnce sync.Once
 	// The device ended the request itself: no cancel goes back.
 	ended atomic.Bool
+
+	qmu    sync.Mutex
+	queue  []shareEvent
+	closed bool          // the request is over: nothing more is queued
+	ready  chan struct{} // something was queued
+	held   atomic.Int64  // bytes queued or being written
+	// While the handler streams, under qmu: a cut ends its write at once.
+	control *http.ResponseController
+	behind  atomic.Bool // the visitor fell behind and was cut
 
 	// The read loop's alone.
 	headed, stopped bool
@@ -182,6 +211,7 @@ type shareEvent struct {
 	status int // a head
 	size   int64
 	data   []byte
+	held   int64 // the bytes data holds, as charged to the queues
 	end    bool
 }
 
@@ -193,11 +223,20 @@ type shareName struct {
 func newShareRelay(host string) *shareRelay {
 	name, _, _ := strings.Cut(host, ":")
 	return &shareRelay{
-		host:      host,
-		name:      name,
-		local:     name == "localhost" || strings.HasSuffix(name, ".localhost"),
-		announced: make(map[string]map[*shareProvider]struct{}),
-		running:   make(map[string]int),
+		host:  host,
+		name:  name,
+		local: name == "localhost" || strings.HasSuffix(name, ".localhost"),
+		// One request may run 4 MiB ahead of its visitor, besides what the
+		// sockets on the way hold: a visitor slower than the device still
+		// gets a bundle of about that size, and one 4 MiB behind is cut.
+		queueLimit: 4 << 20,
+		queueAll:   128 << 20,
+		pingEvery:  30 * time.Second,
+		pingWait:   10 * time.Second,
+		announced:  make(map[string]map[*shareProvider]struct{}),
+		running:    make(map[string]int),
+		visitors:   make(map[netip.Addr]int),
+		requests:   make(map[*shareRequest]struct{}),
 	}
 }
 
@@ -281,7 +320,9 @@ func (s *shareRelay) serveName(w http.ResponseWriter, r *http.Request, name shar
 	h := w.Header()
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Robots-Tag", "noindex, nofollow")
-	h.Set("Cache-Control", "no-store")
+	// no-transform: a CDN in front of the share host, such as Cloudflare's
+	// proxy, then leaves the scripts the policies pin as they are.
+	h.Set("Cache-Control", "no-store, no-transform")
 	h.Set("X-Content-Type-Options", "nosniff")
 	if !valid {
 		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
@@ -361,7 +402,7 @@ func (s *shareRelay) serveBundle(w http.ResponseWriter, r *http.Request, id stri
 		return
 	}
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	req, status := s.open(id)
+	req, status := s.open(id, relayClientAddress(r))
 	if req == nil {
 		shareRefuse(w, status)
 		return
@@ -376,14 +417,14 @@ func (s *shareRelay) serveBundle(w http.ResponseWriter, r *http.Request, id stri
 
 // open picks one of the connections that announced the link, at random among
 // those with a request to spare, and registers the request on it.
-func (s *shareRelay) open(id string) (*shareRequest, int) {
+func (s *shareRelay) open(id string, visitor netip.Addr) (*shareRequest, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	announced := s.announced[id]
 	if len(announced) == 0 {
 		return nil, http.StatusServiceUnavailable
 	}
-	if s.running[id] >= shareGetsPerLink {
+	if s.running[id] >= shareGetsPerLink || s.visitors[visitor] >= shareGetsPerAddress {
 		return nil, http.StatusTooManyRequests
 	}
 	free := make([]*shareProvider, 0, len(announced))
@@ -398,17 +439,18 @@ func (s *shareRelay) open(id string) (*shareRequest, int) {
 	p := free[rand.IntN(len(free))]
 	p.issued++
 	req := &shareRequest{
-		num: p.issued, link: id, provider: p,
-		in: make(chan shareEvent), handled: make(chan struct{}, 1),
-		done: make(chan struct{}), failed: make(chan struct{}),
+		num: p.issued, link: id, visitor: visitor, provider: p,
+		failed: make(chan struct{}), ready: make(chan struct{}, 1),
 	}
 	p.gets[req.num] = req
 	s.running[id]++
+	s.visitors[visitor]++
+	s.requests[req] = struct{}{}
 	return req, 0
 }
 
-// finish unregisters a request once its handler returns, and tells the
-// device to stop unless it ended the request itself.
+// finish unregisters a request once its handler returns, drops what it had
+// queued, and tells the device to stop unless it ended the request itself.
 func (s *shareRelay) finish(req *shareRequest) {
 	s.mu.Lock()
 	p := req.provider
@@ -416,9 +458,13 @@ func (s *shareRelay) finish(req *shareRequest) {
 	if s.running[req.link]--; s.running[req.link] <= 0 {
 		delete(s.running, req.link)
 	}
+	if s.visitors[req.visitor]--; s.visitors[req.visitor] <= 0 {
+		delete(s.visitors, req.visitor)
+	}
+	delete(s.requests, req)
 	gone := p.gone
 	s.mu.Unlock()
-	close(req.done)
+	s.drop(req, false)
 	if !gone && !req.ended.Load() {
 		_ = s.send(p, map[string]any{"type": "cancel", "req": req.num})
 	}
@@ -431,52 +477,199 @@ func (s *shareRelay) stream(w http.ResponseWriter, r *http.Request, req *shareRe
 	stall := time.NewTimer(relayFrameTimeout())
 	defer stall.Stop()
 	control := http.NewResponseController(w)
+	req.qmu.Lock()
+	req.control = control
+	req.qmu.Unlock()
+	defer func() {
+		req.qmu.Lock()
+		req.control = nil
+		req.qmu.Unlock()
+	}()
 	started := false
-	stop := func(status int) {
-		if started {
-			panic(http.ErrAbortHandler)
-		}
-		shareRefuse(w, status)
-	}
 	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-req.failed:
-			stop(http.StatusBadGateway)
-			return
-		case <-stall.C:
-			stop(http.StatusGatewayTimeout)
-			return
-		case event := <-req.in:
-			stall.Reset(relayFrameTimeout())
-			_ = control.SetWriteDeadline(time.Now().Add(shareWriteTimeout()))
-			var err error
-			switch {
-			case event.status == http.StatusOK:
-				w.Header().Set("Content-Type", "application/octet-stream")
-				w.Header().Set("Content-Length", strconv.FormatInt(event.size, 10))
-				w.WriteHeader(http.StatusOK)
-				started = true
-				err = control.Flush()
-			case event.status != 0:
-				shareRefuse(w, event.status)
-				req.handled <- struct{}{}
+		event, ok := s.take(req)
+		if !ok {
+			select {
+			case <-r.Context().Done():
 				return
-			case event.end:
-				req.handled <- struct{}{}
-				return
-			default:
-				if _, err = w.Write(event.data); err == nil {
-					err = control.Flush()
+			case <-req.failed:
+				if started {
+					panic(http.ErrAbortHandler)
 				}
-			}
-			req.handled <- struct{}{}
-			if err != nil {
+				shareRefuse(w, http.StatusBadGateway)
 				return
+			case <-stall.C:
+				if started {
+					panic(http.ErrAbortHandler)
+				}
+				shareRefuse(w, http.StatusGatewayTimeout)
+				return
+			case <-req.ready:
 			}
+			continue
+		}
+		stall.Reset(relayFrameTimeout())
+		more, err := s.write(w, control, req, event)
+		started = started || event.status == http.StatusOK
+		if !more || err != nil {
+			return
 		}
 	}
+}
+
+// write writes one event for the visitor, within the time a visitor has to
+// take it, and gives back the bytes it held. more is false once the response
+// is complete.
+func (s *shareRelay) write(w http.ResponseWriter, control *http.ResponseController, req *shareRequest, event shareEvent) (more bool, err error) {
+	defer s.release(req, event.held)
+	_ = control.SetWriteDeadline(time.Now().Add(shareWriteTimeout()))
+	if req.behind.Load() {
+		// Cut meanwhile (drop): this write must not wait out the deadline.
+		_ = control.SetWriteDeadline(time.Now())
+	}
+	switch {
+	case event.status == http.StatusOK:
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", strconv.FormatInt(event.size, 10))
+		w.WriteHeader(http.StatusOK)
+		return true, control.Flush()
+	case event.status != 0:
+		shareRefuse(w, event.status)
+		return false, nil
+	case event.end:
+		return false, nil
+	}
+	if _, err = w.Write(event.data); err != nil {
+		return false, err
+	}
+	return true, control.Flush()
+}
+
+// ── A request's queue ──
+
+// enqueue hands an event to the visitor's handler without waiting for it.
+// A request whose visitor is a queue behind is cut, rather than holding up
+// the device's other requests: the protocol has no way to slow one down.
+// The read loop's alone.
+func (s *shareRelay) enqueue(req *shareRequest, event shareEvent) {
+	if event.data != nil {
+		// What the frame's buffer holds, not only its length.
+		event.held = int64(cap(event.data))
+	}
+	if req.held.Load()+event.held > s.queueLimit || !s.charge(req, event.held) {
+		req.stopped = true
+		s.cut(req)
+		return
+	}
+	req.qmu.Lock()
+	if req.closed {
+		req.qmu.Unlock()
+		s.queued.Add(-event.held)
+		return
+	}
+	req.held.Add(event.held)
+	req.queue = append(req.queue, event)
+	req.qmu.Unlock()
+	select {
+	case req.ready <- struct{}{}:
+	default:
+	}
+}
+
+// charge counts n more waiting bytes against the shared limit. When it is
+// full, the request furthest behind, if it is further behind than req would
+// be, is cut to make room: a visitor who keeps up never waits on one who
+// does not.
+func (s *shareRelay) charge(req *shareRequest, n int64) bool {
+	if n == 0 {
+		return true
+	}
+	if s.queued.Add(n) <= s.queueAll {
+		return true
+	}
+	s.queued.Add(-n)
+	victim := s.furthestBehind()
+	if victim == nil || victim == req || victim.held.Load() <= req.held.Load()+n {
+		return false
+	}
+	s.cut(victim)
+	if s.queued.Add(n) <= s.queueAll {
+		return true
+	}
+	s.queued.Add(-n)
+	return false
+}
+
+// furthestBehind is the running request with the most bytes waiting, among
+// those whose queue is still open: a cut request holds only what it is
+// writing, which no cut lets go of sooner.
+func (s *shareRelay) furthestBehind() *shareRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var found *shareRequest
+	for req := range s.requests {
+		req.qmu.Lock()
+		open := !req.closed
+		req.qmu.Unlock()
+		if open && (found == nil || req.held.Load() > found.held.Load()) {
+			found = req
+		}
+	}
+	return found
+}
+
+// take is the handler's next event, if one is queued.
+func (s *shareRelay) take(req *shareRequest) (shareEvent, bool) {
+	req.qmu.Lock()
+	defer req.qmu.Unlock()
+	if len(req.queue) == 0 {
+		return shareEvent{}, false
+	}
+	event := req.queue[0]
+	req.queue[0] = shareEvent{}
+	req.queue = req.queue[1:]
+	return event, true
+}
+
+func (s *shareRelay) release(req *shareRequest, n int64) {
+	if n > 0 {
+		req.held.Add(-n)
+		s.queued.Add(-n)
+	}
+}
+
+// drop ends req's queue: what waits in it is let go, and nothing more joins.
+// A visitor who fell behind also has its write ended, so its handler returns
+// and frees its place, and the device hears the cancel, at once rather than
+// when the write times out.
+func (s *shareRelay) drop(req *shareRequest, behind bool) {
+	req.qmu.Lock()
+	var n int64
+	for _, event := range req.queue {
+		n += event.held
+	}
+	req.queue, req.closed = nil, true
+	if behind {
+		req.behind.Store(true)
+		if req.control != nil {
+			_ = req.control.SetWriteDeadline(time.Now())
+		}
+	}
+	req.qmu.Unlock()
+	s.release(req, n)
+}
+
+// fail ends a request that cannot finish: its visitor gets what was queued,
+// then a cut response, or 502 before the status.
+func (s *shareRelay) fail(req *shareRequest) {
+	req.failOnce.Do(func() { close(req.failed) })
+}
+
+// cut ends a request whose visitor fell behind, and lets go of what it had
+// queued; the relay cancels it on the device.
+func (s *shareRelay) cut(req *shareRequest) {
+	s.fail(req)
+	s.drop(req, true)
 }
 
 // ── The device's side ──
@@ -500,13 +693,41 @@ func (s *shareRelay) serveProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(4 + shareChunkLimit)
 	p := &shareProvider{conn: conn, links: make(map[string]struct{}), gets: make(map[uint32]*shareRequest)}
+	alive, stop := context.WithCancel(context.Background())
+	go s.keepAlive(alive, p)
 	reason := s.readProvider(p)
+	stop()
 	s.dropProvider(p)
 	if reason != "" {
 		conn.Close(websocket.StatusPolicyViolation, reason)
 		return
 	}
 	conn.Close(websocket.StatusNormalClosure, "")
+}
+
+// keepAlive pings the device's connection. A device that sleeps or lost its
+// network answers no ping, and its connection is closed, so its links go to
+// devices that answer, or answer 503, instead of stalling visitors. The
+// read loop, which never waits for a visitor, takes the pongs.
+func (s *shareRelay) keepAlive(alive context.Context, p *shareProvider) {
+	tick := time.NewTicker(s.pingEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-alive.Done():
+			return
+		case <-tick.C:
+		}
+		ctx, cancel := context.WithTimeout(alive, s.pingWait)
+		err := p.conn.Ping(ctx)
+		cancel()
+		if err != nil {
+			if alive.Err() == nil {
+				p.conn.CloseNow()
+			}
+			return
+		}
+	}
 }
 
 // readProvider reads the device's frames until it leaves, or until a frame
@@ -650,7 +871,10 @@ func (s *shareRelay) dropProvider(p *shareProvider) {
 	}
 	s.mu.Unlock()
 	for _, req := range gets {
-		req.fail()
+		// A request the device ended is written out whole.
+		if !req.ended.Load() {
+			s.fail(req)
+		}
 	}
 }
 
@@ -679,36 +903,36 @@ func (s *shareRelay) data(p *shareProvider, data []byte) string {
 	chunk := data[4:]
 	if req.size == 0 || req.sent+int64(len(chunk)) > req.size {
 		// Data before a 200 head, or past the size the head gave.
-		req.abort()
+		s.abort(req)
 		return ""
 	}
 	req.sent += int64(len(chunk))
 	if len(chunk) > 0 {
-		req.deliver(shareEvent{data: chunk})
+		s.enqueue(req, shareEvent{data: chunk})
 	}
 	return ""
 }
 
 func (s *shareRelay) head(req *shareRequest, c shareCommand) {
 	if req.headed {
-		req.abort()
+		s.abort(req)
 		return
 	}
 	req.headed = true
 	switch c.Status {
 	case http.StatusOK:
 		if c.Size == nil || *c.Size < 1 || *c.Size > shareBundleLimit {
-			req.abort()
+			s.abort(req)
 			return
 		}
 		req.size = *c.Size
-		req.deliver(shareEvent{status: http.StatusOK, size: req.size})
+		s.enqueue(req, shareEvent{status: http.StatusOK, size: req.size})
 	case http.StatusNotFound, http.StatusGone:
 		req.stopped = true
 		req.ended.Store(true)
-		req.deliver(shareEvent{status: c.Status})
+		s.enqueue(req, shareEvent{status: c.Status})
 	default:
-		req.abort()
+		s.abort(req)
 	}
 }
 
@@ -718,35 +942,17 @@ func (s *shareRelay) end(req *shareRequest) {
 	if req.size == 0 || req.sent != req.size {
 		// Ended before a head, or short of its size: the visitor must not
 		// take what came as the whole bundle.
-		req.fail()
+		s.fail(req)
 		return
 	}
-	req.deliver(shareEvent{end: true})
-}
-
-// deliver hands an event to the visitor's handler and waits until it is
-// written, or until the handler has returned.
-func (req *shareRequest) deliver(event shareEvent) {
-	select {
-	case req.in <- event:
-	case <-req.done:
-		return
-	}
-	select {
-	case <-req.handled:
-	case <-req.done:
-	}
+	s.enqueue(req, shareEvent{end: true})
 }
 
 // abort ends a request the device broke; the relay cancels it on the device.
 // The read loop's alone.
-func (req *shareRequest) abort() {
+func (s *shareRelay) abort(req *shareRequest) {
 	req.stopped = true
-	req.fail()
-}
-
-func (req *shareRequest) fail() {
-	req.failOnce.Do(func() { close(req.failed) })
+	s.fail(req)
 }
 
 func (s *shareRelay) send(p *shareProvider, message map[string]any) error {

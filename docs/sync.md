@@ -67,9 +67,13 @@ Only WebSocket requests reach rooms, so protocol errors go to sync clients alone
 
 `imprint relay --public-links <share host>` also serves Public links at `https://<id>.<share host>/` ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)), and `/health` then adds `"public_links": "<share host>"`.
 The share host takes the form devices accept: a DNS name of at least two labels, or `localhost`, with an optional port; links use `http` only under `localhost`, where browsers treat plain HTTP as secure.
-It needs wildcard DNS and a wildcard TLS certificate for `*.<share host>`, on a domain of its own rather than the relay's, so that a blocklist entry for one shared page does not reach sync.
+It needs wildcard DNS and a wildcard TLS certificate for `*.<share host>`.
+Make the share host a domain of its own, such as `examplelinks.net`, used for nothing else and never a subdomain of a site with other uses, and list it on the [Public Suffix List](https://publicsuffix.org/submit/): each link's page runs its own scripts with its own origin, and until the list names the share host, a page can set a cookie for the whole domain that every other link's pages, and the relay's own page, then receive.
+A domain apart from the relay's also keeps a blocklist entry for one shared page from reaching sync.
+Every share response carries `Cache-Control: no-store, no-transform`, so a CDN in front of the share host, such as Cloudflare's proxy, keeps nothing and leaves the viewer's scripts, which its policy pins, as they are.
 Devices hold one WebSocket to `/_share` and announce their links; the relay keeps only which connection announced which link id, in memory, and streams each visitor's `GET /bundle` from one of them, which the visitor's browser decrypts.
-A link takes at most 8 visitors at once and a device at most 16; a device's connection counts against the connection limits above, not the rooms; a bundle is at most 64 MiB; and a stream that stalls for two minutes, or a visitor who takes nothing for 30 seconds, is cut.
+The relay never waits for one visitor while it reads a device's connection: a request may run 4 MiB ahead of its visitor, and 128 MiB for all requests together, where the request furthest behind gives way when that fills; a visitor further behind is cut and its request cancelled on the device.
+A link takes at most 8 visitors at once, a device 16 and one visitor's address 32; a device's connection counts against the connection limits above, not the rooms; a bundle is at most 64 MiB; a stream that stalls for two minutes, or a visitor who takes nothing for 30 seconds, is cut; and the relay pings each device every 30 seconds and closes a connection that gives no answer within 10, so a device that sleeps stops getting visitors.
 
 **What transfers** (from the selected workspace only):
 

@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,7 +38,14 @@ type shareTest struct {
 // builds it, keeping the share side's state for the test to inspect.
 func newShareTest(t *testing.T, host string) *shareTest {
 	t.Helper()
+	return newShareTestWith(t, host, func(*shareRelay) {})
+}
+
+// newShareTestWith changes the relay's limits before it serves anything.
+func newShareTestWith(t *testing.T, host string, set func(*shareRelay)) *shareTest {
+	t.Helper()
 	share := newShareRelay(host)
+	set(share)
 	srv := httptest.NewServer(share.handler(relayMux("v1.2.3", relayPage, host)))
 	t.Cleanup(srv.Close)
 	return &shareTest{t: t, share: share, srv: srv}
@@ -516,7 +524,7 @@ func TestShareServesTheViewerAndTheBootstrap(t *testing.T) {
 		}
 		for name, want := range map[string]string{
 			"Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow",
-			"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+			"Cache-Control": "no-store, no-transform", "X-Content-Type-Options": "nosniff",
 		} {
 			if h.Get(name) != want {
 				t.Errorf("%s %s%s: %s = %q, want %q", c.method, c.host, c.path, name, h.Get(name), want)
@@ -579,7 +587,7 @@ func TestShareStreamsABundleFromAnAnnouncingDevice(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"Content-Type": "application/octet-stream", "Content-Length": fmt.Sprint(len(bundle)),
-		"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow",
+		"Cache-Control": "no-store, no-transform", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow",
 		"Cross-Origin-Resource-Policy": "same-origin", "X-Content-Type-Options": "nosniff",
 	} {
 		if r.header.Get(name) != want {
@@ -639,7 +647,7 @@ func TestSharePassesTheDevicesRefusals(t *testing.T) {
 		get := p.expect("get")
 		p.send(map[string]any{"type": "head", "req": get.Req, "status": status, "size": 0})
 		p.send(map[string]any{"type": "end", "req": get.Req})
-		if r := waitVisit(t, visit); r.status != status || r.header.Get("Cache-Control") != "no-store" {
+		if r := waitVisit(t, visit); r.status != status || r.header.Get("Cache-Control") != "no-store, no-transform" {
 			t.Fatalf("visitor got %d, want %d", r.status, status)
 		}
 	}
@@ -1149,6 +1157,266 @@ func TestShareCutsAVisitorWhoStopsReading(t *testing.T) {
 	p.send(map[string]any{"type": "end", "req": next.Req})
 	if r := waitVisit(t, visit); r.status != http.StatusGone {
 		t.Fatalf("the next visitor got %d", r.status)
+	}
+}
+
+// streamingDevice answers every get at once with a bundle of the size given
+// for its link, as fast as the relay reads, and ignores cancels: the relay
+// keeps a device's other requests moving even so. Cancels go to cancels.
+func streamingDevice(p *testProvider, sizes map[string]int, cancels chan<- uint32) {
+	go func() {
+		for {
+			_, data, err := p.conn.Read(context.Background())
+			if err != nil {
+				return
+			}
+			var m shareTestMessage
+			_ = json.Unmarshal(data, &m)
+			if m.Type == "cancel" {
+				cancels <- m.Req
+				continue
+			}
+			if m.Type != "get" {
+				continue
+			}
+			go func(req uint32, size int) {
+				ctx := context.Background()
+				head, _ := json.Marshal(map[string]any{"type": "head", "req": req, "status": 200, "size": size})
+				if p.conn.Write(ctx, websocket.MessageText, head) != nil {
+					return
+				}
+				chunk := make([]byte, shareChunkLimit)
+				for sent := 0; sent < size; sent += len(chunk) {
+					frame := append(binary.BigEndian.AppendUint32(nil, req), chunk[:min(len(chunk), size-sent)]...)
+					if p.conn.Write(ctx, websocket.MessageBinary, frame) != nil {
+						return
+					}
+				}
+				end, _ := json.Marshal(map[string]any{"type": "end", "req": req})
+				_ = p.conn.Write(ctx, websocket.MessageText, end)
+			}(m.Req, sizes[m.Link])
+		}
+	}()
+}
+
+// stuckVisitor asks for id's bundle and never reads, with a small receive
+// buffer so the sockets on the way take little of it.
+func (st *shareTest) stuckVisitor(id string) {
+	st.t.Helper()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(st.srv.URL, "http://"))
+	if err != nil {
+		st.t.Fatal(err)
+	}
+	st.t.Cleanup(func() { conn.Close() })
+	_ = conn.(*net.TCPConn).SetReadBuffer(4096)
+	fmt.Fprintf(conn, "GET /bundle HTTP/1.1\r\nHost: %s.%s\r\n\r\n", id, shareTestHost)
+}
+
+// TestShareKeepsALinkMovingPastVisitorsWhoDoNotRead: one connection carries
+// all of a device's requests, so visitors who take nothing on one link must
+// not hold up the device's other links.
+func TestShareKeepsALinkMovingPastVisitorsWhoDoNotRead(t *testing.T) {
+	// A write to a visitor times out after 10 s: what happens sooner is
+	// the queue's doing.
+	shortTransferDeadline(t, 40*time.Second)
+	st := newShareTest(t, shareTestHost)
+	stuckProof, stuck := testProof("visitors who do not read")
+	proof, id := testProof("a visitor who reads")
+	p := st.provider()
+	p.announce(stuckProof, proof)
+	st.waitAnnounced(id, 1)
+	cancels := make(chan uint32, 64)
+	// The reading visitor's bundle fits its queue: however the scheduler
+	// treats this process, the visitor is never a queue behind.
+	streamingDevice(p, map[string]int{stuck: 32 << 20, id: 2 << 20}, cancels)
+	for i := 0; i < shareGetsPerLink; i++ {
+		st.stuckVisitor(stuck)
+	}
+	time.Sleep(300 * time.Millisecond)
+
+	start := time.Now()
+	r := waitVisit(t, st.visit(context.Background(), id))
+	took := time.Since(start)
+	t.Logf("the reading visitor took %v", took)
+	if r.status != 200 || r.err != nil || len(r.body) != 2<<20 {
+		t.Fatalf("the reading visitor got %d, %d bytes, %v", r.status, len(r.body), r.err)
+	}
+	if took > testtime.Slack(1500*time.Millisecond) {
+		t.Fatalf("the reading visitor waited %v behind visitors of another link", took)
+	}
+	// Each stuck request fell a queue behind: it is cut and cancelled on the
+	// device, and gives its place back, long before its write times out.
+	deadline := time.After(testtime.Slack(3 * time.Second))
+	for i := 0; i < shareGetsPerLink; i++ {
+		select {
+		case <-cancels:
+		case <-deadline:
+			t.Fatalf("%d of %d stuck requests were cancelled", i, shareGetsPerLink)
+		}
+	}
+	st.share.mu.Lock()
+	running, queued := st.share.running[stuck], st.share.queued.Load()
+	st.share.mu.Unlock()
+	if running != 0 || queued != 0 {
+		t.Fatalf("after the cuts %d requests run on the stuck link and %d bytes wait", running, queued)
+	}
+}
+
+// TestShareQueuesBoundWhatWaitsForVisitors: what waits for a visitor is
+// bounded per request and in all, and when the shared bound is full the
+// request furthest behind gives way to one that keeps up.
+func TestShareQueuesBoundWhatWaitsForVisitors(t *testing.T) {
+	const frame = 64 << 10
+	s := newShareRelay(shareTestHost)
+	s.queueLimit, s.queueAll = 4*frame, 3*frame
+	request := func() *shareRequest {
+		req := &shareRequest{failed: make(chan struct{}), ready: make(chan struct{}, 1)}
+		s.requests[req] = struct{}{}
+		return req
+	}
+	data := func() shareEvent { return shareEvent{data: make([]byte, frame)} }
+	cut := func(req *shareRequest) bool {
+		select {
+		case <-req.failed:
+			return true
+		default:
+			return false
+		}
+	}
+	check := func(what string, queued int64) {
+		t.Helper()
+		if got := s.queued.Load(); got != queued {
+			t.Fatalf("%s: %d bytes wait in all, want %d", what, got, queued)
+		}
+	}
+
+	behind, keeping := request(), request()
+	for i := 0; i < 3; i++ {
+		s.enqueue(behind, data())
+	}
+	check("one request three frames behind", 3*frame)
+	s.enqueue(keeping, shareEvent{status: http.StatusOK, size: 10 * frame})
+	s.enqueue(keeping, data())
+	if !cut(behind) || cut(keeping) || behind.held.Load() != 0 || keeping.held.Load() != frame {
+		t.Fatalf("full: cut behind %v, keeping %v; held %d, %d",
+			cut(behind), cut(keeping), behind.held.Load(), keeping.held.Load())
+	}
+	check("after the request furthest behind gave way", frame)
+	// What the device still sends for a cut request is let go at once.
+	s.enqueue(behind, data())
+	check("after a frame for the cut request", frame)
+
+	// A request that is itself furthest behind gives way.
+	late := request()
+	s.enqueue(late, data())
+	s.enqueue(late, data())
+	s.enqueue(late, data())
+	if !cut(late) || cut(keeping) {
+		t.Fatalf("full again: cut late %v, keeping %v", cut(late), cut(keeping))
+	}
+	check("after the late request gave way", frame)
+
+	// The handler takes and writes what waits, and its bytes are let go.
+	head, ok := s.take(keeping)
+	if !ok || head.status != http.StatusOK {
+		t.Fatalf("first event %+v, %v", head, ok)
+	}
+	event, _ := s.take(keeping)
+	s.release(keeping, event.held)
+	check("after the handler wrote the frame", 0)
+
+	// One request alone may not run more than its limit ahead.
+	s.queueAll = 64 * frame
+	alone := request()
+	for i := 0; i < 4; i++ {
+		s.enqueue(alone, data())
+	}
+	if cut(alone) {
+		t.Fatal("a request was cut within its limit")
+	}
+	s.enqueue(alone, data())
+	if !cut(alone) || !alone.stopped {
+		t.Fatal("a request past its limit went on")
+	}
+	check("after the request past its limit was cut", 0)
+}
+
+// TestShareLimitsRequestsPerVisitorAddress: one address, counted behind a
+// trusted proxy as the client it names, runs at most 32 requests across
+// links and devices.
+func TestShareLimitsRequestsPerVisitorAddress(t *testing.T) {
+	saved := relayTrustedProxies
+	t.Cleanup(func() { relayTrustedProxies = saved })
+	var err error
+	if relayTrustedProxies, err = parseTrustedProxies("127.0.0.1,::1"); err != nil {
+		t.Fatal(err)
+	}
+	st := newShareTest(t, shareTestHost)
+	var proofs, ids []string
+	for i := 0; i < 5; i++ {
+		proof, id := testProof(fmt.Sprint("address ", i))
+		proofs, ids = append(proofs, proof), append(ids, id)
+	}
+	// Room on links and devices for more than one address takes.
+	for i := 0; i < 3; i++ {
+		st.provider().announce(proofs...)
+	}
+	st.waitAnnounced(ids[4], 3)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	from := func(address string) http.Header { return http.Header{"X-Forwarded-For": {address}} }
+	running := func(address string) int {
+		st.share.mu.Lock()
+		defer st.share.mu.Unlock()
+		return st.share.visitors[netip.MustParseAddr(address)]
+	}
+	waitRunning := func(address string, want int) {
+		t.Helper()
+		for deadline := time.Now().Add(testtime.Slack(10 * time.Second)); running(address) != want; time.Sleep(2 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s runs %d requests, want %d", address, running(address), want)
+			}
+		}
+	}
+	for i := 0; i < shareGetsPerAddress; i++ {
+		st.visitWith(ctx, ids[i/shareGetsPerLink], from("198.51.100.7"))
+	}
+	waitRunning("198.51.100.7", shareGetsPerAddress)
+	if r := waitVisit(t, st.visitWith(ctx, ids[4], from("198.51.100.7"))); r.status != http.StatusTooManyRequests {
+		t.Fatalf("request %d from one address: %d, want 429", shareGetsPerAddress+1, r.status)
+	}
+	st.visitWith(ctx, ids[4], from("198.51.100.8"))
+	waitRunning("198.51.100.8", 1)
+	cancel()
+	waitRunning("198.51.100.7", 0)
+}
+
+// TestShareClosesDevicesThatStopAnsweringPings: a device that sleeps answers
+// no ping, and its links stop taking visitors; one that answers stays.
+func TestShareClosesDevicesThatStopAnsweringPings(t *testing.T) {
+	st := newShareTestWith(t, shareTestHost, func(s *shareRelay) {
+		s.pingEvery, s.pingWait = 50*time.Millisecond, 200*time.Millisecond
+	})
+	asleepProof, asleep := testProof("asleep")
+	awakeProof, awake := testProof("awake")
+	sleeper := st.provider()
+	sleeper.announce(asleepProof)
+	waker := st.provider()
+	waker.announce(awakeProof)
+	st.waitAnnounced(asleep, 1)
+	st.waitAnnounced(awake, 1)
+	// The client answers pings only while it reads: the sleeper never does.
+	waker.conn.CloseRead(context.Background())
+	st.waitAnnounced(asleep, 0)
+	if r := waitVisit(t, st.visit(context.Background(), asleep)); r.status != http.StatusServiceUnavailable {
+		t.Fatalf("the sleeping device's link: %d, want 503", r.status)
+	}
+	time.Sleep(500 * time.Millisecond)
+	st.share.mu.Lock()
+	held := len(st.share.announced[awake])
+	st.share.mu.Unlock()
+	if held != 1 {
+		t.Fatal("the relay closed a device that answers its pings")
 	}
 }
 
