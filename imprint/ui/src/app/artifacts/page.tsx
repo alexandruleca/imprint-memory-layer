@@ -16,7 +16,9 @@ function Artifacts() {
   const router = useRouter();
   const id = params.get("id") ?? "";
   const version = params.get("v") ?? undefined;
-  const workspace = params.get("workspace") ?? undefined;
+  // A link names the workspace unless it is "default" (as `imprint/artifacts/view.py` writes them),
+  // whichever workspace is active.
+  const workspace = params.get("workspace") || "default";
   const [count, setCount] = useState<{ total?: number; updating: boolean }>({ updating: false });
   const onCount = useCallback((total: number | undefined, updating: boolean) => setCount({ total, updating }), []);
   const go = (href: string) => router.push(href);

@@ -38,15 +38,19 @@ export function CompareDialog({ artifact, shown, workspace, onClose }: {
   const file = paths.includes(path) ? path : newer.entry;
   const [texts, setTexts] = useState<Texts | null>(null);
 
+  // Versions never change, so their ids and whether they hold the file say
+  // what to read: fetching the detail again leaves the diff and its scroll.
+  const olderHas = older.files.some((f) => f.path === file);
+  const newerHas = newer.files.some((f) => f.path === file);
   useEffect(() => {
     let live = true;
-    const read = (v: ArtifactVersion) => (v.files.some((f) => f.path === file) ? getArtifactText(artifact.id, v.id, file, workspace) : Promise.resolve(""));
+    const read = (version: string, has: boolean) => (has ? getArtifactText(artifact.id, version, file, workspace) : Promise.resolve(""));
     const timer = setTimeout(() => setTexts(null), 0);
-    Promise.all([read(older), read(newer)])
+    Promise.all([read(older.id, olderHas), read(newer.id, newerHas)])
       .then(([b, a]) => { if (live) setTexts({ before: b, after: a }); })
       .catch((e) => { if (live) setTexts({ error: e instanceof Error ? e.message : String(e) }); });
     return () => { live = false; clearTimeout(timer); };
-  }, [artifact.id, older, newer, file, workspace]);
+  }, [artifact.id, older.id, newer.id, olderHas, newerHas, file, workspace]);
 
   const diff = texts && !("error" in texts) && texts.before !== null && texts.after !== null ? lineDiff(texts.before, texts.after) : null;
   const rows = diff ? withContext(diff) : [];

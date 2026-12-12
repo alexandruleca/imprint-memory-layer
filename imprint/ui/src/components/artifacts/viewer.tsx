@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   ArchiveRestore, ArrowLeft, BookmarkCheck, Bookmark, Copy, Download, Ellipsis, FolderInput, GitCompare, Maximize, Pencil,
@@ -157,15 +157,13 @@ function EditDialog({ editing, artifact, workspace, onClose, onSaved, onDeleted 
   editing: Editing; artifact: ArtifactDetail; workspace?: string; onClose: () => void;
   onSaved: () => Promise<void>; onDeleted: () => void;
 }) {
-  const [value, setValue] = useState("");
+  // Read once as the dialog opens (its key is what it edits): the detail is
+  // fetched again on focus and on every change, and what the person types stays.
+  const [value, setValue] = useState(() => editing === "rename" ? artifact.title
+    : editing === "describe" ? artifact.description : editing === "tags" ? artifact.tags.join(", ")
+    : editing === "move" ? artifact.project ?? "" : "");
   const [saving, setSaving] = useState(false);
   const projects = useProjectNames({ order: "name" }).names;
-  useEffect(() => {
-    const initial = editing === "rename" ? artifact.title : editing === "describe" ? artifact.description
-      : editing === "tags" ? artifact.tags.join(", ") : editing === "move" ? artifact.project ?? "" : "";
-    const timer = setTimeout(() => setValue(initial), 0);
-    return () => clearTimeout(timer);
-  }, [editing, artifact]);
 
   async function save() {
     setSaving(true);
@@ -350,7 +348,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
           `v${v.number} restored as the latest Version`).then(() => onOpenVersion(undefined))} />
 
       {editing && (
-        <EditDialog editing={editing} artifact={artifact} workspace={workspace} onClose={() => setEditing(null)}
+        <EditDialog key={editing ?? "closed"} editing={editing} artifact={artifact} workspace={workspace} onClose={() => setEditing(null)}
           onSaved={async () => { await detail.refresh(); }} onDeleted={() => { setEditing(null); onBack(); }} />
       )}
       {comparing && <CompareDialog artifact={artifact} shown={shown} workspace={workspace} onClose={() => setComparing(false)} />}

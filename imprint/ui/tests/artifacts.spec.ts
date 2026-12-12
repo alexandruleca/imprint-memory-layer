@@ -38,7 +38,7 @@ function plans() {
 }
 
 async function mockArtifacts(page: Page) {
-  const state = { library: [] as string[], posts: [] as { path: string; body: unknown }[], detail: plans() };
+  const state = { library: [] as string[], posts: [] as { path: string; body: unknown }[], detail: plans(), details: [] as string[], files: [] as string[] };
   const cards = [
     card('A-plans', 'Pricing page', { pinned: true, thumbnail: true, number: 3, latest: 'v3a', updated_at: now - 7200 }),
     card('A-notes', 'Launch notes', { kind: 'document', project: 'launch', updated_at: now - 60, by: peer }),
@@ -60,17 +60,21 @@ async function mockArtifacts(page: Page) {
       origin: { port: 8421, url: `${ORIGIN}/`, error: null },
     } });
   });
-  await page.route('**/api/artifacts/A-plans', route => route.fulfill({ json: state.detail }));
+  await page.route(/\/api\/artifacts\/A-plans(\?.*)?$/, route => {
+    state.details.push(new URL(route.request().url()).search);
+    return route.fulfill({ json: state.detail });
+  });
   await page.route('**/api/artifacts/*/versions/*/thumbnail**', route => route.fulfill({
     contentType: 'image/png',
     body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'),
   }));
   await page.route('**/api/artifacts/A-plans/versions/*/files/**', route => {
+    state.files.push(route.request().url());
     const v = route.request().url().split('/versions/')[1].split('/')[0];
     const text = v === 'v1' ? '<h1>Plans</h1>\n<p>Basic</p>\n<p>Pro</p>\n' : '<h1>Plans</h1>\n<p>Basic</p>\n<p>Team</p>\n<p>Pro</p>\n';
     return route.fulfill({ contentType: 'text/plain; charset=utf-8', body: text });
   });
-  await page.route(/\/api\/artifacts\/A-plans\/.*(rename|describe|tag|pin|move|keep|restore|delete)$/, async route => {
+  await page.route(/\/api\/artifacts\/A-plans\/.*(rename|describe|tag|pin|move|keep|restore|delete)(\?.*)?$/, async route => {
     const path = new URL(route.request().url()).pathname.replace('/api/artifacts/A-plans', '');
     const body = route.request().postDataJSON();
     state.posts.push({ path, body });
@@ -160,7 +164,7 @@ test('the history lists every Version, concurrent ones side by side, and opens, 
   await expect(page.locator('iframe')).toHaveAttribute('src', `${ORIGIN}/default/A-plans/v1/index.html`);
   await expect(page.getByRole('status').filter({ hasText: 'You are looking at v1. The latest is v3.' })).toBeVisible();
   await expect(history.getByLabel('Version 1').getByRole('link', { name: 'Download' }))
-    .toHaveAttribute('href', '/api/artifacts/A-plans/versions/v1/download');
+    .toHaveAttribute('href', '/api/artifacts/A-plans/versions/v1/download?workspace=default');
 
   await history.getByLabel('Version 1').getByRole('button', { name: 'Keep' }).click();
   await expect.poll(() => state.posts.at(-1)).toEqual({ path: '/versions/v1/keep', body: { kept: true } });
@@ -182,6 +186,46 @@ test('two Versions of a text Artifact compare line by line', async ({ page }) =>
   await expect(dialog.getByRole('status')).toHaveText('1 changed line');
   await expect(dialog.locator('tr[data-change="added"]')).toHaveText(/<p>Team<\/p>/);
   await expect(dialog.locator('tr[data-change="removed"]')).toHaveCount(0);
+});
+
+// Fetched again as the window regains focus, as on every change an agent makes.
+async function refetched(page: Page, state: { details: string[] }) {
+  const before = state.details.length;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => state.details.length).toBeGreaterThan(before);
+}
+
+test('a link without a workspace opens the default workspace\'s Artifact whichever is active', async ({ page }) => {
+  const state = await mockArtifacts(page);
+  await page.goto('/artifacts/?id=A-plans');
+  await expect(page.getByRole('heading', { name: 'Pricing page', level: 2 })).toBeVisible();
+  expect(state.details).toContain('?workspace=default');
+  expect(state.details.every((search) => search === '?workspace=default')).toBe(true);
+});
+
+test('what the person types in a dialog stays while the Artifact is fetched again', async ({ page }) => {
+  const state = await mockArtifacts(page);
+  await page.goto('/artifacts/?id=A-plans');
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Edit the description' }).click();
+  const field = page.getByRole('dialog').getByLabel('Edit the description');
+  await expect(field).toHaveValue(/Pricing page: what it is/);
+  await field.fill('A pricing page the person is still describing');
+  await refetched(page, state);
+  await expect(field).toHaveValue('A pricing page the person is still describing');
+});
+
+test('comparing keeps its lines while the Artifact is fetched again', async ({ page }) => {
+  const state = await mockArtifacts(page);
+  await page.goto('/artifacts/?id=A-plans&v=v2');
+  await page.getByRole('button', { name: 'Compare' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('status')).toHaveText('1 changed line');
+  const read = state.files.length;
+  await refetched(page, state);
+  await page.waitForTimeout(300);
+  expect(state.files.length).toBe(read);
+  await expect(dialog.getByRole('status')).toHaveText('1 changed line');
 });
 
 test('the person pins, renames, copies links and deletes with a confirmation', async ({ page, context }) => {
