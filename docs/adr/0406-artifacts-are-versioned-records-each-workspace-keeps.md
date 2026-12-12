@@ -74,4 +74,11 @@ The `artifact` origin needs a trust tier next to the others in `origin.py`.
 
 On Linux (WSL, Python 3.12), `tests/test_artifacts.py` passed: creating, publishing, find-and-replace edits and refusals of a stale base; two Versions made from one base on two devices keeping the same number, with links by Version id; the 50 newest Versions keeping their files beside a Version marked Keep, and pruned files removed; the person's Keep, restore and delete refused to agents; Workspaces kept apart.
 The Board's tests passed after its clock moved to `imprint/event_clock.py`, which both stores share.
-Windows and macOS have not run these tests yet.
+On Linux (WSL, Python 3.12), with an in-memory Qdrant and fake embeddings, `tests/test_artifacts_search.py` passed for the search source ([`imprint/artifacts/search.py`](../../imprint/artifacts/search.py)).
+Indexing replaces `artifact/<id>` in the Artifact's Workspace and Project with its title, description, Kind, latest change note and readable text: a page's text without markup, scripts or styles, Markdown, Mermaid, an SVG's text and a code Artifact's code; an image gives only its title and description.
+Its chunks carry the origin `artifact`, trust tier T1 (agent-authored); a new Version or a move to another Project leaves no chunk of the old one, and a delete purges the source, by the person's purge or by catch-up.
+`search` (compact and full) and `recall` (with and without a plan) name a hit's Artifact with its title and its link in its Workspace, and `rank` orders only the library's live Artifacts by the same hybrid search and relevance rule.
+An agent's change indexes in a background worker and never fails for it; without the embedding model on the device the Artifact is left to upkeep.
+Upkeep's `artifacts` step decides what is due without reaching the vector store, waits for a Version's files to arrive, retries a failure after a week or a change, and ends the run without marking anything when the store is too busy.
+The search, recall, MCP output, origin, upkeep, recordings and Artifact suites passed with these changes on 2026-12-12.
+Windows and macOS have not run these tests yet, and indexing has not been measured with the real embedding model on a large Artifact.

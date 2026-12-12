@@ -422,6 +422,10 @@ SETTINGS: list[Setting] = [
     Setting("qdrant.version",   "IMPRINT_QDRANT_VERSION",   "v1.17.1",        str,   "Pinned Qdrant release for auto-download"),
     Setting("qdrant.no_spawn",  "IMPRINT_QDRANT_NO_SPAWN",  False,            bool,  "Skip auto-spawn (BYO server)"),
 
+    # ── Artifacts (ADR 0407) ──────────────────────────────────
+    Setting("artifacts.port",   "IMPRINT_ARTIFACTS_PORT",   8421,             port,
+            "Loopback port of the Artifact origin, which serves Artifacts' files sandboxed (1 to 65535)"),
+
     # ── Chunker ───────────────────────────────────────────────
     Setting("chunker.overlap",             "IMPRINT_CHUNK_OVERLAP",        400,   chunk_overlap, "Sliding overlap chars between chunks (0 to 1,000,000)"),
     Setting("chunker.size_code",           "IMPRINT_CHUNK_SIZE_CODE",      4000,  chunk_target,  "Soft target chunk size for code (200 to 1,000,000)"),

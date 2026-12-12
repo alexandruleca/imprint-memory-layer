@@ -172,7 +172,10 @@ class ParentWatchTests(unittest.TestCase):
             proc, port = self.serve(data, log)
             # Every launcher's server registers itself while it serves.
             registration = Path(data) / 'imprint_ui.json'
-            self.assertEqual(json.loads(registration.read_text()), {'pid': self.service_pid(proc), 'port': port})
+            registered = json.loads(registration.read_text())
+            self.assertEqual((registered['pid'], registered['port']), (self.service_pid(proc), port))
+            # Where the Artifact origin serves, or why it cannot (ADR 0407).
+            self.assertEqual(set(registered['artifacts']), {'port', 'error'})
             # No UI heartbeat is needed while Electron holds the pipe.
             self.assertIsNone(proc.poll())
             proc.stdin.close()

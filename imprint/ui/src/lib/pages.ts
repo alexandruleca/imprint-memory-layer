@@ -21,6 +21,7 @@ export const PAGES: Page[] = [
   { href: "/voice", label: "Voice", simple: "Echo", group: "everyday", simpleGroup: "everyday" },
   { href: "/recordings", label: "Recordings", simple: "Recordings", group: "everyday", simpleGroup: "everyday" },
   { href: "/reminders", label: "Reminders", simple: "Reminders", group: "everyday", simpleGroup: "everyday" },
+  { href: "/artifacts", label: "Artifacts", simple: "Artifacts", group: "everyday", simpleGroup: "everyday" },
   { href: "/core", label: "Core memories", simple: "About you", group: "memory", simpleGroup: "memory" },
   { href: "/skills", label: "Skills", simple: "Skills", group: "memory", simpleGroup: "memory" },
   { href: "/organize", label: "Organize", group: "memory" },

@@ -143,6 +143,22 @@ def _collections_check(client) -> tuple[str, bool, str, str]:
     return 'qdrant:collections', not problems, '; '.join(problems) or f'{loaded}, and {reads}', action
 
 
+def _artifact_origin_check() -> tuple[str, bool, str, str]:
+    """Whether the running dashboard serves the Artifact origin (ADR 0407):
+    a port another program holds leaves Artifacts without their views."""
+    from . import config
+    try:
+        registered = json.loads((config.get_data_dir() / 'imprint_ui.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return 'artifacts:origin', True, 'The dashboard is not running', ''
+    served = registered.get('artifacts') or {}
+    if served.get('error'):
+        return ('artifacts:origin', False, served['error'],
+                'Free the port, or set another with imprint config set artifacts.port <port>, then imprint ui restart.')
+    port = served.get('port')
+    return 'artifacts:origin', True, f'Serving on 127.0.0.1:{port}' if port else 'Not reported by this dashboard', ''
+
+
 def report(project_dir: Path, probe_mcp: bool = False) -> dict:
     checks = []
     def check(name, ok, detail, action=''):
@@ -190,6 +206,7 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
         except Exception as error:  # noqa: BLE001 - diagnostics report, never stop
             check('qdrant:collections', False, f'Could not list collections: {type(error).__name__}: {error}',
                   f'Check {qdrant_runner._log_file()}.')
+    check(*_artifact_origin_check())
     try:  # Whether agents still search first with the short rules block (ADR 0214).
         from . import search_first
         for row in search_first.comparison():

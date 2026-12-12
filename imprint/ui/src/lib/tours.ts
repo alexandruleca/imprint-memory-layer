@@ -126,6 +126,17 @@ export const TOURS: Tour[] = [
     ],
   },
   {
+    id: "/artifacts", page: "/artifacts",
+    steps: [
+      { target: "page-header", title: "What your agents made for you",
+        body: "Pages, reports, diagrams and mockups your agents published, each with every Version it had. They open here, in a sandbox that keeps them away from the rest of Imprint." },
+      { target: "artifacts-filters", title: "Find one",
+        body: "Search their titles and contents, or narrow the library by project, kind, the agent that made it, device or tag." },
+      { target: "artifacts-list", optional: true, title: "Open one",
+        body: "A card opens its latest Version. Its history lists every Version: open, compare, keep or restore one, and copy a link to it." },
+    ],
+  },
+  {
     id: "/reminders", page: "/reminders",
     steps: [
       { target: "reminders-new", only: "simple", title: "Set a reminder",

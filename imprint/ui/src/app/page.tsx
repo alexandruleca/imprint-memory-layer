@@ -16,6 +16,7 @@ import { Attention, Freshness, RecentSources } from "@/components/home/activity"
 import { Code, Database, FileCode, FolderOpen, Tags } from "lucide-react";
 import { ReviewInbox } from "@/components/home/review-inbox";
 import { NeedsYou } from "@/components/home/needs-you";
+import { ArtifactsRow } from "@/components/home/artifacts-row";
 import { useUiMode } from "@/lib/ui-mode";
 
 const list = (value: unknown): [string, number][] =>
@@ -91,6 +92,9 @@ export default function DashboardPage() {
 
         {/* What waits for the person, in both dashboards (ADR 0241). */}
         <NeedsYou />
+
+        {/* What agents made to be looked at, newest first (ADR 0406). */}
+        <ArtifactsRow />
 
         {empty && (
           <Empty className="border bg-card">

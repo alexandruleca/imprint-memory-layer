@@ -1921,3 +1921,107 @@ export type DashboardSummary = {
 export function getDashboard({ fresh = false }: { fresh?: boolean } = {}) {
   return fetchAPI<DashboardSummary>(`/api/dashboard${fresh ? "?fresh=1" : ""}`);
 }
+
+// ── Artifacts (ADRs 0406, 0407) ────────────────────────────────
+
+export type ArtifactKind = "page" | "document" | "diagram" | "svg" | "image" | "code";
+/** Who made an Artifact or a Version: an agent (its name and client) or the person. */
+export type ArtifactAuthor = {
+  kind: "agent" | "user" | "system"; device?: string; device_name?: string;
+  name?: string | null; client?: string | null; session?: string | null;
+};
+export type ArtifactCard = {
+  id: string; title: string; description: string; kind: ArtifactKind; project: string | null; tags: string[];
+  pinned: boolean; created_at: number; updated_at: number; number: number; latest: string;
+  by: ArtifactAuthor; created_by: ArtifactAuthor; thumbnail: boolean; link: string;
+};
+export type ArtifactVersion = {
+  id: string; number: number; note: string; at: number; by: ArtifactAuthor; task: string | null; kind: ArtifactKind;
+  entry: string; parent: string | null; restored_from: string | null; kept: boolean; pruned: boolean; thumbnail: boolean;
+  files: { path: string; size: number; type: string }[]; size: number;
+  /** Another Version has the same number: two devices published at once. */
+  concurrent: boolean;
+  /** The dashboard's link to this Version, which never moves. */
+  link: string;
+  /** Where the Artifact origin shows it; null when pruned or while the origin is not serving. */
+  view: string | null;
+};
+export type ArtifactOrigin = { port: number; url: string | null; error: string | null };
+export type ArtifactDetail = ArtifactCard & { workspace: string; versions: ArtifactVersion[]; origin?: ArtifactOrigin };
+export type ArtifactLibrary = {
+  workspace: string; artifacts: ArtifactCard[]; total: number;
+  /** How the search box found them: memory search, the words alone, or no query. */
+  search: "ranked" | "text" | "";
+  options: {
+    projects: string[]; kinds: ArtifactKind[]; tags: string[]; clients: string[]; agents: string[];
+    devices: { id: string; name: string }[];
+  };
+  origin: ArtifactOrigin;
+};
+export type ArtifactFilters = Partial<Record<"project" | "kind" | "client" | "agent" | "device" | "tag" | "q" | "workspace", string>>;
+
+const artifactPath = (id: string, rest = "") => `/api/artifacts/${encodeURIComponent(id)}${rest}`;
+const inWorkspace = (workspace?: string) => (workspace ? `?workspace=${encodeURIComponent(workspace)}` : "");
+
+/** The library, every field present whatever the server sent. */
+export async function getArtifacts(filters: ArtifactFilters = {}): Promise<ArtifactLibrary> {
+  const qs = new URLSearchParams(Object.entries(filters).filter(([, v]) => v) as [string, string][]).toString();
+  const raw = await fetchAPI<Partial<ArtifactLibrary>>(`/api/artifacts${qs ? `?${qs}` : ""}`);
+  const list = <T,>(value: T[] | undefined) => (Array.isArray(value) ? value : []);
+  const options: Partial<ArtifactLibrary["options"]> = raw?.options ?? {};
+  return {
+    workspace: typeof raw?.workspace === "string" ? raw.workspace : "",
+    artifacts: list(raw?.artifacts), total: typeof raw?.total === "number" ? raw.total : list(raw?.artifacts).length,
+    search: raw?.search === "ranked" || raw?.search === "text" ? raw.search : "",
+    options: {
+      projects: list(options.projects), kinds: list(options.kinds), tags: list(options.tags),
+      clients: list(options.clients), agents: list(options.agents), devices: list(options.devices),
+    },
+    origin: raw?.origin ?? { port: 0, url: null, error: null },
+  };
+}
+
+export function getArtifact(id: string, workspace?: string) {
+  return fetchAPI<ArtifactDetail>(artifactPath(id, inWorkspace(workspace)));
+}
+
+/** A file of a Version as the API serves it: plain text, or a download. */
+export function artifactFileUrl(id: string, version: string, path: string, workspace?: string) {
+  const file = path.split("/").map(encodeURIComponent).join("/");
+  return `${API_BASE}${artifactPath(id, `/versions/${encodeURIComponent(version)}/files/${file}`)}${inWorkspace(workspace)}`;
+}
+
+/** A Version's text file, or null when the file is not text. */
+export async function getArtifactText(id: string, version: string, path: string, workspace?: string): Promise<string | null> {
+  const res = await fetch(artifactFileUrl(id, version, path, workspace));
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
+    throw new ApiError(refusalMessage(res.status, detail, `Request failed (${res.status})`), detail);
+  }
+  return (res.headers.get("content-type") ?? "").startsWith("text/plain") ? res.text() : null;
+}
+
+export function artifactDownloadUrl(id: string, version: string, workspace?: string) {
+  return `${API_BASE}${artifactPath(id, `/versions/${encodeURIComponent(version)}/download`)}${inWorkspace(workspace)}`;
+}
+
+export function artifactThumbnailUrl(id: string, version: string, workspace?: string) {
+  return `${API_BASE}${artifactPath(id, `/versions/${encodeURIComponent(version)}/thumbnail`)}${inWorkspace(workspace)}`;
+}
+
+/** The person's change to an Artifact; the answer is the Artifact after it, or `{deleted}`. */
+function changeArtifact<T = ArtifactDetail>(id: string, rest: string, body: object, workspace?: string) {
+  return fetchAPI<T>(artifactPath(id, rest) + inWorkspace(workspace), { method: "POST", body: JSON.stringify(body) });
+}
+export const renameArtifact = (id: string, title: string, workspace?: string) => changeArtifact(id, "/rename", { title }, workspace);
+export const describeArtifact = (id: string, description: string, workspace?: string) =>
+  changeArtifact(id, "/describe", { description }, workspace);
+export const tagArtifact = (id: string, tags: string[], workspace?: string) => changeArtifact(id, "/tag", { tags }, workspace);
+export const pinArtifact = (id: string, pinned: boolean, workspace?: string) => changeArtifact(id, "/pin", { pinned }, workspace);
+export const moveArtifact = (id: string, project: string | null, workspace?: string) => changeArtifact(id, "/move", { project }, workspace);
+export const keepArtifactVersion = (id: string, version: string, kept: boolean, workspace?: string) =>
+  changeArtifact(id, `/versions/${encodeURIComponent(version)}/keep`, { kept }, workspace);
+export const restoreArtifactVersion = (id: string, version: string, workspace?: string) =>
+  changeArtifact(id, `/versions/${encodeURIComponent(version)}/restore`, {}, workspace);
+export const deleteArtifact = (id: string, workspace?: string) =>
+  changeArtifact<{ deleted: string }>(id, "/delete", {}, workspace);

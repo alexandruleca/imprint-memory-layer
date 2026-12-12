@@ -175,6 +175,8 @@ from .schedule_api import router as schedule_router
 app.include_router(schedule_router)
 from .tasks_api import router as tasks_router
 app.include_router(tasks_router)
+from .artifacts_api import router as artifacts_router
+app.include_router(artifacts_router)
 from .hosted_api import router as hosted_router
 app.include_router(hosted_router)
 
@@ -2812,10 +2814,17 @@ class DashboardServer(uvicorn.Server):
 
     async def startup(self, sockets=None):
         await super().startup(sockets)  # Exits when the port cannot be bound.
+        # The Artifact origin (ADR 0407): a port another program holds is
+        # reported, and the dashboard serves on without Artifacts' views.
+        from .artifacts import origin as artifact_origin
+        artifacts = await asyncio.to_thread(artifact_origin.start, self.config.port,
+                                            getattr(app.state, "dev_origins", ()))
         path = registration_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         staged = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-        staged.write_text(json.dumps({"pid": os.getpid(), "port": self.config.port}), encoding="utf-8")
+        staged.write_text(json.dumps({"pid": os.getpid(), "port": self.config.port,
+                                      "artifacts": {"port": artifacts["port"], "error": artifacts["error"]}}),
+                          encoding="utf-8")
         os.replace(staged, path)
 
     async def shutdown(self, sockets=None):
@@ -2826,6 +2835,8 @@ class DashboardServer(uvicorn.Server):
         except (OSError, ValueError):
             pass  # Already removed, or another server registered since.
         _shutdown_event.set()  # Unblock streaming responses.
+        from .artifacts import origin as artifact_origin
+        await asyncio.to_thread(artifact_origin.stop)
         from .dispatch import loop as dispatch_loop
         try:
             await asyncio.to_thread(dispatch_loop.begin_shutdown)
