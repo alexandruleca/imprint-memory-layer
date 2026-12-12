@@ -1217,18 +1217,19 @@ func (st *shareTest) stuckVisitor(id string) {
 // not hold up the device's other links.
 func TestShareKeepsALinkMovingPastVisitorsWhoDoNotRead(t *testing.T) {
 	// A write to a visitor times out after 10 s: what happens sooner is
-	// the queue's doing.
+	// the queue's doing. A 16 MiB pool: the stuck visitors' bundles fill
+	// half of it, so each is cut at 4 MiB behind, the last one too.
 	shortTransferDeadline(t, 40*time.Second)
-	st := newShareTest(t, shareTestHost)
+	st := newShareTestWith(t, shareTestHost, func(s *shareRelay) { s.queueAll = 16 << 20 })
 	stuckProof, stuck := testProof("visitors who do not read")
 	proof, id := testProof("a visitor who reads")
 	p := st.provider()
 	p.announce(stuckProof, proof)
 	st.waitAnnounced(id, 1)
 	cancels := make(chan uint32, 64)
-	// The reading visitor's bundle fits its queue: however the scheduler
-	// treats this process, the visitor is never a queue behind.
-	streamingDevice(p, map[string]int{stuck: 32 << 20, id: 2 << 20}, cancels)
+	// The reading visitor's bundle fits within queueLimit: however the
+	// scheduler treats this process, the visitor is never a queue behind.
+	streamingDevice(p, map[string]int{stuck: 16 << 20, id: 2 << 20}, cancels)
 	for i := 0; i < shareGetsPerLink; i++ {
 		st.stuckVisitor(stuck)
 	}
@@ -1316,6 +1317,19 @@ func TestShareQueuesBoundWhatWaitsForVisitors(t *testing.T) {
 	}
 	check("after the late request gave way", frame)
 
+	// A frame for a request already cut cuts nobody, even with the pool full.
+	other := request()
+	s.enqueue(other, data())
+	s.enqueue(other, data())
+	check("the pool full again", 3*frame)
+	s.enqueue(late, data())
+	if cut(other) || cut(keeping) || !late.stopped {
+		t.Fatalf("a frame for a cut request: cut other %v, keeping %v; late stopped %v", cut(other), cut(keeping), late.stopped)
+	}
+	check("after a frame for a cut request with the pool full", 3*frame)
+	s.cut(other)
+	check("after the other request was cut", frame)
+
 	// The handler takes and writes what waits, and its bytes are let go.
 	head, ok := s.take(keeping)
 	if !ok || head.status != http.StatusOK {
@@ -1325,20 +1339,76 @@ func TestShareQueuesBoundWhatWaitsForVisitors(t *testing.T) {
 	s.release(keeping, event.held)
 	check("after the handler wrote the frame", 0)
 
-	// One request alone may not run more than its limit ahead.
+	// While half the pool is free, one request may run past queueLimit; once
+	// half is held, a request past it is cut.
 	s.queueAll = 64 * frame
-	alone := request()
-	for i := 0; i < 4; i++ {
+	alone, crowd := request(), request()
+	for i := 0; i < 8; i++ {
 		s.enqueue(alone, data())
 	}
 	if cut(alone) {
-		t.Fatal("a request was cut within its limit")
+		t.Fatal("a request was cut past queueLimit with the pool nearly empty")
 	}
+	for i := 0; i < 24; i++ {
+		s.enqueue(crowd, data())
+	}
+	check("half the pool held", 32*frame)
 	s.enqueue(alone, data())
-	if !cut(alone) || !alone.stopped {
-		t.Fatal("a request past its limit went on")
+	if !cut(alone) || !alone.stopped || cut(crowd) {
+		t.Fatalf("half the pool held: cut alone %v (stopped %v), crowd %v", cut(alone), alone.stopped, cut(crowd))
 	}
-	check("after the request past its limit was cut", 0)
+	check("after the request past queueLimit was cut", 24*frame)
+}
+
+// TestShareServesAVisitorSlowerThanTheDevice: on a relay with room, a visitor
+// who reads slower than the device sends still gets a large bundle whole.
+func TestShareServesAVisitorSlowerThanTheDevice(t *testing.T) {
+	st := newShareTest(t, shareTestHost)
+	proof, id := testProof("a slow visitor")
+	p := st.provider()
+	p.announce(proof)
+	st.waitAnnounced(id, 1)
+	const size = 16 << 20
+	streamingDevice(p, map[string]int{id: size}, make(chan uint32, 8))
+
+	// A small receive buffer, so what the visitor has not read waits at the
+	// relay rather than in this machine's sockets.
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+			if err == nil {
+				_ = conn.(*net.TCPConn).SetReadBuffer(16 << 10)
+			}
+			return conn, err
+		},
+	}}
+	t.Cleanup(client.CloseIdleConnections)
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(30*time.Second))
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, st.srv.URL+"/bundle", nil)
+	req.Host = id + "." + shareTestHost
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	// At most 16 KiB a millisecond: far below what the device sends here.
+	buf := make([]byte, 16<<10)
+	got := 0
+	for {
+		n, err := resp.Body.Read(buf)
+		got += n
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("the slow visitor was cut after %d of %d bytes: %v", got, size, err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if resp.StatusCode != 200 || got != size {
+		t.Fatalf("the slow visitor got %d, %d of %d bytes", resp.StatusCode, got, size)
+	}
 }
 
 // TestShareLimitsRequestsPerVisitorAddress: one address, counted behind a
@@ -1405,6 +1475,24 @@ func TestShareClosesDevicesThatStopAnsweringPings(t *testing.T) {
 	waker.announce(awakeProof)
 	st.waitAnnounced(asleep, 1)
 	st.waitAnnounced(awake, 1)
+	// A busy device's pong may wait behind what it sends: this one never
+	// reads, so it answers no ping, but it keeps sending.
+	busyProof, busy := testProof("busy")
+	busier := st.provider()
+	busier.announce(busyProof)
+	st.waitAnnounced(busy, 1)
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			_ = busier.raw(websocket.MessageText, []byte(`{"type":"announce","proofs":[]}`))
+		}
+	}()
 	// The client answers pings only while it reads: the sleeper never does.
 	waker.conn.CloseRead(context.Background())
 	st.waitAnnounced(asleep, 0)
@@ -1413,11 +1501,15 @@ func TestShareClosesDevicesThatStopAnsweringPings(t *testing.T) {
 	}
 	time.Sleep(500 * time.Millisecond)
 	st.share.mu.Lock()
-	held := len(st.share.announced[awake])
+	awakeHeld, busyHeld := len(st.share.announced[awake]), len(st.share.announced[busy])
 	st.share.mu.Unlock()
-	if held != 1 {
-		t.Fatal("the relay closed a device that answers its pings")
+	if awakeHeld != 1 || busyHeld != 1 {
+		t.Fatalf("the relay closed a device that answers its pings (%v) or keeps sending (%v)", awakeHeld == 0, busyHeld == 0)
 	}
+	// Once the busy device falls silent too, it goes.
+	close(stop)
+	<-stopped
+	st.waitAnnounced(busy, 0)
 }
 
 func TestShareRefusesProvidersFromWebPages(t *testing.T) {

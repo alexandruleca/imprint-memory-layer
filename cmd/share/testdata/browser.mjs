@@ -245,7 +245,24 @@ try {
     await again.close();
   }
 
-  // 7. What goes wrong, as the visitor sees it.
+  // 7. A 404 comes from one device that lacks the page: the files the
+  // visitor's other tabs of the link may be showing stay.
+  {
+    const {page, frame} = await framed(context, 'lacking', 'index.html');
+    const kept = await frame.evaluate(async () => caches.keys());
+    const {page: again, found} = await state(context, viewerURL('lacking'));
+    await again.waitForTimeout(1500);
+    const still = await frame.evaluate(async () => ({
+      caches: await caches.keys(), workers: (await navigator.serviceWorker.getRegistrations()).length,
+      status: (await fetch('data.json')).status}));
+    check('a 404 from one device leaves the page in another tab as it is',
+      kept.includes('imprint-share') && found.state === 'missing' && still.caches.includes('imprint-share') &&
+      still.workers === 1 && still.status === 200, `${found.state}, still ${JSON.stringify(still)}`);
+    await again.close();
+    await page.close();
+  }
+
+  // 8. What goes wrong, as the visitor sees it.
   const randomID = 'aaaaaaaaaaaaaaaaaaaaaaaa';
   for (const [name, url, want] of [
     ['a bundle with one bit flipped', viewerURL('tampered'), 'decrypt'],
@@ -264,7 +281,7 @@ try {
     await page.close();
   }
 
-  // 8. The page origin alone shows nothing.
+  // 9. The page origin alone shows nothing.
   {
     const page = await context.newPage();
     const fresh = await browser.newContext();
@@ -278,7 +295,7 @@ try {
     await page.close();
   }
 
-  // 9. A browser without service workers is told so.
+  // 10. A browser without service workers is told so.
   {
     const blocked = await browser.newContext({serviceWorkers: 'block'});
     const {page, found} = await state(blocked, viewerURL('page'), {framed: false});

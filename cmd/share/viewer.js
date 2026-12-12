@@ -317,7 +317,9 @@
     } catch {
       return show('failed');
     }
-    if (response.status === 404 || response.status === 410) forget(origin);
+    // Only 410 says the link is over: a 404 comes from one device that lacks
+    // the page, and the visitor's other tabs of the link may be showing it.
+    if (response.status === 410) forget(origin);
     if (!response.ok) return show(BY_STATUS[response.status] || 'failed');
     const skew = skewOf(response);
     let bundle;

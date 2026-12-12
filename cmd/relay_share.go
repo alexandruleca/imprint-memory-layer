@@ -154,9 +154,10 @@ type shareRelay struct {
 	// HTTP: only there do links use http (links.py address).
 	local bool
 
-	// Bytes waiting for one visitor, and for all of them together: a request
-	// past its own limit is cut, and when the shared one is full the request
-	// furthest behind gives way. Tests lower them, and the ping timing.
+	// Bytes waiting for all visitors together, and for one once half of
+	// that is held: a request past its limit is cut, and when the pool is
+	// full the request furthest behind gives way. Tests lower them, and the
+	// ping timing.
 	queueLimit, queueAll int64
 	pingEvery, pingWait  time.Duration
 	queued               atomic.Int64
@@ -175,6 +176,9 @@ type shareProvider struct {
 	gets   map[uint32]*shareRequest
 	issued uint32 // the last request number sent on this connection
 	gone   bool
+	// When the read loop last took a frame: a device sending data is alive,
+	// though its pong waits behind that data on a slow uplink.
+	heard atomic.Int64
 }
 
 // A shareRequest is one visitor's GET /bundle. The provider's read loop
@@ -226,9 +230,8 @@ func newShareRelay(host string) *shareRelay {
 		host:  host,
 		name:  name,
 		local: name == "localhost" || strings.HasSuffix(name, ".localhost"),
-		// One request may run 4 MiB ahead of its visitor, besides what the
-		// sockets on the way hold: a visitor slower than the device still
-		// gets a bundle of about that size, and one 4 MiB behind is cut.
+		// While half the pool is free, a request may run as far ahead of its
+		// visitor as the pool allows; past that, 4 MiB.
 		queueLimit: 4 << 20,
 		queueAll:   128 << 20,
 		pingEvery:  30 * time.Second,
@@ -552,11 +555,24 @@ func (s *shareRelay) write(w http.ResponseWriter, control *http.ResponseControll
 // the device's other requests: the protocol has no way to slow one down.
 // The read loop's alone.
 func (s *shareRelay) enqueue(req *shareRequest, event shareEvent) {
+	if req.behind.Load() {
+		// Cut already, by another request's charge: what still comes for it
+		// must not make room by cutting anyone else.
+		req.stopped = true
+		return
+	}
 	if event.data != nil {
 		// What the frame's buffer holds, not only its length.
 		event.held = int64(cap(event.data))
 	}
-	if req.held.Load()+event.held > s.queueLimit || !s.charge(req, event.held) {
+	// A visitor slower than the device may fall as far behind as its bundle
+	// needs while the shared pool has room; once half of it is held, only
+	// queueLimit, and the pool's own bound cuts the request furthest behind.
+	limit := s.queueAll
+	if s.queued.Load() >= s.queueAll/2 {
+		limit = s.queueLimit
+	}
+	if req.held.Load()+event.held > limit || !s.charge(req, event.held) {
 		req.stopped = true
 		s.cut(req)
 		return
@@ -706,9 +722,11 @@ func (s *shareRelay) serveProvider(w http.ResponseWriter, r *http.Request) {
 }
 
 // keepAlive pings the device's connection. A device that sleeps or lost its
-// network answers no ping, and its connection is closed, so its links go to
-// devices that answer, or answer 503, instead of stalling visitors. The
-// read loop, which never waits for a visitor, takes the pongs.
+// network answers no ping and sends nothing else, and its connection is
+// closed, so its links go to devices that answer, or answer 503, instead of
+// stalling visitors. A frame of any kind counts as an answer: a busy device's
+// pong may wait behind the data it sends. The read loop, which never waits
+// for a visitor, takes the pongs.
 func (s *shareRelay) keepAlive(alive context.Context, p *shareProvider) {
 	tick := time.NewTicker(s.pingEvery)
 	defer tick.Stop()
@@ -718,13 +736,15 @@ func (s *shareRelay) keepAlive(alive context.Context, p *shareProvider) {
 			return
 		case <-tick.C:
 		}
+		sent := time.Now().UnixNano()
 		ctx, cancel := context.WithTimeout(alive, s.pingWait)
 		err := p.conn.Ping(ctx)
 		cancel()
-		if err != nil {
-			if alive.Err() == nil {
-				p.conn.CloseNow()
-			}
+		if alive.Err() != nil {
+			return
+		}
+		if err != nil && p.heard.Load() < sent {
+			p.conn.CloseNow()
 			return
 		}
 	}
@@ -738,6 +758,7 @@ func (s *shareRelay) readProvider(p *shareProvider) string {
 		if err != nil {
 			return ""
 		}
+		p.heard.Store(time.Now().UnixNano())
 		var problem string
 		if kind == websocket.MessageBinary {
 			problem = s.data(p, data)
