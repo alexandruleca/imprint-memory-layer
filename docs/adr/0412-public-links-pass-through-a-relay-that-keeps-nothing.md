@@ -3,8 +3,11 @@ title: ADR 0412 — Public links pass through a relay that keeps nothing
 description: A Public link shows one Version for up to 7 days from an origin of its own on a separate share domain; the relay forwards each visitor's request to an online paired device holding that Version and sees only ciphertext, since the key lives in the link's fragment.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-12
+- Amended by:
+  - [ADR 0413](0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md) — who may connect to `/_share` and answer for links: devices holding a share token the operator listed, unless the operator passes `--public-links-open`
+  - [ADR 0414](0414-a-relays-operator-can-take-a-public-link-down.md) — how a link ends: the relay's operator may also block it
 - Related: [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md), [ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md), [ADR 0408](0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md), [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md), [ADR 0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md), [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md)
 
 ## Context
