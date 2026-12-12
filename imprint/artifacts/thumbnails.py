@@ -27,17 +27,20 @@ import logging
 import os
 import secrets
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .. import browsers, config
 from ..tasks.actors import SYSTEM
-from . import origin
+from . import files as F, origin
 from .changes import set_thumbnail
 from .store import get_file, has_file, reading, state_of, states, uid_of
 
@@ -76,6 +79,11 @@ DESKTOP_IDLE_POLL = 300
 DESKTOP_POLL = 20
 # The largest image Pillow decodes, in pixels.
 MAX_PIXELS = 64_000_000
+# Image Versions are opened only as the formats an image Artifact may be
+# (`files.py`), and captures only as PNG: Pillow would otherwise hand bytes
+# named .png to any plugin that claims them, EPS's Ghostscript among them.
+IMAGE_FORMATS = ('PNG', 'JPEG', 'GIF', 'WEBP', 'AVIF')
+CAPTURE_FORMATS = ('PNG',)
 MAX_CAPTURE_BYTES = 16 * 1024 * 1024
 
 _FLAGS = ('--headless=new', '--hide-scrollbars', '--mute-audio', '--no-first-run', '--no-default-browser-check',
@@ -159,17 +167,21 @@ def _stores() -> tuple:
 
 # ── Pictures ──
 
-def scale(data: bytes) -> bytes:
-    """A 640x400 PNG of an image: contained and centred, shrunk but never
-    enlarged, on a transparent background where it does not fill it.
-    ValueError when Pillow cannot read it."""
+def scale(data: bytes, formats: tuple[str, ...] = IMAGE_FORMATS) -> bytes:
+    """A 640x400 PNG of an image in one of ``formats``: contained and
+    centred, shrunk but never enlarged, on a transparent background where it
+    does not fill it. ValueError when Pillow cannot read it."""
     from PIL import Image, ImageOps
+    Image.init()
     try:
-        with Image.open(io.BytesIO(data)) as image:
+        with Image.open(io.BytesIO(data), formats=[f for f in formats if f in Image.OPEN]) as image:
             if image.width * image.height > MAX_PIXELS:
                 raise ValueError(f'{image.width}x{image.height} is too large to scale')
             image.draft('RGB', SIZE)  # a JPEG decodes at a fraction of its size
             alpha = image.mode in ('RGBA', 'LA', 'PA') or 'transparency' in image.info
+            # Shrink before the copies turning and converting make: within
+            # twice the size either way up, so a turned image still fills it.
+            image.thumbnail((2 * max(SIZE), 2 * max(SIZE)))
             frame = ImageOps.exif_transpose(image).convert('RGBA' if alpha else 'RGB')
     except (OSError, SyntaxError, Image.DecompressionBombError) as error:
         raise ValueError(f'Not an image Pillow can read: {error}') from None
@@ -203,15 +215,41 @@ def _kill(process: subprocess.Popen) -> None:
         log.warning('A thumbnail browser (pid %s) did not end after it was killed', process.pid)
 
 
+@contextmanager
+def _refusing_port():
+    """A loopback port that refuses every connection while held: bound,
+    never listening, so no other program can take it meanwhile."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(('127.0.0.1', 0))
+        yield sock.getsockname()[1]
+    finally:
+        sock.close()
+
+
+def confined(url: str, proxy_port: int) -> list[str]:
+    """Flags that keep a capture's network to its own Version's origin and
+    the CDNs Artifacts may load from. The policy limits what a page fetches,
+    not where it navigates: without these, a page could send the browser to
+    another local service, the dashboard or the network around it and have
+    that rendered as its thumbnail. Every other request goes to a proxy that
+    refuses it, loopback included (``<-loopback>``)."""
+    parts = urlsplit(url)
+    allowed = [f'{parts.hostname}:{parts.port}', *F.CDNS]
+    return [f'--proxy-server=http://127.0.0.1:{proxy_port}', '--proxy-bypass-list=' + ';'.join(['<-loopback>', *allowed])]
+
+
 def capture(browser: str, url: str, *, time_limit: float = TIME_LIMIT, settle_ms: int = SETTLE_MS,
             cancel: threading.Event | None = None) -> bytes:
     """A screenshot of ``url`` at 1280x800 by ``browser`` in headless mode,
     with a profile of its own that is removed afterwards, below normal
-    priority. The browser and everything it started is killed after
-    ``time_limit`` seconds, or at once when ``cancel`` is set (``Stopped``)."""
-    with tempfile.TemporaryDirectory(prefix='imprint-thumbnail-', ignore_cleanup_errors=True) as folder:
+    priority, reaching nothing but ``url``'s origin and the CDNs. The browser
+    and everything it started is killed after ``time_limit`` seconds, or at
+    once when ``cancel`` is set (``Stopped``)."""
+    with tempfile.TemporaryDirectory(prefix='imprint-thumbnail-', ignore_cleanup_errors=True) as folder, \
+            _refusing_port() as proxy_port:
         shot = Path(folder) / 'shot.png'
-        command = [browser, *_FLAGS, f'--window-size={VIEWPORT[0]},{VIEWPORT[1]}',
+        command = [browser, *_FLAGS, *confined(url, proxy_port), f'--window-size={VIEWPORT[0]},{VIEWPORT[1]}',
                    f'--user-data-dir={Path(folder) / "profile"}', f'--screenshot={shot}',
                    f'--virtual-time-budget={int(settle_ms)}', url]
         options: dict = {}
@@ -416,7 +454,7 @@ class Renderer:
                 if url is None:
                     return
                 try:
-                    png = scale(capture(browser, url, cancel=self.stopping))
+                    png = scale(capture(browser, url, cancel=self.stopping), CAPTURE_FORMATS)
                 except Stopped:
                     return
                 except (CaptureFailed, ValueError) as error:
@@ -432,6 +470,10 @@ class Renderer:
             self._store(job, png)
         except LookupError:
             pass  # deleted, or its files went, meanwhile
+        except Exception as error:  # noqa: BLE001 - one Version never stops the others
+            log.warning('%s v%s got no thumbnail', job.artifact, job.number, exc_info=True)
+            with self._lock:
+                self._failed(job, f'{type(error).__name__}: {error}')
         with self._lock:
             self._changed()
 
@@ -489,7 +531,7 @@ class Renderer:
         """Store the desktop app's capture of a Version it claimed."""
         job = self._take(lease)
         try:
-            png = scale(data)
+            png = scale(data, CAPTURE_FORMATS)
         except ValueError as error:
             with self._lock:
                 self._failed(job, f'The desktop app sent no usable capture: {error}')

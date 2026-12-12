@@ -5,7 +5,9 @@ that wait and then stop, and the desktop app's claim and delivery."""
 
 import io
 import os
+import http.server
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -133,6 +135,31 @@ class ScaleTests(unittest.TestCase):
         with patch.object(thumbnails, 'MAX_PIXELS', 1000), self.assertRaisesRegex(ValueError, 'too large'):
             thumbnails.scale(png((100, 50)))
 
+    def test_only_the_formats_an_image_artifact_may_be_are_opened(self):
+        # Bytes named .png that EPS's plugin claims would reach Ghostscript.
+        eps = b'%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 50\nshowpage\n'
+        with patch('PIL.EpsImagePlugin.EpsImageFile.load', side_effect=AssertionError('EPS was opened')), \
+                self.assertRaisesRegex(ValueError, 'Not an image'):
+            thumbnails.scale(eps)
+        bmp = io.BytesIO()
+        Image.new('RGB', (100, 50)).save(bmp, 'BMP')
+        with self.assertRaisesRegex(ValueError, 'Not an image'):
+            thumbnails.scale(bmp.getvalue())
+        jpeg = io.BytesIO()
+        Image.new('RGB', (1280, 800), (200, 30, 30)).save(jpeg, 'JPEG')
+        self.assertEqual(opened(thumbnails.scale(jpeg.getvalue())).size, (640, 400))
+        with self.assertRaisesRegex(ValueError, 'Not an image'):  # a capture is a PNG or nothing
+            thumbnails.scale(jpeg.getvalue(), thumbnails.CAPTURE_FORMATS)
+
+    def test_a_turned_photo_is_shrunk_first_and_still_fills_its_height(self):
+        exif = Image.Exif()
+        exif[0x0112] = 6  # stored on its side: turn it upright
+        photo = io.BytesIO()
+        Image.new('RGB', (3200, 1600), (200, 30, 30)).save(photo, 'JPEG', exif=exif)
+        scaled = opened(thumbnails.scale(photo.getvalue()))
+        self.assertEqual(scaled.size, (640, 400))
+        self.assertEqual(scaled.getbbox(), (220, 0, 420, 400))
+
 
 class RendererTests(ThumbnailTestCase):
     def setUp(self):
@@ -176,6 +203,24 @@ class RendererTests(ThumbnailTestCase):
         self.assertEqual(seen, [('/opt/chrome', f'{base}/{document["id"]}/{document["latest"]}/notes.md?view'),
                                 ('/opt/chrome', f'{base}/{page["id"]}/{page["latest"]}/index.html')])
         self.assertEqual(self.thumbnail(page).size, (640, 400))
+
+    def test_an_unexpected_error_is_that_version_s_failure_and_the_others_go_on(self):
+        self.use_browser(None)
+        older = self.image(name='older.png', data=png((800, 500), (20, 160, 60)))
+        poisoned = self.image(name='newer.png', data=png((800, 500), (0, 0, 255)))
+        real = thumbnails.scale
+
+        def scale(data, *args):
+            if opened(data).getpixel((0, 0)) == (0, 0, 255):
+                raise subprocess.CalledProcessError(1, 'gs')
+            return real(data, *args)
+        with patch.object(thumbnails, 'scale', side_effect=scale), self.assertLogs(thumbnails.log, 'WARNING'):
+            self.assertTrue(self.renderer.step())
+            self.assertTrue(self.renderer.step())
+            self.assertFalse(self.renderer.step())  # the failed one waits its minute
+        self.assertEqual(self.thumbnail(older).size, (640, 400))
+        self.assertFalse(artifacts.version_of(artifacts.get(poisoned['id']), None)['thumbnail'])
+        self.assertEqual([count for count, _ in self.renderer._failures.values()], [1])
 
     def test_an_image_pillow_cannot_read_is_captured_instead(self):
         self.use_browser()
@@ -386,6 +431,42 @@ class RealBrowserTests(ThumbnailTestCase):
         self.assertLess(low, 100)  # text on a light page
         self.assertGreater(high, 200)
         self.assertEqual(self.thumbnail(picture).size, (640, 400))
+
+    def test_a_page_cannot_send_the_browser_elsewhere_to_be_captured(self):
+        hits = []
+
+        class Local(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                body = b'<body style="margin:0;background:rgb(0,0,255)"><h1>Another local service</h1></body>'
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+        local = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Local)
+        threading.Thread(target=local.serve_forever, daemon=True).start()
+        self.addCleanup(local.server_close)
+        self.addCleanup(local.shutdown)
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            free = probe.getsockname()[1]
+        with patch.object(origin, 'port', return_value=free):
+            self.assertIsNone(origin.start(8420)['error'])
+        self.addCleanup(origin.stop)
+        page = self.make(title='Elsewhere', files={'index.html': (
+            '<!DOCTYPE html><body style="background:rgb(200,30,30)"><script>'
+            f'location.href = "http://127.0.0.1:{local.server_address[1]}/private";</script></body>')})
+        with patch.dict(os.environ, {'IMPRINT_ARTIFACTS_THUMBNAIL_BROWSER': test_browser()}):
+            thumbnails.Renderer().step()
+        self.assertEqual(hits, [])
+        found = artifacts.version_of(artifacts.get(page['id']), None)
+        if found['thumbnail']:
+            shot = opened(store.get_file('default', found['thumbnail'])).convert('RGB')
+            self.assertNotIn((0, 0, 255), {colour for _, colour in shot.getcolors(1 << 20)})
 
 
 class DesktopTests(ThumbnailTestCase):
