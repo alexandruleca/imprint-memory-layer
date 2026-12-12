@@ -166,6 +166,22 @@ class PackTests(ArtifactsTestCase):
         self.assertEqual(json.loads(plain[4:4 + length].decode('utf-8')), header)
         self.assertEqual(plain[4 + length:], b''.join(contents[f['path']] for f in header['files']))
 
+    def test_a_version_that_is_not_a_page_carries_the_dashboards_view_of_it_as_its_entry(self):
+        notes = artifacts.create(title='Notes', description=DESCRIPTION, actor=AGENT, kind='document',
+                                 entry='docs/notes.md', files={'docs/notes.md': '# Plans\n\n| a | b |\n|---|---|\n'})
+        header, contents = bundle.unpack(bundle.pack(notes, notes['latest'], None, 0))
+        self.assertEqual((header['kind'], header['entry']), ('document', 'docs/.imprint-view.html'))
+        self.assertEqual([f['path'] for f in header['files']], ['docs/notes.md', 'docs/.imprint-view.html'])
+        view = contents['docs/.imprint-view.html'].decode('utf-8')
+        self.assertIn('<table>', view)
+        self.assertEqual(header['files'][1]['type'], 'text/html; charset=utf-8')
+        # An image's view sits beside it, so its relative address reaches it.
+        shot = artifacts.create(title='Shot', description=DESCRIPTION, actor=AGENT, kind='image', entry='shot.png',
+                                files={'shot.png': PNG})
+        header, contents = bundle.unpack(bundle.pack(shot, shot['latest'], None, 0))
+        self.assertEqual(header['entry'], '.imprint-view.html')
+        self.assertIn('src="shot.png"', contents['.imprint-view.html'].decode('utf-8'))
+
     def test_a_type_a_header_cannot_carry_gives_way_to_the_files_name(self):
         state = self.make_page()
         version = state['versions'][0]

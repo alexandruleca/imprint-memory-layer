@@ -41,7 +41,9 @@ The design below was agreed with the owner on 2026-12-12, in a round of seven qu
 
 - The Version is packed as a 4-byte big-endian header length, a UTF-8 JSON header {format: 1, title, kind, number, entry, expires_at, files: [{path, type, size, sha256}]} and the files' bytes in the header's order.
 - It is encrypted as `imprint-share-1` and a newline (16 bytes), a random 8-byte nonce prefix, then the packed bytes in 65,536-byte chunks, each sealed with AES-256-GCM under the key with the nonce prefix and the chunk's 4-byte big-endian number, and the additional data `0x00`, or `0x01` for the last chunk, so a cut, reordered or extended bundle fails.
-- A bundle is at most 64 MiB; each device that answers builds its own, with its own prefix.
+- `expires_at` is a Unix time in seconds. A bundle whose packed bytes end exactly on a chunk boundary ends with that full chunk, sealed as the last; no empty chunk follows.
+- A Version that is not a page carries the view the dashboard shows of it (a rendered document, diagram, code or image page) as `.imprint-view.html` beside its entry, and the header names that file as the entry, so the viewer only ever serves files; no file of a Version has a path part starting with a dot, so the name is free.
+- A bundle is at most 64 MiB, counted sealed; each device that answers builds its own, with its own prefix. A sealed chunk is 65,552 bytes, so the device splits it across the relay's binary frames.
 
 ### The relay's share mode
 

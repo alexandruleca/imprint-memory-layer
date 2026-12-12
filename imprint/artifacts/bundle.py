@@ -24,12 +24,13 @@ import hashlib
 import json
 import re
 import secrets
+from pathlib import PurePosixPath
 from typing import Iterator
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import files as F
+from . import files as F, render
 from .store import get_file, workspace_name
 
 
@@ -42,6 +43,10 @@ SECRET = 32
 MAX_BUNDLE = 64 * 1024 * 1024
 
 _ID_LABEL = b'imprint-share-v1\x00'
+# A Version that is not a page travels with the view the dashboard shows of
+# it, beside its entry so the view's relative addresses still reach it. No
+# file of a Version has a part starting with a dot, so this name is free.
+VIEW_NAME = '.imprint-view.html'
 _HEAD = len(MAGIC) + PREFIX
 _RECORD = CHUNK + TAG
 _MIDDLE, _LAST = b'\x00', b'\x01'
@@ -112,8 +117,17 @@ def pack(state: dict, version: dict | str, workspace: str | None, expires_at: in
             media = F.media_type(item['path'])
         entries.append({'path': item['path'], 'type': media, 'size': len(data), 'sha256': item['sha256']})
         contents.append(data)
+    entry = found['entry']
+    shown = next((data for item, data in zip(found['files'], contents) if item['path'] == entry), b'')
+    page = render.view(found['kind'], entry, shown, state['title'])
+    if page is not None:
+        data = page.encode('utf-8')
+        entry = str(PurePosixPath(entry).parent / VIEW_NAME).removeprefix('./')
+        entries.append({'path': entry, 'type': 'text/html; charset=utf-8', 'size': len(data),
+                        'sha256': F.digest(data)})
+        contents.append(data)
     header = {'format': FORMAT, 'title': state['title'], 'kind': found['kind'], 'number': found['number'],
-              'entry': found['entry'], 'expires_at': expires_at, 'files': entries}
+              'entry': entry, 'expires_at': expires_at, 'files': entries}
     return _packed(header, contents)
 
 
