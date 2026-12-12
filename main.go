@@ -94,6 +94,8 @@ func main() {
 		cmd.Skills(os.Args[2:])
 	case "tasks":
 		cmd.Tasks(os.Args[2:])
+	case "artifacts":
+		cmd.Artifacts(os.Args[2:])
 	case "uninstall":
 		cmd.Uninstall(os.Args[2:])
 	case "status":
@@ -196,6 +198,9 @@ Usage:
                              fork a built-in skill to change it, reset to bring the built-in back
   imprint tasks [board|list|show|history|create|edit|append|move|tag|assign|link|block|unblock|cancel|release|delete|next|handoff|autonomy|comment|inbox|progress]
                              The workspace's Board of Tasks that agents and you track work with
+  imprint artifacts [list|show|open|export|delete] [--workspace <n>]
+                             What agents made for you to look at: list them, show one's Versions,
+                             open one in the dashboard, export a Version's files (folder or .zip), delete one
   imprint uninstall [-y] [--keep-data]
                              Disconnect clients, stop Imprint processes, remove runtime and memories (--keep-data keeps memories)
   imprint workspace          List workspaces and show active
