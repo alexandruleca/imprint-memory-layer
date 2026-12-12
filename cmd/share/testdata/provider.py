@@ -134,6 +134,8 @@ def links() -> dict[str, dict]:
         'brief': _brief(),
         # Served once, then revoked: 410.
         'revocable': _variant(page, 'revocable', page['bundle'], 'once'),
+        # Served once, then answered by a device that lacks it: 404.
+        'lacking': _variant(page, 'lacking', page['bundle'], 'once-404'),
     }
     for link in found.values():
         link.setdefault('mode', 'serve')
@@ -141,13 +143,13 @@ def links() -> dict[str, dict]:
 
 
 async def answer(ws, req: int, link: dict | None) -> None:
-    if link is not None and link['mode'] == 'once':
-        link['mode'] = 'gone'
+    if link is not None and link['mode'] in ('once', 'once-404'):
+        link['mode'] = 'gone' if link['mode'] == 'once' else 'missing'
         data = link['bundle']
     elif link is not None and link['mode'] == 'brief':
         data = _probe_bundle(link['secret'], int(time.time()) + BRIEF_SECONDS)
     elif link is None or link['mode'] != 'serve':
-        status = 404 if link is None else 410
+        status = 404 if link is None or link['mode'] == 'missing' else 410
         await ws.send(json.dumps({'type': 'head', 'req': req, 'status': status, 'size': 0}))
         await ws.send(json.dumps({'type': 'end', 'req': req}))
         return
