@@ -159,6 +159,17 @@ def _artifact_origin_check() -> tuple[str, bool, str, str]:
     return 'artifacts:origin', True, f'Serving on 127.0.0.1:{port}' if port else 'Not reported by this dashboard', ''
 
 
+def _artifact_thumbnails_check() -> tuple[str, bool, str, str]:
+    """What draws Artifact thumbnails on this device (ADR 0409): a headless
+    Chrome or Edge, else the desktop app while it runs."""
+    from .artifacts.thumbnails import browser_setting
+    from .config_schema import resolve
+    found, detail = browser_setting()
+    named = resolve('artifacts.thumbnail_browser')[0] not in ('auto', 'off')
+    return ('artifacts:thumbnails', found is not None or not named, detail,
+            'Name a Chromium browser that exists, or imprint config reset artifacts.thumbnail_browser.')
+
+
 def report(project_dir: Path, probe_mcp: bool = False) -> dict:
     checks = []
     def check(name, ok, detail, action=''):
@@ -207,6 +218,7 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
             check('qdrant:collections', False, f'Could not list collections: {type(error).__name__}: {error}',
                   f'Check {qdrant_runner._log_file()}.')
     check(*_artifact_origin_check())
+    check(*_artifact_thumbnails_check())
     try:  # Whether agents still search first with the short rules block (ADR 0214).
         from . import search_first
         for row in search_first.comparison():

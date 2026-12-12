@@ -213,6 +213,14 @@ def port(raw):
     return _bounded_integer(raw, 1, 65535)
 
 
+def thumbnail_browser(raw):
+    """``auto``, ``off`` or the path of a Chromium browser (ADR 0409)."""
+    value = str(raw).strip()
+    if value.lower() in ("", "auto", "off"):
+        return value.lower() or "auto"
+    return value
+
+
 def embedding_dimensions(raw):
     return _bounded_integer(raw, 1, 65536)  # Qdrant's largest vector
 
@@ -425,6 +433,11 @@ SETTINGS: list[Setting] = [
     # ── Artifacts (ADR 0407) ──────────────────────────────────
     Setting("artifacts.port",   "IMPRINT_ARTIFACTS_PORT",   8421,             port,
             "Loopback port of the Artifact origin, which serves Artifacts' files sandboxed (1 to 65535)"),
+    Setting("artifacts.thumbnail_browser", "IMPRINT_ARTIFACTS_THUMBNAIL_BROWSER", "auto", thumbnail_browser,
+            "Browser that renders Artifact thumbnails headless: auto finds Chrome or Edge, off leaves them to "
+            "the desktop app, or the path of a Chromium browser (ADR 0409)",
+            choices=(Choice("auto", "Auto", "Chrome or Edge, if installed"),
+                     Choice("off", "Off", "Only the desktop app renders thumbnails, while it runs")), custom=True),
 
     # ── Chunker ───────────────────────────────────────────────
     Setting("chunker.overlap",             "IMPRINT_CHUNK_OVERLAP",        400,   chunk_overlap, "Sliding overlap chars between chunks (0 to 1,000,000)"),

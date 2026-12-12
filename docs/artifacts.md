@@ -112,6 +112,7 @@ Every command takes `--workspace` and `--json`; `delete` is refused inside a Dis
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `artifacts.port` | `8421` | Loopback port of the Artifact origin |
+| `artifacts.thumbnail_browser` | `auto` | Browser that renders thumbnails: `auto` (Chrome or Edge), `off` (the desktop app while it runs), or a Chromium browser's path |
 | `artifacts.sync` | `true` | Exchange Artifacts with paired devices that offer them |
 
 ## Not yet

@@ -115,6 +115,7 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `qdrant.no_spawn` | `false` | Skip auto-spawn (BYO server) |
 | **Artifacts** ([guide](artifacts.md)) | | |
 | `artifacts.port` | `8421` | Loopback port of the Artifact origin, which serves Artifacts' files sandboxed; a port another program holds is reported on the Artifacts page and by `imprint doctor` ([ADR 0407](adr/0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md)) |
+| `artifacts.thumbnail_browser` | `auto` | Browser that renders Artifact thumbnails headless, in the background: `auto` finds Google Chrome or Microsoft Edge (Chromium too on Linux, never a Windows browser from WSL), `off` leaves them to the desktop app while it runs, or the path of a Chromium browser; images are scaled without one ([ADR 0409](adr/0409-each-artifact-version-gets-a-thumbnail-one-device-renders.md)) |
 | **Chunker** | | |
 | `chunker.overlap` | `400` | Sliding overlap chars between chunks (0 to 1,000,000) |
 | `chunker.size_code` | `4000` | Soft target chunk size for code (200 to 1,000,000) |

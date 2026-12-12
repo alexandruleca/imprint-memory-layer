@@ -86,6 +86,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "The loopback port of the Artifact origin, a second address of the dashboard server that serves only Artifacts' files, each sandboxed so a page cannot reach the dashboard or your data. Change it when another program already uses 8421; the dashboard then reports the conflict on the Artifacts page and in `imprint doctor` instead of showing Artifacts. Takes effect when the dashboard server restarts.",
         "example": "8521: when another local development server already listens on 8421.",
     },
+    "artifacts.thumbnail_browser": {
+        "help": "Which browser draws the thumbnails of Artifacts on this device. Each Version without a thumbnail is loaded from the Artifact origin in a headless browser, one at a time in the background, and its top 1280x800 becomes the picture on its card. `auto` uses an installed Google Chrome or Microsoft Edge (Chromium too on Linux); `off` uses none, so only the desktop app draws them, while it runs; a path names the browser to use, such as a Chromium you installed for this. Images need no browser, and thumbnails another device drew arrive with sync. Takes effect within a minute, without a restart.",
+        "example": "\"/opt/chromium/chrome\": on a server without Chrome or Edge, a Chromium kept outside the PATH.",
+    },
     # ── Chunking ─────────────────────────────────────────────────────────
     "chunker.overlap": {
         "help": "How many characters each chunk repeats from the end of the previous one, so text near a split is still found by search; it is limited to a third of the chunk size. More overlap helps recall at chunk edges but stores and embeds more duplicated text. The next index or refresh re-chunks and re-embeds affected sources; the workspace stays compatible.",

@@ -17,10 +17,11 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from . import artifacts, config
-from .artifacts import files as F, origin, search
+from .artifacts import files as F, origin, search, thumbnails
 from .artifacts.store import get_file
 from .tasks import USER
 
@@ -171,6 +172,46 @@ def _searched(shown: list[dict], query: str, ws: str) -> tuple[list[dict], str]:
 def origin_status():
     """Where the Artifact origin serves, or why it does not."""
     return origin.status()
+
+
+@router.get("/thumbnails")
+def thumbnails_status():
+    """What renders thumbnails on this device and how many Versions wait
+    for one (ADR 0409)."""
+    return thumbnails.RENDERER.status()
+
+
+@router.post("/thumbnails/claim")
+def claim_thumbnail():
+    """The next Version for the desktop app to capture, held for it for a
+    minute, and when to ask again: none while this server renders with a
+    browser of its own (ADR 0409). The person's, like every write here."""
+    return thumbnails.RENDERER.claim()
+
+
+@router.post("/thumbnails/{lease}")
+async def deliver_thumbnail(lease: str, request: Request):
+    """The desktop app's capture of the Version it claimed, as a PNG body."""
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > thumbnails.MAX_CAPTURE_BYTES:
+            return JSONResponse({"error": "A capture may hold at most 16 MB"}, status_code=413)
+    try:
+        return {"stored": await run_in_threadpool(thumbnails.RENDERER.deliver, lease, bytes(data))}
+    except (LookupError, ValueError) as error:
+        return _refused(error)
+
+
+@router.post("/thumbnails/{lease}/failed")
+async def thumbnail_failed(lease: str, request: Request):
+    """The desktop app could not capture the Version it claimed."""
+    try:
+        body = await _body(request) if request.headers.get('content-length') not in (None, '0') else {}
+        await run_in_threadpool(thumbnails.RENDERER.fail, lease, str(body.get('reason') or ''))
+    except (LookupError, ValueError) as error:
+        return _refused(error)
+    return {"ok": True}
 
 
 @router.get("/{artifact}")

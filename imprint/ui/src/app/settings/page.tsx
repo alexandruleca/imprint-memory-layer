@@ -50,7 +50,7 @@ const GROUPS: Record<string, { title: string; desc: string; icon: LucideIcon }> 
     desc: "A project's approved .imprint/workspace.json or roots choose an agent session's workspace; this covers the rest.",
     icon: FolderTree,
   },
-  artifacts: { title: "Artifacts", desc: "What agents publish for you to look at: the loopback port that shows Artifacts in a sandbox, and whether they reach your paired devices.", icon: Shapes },
+  artifacts: { title: "Artifacts", desc: "What agents publish for you to look at: the loopback port that shows Artifacts in a sandbox, the browser that draws their thumbnails, and whether they reach your paired devices.", icon: Shapes },
   sync: { title: "Device sync", desc: "What paired devices exchange beyond memories. Recordings travel only between devices that both turned this on.", icon: RefreshCw },
   desktop: { title: "Desktop app", desc: "How the desktop app behaves on this computer while its dashboard is hidden.", icon: AppWindow },
   ui: { title: "Dashboard", desc: "Which dashboard this device shows, simple or advanced, and whether a page's tutorial starts the first time it opens. Neither changes what Imprint stores or does.", icon: LayoutDashboard },
