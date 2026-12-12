@@ -90,6 +90,11 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Which browser draws the thumbnails of Artifacts on this device. Each Version without a thumbnail is loaded from the Artifact origin in a headless browser, one at a time in the background, and its top 1280x800 becomes the picture on its card. `auto` uses an installed Google Chrome or Microsoft Edge (Chromium too on Linux); `off` uses none, so only the desktop app draws them, while it runs; a path names the browser to use, such as a Chromium you installed for this. Images need no browser, and thumbnails another device drew arrive with sync. Takes effect within a minute, without a restart.",
         "example": "\"/opt/chromium/chrome\": on a server without Chrome or Edge, a Chromium kept outside the PATH.",
     },
+    # ── Public links ─────────────────────────────────────────────────────
+    "share.token": {
+        "help": "The share token the operator of the relay your devices sync through gave you. A relay that serves Public links may let only the people it gave a token to share through it; this device then sends the token when it connects to answer for your links, and Share in the dashboard says when a token is missing or the relay refused it. Set it on each device that should answer for your links. It stays on this device: it is never synced and is shown only as its last four characters. Leave it empty for a relay open to every device.",
+        "example": "\"q5Yv3Jx2…\": the 43-character token your relay's operator sent you, when Share says the relay shares links only for holders of its tokens.",
+    },
     # ── Chunking ─────────────────────────────────────────────────────────
     "chunker.overlap": {
         "help": "How many characters each chunk repeats from the end of the previous one, so text near a split is still found by search; it is limited to a third of the chunk size. More overlap helps recall at chunk edges but stores and embeds more duplicated text. The next index or refresh re-chunks and re-embeds affected sources; the workspace stays compatible.",

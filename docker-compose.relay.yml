@@ -10,9 +10,16 @@ services:
     # clients by the X-Forwarded-For that Traefik sends from those private ranges.
     command: ["relay", "--port", "8430", "--trusted-proxy", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"]
     # Public links (docs/docker.md#public-links-on-your-relay): add
-    #   "--public-links", "examplelinks.net"
-    # with a domain of their own, and uncomment the share router below. Compose
-    # reads `$` as a variable, so the rule ends its pattern with `$$`.
+    #   "--public-links", "examplelinks.net",
+    #   "--public-links-tokens", "/run/secrets/share-tokens"
+    # with a domain of their own, uncomment the share-tokens secret here and at
+    # the bottom, and uncomment the share router below. The secret lists a
+    # "<label> <token>" line per person who may share; a Swarm secret cannot
+    # change, so add or remove a person with a new secret (see the docs).
+    # "--public-links-open" instead lets every device share. Compose reads `$`
+    # as a variable, so the rule ends its pattern with `$$`.
+    # secrets:
+    #   - share-tokens
     deploy:
       replicas: 1
       # An update (e.g. a webhook re-pulling :latest) starts the new relay
@@ -40,3 +47,7 @@ services:
 networks:
   traefik-public:
     external: true
+
+# secrets:
+#   share-tokens:
+#     file: ./share-tokens

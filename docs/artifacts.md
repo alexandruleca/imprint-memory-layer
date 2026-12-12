@@ -95,6 +95,9 @@ A **Public link** shows one Version to people without Imprint, for a time you ch
 
 The link is `https://<id>.<share host>/#<key>`.
 The share host belongs to the relay your devices sync through, which serves Public links only when its operator starts it with `--public-links` (see [Docker](docker.md#public-links-on-your-relay)); otherwise Share says why it cannot make a link.
+A relay whose operator lets only the people they give a share token share through it ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)) needs yours on each device that should answer for your links: `imprint config set share.token <token>`, or Settings → Public links.
+The token stays on that device: it is never synced, and Imprint shows only its last four characters.
+Share says when the relay asks for a token and none is set, and when it refused the one set; a device whose token the relay refuses tries again once a minute, so a token the operator lists again works without a restart.
 
 How a visitor's page reaches them:
 

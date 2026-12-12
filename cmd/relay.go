@@ -121,6 +121,8 @@ func Relay(args []string, version string) {
 	ga4ID := ""
 	privacyURL := ""
 	publicLinks := ""
+	tokensFile := ""
+	openLinks := false
 	for i, arg := range args {
 		if arg == "--port" && i+1 < len(args) {
 			p, err := strconv.Atoi(args[i+1])
@@ -151,6 +153,18 @@ func Relay(args []string, version string) {
 			}
 			publicLinks = host
 		}
+		if arg == "--public-links-tokens" {
+			if i+1 >= len(args) || args[i+1] == "" {
+				output.Fail("--public-links-tokens takes the file that lists a share token per person")
+			}
+			tokensFile = args[i+1]
+		}
+		if arg == "--public-links-open" {
+			openLinks = true
+		}
+	}
+	if err := checkPublicLinksAccess(publicLinks, tokensFile, openLinks); err != nil {
+		output.Fail(err.Error())
 	}
 	if ga4ID != "" && !ga4IDPattern.MatchString(ga4ID) {
 		output.Fail("--ga4-id takes a GA4 measurement ID such as G-XXXXXXXXXX")
@@ -168,7 +182,18 @@ func Relay(args []string, version string) {
 		}
 	}()
 
-	handler := relayServer(version, relayPageFor(ga4ID, privacyURL), publicLinks)
+	var share *shareRelay
+	if publicLinks != "" {
+		share = newShareRelay(publicLinks)
+	}
+	if tokensFile != "" {
+		access, err := loadShareAccess(tokensFile)
+		if err != nil {
+			output.Fail("--public-links-tokens: " + err.Error())
+		}
+		share.access = access
+	}
+	handler := relayServer(version, relayPageFor(ga4ID, privacyURL), share)
 
 	addr := fmt.Sprintf("0.0.0.0:%d", port)
 	fmt.Println()
@@ -181,8 +206,15 @@ func Relay(args []string, version string) {
 	if len(relayTrustedProxies) > 0 {
 		fmt.Printf("  Counts clients by X-Forwarded-For from %d trusted proxy range(s)\n", len(relayTrustedProxies))
 	}
-	if publicLinks != "" {
+	if share != nil {
 		fmt.Printf("  Forwards Public links at https://<id>.%s/ to the devices that announce them\n", publicLinks)
+		if share.access == nil {
+			fmt.Printf("  Lets every device that connects share Public links (--public-links-open)\n")
+		} else {
+			fmt.Printf("  Lets devices share Public links with the %s in %s\n",
+				shareTokenLabels(share.access.tokens), tokensFile)
+			go share.watchTokens(shareTokensCheck, nil)
+		}
 	}
 	fmt.Println()
 
@@ -196,21 +228,21 @@ func Relay(args []string, version string) {
 	}
 }
 
-// relayServer is the relay's whole HTTP side. Without publicLinks it serves
+// relayServer is the relay's whole HTTP side. Without share it serves
 // /health, the browser page and the sync rooms; with it, also the share
 // provider path and the share host's names (ADR 0412).
-func relayServer(version string, page []byte, publicLinks string) http.Handler {
-	mux := relayMux(version, page, publicLinks)
-	if publicLinks == "" {
+func relayServer(version string, page []byte, share *shareRelay) http.Handler {
+	mux := relayMux(version, page, share)
+	if share == nil {
 		return mux
 	}
-	return newShareRelay(publicLinks).handler(mux)
+	return share.handler(mux)
 }
 
 // relayMux serves /health, the browser page and the sync rooms.
-func relayMux(version string, page []byte, publicLinks string) *http.ServeMux {
+func relayMux(version string, page []byte, share *shareRelay) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/health", relayHealthFor(version, publicLinks))
+	mux.HandleFunc("/health", relayHealthFor(version, share))
 	mux.HandleFunc("/", relayHandler(page))
 	return mux
 }
@@ -274,11 +306,16 @@ func serveRelayPage(w http.ResponseWriter, r *http.Request, page []byte) {
 // relayHealth reports liveness, the running release (a deploy waits for it),
 // the number of open rooms and the sessions relayed since the relay started.
 // Any origin may read it: the Imprint website shows it live.
-func relayHealth(version string) http.HandlerFunc { return relayHealthFor(version, "") }
+func relayHealth(version string) http.HandlerFunc { return relayHealthFor(version, nil) }
 
 // relayHealthFor adds the share host when the relay serves Public links:
-// devices offer links only through a relay that reports one.
-func relayHealthFor(version, publicLinks string) http.HandlerFunc {
+// devices offer links only through a relay that reports one. Beside it,
+// whether sharing takes a token from the operator (ADR 0413).
+func relayHealthFor(version string, share *shareRelay) http.HandlerFunc {
+	publicLinks, access := "", ""
+	if share != nil {
+		publicLinks, access = share.host, share.accessMode()
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		roomsMu.Lock()
 		count := len(rooms)
@@ -292,7 +329,8 @@ func relayHealthFor(version, publicLinks string) http.HandlerFunc {
 			Sessions    int64     `json:"sessions"`
 			Since       time.Time `json:"since"`
 			PublicLinks string    `json:"public_links,omitempty"`
-		}{"ok", version, count, relayedSessions.Load(), relayStarted, publicLinks})
+			Access      string    `json:"public_links_access,omitempty"`
+		}{"ok", version, count, relayedSessions.Load(), relayStarted, publicLinks, access})
 	}
 }
 

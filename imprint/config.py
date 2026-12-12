@@ -110,6 +110,13 @@ def hub_token() -> str | None:
     return _get("huggingface.token") or None
 
 
+def share_token() -> str:
+    """The share token this device presents to its relay for Public links
+    (ADR 0413), or "" when none is set. Resolved on every call, so a token
+    saved in the dashboard applies at the share provider's next connection."""
+    return _get("share.token") or ""
+
+
 # ── Local model runtime ────────────────────────────────────────
 CPU_THREADS = _get("model.threads") or max(1, (os.cpu_count() or 2) // 2)
 GPU_DEVICE = _get("model.gpu_device")

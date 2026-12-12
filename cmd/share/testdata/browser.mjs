@@ -1,7 +1,8 @@
 // The Public link viewer in a real browser (ADR 0412): the relay binary on
-// loopback with --public-links share.localhost:<port>, provider.py as the
-// person's device, and Chromium, for which http://*.localhost is a secure
-// context, so service workers and WebCrypto run without TLS.
+// loopback with --public-links share.localhost:<port> --public-links-open,
+// provider.py as the person's device, and Chromium, for which
+// http://*.localhost is a secure context, so service workers and WebCrypto
+// run without TLS.
 //
 //   go build -o /tmp/imprint . &&
 //   node cmd/share/testdata/browser.mjs --relay /tmp/imprint --python .venv/bin/python \
@@ -82,7 +83,8 @@ process.on('exit', () => children.forEach((child) => child.kill()));
 
 let browser;
 try {
-  const relay = start(options.relay, ['relay', '--port', String(port), '--public-links', host], 'relay');
+  const relay = start(options.relay, ['relay', '--port', String(port), '--public-links', host, '--public-links-open'],
+    'relay');
   relay.stdout.on('data', (data) => writeFileSync(join(out, 'relay.log'), data, {flag: 'a'}));
   const health = await waitFor('the relay', async () => (await fetch(`http://127.0.0.1:${port}/health`)).json());
   check('/health reports the share host', health.public_links === host, JSON.stringify(health));

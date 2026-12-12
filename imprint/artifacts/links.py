@@ -11,6 +11,8 @@ device that answers.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import http.client
 import json
 import logging
@@ -19,6 +21,7 @@ import threading
 import time
 import urllib.request
 
+from .. import config
 from ..tasks.actors import SYSTEM, USER, _actor
 from .bundle import b64, link_id, new_secrets
 from .state import version_of
@@ -26,6 +29,10 @@ from .store import append, artifact_ref, events, has_file, project, reading, \
     remove_unneeded, state_of, states, uid_of, workspace_name, writing
 
 log = logging.getLogger(__name__)
+# The share connections' own logger, never at DEBUG: there websockets logs
+# every request header, the share token's Authorization among them.
+SOCKET_LOG = logging.getLogger('imprint.artifacts.share_socket')
+SOCKET_LOG.setLevel(logging.INFO)
 
 DEFAULT_HOURS = 24
 MAX_HOURS = 7 * 24
@@ -46,9 +53,19 @@ SHARE_HOST = re.compile(r'(?=[^:]{1,253}(?::|$))(?:localhost|[a-z0-9](?:[a-z0-9-
                         r'(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)'
                         r'(?::(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?')
 
-_hosts: dict[str, tuple[float, str | None, str]] = {}  # each relay's last answer
+_hosts: dict[str, tuple[float, str | None, str, str]] = {}  # each relay's last answer, with its access
 _failed: dict[str, tuple[float, str]] = {}  # when each relay last did not answer, and why
+# Each relay's last answer to this device's share token (ADR 0413): the
+# token's SHA-256, never the token, and whether the relay took it.
+_verdicts: dict[str, tuple[bytes, bool]] = {}
 _hosts_lock = threading.Lock()
+
+# Shown as plain text by the dashboard's Share.
+TOKEN_MISSING = ("Your relay shares Public links only for people its operator gave a share token: ask them for "
+                 "one, then set it on this device in Settings, Public links, or with "
+                 "imprint config set share.token <token>")
+TOKEN_REFUSED = ("Your relay refused this device's share token: ask its operator for a current one, then set it "
+                 "in Settings, Public links, or with imprint config set share.token <token>")
 
 
 class Unavailable(RuntimeError):
@@ -85,32 +102,116 @@ def health_url(relay) -> str:
     return f'{"https" if relay.scheme == "wss" else "http"}://{relay.host}/health'
 
 
-def _asked(url: str) -> tuple[str | None, str, bool]:
-    """The share host a relay reports, or None and why not, and whether the
-    relay answered at all."""
+def _asked(url: str) -> tuple[str | None, str, bool, str]:
+    """The share host a relay reports, or None and why not, whether the
+    relay answered at all, and who may share through it: ``token`` when only
+    holders of its operator's tokens may (ADR 0413), else ``open``."""
     try:
         request = urllib.request.Request(url, headers={'Accept': 'application/json'})
         with urllib.request.urlopen(request, timeout=HEALTH_TIMEOUT) as response:  # noqa: S310 - a relay the person paired through
             body = json.loads(response.read(64 * 1024))
     except (OSError, ValueError, http.client.HTTPException) as error:
-        return None, f'Your relay did not answer ({error})', False
+        return None, f'Your relay did not answer ({error})', False, 'open'
     host = body.get('public_links') if isinstance(body, dict) else None
+    # A relay built before ADR 0413 reports no access and takes every device.
+    access = 'token' if isinstance(body, dict) and body.get('public_links_access') == 'token' else 'open'
     if isinstance(host, str) and host:
         host = host.lower()
         if SHARE_HOST.fullmatch(host):
-            return host, '', True
-        return None, f"Your relay reports the share host {host[:80]!r}, which is not a host name", True
-    return None, "Your relay does not serve Public links: its operator starts it with --public-links <share host>", True
+            return host, '', True, access
+        return None, f"Your relay reports the share host {host[:80]!r}, which is not a host name", True, access
+    return None, "Your relay does not serve Public links: its operator starts it with --public-links <share host>", True, access
 
 
-def share_relay(workspace: str | None = None, *, fresh: bool = False) -> tuple[object | None, str | None, str]:
+def share_url(relay) -> str:
+    """Where a device's share provider connects to the relay."""
+    return f'{relay.scheme}://{relay.host}/_share'
+
+
+def share_headers(token: str | None = None) -> dict[str, str]:
+    """The headers of a share connection: the device's share token, when it
+    has one. Never an Origin: the relay refuses web pages."""
+    token = config.share_token() if token is None else token
+    return {'Authorization': f'Bearer {token}'} if token else {}
+
+
+def _digest(token: str) -> bytes:
+    return hashlib.sha256(token.encode()).digest()
+
+
+def token_verdict(relay, token: str, accepted: bool) -> None:
+    """Record whether the relay took this device's share token, as a share
+    connection or a check found it."""
+    if not token:
+        return
+    with _hosts_lock:
+        _verdicts[health_url(relay)] = (_digest(token), accepted)
+
+
+def _verdict(relay, token: str) -> bool | None:
+    with _hosts_lock:
+        kept = _verdicts.get(health_url(relay))
+    if kept is None or not hmac.compare_digest(kept[0], _digest(token)):
+        return None  # never asked, or asked about another token
+    return kept[1]
+
+
+def _check_token(relay, token: str) -> bool | None:
+    """Ask the relay whether it takes the token: a share connection that
+    closes as soon as it opens. None when the relay could not be asked."""
+    from websockets.exceptions import InvalidStatus, WebSocketException
+    from websockets.sync.client import connect
+    try:
+        with connect(share_url(relay), additional_headers=share_headers(token), open_timeout=HEALTH_TIMEOUT,
+                     close_timeout=2, compression=None, max_size=64 * 1024, logger=SOCKET_LOG):
+            pass
+    except InvalidStatus as error:
+        if error.response.status_code == 401:
+            return False
+        log.info('Could not check the share token with %s: HTTP %s', relay, error.response.status_code)
+        return None
+    except (OSError, TimeoutError, WebSocketException) as error:
+        log.info('Could not check the share token with %s: %s', relay, error)
+        return None
+    return True
+
+
+def _token_problem(relay, access: str, token: str, *, check: bool, fresh: bool) -> str:
+    """Why this device cannot share through a relay that serves Public
+    links, or '': a relay that asks for a token has none from this device,
+    or refused it. ``check`` asks the relay about a token it has not
+    answered for yet, or again when ``fresh``."""
+    if access != 'token':
+        return ''
+    if not token:
+        return TOKEN_MISSING
+    verdict = _verdict(relay, token)
+    if check and (verdict is None or fresh):
+        checked = _check_token(relay, token)
+        if checked is not None:
+            token_verdict(relay, token, checked)
+            verdict = checked
+    return TOKEN_REFUSED if verdict is False else ''
+
+
+def share_relay(workspace: str | None = None, *, fresh: bool = False,
+                answering: bool = False) -> tuple[object | None, str | None, str]:
     """The first relay this device syncs the workspace through that serves
-    Public links and its share host, or (None, None, why there is none)."""
+    Public links to it, and its share host, or (None, None, why there is
+    none). A relay that asks for a share token serves this device only with
+    one it took (ADR 0413).
+
+    ``answering`` is the share provider asking which relay to answer
+    through: it falls back to a relay that refused the token, so that its
+    connections, spaced out, notice when the operator lists the token again;
+    and it leaves checking the token to those connections."""
     ws = workspace_name(workspace)
     relays = _relays(ws)
     if not relays:
         return None, None, 'Public links go through the relay your devices sync with; pair a device first'
     reason = ''
+    refused = None
+    token = config.share_token()
     now = time.monotonic()
     for relay in relays:
         url = health_url(relay)
@@ -118,18 +219,26 @@ def share_relay(workspace: str | None = None, *, fresh: bool = False) -> tuple[o
             cached, failed = _hosts.get(url), _failed.get(url)
         due = cached is None or now - cached[0] > HOST_TTL
         if fresh or (due and (failed is None or now - failed[0] > HOST_RETRY)):
-            host, why, answered = _asked(url)
+            host, why, answered, access = _asked(url)
             with _hosts_lock:
                 if answered:
-                    cached = _hosts[url] = (now, host, why)
+                    cached = _hosts[url] = (now, host, why, access)
                     _failed.pop(url, None)
                 else:
                     failed = _failed[url] = (now, why)
         # A relay that does not answer now keeps what it last said: a moment
         # offline must not withdraw every link it serves (ADR 0412).
         if cached is not None and cached[1]:
-            return relay, cached[1], ''
+            why = _token_problem(relay, cached[3], token, check=not answering, fresh=fresh)
+            if not why:
+                return relay, cached[1], ''
+            if why == TOKEN_REFUSED and refused is None:
+                refused = (relay, cached[1])
+            reason = reason or why
+            continue
         reason = reason or (cached[2] if cached is not None else failed[1] if failed is not None else '')
+    if answering and refused is not None:
+        return refused[0], refused[1], ''
     return None, None, reason
 
 

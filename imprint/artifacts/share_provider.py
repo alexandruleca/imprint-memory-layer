@@ -72,7 +72,7 @@ def wanted(now: float | None = None) -> dict[tuple, dict[str, dict]]:
             held = links.answerable(workspace, None, now)
             if not held:
                 continue  # no relay is asked while there is nothing to answer for
-            relay, host, _ = links.share_relay(workspace)
+            relay, host, _ = links.share_relay(workspace, answering=True)
         except (OSError, sqlite3.Error, ValueError, LookupError) as error:
             log.warning('Public links of workspace %s are not answered now: %s', workspace, error)
             continue
@@ -134,10 +134,12 @@ class Provider:
         # link while it packs, and for PACKED_FOR after, share one read.
         self._packed: dict[str, tuple[float, asyncio.Future]] = {}
         self._sync = asyncio.Lock()
+        # Seconds until the next connection after one ends or fails.
+        self.retry = 1.0
 
     @property
     def url(self) -> str:
-        return f'{self.relay.scheme}://{self.relay.host}/_share'
+        return links.share_url(self.relay)
 
     async def set_links(self, found: dict[str, dict]) -> None:
         self.links = found
@@ -173,19 +175,33 @@ class Provider:
             self._announced = want
 
     async def run(self) -> None:
-        delay = 1.0
         while True:
+            # Read at each connection, so a token set in the dashboard applies
+            # at the next one (ADR 0413).
+            token = config.share_token()
             try:
                 # No Origin: the relay refuses one, so no web page can answer for a link.
                 # Sealed bundles do not compress.
-                async with ws_connect(self.url, max_size=SOCKET_LIMIT, max_queue=32, close_timeout=2,
-                                      compression=None) as ws:
+                async with ws_connect(self.url, additional_headers=links.share_headers(token), max_size=SOCKET_LIMIT,
+                                      max_queue=32, close_timeout=2, compression=None,
+                                      logger=links.SOCKET_LOG) as ws:
+                    links.token_verdict(self.relay, token, True)
                     self._ws, self._announced = ws, set()
                     await self._announce()
-                    delay = 1.0
+                    self.retry = 1.0
                     async for message in ws:
                         if isinstance(message, str):
                             self._handle(message)
+            except websockets.exceptions.InvalidStatus as error:
+                if error.response.status_code != 401:
+                    log.info('The relay %s refused the share connection: HTTP %s', self.relay,
+                             error.response.status_code)
+                else:
+                    # The dashboard's Share says why; asking again soon would not change the answer.
+                    links.token_verdict(self.relay, token, False)
+                    log.warning('The relay %s %s; Public links wait for a token it lists', self.relay,
+                                'refused this device\'s share token' if token else 'asks for a share token')
+                    self.retry = RETRY_MAX
             except (OSError, websockets.exceptions.WebSocketException, TimeoutError) as error:
                 log.info('The share connection to %s ended: %s', self.relay, error)
             except Exception:  # a defect must not end this relay's answers until the next restart
@@ -196,8 +212,8 @@ class Provider:
                     task.cancel()
                 self._answers.clear()
                 self._cancelled.clear()
-            await asyncio.sleep(delay)
-            delay = min(delay * 2, RETRY_MAX)
+            await asyncio.sleep(self.retry)
+            self.retry = min(self.retry * 2, RETRY_MAX)
 
     def _handle(self, message: str) -> None:
         try:

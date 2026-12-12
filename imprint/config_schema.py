@@ -221,6 +221,19 @@ def thumbnail_browser(raw):
     return value
 
 
+_SHARE_TOKEN = re.compile(r"[A-Za-z0-9_-]{32,512}")
+
+
+def share_token(raw):
+    """Empty, or a relay operator's share token: 32 to 512 base64url
+    characters (ADR 0413). The message never repeats the value: it is a
+    secret."""
+    value = str(raw).strip()
+    if value and not _SHARE_TOKEN.fullmatch(value):
+        raise ValueError("a share token is 32 to 512 letters, digits, - and _, as the relay's operator gave it")
+    return value
+
+
 def embedding_dimensions(raw):
     return _bounded_integer(raw, 1, 65536)  # Qdrant's largest vector
 
@@ -438,6 +451,11 @@ SETTINGS: list[Setting] = [
             "the desktop app, or the path of a Chromium browser (ADR 0409)",
             choices=(Choice("auto", "Auto", "Chrome or Edge, if installed"),
                      Choice("off", "Off", "Only the desktop app renders thumbnails, while it runs")), custom=True),
+
+    # ── Public links (ADR 0413) ───────────────────────────────
+    Setting("share.token",      "IMPRINT_SHARE_TOKEN",      "",               share_token,
+            "Share token from your relay's operator, which lets this device answer for Public links through it",
+            secret=True),
 
     # ── Chunker ───────────────────────────────────────────────
     Setting("chunker.overlap",             "IMPRINT_CHUNK_OVERLAP",        400,   chunk_overlap, "Sliding overlap chars between chunks (0 to 1,000,000)"),

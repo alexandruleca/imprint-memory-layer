@@ -259,9 +259,32 @@ It forwards each visitor's encrypted request to the sharing person's device and 
 2. **Point a wildcard at the relay**: `*.examplelinks.net` to the relay's address.
    Each link uses two names, `<id>.examplelinks.net` (the viewer) and `<id>-p.examplelinks.net` (the page), both one label deep.
 3. **Get a wildcard certificate** for `*.examplelinks.net`, which needs a DNS challenge.
-4. **Start the relay with `--public-links examplelinks.net`**; `/health` then reports `"public_links": "examplelinks.net"`, and devices that sync through the relay offer Public links.
+4. **Decide who may share** through it, since you answer for every page on the domain ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)).
+   Give each person a token of their own, so you can withdraw one without re-issuing the others:
+
+   ```bash
+   python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+   ```
+
+   List the tokens in a file, one person per line, `<label> <token>`; the label is how the relay's log names the person:
+
+   ```text
+   # Public links on examplelinks.net
+   alex  q5Yv3Jx2mWnR8sKdT0bLhPzA7uEgC1oFiN4yVwX6eQ9
+   maria Zk8_Ue2-Wq5Lr1Xc9Vb3Nm7Ah0Sd4Fg6Jh2Kl8Pt1Qy
+   ```
+
+   Keep the file out of the command line and the image: mount it as a Docker secret, as [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml) shows commented out, and pass `--public-links-tokens /run/secrets/share-tokens`.
+   The relay runs as the image's `imprint` user, so the file must be readable by it; Swarm secrets are, by default.
+   Each person sets their token on every device that should answer for their links: `imprint config set share.token <token>`, or Settings → Public links.
+   To let every device that syncs through the relay share instead, pass `--public-links-open`; with neither flag the relay refuses to start.
+5. **Start the relay with `--public-links examplelinks.net`** and the access flag; `/health` then reports `"public_links": "examplelinks.net"` and `"public_links_access": "token"` (or `"open"`), and devices that sync through the relay, with a token it lists when it asks for one, offer Public links.
    Devices connect to `/_share` on the relay's usual address, so the sync host's proxy needs nothing new.
-5. **Stream responses through the proxy**: a Version can be up to 64 MiB, a visitor's request waits up to two minutes for a device, and buffering a whole response first delays every visitor.
+6. **Stream responses through the proxy**: a Version can be up to 64 MiB, a visitor's request waits up to two minutes for a device, and buffering a whole response first delays every visitor.
+
+**Adding or removing a person.** The relay reads the tokens file again whenever its modification time changes, and closes the connections of a token that left it; the person's devices then get 401 and Share tells them the relay refused their token.
+A file bind-mounted from the host (`docker compose`'s `secrets: file:`, or a volume) can be edited in place, without a restart; write it in place (`cat > share-tokens`), since an editor that saves by renaming leaves the container reading the old file.
+A Swarm secret cannot change: create the new list as a new secret (`docker secret create share-tokens-2 ./share-tokens`) and swap it in with `docker service update --secret-rm <current secret> --secret-add source=share-tokens-2,target=share-tokens <relay service>`, which restarts the relay; devices reconnect within a minute.
 
 Caddy, with a DNS provider module for the wildcard certificate:
 
@@ -311,7 +334,8 @@ Every share response says `Cache-Control: no-store, no-transform`, so Cloudflare
   tails the FastAPI / Qdrant output.
 - **imprint-relay** — healthcheck hits `GET /health` (returns
   `{"status":"ok","version":"vX.Y.Z","rooms":N,"sessions":N,"since":"<start time>"}`,
-  and `"public_links":"<share host>"` when the relay serves Public links).
+  and `"public_links":"<share host>"` with `"public_links_access":"token"` or `"open"`
+  when the relay serves Public links).
 
 ## Building from source
 

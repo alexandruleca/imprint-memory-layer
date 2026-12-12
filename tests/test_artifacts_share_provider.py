@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from unittest.mock import patch
 
@@ -25,15 +26,27 @@ class FakeRelay:
     """Accepts share connections on /_share and keeps the latest; reads
     nothing until asked."""
 
-    def __init__(self):
+    def __init__(self, token=None):
         self.ws = None
         self.connections = 0
         self.connected = asyncio.Event()
         self.closed = asyncio.Event()
         self.origins = []
         self.req = 0
+        # With a token, upgrades without "Bearer <token>" get 401, as from
+        # a relay that asks for its operator's tokens (ADR 0413).
+        self.token = token
+        self.authorizations = []
+        self.refused = asyncio.Event()
 
     async def __aenter__(self):
+        def check(connection, request):
+            self.authorizations.append(request.headers.get('Authorization'))
+            if self.token is not None and request.headers.get('Authorization') != f'Bearer {self.token}':
+                self.refused.set()
+                return connection.respond(401, 'no listed share token\n')
+            return None
+
         async def handler(ws):
             self.origins.append(ws.request.headers.get('Origin'))
             assert ws.request.path == '/_share', ws.request.path
@@ -42,7 +55,11 @@ class FakeRelay:
             self.connected.set()
             await ws.wait_closed()
             self.closed.set()
-        self.server = await serve(handler, '127.0.0.1', 0, max_queue=1, max_size=None, compression=None)
+        # The relay's side of the log is not this device's: only the device's is checked for tokens.
+        quiet = logging.getLogger('test.fake_relay')
+        quiet.setLevel(logging.INFO)
+        self.server = await serve(handler, '127.0.0.1', 0, max_queue=1, max_size=None, compression=None,
+                                  process_request=check, logger=quiet)
         self.relay = sync_ws.Relay('ws', f'127.0.0.1:{self.server.sockets[0].getsockname()[1]}')
         return self
 
@@ -330,6 +347,54 @@ class ProviderTests(ProviderTestCase):
                 await asyncio.gather(task, return_exceptions=True)
 
         self.run_async(scenario())
+
+
+class ShareTokenTests(ProviderTestCase):
+    TOKEN = 'q5Yv3Jx2mWnR8sKdT0bLhPzA7uEgC1oFiN4yVwX6eQ9'
+
+    def test_the_provider_sends_its_token_and_waits_after_a_refusal(self):
+        from imprint import config_schema
+        _, created = self.make_shared()
+        proof = links.secrets_of('default', created['link'])['proof']
+
+        async def scenario():
+            async with FakeRelay() as open_relay:
+                provider = share_provider.Provider(open_relay.relay, HOST, {})
+                await provider.set_links(self.items())
+                task = asyncio.create_task(provider.run())
+                await asyncio.wait_for(open_relay.connected.wait(), 10)
+                self.assertEqual(open_relay.authorizations, [None])  # none set, none sent
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+            config_schema.set_value('share.token', self.TOKEN)
+            async with FakeRelay(token=self.TOKEN) as relay:
+                provider = share_provider.Provider(relay.relay, HOST, {})
+                await provider.set_links(self.items())
+                task = asyncio.create_task(provider.run())
+                await asyncio.wait_for(relay.connected.wait(), 10)
+                self.assertEqual(relay.authorizations, [f'Bearer {self.TOKEN}'])
+                self.assertEqual(await relay.frame(), {'type': 'announce', 'proofs': [proof]})
+                self.assertIs(links._verdict(relay.relay, self.TOKEN), True)
+                # The operator withdraws the token: the connection ends and the next one is refused.
+                relay.token = 'Zk8_Ue2-Wq5Lr1Xc9Vb3Nm7Ah0Sd4Fg6Jh2Kl8Pt1Qy'
+                await relay.ws.close(1008, "the relay's operator withdrew this share token")
+                await asyncio.wait_for(relay.refused.wait(), 10)
+                for _ in range(100):
+                    if links._verdict(relay.relay, self.TOKEN) is False:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertIs(links._verdict(relay.relay, self.TOKEN), False)
+                self.assertEqual(provider.retry, share_provider.RETRY_MAX)  # not asked again for a minute
+                self.assertEqual(relay.connections, 1)
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        # Every logger at DEBUG: websockets would log the request's headers.
+        with self.assertLogs(level='DEBUG') as logs:
+            self.run_async(scenario())
+        self.assertTrue(any('refused this device' in line for line in logs.output), logs.output)
+        self.assertNotIn(self.TOKEN, '\n'.join(logs.output))
 
 
 class WantedTests(ProviderTestCase):
