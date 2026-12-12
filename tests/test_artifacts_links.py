@@ -253,6 +253,10 @@ class SyncTests(LinksTestCase):
             variant(data={'expires_at': shared['recorded_at'] - 1}),     # already over
             variant(data={'expires_at': float('inf')}),
             variant(data={'expires_at': '2027-01-01'}),
+            variant(data={'expires_at': 2 ** 1100}),                     # math.isfinite would raise
+            variant(recorded_at=2 ** 1100),
+            variant(data={'host': 'share.example.'}),
+            variant(data={'host': 'share.example:65536'}),
             variant(unshared, actor='agent'),
             variant(unshared, data={'reason': 'bored'}),
             variant(unshared, data={'link': 'A' * 24}),
@@ -264,6 +268,16 @@ class SyncTests(LinksTestCase):
         stats = artifact_sync.import_records(others + broken, 'peer')
         self.assertEqual(stats['skipped'], len(broken))
         self.assertEqual(artifacts.get(self.state['id'], 'peer')['links'], [])
+
+    def test_a_link_through_a_relay_on_this_computer_and_its_expiry_reach_the_other_device(self):
+        created = links.create(self.state['id'], None, 1, host='localhost:8443')
+        self.assertTrue(created['url'].startswith(f'http://{created["link"]}.localhost:8443/#'))
+        links.end_expired('default', now=created['expires_at'] + 1)
+        stats = artifact_sync.import_records(self.records(), 'peer')
+        self.assertEqual(stats['skipped'], 0)
+        [link] = artifacts.get(self.state['id'], 'peer')['links']
+        self.assertEqual((link['host'], link['ended']['reason'], link['ended']['by']['kind']),
+                         ('localhost:8443', 'expired', 'system'))
 
     def test_a_shared_event_written_locally_by_anyone_but_the_person_lists_no_link(self):
         # A store holding such an event (an older release, a hand edit) still
@@ -332,6 +346,35 @@ class ShareHostTests(LinksTestCase):
             created = links.create(self.state['id'])
             self.assertTrue(created['url'].startswith(f'https://{created["link"]}.share.example/#'))
 
+    def test_only_a_host_every_device_takes_is_used(self):
+        for reported, expected in (('Share.Example', 'share.example'), ('localhost:8443', 'localhost:8443'),
+                                   ('share.example.', None), ('share example', None), ('share.example:0', None),
+                                   ('x', None), (['share.example'], None)):
+            with self.subTest(reported=reported):
+                links._hosts.clear()
+                with patch.object(links, '_relays', return_value=[self.serve({'public_links': reported})]):
+                    host, why = links.share_host('default')
+                self.assertEqual(host, expected)
+                if expected is None and isinstance(reported, str):
+                    self.assertIn('not a host name', why)
+
+    def test_a_relay_that_answers_something_other_than_http_says_so(self):
+        import socket
+        listener = socket.socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen()
+        self.addCleanup(listener.close)
+
+        def garbage():
+            connection, _ = listener.accept()
+            with connection:
+                connection.recv(1024)
+                connection.sendall(b'\x15\x03\x01\x00\x02\x02\x46')  # a TLS alert, not HTTP
+        threading.Thread(target=garbage, daemon=True).start()
+        host, why = links._asked(f'http://127.0.0.1:{listener.getsockname()[1]}/health')
+        self.assertIsNone(host)
+        self.assertIn('did not answer', why)
+
     def test_an_answer_is_trusted_for_ten_minutes_unless_asked_afresh(self):
         url = 'https://relay.example/health'
         with patch.object(links, '_relays', return_value=[url]), \
@@ -358,7 +401,7 @@ class ApiTests(LinksTestCase):
         self.app = app
         self.client = dashboard_client(app)
         patcher = patch.object(links, 'share_host', return_value=(HOST, ''))
-        patcher.start()
+        self.share_host = patcher.start()
         self.addCleanup(patcher.stop)
 
     def test_the_person_shares_lists_and_revokes_with_the_dashboard_secret(self):
@@ -413,5 +456,7 @@ class ApiTests(LinksTestCase):
             self.assertEqual(asked.json()['host'], None)
         self.assertEqual(self.client.get('/api/artifacts/links/share-host').json(),
                          {'host': HOST, 'reason': '', 'default_hours': 24, 'max_hours': 168})
+        links.share_host.side_effect = ValueError('Unknown workspace: gone')
+        self.assertEqual(self.client.get('/api/artifacts/links/share-host?workspace=gone').status_code, 400)
         self.assertEqual(self.events(kind='shared'), [])
 

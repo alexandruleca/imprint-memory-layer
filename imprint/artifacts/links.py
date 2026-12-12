@@ -11,8 +11,10 @@ device that answers.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
+import re
 import threading
 import time
 import urllib.request
@@ -30,6 +32,14 @@ MAX_HOURS = 7 * 24
 # How long a relay's answer to whether it serves Public links is trusted.
 HOST_TTL = 600.0
 HEALTH_TIMEOUT = 5.0
+
+# A share host as a relay reports it and a link event carries it: a
+# lower-case DNS name of at least two labels, or localhost for a relay on
+# this computer, with an optional port. Sync refuses any other form, so a
+# link is only ever made for a host every device takes (ADR 0412).
+SHARE_HOST = re.compile(r'(?=[^:]{1,253}(?::|$))(?:localhost|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+                        r'(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)'
+                        r'(?::(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?')
 
 _hosts: dict[str, tuple[float, str | None, str]] = {}
 _hosts_lock = threading.Lock()
@@ -72,11 +82,14 @@ def _asked(url: str) -> tuple[str | None, str]:
         request = urllib.request.Request(url, headers={'Accept': 'application/json'})
         with urllib.request.urlopen(request, timeout=HEALTH_TIMEOUT) as response:  # noqa: S310 - a relay the person paired through
             body = json.loads(response.read(64 * 1024))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         return None, f'Your relay did not answer ({error})'
     host = body.get('public_links') if isinstance(body, dict) else None
     if isinstance(host, str) and host:
-        return host.lower(), ''
+        host = host.lower()
+        if SHARE_HOST.fullmatch(host):
+            return host, ''
+        return None, f"Your relay reports the share host {host[:80]!r}, which is not a host name"
     return None, "Your relay does not serve Public links: its operator starts it with --public-links <share host>"
 
 
@@ -108,7 +121,8 @@ def share_host(workspace: str | None = None, *, fresh: bool = False) -> tuple[st
 def address(host: str, link: str, key: str) -> str:
     """The link to give out: the key rides in the fragment, which browsers
     never send."""
-    scheme = 'http' if host == 'localhost' or host.endswith('.localhost') else 'https'
+    name = host.partition(':')[0]
+    scheme = 'http' if name == 'localhost' or name.endswith('.localhost') else 'https'
     return f'{scheme}://{link}.{host}/#{key}'
 
 

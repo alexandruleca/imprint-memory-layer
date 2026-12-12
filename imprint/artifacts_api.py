@@ -393,13 +393,12 @@ async def move(artifact: str, request: Request, workspace: str = ""):
 # dashboard's secret guards each one, and only these carry a link's address ──
 
 @router.get("/links/share-host")
-def share_host(workspace: str = "", fresh: bool = False):
+async def share_host(workspace: str = "", fresh: bool = False):
     """Whether this device can make Public links, and through which host."""
     try:
-        ws = _workspace(workspace)
+        host, why = await run_in_threadpool(L.share_host, _workspace(workspace), fresh=fresh)
     except ValueError as error:
         return _refused(error)
-    host, why = L.share_host(ws, fresh=fresh)
     return {'host': host, 'reason': why, 'default_hours': L.DEFAULT_HOURS, 'max_hours': L.MAX_HOURS}
 
 
