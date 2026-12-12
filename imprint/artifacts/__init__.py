@@ -13,7 +13,9 @@ files on disk), ``state`` (folding events into an Artifact's state),
 their links). Callers use the names below.
 
 ``search`` keeps each Artifact's latest Version in memory search as the
-source ``artifact/<id>``; callers import it as a module of its own.
+source ``artifact/<id>``, and ``bundle`` seals a Version into the encrypted
+bundle a Public link serves (ADR 0412); callers import each as a module of
+its own.
 """
 
 from __future__ import annotations

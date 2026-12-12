@@ -1,6 +1,6 @@
 ---
 title: Artifacts
-description: How agents publish pages, documents, diagrams, mockups and code as versioned Artifacts, how you browse and share them, and how they stay sandboxed and in step across your devices.
+description: How agents publish pages, documents, diagrams, mockups and code as versioned Artifacts, how you browse them and share a Version through a temporary Public link, and how they stay sandboxed and in step across your devices.
 ---
 
 An **Artifact** is something an agent made for you to look at rather than to keep in a codebase: a page, a report, a diagram, a mockup, a picture or a piece of code.
@@ -10,8 +10,9 @@ Every change is a new **Version**, so you can open, compare, keep, restore or li
 [ADR 0407](adr/0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md) the sandbox they run in,
 [ADR 0408](adr/0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md) how they sync,
 [ADR 0409](adr/0409-each-artifact-version-gets-a-thumbnail-one-device-renders.md) their thumbnails,
-[ADR 0410](adr/0410-agents-publish-artifacts-through-two-core-mcp-tools.md) the MCP tools and
-[ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Imprint Artifacts first.
+[ADR 0410](adr/0410-agents-publish-artifacts-through-two-core-mcp-tools.md) the MCP tools,
+[ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Imprint Artifacts first and
+[ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md) Public links.
 
 ## Kinds
 
@@ -78,8 +79,35 @@ When sync gives one of two Artifacts that drew the same id a new one, search fol
 The page lists the workspace's Artifacts as cards, pinned ones first, then the most recently changed, each with its thumbnail, Kind, Project, the agent that made it and when.
 Filters narrow it by Project, Kind, the agent or client that made it, device and tag.
 Opening a card shows its latest Version in a sandboxed frame, with its history below: every Version with its number, note, author, time, device and Task.
-From there you open any Version, compare two Versions of a text Artifact line by line, download a Version (its one file, or a zip), open it full screen, copy the link to the Artifact or to the Version, restore or keep a Version, and rename, describe, tag, pin, move or delete the Artifact.
+From there you open any Version, compare two Versions of a text Artifact line by line, download a Version (its one file, or a zip), open it full screen, copy the link to the Artifact or to the Version, share a Version through a [Public link](#public-links), restore or keep a Version, and rename, describe, tag, pin, move or delete the Artifact.
 Home shows the four newest Artifacts.
+
+## Public links
+
+A **Public link** shows one Version to people without Imprint, for a time you choose, without uploading it anywhere.
+
+- **Share** on a Version (in its history or on the open Version) asks how long the link lasts: 1 hour, 6 hours, 24 hours (the default), 3 days or 7 days, at most.
+  It says plainly that anyone with the link can open it; **Create the link** gives the address to copy.
+- **Public links** on an open Artifact lists its links: the Version each shows, live, revoked or expired, its views, when it ends, and which device made it.
+  **Copy** gives a live link's address again; **Revoke** ends it at once, on every device.
+- Only you share, from the dashboard.
+  Agents cannot: the MCP tools and `imprint artifacts show` only say that a Version is shared and until when, and never give its address.
+
+The link is `https://<id>.<share host>/#<key>`.
+The share host belongs to the relay your devices sync through, which serves Public links only when its operator starts it with `--public-links` (see [Docker](docker.md#public-links-on-your-relay)); otherwise Share says why it cannot make a link.
+
+How a visitor's page reaches them:
+
+1. The relay serves a small viewer on the link's address, with a banner saying an Imprint user shared it and asking visitors not to enter passwords.
+2. The viewer asks the relay for the Version; the relay forwards the request to one of your paired devices that holds it and whose dashboard server runs (a home server or the Docker image counts), and streams back the device's answer.
+3. That answer is encrypted with the key in the address's `#` part, which browsers never send, so the relay passes on bytes it cannot read and stores nothing.
+4. The viewer decrypts it in the visitor's browser and shows the page in a sandboxed frame on an origin of the link's own, where it runs as it does on the Artifacts page, without forms, popups or navigating the visitor's tab.
+
+A document, diagram, code or picture Version travels with the view the dashboard shows of it.
+A link works only while one of your devices holding its Version is online; when none is, the visitor reads that the person who shared it is offline.
+A revoked or expired link tells its visitors so for a day, then no device answers it.
+A Version with a live link is never pruned, so its files stay on your devices until the link ends.
+Each device counts the visits it served and adds them to the link's views at most every ten minutes.
 
 ## For agents
 
@@ -92,6 +120,7 @@ A text file is sent inline; any other file is a path the MCP server reads inside
 A file may hold 25 MB, a Version 50 MB and up to 200 files.
 A publish whose text holds what Imprint's redaction takes for a credential is refused, naming the file; nothing is stored.
 The rules block and the MCP handshake tell agents to publish work meant to be looked at as an Imprint Artifact and to give its link, unless you ask for another place, and the built-in `imprint-artifacts` skill says how to write one.
+A Version shared through a [Public link](#public-links) is marked as shared until its link ends; agents cannot share one.
 
 ## Command line
 
@@ -99,7 +128,7 @@ The rules block and the MCP handshake tell agents to publish work meant to be lo
 
 ```bash
 imprint artifacts --project site --kind page   # list, pinned first
-imprint artifacts show A-7k2pq --version v3    # one Version and the history
+imprint artifacts show A-7k2pq --version v3    # one Version and the history, shared ones marked
 imprint artifacts open A-7k2pq                 # in the dashboard
 imprint artifacts export A-7k2pq --to plans.zip
 imprint artifacts delete A-7k2pq               # asks first; --yes to skip
@@ -117,4 +146,4 @@ Every command takes `--workspace` and `--json`; `delete` is refused inside a Dis
 
 ## Not yet
 
-Public links that someone without Imprint can open, through a relay that keeps nothing ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)), design canvases, slide decks and comments are planned, not built.
+Design canvases, slide decks and comments are planned, not built.

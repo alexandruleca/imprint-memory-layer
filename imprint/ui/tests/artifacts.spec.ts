@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import { base } from './ui-fixtures';
+import { base, mockUi } from './ui-fixtures';
 import { lineDiff, withContext, MAX_PAIRS } from '../src/lib/line-diff';
+import { withoutAddresses } from '../src/lib/artifact-links';
 
 // The Artifacts page (ADRs 0406, 0407): the library of cards, one Artifact's
 // Versions in a sandboxed frame from the Artifact origin, its history, and
@@ -10,12 +11,13 @@ const ORIGIN = 'http://127.0.0.1:8421/tok';
 const DASHBOARD = 'http://127.0.0.1:8420/artifacts/';
 const agent = { kind: 'agent', name: 'artificer', client: 'claude-code', device: 'dev-a', device_name: 'Workbench' };
 const peer = { kind: 'agent', name: 'runesmith', client: 'codex', device: 'dev-b', device_name: 'Laptop' };
+const person = { kind: 'user', device: 'dev-a', device_name: 'Workbench' };
 const now = Date.now() / 1000;
 
 type Version = Record<string, unknown> & { id: string; number: number };
 const version = (id: string, number: number, extra: Partial<Version> = {}): Version => ({
   id, number, note: `Change ${number}`, at: now - (10 - number) * 3600, by: agent, task: null, kind: 'page', entry: 'index.html',
-  parent: null, restored_from: null, kept: false, pruned: false, thumbnail: false,
+  parent: null, restored_from: null, kept: false, pruned: false, thumbnail: false, shared: 0,
   files: [{ path: 'index.html', size: 120, type: 'text/html' }], size: 120, concurrent: false,
   link: `${DASHBOARD}?id=A-plans&v=${id}`, view: `${ORIGIN}/default/A-plans/${id}/index.html`, ...extra,
 });
@@ -34,11 +36,47 @@ function plans() {
   ];
   versions[0].concurrent = true;
   return { ...card('A-plans', 'Pricing page', { number: 3, latest: 'v3a', pinned: true, tags: ['design'], thumbnail: true }), workspace: 'default', versions,
-    origin: { port: 8421, url: `${ORIGIN}/` as string | null, error: null as string | null } };
+    links: [] as Link[], origin: { port: 8421, url: `${ORIGIN}/` as string | null, error: null as string | null } };
+}
+
+// Public links (ADR 0412), as imprint/artifacts_api.py answers them: the
+// detail's GET without addresses, the person's POSTs with them.
+const SHARE_HOST = 'share.example';
+type Link = {
+  link: string; version: string; number: number; host: string; expires_at: number; created_at: number; created_by: unknown;
+  views: number; ended: null | { reason: 'revoked' | 'expired'; at: number; by: unknown }; live: boolean;
+};
+const linkId = (n: number) => `link${n}`.padEnd(24, 'q');
+const keyOf = (link: string) => `Key_${link.slice(4, 6)}-sEcReT${'Z'.repeat(30)}`;
+const urlOf = (link: string) => `https://${link}.${SHARE_HOST}/#${keyOf(link)}`;
+const available = { host: SHARE_HOST, reason: '', default_hours: 24, max_hours: 168 };
+const unavailable = {
+  host: null, reason: 'Your relay does not serve Public links: its operator starts it with --public-links <share host>',
+  default_hours: 24, max_hours: 168,
+};
+
+/** A live link to v3 opened 7 times, one revoked, and one that expired three
+ * days ago on a device that slept and recorded its end only now. */
+function threeLinks(): Link[] {
+  return [
+    { link: linkId(3), version: 'v3a', number: 3, host: SHARE_HOST, expires_at: now + 2 * 86400, created_at: now - 3600,
+      created_by: person, views: 7, ended: null, live: true },
+    { link: linkId(2), version: 'v2', number: 2, host: SHARE_HOST, expires_at: now + 86400, created_at: now - 7200,
+      created_by: person, views: 1, ended: { reason: 'revoked', at: now - 600, by: person }, live: false },
+    { link: linkId(1), version: 'v1', number: 1, host: SHARE_HOST, expires_at: now - 3 * 86400, created_at: now - 4 * 86400,
+      created_by: person, views: 0, ended: { reason: 'expired', at: now - 300, by: { kind: 'system' } }, live: false },
+  ];
 }
 
 async function mockArtifacts(page: Page) {
-  const state = { library: [] as string[], posts: [] as { path: string; body: unknown }[], detail: plans(), details: [] as string[], files: [] as string[] };
+  const state = {
+    library: [] as string[], posts: [] as { path: string; body: unknown }[], detail: plans(), details: [] as string[], files: [] as string[],
+    shareHost: available as typeof available | typeof unavailable, hostAsks: [] as string[],
+    shares: [] as { version: string; body: unknown; secret?: string }[], addresses: 0, revokes: [] as string[],
+    // The Artifact's GET, after the page first loaded it, and the addresses POST
+    // answer 500 when set: a server that hiccups after a change.
+    detailFails: false, detailFailures: 0, addressesFail: false,
+  };
   const cards = [
     card('A-plans', 'Pricing page', { pinned: true, thumbnail: true, number: 3, latest: 'v3a', updated_at: now - 7200 }),
     card('A-notes', 'Launch notes', { kind: 'document', project: 'launch', updated_at: now - 60, by: peer }),
@@ -60,9 +98,12 @@ async function mockArtifacts(page: Page) {
       origin: { port: 8421, url: `${ORIGIN}/`, error: null },
     } });
   });
-  await page.route(/\/api\/artifacts\/A-plans(\?.*)?$/, route => {
+  await page.route(/\/api\/artifacts\/A-plans(\?.*)?$/, async route => {
     state.details.push(new URL(route.request().url()).search);
-    return route.fulfill({ json: state.detail });
+    if (!state.detailFails) return route.fulfill({ json: state.detail });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await route.fulfill({ status: 500, json: { error: 'The server hiccupped' } });
+    state.detailFailures += 1;
   });
   await page.route('**/api/artifacts/*/versions/*/thumbnail**', route => route.fulfill({
     contentType: 'image/png',
@@ -82,6 +123,43 @@ async function mockArtifacts(page: Page) {
     if (path === '/pin') state.detail = { ...state.detail, pinned: body.pinned };
     if (path === '/rename') state.detail = { ...state.detail, title: body.title };
     await route.fulfill({ json: state.detail });
+  });
+  await page.route('**/api/artifacts/links/share-host**', route => {
+    state.hostAsks.push(new URL(route.request().url()).search);
+    return route.fulfill({ json: state.shareHost });
+  });
+  // Each Version's count of live links follows the links, as the fold's does.
+  const linked = (links: Link[]) => {
+    state.detail = { ...state.detail, links,
+      versions: state.detail.versions.map(v => ({ ...v, shared: links.filter(l => l.version === v.id && !l.ended).length })) };
+  };
+  const withUrls = () => ({ ...state.detail, links: state.detail.links.map(l => ({ ...l, url: urlOf(l.link) })) });
+  await page.route(/\/api\/artifacts\/A-plans\/(versions\/[^/]+\/share|links(\/[^/]+\/revoke)?)(\?.*)?$/, async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.replace('/api/artifacts/A-plans', '');
+    if (request.method() !== 'POST') return route.fulfill({ status: 405, json: { error: 'POST only' } });
+    if (path.endsWith('/share')) {
+      const version = path.split('/')[2];
+      const body = request.postDataJSON();
+      state.shares.push({ version, body, secret: request.headers()['x-imprint-dashboard'] });
+      if (!state.shareHost.host) return route.fulfill({ status: 503, json: { error: state.shareHost.reason } });
+      const found = state.detail.versions.find(v => v.id === version)!;
+      const link = linkId(10 + state.shares.length);
+      const expires_at = Date.now() / 1000 + body.hours * 3600;
+      linked([{ link, version, number: found.number, host: SHARE_HOST, expires_at, created_at: Date.now() / 1000, created_by: person,
+        views: 0, ended: null, live: true }, ...state.detail.links]);
+      return route.fulfill({ json: { ...withUrls(),
+        created: { link, url: urlOf(link), version, number: found.number, expires_at, artifact: 'A-plans' } } });
+    }
+    if (path.endsWith('/revoke')) {
+      const link = path.split('/')[2];
+      state.revokes.push(link);
+      linked(state.detail.links.map(l => (l.link === link ? { ...l, live: false, ended: { reason: 'revoked' as const, at: Date.now() / 1000, by: person } } : l)));
+      return route.fulfill({ json: withUrls() });
+    }
+    state.addresses += 1;
+    if (state.addressesFail) return route.fulfill({ status: 500, json: { error: 'The server hiccupped' } });
+    return route.fulfill({ json: withUrls() });
   });
   // The Artifact origin: a page whose script runs and tells what it could reach.
   await page.route(`${ORIGIN}/**`, route => route.fulfill({ contentType: 'text/html', body: `<!DOCTYPE html><body><h1>Plans</h1><script>
@@ -280,6 +358,331 @@ test('Home shows the four newest Artifacts', async ({ page }) => {
   await expect(row.getByRole('listitem').getByRole('link')).toHaveText([/Launch notes/, /Checkout flow/, /Logo/, /Pricing page/]);
   await row.getByRole('link', { name: 'Launch notes' }).click();
   await expect(page).toHaveURL(/\/artifacts\/\?id=A-notes$/);
+});
+
+test('a Version is shared for the chosen time behind a warning, and its link copies', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await mockUi(page, { mode: 'advanced', tutorials: false });
+  const state = await mockArtifacts(page);
+  await page.goto('/artifacts/?id=A-plans');
+  const history = page.getByRole('region', { name: /History/ });
+  await expect(history.getByLabel('Version 2')).not.toContainText('Shared');
+  await history.getByLabel('Version 2').getByRole('button', { name: 'Share' }).click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading')).toHaveText('Share v2 of “Pricing page”');
+  await expect(dialog.getByRole('alert')).toContainText('Anyone with the link can open it');
+  await expect(dialog.getByRole('alert')).toContainText('No sign-in is asked');
+  // From an hour to 7 days, 24 hours unless the person chooses.
+  await expect(dialog.getByRole('button', { name: /^(1 hour|6 hours|24 hours|3 days|7 days)$/ })).toHaveText(
+    ['1 hour', '6 hours', '24 hours', '3 days', '7 days']);
+  await expect(dialog.getByRole('button', { name: '24 hours' })).toHaveAttribute('aria-pressed', 'true');
+  await dialog.getByRole('button', { name: '3 days' }).click();
+  await expect(dialog.getByRole('button', { name: '3 days' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByRole('button', { name: '24 hours' })).toHaveAttribute('aria-pressed', 'false');
+  expect(state.shares).toEqual([]);
+  await dialog.getByRole('button', { name: 'Create the link' }).click();
+
+  // Asked for with the dashboard's secret, as every change of the person's.
+  await expect.poll(() => state.shares).toEqual([{ version: 'v2', body: { hours: 72 }, secret: 'test-dashboard-secret' }]);
+  const url = urlOf(linkId(11));
+  await expect(dialog.getByRole('heading')).toHaveText('v2 is shared');
+  await expect(dialog.getByLabel('Public link')).toHaveValue(url);
+  await expect(dialog).toContainText('Expires in 3 d');
+  await dialog.getByRole('button', { name: 'Copy' }).click();
+  await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url);
+
+  // It stays in the Links list, ready to copy, and its Version is marked.
+  await dialog.getByRole('button', { name: 'Public links' }).click();
+  const links = page.getByRole('dialog').filter({ hasText: 'Public links of' });
+  const item = links.getByRole('list', { name: 'Public links' }).getByRole('listitem');
+  await expect(item).toHaveCount(1);
+  await expect(item).toHaveAccessibleName('Link to v2, live');
+  await expect(item).toContainText('Expires in 3 d');
+  await expect(item).toContainText('No views yet');
+  await expect(item.getByRole('button', { name: 'Copy' })).toBeEnabled();
+  await links.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(history.getByLabel('Version 2')).toContainText('Shared');
+});
+
+test('the Links list shows each link\'s Version, expiry and views, ended ones greyed and without Copy', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const state = await mockArtifacts(page);
+  state.detail.links = threeLinks();
+  state.detail.versions[0] = { ...state.detail.versions[0], shared: 1 };
+  await page.goto('/artifacts/?id=A-plans');
+  await expect(page.getByRole('region', { name: /History/ }).getByLabel('Version 3').first()).toContainText('Shared');
+  expect(state.addresses).toBe(0);
+  // One live link of three.
+  await page.getByRole('button', { name: 'Public links 1' }).click();
+  // Its addresses are read as it opens, by a POST.
+  await expect.poll(() => state.addresses).toBe(1);
+
+  const list = page.getByRole('dialog').getByRole('list', { name: 'Public links' });
+  await expect(list.getByRole('listitem')).toHaveCount(3);
+  const live = list.getByLabel('Link to v3, live');
+  await expect(live).toContainText('Live');
+  await expect(live).toContainText('7 views');
+  await expect(live).toContainText('Expires in 2 d');
+  await expect(live).toContainText(SHARE_HOST);
+  await expect(live).not.toHaveClass(/opacity-60/);
+  await live.getByRole('button', { name: 'Copy' }).click();
+  await expect(live.getByRole('button', { name: 'Copied' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(urlOf(linkId(3)));
+
+  for (const [label, text, views] of [['Link to v2, revoked', /Revoked \d+ min ago by You/, '1 view'], ['Link to v1, expired', 'Expired 3 d ago', 'No views yet']] as const) {
+    const ended = list.getByLabel(label);
+    await expect(ended).toContainText(text);
+    await expect(ended).toContainText(views);
+    await expect(ended).toHaveClass(/opacity-60/);
+    await expect(ended.getByRole('button')).toHaveCount(0);
+  }
+});
+
+test('revoking a link asks first, and the revoked link can no longer be copied', async ({ page }) => {
+  const state = await mockArtifacts(page);
+  state.detail.links = threeLinks();
+  await page.goto('/artifacts/?id=A-plans');
+  await page.getByRole('button', { name: /^Public links/ }).click();
+  const list = page.getByRole('dialog').getByRole('list', { name: 'Public links' });
+  await list.getByLabel('Link to v3, live').getByRole('button', { name: 'Revoke' }).click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText('Revoke the link to v3?');
+  await expect(confirm).toContainText('can no longer open');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(state.revokes).toEqual([]);
+
+  await list.getByLabel('Link to v3, live').getByRole('button', { name: 'Revoke' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click();
+  await expect.poll(() => state.revokes).toEqual([linkId(3)]);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  const revoked = list.getByLabel('Link to v3, revoked');
+  await expect(revoked).toContainText('Revoked');
+  await expect(revoked).toContainText('7 views');
+  await expect(revoked.getByRole('button')).toHaveCount(0);
+  await expect(list.getByLabel(/, live$/)).toHaveCount(0);
+});
+
+test('without a relay that serves Public links, Share says why and can ask again', async ({ page }) => {
+  const state = await mockArtifacts(page);
+  state.shareHost = unavailable;
+  await page.goto('/artifacts/?id=A-plans');
+  await page.locator('[data-tour="artifacts-actions"]').getByRole('button', { name: 'Share' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading')).toHaveText('Share v3 of “Pricing page”');
+  await expect(dialog).toContainText('Public links are not available');
+  await expect(dialog).toContainText(unavailable.reason);
+  await expect(dialog.getByRole('button', { name: 'Create the link' })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: '24 hours' })).toHaveCount(0);
+  expect(state.hostAsks).toEqual(['?workspace=default']);
+
+  // The relay's operator turned them on: asked again, past the device's cache.
+  state.shareHost = available;
+  await dialog.getByRole('button', { name: 'Check again' }).click();
+  await expect.poll(() => state.hostAsks.at(-1)).toBe('?workspace=default&fresh=true');
+  await expect(dialog).toContainText('Anyone with the link can open it');
+  await expect(dialog.getByRole('button', { name: 'Create the link' })).toBeEnabled();
+
+  // A relay that stops serving them between the two is explained too.
+  state.shareHost = unavailable;
+  await dialog.getByRole('button', { name: 'Create the link' }).click();
+  await expect(dialog.getByRole('alert').filter({ hasText: 'Could not share it' })).toContainText(unavailable.reason);
+  await expect(dialog).toContainText('Public links are not available');
+  await expect(dialog.getByRole('button', { name: 'Create the link' })).toBeDisabled();
+});
+
+test('a Public link\'s address and key never go into a GET, the page\'s address or storage', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const state = await mockArtifacts(page);
+  state.detail.links = threeLinks();
+  const requests: { method: string; url: string; body: string }[] = [];
+  page.on('request', request => requests.push({ method: request.method(), url: request.url(), body: request.postData() ?? '' }));
+  await page.goto('/artifacts/?id=A-plans');
+  await page.getByRole('region', { name: /History/ }).getByLabel('Version 1').getByRole('button', { name: 'Share' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Create the link' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Copy' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Public links' }).click();
+  await expect.poll(() => state.addresses).toBe(1);
+  await page.getByRole('dialog').getByLabel('Link to v3, live').getByRole('button', { name: 'Copy' }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => state.details.length).toBeGreaterThan(1);
+
+  const secrets = [linkId(11), linkId(3)].flatMap(link => [urlOf(link), keyOf(link), `${link}.${SHARE_HOST}`]);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(urlOf(linkId(3)));
+  const gets = requests.filter(r => r.method === 'GET');
+  expect(gets.length).toBeGreaterThan(3);
+  for (const request of requests) {
+    for (const secret of secrets) {
+      expect(request.url).not.toContain(secret);
+      expect(request.body).not.toContain(secret);
+    }
+  }
+  const kept = await page.evaluate(() => JSON.stringify({ url: location.href, session: { ...sessionStorage }, local: { ...localStorage } }));
+  for (const secret of secrets) expect(kept).not.toContain(secret);
+});
+
+test('an expired link shows when it expired, not when a device that slept past it recorded the end', async ({ page }) => {
+  const state = await mockArtifacts(page);
+  state.detail.links = threeLinks();
+  await page.goto('/artifacts/?id=A-plans');
+  await page.getByRole('button', { name: /^Public links/ }).click();
+  const expired = page.getByRole('dialog').getByLabel('Link to v1, expired');
+  await expect(expired).toContainText('Expired 3 d ago');
+  await expect(expired.locator('time').first()).toHaveAttribute('datetime', new Date((now - 3 * 86400) * 1000).toISOString());
+  await expect(expired).not.toContainText(/Expired (just now|\d+ (s|min) ago)/);
+});
+
+test('a share and a revoke show at once from their answers, even when the Artifact cannot be fetched again', async ({ page }) => {
+  const state = await mockArtifacts(page);
+  await page.goto('/artifacts/?id=A-plans');
+  const history = page.getByRole('region', { name: /History/ });
+  await expect(history.getByLabel('Version 2')).not.toContainText('Shared');
+  await expect(page.getByRole('button', { name: /^Public links/ })).toHaveCount(0);
+  state.detailFails = true;
+  state.addressesFail = true;
+
+  await history.getByLabel('Version 2').getByRole('button', { name: 'Share' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Create the link' }).click();
+  await expect(page.getByRole('dialog').getByRole('heading')).toHaveText('v2 is shared');
+  await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
+  await expect(history.getByLabel('Version 2')).toContainText('Shared');
+  await expect(page.getByRole('button', { name: 'Public links 1' })).toBeVisible();
+  // The GET after it failed, and what the share's answer showed stays.
+  await expect.poll(() => state.detailFailures).toBeGreaterThan(0);
+  await expect(history.getByLabel('Version 2')).toContainText('Shared');
+
+  // The list holds the new link although neither the GET nor the addresses POST answered,
+  // and it copies with the address the share's answer gave.
+  await page.getByRole('button', { name: 'Public links 1' }).click();
+  const links = page.getByRole('dialog');
+  await expect(links.getByRole('alert')).toContainText('Could not read the links: The server hiccupped');
+  const row = links.getByRole('list', { name: 'Public links' }).getByRole('listitem');
+  await expect(row).toHaveCount(1);
+  await expect(row).toHaveAccessibleName('Link to v2, live');
+  await expect(row.getByRole('button', { name: 'Copy' })).toBeEnabled();
+
+  const failures = state.detailFailures;
+  await row.getByRole('button', { name: 'Revoke' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click();
+  await expect.poll(() => state.revokes).toEqual([linkId(11)]);
+  await expect(row).toHaveAccessibleName('Link to v2, revoked');
+  await expect(row.getByRole('button')).toHaveCount(0);
+  await expect.poll(() => state.detailFailures).toBeGreaterThan(failures);
+  await expect(row).toHaveAccessibleName('Link to v2, revoked');
+  await links.getByRole('button', { name: 'Done' }).click();
+  await expect(history.getByLabel('Version 2')).not.toContainText('Shared');
+  await expect(page.getByRole('button', { name: 'Public links', exact: true })).toBeVisible();
+});
+
+/** The Artifact as every component on the page holds it, from the cache the
+ * viewer reads: each distinct `artifact` prop React keeps, as JSON. */
+function cachedArtifacts(page: Page) {
+  return page.evaluate(() => {
+    type Fiber = { memoizedProps?: { artifact?: unknown } | null; return: Fiber | null };
+    const seen = new Set<unknown>();
+    const found: string[] = [];
+    for (const element of Array.from(document.querySelectorAll('*'))) {
+      const key = Object.keys(element).find(k => k.startsWith('__reactFiber$'));
+      let fiber = key ? (element as unknown as Record<string, Fiber>)[key] : null;
+      while (fiber) {
+        const artifact = fiber.memoizedProps?.artifact;
+        if (artifact && typeof artifact === 'object' && !seen.has(artifact)) {
+          seen.add(artifact);
+          found.push(JSON.stringify(artifact));
+        }
+        fiber = fiber.return;
+      }
+    }
+    return found;
+  });
+}
+
+test('the cached Artifact never holds a Public link\'s address, even when a POST answer is all the page has', async ({ page }) => {
+  // What the cache keeps of an answer: the links as the GET gives them, no `created`, the GET's origin.
+  const answer = { ...plans(), links: threeLinks().map(l => ({ ...l, url: urlOf(l.link) })),
+    created: { link: linkId(3), url: urlOf(linkId(3)), version: 'v3a', number: 3, expires_at: now, artifact: 'A-plans' } };
+  const origin = { port: 8421, url: `${ORIGIN}/`, error: null };
+  const kept = withoutAddresses(answer as never, origin);
+  expect(kept.links.map(l => l.link)).toEqual(threeLinks().map(l => l.link));
+  expect(kept.links[0]).toEqual(threeLinks()[0]);
+  expect(kept.origin).toEqual(origin);
+  expect(kept).not.toHaveProperty('created');
+  for (const link of threeLinks()) expect(JSON.stringify(kept)).not.toContain(keyOf(link.link));
+
+  // On the page: with the GETs failing, the cache holds the share's and the revoke's answers.
+  const state = await mockArtifacts(page);
+  state.detail.links = threeLinks();
+  await page.goto('/artifacts/?id=A-plans');
+  await expect(page.getByRole('heading', { name: 'Pricing page', level: 2 })).toBeVisible();
+  state.detailFails = true;
+  await page.getByRole('region', { name: /History/ }).getByLabel('Version 1').getByRole('button', { name: 'Share' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Create the link' }).click();
+  await expect(page.getByRole('dialog').getByLabel('Public link')).toHaveValue(urlOf(linkId(11)));
+  await page.getByRole('dialog').getByRole('button', { name: 'Public links' }).click();
+  await expect.poll(() => state.addresses).toBe(1);
+  const list = page.getByRole('dialog').getByRole('list', { name: 'Public links' });
+  await expect(list.getByRole('listitem')).toHaveCount(4);
+  await list.getByLabel('Link to v3, live').getByRole('button', { name: 'Revoke' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click();
+  await expect(list.getByLabel('Link to v3, revoked')).toBeVisible();
+  await expect.poll(() => state.detailFailures).toBeGreaterThan(0);
+
+  const held = await cachedArtifacts(page);
+  // The revoke's answer is what the page shows, the link made before it included: only a POST gave either.
+  const shown = held.map(json => JSON.parse(json) as { links?: (Link & { url?: string })[] });
+  expect(shown.some(a => a.links?.some(l => l.link === linkId(11))
+    && a.links?.find(l => l.link === linkId(3))?.ended?.reason === 'revoked')).toBe(true);
+  for (const [i, json] of held.entries()) {
+    for (const link of [linkId(11), ...threeLinks().map(l => l.link)]) {
+      expect(json).not.toContain(keyOf(link));
+      expect(json).not.toContain(urlOf(link));
+    }
+    expect(shown[i]).not.toHaveProperty('created');
+    for (const link of shown[i].links ?? []) expect(link).not.toHaveProperty('url');
+  }
+});
+
+test('the focus stays in the dialogs after a link is made and after a revoke', async ({ page }) => {
+  const state = await mockArtifacts(page);
+  state.detail.links = threeLinks();
+  await page.goto('/artifacts/?id=A-plans');
+  await page.getByRole('region', { name: /History/ }).getByLabel('Version 2').getByRole('button', { name: 'Share' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Create the link' }).focus();
+  await page.keyboard.press('Enter');
+  // The link takes the focus, selected, and Tab goes on to Copy.
+  const field = dialog.getByLabel('Public link');
+  await expect(field).toBeFocused();
+  expect(await field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]))
+    .toEqual([0, urlOf(linkId(11)).length]);
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Copy' })).toBeFocused();
+
+  await dialog.getByRole('button', { name: 'Public links' }).click();
+  const links = page.getByRole('dialog').filter({ hasText: 'Public links of' });
+  const revoke = links.getByLabel('Link to v3, live').getByRole('button', { name: 'Revoke' });
+  // Cancelled, the focus goes back to the link's Revoke.
+  await revoke.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(revoke).toBeFocused();
+  // Confirmed, the button is gone with the live link: the focus goes to Done, in the dialog.
+  await page.keyboard.press('Enter');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(links.getByLabel('Link to v3, revoked')).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(links.getByRole('button', { name: 'Done' })).toBeFocused();
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press('Tab');
+    // Past the last button, the dialog's focus guard sends the focus back to its first.
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+  }
 });
 
 test('the line diff keeps both texts in order and marks each change', () => {

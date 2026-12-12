@@ -27,7 +27,7 @@ import zipfile
 from pathlib import Path
 
 from . import artifacts, workspace_policy
-from .artifacts import files as artifact_files
+from .artifacts import files as artifact_files, links as artifact_links
 from .tasks.actors import label
 
 
@@ -115,7 +115,7 @@ def _list_text(found: list[dict], workspace: str, filtered: bool) -> str:
         '\n'.join(map(_line, found))
 
 
-def _history_line(version: dict, shown: dict, device: str) -> str:
+def _history_line(version: dict, shown: dict, device: str, state: dict) -> str:
     by = version['by']
     on = by.get('device') or 'an unknown device'
     parts = [_when(version['at']), f"{_who(by)} on {on}{' (this device)' if device and on == device else ''}"]
@@ -124,6 +124,9 @@ def _history_line(version: dict, shown: dict, device: str) -> str:
     if version.get('note'):
         parts.append(version['note'])
     marks = [mark for mark in ('kept', 'pruned') if version[mark]]
+    until = artifact_links.shared_until(state, version['id'])
+    if until is not None:
+        marks.append(f'shared until {_when(until)}')
     if version.get('restored_from'):
         marks.append(f"restored from {version['restored_from']}")
     pointer = '*' if version['id'] == shown['id'] else ' '
@@ -152,7 +155,7 @@ def _show_text(state: dict, shown: dict, workspace: str) -> str:
     device = _this_device()
     lines += ['', f"History ({len(state['versions'])} Version{'s' if len(state['versions']) != 1 else ''}, "
                   'oldest first):']
-    lines += [_history_line(version, shown, device) for version in state['versions']]
+    lines += [_history_line(version, shown, device, state) for version in state['versions']]
     return '\n'.join(lines)
 
 

@@ -241,6 +241,11 @@ h1 .grad { display: block; background: var(--grad); -webkit-background-clip: tex
 .facts h2 { margin: 0.75rem 0 0; font-size: 0.9375rem; font-weight: 600; color: var(--ink); }
 .facts p { margin: 0.375rem 0 0; font-size: 0.875rem; line-height: 1.65; color: var(--muted); }
 
+/* ── Public links ───────────────────────────────────────── */
+.public { margin: 1.5rem auto 0; max-width: 44rem; text-align: left; font-size: 0.875rem; line-height: 1.65; color: var(--muted); }
+.public h2 { margin: 0 0 0.375rem; font-size: 0.9375rem; font-weight: 600; color: var(--ink); }
+.public p { margin: 0; }
+
 /* ── Footer ─────────────────────────────────────────────── */
 footer { border-top: 1px solid var(--border); padding-block: 1.75rem 2.5rem; font-size: 0.875rem; color: var(--muted); }
 footer .wrap { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 1rem 2rem; }
@@ -344,6 +349,15 @@ footer nav a:first-child { padding-left: 0; }
           <p>Nothing. A room lives in memory for one session, and one still waiting for its second machine closes after an hour.</p>
         </li>
       </ul>
+
+      <div class="public">
+        <h2>Public links</h2>
+        <p>
+          When its operator turns them on, this relay also forwards Public links: a page someone shares from Imprint for a few days.
+          A visitor’s request goes to one of the sharer’s devices, and the relay streams back what that device sends.
+          The page is encrypted with a key that stays in the link after the <code>#</code>, which browsers never send, so the relay sees only ciphertext and keeps none of it.
+        </p>
+      </div>
     </div>
   </section>
 </main>

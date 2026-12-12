@@ -45,6 +45,8 @@ import threading
 from .. import event_clock, peer_clock
 from ..tasks.actors import ACTORS, SYSTEM, _actor
 from . import files as F
+from .bundle import link_id, unb64
+from .links import SHARE_HOST
 from .store import ARTIFACT_ID, ID_ALPHABET, ID_LENGTH, VERSION_ID, append, file_path, has_file, part_path, \
     project, reading, remove_unneeded, state_of, writing
 
@@ -58,6 +60,13 @@ _HEX32 = re.compile(r'[0-9a-f]{32}')
 _SHA = re.compile(r'[0-9a-f]{64}')
 _KIND = re.compile(r'[a-z][a-z_]{0,31}')
 _TEXT = 64 * 1024
+# Public links (ADR 0412): a link id is 24 base32 characters, a key or proof
+# 32 bytes in base64url, a share host as links.SHARE_HOST gives it.
+_LINK = re.compile(r'[a-z2-7]{24}')
+_SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
+# Who may write each link event, and how far ahead a link may expire.
+_LINK_ACTORS = {'shared': {'user'}, 'unshared': {'user', 'system'}, 'share_views': {'system'}}
+_LONGEST_LINK = 7 * 86400 + 300
 
 log = logging.getLogger(__name__)
 
@@ -399,6 +408,21 @@ def _published(data: dict) -> bool:
 
 # What each event the fold reads needs in its data; an event of a kind a
 # newer release writes is kept as sent, and the fold leaves it.
+def _number(value) -> bool:
+    """A finite JSON number a float holds exactly enough: an integer above
+    2**53 would make math.isfinite raise, not answer."""
+    return (type(value) is float and math.isfinite(value)) or (type(value) is int and abs(value) < 2 ** 53)
+
+
+def _link_of(proof: str) -> str | None:
+    """The link id a proof gives, or None when the proof is not one
+    spelling of 32 bytes."""
+    try:
+        return link_id(unb64(proof))
+    except ValueError:
+        return None
+
+
 _DATA = {
     'created': lambda d: (isinstance(d.get('id'), str) and bool(ARTIFACT_ID.fullmatch(d['id']))
                           and _text(d.get('title')) and _text(d.get('description'))
@@ -414,6 +438,16 @@ _DATA = {
     'pinned': lambda d: isinstance(d.get('pinned'), bool),
     'reidentified': lambda d: (isinstance(d.get('id'), str) and bool(ARTIFACT_ID.fullmatch(d['id']))
                                and _text(d.get('was'))),
+    'shared': lambda d: (isinstance(d.get('version'), str) and bool(VERSION_ID.fullmatch(d['version']))
+                         and all(isinstance(d.get(k), str) and _SECRET.fullmatch(d[k]) for k in ('key', 'proof'))
+                         and isinstance(d.get('link'), str) and d['link'] == _link_of(d['proof'])
+                         and isinstance(d.get('host'), str) and bool(SHARE_HOST.fullmatch(d['host']))
+                         and _number(d.get('expires_at'))),
+    'unshared': lambda d: (isinstance(d.get('link'), str) and bool(_LINK.fullmatch(d['link']))
+                           and d.get('reason') in ('revoked', 'expired')),
+    'share_views': lambda d: (isinstance(d.get('link'), str) and bool(_LINK.fullmatch(d['link']))
+                              and isinstance(d.get('device'), str) and 0 < len(d['device']) <= 256
+                              and type(d.get('count')) is int and 0 <= d['count'] < 2 ** 53),
 }
 
 
@@ -435,10 +469,14 @@ def _checked(record: dict) -> dict | None:
             and isinstance(event['device'], str) and len(event['device']) <= 256
             and isinstance(event['actor'], str) and event['actor'] in ACTORS
             and isinstance(event['data'], dict)
-            and type(recorded) in (int, float) and math.isfinite(recorded)):
+            and _number(recorded)):
         return None
     check = _DATA.get(event['kind'])
     if check is not None and not check(event['data']):
+        return None
+    if event['kind'] in _LINK_ACTORS and event['actor'] not in _LINK_ACTORS[event['kind']]:
+        return None  # only the person shares; only Imprint counts views
+    if event['kind'] == 'shared' and not 0 < event['data']['expires_at'] - recorded <= _LONGEST_LINK:
         return None
     event['recorded_at'] = float(recorded)
     return event

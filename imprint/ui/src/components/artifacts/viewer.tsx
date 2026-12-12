@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  ArchiveRestore, ArrowLeft, BookmarkCheck, Bookmark, Copy, Download, Ellipsis, FolderInput, GitCompare, Maximize, Pencil,
-  Pin, PinOff, Tag, Trash2,
+  ArchiveRestore, ArrowLeft, BookmarkCheck, Bookmark, Copy, Download, Ellipsis, FolderInput, GitCompare, Globe, Link2, Maximize, Pencil,
+  Pin, PinOff, Share2, Tag, Trash2,
 } from "lucide-react";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -22,13 +22,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { Timestamp, useNow } from "@/components/timestamp";
 import {
   artifactDownloadUrl, deleteArtifact, describeArtifact, getArtifact, keepArtifactVersion, moveArtifact, pinArtifact,
-  renameArtifact, restoreArtifactVersion, tagArtifact, type ArtifactDetail, type ArtifactVersion,
+  renameArtifact, restoreArtifactVersion, tagArtifact, type ArtifactDetail, type ArtifactLinks, type ArtifactVersion,
 } from "@/lib/api";
+import { withoutAddresses } from "@/lib/artifact-links";
 import { useCached } from "@/lib/use-cached";
 import { useProjectNames } from "@/lib/use-projects";
 import { cn } from "@/lib/utils";
 import { authorName, kindOf } from "./artifact-card";
 import { CompareDialog } from "./compare";
+import { LinksDialog, ShareDialog } from "./share";
 
 /** What an Artifact's frame may do (ADR 0407): run its scripts and open
  * links in a new window, never reach the dashboard. */
@@ -53,10 +55,10 @@ const sizeLabel = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024
 type Editing = "rename" | "describe" | "tags" | "move" | "delete" | null;
 
 /** One Version's line in the history. */
-function VersionRow({ artifact, version, shown, latest, numbers, workspace, now, busy, onOpen, onKeep, onRestore }: {
+function VersionRow({ artifact, version, shown, latest, numbers, workspace, now, busy, onOpen, onKeep, onRestore, onShare }: {
   artifact: ArtifactDetail; version: ArtifactVersion; shown: boolean; latest: boolean; numbers: Map<string, number>;
   workspace?: string; now: Date; busy: boolean;
-  onOpen: () => void; onKeep: (kept: boolean) => void; onRestore: () => void;
+  onOpen: () => void; onKeep: (kept: boolean) => void; onRestore: () => void; onShare: () => void;
 }) {
   const restored = version.restored_from ? numbers.get(version.restored_from) : undefined;
   return (
@@ -67,6 +69,11 @@ function VersionRow({ artifact, version, shown, latest, numbers, workspace, now,
         {latest && <Badge variant="secondary">Latest</Badge>}
         {version.kept && <Badge variant="outline">Kept</Badge>}
         {version.pruned && <Badge variant="outline">Pruned</Badge>}
+        {version.shared > 0 && (
+          <Badge variant="outline" title={version.shared === 1 ? "A Public link shows it" : `${version.shared} Public links show it`}>
+            <Globe /> Shared
+          </Badge>
+        )}
         <span className="min-w-0 flex-1 truncate text-sm">{version.note || (restored ? `Restored v${restored}` : "")}</span>
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -91,6 +98,7 @@ function VersionRow({ artifact, version, shown, latest, numbers, workspace, now,
             <Download /> Download
           </a>
           <Button size="xs" variant="ghost" onClick={() => void copy(version.link, "Version link")}><Copy /> Link</Button>
+          <Button size="xs" variant="ghost" onClick={onShare}><Share2 /> Share</Button>
         </div>
       )}
     </div>
@@ -98,10 +106,11 @@ function VersionRow({ artifact, version, shown, latest, numbers, workspace, now,
 }
 
 /** Versions newest first, those that share a number side by side. */
-function History(props: Omit<Parameters<typeof VersionRow>[0], "version" | "shown" | "latest" | "onOpen" | "onKeep" | "onRestore"> & {
+function History(props: Omit<Parameters<typeof VersionRow>[0], "version" | "shown" | "latest" | "onOpen" | "onKeep" | "onRestore" | "onShare"> & {
   shownId: string; onOpen: (v: ArtifactVersion) => void; onKeep: (v: ArtifactVersion, kept: boolean) => void; onRestore: (v: ArtifactVersion) => void;
+  onShare: (v: ArtifactVersion) => void;
 }) {
-  const { artifact, shownId, onOpen, onKeep, onRestore, ...rest } = props;
+  const { artifact, shownId, onOpen, onKeep, onRestore, onShare, ...rest } = props;
   const groups: ArtifactVersion[][] = [];
   for (const version of artifact.versions) {
     const last = groups.at(-1);
@@ -117,7 +126,7 @@ function History(props: Omit<Parameters<typeof VersionRow>[0], "version" | "show
             {group.map((version) => (
               <VersionRow key={version.id} artifact={artifact} version={version} shown={version.id === shownId}
                 latest={version.id === artifact.latest} onOpen={() => onOpen(version)} onKeep={(kept) => onKeep(version, kept)}
-                onRestore={() => onRestore(version)} {...rest} />
+                onRestore={() => onRestore(version)} onShare={() => onShare(version)} {...rest} />
             ))}
           </li>
         ))}
@@ -245,7 +254,21 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   const [editing, setEditing] = useState<Editing>(null);
   const [comparing, setComparing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sharing, setSharing] = useState<ArtifactVersion | null>(null);
+  const [listing, setListing] = useState(false);
+  // Public links' addresses by link, from the answers to the person's POSTs:
+  // kept in this page's memory only, never in the cached detail (ADR 0412).
+  const [urls, setUrls] = useState<Record<string, string>>({});
   const numbers = useMemo(() => new Map((artifact?.versions ?? []).map((v) => [v.id, v.number])), [artifact]);
+  const { refresh, mutate } = detail;
+  const origin = artifact?.origin;
+  const tookLinks = useCallback((answer: ArtifactLinks) => {
+    setUrls((known) => ({ ...known, ...Object.fromEntries(answer.links.flatMap((l) => (l.url ? [[l.link, l.url]] : []))) }));
+    // The answer is the Artifact after the change: shown at once, whatever the
+    // GET after it does, with the addresses left out of the cache.
+    mutate(withoutAddresses(answer, origin));
+    void refresh();
+  }, [mutate, refresh, origin]);
 
   if (detail.error && !artifact) {
     return (
@@ -262,6 +285,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   const kind = kindOf(shown.kind);
   const texts = artifact.versions.filter((v) => !v.pruned);
   const canCompare = shown.kind !== "image" && texts.length > 1;
+  const links = artifact.links ?? [];
+  const liveLinks = links.filter((l) => !l.ended && l.expires_at > now.getTime() / 1000).length;
 
   async function act(action: () => Promise<unknown>, failure: string, success?: string) {
     setBusy(true);
@@ -302,6 +327,12 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
             <a className={buttonVariants({ size: "sm", variant: "outline" })} href={artifactDownloadUrl(artifact.id, shown.id, workspace)} download>
               <Download /> Download
             </a>
+          )}
+          {!shown.pruned && <Button size="sm" variant="outline" onClick={() => setSharing(shown)}><Share2 /> Share</Button>}
+          {links.length > 0 && (
+            <Button size="sm" variant="outline" onClick={() => setListing(true)}>
+              <Link2 /> Public links{liveLinks > 0 && <span className="tabular-nums text-muted-foreground">{liveLinks}</span>}
+            </Button>
           )}
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button size="sm" variant="outline" />}><Copy /> Copy link</DropdownMenuTrigger>
@@ -345,13 +376,21 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
         onKeep={(v, kept) => void act(() => keepArtifactVersion(artifact.id, v.id, kept, workspace), "Could not change it",
           kept ? `v${v.number} is kept` : `v${v.number} may be pruned again`)}
         onRestore={(v) => void act(() => restoreArtifactVersion(artifact.id, v.id, workspace), "Could not restore it",
-          `v${v.number} restored as the latest Version`).then(() => onOpenVersion(undefined))} />
+          `v${v.number} restored as the latest Version`).then(() => onOpenVersion(undefined))}
+        onShare={setSharing} />
 
       {editing && (
         <EditDialog key={editing ?? "closed"} editing={editing} artifact={artifact} workspace={workspace} onClose={() => setEditing(null)}
           onSaved={async () => { await detail.refresh(); }} onDeleted={() => { setEditing(null); onBack(); }} />
       )}
       {comparing && <CompareDialog artifact={artifact} shown={shown} workspace={workspace} onClose={() => setComparing(false)} />}
+      {sharing && (
+        <ShareDialog key={sharing.id} artifact={artifact} version={sharing} workspace={workspace} now={now} onAnswer={tookLinks}
+          onShowLinks={() => { setSharing(null); setListing(true); }} onClose={() => setSharing(null)} />
+      )}
+      {listing && (
+        <LinksDialog artifact={artifact} urls={urls} workspace={workspace} now={now} onAnswer={tookLinks} onClose={() => setListing(false)} />
+      )}
     </div>
   );
 }
