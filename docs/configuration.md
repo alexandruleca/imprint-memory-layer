@@ -113,7 +113,7 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `qdrant.grpc_port` | `6334` | Qdrant gRPC port (1 to 65535) |
 | `qdrant.version` | `v1.17.1` | Pinned Qdrant release for auto-download |
 | `qdrant.no_spawn` | `false` | Skip auto-spawn (BYO server) |
-| **Artifacts** | | |
+| **Artifacts** ([guide](artifacts.md)) | | |
 | `artifacts.port` | `8421` | Loopback port of the Artifact origin, which serves Artifacts' files sandboxed; a port another program holds is reported on the Artifacts page and by `imprint doctor` ([ADR 0407](adr/0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md)) |
 | **Chunker** | | |
 | `chunker.overlap` | `400` | Sliding overlap chars between chunks (0 to 1,000,000) |

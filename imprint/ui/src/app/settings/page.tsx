@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import {
   AppWindow, ArrowUpCircle, Bot, LayoutDashboard, Boxes, RefreshCw, Cpu, Database, FileInput, FolderTree, Gpu, KeyRound, Layers, MessageSquare, Mic, ScrollText, Search,
-  ClipboardList, MoonStar, Scissors, ShieldCheck, SquareTerminal, Tags, WandSparkles, Workflow, type LucideIcon,
+  ClipboardList, MoonStar, Scissors, Shapes, ShieldCheck, SquareTerminal, Tags, WandSparkles, Workflow, type LucideIcon,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -50,6 +50,7 @@ const GROUPS: Record<string, { title: string; desc: string; icon: LucideIcon }> 
     desc: "A project's approved .imprint/workspace.json or roots choose an agent session's workspace; this covers the rest.",
     icon: FolderTree,
   },
+  artifacts: { title: "Artifacts", desc: "What agents publish for you to look at: the loopback port that shows Artifacts in a sandbox, and whether they reach your paired devices.", icon: Shapes },
   sync: { title: "Device sync", desc: "What paired devices exchange beyond memories. Recordings travel only between devices that both turned this on.", icon: RefreshCw },
   desktop: { title: "Desktop app", desc: "How the desktop app behaves on this computer while its dashboard is hidden.", icon: AppWindow },
   ui: { title: "Dashboard", desc: "Which dashboard this device shows, simple or advanced, and whether a page's tutorial starts the first time it opens. Neither changes what Imprint stores or does.", icon: LayoutDashboard },
