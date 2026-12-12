@@ -14,6 +14,7 @@ const { desktopRuntime } = require('./runtime');
 const { readActivity, describeActivity } = require('./activity');
 const { IDLE, recorderState: checkedRecorderState, recordingStart, recorderLevels } = require('./recording-relay');
 const { WAKE_FILE, HOUR, wakeIntent, readWakeIntent, wakeChoice, pauseReason, wakeLabel } = require('./wake');
+const { TICK: THUMBNAIL_TICK, apiRequest, captureVersion, ThumbnailRenderer } = require('./thumbnails');
 
 // `imprint ui open` resolves installation paths and launches the shell first.
 // Packaged apps have no script argument; dropping argv[1] loses the first
@@ -80,6 +81,20 @@ let companionDrag = null;
 // with the launcher and stays on top regardless (ADR 0070).
 let companionPinned = false;
 let shortcutAvailable = false;
+
+// Thumbnails of Artifact Versions (ADR 0409): a dashboard server without
+// Chrome or Edge leaves them to this app, which captures them in a hidden
+// offscreen window, as the person, on a server it started.
+const thumbnails = new ThumbnailRenderer({
+  request: apiRequest(http, UI_URL.replace(/\/$/, ''), () => service?.secret),
+  capture: job => captureVersion(job, { BrowserWindow, session }),
+  dashboardOrigin: UI_ORIGIN,
+});
+let thumbnailTimer = null;
+function renderThumbnails() {
+  if (quitting || phase !== 'ready' || !service?.secret) return;
+  void thumbnails.poll();
+}
 
 function savedCompanionBounds(name = 'echo-window.json') {
   try { return JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), name), 'utf8')); }
@@ -427,6 +442,7 @@ async function openDashboard(id) {
   void orbChoice().then(() => refreshTray(true));
   void refreshWaiting();
   setInterval(refreshWaiting, WAITING_POLL);
+  thumbnailTimer ??= setInterval(renderThumbnails, THUMBNAIL_TICK);
 }
 
 function stopRegisteredServer(dir) {
@@ -1421,6 +1437,7 @@ app.on('before-quit', event => {
   if (quitting) return;
   if (recorder.phase === 'recording' && !quitWhileRecording) { void confirmQuitWhileRecording(); return; }
   quitting = true;
+  thumbnails.stop();
   globalShortcut.unregisterAll();
   ++attempt;
   win?.hide();

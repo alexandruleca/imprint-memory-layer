@@ -36,6 +36,7 @@
       "companion.js",
       "service.js",
       "activity.js",
+      "thumbnails.js",
       "startup.html",
       "startup.css",
       "startup.js",

@@ -2726,10 +2726,8 @@ def mount_static():
 
 def _launch_browser(url: str):
     """Open browser in app/kiosk mode (Chrome preferred) or fallback."""
-    import os
-    import platform as plat
-    import shutil
     import webbrowser
+    from . import browsers
 
     chrome_flags = [
         f"--app={url}",
@@ -2739,30 +2737,8 @@ def _launch_browser(url: str):
         "--no-first-run",
     ]
 
-    candidates: list[str] = []
-    system = plat.system()
-
-    if system == "Linux":
-        is_wsl = os.path.exists("/proc/version") and "microsoft" in open("/proc/version").read().lower()
-        if is_wsl:
-            for win_path in [
-                "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe",
-                "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe",
-            ]:
-                if os.path.exists(win_path):
-                    candidates.append(win_path)
-        candidates.extend(["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"])
-    elif system == "Darwin":
-        candidates.append("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-        candidates.extend(["chromium", "google-chrome"])
-    elif system == "Windows":
-        candidates.extend([
-            os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
-            os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
-        ])
-
-    for candidate in candidates:
-        chrome = shutil.which(candidate) or (candidate if os.path.exists(candidate) else None)
+    for candidate in browsers.candidates():
+        chrome = browsers.locate(candidate)
         if chrome:
             try:
                 subprocess.Popen(
@@ -2819,6 +2795,9 @@ class DashboardServer(uvicorn.Server):
         from .artifacts import origin as artifact_origin
         artifacts = await asyncio.to_thread(artifact_origin.start, self.config.port,
                                             getattr(app.state, "dev_origins", ()))
+        # Versions without a thumbnail get one in the background (ADR 0409).
+        from .artifacts import thumbnails
+        thumbnails.start()
         path = registration_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         staged = path.with_name(f"{path.name}.{os.getpid()}.tmp")
@@ -2835,7 +2814,8 @@ class DashboardServer(uvicorn.Server):
         except (OSError, ValueError):
             pass  # Already removed, or another server registered since.
         _shutdown_event.set()  # Unblock streaming responses.
-        from .artifacts import origin as artifact_origin
+        from .artifacts import origin as artifact_origin, thumbnails
+        await asyncio.to_thread(thumbnails.stop)
         await asyncio.to_thread(artifact_origin.stop)
         from .dispatch import loop as dispatch_loop
         try:

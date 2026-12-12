@@ -20,7 +20,7 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
   runtimeArgs = RUNTIME_ARGS, cli = () => [new Error('spawn ENOENT'), ''], platform = 'darwin',
   mediaStatus = 'granted', consent = async () => true, activity = null, servicePending = false, messageBox = async () => ({ response: 1 }),
   wakeFile = null, onBattery = false, themeFile = null, floatingOrb = true, waiting = () => ({ count: 0, agents: [] }), notifyWaiting = false,
-  stubborn = false } = {}) {
+  stubborn = false, claim = () => ({ job: null, next_poll: 20 }) } = {}) {
   // The orb tests run with the floating orb turned on; Imprint's default is off (ADR 0174), tested on its own.
   // `alreadyUp`: a server this window did not start answers, registered in imprint_ui.json as pid 4242;
   // `stubborn` keeps it answering after it is killed.
@@ -50,7 +50,8 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
       this.webContents = new EventEmitter();
       this.sent = [];
       this.webContents.send = (...args) => { this.sent.push(args); };
-      this.webContents.setWindowOpenHandler = () => {};
+      this.webContents.setWindowOpenHandler = handler => { this.openHandler = handler; };
+      this.webContents.capturePage = async () => ({ isEmpty: () => false, toPNG: () => Buffer.from('captured png') });
       this.webContents.getURL = () => this.url || '';
       this.webContents.getZoomFactor = () => 1;
       this.webContents.setBackgroundThrottling = allowed => { this.throttled = allowed; };
@@ -162,13 +163,21 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
       queueMicrotask(() => callback({ statusCode: up ? 200 : 503, resume() {} }));
       return req;
     },
-    // A setting written by the tray (ADR 0174): recorded, answered with 200.
+    // A setting written by the tray (ADR 0174), or a thumbnail claimed and
+    // delivered (ADR 0409): recorded with its headers, answered with 200.
     request(url, options, callback) {
       const req = new EventEmitter();
       req.destroy = () => {};
       req.end = body => {
         calls.push([options.method.toLowerCase(), String(url), body]);
-        queueMicrotask(() => callback(Object.assign(new EventEmitter(), { statusCode: 200, resume() {} })));
+        (calls.headers ||= []).push(options.headers || {});
+        const json = String(url).endsWith('/api/artifacts/thumbnails/claim') ? claim() : {};
+        queueMicrotask(() => {
+          const res = Object.assign(new EventEmitter(), { statusCode: 200, resume() {} });
+          callback(res);
+          res.emit('data', JSON.stringify(json));
+          res.emit('end');
+        });
       };
       return req;
     },
@@ -193,7 +202,8 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
     './navigation': require('./navigation'), './service': { DesktopService: Service },
     './activity': { readActivity: dir => { calls.push(['activity', dir]); return typeof activity === 'function' ? activity() : activity; },
       describeActivity: require('./activity').describeActivity },
-    './voice-permissions': require('./voice-permissions'), './recording-relay': require('./recording-relay'), './wake': require('./wake') };
+    './voice-permissions': require('./voice-permissions'), './recording-relay': require('./recording-relay'), './wake': require('./wake'),
+    './thumbnails': require('./thumbnails') };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8'), {
     require: name => { assert.ok(name in modules, name); return modules[name]; },
     process: { argv: ['electron', ...packaged ? [] : ['main.js'], ...runtimeArgs], platform, env: {},
@@ -1472,3 +1482,72 @@ test('the Agents window closes from its own button, Ctrl+W and the system\'s clo
   assert.equal(e.prevented, false, 'nothing holds the system close back');
   assert.ok(!h.calls.includes('quit'));
 });
+
+async function until(check, what, ms = 5000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 5))) {
+    const value = check();
+    if (value) return value;
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+const ARTIFACT_PAGE = 'http://127.0.0.1:8421/token/default/A-7k2pq/vabcdefghjk/index.html';
+
+test('the dashboard frames the Artifact origin and sends its pages opened on their own to the browser (ADR 0407)', async () => {
+  const h = harness({ alreadyUp: true });
+  await settle();
+  const dashboard = h.windows[1];
+  // Frames are never checked: only the main frame's navigations are.
+  assert.equal(dashboard.webContents.listenerCount('will-frame-navigate'), 0);
+  assert.equal(dashboard.openHandler({ url: ARTIFACT_PAGE }).action, 'deny');  // an object of the main script's realm
+  const navigate = { prevented: false, preventDefault() { this.prevented = true; } };
+  dashboard.webContents.emit('will-navigate', navigate, ARTIFACT_PAGE);
+  assert.equal(navigate.prevented, true);
+  assert.deepEqual(h.calls.filter(call => call[0] === 'open-external'), [['open-external', ARTIFACT_PAGE], ['open-external', ARTIFACT_PAGE]]);
+  assert.ok(dashboard.url.startsWith(ORIGIN));
+  h.calls.menu.find(item => item.label === 'Open Agents').click();
+  await settle();
+  assert.equal(h.windows.at(-1).openHandler({ url: ARTIFACT_PAGE }).action, 'deny');
+  assert.equal(h.calls.filter(call => call[0] === 'open-external').length, 3);
+});
+
+test('on a server it started, the app captures Artifact thumbnails offscreen and sends them as the person (ADR 0409)', async () => {
+  const secret = 'from-launcher';
+  const answers = [{ job: { lease: 'lease-0001', url: ARTIFACT_PAGE, width: 1280, height: 800, settle_ms: 0, time_limit: 30 }, next_poll: 0 }];
+  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret-file=${secretFile(secret)}`],
+    claim: () => answers.shift() || { job: null, next_poll: 300 } });
+  await settle();
+  h.tick();
+  const delivery = await until(() => h.calls.find(call => call[0] === 'post' && call[1].endsWith('/api/artifacts/thumbnails/lease-0001')),
+    'the capture to be sent');
+  assert.deepEqual(delivery, ['post', `${ORIGIN}/api/artifacts/thumbnails/lease-0001`, Buffer.from('captured png')]);
+  const posts = h.calls.map((call, index) => [call, index]).filter(([call]) => call[0] === 'post');
+  assert.equal(posts[0][0][1], `${ORIGIN}/api/artifacts/thumbnails/claim`);
+  const headers = h.calls.headers;
+  assert.ok(headers.every(sent => sent['X-Imprint-Dashboard'] === secret));
+  assert.equal(headers.at(-1)['Content-Type'], 'image/png');
+  const capture = h.windows.find(window => window.options.webPreferences?.offscreen);
+  assert.equal(capture.url, ARTIFACT_PAGE);
+  assert.equal(capture.options.show, false);
+  assert.equal(capture.options.webPreferences.preload, undefined);
+  assert.equal(capture.options.webPreferences.partition, 'imprint-artifact-thumbnails');
+  assert.equal(capture.options.webPreferences.sandbox, true);
+  assert.equal(capture.destroyed, true);
+  assert.deepEqual(capture.openHandler({ url: 'https://example.com' }), { action: 'deny' });
+  // After the backlog, the server's wait is honoured: the next tick asks nothing.
+  await until(() => h.calls.filter(call => call[1]?.endsWith?.('/thumbnails/claim')).length === 2, 'the second claim');
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  h.tick();
+  await settle();
+  assert.equal(h.calls.filter(call => call[1]?.endsWith?.('/thumbnails/claim')).length, 2);
+});
+
+test('without the secret of a server it started, the app claims no thumbnails', async () => {
+  const h = harness({ alreadyUp: true, stubborn: false });
+  await settle();
+  h.services[0].secret = undefined;
+  h.tick();
+  await settle();
+  assert.equal(h.calls.filter(call => call[1]?.endsWith?.('/thumbnails/claim')).length, 0);
+});
+
