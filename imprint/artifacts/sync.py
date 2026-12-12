@@ -45,8 +45,8 @@ import threading
 from .. import event_clock, peer_clock
 from ..tasks.actors import ACTORS, SYSTEM, _actor
 from . import files as F
-from .store import ID_ALPHABET, ID_LENGTH, append, file_path, has_file, part_path, project, reading, \
-    remove_unneeded, state_of, writing
+from .store import ARTIFACT_ID, ID_ALPHABET, ID_LENGTH, VERSION_ID, append, file_path, has_file, part_path, \
+    project, reading, remove_unneeded, state_of, writing
 
 
 PIECE = 1024 * 1024
@@ -57,7 +57,6 @@ _FIELDS = ('id', 'artifact', 'kind', 'data', 'hlc', 'device', 'actor', 'recorded
 _HEX32 = re.compile(r'[0-9a-f]{32}')
 _SHA = re.compile(r'[0-9a-f]{64}')
 _KIND = re.compile(r'[a-z][a-z_]{0,31}')
-_ARTIFACT_ID = re.compile(f'A-[{ID_ALPHABET}]{{{ID_LENGTH}}}')
 _TEXT = 64 * 1024
 
 log = logging.getLogger(__name__)
@@ -373,7 +372,8 @@ def _version_files(files) -> bool:
     for item in files:
         path, sha, size = item.get('path'), item.get('sha256'), item.get('size')
         if not (isinstance(path, str) and isinstance(sha, str) and _SHA.fullmatch(sha) and type(size) is int
-                and size >= 0 and _text(item.get('type')) and path not in sizes):
+                and size >= 0 and isinstance(item.get('type'), str) and F.MEDIA_TYPE.fullmatch(item['type'])
+                and path not in sizes):
             return False
         try:
             if F.clean_path(path) != path:
@@ -389,7 +389,8 @@ def _version_files(files) -> bool:
 
 
 def _published(data: dict) -> bool:
-    return (_text(data.get('version')) and bool(data['version']) and type(data.get('number')) is int
+    return (isinstance(data.get('version'), str) and bool(VERSION_ID.fullmatch(data['version']))
+            and type(data.get('number')) is int
             and data['number'] >= 1 and _text(data.get('parent'), optional=True) and _text(data.get('kind'))
             and _version_files(data.get('files'))
             and isinstance(data.get('entry'), str) and data['entry'] in {item['path'] for item in data['files']}
@@ -399,7 +400,7 @@ def _published(data: dict) -> bool:
 # What each event the fold reads needs in its data; an event of a kind a
 # newer release writes is kept as sent, and the fold leaves it.
 _DATA = {
-    'created': lambda d: (isinstance(d.get('id'), str) and bool(_ARTIFACT_ID.fullmatch(d['id']))
+    'created': lambda d: (isinstance(d.get('id'), str) and bool(ARTIFACT_ID.fullmatch(d['id']))
                           and _text(d.get('title')) and _text(d.get('description'))
                           and _text(d.get('project'), optional=True) and _tags(d.get('tags'))),
     'published': _published,
@@ -411,7 +412,7 @@ _DATA = {
     'moved': lambda d: _text(d.get('project'), optional=True),
     'tagged': lambda d: _tags(d.get('tags')),
     'pinned': lambda d: isinstance(d.get('pinned'), bool),
-    'reidentified': lambda d: (isinstance(d.get('id'), str) and bool(_ARTIFACT_ID.fullmatch(d['id']))
+    'reidentified': lambda d: (isinstance(d.get('id'), str) and bool(ARTIFACT_ID.fullmatch(d['id']))
                                and _text(d.get('was'))),
 }
 

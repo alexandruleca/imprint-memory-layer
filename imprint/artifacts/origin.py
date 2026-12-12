@@ -19,16 +19,18 @@ A Version that is not a page is shown through a viewer page Imprint renders
 from __future__ import annotations
 
 import logging
+import os
 import secrets
 import socket
 import threading
+import time
 from urllib.parse import parse_qs, unquote
 
 from .. import config
 from ..http_security import local_host, loopback_address
 from . import files as F, render
 from .state import version_of
-from .store import get_file, reading, state_of, uid_of
+from .store import ARTIFACT_ID, VERSION_ID, get_file, reading, state_of, uid_of
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +40,7 @@ HOST = '127.0.0.1'
 # the same flags (ADR 0407): scripts run, links open outside the sandbox.
 SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox'
 
-_state: dict = {'port': None, 'error': None, 'server': None, 'thread': None, 'ancestors': ()}
+_state: dict = {'port': None, 'error': None, 'server': None, 'thread': None, 'ancestors': (), 'container': False}
 
 
 def port() -> int:
@@ -101,8 +103,10 @@ def _refusal(status: int, text: str) -> tuple[int, bytes, list[tuple[str, str]]]
 
 
 def respond(method: str, path: str, query: str, host: str, peer: str | None) -> tuple[int, bytes, list]:
-    """The response to one request, as (status, body, headers)."""
-    if peer is None or not loopback_address(peer):
+    """The response to one request, as (status, body, headers). In the
+    container image Docker's NAT hides the peer, as for the dashboard: the
+    port published on the host's loopback is the boundary."""
+    if not _state['container'] and (peer is None or not loopback_address(peer)):
         return _refusal(403, 'Only loopback connections are allowed')
     if not local_host(host):
         return _refusal(403, 'The Artifact origin requires a loopback host')
@@ -113,8 +117,11 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
         return _refusal(404, 'Not found')
     _, workspace, artifact, version, rest = (unquote(part) for part in parts)
     try:
-        if config.validate_workspace_name(workspace):
-            raise LookupError('No such workspace')
+        # Each part of the folder goes into the policy as it is: only the
+        # forms this device draws (a paired device's ids are checked alike).
+        if (config.validate_workspace_name(workspace) or not ARTIFACT_ID.fullmatch(artifact)
+                or not VERSION_ID.fullmatch(version)):
+            raise LookupError('No such Version')
         file_path = F.clean_path(rest)
         with reading(workspace) as conn:
             state = state_of(conn, uid_of(conn, artifact))
@@ -128,9 +135,14 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
     item = next((f for f in found['files'] if f['path'] == file_path), None)
     if item is None:
         return _refusal(404, 'Not found')
-    data = get_file(workspace, item['sha256'])
+    try:
+        data = get_file(workspace, item['sha256'])
+    except LookupError:
+        return _refusal(503, 'This file is still on its way from a paired device')
     own = f'http://{host}/{TOKEN}/{workspace}/{artifact}/{version}/'
-    media = item.get('type') or F.media_type(file_path)
+    media = item.get('type') or ''
+    if not F.MEDIA_TYPE.fullmatch(media):
+        media = F.media_type(file_path)
     if 'view' in parse_qs(query, keep_blank_values=True) and file_path == found['entry']:
         page = render.view(found['kind'], file_path, data, state['title'])
         if page is not None:
@@ -161,40 +173,99 @@ async def app(scope, receive, send) -> None:
                 out + [('Content-Length', str(len(body)))])
 
 
-def start(dashboard_port: int, dev_origins=()) -> dict:
-    """Serve the origin on ``artifacts.port`` in a thread of its own. A port
-    another program holds is recorded as the reason, and the dashboard goes
-    on without Artifacts' views."""
-    import asyncio
-    import uvicorn
-    if _state['server'] is not None:
-        return status()
-    wanted = port()
-    _state.update(port=wanted, error=None,
-                  ancestors=(f'http://127.0.0.1:{dashboard_port}', f'http://localhost:{dashboard_port}',
-                             *sorted(dev_origins)))
+# How often and how long a port in use is tried again: long enough for the
+# connections of the server's last start to close (Linux holds them a minute,
+# Windows up to four).
+RETRY_EVERY = 2.0
+RETRY_FOR = 240.0
+
+_lock = threading.Lock()
+
+
+def _bind(wanted: int) -> socket.socket:
+    host = '0.0.0.0' if _state['container'] else HOST
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+        if os.name == 'nt':
+            # Windows' SO_REUSEADDR would let another program take the port.
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        sock.bind((HOST, wanted))
+        else:
+            # Binds over the connections of the last start still closing,
+            # never over a program that listens.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, wanted))
         sock.listen(128)
-    except OSError as error:
+    except OSError:
         sock.close()
-        _state['error'] = (f'Port {wanted} is taken by another program, so Artifacts cannot be shown: '
-                           f'{error.strerror or error}. Set another with `imprint config set artifacts.port <port>`.')
-        log.warning(_state['error'])
-        return status()
+        raise
+    return sock
+
+
+def _serve(sock: socket.socket) -> None:
+    import asyncio
+    import uvicorn
     server = uvicorn.Server(uvicorn.Config(app, lifespan='off', log_level='warning', proxy_headers=False,
                                            server_header=False, date_header=False))
     thread = threading.Thread(target=lambda: asyncio.run(server.serve(sockets=[sock])),
                               name='imprint-artifact-origin', daemon=True)
-    _state.update(server=server, thread=thread, socket=sock)
+    _state.update(server=server, thread=thread, socket=sock, error=None)
     thread.start()
-    return status()
+
+
+def _retry(wanted: int, stopping: threading.Event) -> None:
+    deadline = time.monotonic() + RETRY_FOR
+    while not stopping.wait(RETRY_EVERY):
+        try:
+            sock = _bind(wanted)
+        except OSError:
+            if time.monotonic() >= deadline:
+                log.warning(_state['error'])
+                return
+            continue
+        with _lock:
+            if stopping.is_set():
+                sock.close()
+                return
+            _state.pop('retrying', None)
+            _serve(sock)
+        log.info('The Artifact origin serves on port %s', wanted)
+        return
+
+
+def start(dashboard_port: int, dev_origins=(), *, container: bool = False) -> dict:
+    """Serve the origin on ``artifacts.port`` in a thread of its own, on
+    the container's interfaces when the dashboard does (``container``). A
+    port in use is recorded as the reason and tried again for a few minutes,
+    in case it is the last start's still closing; meanwhile the dashboard
+    goes on without Artifacts' views."""
+    with _lock:
+        if _state['server'] is not None or _state.get('retrying') is not None:
+            return status()
+        wanted = port()
+        _state.update(port=wanted, error=None, container=container,
+                      ancestors=(f'http://127.0.0.1:{dashboard_port}', f'http://localhost:{dashboard_port}',
+                                 *sorted(dev_origins)))
+        try:
+            sock = _bind(wanted)
+        except OSError as error:
+            _state['error'] = (f'Port {wanted} is in use, so Artifacts cannot be shown: {error.strerror or error}. '
+                               f'Imprint tries it again for a few minutes; if another program holds it, set another '
+                               f'with `imprint config set artifacts.port <port>`.')
+            log.info(_state['error'])
+            stopping = threading.Event()
+            _state['retrying'] = stopping
+            threading.Thread(target=_retry, args=(wanted, stopping), name='imprint-artifact-origin-port',
+                             daemon=True).start()
+            return status()
+        _serve(sock)
+        return status()
 
 
 def stop(timeout: float = 5.0) -> None:
+    with _lock:
+        stopping = _state.pop('retrying', None)
+        if stopping is not None:
+            stopping.set()
     server, thread = _state.get('server'), _state.get('thread')
     if server is None:
         return

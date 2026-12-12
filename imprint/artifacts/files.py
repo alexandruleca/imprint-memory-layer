@@ -78,6 +78,11 @@ def kind_of(entry: str) -> str:
     return _KIND_BY_SUFFIX.get(PurePosixPath(entry).suffix.lower(), 'code')
 
 
+# A media type as a response header may carry it: type/subtype in RFC 6838's
+# characters, nothing after.
+MEDIA_TYPE = re.compile(r'[a-z0-9][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}')
+
+
 def media_type(path: str) -> str:
     suffix = PurePosixPath(path).suffix.lower()
     if suffix in _TYPES:

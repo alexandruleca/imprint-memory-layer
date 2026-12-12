@@ -7,6 +7,8 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8420:8420"
+      # The Artifact origin, where Artifacts open sandboxed (ADR 0407).
+      - "127.0.0.1:8421:8421"
     volumes:
       - imprint-data:/data
       # Uncomment to expose your project for in-container ingest:

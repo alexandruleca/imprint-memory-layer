@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -24,6 +25,10 @@ log = logging.getLogger(__name__)
 ID_ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'
 ID_LENGTH = 5
 VERSION_ID_LENGTH = 10
+# The forms of the ids this device draws; ids a paired device sends must
+# match them, since the origin puts them in addresses and policies.
+ARTIFACT_ID = re.compile(f'A-[{ID_ALPHABET}]{{{ID_LENGTH}}}')
+VERSION_ID = re.compile(f'v[{ID_ALPHABET}]{{{VERSION_ID_LENGTH}}}')
 
 
 _SCHEMA = """

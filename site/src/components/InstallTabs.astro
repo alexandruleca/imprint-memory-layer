@@ -23,7 +23,7 @@ const tabs = [
   {
     id: 'docker',
     label: 'Docker',
-    command: 'docker run -d -p 127.0.0.1:8420:8420 -v imprint-data:/data ghcr.io/alexandruleca/imprint:latest',
+    command: 'docker run -d -p 127.0.0.1:8420:8420 -p 127.0.0.1:8421:8421 -v imprint-data:/data ghcr.io/alexandruleca/imprint:latest',
     hint: 'Dashboard and API on <code class="cmd">localhost:8420</code>. Ingest with <code class="cmd">docker exec</code> or the <code class="cmd">ingest_content</code> tool; IDE hosts still use the local stdio install. See the <a href="/docker" class="underline underline-offset-2 hover:text-ink">Docker guide</a>.',
   },
   {

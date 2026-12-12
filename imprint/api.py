@@ -2818,7 +2818,8 @@ class DashboardServer(uvicorn.Server):
         # reported, and the dashboard serves on without Artifacts' views.
         from .artifacts import origin as artifact_origin
         artifacts = await asyncio.to_thread(artifact_origin.start, self.config.port,
-                                            getattr(app.state, "dev_origins", ()))
+                                            getattr(app.state, "dev_origins", ()),
+                                            container=bool(getattr(app.state, "container_bind", False)))
         path = registration_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         staged = path.with_name(f"{path.name}.{os.getpid()}.tmp")

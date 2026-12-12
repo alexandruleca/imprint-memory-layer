@@ -75,7 +75,7 @@ RUN mkdir -p /data /workspace \
 USER imprint
 WORKDIR /workspace
 
-EXPOSE 8420
+EXPOSE 8420 8421
 
 # /health is provided by the FastAPI app (status endpoint).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

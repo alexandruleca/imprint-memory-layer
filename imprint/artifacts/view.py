@@ -38,9 +38,10 @@ def _matches(state: dict, text: str) -> bool:
 def listing(*, project: str | None = None, kind: str | None = None, tag: str | None = None, text: str | None = None,
             pinned: bool | None = None, workspace: str | None = None) -> list[dict]:
     """The Workspace's Artifacts, pinned first, then the most recently
-    changed."""
+    changed. One whose first Version has not reached this device yet, as
+    sync can leave it between two streams, waits for it."""
     with reading(workspace) as conn:
-        found = states(conn)
+        found = [s for s in states(conn) if s['versions']]
     if project:
         found = [s for s in found if (s.get('project') or '').lower() == project.lower()]
     if kind:

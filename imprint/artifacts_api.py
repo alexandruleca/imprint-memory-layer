@@ -179,6 +179,8 @@ def one(artifact: str, workspace: str = ""):
     try:
         ws = _workspace(workspace)
         state = artifacts.get(artifact, ws)
+        if not state['versions']:
+            raise LookupError(f'{state["id"]} has no Version on this device yet')
     except (LookupError, ValueError) as error:
         return _refused(error)
     names = _device_names()
@@ -198,13 +200,13 @@ def _version_files(artifact: str, version: str, workspace: str):
 
 @router.get("/{artifact}/versions/{version}/files/{path:path}")
 def file(artifact: str, version: str, path: str, workspace: str = ""):
-    """One file of a Version, to compare or save: text as plain text, any
-    other file as a download."""
+    """One file of a Version, to compare or save: text, SVG's included, as
+    plain text, any other file as a download."""
     try:
         state, found, item, data = artifacts.read_file(artifact, version, F.clean_path(path), _workspace(workspace))
     except (LookupError, ValueError) as error:
         return _refused(error)
-    if F.as_text(data) is not None and not item['type'].startswith('image/'):
+    if F.as_text(data) is not None and (item['type'] == 'image/svg+xml' or not item['type'].startswith('image/')):
         return Response(data, media_type='text/plain; charset=utf-8', headers=_INERT)
     name = PurePosixPath(item['path']).name
     return Response(data, media_type='application/octet-stream',

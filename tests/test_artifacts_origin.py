@@ -68,6 +68,12 @@ class OriginTests(ArtifactsTestCase):
             with self.subTest(change=change):
                 self.assertEqual(get(self.path + 'index.html', **change)[0], expected)
 
+    def test_in_the_container_image_docker_s_peers_are_served_and_hosts_still_checked(self):
+        with patch.dict(origin._state, container=True):
+            self.assertEqual(get(self.path + 'index.html', peer='172.17.0.1')[0], 200)
+            self.assertEqual(get(self.path + 'index.html', peer='172.17.0.1', host='evil.example:8421')[0], 403)
+        self.assertEqual(get(self.path + 'index.html', peer='172.17.0.1')[0], 403)
+
     def test_addresses_need_the_token_a_version_id_and_a_plain_path(self):
         bad = {'no token': f'/wrong/default/{self.state["id"]}/{self.version}/index.html',
                'a number': f'/{origin.TOKEN}/default/{self.state["id"]}/v1/index.html',
@@ -122,8 +128,79 @@ class OriginTests(ArtifactsTestCase):
             taken = holder.getsockname()[1]
             with patch.object(origin, 'port', return_value=taken):
                 refused = origin.start(8420)
-            self.assertIn(f'Port {taken} is taken', refused['error'])
+            self.assertIn(f'Port {taken} is in use', refused['error'])
+            self.assertIn('artifacts.port', refused['error'])
             self.assertIsNone(origin.base_url())
+        origin.stop()  # also ends the retries
+
+    def free_port(self):
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            return probe.getsockname()[1]
+
+    def test_a_restart_right_after_serving_binds_the_same_port(self):
+        # The connections the last start closed wait on the port a minute
+        # (TIME-WAIT); a restart in that minute still serves.
+        free = self.free_port()
+        self.addCleanup(origin.stop)
+        with patch.object(origin, 'port', return_value=free):
+            for attempt in range(2):
+                served = origin.start(8420)
+                self.assertIsNone(served['error'], attempt)
+                url = origin.version_url('default', self.state['id'], self.version, 'data.json')
+                with urllib.request.urlopen(url, timeout=10) as response:
+                    self.assertEqual(response.status, 200)
+                origin.stop()
+
+    def test_a_port_in_use_is_tried_again_until_it_is_free(self):
+        holder = socket.socket()
+        holder.bind(('127.0.0.1', 0))
+        holder.listen(1)
+        taken = holder.getsockname()[1]
+        self.addCleanup(origin.stop)
+        with patch.object(origin, 'port', return_value=taken), patch.object(origin, 'RETRY_EVERY', 0.05):
+            self.assertIn('in use', origin.start(8420)['error'])
+            self.assertIsNone(origin.base_url())
+            self.assertIn('in use', origin.start(8420)['error'])  # a second start waits with the first
+            holder.close()
+            for _ in range(200):
+                if origin.base_url() is not None:
+                    break
+                threading.Event().wait(0.05)
+            self.assertIsNotNone(origin.base_url())
+            self.assertIsNone(origin.status()['error'])
+            url = origin.version_url('default', self.state['id'], self.version, 'data.json')
+            with urllib.request.urlopen(url, timeout=10) as response:
+                self.assertEqual(json.loads(response.read()), {'plans': 3})
+
+    def test_stopping_ends_the_retries(self):
+        with socket.socket() as holder:
+            holder.bind(('127.0.0.1', 0))
+            holder.listen(1)
+            taken = holder.getsockname()[1]
+            with patch.object(origin, 'port', return_value=taken), patch.object(origin, 'RETRY_EVERY', 0.05):
+                origin.start(8420)
+                origin.stop()
+        threading.Event().wait(0.3)  # the port is free now, but nothing tries it
+        self.assertIsNone(origin.base_url())
+
+    def test_a_file_still_on_its_way_from_a_paired_device_says_so(self):
+        from imprint.artifacts import store
+        item = next(f for f in artifacts.version_of(self.state, None)['files'] if f['path'] == 'data.json')
+        store.file_path('default', item['sha256']).unlink()
+        status, body, headers = get(self.path + 'data.json')
+        self.assertEqual(status, 503)
+        self.assertIn(b'on its way', body)
+        self.assertIn('sandbox', headers['Content-Security-Policy'])
+
+    def test_only_ids_in_the_forms_this_device_draws_reach_the_policy(self):
+        injected = "v1 'unsafe-inline' *; connect-src *; sandbox allow-scripts allow-same-origin; x"
+        for artifact, version in ((self.state['id'], injected), (self.state['id'] + ' *', self.version),
+                                  (self.state['id'], self.version.upper())):
+            with self.subTest(artifact=artifact, version=version):
+                status, _, headers = get(f'/{origin.TOKEN}/default/{artifact}/{version}/index.html')
+                self.assertEqual(status, 404)
+                self.assertNotIn('allow-same-origin', headers['Content-Security-Policy'])
 
 
 class ApiTests(ArtifactsTestCase):
@@ -216,6 +293,28 @@ class ApiTests(ArtifactsTestCase):
         artifacts.set_thumbnail(image['id'], image['latest'], PNG, actor=AGENT)
         thumb = self.client.get(f'/api/artifacts/{image["id"]}/versions/{image["latest"]}/thumbnail')
         self.assertEqual((thumb.status_code, thumb.headers['content-type'], thumb.content), (200, 'image/png', PNG))
+        svg = artifacts.create(title='Logo', description=DESCRIPTION, files={'logo.svg': '<svg xmlns="x"><g/></svg>'},
+                               actor=AGENT)
+        drawn = self.client.get(f'/api/artifacts/{svg["id"]}/versions/{svg["latest"]}/files/logo.svg')
+        self.assertEqual((drawn.headers['content-type'], drawn.text), ('text/plain; charset=utf-8', '<svg xmlns="x"><g/></svg>'))
+        picture = artifacts.create(title='Shot', description=DESCRIPTION, files={'shot.png': PNG}, actor=AGENT)
+        saved = self.client.get(f'/api/artifacts/{picture["id"]}/versions/{picture["latest"]}/files/shot.png')
+        self.assertIn('attachment', saved.headers['content-disposition'])
+
+    def test_an_artifact_whose_first_version_has_not_arrived_waits_out_of_the_library(self):
+        from imprint.artifacts import store
+        from imprint.artifacts.sync import SYSTEM, _actor
+        uid = '0' * 32
+        with store.writing('default') as conn:
+            store.append(conn, uid, 'created', {'id': 'A-wwwww', 'title': 'On its way', 'description': DESCRIPTION,
+                                                'project': None, 'tags': []}, _actor(SYSTEM))
+            store.project(conn, uid)
+        listed = self.client.get('/api/artifacts')
+        self.assertEqual(listed.status_code, 200)
+        self.assertNotIn('A-wwwww', [card['id'] for card in listed.json()['artifacts']])
+        waiting = self.client.get('/api/artifacts/A-wwwww')
+        self.assertEqual(waiting.status_code, 404)
+        self.assertIn('no Version on this device yet', waiting.json()['error'])
 
     def test_the_persons_actions_need_the_dashboard_secret(self):
         from imprint import dashboard_auth

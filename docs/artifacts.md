@@ -49,6 +49,7 @@ Its scripts, styles and fonts load from its own files and from cdnjs, jsDelivr, 
 Each address holds a token drawn when the dashboard server starts, so only the dashboard and the pages it shows know them, and they change when the server restarts.
 A Version that is not a page is shown through a viewer page Imprint renders, so a document, code or picture reads offline.
 When another program holds the port, the Artifacts page and `imprint doctor` say so; choose another with `imprint config set artifacts.port <port>`.
+In the container image, publish the port next to the dashboard's, `-p 127.0.0.1:8421:8421` (see [Docker](docker.md)).
 
 ## Thumbnails
 

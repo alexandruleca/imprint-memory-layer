@@ -295,6 +295,14 @@ class ArtifactsSyncTests(unittest.TestCase):
             dict(published, id=os.urandom(16).hex(), data=dict(published['data'], number='2')),
             dict(published, id=os.urandom(16).hex(), data=dict(published['data'], entry='missing.html')),
             dict(published, id=os.urandom(16).hex(), data=dict(published['data'], entry=['index.html'])),
+            # The origin puts a Version's id in its address and policy, and a
+            # file's type in its Content-Type: only the forms this device draws.
+            dict(published, id=os.urandom(16).hex(), data=dict(
+                published['data'], version="v1 'unsafe-inline' *; connect-src *; sandbox allow-same-origin")),
+            dict(published, id=os.urandom(16).hex(), data=dict(published['data'], files=[
+                dict(published['data']['files'][0], type='text/html\r\nSet-Cookie: a=b')])),
+            dict(published, id=os.urandom(16).hex(), data=dict(published['data'], files=[
+                dict(published['data']['files'][0], type='text/html; charset=ünïcode')])),
             {'type': 'event'},
             'not a record',
         ]

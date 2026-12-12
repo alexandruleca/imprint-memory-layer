@@ -23,6 +23,7 @@ docker run -d \
   --name imprint \
   --restart unless-stopped \
   -p 127.0.0.1:8420:8420 \
+  -p 127.0.0.1:8421:8421 \
   -v imprint-data:/data \
   ghcr.io/alexandruleca/imprint:latest
 ```
@@ -57,6 +58,7 @@ indexed and drive the CLI via `docker exec`:
 docker run -d \
   --name imprint \
   -p 127.0.0.1:8420:8420 \
+  -p 127.0.0.1:8421:8421 \
   -v imprint-data:/data \
   -v "$PWD:/workspace:ro" \
   ghcr.io/alexandruleca/imprint:latest
@@ -185,7 +187,7 @@ Available tags on both images:
 
 ## Dashboard access boundary
 
-The dashboard validates a loopback Host, refuses requests that carry another origin ([ADR 0355](adr/0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md)) or that a browser marks as from another site ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)) and has no authenticated remote mode. The container entry point uses `--container-bind` to listen on its network namespace and explicitly accept Docker NAT peers; publish the host port on `127.0.0.1` and keep its container network trusted. Unlike the normal native launcher, container mode cannot require loopback peer addresses. A remote client can forge local Host/Origin headers, so publishing `8420:8420` on all host interfaces is unsafe. Qdrant HTTP/gRPC stay on container loopback and are not published. The dashboard cannot be exposed through an arbitrary remote domain using the relay TLS examples below. TLS alone is not authentication. The full image now builds its dashboard from source and installs a Python 3.12 venv from the hashed CPU lock; CLI and API share `/data`.
+The dashboard validates a loopback Host, refuses requests that carry another origin ([ADR 0355](adr/0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md)) or that a browser marks as from another site ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)) and has no authenticated remote mode. The container entry point uses `--container-bind` to listen on its network namespace and explicitly accept Docker NAT peers; publish the host port on `127.0.0.1` and keep its container network trusted. The Artifact origin on port 8421, where Artifacts open in a sandbox ([ADR 0407](adr/0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md)), follows the dashboard: in container mode it listens on the container's interfaces and accepts Docker NAT peers, so publish it on `127.0.0.1` too; without it the Artifacts page lists Artifacts but cannot show them. Unlike the normal native launcher, container mode cannot require loopback peer addresses. A remote client can forge local Host/Origin headers, so publishing `8420:8420` on all host interfaces is unsafe. Qdrant HTTP/gRPC stay on container loopback and are not published. The dashboard cannot be exposed through an arbitrary remote domain using the relay TLS examples below. TLS alone is not authentication. The full image now builds its dashboard from source and installs a Python 3.12 venv from the hashed CPU lock; CLI and API share `/data`.
 
 ## TLS termination (relay)
 
