@@ -1,6 +1,6 @@
 ---
 title: ADR 0412 — Public links pass through a relay that keeps nothing
-description: A Public link shows one Version for a limited time through the relay, which forwards each visitor's request to an online paired device holding that Version and sees only ciphertext, since the key lives in the link's fragment.
+description: A Public link shows one Version for up to 7 days from an origin of its own on a separate share domain; the relay forwards each visitor's request to an online paired device holding that Version and sees only ciphertext, since the key lives in the link's fragment.
 ---
 
 - Status: Proposed
@@ -19,28 +19,69 @@ With Artifacts syncing to every paired device ([ADR 0408](0408-artifacts-sync-to
 
 ## Decision
 
-This is the design for the third Artifacts Feature, to be detailed when it starts; nothing of it is built with the first.
+The person shares one Version through a **Public link** from the dashboard; agents cannot.
+A link lasts 24 hours by default and 7 days at most, can be revoked at any time, and shows how often it was opened.
+The design below was agreed with the owner on 2026-12-12, in a round of seven questions all answered as recommended.
 
-- The person creates a **Public link** for one Version from the dashboard; agents cannot.
-- It lasts 24 hours by default and 7 days at most, can be revoked at any time, and shows how often it was opened.
-- When it is created, the Version is bundled into one file and encrypted with a fresh key that goes only in the link's `#fragment`, which browsers never send.
-- The relay keeps nothing: it serves a small viewer page and forwards each visitor's request for the ciphertext to whichever of the person's paired devices is online and holds that Version, over a room keyed by the link's token.
-- The viewer decrypts in the visitor's browser and shows the page in a sandbox that allows no forms, popups or top-level navigation, under a fixed banner saying it was shared by an Imprint user and asking visitors not to enter passwords.
-- Links are served from a host name of their own, such as `share.alexandruleca.com`, so a blocklisted link cannot take sync down.
-- The relay serves Public links only when its operator turns them on with a flag.
+### The link
+
+- Each link has two random 32-byte secrets: a **key** that encrypts what it shows, and a **proof** that lets the person's devices answer for it.
+- Its id is the first 15 bytes of SHA-256 of `imprint-share-v1`, a zero byte and the proof, in RFC 4648 base32 lower case without padding: 24 characters, a valid DNS label.
+- Its address is `https://<id>.<share host>/#<key>`, the key in base64url without padding; browsers send neither the fragment nor, with `no-referrer`, the address it came from.
+- The share host is a domain of its own, not a subdomain of the sync relay's, since blocklists flag whole registrable domains: one reported page must not take sync down with it.
+
+### Link state
+
+- A link is three Artifact events that sync with the rest ([ADR 0408](0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md)): `shared` {version, link, proof, key, host, expires_at} by the person only, `unshared` {link, reason} by the person (`revoked`) or Imprint (`expired`), and `share_views` {link, device, count} by Imprint.
+- Sync takes them only in these forms: ids as above, secrets as 32 bytes, an expiry at most 7 days after the event, a `shared` from no one but the person.
+- The fold lists each Artifact's links with their Version, expiry, end and the sum of every device's highest count; the key and proof stay out of the folded state, so MCP tools, the CLI and the dashboard's open GET routes never carry them, and only the person's authenticated requests read a link's address.
+- A Version with a link that is not yet `unshared` is never pruned; the rule reads only events, so every device prunes alike, and a device that sees a link past its expiry records `unshared` with `expired`.
+
+### The bundle
+
+- The Version is packed as a 4-byte big-endian header length, a UTF-8 JSON header {format: 1, title, kind, number, entry, expires_at, files: [{path, type, size, sha256}]} and the files' bytes in the header's order.
+- It is encrypted as `imprint-share-1` and a newline (16 bytes), a random 8-byte nonce prefix, then the packed bytes in 65,536-byte chunks, each sealed with AES-256-GCM under the key with the nonce prefix and the chunk's 4-byte big-endian number, and the additional data `0x00`, or `0x01` for the last chunk, so a cut, reordered or extended bundle fails.
+- A bundle is at most 64 MiB; each device that answers builds its own, with its own prefix.
+
+### The relay's share mode
+
+- The relay serves links only when its operator starts it with `--public-links <share host>`, and `/health` then reports `public_links: <share host>`; a relay without it, or an older one that ignores the flag, reports nothing, and devices offer no links through it.
+- A device's **share provider** is one WebSocket to `/_share` on the relay it syncs through, with JSON text frames: `announce` {proofs} and `withdraw` {proofs} from the device, at most 1,000 links a connection; `get` {req, link} and `cancel` {req} from the relay; `head` {req, status, size}, binary frames of a 4-byte request number and at most 64 KiB, and `end` {req} from the device.
+- The relay computes each announced link's id from its proof, so only someone who knows the proof can answer for a link, and keeps nothing but an in-memory map from ids to the connections that announced them.
+- `GET https://<id>.<share host>/bundle` goes to one of those connections at random and streams back; no connection gives 503, the device's 404 or 410 pass through, a broken stream ends the response.
+- At most 16 requests run on one provider and 8 on one link; provider connections count against the relay's connection limits, not its rooms; a stream that stalls for 2 minutes ends.
+
+### The viewer and the page's origin
+
+- `https://<id>.<share host>/` serves a small viewer from the relay: a fixed banner saying an Imprint user shared it and asking visitors not to enter passwords, the expiry, and a frame.
+- The viewer fetches `/bundle`, decrypts it in the visitor's browser with WebCrypto and the fragment's key, and hands the files to the frame at the page's own origin, `https://<id>-p.<share host>/`, with `postMessage`.
+- There a bootstrap page the relay serves checks the message came from the viewer's origin, keeps the files in that origin's Cache Storage and registers a service worker that answers the page's requests for its own files, so multi-file pages and their `fetch` calls work as they do on the dashboard.
+- The frame's `sandbox` allows scripts and its own origin only: no forms, popups, downloads or top-level navigation, and links in the page do not open; the service worker's responses carry the Artifact origin's policy, the page's own files and the CDNs Imprint allows ([ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md)), `connect-src` only its own origin.
+- Each link's page runs on an origin of its own and apart from the viewer's, so it reaches no other link and cannot remove the banner.
+- Every share response carries `no-referrer`, `noindex` and `no-store`.
+
+### Who answers
+
+- Any of the person's paired devices whose dashboard server runs and that holds the Version answers, the Docker image on a home server included; `imprint sync watch` alone does not.
+- It keeps its share provider only while it holds a live link and its relay reports public links, answers a revoked or expired link with 410, and records the bundles it served as `share_views` at most every ten minutes.
 
 ## Rejected alternatives
 
 - **The relay keeps a copy until the link expires.** It would work with every device asleep, but it would break the relay's promise to store nothing and need quotas and abuse handling on the public relay.
 - **The relay forwards plaintext.** Simpler, but the relay's operator would read every shared page.
-- **Serving links from the sync host.** One phishing report against a shared page could put the sync relay on a blocklist.
+- **One file for the whole Version, or files as `blob:` URLs on one share origin.** Pages that `fetch` their own files or compute paths break, and every link would share an origin; a service worker on an origin per link keeps pages as they are.
+- **Sharing only single-file Versions.** Most pages agents make load a script, a stylesheet or data of their own.
+- **A relay room per link.** A room holds one provider and one consumer and closes when either leaves, so a link would show one visitor at a time, every link would use one of the relay's 128 rooms, and unpaired rooms are cut every hour.
+- **The page on the viewer's origin.** A frame allowed its own origin could reach the viewer's page and remove the banner; two origins per link keep them apart.
+- **`share.alexandruleca.com`.** A blocklist entry for the owner's domain would reach the sync relay, and a wildcard certificate one level below it costs extra on Cloudflare; a separate domain has a free one.
 
 ## Consequences
 
-A Public link works only while one of the person's devices holding the Version is online; an always-on device such as a home server covers a laptop that sleeps.
-The relay gains HTTP routing for one path prefix and a host name, and its explainer page must describe Public links.
-A pinned Version is never pruned while its link lives ([ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md)).
-Bundling a multi-file page into one file can break pages that load their own files by computed paths; the bundler maps them where it can, and the dashboard warns when it cannot.
+A Public link works only while one of the person's devices holding the Version is online and syncs through the relay that serves the link's host; an always-on device such as a home server covers a laptop that sleeps.
+The relay gains a WebSocket path, HTTP routing for the share host's names and three static files, and its explainer page must describe Public links.
+The share host needs wildcard DNS and a wildcard certificate, which the relay's operator sets up.
+A visitor's browser must support service workers; one that does not, such as some private windows, is told so.
+The key travels to every paired device inside end-to-end encrypted sync, so any of them can show the link again.
 
 ## Invalidation conditions
 
@@ -49,4 +90,4 @@ Bundling a multi-file page into one file can break pages that load their own fil
 
 ## Validation
 
-Nothing is implemented yet; this records the design agreed on 2026-12-12.
+Nothing is implemented yet; this records the design agreed on 2026-12-12. Feature T-fwn89 builds it in Tasks T-108zq (link state), T-5a7zy (bundle), T-zq8kj (relay and viewer), T-hv5js (answering devices), T-b0kjd (dashboard) and T-dfg3c (docs).
