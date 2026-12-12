@@ -143,11 +143,11 @@ func Relay(args []string, version string) {
 		}
 		if arg == "--public-links" {
 			if i+1 >= len(args) {
-				output.Fail("--public-links takes the share host, such as share.example.com")
+				output.Fail("--public-links takes the share host, such as examplelinks.net")
 			}
 			host, err := parseShareHost(args[i+1])
 			if err != nil {
-				output.Fail("--public-links takes the share host, such as share.example.com: " + err.Error())
+				output.Fail("--public-links takes the share host, such as examplelinks.net: " + err.Error())
 			}
 			publicLinks = host
 		}

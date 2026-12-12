@@ -5,7 +5,13 @@
 // their own files work as they do on the dashboard. The page itself and the
 // bootstrap's script come from the relay; requests to other origins go out
 // as the page's policy allows.
+//
+// The page opens only in its viewer's frame: a navigation of any other kind,
+// such as the page's address opened in a tab, gets a refusal, never the page
+// without the viewer's banner. Once the link's expiry passes, the worker
+// serves nothing more and removes the files and itself.
 const CACHE = 'imprint-share';
+const MANIFEST = '/.imprint/manifest';
 // The CDNs an Artifact may load from: imprint/artifacts/files.py CDNS.
 const CDNS = 'https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com ' +
   'https://fonts.googleapis.com https://fonts.gstatic.com';
@@ -53,13 +59,38 @@ function refuse(status, text) {
   return new Response(text + '\n', {status, headers: headers('text/plain')});
 }
 
+// expired is whether the files the bootstrap recorded may no longer be
+// shown: past the expiry it recorded with them, in this browser's clock as
+// the viewer corrected it by the relay's, or with no expiry recorded. With
+// no record at all, the bootstrap may be filling the cache right now.
+async function expired(cache) {
+  const found = await cache.match(MANIFEST);
+  if (!found) return false;
+  let manifest = null;
+  try {
+    manifest = await found.json();
+  } catch {
+    manifest = null;
+  }
+  return !manifest || !Number.isFinite(manifest.expires) || Date.now() >= manifest.expires;
+}
+
+async function forget() {
+  await caches.delete(CACHE);
+  await self.registration.unregister();
+}
+
 async function answer(request, url) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return refuse(405, 'Shared pages are read, never changed');
   }
+  const cache = await caches.open(CACHE);
+  if (await expired(cache)) {
+    await forget();
+    return refuse(410, 'This link has expired');
+  }
   // /.imprint/ holds the bootstrap's own records, never a file of the page.
-  const found = url.pathname.startsWith('/.imprint/') ? undefined
-    : await (await caches.open(CACHE)).match(url.origin + url.pathname);
+  const found = url.pathname.startsWith('/.imprint/') ? undefined : await cache.match(url.origin + url.pathname);
   if (!found) return refuse(404, 'Not found');
   return new Response(request.method === 'HEAD' ? null : found.body,
     {status: 200, headers: headers(found.headers.get('Content-Type'))});
@@ -68,7 +99,12 @@ async function answer(request, url) {
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
+  const request = event.request;
+  const url = new URL(request.url);
   if (url.origin !== self.location.origin || RELAY_PATHS.has(url.pathname)) return;
-  event.respondWith(answer(event.request, url));
+  if (request.mode === 'navigate' && request.destination !== 'iframe') {
+    event.respondWith(refuse(403, 'This page opens only inside its Public link'));
+    return;
+  }
+  event.respondWith(answer(request, url));
 });

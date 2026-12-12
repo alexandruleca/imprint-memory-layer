@@ -140,7 +140,7 @@ try {
     check('viewer CSP names the page origin',
       headers['content-security-policy'].includes(`frame-src ${pageOrigin('page')};`), headers['content-security-policy']);
     check('viewer headers', headers['referrer-policy'] === 'no-referrer' && headers['x-robots-tag'] === 'noindex, nofollow' &&
-      headers['cache-control'] === 'no-store' && headers['x-content-type-options'] === 'nosniff');
+      headers['cache-control'] === 'no-store, no-transform' && headers['x-content-type-options'] === 'nosniff');
     await frame.waitForFunction(() => document.querySelectorAll('#plans li').length > 0, null, {timeout: 15000});
     const items = await frame.$$eval('#plans li', (els) => els.map((el) => el.textContent));
     check('the page fetched data.json through its service worker', items.length > 100, `${items.length} plans, first "${items[0]}"`);
@@ -194,7 +194,58 @@ try {
     await page.close();
   }
 
-  // 4. What goes wrong, as the visitor sees it.
+  // 4. After a visit, the page's own address opened in a tab of the same
+  // browser: the service worker controls that origin now, and refuses.
+  {
+    const page = await context.newPage();
+    const response = await page.goto(`${pageOrigin('page')}/index.html`);
+    const text = (await page.textContent('body')).replace(/\s+/g, ' ').trim();
+    check('after a visit, the page opened in a tab shows nothing of it',
+      response.status() === 403 && response.fromServiceWorker() && /only inside its Public link/.test(text) &&
+      (await page.$('#plans')) === null && (await page.evaluate(() => window.top === window)),
+      `${response.status()}, from the service worker: ${response.fromServiceWorker()}: ${text}`);
+    await page.goto(`${pageOrigin('probe')}/docs/.imprint-view.html`);
+    const dotted = (await page.textContent('body')).replace(/\s+/g, ' ').trim();
+    check('nor any other of its files as a document', /only inside its Public link/.test(dotted), dotted);
+    await page.close();
+  }
+
+  // 5. Past its expiry, the page origin serves nothing and keeps nothing.
+  {
+    const {page, frame} = await framed(context, 'brief', 'index.html');
+    await frame.waitForFunction(() => document.body.dataset.done === '1', null, {timeout: 15000});
+    const before = await frame.evaluate(async () => (await fetch('data/info.json')).status);
+    await page.waitForTimeout(10000);
+    const after = await frame.evaluate(async () => (await fetch('data/info.json')).status);
+    const left = await frame.evaluate(async () => ({
+      caches: await caches.keys(), workers: (await navigator.serviceWorker.getRegistrations()).length}));
+    check('past its expiry the worker serves nothing and removes the files and itself',
+      before === 200 && after === 410 && left.caches.length === 0 && left.workers === 0,
+      `before ${before}, after ${after}, left ${JSON.stringify(left)}`);
+    await page.close();
+  }
+
+  // 6. A link revoked after a visit: the viewer removes what that visit left.
+  {
+    const {page, frame} = await framed(context, 'revocable', 'index.html');
+    const kept = await frame.evaluate(async () => caches.keys());
+    await page.close();
+    const {page: again, found} = await state(context, viewerURL('revocable'));
+    const top = await context.newPage();
+    await top.goto(`${pageOrigin('revocable')}/`);
+    const left = await waitFor('the revoked link\'s files to go', async () => {
+      const now = await top.evaluate(async () => ({
+        caches: await caches.keys(), workers: (await navigator.serviceWorker.getRegistrations()).length}));
+      return now.caches.length === 0 && now.workers === 0 ? now : null;
+    }, 10000).catch(() => null);
+    check('a revoked link: the viewer says so and removes the files and the worker',
+      kept.includes('imprint-share') && found.state === 'gone' && left !== null,
+      `kept ${JSON.stringify(kept)}, ${found.state}, left ${JSON.stringify(left)}`);
+    await top.close();
+    await again.close();
+  }
+
+  // 7. What goes wrong, as the visitor sees it.
   const randomID = 'aaaaaaaaaaaaaaaaaaaaaaaa';
   for (const [name, url, want] of [
     ['a bundle with one bit flipped', viewerURL('tampered'), 'decrypt'],
@@ -213,7 +264,7 @@ try {
     await page.close();
   }
 
-  // 5. The page origin alone shows nothing.
+  // 8. The page origin alone shows nothing.
   {
     const page = await context.newPage();
     const fresh = await browser.newContext();
@@ -227,7 +278,7 @@ try {
     await page.close();
   }
 
-  // 6. A browser without service workers is told so.
+  // 9. A browser without service workers is told so.
   {
     const blocked = await browser.newContext({serviceWorkers: 'block'});
     const {page, found} = await state(blocked, viewerURL('page'), {framed: false});

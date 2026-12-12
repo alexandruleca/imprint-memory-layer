@@ -17,6 +17,7 @@ import base64
 import hashlib
 import json
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -27,6 +28,8 @@ from imprint.artifacts import bundle as B  # noqa: E402 - the device's encoder, 
 from websockets.asyncio.client import connect  # noqa: E402
 
 FRAME = 64 * 1024
+# The brief link's bundle expires this long after the device makes it.
+BRIEF_SECONDS = 8
 
 PROBE_HTML = '''<!doctype html>
 <html lang="en">
@@ -79,7 +82,7 @@ def _vector(name: str) -> dict:
     return {'key': data['key'], 'proof': data['proof'], 'id': data['link'], 'bundle': base64.b64decode(data['bundle'])}
 
 
-def _probe() -> dict:
+def _probe_bundle(key: bytes, expires_at: int) -> bytes:
     files = {
         'index.html': PROBE_HTML.encode(),
         'app.js': PROBE_JS.encode(),
@@ -90,12 +93,21 @@ def _probe() -> dict:
     types = {'index.html': 'text/html', 'app.js': 'text/javascript', 'style.css': 'text/css',
              'data/info.json': 'application/json', 'docs/.imprint-view.html': 'text/html'}
     header = {'format': B.FORMAT, 'title': 'Probe', 'kind': 'page', 'number': 1, 'entry': 'index.html',
-              'expires_at': 1797638400,
+              'expires_at': expires_at,
               'files': [{'path': path, 'type': types[path], 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
                         for path, data in files.items()]}
+    return B.seal(B._packed(header, list(files.values())), key)
+
+
+def _probe() -> dict:
     key, proof = _secret('probe key'), _secret('probe proof')
-    plain = B._packed(header, list(files.values()))
-    return {'key': B.b64(key), 'proof': B.b64(proof), 'id': B.link_id(proof), 'bundle': B.seal(plain, key)}
+    return {'key': B.b64(key), 'proof': B.b64(proof), 'id': B.link_id(proof), 'bundle': _probe_bundle(key, 1797638400)}
+
+
+def _brief() -> dict:
+    """The probe under a link whose bundle, made at each get, expires soon."""
+    key, proof = _secret('brief key'), _secret('brief proof')
+    return {'key': B.b64(key), 'proof': B.b64(proof), 'id': B.link_id(proof), 'bundle': b'', 'mode': 'brief', 'secret': key}
 
 
 def _variant(base: dict, label: str, bundle: bytes, mode: str = 'serve') -> dict:
@@ -119,6 +131,9 @@ def links() -> dict[str, dict]:
         # Cut after its first chunk, which was sealed as not the last.
         'truncated': _variant(page, 'truncated', page['bundle'][:24 + B.CHUNK + B.TAG]),
         'gone': _variant(page, 'gone', b'', 'gone'),
+        'brief': _brief(),
+        # Served once, then revoked: 410.
+        'revocable': _variant(page, 'revocable', page['bundle'], 'once'),
     }
     for link in found.values():
         link.setdefault('mode', 'serve')
@@ -126,12 +141,18 @@ def links() -> dict[str, dict]:
 
 
 async def answer(ws, req: int, link: dict | None) -> None:
-    if link is None or link['mode'] != 'serve':
+    if link is not None and link['mode'] == 'once':
+        link['mode'] = 'gone'
+        data = link['bundle']
+    elif link is not None and link['mode'] == 'brief':
+        data = _probe_bundle(link['secret'], int(time.time()) + BRIEF_SECONDS)
+    elif link is None or link['mode'] != 'serve':
         status = 404 if link is None else 410
         await ws.send(json.dumps({'type': 'head', 'req': req, 'status': status, 'size': 0}))
         await ws.send(json.dumps({'type': 'end', 'req': req}))
         return
-    data = link['bundle']
+    else:
+        data = link['bundle']
     await ws.send(json.dumps({'type': 'head', 'req': req, 'status': 200, 'size': len(data)}))
     for at in range(0, len(data), FRAME):
         await ws.send(req.to_bytes(4, 'big') + data[at:at + FRAME])
