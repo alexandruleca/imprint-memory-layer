@@ -24,6 +24,7 @@ import {
   artifactDownloadUrl, deleteArtifact, describeArtifact, getArtifact, keepArtifactVersion, moveArtifact, pinArtifact,
   renameArtifact, restoreArtifactVersion, tagArtifact, type ArtifactDetail, type ArtifactLinks, type ArtifactVersion,
 } from "@/lib/api";
+import { withoutAddresses } from "@/lib/artifact-links";
 import { useCached } from "@/lib/use-cached";
 import { useProjectNames } from "@/lib/use-projects";
 import { cn } from "@/lib/utils";
@@ -259,11 +260,15 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   // kept in this page's memory only, never in the cached detail (ADR 0412).
   const [urls, setUrls] = useState<Record<string, string>>({});
   const numbers = useMemo(() => new Map((artifact?.versions ?? []).map((v) => [v.id, v.number])), [artifact]);
-  const { refresh } = detail;
+  const { refresh, mutate } = detail;
+  const origin = artifact?.origin;
   const tookLinks = useCallback((answer: ArtifactLinks) => {
     setUrls((known) => ({ ...known, ...Object.fromEntries(answer.links.flatMap((l) => (l.url ? [[l.link, l.url]] : []))) }));
+    // The answer is the Artifact after the change: shown at once, whatever the
+    // GET after it does, with the addresses left out of the cache.
+    mutate(withoutAddresses(answer, origin));
     void refresh();
-  }, [refresh]);
+  }, [mutate, refresh, origin]);
 
   if (detail.error && !artifact) {
     return (
