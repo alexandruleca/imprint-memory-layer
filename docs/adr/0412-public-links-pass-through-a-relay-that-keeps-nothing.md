@@ -65,7 +65,9 @@ The design below was agreed with the owner on 2026-12-12, in a round of seven qu
 ### Who answers
 
 - Any of the person's paired devices whose dashboard server runs and that holds the Version answers, the Docker image on a home server included; `imprint sync watch` alone does not.
-- It keeps its share provider only while it holds a live link and its relay reports public links, answers a revoked or expired link with 410, and records the bundles it served as `share_views` at most every ten minutes.
+- It keeps its share provider only while it holds a live link and its relay reports public links, and records the bundles it served as `share_views` at most every ten minutes.
+- It keeps announcing a revoked or expired link for a day after it ended and answers it with 410, so a visitor learns the link ended rather than that its device is offline.
+- A relay that does not answer its `/health` keeps the share host it last reported, so a moment offline withdraws no links; one never heard from is asked again after 30 seconds.
 
 ## Rejected alternatives
 

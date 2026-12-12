@@ -9,12 +9,14 @@ import json
 import os
 from unittest.mock import patch
 
+import websockets
 from websockets.asyncio.server import serve
 
 from imprint import artifacts, sync_ws
 from imprint.artifacts import bundle, links, share_provider, store
 
 from test_artifacts import AGENT, DESCRIPTION, ArtifactsTestCase
+from test_artifacts_links import forget_relays
 
 HOST = 'share.example'
 
@@ -82,8 +84,8 @@ class FakeRelay:
 class ProviderTestCase(ArtifactsTestCase):
     def setUp(self):
         super().setUp()
-        links._hosts.clear()
-        self.addCleanup(links._hosts.clear)
+        forget_relays()
+        self.addCleanup(forget_relays)
 
     def make_shared(self, files=None, host=HOST, hours=24):
         state = artifacts.create(title='Pricing page', description=DESCRIPTION, actor=AGENT,
@@ -185,6 +187,102 @@ class ProviderTests(ProviderTestCase):
 
         self.run_async(scenario())
 
+    def start(self, relay, served=None):
+        provider = share_provider.Provider(relay.relay, HOST, {} if served is None else served)
+        return provider
+
+    def test_requests_of_one_link_at_once_share_one_packing(self):
+        _, created = self.make_shared()
+        packed = []
+        real = share_provider.answer
+
+        def slow(item, now=None):
+            packed.append(item['link'])
+            import time
+            time.sleep(0.3)
+            return real(item, now)
+
+        async def scenario():
+            async with FakeRelay() as relay:
+                provider = self.start(relay)
+                await provider.set_links(self.items())
+                task = asyncio.create_task(provider.run())
+                await asyncio.wait_for(relay.connected.wait(), 10)
+                await relay.frame()
+                with patch.object(share_provider, 'answer', side_effect=slow):
+                    reqs = [await relay.get(created['link']) for _ in range(8)]
+                    heads, ends = {}, set()
+                    while len(ends) < len(reqs):
+                        frame = await relay.frame()
+                        if isinstance(frame, dict) and frame['type'] == 'head':
+                            heads[frame['req']] = frame['status']
+                        elif isinstance(frame, dict) and frame['type'] == 'end':
+                            ends.add(frame['req'])
+                self.assertEqual(packed, [created['link']])
+                self.assertEqual(set(heads.values()), {200})
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        self.run_async(scenario())
+
+    def test_a_packed_version_nobody_asked_for_lately_is_let_go(self):
+        _, created = self.make_shared()
+
+        async def scenario():
+            async with FakeRelay() as relay:
+                provider = self.start(relay)
+                await provider.set_links(self.items())
+                task = asyncio.create_task(provider.run())
+                await asyncio.wait_for(relay.connected.wait(), 10)
+                await relay.frame()
+                await relay.fetch(created['link'])
+                self.assertIn(created['link'], provider._packed)
+                later = share_provider.time.monotonic() + share_provider.PACKED_FOR + 1
+                with patch.object(share_provider.time, 'monotonic', return_value=later):
+                    await provider.set_links(self.items())
+                self.assertEqual(provider._packed, {})
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        self.run_async(scenario())
+
+    def test_a_failure_before_the_head_still_answers_and_ends(self):
+        _, created = self.make_shared()
+
+        async def scenario():
+            async with FakeRelay() as relay:
+                provider = self.start(relay)
+                await provider.set_links(self.items())
+                task = asyncio.create_task(provider.run())
+                await asyncio.wait_for(relay.connected.wait(), 10)
+                await relay.frame()
+                with patch.object(share_provider, 'answer', side_effect=PermissionError('locked')), \
+                        self.assertLogs(share_provider.log, 'ERROR'):
+                    head, body, _ = await relay.fetch(created['link'])
+                self.assertEqual((head['status'], head['size'], body), (404, 0, b''))
+                self.assertEqual(provider._packed, {})  # the failure is not kept
+                head, _, _ = await relay.fetch(created['link'])
+                self.assertEqual(head['status'], 200)
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        self.run_async(scenario())
+
+    def test_a_change_on_a_closing_connection_is_left_to_the_next_one(self):
+        self.make_shared()
+
+        class Closing:
+            async def send(self, message):
+                raise websockets.exceptions.ConnectionClosedOK(None, None)
+
+        async def scenario():
+            provider = share_provider.Provider(sync_ws.Relay('ws', '127.0.0.1:9'), HOST, {})
+            provider._ws = Closing()
+            await provider.set_links(self.items())  # does not raise ...
+            self.assertEqual(provider._announced, set())  # ... and announces them all on the next connection
+
+        self.run_async(scenario())
+
     def test_frames_the_relay_should_not_send_are_ignored(self):
         _, created = self.make_shared()
 
@@ -217,17 +315,19 @@ class ProviderTests(ProviderTestCase):
             async with FakeRelay() as relay:
                 provider = share_provider.Provider(relay.relay, HOST, {})
                 await provider.set_links(self.items())
-                with patch.object(share_provider, 'RETRY_MAX', 0.1):
-                    task = asyncio.create_task(provider.run())
-                    await asyncio.wait_for(relay.connected.wait(), 10)
-                    self.assertEqual(await relay.frame(), {'type': 'announce', 'proofs': [proof]})
-                    relay.connected.clear()
-                    await relay.ws.close()
-                    await asyncio.wait_for(relay.connected.wait(), 10)
-                    self.assertEqual(await relay.frame(), {'type': 'announce', 'proofs': [proof]})
-                    self.assertEqual(relay.connections, 2)
-                    task.cancel()
-                    await asyncio.gather(task, return_exceptions=True)
+                task = asyncio.create_task(provider.run())
+                await asyncio.wait_for(relay.connected.wait(), 10)
+                self.assertEqual(await relay.frame(), {'type': 'announce', 'proofs': [proof]})
+                relay.connected.clear()
+                await relay.ws.close()
+                # Changes while the connection closes are left to the next one, never raised.
+                await provider.set_links({})
+                await provider.set_links(self.items())
+                await asyncio.wait_for(relay.connected.wait(), 10)
+                self.assertEqual(await relay.frame(), {'type': 'announce', 'proofs': [proof]})
+                self.assertEqual(relay.connections, 2)
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
         self.run_async(scenario())
 
@@ -241,7 +341,7 @@ class WantedTests(ProviderTestCase):
         self.addCleanup(patcher.stop)
 
     def test_live_links_for_the_relays_host_whose_version_is_held_are_answered(self):
-        _, mine = self.make_shared()
+        _, mine = self.make_shared(hours=168)
         _, elsewhere = self.make_shared(host='other.example')
         _, short = self.make_shared(hours=1)
         missing_state, missing = self.make_shared(files={'index.html': '<!DOCTYPE html><p>gone soon</p>'})
@@ -249,7 +349,10 @@ class WantedTests(ProviderTestCase):
         store.file_path('default', sha).unlink()
         found = share_provider.wanted(now=short['expires_at'] + 1)
         self.assertEqual(list(found), [(self.relay, HOST)])
-        self.assertEqual(set(found[(self.relay, HOST)]), {mine['link']})
+        # The link that just expired is still answered, with 410, for a day.
+        self.assertEqual(set(found[(self.relay, HOST)]), {mine['link'], short['link']})
+        a_day_on = share_provider.wanted(now=short['expires_at'] + links.ENDED_ANSWERED + 2)
+        self.assertEqual(set(a_day_on[(self.relay, HOST)]), {mine['link']})
         # The expired link was recorded as ended, by Imprint, and is no longer answered.
         [ended] = [link for state in artifacts.listing() for link in state['links'] if link['link'] == short['link']]
         self.assertEqual((ended['ended']['reason'], ended['ended']['by']['kind']), ('expired', 'system'))
@@ -291,24 +394,52 @@ class ViewTests(ProviderTestCase):
 
     def test_bundles_served_become_this_devices_running_count(self):
         state, created = self.make_shared()
-        served = {('default', state['id'], created['link']): 2}
-        share_provider.record_views(served)
-        self.assertEqual(served, {})
-        served[('default', state['id'], created['link'])] = 3
-        share_provider.record_views(served)
+        self.assertEqual(share_provider.record_views({('default', state['id'], created['link']): 2}), {})
+        self.assertEqual(share_provider.record_views({('default', state['id'], created['link']): 3}), {})
         self.assertEqual(self.views_by_device(created['link']), [('device-a', 2), ('device-a', 5)])
         self.assertEqual([e['actor'] for e in self.events() if e['kind'] == 'share_views'], ['system', 'system'])
         self.assertEqual(artifacts.get(state['id'])['links'][0]['views'], 5)
 
-    def test_counts_that_cannot_be_written_wait_and_a_deleted_artifacts_are_dropped(self):
+    def test_counts_that_cannot_be_written_wait_and_deleted_ones_are_dropped(self):
         state, created = self.make_shared()
-        served = {('default', state['id'], created['link']): 2, ('default', 'A-zzzzz', 'b' * 24): 1}
-        with patch.object(links, 'record_views', side_effect=[OSError('busy'), LookupError('gone')]):
-            share_provider.record_views(served)
-        self.assertEqual(served, {('default', state['id'], created['link']): 2})
+        batch = {('default', state['id'], created['link']): 2, ('default', 'A-zzzzz', 'b' * 24): 1,
+                 ('gone', 'A-yyyyy', 'c' * 24): 4}
+        with patch.object(links, 'record_views',
+                          side_effect=[OSError('busy'), LookupError('no Artifact'), ValueError('Unknown workspace')]):
+            unwritten = share_provider.record_views(batch)
+        self.assertEqual(unwritten, {('default', state['id'], created['link']): 2})
+
+    def test_a_count_made_while_views_are_written_is_kept(self):
+        served = {('default', 'A-aaaaa', 'a' * 24): 2}
+        batch = share_provider._take(served)
+        served[('default', 'A-aaaaa', 'a' * 24)] = 1  # a provider counted meanwhile
+        share_provider._give_back(served, {('default', 'A-aaaaa', 'a' * 24): 2})  # and the write failed
+        self.assertEqual((batch, served), ({('default', 'A-aaaaa', 'a' * 24): 2}, {('default', 'A-aaaaa', 'a' * 24): 3}))
 
 
 class ManageTests(ProviderTestCase):
+    def test_a_link_made_while_the_links_are_read_is_read_again_at_once(self):
+        reads = []
+
+        def wanted():
+            reads.append(len(reads))
+            if len(reads) == 1:
+                share_provider.wake()  # a link made during this read
+            return {}
+
+        async def scenario():
+            with patch.object(share_provider, 'wanted', side_effect=wanted):
+                manager = asyncio.create_task(share_provider.manage(tick=30))
+                for _ in range(100):
+                    await asyncio.sleep(0.02)
+                    if len(reads) >= 2:
+                        break
+                manager.cancel()
+                await asyncio.gather(manager, return_exceptions=True)
+            self.assertGreaterEqual(len(reads), 2)
+
+        self.run_async(scenario())
+
     def test_the_server_keeps_a_provider_while_links_remain_and_records_views(self):
         state, created = self.make_shared()
 

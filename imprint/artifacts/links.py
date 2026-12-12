@@ -31,6 +31,11 @@ DEFAULT_HOURS = 24
 MAX_HOURS = 7 * 24
 # How long a relay's answer to whether it serves Public links is trusted.
 HOST_TTL = 600.0
+# How soon a relay that did not answer is asked again.
+HOST_RETRY = 30.0
+# How long after a link ends its device still answers it, with 410, so a
+# visitor learns it ended rather than that its device is offline.
+ENDED_ANSWERED = 86400.0
 HEALTH_TIMEOUT = 5.0
 
 # A share host as a relay reports it and a link event carries it: a
@@ -41,7 +46,8 @@ SHARE_HOST = re.compile(r'(?=[^:]{1,253}(?::|$))(?:localhost|[a-z0-9](?:[a-z0-9-
                         r'(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)'
                         r'(?::(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?')
 
-_hosts: dict[str, tuple[float, str | None, str]] = {}
+_hosts: dict[str, tuple[float, str | None, str]] = {}  # each relay's last answer
+_failed: dict[str, tuple[float, str]] = {}  # when each relay last did not answer, and why
 _hosts_lock = threading.Lock()
 
 
@@ -79,21 +85,22 @@ def health_url(relay) -> str:
     return f'{"https" if relay.scheme == "wss" else "http"}://{relay.host}/health'
 
 
-def _asked(url: str) -> tuple[str | None, str]:
-    """The share host a relay reports, or None and why not."""
+def _asked(url: str) -> tuple[str | None, str, bool]:
+    """The share host a relay reports, or None and why not, and whether the
+    relay answered at all."""
     try:
         request = urllib.request.Request(url, headers={'Accept': 'application/json'})
         with urllib.request.urlopen(request, timeout=HEALTH_TIMEOUT) as response:  # noqa: S310 - a relay the person paired through
             body = json.loads(response.read(64 * 1024))
     except (OSError, ValueError, http.client.HTTPException) as error:
-        return None, f'Your relay did not answer ({error})'
+        return None, f'Your relay did not answer ({error})', False
     host = body.get('public_links') if isinstance(body, dict) else None
     if isinstance(host, str) and host:
         host = host.lower()
         if SHARE_HOST.fullmatch(host):
-            return host, ''
-        return None, f"Your relay reports the share host {host[:80]!r}, which is not a host name"
-    return None, "Your relay does not serve Public links: its operator starts it with --public-links <share host>"
+            return host, '', True
+        return None, f"Your relay reports the share host {host[:80]!r}, which is not a host name", True
+    return None, "Your relay does not serve Public links: its operator starts it with --public-links <share host>", True
 
 
 def share_relay(workspace: str | None = None, *, fresh: bool = False) -> tuple[object | None, str | None, str]:
@@ -108,15 +115,21 @@ def share_relay(workspace: str | None = None, *, fresh: bool = False) -> tuple[o
     for relay in relays:
         url = health_url(relay)
         with _hosts_lock:
-            cached = _hosts.get(url)
-        if cached is None or fresh or now - cached[0] > HOST_TTL:
-            host, why = _asked(url)
-            cached = (now, host, why)
+            cached, failed = _hosts.get(url), _failed.get(url)
+        due = cached is None or now - cached[0] > HOST_TTL
+        if fresh or (due and (failed is None or now - failed[0] > HOST_RETRY)):
+            host, why, answered = _asked(url)
             with _hosts_lock:
-                _hosts[url] = cached
-        if cached[1]:
+                if answered:
+                    cached = _hosts[url] = (now, host, why)
+                    _failed.pop(url, None)
+                else:
+                    failed = _failed[url] = (now, why)
+        # A relay that does not answer now keeps what it last said: a moment
+        # offline must not withdraw every link it serves (ADR 0412).
+        if cached is not None and cached[1]:
             return relay, cached[1], ''
-        reason = reason or cached[2]
+        reason = reason or (cached[2] if cached is not None else failed[1] if failed is not None else '')
     return None, None, reason
 
 
@@ -249,23 +262,30 @@ def addresses(artifact: str, *, actor: dict | None = USER, workspace: str | None
     return shown
 
 
+def _ended_at(link: dict) -> float:
+    return min(link['ended']['at'], link['expires_at']) if link['ended'] else link['expires_at']
+
+
 def answerable(workspace: str, host: str | None = None, now: float | None = None) -> list[dict]:
     """For the device that answers: each live link (made for ``host``, when
-    given) whose Version this device holds whole, with its Artifact, key and
-    proof."""
+    given) whose Version this device holds whole, and each link that ended
+    within ENDED_ANSWERED, which it answers with 410; with its Artifact, key
+    and proof."""
     now = time.time() if now is None else now
     found = []
     with reading(workspace) as conn:
         for state in states(conn) if conn is not None else []:
-            shown = [link for link in live(state, now) if host is None or link['host'] == host]
+            shown = [link for link in state.get('links') or []
+                     if (host is None or link['host'] == host) and now < _ended_at(link) + ENDED_ANSWERED]
             if not shown:
                 continue
             secrets = _shared_events(conn, state['uid'])
             versions = {version['id']: version for version in state['versions']}
             for link in shown:
                 version, data = versions.get(link['version']), secrets.get(link['link'])
-                if version is None or data is None or version['pruned'] \
-                        or not all(has_file(workspace, item['sha256']) for item in version['files']):
+                over = link['ended'] is not None or link['expires_at'] <= now
+                if data is None or (not over and (version is None or version['pruned'] or not all(
+                        has_file(workspace, item['sha256']) for item in version['files']))):
                     continue
                 found.append({'workspace': workspace, 'artifact': state['id'], 'uid': state['uid'], **data})
     return found

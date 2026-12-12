@@ -130,7 +130,9 @@ class Provider:
         self._announced: set[str] = set()
         self._answers: dict[int, asyncio.Task] = {}
         self._cancelled: set[int] = set()
-        self._packed: dict[str, tuple[float, bytes]] = {}
+        # link → (when packing started, the shared packing): requests of one
+        # link while it packs, and for PACKED_FOR after, share one read.
+        self._packed: dict[str, tuple[float, asyncio.Future]] = {}
         self._sync = asyncio.Lock()
 
     @property
@@ -139,26 +141,35 @@ class Provider:
 
     async def set_links(self, found: dict[str, dict]) -> None:
         self.links = found
-        for link in list(self._packed):
-            if link not in found:
-                self._packed.pop(link)
+        self._forget(time.monotonic())
         await self._announce()
+
+    def _forget(self, now: float) -> None:
+        """Drop packed Versions of links that ended or that nobody asked for
+        in PACKED_FOR, so a week-long link holds no bytes between visits."""
+        for link, (at, packing) in list(self._packed.items()):
+            if link not in self.links or (packing.done() and now - at >= PACKED_FOR):
+                self._packed.pop(link)
 
     async def _send(self, frame: dict) -> None:
         await self._ws.send(json.dumps(frame, separators=(',', ':')))
 
     async def _announce(self) -> None:
         """Bring what the relay knows in line with the links: withdraw the
-        ended, announce the new."""
+        ended, announce the new. A connection closing meanwhile is left to
+        run(), whose next connection announces them all."""
         async with self._sync:
             if self._ws is None:
                 return
             want = {item['proof'] for item in self.links.values()}
             gone, new = sorted(self._announced - want), sorted(want - self._announced)
-            if gone:
-                await self._send({'type': 'withdraw', 'proofs': gone})
-            if new:
-                await self._send({'type': 'announce', 'proofs': new})
+            try:
+                if gone:
+                    await self._send({'type': 'withdraw', 'proofs': gone})
+                if new:
+                    await self._send({'type': 'announce', 'proofs': new})
+            except (OSError, websockets.exceptions.WebSocketException):
+                return
             self._announced = want
 
     async def run(self) -> None:
@@ -177,6 +188,8 @@ class Provider:
                             self._handle(message)
             except (OSError, websockets.exceptions.WebSocketException, TimeoutError) as error:
                 log.info('The share connection to %s ended: %s', self.relay, error)
+            except Exception:  # a defect must not end this relay's answers until the next restart
+                log.exception('The share connection to %s failed', self.relay)
             finally:
                 self._ws = None
                 for task in self._answers.values():
@@ -203,28 +216,51 @@ class Provider:
 
     async def _packed_of(self, item: dict) -> tuple[int, bytes | None]:
         now = time.monotonic()
-        kept = self._packed.get(item['link'])
-        if kept is not None and now - kept[0] < PACKED_FOR:
+        self._forget(now)
+        link = item['link']
+        kept = self._packed.get(link)
+        if kept is None:
+            kept = self._packed[link] = (now, asyncio.ensure_future(asyncio.to_thread(answer, item)))
+            reused = False
+        else:
+            reused = kept[1].done()
+        try:
+            status, plain = await asyncio.shield(kept[1])
+        except Exception:
+            if self._packed.get(link) is kept:
+                self._packed.pop(link)
+            raise
+        if plain is None:
+            if self._packed.get(link) is kept:
+                self._packed.pop(link)
+            return status, None
+        if reused:
             # Kept bytes never outlive an end: whether the link still shows is asked again.
             status, _, _ = await asyncio.to_thread(_shown, item)
-            return (200, kept[1]) if status == 200 else (status, None)
-        status, plain = await asyncio.to_thread(answer, item)
-        if plain is not None:
-            self._packed[item['link']] = (now, plain)
-            while len(self._packed) > PACKED_KEEP:
-                self._packed.pop(min(self._packed, key=lambda link: self._packed[link][0]))
-        return status, plain
+            if status != 200:
+                return status, None
+        while len(self._packed) > PACKED_KEEP:
+            oldest = min(self._packed, key=lambda key: self._packed[key][0])
+            self._packed.pop(oldest)
+        return 200, plain
 
     async def _answer(self, req: int, link: str) -> None:
         ws = self._ws
         if ws is None:
             return
         item = self.links.get(link)
-        status, plain = (404, None) if item is None else await self._packed_of(item)
+        headed = False
         try:
+            try:
+                status, plain = (404, None) if item is None else await self._packed_of(item)
+            except Exception:
+                log.exception('Public link %s could not be answered', link)
+                status, plain = 404, None
             if plain is None:
+                headed = True
                 await self._send({'type': 'head', 'req': req, 'status': status, 'size': 0})
                 return
+            headed = True
             await self._send({'type': 'head', 'req': req, 'status': 200, 'size': bundle.sealed_size(len(plain))})
             number = req.to_bytes(4, 'big')
             for piece in bundle.iter_sealed(plain, bundle.unb64(item['key'])):
@@ -234,29 +270,48 @@ class Provider:
                     await ws.send(number + piece[start:start + FRAME])
             counted = (item['workspace'], item['artifact'], link)
             self.served[counted] = self.served.get(counted, 0) + 1
+        except (OSError, websockets.exceptions.WebSocketException):
+            return  # the connection went; run() makes the next one
+        except Exception:
+            log.exception('Public link %s failed while it was sent', link)
+            if not headed:
+                with contextlib.suppress(OSError, websockets.exceptions.WebSocketException):
+                    await self._send({'type': 'head', 'req': req, 'status': 404, 'size': 0})
         finally:
             if self._ws is ws:
-                with contextlib.suppress(websockets.exceptions.WebSocketException, OSError):
+                with contextlib.suppress(OSError, websockets.exceptions.WebSocketException):
                     await self._send({'type': 'end', 'req': req})
 
 
 # ── The dashboard server's loop ──
 
-def record_views(served: dict[tuple, int]) -> None:
-    """Write the bundles served since the last time as this device's
-    ``share_views``; what cannot be written now waits for the next time."""
-    for counted, count in list(served.items()):
+def record_views(batch: dict[tuple, int]) -> dict[tuple, int]:
+    """Write bundles served as this device's ``share_views``; the counts that
+    cannot be written now, to try again next time."""
+    unwritten: dict[tuple, int] = {}
+    for counted, count in batch.items():
         workspace, artifact, link = counted
         try:
             links.record_views(workspace, artifact, link, count)
-        except LookupError:
-            pass  # the Artifact was deleted: its views go with it
+        except (LookupError, ValueError):
+            pass  # the Artifact or its workspace was deleted: its views go with it
         except (OSError, sqlite3.Error) as error:
             log.warning('Views of Public link %s wait: %s', link, error)
-            continue
-        served[counted] -= count
-        if served[counted] <= 0:
-            served.pop(counted)
+            unwritten[counted] = count
+    return unwritten
+
+
+def _take(served: dict[tuple, int]) -> dict[tuple, int]:
+    """What was served so far, taken out on the event loop, where providers
+    count, so nothing counted meanwhile is lost."""
+    batch = dict(served)
+    served.clear()
+    return batch
+
+
+def _give_back(served: dict[tuple, int], unwritten: dict[tuple, int]) -> None:
+    for counted, count in unwritten.items():
+        served[counted] = served.get(counted, 0) + count
 
 
 async def manage(*, tick: float = TICK, views_every: float = VIEWS_EVERY) -> None:
@@ -273,28 +328,29 @@ async def manage(*, tick: float = TICK, views_every: float = VIEWS_EVERY) -> Non
         recorded = time.monotonic()
         try:
             while True:
+                _wake.clear()  # before reading, so a link made during the read wakes the next one
                 found = await asyncio.to_thread(wanted)
                 for key in list(providers):
                     if key not in found:
                         providers.pop(key)[1].cancel()
                 for key, items in found.items():
-                    if key not in providers:
+                    if key not in providers or providers[key][1].done():
                         provider = Provider(key[0], key[1], served)
                         providers[key] = (provider, asyncio.create_task(provider.run()))
                     await providers[key][0].set_links(items)
                 if served and time.monotonic() - recorded >= views_every:
-                    await asyncio.to_thread(record_views, served)
+                    batch = _take(served)
+                    _give_back(served, await asyncio.to_thread(record_views, batch))
                     recorded = time.monotonic()
-                _wake.clear()
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(_wake.wait(), tick)
         finally:
             for _, task in providers.values():
                 task.cancel()
+            _loop = _wake = None
             if served:
                 with contextlib.suppress(Exception):
-                    record_views(served)
-            _loop = _wake = None
+                    await asyncio.to_thread(record_views, _take(served))
 
 
 async def run() -> None:

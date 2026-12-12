@@ -22,11 +22,16 @@ from test_artifacts import AGENT, ArtifactsTestCase
 HOST = 'share.example'
 
 
+def forget_relays():
+    links._hosts.clear()
+    links._failed.clear()
+
+
 class LinksTestCase(ArtifactsTestCase):
     def setUp(self):
         super().setUp()
-        links._hosts.clear()
-        self.addCleanup(links._hosts.clear)
+        forget_relays()
+        self.addCleanup(forget_relays)
         self.state = self.make()
 
     def share(self, version=None, hours=24, **kw):
@@ -352,7 +357,7 @@ class ShareHostTests(LinksTestCase):
                                    ('share.example.', None), ('share example', None), ('share.example:0', None),
                                    ('x', None), (['share.example'], None)):
             with self.subTest(reported=reported):
-                links._hosts.clear()
+                forget_relays()
                 with patch.object(links, '_relays', return_value=[self.serve({'public_links': reported})]):
                     host, why = links.share_host('default')
                 self.assertEqual(host, expected)
@@ -372,14 +377,15 @@ class ShareHostTests(LinksTestCase):
                 connection.recv(1024)
                 connection.sendall(b'\x15\x03\x01\x00\x02\x02\x46')  # a TLS alert, not HTTP
         threading.Thread(target=garbage, daemon=True).start()
-        host, why = links._asked(f'http://127.0.0.1:{listener.getsockname()[1]}/health')
+        host, why, answered = links._asked(f'http://127.0.0.1:{listener.getsockname()[1]}/health')
         self.assertIsNone(host)
+        self.assertFalse(answered)
         self.assertIn('did not answer', why)
 
     def test_an_answer_is_trusted_for_ten_minutes_unless_asked_afresh(self):
         relay = sync_ws.Relay('wss', 'relay.example')
         with patch.object(links, '_relays', return_value=[relay]), \
-                patch.object(links, '_asked', return_value=('share.example', '')) as asked:
+                patch.object(links, '_asked', return_value=('share.example', '', True)) as asked:
             links.share_host('default')
             links.share_host('default')
             self.assertEqual(asked.call_count, 1)
@@ -389,8 +395,32 @@ class ShareHostTests(LinksTestCase):
                 links.share_host('default')
             self.assertEqual(asked.call_count, 3)
 
+    def test_a_relay_that_stops_answering_keeps_what_it_said_and_one_never_heard_is_asked_again_soon(self):
+        relay = sync_ws.Relay('wss', 'relay.example')
+        clock = [1000.0]
+        answers = [('share.example', '', True), (None, 'Your relay did not answer (timed out)', False)]
+        with patch.object(links, '_relays', return_value=[relay]), \
+                patch.object(links.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(links, '_asked', side_effect=lambda url: answers[0]) as asked:
+            self.assertEqual(links.share_host('default'), ('share.example', ''))
+            answers.pop(0)
+            clock[0] += links.HOST_TTL + 1
+            self.assertEqual(links.share_host('default'), ('share.example', ''))  # what it said last
+            self.assertEqual(asked.call_count, 2)
+            clock[0] += 1
+            links.share_host('default')
+            self.assertEqual(asked.call_count, 2)  # not asked again at once ...
+            clock[0] += links.HOST_RETRY
+            links.share_host('default')
+            self.assertEqual(asked.call_count, 3)  # ... but well before ten minutes
+        forget_relays()
+        with patch.object(links, '_relays', return_value=[relay]), \
+                patch.object(links, '_asked', return_value=(None, 'Your relay did not answer (offline)', False)):
+            self.assertEqual(links.share_host('default'), (None, 'Your relay did not answer (offline)'))
+
     def test_a_relay_that_does_not_answer_says_so(self):
-        host, why = links._asked('http://127.0.0.1:9/health')
+        host, why, answered = links._asked('http://127.0.0.1:9/health')
+        self.assertFalse(answered)
         self.assertIsNone(host)
         self.assertIn('did not answer', why)
 
