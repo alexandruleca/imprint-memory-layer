@@ -161,3 +161,21 @@ _Avoid_: system skill, default skill, bundled skill
 **Fork**:
 The person's own editable copy of a Built-in skill, under the same name, which replaces the Built-in skill on every device.
 _Avoid_: override, custom copy
+
+### Artifacts
+
+**Artifact**:
+Something an agent made for the person to look at rather than to keep in a codebase, such as a page, document, diagram or mockup; it belongs to one Workspace and may belong to a Project.
+_Avoid_: output, attachment, page (for the whole thing)
+
+**Version**:
+One immutable state of an Artifact; publishing or editing an Artifact adds a Version, and restoring an old one adds a copy of it as the newest.
+_Avoid_: revision, snapshot, draft
+
+**Kind**:
+What an Artifact is and how it is shown: page, document, diagram, svg, image, code, canvas or deck.
+_Avoid_: type, format, mime type
+
+**Public link**:
+An address anyone can open, for a limited time, that shows one Version of an Artifact outside the person's devices.
+_Avoid_: share link, share code, permalink

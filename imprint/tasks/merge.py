@@ -15,7 +15,7 @@ import math
 import re
 import time
 
-from .. import peer_clock
+from .. import event_clock, peer_clock
 from .actors import ACTORS, SYSTEM, _actor
 from .store import ID_ALPHABET, _append, _project, _reading, _writing
 from .validation import _redacted
@@ -63,11 +63,7 @@ def import_events(events: list[dict], workspace: str | None = None) -> int:
             if cursor.rowcount:
                 stored += 1
                 touched.add(str(event['task']))
-                wall, counter = int(clock.group(1)), int(clock.group(2))
-                row = conn.execute('SELECT wall, counter FROM clock').fetchone()
-                if wall <= latest * 1000 and (row is None or (wall, counter) > (row['wall'], row['counter'])):
-                    conn.execute('INSERT INTO clock (one, wall, counter) VALUES (1, ?, ?) ON CONFLICT (one) DO UPDATE '
-                                 'SET wall = excluded.wall, counter = excluded.counter', (wall, counter))
+                event_clock.observe(conn, event['hlc'], latest)
                 # A claim whose lease has not arrived yet still needs a local
                 # receive time, or its remote recorded_at looks Stale here.
                 if str(event['kind']) == 'claimed':

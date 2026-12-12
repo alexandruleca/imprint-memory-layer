@@ -17,7 +17,7 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
         from imprint import config_schema
 
         core = {'search', 'recall', 'get_memory', 'read_source', 'store', 'tasks', 'task_edit',
-                'device_context', 'skills', 'skill_edit'}
+                'device_context', 'skills', 'skill_edit', 'artifacts', 'artifact_edit'}
         async with Client(server.mcp) as client:
             full = {tool.name for tool in await client.list_tools()}
         # On Windows the last server process can still hold its databases for a

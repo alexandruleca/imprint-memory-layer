@@ -1,0 +1,63 @@
+---
+name: imprint-artifacts
+description: Imprint Artifacts, the versioned pages, documents, diagrams, mockups and images the person opens in Imprint's dashboard on each of their devices. Use before you make anything for the person to look at rather than keep in the codebase (a report, explainer, plan for others, design mockup, diagram, deck); when you change an Artifact (A-xxxxx); and when you look for one made earlier.
+---
+
+# Artifacts
+
+An Artifact is work made for the person to look at, kept by Imprint in the session's workspace: a title, a description and a series of immutable Versions. The dashboard's Artifacts page shows each one with a thumbnail, its history and a link to every Version, and paired devices get it too. Read with `artifacts`; change with `artifact_edit`.
+
+## When to make one
+
+Make an Artifact for anything whose reader looks at it rather than edits it as code: a report or write-up for others, an explainer, a comparison, a dashboard of figures, a design mockup or prototype screen, a diagram, a deck, an image you rendered. Work that belongs in the repository (source, its README and ADRs, tests, configuration) stays a file there, and a short answer stays in your reply.
+
+When the person asks for a file, a claude.ai artifact or another service, make that instead.
+
+One piece of work is one Artifact: a revision is a new Version of it. Before you create, look for it with `artifacts(action="list", text="…")`.
+
+## Kinds
+
+The entry file's name sets the Kind; pass `kind` only to override it.
+
+| Kind | Entry | Shown as |
+| --- | --- | --- |
+| `page` | `index.html` | the page itself, run in the sandbox below |
+| `document` | `.md` | rendered Markdown, tables included |
+| `diagram` | `.mmd` | a rendered Mermaid diagram |
+| `svg` | `.svg` | the drawing |
+| `image` | `.png`, `.jpg`, `.gif`, `.webp`, `.avif` | the picture |
+| `code` | any other text file | highlighted source |
+
+A mockup, dashboard or deck is a `page`; for a deck, give each slide a full-height section.
+
+## Writing a page
+
+A page runs in a sandbox at an opaque origin, under a content security policy:
+
+- Scripts, styles, fonts and images load from the Artifact's own files and from `https://cdnjs.cloudflare.com`, `https://cdn.jsdelivr.net`, `https://unpkg.com`, `https://fonts.googleapis.com` and `https://fonts.gstatic.com`. Pin each library's version in its URL.
+- `fetch` reaches only the Artifact's own files. Put data inline in the page or in a file beside it, such as `data.json`, fetched by its relative path, and put every image into the Artifact with `paths`, referring to it by relative path.
+- Storage (`localStorage`, `sessionStorage`, IndexedDB, cookies) throws at an opaque origin: keep state in memory.
+
+Make it read well in the dashboard:
+
+- A complete document: `<!DOCTYPE html>`, a `<title>`, `<meta name="viewport" content="width=device-width, initial-scale=1">`.
+- Fluid from 360 px to a wide desktop, with no horizontal scrolling; tables and code scroll inside their own box.
+- Light and dark through `prefers-color-scheme`, each with readable contrast.
+- The title and the main point at the top: the top 1280×800 of the page becomes its thumbnail.
+
+## Publishing and changing
+
+1. **Create**: `artifact_edit(action="create", title="…", description="…", files={"index.html": "…"})`. The title is two to six words to find it by; the description is two to four sentences on what it is and what the person does with it. Text files go inline in `files`; images and other binary files go in `paths`, each read from a file on this device inside the project folder or the temp folder (`{"img/plan.png": "/tmp/plan.png"}`). The Project defaults to the session's.
+2. **Give the link**: end your reply with the result's Open link. Give its This Version link when you mean exactly that Version, such as one under review.
+3. **Change**: read the latest Version (`artifacts(action="get", artifact="A-…")`), then
+   - `edit` for a few replacements in one text file: `edits=[{"old": "text that occurs once", "new": "…"}]`;
+   - `publish` for whole files: the files given are added or replaced, `null` removes one, the rest carry over.
+
+   Pass `base`, the latest Version's id (each result ends with `Next change: base="…"`), and a one-line `note` on what changed.
+4. **Conflict**: someone published after your base. Read the new latest Version, make your change again on it, and send it with the new base.
+
+A publish is refused when its text holds something Imprint takes for a credential: put a placeholder there. A file may hold 25 MB and a Version 50 MB in up to 200 files. You may pass `thumbnail`, a PNG you already took, for the new Version; otherwise Imprint renders one.
+
+Agents also rename, describe, tag, pin and move Artifacts. Deleting an Artifact, marking a Version Keep and restoring an older Version are the person's; tell them when one is due.
+
+A Dispatched session makes an Artifact only when its Task asks for something to look at, such as a report, and gives its link in a comment on the Task.

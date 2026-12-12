@@ -18,7 +18,7 @@ Use explicit workspace/project filters when context must stay isolated.
 
 ## MCP Tools
 
-Coding-client sessions list **ten core tools** by default (`mcp.tools=core`): `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`.
+Coding-client sessions list **twelve core tools** by default (`mcp.tools=core`): `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`, `artifacts`, `artifact_edit`.
 `imprint config set mcp.tools full` and a reconnect expose all 24; Dispatched sessions and Claude Desktop / OpenClaw registrations keep the full list ([ADR 0393](docs/adr/0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), amended by [ADR 0401](docs/adr/0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md)).
 
 | Tool | Purpose |
@@ -33,6 +33,8 @@ Coding-client sessions list **ten core tools** by default (`mcp.tools=core`): `s
 | `skill_edit` | Create or change a skill or persona (`create`/`edit`, `state` disabled/active); written into the clients' folders at once |
 | `tasks` | Read the workspace's Board: `board`/`list`/`get`/`history`, `next` (the standalone Task to take unasked; a Feature's frontier when asked), `handoff`, `inbox`, `progress` (how long is left) |
 | `task_edit` | Change the Board as this agent session: create/edit/append/move/tag/assign/link/block/cancel, `claim`/`checkpoint`/`release`, `name`, `comment` |
+| `artifacts` | Read the workspace's Artifacts: `list`, `get` one with its links, `versions`, `read` a file of a Version (ADR 0410) |
+| `artifact_edit` | Publish work made to be looked at: `create`, `publish`/`edit` a new Version from the named latest one, `rename`/`describe`/`tag`/`pin`/`move`; only the person deletes |
 
 Full profile also lists `graph_scope`, `neighbors`, `delete`, `kg_query`, `kg_edit`, `status`, `list_sources`, `file_summary`, `file_chunks`, `ingest_url`, `ingest_content`, `purge_sources`, `use_workspace` and `mend_repair`.
 

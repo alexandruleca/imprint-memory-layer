@@ -71,6 +71,9 @@ func wipeSingleWorkspace(projectDir, dataDir, workspace string, force bool) {
 	for _, dbBase := range workspaceDatabases(workspace) {
 		fmt.Printf("    %s/%s\n", dataDir, dbBase)
 	}
+	for _, folder := range workspaceFolders(workspace) {
+		fmt.Printf("    %s/%s/\n", dataDir, filepath.ToSlash(folder))
+	}
 	if workspace == "default" {
 		fmt.Printf("    %s/wal.jsonl\n", dataDir)
 	} else {
@@ -154,6 +157,8 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		"imprint_graph*     (knowledge graphs)",
 		"tasks*.sqlite3     (Boards of Tasks)",
 		"notes*.sqlite3     (stored note journals)",
+		"artifacts*.sqlite3 (Artifacts)",
+		"artifacts/         (Artifact files)",
 		"wal*.jsonl         (write-ahead logs)",
 		".sessions/         (session state)",
 		"workspace.json     (workspace config)",
@@ -200,6 +205,7 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		{filepath.Join(dataDir, "qdrant_storage"), "vector store"},
 		{filepath.Join(dataDir, "qdrant_snapshots"), "snapshots"},
 		{filepath.Join(dataDir, ".sessions"), "sessions"},
+		{filepath.Join(dataDir, "artifacts"), "Artifact files"},
 	} {
 		if platform.DirExists(dir.path) {
 			if err := os.RemoveAll(dir.path); err != nil {
@@ -220,8 +226,8 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		}
 	}
 
-	// Remove Boards and note journals with their SQLite sidecars.
-	for _, pattern := range []string{"tasks*.sqlite3*", "notes*.sqlite3*"} {
+	// Remove Boards, note journals and Artifacts with their SQLite sidecars.
+	for _, pattern := range []string{"tasks*.sqlite3*", "notes*.sqlite3*", "artifacts*.sqlite3*"} {
 		matches, _ := filepath.Glob(filepath.Join(dataDir, pattern))
 		for _, name := range matches {
 			if err := os.Remove(name); err != nil {
