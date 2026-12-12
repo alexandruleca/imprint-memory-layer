@@ -10,7 +10,8 @@ from ..event_clock import seconds
 
 
 # How many of an Artifact's newest Versions keep their files; Versions the
-# person marked Keep are kept beside them.
+# person marked Keep, and those a Public link not yet ended shows (ADR 0412),
+# are kept beside them.
 KEEP_VERSIONS = 50
 
 
@@ -29,6 +30,7 @@ def order(version: dict) -> tuple:
 def fold(events: list[dict]) -> dict:
     state: dict = {}
     versions: dict[str, dict] = {}
+    links: dict[str, dict] = {}
     for event in events:
         kind, data, at = event['kind'], event['data'], seconds(event['hlc'])
         if kind == 'created':
@@ -58,6 +60,9 @@ def fold(events: list[dict]) -> dict:
             if version is not None and not version['thumbnail']:
                 version['thumbnail'] = data['sha256']  # the earliest thumbnail wins on every device
             continue
+        elif kind in ('shared', 'unshared', 'share_views'):
+            _link_event(links, event, at)
+            continue  # Public links are the person's bookkeeping, not a change of the Artifact
         elif kind == 'reidentified':
             # Another device drew the same id for an older Artifact (ADR 0408).
             # Both devices may record it; each records the same new id.
@@ -85,14 +90,38 @@ def fold(events: list[dict]) -> dict:
     if not state:
         return {'deleted': True}
     ordered = sorted(versions.values(), key=order)
+    shown = {link['version'] for link in links.values() if link['ended'] is None}
     for rank, version in enumerate(reversed(ordered)):
-        version['pruned'] = rank >= KEEP_VERSIONS and not version['kept']
+        version['pruned'] = rank >= KEEP_VERSIONS and not version['kept'] and version['id'] not in shown
     state['versions'] = ordered
+    state['links'] = [{**link, 'views': sum(link['views'].values())}
+                      for link in sorted(links.values(), key=lambda link: (link['created_at'], link['link']))]
     latest = ordered[-1] if ordered else None
     state['latest'] = latest['id'] if latest else None
     state['number'] = latest['number'] if latest else 0
     state['kind'] = latest['kind'] if latest else None
     return state
+
+
+def _link_event(links: dict[str, dict], event: dict, at: float) -> None:
+    """A Public link's events (ADR 0412): created by the person, ended by
+    the person or, once it expired, by Imprint; its views are each device's
+    highest count. The key and proof stay in the event, never in the state."""
+    kind, data = event['kind'], event['data']
+    if kind == 'shared':
+        if data['link'] not in links and event['actor'] == 'user':
+            links[data['link']] = {'link': data['link'], 'version': data['version'], 'host': data['host'],
+                                   'expires_at': data['expires_at'], 'created_at': at, 'created_by': _who(event),
+                                   'ended': None, 'views': {}}
+        return
+    link = links.get(data['link'])
+    if link is None:
+        return
+    if kind == 'unshared':
+        if link['ended'] is None:
+            link['ended'] = {'reason': data['reason'], 'at': at, 'by': _who(event)}
+    elif kind == 'share_views':
+        link['views'][data['device']] = max(link['views'].get(data['device'], 0), int(data['count']))
 
 
 def version_of(state: dict, ref: str | None) -> dict:

@@ -1,0 +1,234 @@
+"""Public links (ADR 0412): the person shares one Version for a limited
+time at ``https://<link>.<share host>/#<key>``.
+
+A link is three synced Artifact events: ``shared`` (the person's, with the
+link's key and proof), ``unshared`` (the person's revocation, or Imprint's
+note that it expired) and ``share_views`` (each answering device's count).
+The fold (``state.py``) lists them without the key and proof; only
+``addresses`` and ``secrets_of`` read those, for the person and for the
+device that answers.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+import urllib.request
+
+from ..tasks.actors import SYSTEM, USER, _actor
+from .bundle import b64, link_id, new_secrets
+from .state import version_of
+from .store import append, artifact_ref, project, reading, remove_unneeded, state_of, states, uid_of, \
+    workspace_name, writing
+
+log = logging.getLogger(__name__)
+
+DEFAULT_HOURS = 24
+MAX_HOURS = 7 * 24
+# How long a relay's answer to whether it serves Public links is trusted.
+HOST_TTL = 600.0
+HEALTH_TIMEOUT = 5.0
+
+_hosts: dict[str, tuple[float, str | None, str]] = {}
+_hosts_lock = threading.Lock()
+
+
+class Unavailable(RuntimeError):
+    """No relay this device syncs through serves Public links."""
+
+
+def _person(actor: dict | None) -> dict:
+    actor = _actor(actor)
+    if actor['kind'] != 'user':
+        raise PermissionError('Only the person shares a Version, from the dashboard')
+    return actor
+
+
+# ── The relay ──
+
+def _relays(workspace: str) -> list[str]:
+    """The ``/health`` addresses of the relays this device syncs the
+    workspace through, in the order its pairs were made."""
+    from .. import sync_pairs, sync_ws
+    found: list[str] = []
+    for pair in sync_pairs.pairs():
+        if pair.get('workspace') != workspace or pair.get('enabled') is False:
+            continue
+        try:
+            relay = sync_ws.parse_relay(pair.get('relay'))
+        except ValueError:
+            continue
+        url = f'{"https" if relay.scheme == "wss" else "http"}://{relay.host}/health'
+        if url not in found:
+            found.append(url)
+    return found
+
+
+def _asked(url: str) -> tuple[str | None, str]:
+    """The share host a relay reports, or None and why not."""
+    try:
+        request = urllib.request.Request(url, headers={'Accept': 'application/json'})
+        with urllib.request.urlopen(request, timeout=HEALTH_TIMEOUT) as response:  # noqa: S310 - a relay the person paired through
+            body = json.loads(response.read(64 * 1024))
+    except (OSError, ValueError) as error:
+        return None, f'Your relay did not answer ({error})'
+    host = body.get('public_links') if isinstance(body, dict) else None
+    if isinstance(host, str) and host:
+        return host.lower(), ''
+    return None, "Your relay does not serve Public links: its operator starts it with --public-links <share host>"
+
+
+def share_host(workspace: str | None = None, *, fresh: bool = False) -> tuple[str | None, str]:
+    """The share host of the first relay this device syncs the workspace
+    through that serves Public links, or None and why there is none."""
+    ws = workspace_name(workspace)
+    relays = _relays(ws)
+    if not relays:
+        return None, 'Public links go through the relay your devices sync with; pair a device first'
+    reason = ''
+    now = time.monotonic()
+    for url in relays:
+        with _hosts_lock:
+            cached = _hosts.get(url)
+        if cached is None or fresh or now - cached[0] > HOST_TTL:
+            host, why = _asked(url)
+            cached = (now, host, why)
+            with _hosts_lock:
+                _hosts[url] = cached
+        if cached[1]:
+            return cached[1], ''
+        reason = reason or cached[2]
+    return None, reason
+
+
+# ── The person's links ──
+
+def address(host: str, link: str, key: str) -> str:
+    """The link to give out: the key rides in the fragment, which browsers
+    never send."""
+    scheme = 'http' if host == 'localhost' or host.endswith('.localhost') else 'https'
+    return f'{scheme}://{link}.{host}/#{key}'
+
+
+def create(artifact: str, version: str | None = None, hours: float = DEFAULT_HOURS, *,
+           actor: dict | None = USER, workspace: str | None = None, host: str | None = None) -> dict:
+    """Share one Version for ``hours`` (24 by default, 7 days at most): the
+    link's id, address and expiry. Refused when no relay this device syncs
+    through serves Public links."""
+    who = _person(actor)
+    try:
+        hours = float(hours)
+    except (TypeError, ValueError):
+        raise ValueError('hours is a number of hours, at most 168') from None
+    if not 0 < hours <= MAX_HOURS:
+        raise ValueError(f'A Public link lasts more than 0 and at most {MAX_HOURS} hours (7 days)')
+    ws = workspace_name(workspace)
+    if host is None:
+        host, why = share_host(ws)
+        if host is None:
+            raise Unavailable(why)
+    key, proof = new_secrets()
+    link = link_id(proof)
+    expires_at = time.time() + hours * 3600
+    released: set[str] = set()
+    with writing(ws) as conn:
+        uid = uid_of(conn, artifact_ref(artifact))
+        found = version_of(state_of(conn, uid), version)
+        if found['pruned']:
+            raise ValueError(f'v{found["number"]} was pruned; its files are gone, so it cannot be shared')
+        append(conn, uid, 'shared', {'version': found['id'], 'link': link, 'proof': b64(proof), 'key': b64(key),
+                                     'host': host, 'expires_at': expires_at}, who)
+        state = project(conn, uid, released)
+    remove_unneeded(ws, released)
+    return {'link': link, 'url': address(host, link, b64(key)), 'version': found['id'], 'number': found['number'],
+            'expires_at': expires_at, 'artifact': state['id']}
+
+
+def _end(artifact: str, link: str, reason: str, who: dict, workspace: str | None) -> dict:
+    ws = workspace_name(workspace)
+    released: set[str] = set()
+    with writing(ws) as conn:
+        uid = uid_of(conn, artifact_ref(artifact))
+        found = next((item for item in state_of(conn, uid).get('links') or [] if item['link'] == link), None)
+        if found is None:
+            raise LookupError(f'{artifact} has no Public link {link}')
+        if found['ended'] is None:
+            append(conn, uid, 'unshared', {'link': link, 'reason': reason}, who)
+        state = project(conn, uid, released)
+    remove_unneeded(ws, released)
+    return state
+
+
+def revoke(artifact: str, link: str, *, actor: dict | None = USER, workspace: str | None = None) -> dict:
+    """End a link now, on every device; its Version may be pruned again."""
+    return _end(artifact, link, 'revoked', _person(actor), workspace)
+
+
+def end_expired(workspace: str | None = None, now: float | None = None) -> list[tuple[str, str]]:
+    """Record, as Imprint, every link past its expiry as ended, so every
+    device stops answering for it and prunes alike. (Artifact id, link) of
+    each one ended."""
+    ws = workspace_name(workspace)
+    now = time.time() if now is None else now
+    with reading(ws) as conn:
+        due = [(state['id'], link['link']) for state in (states(conn) if conn is not None else [])
+               for link in state.get('links') or [] if link['ended'] is None and link['expires_at'] <= now]
+    for artifact, link in due:
+        _end(artifact, link, 'expired', _actor(SYSTEM), ws)
+    return due
+
+
+def live(state: dict, now: float | None = None) -> list[dict]:
+    """The links of an Artifact that show their Version now."""
+    now = time.time() if now is None else now
+    return [link for link in state.get('links') or [] if link['ended'] is None and link['expires_at'] > now]
+
+
+def shared_until(state: dict, version: str, now: float | None = None) -> float | None:
+    """When the last live link of a Version ends, or None when none shows it:
+    what MCP tools and the CLI say about a shared Version, never its key."""
+    return max((link['expires_at'] for link in live(state, now) if link['version'] == version), default=None)
+
+
+def _shared_events(conn, uid: str) -> dict[str, dict]:
+    from .store import events
+    return {event['data']['link']: event['data'] for event in events(conn, uid)
+            if event['kind'] == 'shared' and event['actor'] == 'user'}
+
+
+def addresses(artifact: str, *, actor: dict | None = USER, workspace: str | None = None) -> list[dict]:
+    """The person's view of an Artifact's links, with each one's address:
+    the only reading of their keys outside the device that answers."""
+    _person(actor)
+    ws = workspace_name(workspace)
+    with reading(ws) as conn:
+        if conn is None:
+            raise LookupError(f'No Artifact {artifact}')
+        uid = uid_of(conn, artifact_ref(artifact))
+        state = state_of(conn, uid)
+        secrets = _shared_events(conn, uid)
+    shown = []
+    for link in state.get('links') or []:
+        data = secrets.get(link['link'])
+        shown.append({**link, 'url': address(link['host'], link['link'], data['key']) if data else None})
+    return shown
+
+
+def secrets_of(workspace: str, link: str) -> dict | None:
+    """For the device that answers (ADR 0412): the Artifact, Version, key
+    and proof of a link, or None when this device knows no such link."""
+    with reading(workspace) as conn:
+        if conn is None:
+            return None
+        for state in states(conn):
+            if any(item['link'] == link for item in state.get('links') or []):
+                data = _shared_events(conn, state['uid']).get(link)
+                if data is not None:
+                    return {'artifact': state['id'], 'uid': state['uid'], **data}
+    return None
+
+
+__all__ = ['DEFAULT_HOURS', 'MAX_HOURS', 'Unavailable', 'share_host', 'address', 'create', 'revoke', 'end_expired', 'live',
+           'shared_until',            'addresses', 'secrets_of']

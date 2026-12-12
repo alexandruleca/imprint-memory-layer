@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import logging
 import threading
+import time
 import zipfile
 from pathlib import PurePosixPath
 from urllib.parse import quote
@@ -21,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from . import artifacts, config
-from .artifacts import files as F, origin, search, thumbnails
+from .artifacts import files as F, links as L, origin, search, thumbnails
 from .artifacts.store import get_file
 from .tasks import USER
 
@@ -35,7 +36,7 @@ _INERT = {'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "defau
 
 def _refused(error: Exception) -> JSONResponse:
     status = 404 if isinstance(error, LookupError) else 403 if isinstance(error, PermissionError) else \
-        409 if isinstance(error, artifacts.Conflict) else 400
+        409 if isinstance(error, artifacts.Conflict) else 503 if isinstance(error, L.Unavailable) else 400
     return JSONResponse({"error": str(error)}, status_code=status)
 
 
@@ -85,6 +86,7 @@ def _version(state: dict, version: dict, workspace: str, names: dict[str, str]) 
         'by': _who(version['by'], names), 'task': version['task'], 'kind': version['kind'],
         'entry': version['entry'], 'parent': version['parent'], 'restored_from': version['restored_from'],
         'kept': version['kept'], 'pruned': version['pruned'], 'thumbnail': bool(version['thumbnail']),
+        'shared': sum(1 for link in L.live(state) if link['version'] == version['id']),
         'files': [{'path': f['path'], 'size': f['size'], 'type': f['type']} for f in version['files']],
         'size': sum(f['size'] for f in version['files']), 'concurrent': twins > 1,
         'link': artifacts.link(state, version, workspace),
@@ -102,6 +104,27 @@ def _card(state: dict, workspace: str, names: dict[str, str]) -> dict:
         'latest': state['latest'], 'by': _who(latest['by'], names), 'created_by': _who(state['created_by'], names),
         'thumbnail': bool(latest['thumbnail']), 'link': artifacts.link(state, None, workspace),
     }
+
+
+def _links(state: dict, names: dict[str, str], shown: list[dict] | None = None) -> list[dict]:
+    """An Artifact's Public links, newest first. ``shown`` are the same
+    links with their addresses, given only on the person's POST (ADR 0412)."""
+    numbers = {v['id']: v['number'] for v in state['versions']}
+    now = time.time()
+    urls = {link['link']: link.get('url') for link in shown or []}
+    return [{'link': link['link'], 'version': link['version'], 'number': numbers.get(link['version']),
+             'host': link['host'], 'expires_at': link['expires_at'], 'created_at': link['created_at'],
+             'created_by': _who(link['created_by'], names), 'views': link['views'],
+             'ended': link['ended'] and {**link['ended'], 'by': _who(link['ended']['by'], names)},
+             'live': link['ended'] is None and link['expires_at'] > now,
+             **({'url': urls.get(link['link'])} if shown is not None else {})}
+            for link in reversed(state.get('links') or [])]
+
+
+def _detail(state: dict, ws: str, names: dict[str, str]) -> dict:
+    return {**_card(state, ws, names), 'workspace': ws,
+            'versions': [_version(state, v, ws, names) for v in reversed(state['versions'])],
+            'links': _links(state, names)}
 
 
 def _authors(state: dict) -> list[dict]:
@@ -224,10 +247,7 @@ def one(artifact: str, workspace: str = ""):
             raise LookupError(f'{state["id"]} has no Version on this device yet')
     except (LookupError, ValueError) as error:
         return _refused(error)
-    names = _device_names()
-    return {**_card(state, ws, names), 'workspace': ws,
-            'versions': [_version(state, v, ws, names) for v in reversed(state['versions'])],
-            'origin': origin.status()}
+    return {**_detail(state, ws, _device_names()), 'origin': origin.status()}
 
 
 def _version_files(artifact: str, version: str, workspace: str):
@@ -298,9 +318,7 @@ async def _act(request: Request, change, workspace: str):
     _follow_in_search(ws, state)
     if state.get('deleted'):
         return {'deleted': state['id']}
-    names = _device_names()
-    return {**_card(state, ws, names), 'workspace': ws,
-            'versions': [_version(state, v, ws, names) for v in reversed(state['versions'])]}
+    return _detail(state, ws, _device_names())
 
 
 def _follow_in_search(ws: str, state: dict) -> None:
@@ -369,3 +387,55 @@ async def pin(artifact: str, request: Request, workspace: str = ""):
 async def move(artifact: str, request: Request, workspace: str = ""):
     return await _act(request, lambda body, ws: artifacts.move(artifact, body.get('project') or None,
                                                                actor=USER, workspace=ws), workspace)
+
+
+# ── Public links (ADR 0412): the person's alone, every route a POST, so the
+# dashboard's secret guards each one, and only these carry a link's address ──
+
+@router.get("/links/share-host")
+def share_host(workspace: str = "", fresh: bool = False):
+    """Whether this device can make Public links, and through which host."""
+    try:
+        ws = _workspace(workspace)
+    except ValueError as error:
+        return _refused(error)
+    host, why = L.share_host(ws, fresh=fresh)
+    return {'host': host, 'reason': why, 'default_hours': L.DEFAULT_HOURS, 'max_hours': L.MAX_HOURS}
+
+
+async def _linked(request: Request, workspace: str, change):
+    """Run a link change in a worker thread (asking the relay is a network
+    call) and answer with the Artifact and every link's address."""
+    try:
+        body = await _body(request) if request.headers.get('content-length') not in (None, '0') else {}
+        ws = _workspace(workspace or str(body.get('workspace') or ''))
+        made = await run_in_threadpool(change, body, ws)
+        state, shown = await run_in_threadpool(
+            lambda: (artifacts.get(made['artifact'], ws), L.addresses(made['artifact'], actor=USER, workspace=ws)))
+    except (LookupError, ValueError, PermissionError, L.Unavailable) as error:
+        return _refused(error)
+    names = _device_names()
+    return {**_detail(state, ws, names), 'links': _links(state, names, shown), **made.get('answer', {})}
+
+
+@router.post("/{artifact}/versions/{version}/share")
+async def share(artifact: str, version: str, request: Request, workspace: str = ""):
+    """Share one Version for ``hours`` (24 by default, 168 at most)."""
+    def change(body, ws):
+        created = L.create(artifact, version, body.get('hours', L.DEFAULT_HOURS), actor=USER, workspace=ws)
+        return {'artifact': created['artifact'], 'answer': {'created': created}}
+    return await _linked(request, workspace, change)
+
+
+@router.post("/{artifact}/links")
+async def link_addresses(artifact: str, request: Request, workspace: str = ""):
+    """Every link of an Artifact with its address."""
+    return await _linked(request, workspace, lambda body, ws: {'artifact': artifacts.get(artifact, ws)['id']})
+
+
+@router.post("/{artifact}/links/{link}/revoke")
+async def revoke(artifact: str, link: str, request: Request, workspace: str = ""):
+    """End a link now, on every device."""
+    def change(body, ws):
+        return {'artifact': L.revoke(artifact, link, actor=USER, workspace=ws)['id']}
+    return await _linked(request, workspace, change)

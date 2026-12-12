@@ -6,7 +6,7 @@ from __future__ import annotations
 import time
 
 from . import artifacts
-from .artifacts import search as artifact_search
+from .artifacts import links as artifact_links, search as artifact_search
 
 
 READ_CHARS = 40_000
@@ -43,13 +43,16 @@ def _line(state: dict) -> str:
     return ' · '.join(parts)
 
 
-def _version_line(version: dict) -> str:
+def _version_line(version: dict, state: dict) -> str:
     parts = [f'v{version["number"]} {version["id"]}', _when(version['at']), _by(version['by'])]
     if version.get('task'):
         parts.append(version['task'])
     if version.get('note'):
         parts.append(version['note'])
     marks = [mark for mark, on in (('kept', version['kept']), ('pruned', version['pruned'])) if on]
+    until = artifact_links.shared_until(state, version['id'])
+    if until is not None:
+        marks.append(f'shared by a Public link until {_when(until)}')
     if version.get('restored_from'):
         marks.append(f'restored from {version["restored_from"]}')
     if version.get('parent'):
@@ -69,7 +72,7 @@ def _details(state: dict, workspace: str) -> str:
                                          f'Tags: {", ".join(state["tags"]) or "none"}',
                                          'Pinned' if state['pinned'] else '') if part),
             f'Description: {state["description"]}',
-            f'Latest: {_version_line(latest)}',
+            f'Latest: {_version_line(latest, state)}',
             f'Entry: {latest["entry"]} · Files: ' + ', '.join(f'{f["path"]} ({_size(f["size"])})'
                                                              for f in latest['files'][:40])
             + (f' and {len(latest["files"]) - 40} more' if len(latest['files']) > 40 else ''),
@@ -98,7 +101,7 @@ def read(action: str, *, artifact: str = '', version: str = '', path: str = '', 
         if action == 'versions':
             state = artifacts.get(artifact, workspace)
             return (f'{state["id"]} · {state["title"]}: {len(state["versions"])} Versions, newest last\n'
-                    + '\n'.join(_version_line(v) for v in state['versions']))
+                    + '\n'.join(_version_line(v, state) for v in state['versions']))
         if action == 'read':
             state, found, item, data = artifacts.read_file(artifact, version or None, path, workspace)
             head = f'{state["id"]} v{found["number"]} ({found["id"]}) · {item["path"]} · {item["type"]} · {_size(item["size"])}'
