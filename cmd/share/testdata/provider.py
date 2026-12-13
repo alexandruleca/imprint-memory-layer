@@ -165,6 +165,8 @@ async def answer(ws, req: int, link: dict | None) -> None:
 
 async def main(url: str) -> None:
     found = links()
+    found.update(comment_links())  # Visitor Comments (ADR 0417), below
+    found.update(demo_links())  # Demos (ADR 0419), below
     by_id = {link['id']: link for link in found.values()}
     async with connect(url, max_size=None) as ws:
         await ws.send(json.dumps({'type': 'announce', 'proofs': [link['proof'] for link in found.values()]}))
@@ -174,12 +176,166 @@ async def main(url: str) -> None:
             command = json.loads(message)
             if command['type'] == 'get':
                 running[command['req']] = asyncio.create_task(answer(ws, command['req'], by_id.get(command['link'])))
+                await commenting_get(ws, by_id.get(command['link']), found)
+            elif command['type'] == 'comment':
+                running[command['req']] = asyncio.create_task(answer_comment(ws, command, by_id))
             elif command['type'] == 'cancel':
                 task = running.pop(command['req'], None)
                 if task is not None and not task.done():
                     task.cancel()
                     await ws.send(json.dumps({'type': 'end', 'req': command['req']}))
             print(json.dumps({'relay': command}), file=sys.stderr, flush=True)
+
+
+# ── Visitor Comments (ADR 0417) ──
+#
+# Links whose Versions are real Artifacts of every Kind, in a data folder of
+# this run's own: their bundles are packed and sealed by the device's code,
+# and their Comments opened, checked and stored by the device's own
+# visitor_comments, as the dashboard server's share provider does. Each
+# Comment is printed as a JSON line {"comment": {...}} for the test to read.
+# A few links act out what a visitor must see: "comment-vanish" is withdrawn
+# once its page is served (no device online) and announced again when the
+# "comment-return" link is asked for; "comment-ended" is revoked once served.
+
+COMMENT_PAGE = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title>'
+    '<style>body{font-family:sans-serif;margin:2rem}.card{border:1px solid #ccc;padding:1rem;width:16rem}</style>'
+    '</head><body><main><h1>Pricing</h1><div class="card"><h2>Team</h2><p id="total">Total 27,500</p></div>'
+    '<p>Plans renew every month.</p></main></body></html>')
+COMMENT_FILES = {
+    'page': {'index.html': COMMENT_PAGE},
+    'document': {'notes.md': '# Launch notes\n\nWe ship on **Monday** after the review.\n\nThe review is on Friday.\n'},
+    'code': {'total.py': 'def total(prices):\n    """The sum of the plan prices."""\n    return sum(prices)\n'},
+    'diagram': {'flow.mmd': 'graph TD\n  Draft --> Review\n  Review --> Ship\n'},
+    'svg': {'logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160">'
+                        '<rect width="240" height="160" fill="#7c3aed"/><circle cx="120" cy="80" r="40" fill="#fff"/></svg>'},
+}
+
+
+def _png(width: int, height: int) -> bytes:
+    """A plain orange picture as a PNG."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    rows = b''.join(b'\x00' + b'\xd9\x77\x06' * width for _ in range(height))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
+def comment_links() -> dict[str, dict]:
+    import os
+    import tempfile
+    os.environ['IMPRINT_DATA_DIR'] = tempfile.mkdtemp(prefix='imprint-share-comments-')
+    os.environ.pop('IMPRINT_WORKSPACE', None)
+    from imprint import artifacts
+    from imprint.artifacts import links as L, share_provider as P
+    from imprint.tasks.actors import agent
+    actor = agent('conversation:share-browser-test', name='artificer', client='claude-code')
+    folder = Path(os.environ['IMPRINT_DATA_DIR']) / 'upload'
+    folder.mkdir()
+    (folder / 'photo.png').write_bytes(_png(240, 160))
+    made = {}
+    for name, files, paths in [*((f'comment-{kind}', files, None) for kind, files in COMMENT_FILES.items()),
+                               ('comment-image', None, {'photo.png': str(folder / 'photo.png')}),
+                               ('comment-vanish', COMMENT_FILES['page'], None),
+                               ('comment-ended', COMMENT_FILES['page'], None)]:
+        state = artifacts.create(title=f'Comments test: {name}', description='A page for the share browser test.',
+                                 files=files, paths=paths, roots=[str(folder)], actor=actor)
+        made[name] = (state, L.create(state['id'], host='share.localhost'))
+    items = {item['link']: item for item in L.answerable('default')}
+    found = {}
+    for name, (state, created) in made.items():
+        item = items[created['link']]
+        status, plain = P.answer(item)
+        assert status == 200, (name, status)
+        found[name] = {'key': item['key'], 'proof': item['proof'], 'id': created['link'], 'mode': 'serve',
+                       'bundle': B.seal(plain, B.unb64(item['key'])), 'item': item, 'kind': state['kind']}
+    found['comment-vanish']['then'] = 'withdraw'
+    found['comment-ended']['then'] = 'revoke'
+    # Asked for, it brings comment-vanish back and answers 404.
+    proof = _secret('comment return')
+    found['comment-return'] = {'key': found['comment-page']['key'], 'proof': B.b64(proof), 'id': B.link_id(proof),
+                               'bundle': b'', 'mode': 'missing', 'then': 'return'}
+    for name, link in found.items():
+        link['name'] = name
+    return found
+
+
+async def commenting_get(ws, link: dict | None, found: dict[str, dict]) -> None:
+    """What a comment link does once a visitor asked for its page."""
+    then = (link or {}).get('then')
+    if then == 'return':
+        await ws.send(json.dumps({'type': 'announce', 'proofs': [found['comment-vanish']['proof']]}))
+        return
+    if then is not None:
+        del link['then']  # once
+    if then == 'withdraw':
+        await ws.send(json.dumps({'type': 'withdraw', 'proofs': [link['proof']]}))
+    elif then == 'revoke':
+        from imprint.artifacts import links as L
+        await asyncio.to_thread(L.revoke, link['item']['artifact'], link['id'])
+
+
+async def answer_comment(ws, command: dict, by_id: dict[str, dict]) -> None:
+    from imprint.artifacts import visitor_comments as V
+    link = by_id.get(command.get('link'))
+    item = (link or {}).get('item')
+    status, reason = await asyncio.to_thread(V.answer, item, command.get('link'), command.get('data'))
+    try:
+        plain = V.open_sealed(command.get('data'), B.unb64(item['key']), command['link']) if item else None
+    except V.Refused:
+        plain = None
+    print(json.dumps({'comment': {'link': (link or {}).get('name'), 'status': status, 'reason': reason, 'plain': plain}}),
+          flush=True)
+    answer = {'type': 'commented', 'req': command['req'], 'status': status}
+    if reason:
+        answer['reason'] = reason
+    await ws.send(json.dumps(answer))
+
+
+
+# ── Demos (ADR 0419) ──
+#
+# A Demo saved by the device's own code from a Presentation of the Version in
+# presentation.json, in comment_links' data folder: the page presented, then a
+# second key batch for the visitor who joined, as the dashboard posts them,
+# with a Chapter, a callout and the end. Its bundle is packed and sealed by the
+# device: the player as its entry, demo.json, the events and the presented
+# files under presented/.
+
+def demo_links() -> dict[str, dict]:
+    from imprint import artifacts
+    from imprint.artifacts import demos, links as L, share_provider as P
+    from imprint.tasks.actors import USER, agent
+    recorded = json.loads((Path(__file__).with_name('presentation.json')).read_text())
+    actor = agent('conversation:share-browser-test', name='artificer', client='claude-code')
+    page = artifacts.create(title='Launch plan', description='The page a Demo replays in the share browser test.',
+                            files={path: file['text'] for path, file in recorded['files'].items()}, actor=actor)
+    events, joined = recorded['events'], recorded['joined']
+    t0 = events[0]['timestamp']
+    meta = {'k': 'meta', 'name': 'Alex', 'version': page['latest'], 'base': recorded['base'], 'page': 'index.html'}
+    callout = {'k': 'annotation', 'id': 'a1', 'op': 'add', 'shape': 'callout', 'text': 'Our launch', 't': t0 + 500, 'to': None,
+               'pin': {'type': 'element', 'path': 'section:nth-of-type(2) > h2:nth-of-type(1)', 'x': 0.5, 'y': 0.5}}
+    pricing = {'k': 'chapter', 'title': 'Pricing', 't': t0 + 1500}
+    rr = [{'k': 'rr', 'e': event} for event in events]
+    batches = [
+        {'key': True, 'events': [meta, *rr[:2], {'k': 'chapter', 'title': 'Overview', 't': t0}]},
+        {'key': False, 'events': [*[e for e in rr[2:joined] if e['e']['timestamp'] < t0 + 500], callout]},
+        {'key': False, 'events': [*[e for e in rr[2:joined] if t0 + 500 <= e['e']['timestamp'] < t0 + 1500], pricing]},
+        {'key': False, 'events': [e for e in rr[2:joined] if e['e']['timestamp'] >= t0 + 1500]},
+        {'key': True, 'events': [meta, *rr[joined:], callout, pricing]},
+        {'key': False, 'events': [{'k': 'end', 'reason': 'stopped'}]},
+    ]
+    demo = demos.save(page['id'], batches, title='Launch walkthrough', actor=USER)['state']
+    created = L.create(demo['id'], host='share.localhost')
+    item = next(item for item in L.answerable('default') if item['link'] == created['link'])
+    status, plain = P.answer(item)
+    assert status == 200, status
+    return {'demo': {'key': item['key'], 'proof': item['proof'], 'id': created['link'], 'mode': 'serve',
+                     'bundle': B.seal(plain, B.unb64(item['key'])), 'item': item, 'kind': 'demo', 'name': 'demo'}}
 
 
 if __name__ == '__main__':

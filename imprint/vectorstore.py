@@ -759,6 +759,11 @@ SOURCE_LOCK_FILES = 256
 # which embeds every changed chunk first.
 SOURCE_LOCK_TIMEOUT = 30 * 60
 
+# Points per step that holds the policy write guard while a replacement
+# changes notes and their journal rows. A store waits only 10 s for the
+# guard, so a large source takes it a batch at a time (ADR 0399).
+_GUARDED_BATCH = 256
+
 
 def _replacing(workspace: str, project: str, source: str):
     """Exclusive, across this device's processes and threads, while one
@@ -818,26 +823,38 @@ def replace_source(records: list[dict], source: str, project: str,
         if provenance:
             client.set_payload(collection_name=coll, payload=provenance, points=ids, wait=True)
         if source_snapshot is not None:
+            from . import note_journal
+            from .workspace_policy import write_guard
             # Existing vectors/classification stay, while their source version and
             # offsets follow the newly committed complete source.
-            for start in range(0, len(records), 256):
+            for start in range(0, len(records), _GUARDED_BATCH):
+                rows = records[start:start + _GUARDED_BATCH]
+                points = [_point_uuid(_make_id(row['content'], project, source, row.get('chunk_index'))) for row in rows]
                 operations = [qm.SetPayloadOperation(set_payload=qm.SetPayload(
                     # Logical IDs normalize outer whitespace. Keep the exact
                     # current slice even when a whitespace-only edit reuses its ID.
                     payload={'content': row['content'], **{key: row[key] for key in
                              (*SPAN_FIELDS, 'doc_metadata', 'source_type', 'related_projects') if key in row}},
-                    points=[_point_uuid(_make_id(row['content'], project, source, row.get('chunk_index')))]))
-                    for row in records[start:start + 256]]
-                client.batch_update_points(collection_name=coll, update_operations=operations, wait=True)
+                    points=[point])) for row, point in zip(rows, points)]
+                # A kept legacy chunk upkeep journaled as a note becomes a
+                # chunk here. Its journal row goes first, in the same guarded
+                # step, so an import rebuild cannot journal it in between (ADR 0399).
+                with write_guard([], workspace):
+                    held = client.retrieve(collection_name=coll, ids=points, with_payload=['_mid', 'source_format'],
+                                           with_vectors=False)
+                    note_journal.forget([point.payload['_mid'] for point in held if note_journal.is_note(point.payload)],
+                                        workspace)
+                    client.batch_update_points(collection_name=coll, update_operations=operations, wait=True)
         obsolete = qm.Filter(
             must=[qm.FieldCondition(key="source", match=qm.MatchValue(value=source)),
                   qm.FieldCondition(key="project", match=qm.MatchValue(value=project))],
             must_not=[qm.HasIdCondition(has_id=ids)],
         )
+        stale = _scroll_points(client, coll, obsolete, _PROPAGATE_FIELDS)
         # The chunks this device recorded that the new version replaces go on
         # paired devices too; another device's chunks of its own version stay (ADR 0176).
-        _propagate(workspace, _scroll_matching(client, coll, obsolete, _PROPAGATE_FIELDS), 'own')
-        client.delete(collection_name=coll, points_selector=qm.FilterSelector(filter=obsolete), wait=True)
+        _propagate(workspace, [point.payload or {} for point in stale], 'own')
+        _forget_and_delete(client, coll, stale, workspace)
         with _cache_lock:
             _id_caches.pop(coll, None)
         if source_snapshot is not None:
@@ -945,12 +962,17 @@ def first_stored(record: dict, now: float) -> float:
 
 
 def store_batch_precomputed(records: list[dict], workspace: str | None = None) -> tuple[int, int, int]:
-    """Store records that carry their vectors; only redacted ones are embedded.
+    """Store records that carry their vectors; the others are embedded here.
 
-    Each record: {content, vector, project?, type?, tags?, source?,
-                  chunk_index?, source_mtime?, timestamp?, llm_tagged?, tagged_at?}.
+    Each record: {content, vector, embedding_identity, project?, type?, tags?,
+                  source?, chunk_index?, source_mtime?, timestamp?,
+                  llm_tagged?, tagged_at?}.
     A record this workspace already has updates only its classification, and
     only when its ``tagged_at`` is newer (ADR 0051).
+    A received vector is kept only when the record's ``embedding_identity`` is
+    this device's: a record made with another embedding profile (an Apple
+    Silicon device on MLX, another model) or with none is embedded here from
+    its content under the same ID, and its vector may be absent (ADR 0421).
     Content is redacted here as in every write, whatever the sender did: a
     record it changes takes the ID of its redacted content, and its vector,
     computed from the secret, is replaced by an embedding of the redacted
@@ -961,12 +983,16 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
     """
     from . import device
     records = [device.prepare(record, imported=True) for record in records]
-    if any(r.get("embedding_identity") != config.embedding_identity() for r in records):
-        raise ValueError("Precomputed vector profile mismatch or missing identity. Reindex on the source with the same embedding settings, then export/sync again.")
     import math
-    if any(len(r.get("vector", [])) != config.EMBEDDING_DIM or
-           not all(math.isfinite(value) for value in r["vector"]) for r in records):
+    identity = config.embedding_identity()
+
+    def usable(vector) -> bool:
+        return (isinstance(vector, list) and len(vector) == config.EMBEDDING_DIM
+                and all(isinstance(value, (int, float)) and math.isfinite(value) for value in vector))
+
+    if any(r.get("embedding_identity") == identity and not usable(r.get("vector")) for r in records):
         raise ValueError("Precomputed vectors must have the configured dimension and finite values")
+    records = [r if r.get("embedding_identity") == identity else {**r, "vector": None} for r in records]
     def record_id(record):
         content, project, source = record["content"], record.get("project", ""), record.get("source", "")
         positioned = _make_id(content, project, source, record.get("chunk_index"))
@@ -1021,13 +1047,18 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
         _retire_superseded(client, coll, records, workspace)
         return 0, len(retagged), len(records) - len(retagged)
 
-    redacted = [r for r in new_records if r["vector"] is None]
-    if redacted:
-        vectors = embeddings.embed_documents_batch([r["content"] for r in redacted])
-        if len(vectors) != len(redacted):
+    # Redaction changed these, or another embedding profile made their vectors.
+    unembedded = [r for r in new_records if r["vector"] is None]
+    if unembedded:
+        vectors = embeddings.embed_documents_batch([r["content"] for r in unembedded])
+        if len(vectors) != len(unembedded):
             raise ValueError("Embedding batch returned an incomplete result; no new memories were stored")
-        for r, vector in zip(redacted, vectors):
+        for r, vector in zip(unembedded, vectors):
             r["vector"] = vector
+    foreign = sum(r.get("embedding_identity") != identity for r in new_records)
+    if foreign:
+        logging.getLogger(__name__).info(
+            "Embedded %d received memories here: their sender uses another embedding profile", foreign)
 
     points: list[qm.PointStruct] = []
     now = time.time()
@@ -1269,15 +1300,36 @@ def resolve_point_id(memory_id: str) -> str:
 
 
 # ── delete ─────────────────────────────────────────────────────
-def _scroll_matching(client, coll: str, flt, fields: list[str]) -> list[dict]:
-    """The payloads of the points a filter matches."""
+def _scroll_points(client, coll: str, flt, fields: list[str]) -> list:
+    """The points a filter matches, with ``fields`` of their payloads."""
     found, offset = [], None
     while True:
         points, offset = client.scroll(collection_name=coll, scroll_filter=flt, limit=_SCAN_BATCH, offset=offset,
                                        with_payload=fields, with_vectors=False)
-        found += [p.payload or {} for p in points]
+        found += points
         if offset is None:
             return found
+
+
+def _scroll_matching(client, coll: str, flt, fields: list[str]) -> list[dict]:
+    """The payloads of the points a filter matches."""
+    return [point.payload or {} for point in _scroll_points(client, coll, flt, fields)]
+
+
+def _forget_and_delete(client, coll: str, points: list, workspace: str | None) -> None:
+    """Delete ``points`` and the journal rows of the notes among them. Each
+    batch's forget and delete hold the policy write guard together: an
+    import rebuild between them would journal a deleted note again, and
+    ``imprint restore --notes`` would bring it back (ADR 0399). The points
+    need ``_mid`` in their payloads."""
+    from . import note_journal
+    from .workspace_policy import write_guard
+    for start in range(0, len(points), _GUARDED_BATCH):
+        batch = points[start:start + _GUARDED_BATCH]
+        with write_guard([], workspace):
+            note_journal.forget([(point.payload or {}).get('_mid', '') for point in batch], workspace)
+            client.delete(collection_name=coll, points_selector=qm.PointIdsList(points=[point.id for point in batch]),
+                          wait=True)
 
 
 def _recorded_here(payload: dict) -> bool:

@@ -17,6 +17,7 @@ The relay forwards both without being able to read them.
 | The dashboard | The person's server | The local API below | Plain batches of Presentation events |
 | The person's server | The relay | The device's `/_share` WebSocket | Sealed Presentation pieces |
 | The relay | Each visitor | `wss://<id>.<share host>/.imprint/present` | The same sealed pieces, fanned out |
+| A visitor's viewer | Its replica page | `postMessage` to `https://<id>-p.<share host>/.imprint/replica` | Opened events, Comments without their text |
 | A visitor | The relay | `POST https://<id>.<share host>/.imprint/comment` | One sealed visitor Comment |
 | The relay | The person's server | `/_share` | The sealed visitor Comment, forwarded |
 
@@ -46,7 +47,12 @@ Sealed bytes travel as base64url without padding.
 
 - The key is HKDF-SHA256(link key, info `imprint-comment-v1`).
 - The nonce is 12 random bytes, and the sealed Comment is the nonce followed by the ciphertext and tag.
-- The plaintext is JSON: `text`, `name` (the display name the visitor chose), `visitor` (the random visitor id their browser keeps), `version` and `pin`, a spot in the pin protocol's shape (`imprint/artifacts/pin.js`).
+- The plaintext is JSON: `text`, `name` (the display name the visitor chose), `visitor` (the random visitor id their browser keeps), `version` and `pin`, a spot in the pin protocol's shape (`imprint/artifacts/pin.js`), or `null` for the whole page.
+  `version` is the shown Version's id, which the bundle's header carries as `version`.
+- The viewer posts the sealed Comment, as the request's whole body, to `/.imprint/comment` on the link's address.
+  The relay takes at most 16 KiB of it.
+- The relay answers with the device's word: 200 `{"status":"accepted"}`, or 422 `{"status":"refused","reason":"…"}`, a reason for the visitor.
+  Any other answer means the Comment was not delivered: 503 when no device announced the link, 504 when the device did not answer within 20 seconds, 502 when it left first, 410 for a link taken down, 429 past an address's allowance (20 Comments, and one more every 3 seconds) or 16 Comments of a link waiting at once, 413 past the size cap, 400 for a body that is not base64url, and 403 for a request from another site (`Sec-Fetch-Site`).
 
 ## The relay's messages
 
@@ -61,10 +67,11 @@ These extend the `/_share` protocol described at the top of `cmd/relay_share.go`
 | relay → device | `{"type":"visitors","link":"<id>","count":N}` | How many visitors follow, on each change |
 | relay → device | `{"type":"ended","link":"<id>","reason":"link-ended"}` | The relay ended the Presentation itself: its operator took the link down |
 | relay → device | `{"type":"comment","req":N,"link":"<id>","data":"<sealed Comment>"}` | A visitor Comment |
-| device → relay | `{"type":"commented","req":N,"status":"accepted"\|"refused","reason":"…"}` | The device's answer, passed to the visitor |
+| device → relay | `{"type":"commented","req":N,"status":"accepted"\|"refused","reason":"…"}` | The device's answer, passed to the visitor; a reason is at most 500 bytes |
 
 The relay takes `present`, `frame` and `stop` only for a link announced on that connection, and ends the connection otherwise, as it does for other protocol errors.
 A sealed piece is at most 1 MiB of text; the relay ends a connection that sends a larger one.
+A `comment`'s `req` is numbered with the connection's `get` requests; a `commented` for a number the relay never sent ends the connection, and one for a Comment whose visitor stopped waiting is ignored.
 Several `snapshot` requests within a second are sent once.
 
 A visitor's WebSocket at `/.imprint/present` receives JSON text frames:
@@ -77,8 +84,43 @@ A visitor's WebSocket at `/.imprint/present` receives JSON text frames:
 
 A visitor who joins during a Presentation gets pieces from the next key batch on.
 Each visitor has a bounded queue, and one who falls a queue behind is closed with code 1013 and reconnects to a fresh key batch.
+All of an instance's Presentation queues share one bounded pool too, and when it is full, the queue furthest behind is closed the same way.
 A link takes at most `--presentation-visitors` (50 by default) visitor connections; one more is refused with HTTP 503.
 Over several relay instances, the channel lives at the link's home ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
+When the home moves, its visitors are closed with code 1012 and reconnect to the new one, whether a Presentation was running or not.
+
+## The visitor's replica
+
+The viewer at `https://<id>.<share host>/` opens `/.imprint/present` once the visitor's own copy of the page has opened, and keeps the socket for the next Presentation.
+It opens the pieces with the key from the address and never hands the key on.
+It shows who presents and the current Chapter, and follows by default.
+
+- **The replica runs on the page origin.**
+  The viewer frames `https://<id>-p.<share host>/.imprint/replica`, a page the relay serves there with the replayer (rrweb 2.4.0's `@rrweb/replay`, embedded in the relay), and posts it the opened events.
+  rrweb rebuilds the page into an `about:blank` frame sandboxed without scripts, so nothing of the page runs in the replica.
+- **The replica shows the visitor's own copy of the files.**
+  Chromium does not route an `about:blank` frame's requests through its origin's service worker, so the replica reads the files the bootstrap kept from that origin's Cache Storage and replaces `meta.base` and a path in every rrweb event with a `blob:` address of that file.
+  A query is dropped and a fragment kept; a path the copy lacks becomes the page origin's address of it, which the relay answers 404.
+  The service worker leaves `/.imprint/replica` and its scripts to the relay, so they never come from the cache.
+- **Its policy runs the relay's three scripts alone**, by path, and connects nowhere.
+  Styles, fonts, pictures and media load as the Artifact's own policy allows, and from `blob:` too.
+  The viewer's own policy is unchanged.
+- **The Artifact's page shares the page origin** and can reach the replica's document.
+  So the replica is given only what the visitor is shown anyway: the replayed page, the person's name and Annotations, and the Comments' pins without their text or authors' names.
+  A pin opens its Comment in the viewer, which holds the text.
+- **The replica is scaled** from the person's window to the visitor's frame, whole and centred, with the person's pointer labelled with their name.
+  It starts about 400 ms behind the newest event of the key batch it starts from, so later batches play at their pace.
+- **Follow off** shows the visitor's own copy, which stays live behind the replica, and a chip saying where the person is (the latest `where`).
+  The replica keeps playing behind it, so Follow on shows the current view at once.
+- **A broken channel asks for a fresh key batch.**
+  When a piece is missing or does not open, the viewer drops the replica and reconnects, and the relay asks the device for a key batch.
+  It also reconnects after a 1012 or 1013 close, and with a growing wait after other closes.
+- **What cannot be followed leaves the visitor on their own copy.**
+  A browser without `DecompressionStream('deflate-raw')` (Chromium before 103) does not open the channel.
+  A replica that cannot run, or three broken channels in a row with no batch opened between them, closes the replica and turns Follow off, so the device is not asked for key batches again and again; Follow on tries again.
+- **The end** (an `end` frame, or an `end` event in a batch) removes the replica and leaves the visitor on their own copy with a notice.
+  The viewer takes `state`, `frame` and `end` messages in the order they arrive, so the notice gives the end's reason even while a batch is still being opened when the relay's `end` and `state` false come.
+  After an end with `link-ended` the viewer stops listening: the link is over.
 
 ## Presentation events
 
@@ -111,7 +153,9 @@ The person's server offers these to its own dashboard only, behind the dashboard
 | `POST /api/artifacts/{artifact}/links/{link}/present/stop` | 204 |
 
 The dashboard posts a batch at least every 10 seconds, an empty one when nothing changed.
-A Presentation ends 30 seconds after its last post, as when the person's tab closes; the events stream changes nothing, since a GET acts on nothing.
+While at least one events stream of a Presentation is open, the Presentation does not end for want of posts, since a browser slows the timers of a tab hidden for minutes, such as while the person shows their slides.
+Once no stream is open, it ends 30 seconds after the last stream closed or the last post, whichever came later, as when the person's tab closes.
+The stream starts and changes nothing else, and only the dashboard may open it, with its secret.
 It also ends when its link ends (expired, revoked or taken down); the stream then sends `end`, and the relay tells every visitor.
 
 ## The presented page

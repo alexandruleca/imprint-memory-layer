@@ -128,6 +128,7 @@ func (s *shareRelay) refreshBlocks() {
 		log.Printf("share block list: cutting a visitor of %s, taken down", req.link)
 		s.cut(req)
 	}
+	s.takeDownChannels()
 }
 
 // refuseTakenDown answers a taken-down link's visitor: 410, marked so the

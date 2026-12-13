@@ -2,7 +2,7 @@
 
 Imprint is licensed under [Apache 2.0](LICENSE). This document lists third-party dependencies and their licenses.
 
-Most dependencies are installed by `uv`/`go mod` at user install time or downloaded at runtime (Qdrant binary, Python interpreter, embedding model weights). The **one component redistributed in binary form** inside every release archive is Astral's `uv` — see [Bundled Binaries](#bundled-binaries) below. This file is provided as a courtesy reference for license audits.
+Most dependencies are installed by `uv`/`go mod` at user install time or downloaded at runtime (Qdrant binary, Python interpreter, embedding model weights). Two third-party components are **redistributed in binary form**: rrweb's replayer, embedded in the `imprint` binary of every release and Docker image, the relay's included, and Astral's `uv`, inside every release archive — see [Bundled Binaries](#bundled-binaries) below. This file is provided as a courtesy reference for license audits.
 
 ## Go Dependencies
 
@@ -41,6 +41,38 @@ Document extractors (`pypdf`, `python-docx`, `python-pptx`, `openpyxl`, `ebookli
 
 ## Bundled Binaries
 
+Embedded in the `imprint` binary, and so in every release archive and installer and in both Docker images ([`Dockerfile`](Dockerfile), the relay's, and [`Dockerfile.imprint`](Dockerfile.imprint)); `imprint relay` serves it to a Public link's visitors who follow a Presentation ([ADR 0418](docs/adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md)):
+
+| Component | License | Source | Pinned via |
+|---|---|---|---|
+| rrweb's replayer, `@rrweb/replay` 2.4.0: its `dist/replay.umd.min.cjs` and `dist/style.min.css`, unchanged | MIT | https://github.com/rrweb-io/rrweb (npm `@rrweb/replay@2.4.0`) | [`cmd/share/vendor/rrweb/`](cmd/share/vendor/rrweb/), embedded by [`cmd/relay_share_replica.go`](cmd/relay_share_replica.go), which records the npm tarball's integrity; `cmd/relay_share_replica_test.go` checks the files' SHA-256 |
+
+Its licence is kept beside the files at [`cmd/share/vendor/rrweb/LICENSE`](cmd/share/vendor/rrweb/LICENSE) and reads:
+
+```text
+MIT License
+
+Copyright (c) 2018 Contributors (https://github.com/rrweb-io/rrweb/graphs/contributors)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 Shipped inside every `imprint-<os>-<arch>.{tar.gz,zip}` release archive at `bin/uv[.exe]`:
 
 | Component | License | Source | Pinned via |
@@ -55,9 +87,9 @@ Shipped in the source tree and every release, served from Imprint's own files an
 
 | Component | License | Source | Where |
 |---|---|---|---|
-| rrweb 2.4.0: `@rrweb/record` (the recorder) and `@rrweb/replay` (the replayer) | MIT | https://github.com/rrweb-io/rrweb, tags `@rrweb/record@2.4.0` and `rrweb@2.4.0` | The recorder's `dist/record.umd.min.cjs`, unchanged, at [`imprint/artifacts/vendor/rrweb-record-2.4.0.umd.min.cjs`](imprint/artifacts/vendor/rrweb-record-2.4.0.umd.min.cjs), which the Artifact origin adds to a page while the person presents it; the replayer in the relay's Public link viewer ([ADR 0418](docs/adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md)) |
+| rrweb 2.4.0: `@rrweb/record` (the recorder) and `@rrweb/replay` (the replayer) | MIT | https://github.com/rrweb-io/rrweb, tags `@rrweb/record@2.4.0` and `rrweb@2.4.0` | The recorder's `dist/record.umd.min.cjs`, unchanged, at [`imprint/artifacts/vendor/rrweb-record-2.4.0.umd.min.cjs`](imprint/artifacts/vendor/rrweb-record-2.4.0.umd.min.cjs), which the Artifact origin adds to a page while the person presents it; the replayer's `dist/replay.umd.min.cjs` and `dist/style.min.css`, unchanged, at [`imprint/artifacts/vendor/rrweb-replay-2.4.0.umd.min.cjs`](imprint/artifacts/vendor/rrweb-replay-2.4.0.umd.min.cjs) and [`imprint/artifacts/vendor/rrweb-replay-2.4.0.style.min.css`](imprint/artifacts/vendor/rrweb-replay-2.4.0.style.min.css), which [`imprint/artifacts/render.py`](imprint/artifacts/render.py) inlines in a Demo's player page, on the dashboard and in a Public link's bundle ([ADR 0419](docs/adr/0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md)); the replayer in the relay's Public link viewer ([ADR 0418](docs/adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md)) |
 
-The recorder comes from the npm tarball of `@rrweb/record@2.4.0`, checked against the registry's integrity `sha512-YGBnyTvbqstR/3kiKpiHWGlq1qMVrXav2Fj6MUBfabhXpx7kJrCv0aAdbucHmcDjA4RY6gJglmbb0D9nnkNQJA==`; `imprint/artifacts/origin.py` pins the file's SHA-256 and refuses to serve another. Both packages are published under the rrweb repository's licence, which reads, at both tags:
+The recorder comes from the npm tarball of `@rrweb/record@2.4.0`, checked against the registry's integrity `sha512-YGBnyTvbqstR/3kiKpiHWGlq1qMVrXav2Fj6MUBfabhXpx7kJrCv0aAdbucHmcDjA4RY6gJglmbb0D9nnkNQJA==`; `imprint/artifacts/origin.py` pins the file's SHA-256 and refuses to serve another. The replayer's two files come from the npm tarball of `@rrweb/replay@2.4.0`, checked against the registry's integrity `sha512-Czh3EA5gVVi597MXc1dqdOrMw0bSUWy6UJ5xB1vQQ7TVDETWZp0fkI/2apK1F37dk4lzDaMRWmjrXLLjZy0s7Q==`; `imprint/artifacts/render.py` pins both files' SHA-256 and refuses to make a Demo's player page from others. Both packages are published under the rrweb repository's licence, which reads, at both tags:
 
 ```text
 MIT License

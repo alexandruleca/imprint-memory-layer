@@ -28,6 +28,13 @@ opened in the frame does not know. Imprint's scripts go only into a page the
 browser opens as a document or frame (``Sec-Fetch-Dest``), never into HTML a
 page fetches as data. No other response changes, and the policy stays the
 same.
+
+A Demo (ADR 0419) is shown through Imprint's player, its viewer page, which
+replays the recording in a frame of its own that runs no script. That frame
+must be of the player's own origin, so the player's page alone is sandboxed
+with ``allow-same-origin`` (``DEMO_SANDBOX``): it runs at this origin, and
+its policy still keeps every load and fetch to its own Version's folder. The
+presented Version's files are the Demo Version's own, under ``presented/``.
 """
 
 from __future__ import annotations
@@ -45,7 +52,7 @@ from urllib.parse import parse_qs, unquote
 
 from .. import config
 from ..http_security import local_host, loopback_address
-from . import files as F, render
+from . import demos, files as F, render
 from .state import version_of
 from .store import ARTIFACT_ID, VERSION_ID, get_file, reading, state_of, uid_of
 
@@ -56,6 +63,9 @@ HOST = '127.0.0.1'
 # The sandbox the policy puts every response in; the dashboard's frame has
 # the same flags (ADR 0407): scripts run, links open outside the sandbox.
 SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox'
+# The Demo player's page (ADR 0419): Imprint's own, at this origin, so the
+# replay's frame, which runs no script, is of its origin.
+DEMO_SANDBOX = SANDBOX + ' allow-same-origin'
 # The folder a presented Version's files are served under (ADR 0418): a dot
 # and the dashboard's random key, so it is never a file's path (files.clean_path).
 PRESENTED = re.compile(r'\.present-[A-Za-z0-9_-]{16,64}')
@@ -91,7 +101,7 @@ def version_url(workspace: str, artifact: str, version: str, path: str, *, view:
     return f'{base}{workspace}/{artifact}/{version}/{path}' + ('?view' if view else '')
 
 
-def policy(own: str, ancestors: tuple[str, ...]) -> str:
+def policy(own: str, ancestors: tuple[str, ...], sandbox: str = SANDBOX) -> str:
     """The content security policy of a Version's files under ``own``, its
     folder's address."""
     cdns = ' '.join(F.CDNS)
@@ -108,7 +118,7 @@ def policy(own: str, ancestors: tuple[str, ...]) -> str:
         "form-action 'none'",
         "base-uri 'none'",
         f"frame-ancestors {frames}",
-        f'sandbox {SANDBOX}',
+        f'sandbox {sandbox}',
     ))
 
 
@@ -173,10 +183,13 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None,
     if not F.MEDIA_TYPE.fullmatch(media):
         media = F.media_type(file_path)
     asked = parse_qs(query, keep_blank_values=True)
+    sandbox = SANDBOX
     if 'view' in asked and file_path == found['entry']:
         page = render.view(found['kind'], file_path, data, state['title'])
         if page is not None:
             data, media = page.encode('utf-8'), 'text/html'
+            if found['kind'] == demos.KIND and not presented:
+                sandbox = DEMO_SANDBOX
     entry = file_path == found['entry']
     opened = media == 'text/html' and (dest is None or dest in NAVIGATIONS)
     if opened and presented:
@@ -186,7 +199,7 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None,
         data = with_pin_tool(data, found['kind'])
     if media.startswith('text/') or media in ('application/javascript', 'application/json', 'image/svg+xml'):
         media += '; charset=utf-8'
-    headers = [('Content-Type', media), ('Content-Security-Policy', policy(own, _state['ancestors'])),
+    headers = [('Content-Type', media), ('Content-Security-Policy', policy(own, _state['ancestors'], sandbox)),
                ('X-Content-Type-Options', 'nosniff'), ('Referrer-Policy', 'no-referrer'),
                ('Access-Control-Allow-Origin', '*'), ('Cross-Origin-Resource-Policy', 'cross-origin'),
                ('Cache-Control', 'private, max-age=86400')]

@@ -1,0 +1,78 @@
+/* Imprint's Demo player (ADR 0419): demo_player.js builds the page these style. */
+:root { color-scheme: light dark; --demo-fg: #1f2328; --demo-muted: #59636e; --demo-bar: #f6f8fa; --demo-line: #d1d9e0;
+        --demo-stage: #e9ecef; --demo-accent: #0969da; --demo-mark: #d4a72c; --demo-visitor: #8250df; }
+@media (prefers-color-scheme: dark) {
+  :root { --demo-fg: #e6edf3; --demo-muted: #9198a1; --demo-bar: #151b23; --demo-line: #3d444d; --demo-stage: #0d1117;
+          --demo-accent: #4493f8; }
+}
+html, body { height: 100%; margin: 0; }
+body { color: var(--demo-fg); background: var(--demo-stage);
+       font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+.demo { display: flex; flex-direction: column; height: 100vh; }
+.demo-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.demo-screen { position: absolute; inset: 0; overflow: hidden; }
+.demo-screen .replayer-wrapper { position: absolute; transform-origin: 0 0; background: #fff;
+                                 box-shadow: 0 1px 6px rgba(0, 0, 0, .25); }
+.demo-screen .replayer-wrapper > iframe { display: block; border: 0; }
+.demo-message { position: absolute; inset: auto 0 45%; margin: 0; padding: 0 24px; text-align: center; color: var(--demo-muted); }
+.demo-message[hidden] { display: none; }
+
+/* The person's cursor and their name beside it, the same size at any scale. */
+.demo-screen .replayer-mouse { z-index: 3; }
+.demo-cursor-name { position: absolute; left: 16px; top: 18px; padding: 2px 7px; border-radius: 9px; white-space: nowrap;
+                    background: var(--demo-accent); color: #fff; font-size: 12px; font-weight: 600;
+                    transform: scale(calc(1 / var(--demo-scale, 1))); transform-origin: 0 0; }
+
+/* Annotations and Comments over the replay. A text beside a point is as wide
+   as it needs, up to its limit, not as narrow as its box of no width. */
+.demo-marks { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.demo-callout { position: absolute; }
+.demo-dot { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%;
+            background: var(--demo-mark); box-shadow: 0 0 0 4px rgba(212, 167, 44, .35); }
+.demo-callout-text, .demo-highlight-text, .demo-arrow-text {
+  position: absolute; margin: 0; width: max-content; max-width: 260px; padding: 6px 9px; border-radius: 8px; background: #fff8c5; color: #1f2328;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .25); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.demo-callout-text { left: 14px; top: 10px; }
+.demo-highlight { position: absolute; border: 3px solid var(--demo-mark); border-radius: 6px;
+                  background: rgba(212, 167, 44, .12); box-sizing: border-box; }
+.demo-highlight-text { left: 0; top: calc(100% + 6px); }
+.demo-arrow-line { position: absolute; height: 3px; margin-top: -1.5px; background: var(--demo-mark); transform-origin: 0 50%; }
+.demo-arrow-line::after { content: ""; position: absolute; right: -2px; top: -6px; border: 7.5px solid transparent;
+                          border-left: 12px solid var(--demo-mark); border-right: 0; }
+.demo-arrow-text { transform: translate(-50%, -120%); }
+.demo-comment { position: absolute; display: flex; align-items: flex-start; gap: 6px; }
+.demo-comment-whole { position: absolute; right: 12px; top: 12px; left: auto; }
+.demo-pin { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px;
+            margin: -11px 0 0 -11px; border-radius: 11px; background: #bc4c00; color: #fff; font-size: 12px; font-weight: 700;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, .35); box-sizing: border-box; }
+.demo-comment-whole .demo-pin { margin: 0; }
+.demo-comment[data-author="visitor"] .demo-pin { background: var(--demo-visitor); }
+.demo-bubble { max-width: 240px; padding: 6px 9px; border-radius: 8px; background: #fff; color: #1f2328; font-size: 13px;
+               box-shadow: 0 2px 8px rgba(0, 0, 0, .25); overflow-wrap: anywhere; display: -webkit-box;
+               -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.demo-bubble strong { margin-right: 6px; }
+
+/* The controls. */
+.demo-controls { flex: 0 0 auto; background: var(--demo-bar); border-top: 1px solid var(--demo-line); padding: 8px 12px; }
+.demo-bar { display: flex; align-items: center; gap: 12px; }
+.demo-play { flex: 0 0 auto; width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--demo-accent);
+             color: #fff; font-size: 14px; letter-spacing: -2px; cursor: pointer; }
+.demo-play:disabled { opacity: .5; cursor: default; }
+.demo-play:focus-visible, .demo-chapter:focus-visible, .demo-timeline:focus-visible { outline: 2px solid var(--demo-accent);
+                                                                                      outline-offset: 2px; }
+.demo-time { flex: 0 0 auto; min-width: 92px; font-variant-numeric: tabular-nums; color: var(--demo-muted); }
+.demo-track { position: relative; flex: 1 1 auto; display: flex; align-items: center; }
+.demo-timeline { width: 100%; margin: 0; accent-color: var(--demo-accent); cursor: pointer; }
+.demo-ticks { position: absolute; inset: 0; pointer-events: none; }
+.demo-tick { position: absolute; top: 50%; width: 3px; height: 12px; margin: -6px 0 0 -1.5px; border-radius: 2px;
+             background: var(--demo-mark); }
+.demo-chapters[hidden] { display: none; }
+.demo-chapters ol { display: flex; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; overflow-x: auto; }
+.demo-chapter { display: inline-flex; gap: 6px; align-items: baseline; padding: 4px 10px; border: 1px solid var(--demo-line);
+                border-radius: 14px; background: transparent; color: var(--demo-fg); font: inherit; white-space: nowrap;
+                cursor: pointer; }
+.demo-chapter[aria-current="true"] { border-color: var(--demo-accent); background: rgba(9, 105, 218, .1); }
+.demo-chapter-at { color: var(--demo-muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+
+/* A thumbnail: the first frame alone. */
+.demo-still .demo-controls, .demo-still .replayer-mouse { display: none; }

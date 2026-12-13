@@ -74,11 +74,46 @@
     location.replace('/' + entry);
   }
 
-  async function install(entry, files, expires) {
+  // The pin tool (ADR 0417): the entry page carries it, as the Artifact
+  // origin adds it on the dashboard, so the viewer's Comment tool can take
+  // spots on the page. It loads from the relay, under the reserved /.imprint/.
+  const KINDS = ['page', 'document', 'diagram', 'svg', 'image', 'code'];
+  const BODY_END = Array.from('</body', (c) => c.charCodeAt(0));
+
+  // lastBodyEnd is where the page's last "</body" starts, in any case, or -1.
+  function lastBodyEnd(page) {
+    for (let i = page.length - BODY_END.length; i >= 0; i--) {
+      // Letters match in either case: 0x20 lowercases an ASCII capital.
+      if (BODY_END.every((code, j) => (j < 2 ? page[i + j] : page[i + j] | 0x20) === code)) return i;
+    }
+    return -1;
+  }
+
+  // withPinTool is an HTML entry with the pin tool's script before its last
+  // </body>, or at its end; a page in UTF-16 is left as it is.
+  function withPinTool(file, kind) {
+    const page = new Uint8Array(file.data);
+    if (file.type !== 'text/html' || (page[0] === 0xff && page[1] === 0xfe) || (page[0] === 0xfe && page[1] === 0xff)) {
+      return file;
+    }
+    const tag = new TextEncoder().encode(
+      `<script src="/.imprint/pin.js" data-kind="${KINDS.includes(kind) ? kind : 'page'}"></script>`);
+    const found = lastBodyEnd(page);
+    const at = found === -1 ? page.length : found;
+    const out = new Uint8Array(page.length + tag.length);
+    out.set(page.subarray(0, at));
+    out.set(tag, at);
+    out.set(page.subarray(at), at + tag.length);
+    return {path: file.path, type: file.type, data: out.buffer};
+  }
+
+  async function install(entry, files, expires, kind) {
     if (!validPath(entry) || !Array.isArray(files) || !Number.isFinite(expires)) throw new Refusal('files');
     const items = files.map((file) => {
       if (!file || !validPath(file.path) || !(file.data instanceof ArrayBuffer)) throw new Refusal('files');
-      return {path: file.path, type: mediaOf(file.type), data: file.data};
+      const item = {path: file.path, type: mediaOf(file.type), data: file.data};
+      // A Demo's entry is Imprint's player (ADR 0419): Comments on it are on the whole Demo.
+      return item.path === entry && kind !== 'demo' ? withPinTool(item, kind) : item;
     });
     if (!items.some((file) => file.path === entry)) throw new Refusal('files');
     await caches.delete(CACHE);
@@ -126,7 +161,7 @@
     if (!message || typeof message !== 'object') return;
     let work;
     if (message.type === 'files') {
-      work = install(message.entry, message.files, message.expires);
+      work = install(message.entry, message.files, message.expires, message.kind);
     } else if (message.type === 'again') {
       work = reopen();
     } else if (message.type === 'clear') {

@@ -95,17 +95,31 @@ class OriginTests(ArtifactsTestCase):
         cases = {'notes.md': ('# Notes\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>', '<table>'),
                  'flow.mmd': ('graph TD; a-->b', 'class="mermaid"'),
                  'main.py': ('def plans():\n    return 3\n', 'class="hl"'),
-                 'logo.svg': ('<svg xmlns="http://www.w3.org/2000/svg"/>', '<img src="logo.svg"')}
+                 'logo.svg': ('<svg xmlns="http://www.w3.org/2000/svg"/>', '<img src="logo.svg"'),
+                 'shot.png': (PNG, '<img src="shot.png"')}
+        kinds = set()
         for name, (text, shown) in cases.items():
             with self.subTest(name=name):
-                state = self.make(files={name: text})
+                if isinstance(text, bytes):
+                    folder = self.data / 'upload'
+                    folder.mkdir(exist_ok=True)
+                    (folder / name).write_bytes(text)
+                    state = self.make(files=None, paths={name: str(folder / name)}, roots=[str(folder)])
+                else:
+                    state = self.make(files={name: text})
+                kinds.add(state['versions'][-1]['kind'])
                 path = f'/{origin.TOKEN}/default/{state["id"]}/{state["latest"]}/{name}'
                 status, body, headers = get(path, query='view')
                 self.assertEqual((status, headers['Content-Type']), (200, 'text/html; charset=utf-8'))
                 self.assertIn(shown.encode(), body)
                 self.assertNotIn(b'<script>alert', body)  # raw HTML in Markdown is text
-                self.assertIn('sandbox', headers['Content-Security-Policy'])
-                self.assertEqual(get(path)[1], text.encode())  # without ?view, the file itself
+                policy = dict(part.split(' ', 1) for part in headers['Content-Security-Policy'].split('; '))
+                # Sandboxed to an opaque origin: only a Demo's player keeps the origin's own (ADR 0419).
+                self.assertEqual(policy['sandbox'], origin.SANDBOX)
+                self.assertNotIn('allow-same-origin', headers['Content-Security-Policy'])
+                expected = text if isinstance(text, bytes) else text.encode()
+                self.assertEqual(get(path)[1], expected)  # without ?view, the file itself
+        self.assertEqual(kinds, {'document', 'diagram', 'code', 'svg', 'image'})
         self.assertIn(render.MERMAID_INTEGRITY, render.diagram('graph TD; a-->b', 'Flow'))
         self.assertIn(f'mermaid@{render.MERMAID_VERSION}/', render.MERMAID_URL)
 

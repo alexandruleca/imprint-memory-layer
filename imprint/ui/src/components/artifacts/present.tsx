@@ -1,16 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
-import { BookmarkPlus, Highlighter, MessageSquareQuote, MoveUpRight, Radio, Square, Users, X } from "lucide-react";
+import { BookmarkPlus, Highlighter, MessageSquareQuote, MonitorPlay, MoveUpRight, Radio, Square, Users, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
-  followPresentation, getConfigValue, postPresentFrames, PresentationRefused, setConfigValue, startPresentation, stopPresentation,
-  type ArtifactComment, type ArtifactDetail, type ArtifactLink, type ArtifactVersion,
+  followPresentation, getArtifactDemos, getConfigValue, postPresentFrames, PresentationRefused, saveDemo, setConfigValue, startPresentation,
+  stopPresentation, type ArtifactComment, type ArtifactDemo, type ArtifactDetail, type ArtifactLink, type ArtifactVersion,
 } from "@/lib/api";
+import { DemoRecording, type DemoBatch, type DemoUsage } from "@/lib/demo-recording";
 import type { PinSpot } from "@/lib/pin-protocol";
 import {
   ANNOTATION_TEXT_CHARS, CHAPTER_CHARS, endedNotice, presentedOrigin, presentKey, readBridgeMessage, readStreamEvent, toBridge, versionFolder,
@@ -18,6 +20,7 @@ import {
 } from "@/lib/present-protocol";
 import { annotationId, PresentSession } from "@/lib/present-session";
 import { cn } from "@/lib/utils";
+import { artifactHref } from "./artifact-card";
 
 /** The person's display name for visitors (config_schema.py). */
 const NAME_KEY = "share.presenter_name";
@@ -35,6 +38,12 @@ type Draft = { shape: AnnotationShape; pin: PinSpot };
 type Running = { link: string; abort: AbortController; ticker: number };
 /** A bridge's answer to the latest `hello`: the page in the frame now is this page of the Version. */
 export type Confirmed = { seq: number; page: string };
+/** A stopped Presentation the person may save as a Demo (ADR 0419): what the dashboard posted, and for which link and Version. */
+export type Unsaved = { recording: DemoRecording; link: string; version: string; number: number; usage: DemoUsage };
+/** A Demo the person just saved, for the bar to link to. */
+type Saved = { id: string; title: string; leftOut: string[] };
+/** A Demo's title, as an Artifact's (imprint/artifacts/changes.py TITLE_CHARS). */
+const TITLE_CHARS = 120;
 
 const SHAPES: { shape: AnnotationShape; label: string; icon: typeof Highlighter; hint: string; next?: string }[] = [
   { shape: "callout", label: "Callout", icon: MessageSquareQuote, hint: "Click the spot the callout points at, then write it." },
@@ -44,6 +53,15 @@ const SHAPES: { shape: AnnotationShape; label: string; icon: typeof Highlighter;
 
 const shapeLabel = (shape: AnnotationShape) => SHAPES.find((item) => item.shape === shape)?.label ?? shape;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const percentOf = (usage: DemoUsage) => Math.min(100, Math.floor(usage.share * 100));
+
+/** A length in milliseconds as the Demo player shows it: m:ss, or h:mm:ss. */
+function clock(ms: number) {
+  const seconds = Math.floor(ms / 1000);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return seconds >= 3600 ? `${Math.floor(seconds / 3600)}:${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)}`
+    : `${Math.floor(seconds / 60)}:${two(seconds % 60)}`;
+}
 
 function wait(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
@@ -66,9 +84,11 @@ export type Presentation = ReturnType<typeof usePresentation>;
  * only there. A page outside the Version is not presented. The dashboard
  * sends the page in the frame nothing of the person's (Annotations, and the
  * Comments' pins and mode) before its bridge answered a `hello` for one of
- * the Version's pages (`confirmed`), and asks again after each load. `link`
- * is the link the person asked to present, null otherwise; `onEnd` tells the
- * page it is over. */
+ * the Version's pages (`confirmed`), and asks again after each load. It
+ * keeps every batch it posts (`DemoRecording`), measured against what a Demo
+ * holds, so that when the Presentation ends the person can save it as a Demo
+ * (ADR 0419). `link` is the link the person asked to present, null
+ * otherwise; `onEnd` tells the page it is over. */
 export function usePresentation({ artifact, shown, link, workspace, frame, comments, labels, refreshComments, onEnd }: {
   artifact: ArtifactDetail; shown: ArtifactVersion; link: ArtifactLink | null; workspace?: string;
   frame: RefObject<HTMLIFrameElement | null>; comments: ArtifactComment[]; labels: Map<string, number>;
@@ -89,7 +109,13 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
   const [page, setPage] = useState(shown.entry);
   const [away, setAway] = useState(false);
   const [confirmed, setConfirmed] = useState<Confirmed | null>(null);
+  /** How much of a Demo the Presentation fills, while presenting. */
+  const [usage, setUsage] = useState<DemoUsage | null>(null);
+  /** The last Presentation, until the person saves it as a Demo or discards it, and the Demo it became. */
+  const [unsaved, setUnsaved] = useState<Unsaved | null>(null);
+  const [saved, setSaved] = useState<Saved | null>(null);
   const session = useRef<PresentSession | null>(null);
+  const recorder = useRef<DemoRecording | null>(null);
   const running = useRef<Running | null>(null);
   const alive = useRef(true);
   const keyed = useRef<string | null>(null);
@@ -137,13 +163,21 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     setAway(true);
   }
 
-  /** Leaves presenting mode: nothing more is posted, the frame goes back to the Version alone. */
+  /** Leaves presenting mode: nothing more is posted, the frame goes back to the Version alone, and what was
+   * posted waits to be saved as a Demo. */
   function finish(reason: string | null) {
     const run = running.current;
     running.current = null;
     if (run) {
       run.abort.abort();
       window.clearInterval(run.ticker);
+    }
+    const recording = recorder.current;
+    recorder.current = null;
+    setUsage(null);
+    if (run && recording?.replayable) {
+      setUnsaved({ recording, link: run.link, version: shown.id, number: shown.number, usage: recording.usage() });
+      setSaved(null);
     }
     session.current?.close();
     session.current = null;
@@ -226,9 +260,16 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
       if (alive.current) setPhase("idle");
       return;
     }
+    // Every batch posted is kept for a Demo, beside the presented Version's files, which the Demo carries.
+    const recording = new DemoRecording(shown.size);
+    recorder.current = recording;
+    setUsage(recording.usage());
     const created = new PresentSession({
       name: person, version: shown.id, entry: shown.entry, origin,
-      send: (batch) => postPresentFrames(artifact.id, asked.link, batch, workspace),
+      send: (batch) => {
+        keep(recording, batch);
+        return postPresentFrames(artifact.id, asked.link, batch, workspace);
+      },
       askSnapshot: () => toFrame({ type: "snapshot" }),
       onEnded: () => finish("not-presented"),
     });
@@ -242,6 +283,34 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     running.current = { link: asked.link, abort, ticker: window.setInterval(() => created.tick(), TICK_MS) };
     setPhase("live");
     void follow(asked.link, abort.signal);
+  }
+
+  /** Keeps a batch for the Demo; the meter moves by whole percents, and when it warns or fills. */
+  function keep(recording: DemoRecording, batch: DemoBatch) {
+    const before = recording.usage();
+    const after = recording.add(batch);
+    if (!alive.current || recorder.current !== recording) return;
+    if (percentOf(after) !== percentOf(before) || after.warn !== before.warn || after.full !== before.full) setUsage(after);
+  }
+
+  /** Saves the last Presentation as a new Demo, or as a new Version of `into`. */
+  async function saveAsDemo(title: string, into: string | null) {
+    const waiting = unsaved;
+    if (!waiting) return false;
+    try {
+      const made = await saveDemo(artifact.id, {
+        batches: waiting.recording.batches, link: waiting.link, version: waiting.version,
+        title: into ? "" : title.trim().slice(0, TITLE_CHARS), ...(into ? { demo: into } : {}),
+      }, latest.current.workspace);
+      if (!alive.current) return true;
+      setUnsaved(null);
+      setSaved({ id: made.id, title: made.title, leftOut: made.saved.left_out ?? [] });
+      toast.success(into ? `Saved as v${made.number} of ${made.title}` : `Saved as the Demo ${made.title}`);
+      return true;
+    } catch (error) {
+      toast.error("Could not save the Demo", { description: message(error) });
+      return false;
+    }
   }
 
   // The person asked to present: their name first, once.
@@ -411,7 +480,9 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
 
   const recording = phase === "live" || phase === "stopping";
   return {
-    phase, name, visitors, tool, draft, annotations, chapter, notice, hidden, page, away, confirmed, probe,
+    phase, name, visitors, tool, draft, annotations, chapter, notice, hidden, page, away, confirmed, probe, usage, unsaved, saved,
+    /** The Artifact presented, for the Demo's default title and the Demos that replay it. */
+    artifact: { id: artifact.id, title: artifact.title, workspace },
     /** The frame shows the Version with the bridge. */
     recording,
     /** The presented folder's key for the frame's address while presenting, null otherwise. */
@@ -430,8 +501,10 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
         if (running.current) leave();
       }, AWAY_MS);
     },
-    named, cancelNaming, stop,
+    named, cancelNaming, stop, saveAsDemo,
     dismissNotice: () => setNotice(null),
+    discardDemo: () => setUnsaved(null),
+    dismissSaved: () => setSaved(null),
     pick: (shape: AnnotationShape | null) => { setDraft(null); setTool((now) => (now === shape ? null : shape)); },
     cancelTool: () => { setTool(null); setDraft((now) => (now?.shape === "callout" ? now : null)); },
     /** A spot the pin tool took while an Annotation tool was on. */
@@ -501,21 +574,130 @@ function LineForm({ form, label, placeholder, max, action, onSubmit, onCancel }:
   );
 }
 
+/** How much of a Demo the Presentation fills (ADR 0419): a meter in the bar while presenting. */
+function DemoMeter({ usage }: { usage: DemoUsage }) {
+  const percent = percentOf(usage);
+  return (
+    <span className="flex items-center gap-1.5 text-xs text-muted-foreground"
+      title="How much of a Demo this Presentation fills: when you stop, you can save it as a Demo">
+      <MonitorPlay className="size-3.5" aria-hidden /> Demo
+      <span role="meter" aria-label="Demo recording" aria-valuemin={0} aria-valuemax={100} aria-valuenow={usage.full ? 100 : percent}
+        aria-valuetext={usage.full ? "Full" : `${percent}%`} className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
+        <span className={cn("block h-full rounded-full", usage.full ? "bg-destructive" : usage.warn ? "bg-amber-500" : "bg-primary")}
+          style={{ width: `${usage.full ? 100 : percent}%` }} />
+      </span>
+      <span className={cn("tabular-nums", (usage.warn || usage.full) && "font-medium text-amber-700 dark:text-amber-400")}>
+        {usage.full ? "Full" : `${percent}%`}
+      </span>
+    </span>
+  );
+}
+
+/** Offered when a Presentation ends, above the frame until the person answers: save it as a new Demo, as a
+ * new Version of a Demo that replays this Artifact, or discard it. */
+function SaveDemo({ presentation, waiting }: { presentation: Presentation; waiting: Unsaved }) {
+  const { artifact } = presentation;
+  const [title, setTitle] = useState(`Demo of ${artifact.title}`.slice(0, TITLE_CHARS));
+  const [into, setInto] = useState("");
+  const [demos, setDemos] = useState<ArtifactDemo[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    // Without the list, the Presentation is still saved as a new Demo.
+    void getArtifactDemos(artifact.id, artifact.workspace).then((answer) => {
+      if (live) setDemos(Array.isArray(answer?.demos) ? answer.demos : []);
+    }, () => {});
+    return () => { live = false; };
+  }, [artifact.id, artifact.workspace]);
+  const { usage, recording } = waiting;
+  const clean = title.trim();
+  async function save() {
+    setBusy(true);
+    try { await presentation.saveAsDemo(clean, into || null); } finally { setBusy(false); }
+  }
+  return (
+    <form aria-label="Save as a Demo" className="space-y-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm"
+      onSubmit={(event) => { event.preventDefault(); if (!busy && (into || clean)) void save(); }}>
+      <p className="flex flex-wrap items-center gap-1.5">
+        <MonitorPlay className="size-4" aria-hidden />
+        <span className="font-medium">Save this Presentation of v{waiting.number} as a Demo?</span>
+        <span className="text-muted-foreground">
+          {clock(recording.length)} long; it replays with your Annotations, Chapters and the Comments shown, and carries the Version&apos;s files.
+        </span>
+      </p>
+      {usage.full ? (
+        <p role="status" className="text-amber-700 dark:text-amber-400">
+          The Demo filled before you stopped: it keeps the first {clock(recording.length)}, not what you showed after that.
+        </p>
+      ) : (
+        <p className="text-muted-foreground">It fills {percentOf(usage)}% of what a Demo holds.</p>
+      )}
+      {demos.length > 0 && (
+        <fieldset className="space-y-1">
+          <legend className="sr-only">Save into</legend>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="demo-into" checked={!into} onChange={() => setInto("")} /> A new Demo
+          </label>
+          {demos.map((demo) => (
+            <label key={demo.id} className="flex items-center gap-2">
+              <input type="radio" name="demo-into" checked={into === demo.id} onChange={() => setInto(demo.id)} />
+              <span>A new Version of {demo.title} <span className="font-mono text-xs text-muted-foreground">{demo.id} v{demo.number}</span></span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {!into && (
+          <Input aria-label="Demo title" value={title} maxLength={TITLE_CHARS} className="h-8 min-w-0 flex-1"
+            onChange={(event) => setTitle(event.target.value)} />
+        )}
+        <Button type="submit" size="sm" disabled={busy || (!into && !clean)}>{busy ? "Saving…" : "Save Demo"}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={presentation.discardDemo}>Discard</Button>
+      </div>
+    </form>
+  );
+}
+
+/** What the bar shows between Presentations: why the last one ended, the Demo it may become, the Demo it became. */
+function AfterPresenting({ presentation }: { presentation: Presentation }) {
+  const { notice, unsaved, saved, artifact } = presentation;
+  if (!notice && !unsaved && !saved) return null;
+  return (
+    <div className="space-y-2">
+      {notice && (
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm">
+          <span>{notice}</span>
+          <Button size="xs" variant="ghost" className="ml-auto" onClick={presentation.dismissNotice}>Dismiss</Button>
+        </div>
+      )}
+      {unsaved && <SaveDemo presentation={presentation} waiting={unsaved} />}
+      {saved && (
+        <div role="status" aria-label="Saved Demo"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm">
+          <MonitorPlay className="size-4" aria-hidden />
+          <span>
+            Saved as the Demo{" "}
+            <Link className="font-medium underline-offset-2 hover:underline" href={artifactHref(saved.id, undefined, artifact.workspace)}>
+              {saved.title}
+            </Link>
+            {saved.leftOut.length > 0 && `. Too large to carry beside it: ${saved.leftOut.slice(0, 3).join(", ")}${saved.leftOut.length > 3 ? "…" : ""}`}
+          </span>
+          <Button size="xs" variant="ghost" className="ml-auto" onClick={presentation.dismissSaved}>Dismiss</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The presenter's controls above the frame while presenting: Stop, how many
- * follow, the Annotation tools, the Chapter, and the Annotations shown. */
+ * follow, how much of a Demo it fills, the Annotation tools, the Chapter, and
+ * the Annotations shown. Between Presentations, what the last one left. */
 export function PresenterBar({ presentation, version }: { presentation: Presentation; version: number }) {
   const [chaptering, setChaptering] = useState(false);
-  const { phase, tool, draft, annotations, chapter, visitors, notice, page, away, onEntry } = presentation;
+  const { phase, tool, draft, annotations, chapter, visitors, page, away, onEntry, usage } = presentation;
 
   if (phase === "naming") return <NameDialog onSave={(name) => void presentation.named(name)} onCancel={presentation.cancelNaming} />;
-  if (phase === "idle") {
-    return notice ? (
-      <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm">
-        <span>{notice}</span>
-        <Button size="xs" variant="ghost" className="ml-auto" onClick={presentation.dismissNotice}>Dismiss</Button>
-      </div>
-    ) : null;
-  }
+  if (phase === "idle") return <AfterPresenting presentation={presentation} />;
   const active = SHAPES.find((item) => item.shape === tool);
   const hint = phase === "starting" ? "Starting the Presentation…"
     : active ? (draft?.shape === "arrow" && active.next ? active.next : active.hint) + " Escape cancels." : null;
@@ -531,6 +713,7 @@ export function PresenterBar({ presentation, version }: { presentation: Presenta
         <Badge variant="secondary" aria-label={`${visitors} following`}>
           <Users /> {visitors} following
         </Badge>
+        {usage && phase !== "starting" && <DemoMeter usage={usage} />}
         {!onEntry && !away && <span className="truncate text-xs text-muted-foreground" aria-label="Page">{page}</span>}
         <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
         {SHAPES.map(({ shape, label, icon: Icon }) => (
@@ -548,6 +731,15 @@ export function PresenterBar({ presentation, version }: { presentation: Presenta
         </Button>
       </div>
       {hint && <p role="status" className="text-sm text-muted-foreground">{hint}</p>}
+      {usage?.full ? (
+        <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
+          The Demo is full: the rest of this Presentation reaches visitors but is not kept for the Demo.
+        </p>
+      ) : usage?.warn ? (
+        <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
+          The Demo is {percentOf(usage)}% full. Past its limit, what you show still reaches visitors but is not kept for the Demo.
+        </p>
+      ) : null}
       {away && (
         <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
           This page is not presented, as it is not one of the Version&apos;s pages: visitors keep seeing the last page of the Version you showed.

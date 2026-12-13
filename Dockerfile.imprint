@@ -62,7 +62,7 @@ COPY requirements/ /app/requirements/
 COPY imprint/ /app/imprint/
 COPY --from=dashboard-builder /dashboard/out/ /app/imprint/ui/out/
 COPY --from=go-builder /out/imprint /app/bin/imprint
-COPY LICENSE /app/LICENSE
+COPY LICENSE THIRD_PARTY_LICENSES.md /app/
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN ln -s /app/bin/imprint /usr/local/bin/imprint \
     && chmod +x /app/bin/imprint /usr/local/bin/entrypoint.sh

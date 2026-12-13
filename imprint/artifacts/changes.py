@@ -162,6 +162,13 @@ def _version_event(conn, uid: str, state: dict | None, fields: dict, added: dict
     return append(conn, uid, 'published', data, actor)
 
 
+def _not_a_demo(state: dict, current: dict) -> None:
+    """A Demo's Versions come only from saving a Presentation (ADR 0419)."""
+    if current['kind'] == F.DEMO:
+        raise ValueError(f'{state["id"]} is a Demo: its Versions are saved from Presentations on the dashboard, '
+                         'never published. Rename, describe, tag, pin or move it instead.')
+
+
 def _note(value, number: int) -> str:
     note = str(value or '').strip()
     if '\n' in note:
@@ -205,13 +212,22 @@ def create(*, title: str, description: str, files: dict | None = None, paths: di
         raise ValueError('A new Artifact has no earlier files to remove')
     _refuse_credentials(incoming)
     fields, added = _build(None, incoming, entry, kind, None, ws)
-    uid = uuid.uuid4().hex
     with writing(ws) as conn:
-        artifact_id = draw_id(conn)
-        append(conn, uid, 'created', {'id': artifact_id, 'title': title, 'description': description,
-                                      'project': project_name, 'tags': tags}, actor)
+        uid, _ = create_record(conn, title=title, description=description, project_name=project_name, tags=tags,
+                               actor=actor)
         _version_event(conn, uid, None, fields, added, note=_note('', 1), task=task, actor=actor, workspace=ws)
         return project(conn, uid)
+
+
+def create_record(conn, *, title: str, description: str, project_name: str | None, tags: list[str],
+                  actor: dict) -> tuple[str, None]:
+    """Record a new Artifact's creation inside a write, with an id drawn
+    there; its first Version follows in the same write. Returns its uid and
+    its state so far, which is none."""
+    uid = uuid.uuid4().hex
+    append(conn, uid, 'created', {'id': draw_id(conn), 'title': title, 'description': _description(description),
+                                  'project': project_name, 'tags': tags}, actor)
+    return uid, None
 
 
 def publish(artifact: str, *, base: str, files: dict | None = None, paths: dict | None = None, entry: str = '',
@@ -232,6 +248,7 @@ def publish(artifact: str, *, base: str, files: dict | None = None, paths: dict 
         state = state_of(conn, uid)
         _check_base(state, base)
         current = version_of(state, None)
+        _not_a_demo(state, current)
         note = _note(note, state['number'] + 1)
         addressed = C.addressed(state, resolves, actor)
         fields, added = _build(current['files'], incoming, entry, kind or '', current, ws)
@@ -257,6 +274,7 @@ def edit(artifact: str, *, base: str, path: str = '', edits: list[dict] | None =
         _check_base(state, base)
         C.addressed(state, resolves, actor)
         current = version_of(state, None)
+        _not_a_demo(state, current)
         target = F.clean_path(path) if path else current['entry']
         item = next((f for f in current['files'] if f['path'] == target), None)
         if item is None:
@@ -352,6 +370,8 @@ def restore(artifact: str, version: str, *, actor: dict | None = USER, workspace
         if found['pruned']:
             raise ValueError(f'v{found["number"]} was pruned; its files are gone')
         fields = {'entry': found['entry'], 'kind': found['kind'], 'files': found['files']}
+        if found.get('presents'):
+            fields['presents'] = found['presents']  # a Demo's Version still presents what it did (ADR 0419)
         _version_event(conn, uid, state, fields, {}, note=f'Restored v{found["number"]}', task=None, actor=who,
                        workspace=ws, restored_from=found['id'])
         state = project(conn, uid, released)
@@ -366,9 +386,13 @@ def delete(artifact: str, *, actor: dict | None = USER, workspace: str | None = 
     released: set[str] = set()
     with writing(ws) as conn:
         uid = uid_of(conn, artifact)
-        artifact_id = state_of(conn, uid)['id']
+        before = state_of(conn, uid)
+        artifact_id = before['id']
         append(conn, uid, 'deleted', {'id': artifact_id}, who)
         state = project(conn, uid, released)
+        if before.get('kind') == F.DEMO:
+            from .demos import release
+            release(conn, before, who, released)
     remove_unneeded(ws, released)
     return {**state, 'id': artifact_id}
 

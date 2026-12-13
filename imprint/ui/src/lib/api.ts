@@ -1,6 +1,7 @@
 import { API_BASE } from "./api-base";
 import { requestRootApproval, type RootRequest } from "./root-approval";
 import type { PinSpot } from "./pin-protocol";
+import type { DemoBatch, DemoUsage } from "./demo-recording";
 
 export type WorkspaceScope = {
   workspace: string; roots: string[];
@@ -1925,7 +1926,8 @@ export function getDashboard({ fresh = false }: { fresh?: boolean } = {}) {
 
 // ── Artifacts (ADRs 0406, 0407) ────────────────────────────────
 
-export type ArtifactKind = "page" | "document" | "diagram" | "svg" | "image" | "code";
+/** A Demo (ADR 0419) is saved from a Presentation by the person; agents never publish one. */
+export type ArtifactKind = "page" | "document" | "diagram" | "svg" | "image" | "code" | "demo";
 /** Who made an Artifact or a Version: an agent (its name and client) or the person. */
 export type ArtifactAuthor = {
   kind: "agent" | "user" | "system"; device?: string; device_name?: string;
@@ -1948,6 +1950,8 @@ export type ArtifactVersion = {
   view: string | null;
   /** How many Public links show it now (ADR 0412). */
   shared: number;
+  /** A Demo's Version: the Artifact and Version it replays, while that Artifact is on this device (ADR 0419). */
+  presents?: { artifact: string; title: string; version: string; number: number; pruned: boolean } | null;
 };
 export type ArtifactOrigin = { port: number; url: string | null; error: string | null };
 /** A Public link to one Version (ADR 0412), newest first. Its address comes
@@ -2074,6 +2078,40 @@ export const addArtifactComment = (id: string, comment: { version: string; text:
   changeArtifact<ArtifactComments>(id, "/comments", { ...comment, shown: comment.version }, workspace);
 export const changeArtifactComment = (id: string, comment: string, action: "resolve" | "reopen" | "delete", shown: string, workspace?: string) =>
   changeArtifact<ArtifactComments>(id, `/comments/${encodeURIComponent(comment)}/${action}`, { shown }, workspace);
+
+// ── Demos (ADR 0419): saved by the person from a Presentation's recorded
+// events, the batches the dashboard posted while presenting.
+
+/** A Demo that replays a Version of an Artifact. */
+export type ArtifactDemo = {
+  id: string; title: string; number: number; latest: string; updated_at: number;
+  /** The Versions of the presented Artifact it replays. */
+  presents: string[]; link: string | null;
+};
+export type DemoSave = {
+  batches: DemoBatch[]; link?: string | null;
+  /** The presented Version; the first `meta` event's when left out. */
+  version?: string; title?: string;
+  /** An existing Demo to add a Version to; a new Demo without it. */
+  demo?: string;
+};
+export type DemoSaved = ArtifactDetail & {
+  saved: {
+    kept: number; cut: number; dropped: number; redacted: Record<string, number>; usage: DemoUsage; length: number;
+    /** The presented Version's files the Demo carries, and the ones its events name that did not fit. */
+    carried: number; left_out: string[];
+  };
+};
+
+export function getDemoUsage(bytes: number, presented = 0) {
+  const count = (value: number) => Math.max(0, Math.floor(value));
+  return fetchAPI<DemoUsage>(`/api/artifacts/demos/usage?bytes=${count(bytes)}&presented=${count(presented)}`);
+}
+export function getArtifactDemos(id: string, workspace?: string) {
+  return fetchAPI<{ demos: ArtifactDemo[] }>(artifactPath(id, "/demos") + inWorkspace(workspace));
+}
+export const saveDemo = (id: string, save: DemoSave, workspace?: string) =>
+  changeArtifact<DemoSaved>(id, "/demos", save, workspace);
 
 // ── Public links (ADR 0412): every address arrives in the answer to a POST,
 // which carries the dashboard's secret, and never goes into an address or a GET.

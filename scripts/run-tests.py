@@ -87,8 +87,12 @@ def work(modules: list[str], start: Path, verbosity: int, timeout: float) -> int
     details = problems + ([f'skipped={len(result.skipped)}'] if result.skipped else [])
     stream.writeln(('FAILED' if problems else 'OK') + (f" ({', '.join(details)})" if details else ''))
     stream.flush()
+    reasons: dict[str, int] = {}
+    for _, reason in result.skipped:
+        reasons[reason] = reasons.get(reason, 0) + 1
     print(MARK + json.dumps({'durations': durations, 'ran': result.testsRun, 'failures': len(result.failures),
-                             'errors': len(result.errors), 'skipped': len(result.skipped)}), flush=True)
+                             'errors': len(result.errors), 'skipped': len(result.skipped), 'reasons': reasons}),
+          flush=True)
     return 0 if result.wasSuccessful() else 1
 
 
@@ -128,6 +132,7 @@ def main() -> int:
                                              env={**os.environ, 'PYTHONIOENCODING': 'utf-8', 'HF_HUB_OFFLINE': '1'})))
         print(f'{len(modules)} modules in {len(groups)} workers', flush=True)
         totals = {'ran': 0, 'failures': 0, 'errors': 0, 'skipped': 0}
+        reasons: dict[str, int] = {}  # why tests were skipped, and how many
         measured: dict[str, float] = {}
         failed: list[tuple[int, str]] = []
         try:
@@ -146,6 +151,8 @@ def main() -> int:
                     measured.update(report['durations'])
                     for key in totals:
                         totals[key] += report[key]
+                    for reason, count in report.get('reasons', {}).items():
+                        reasons[reason] = reasons.get(reason, 0) + count
                 title = f"worker {index}: {len(group)} modules, {'passed' if code == 0 else f'FAILED (exit {code})'} in {taken / 60:.1f} min"
                 if code != 0:
                     failed.append((index, title))
@@ -171,6 +178,10 @@ def main() -> int:
           f"errors={totals['errors']} skipped={totals['skipped']}")
     for name, seconds in sorted(measured.items(), key=lambda item: -item[1])[:10]:
         print(f'  {seconds:7.1f}s  {name}')
+    if reasons:
+        print('Skipped, by reason:')
+        for reason, count in sorted(reasons.items(), key=lambda item: -item[1]):
+            print(f'  {count:5d}  {reason}')
     if args.record and measured:
         DURATIONS.write_text(json.dumps(dict(sorted({**recorded, **measured}.items())), indent=1) + '\n', encoding='utf-8')
     for index, title in failed:

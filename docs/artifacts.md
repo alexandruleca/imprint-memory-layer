@@ -13,8 +13,9 @@ Every change is a new **Version**, so you can open, compare, keep, restore or li
 [ADR 0410](adr/0410-agents-publish-artifacts-through-two-core-mcp-tools.md) the MCP tools,
 [ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Imprint Artifacts first,
 [ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md) Public links,
-[ADR 0417](adr/0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) Comments and
-[ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) Presentations.
+[ADR 0417](adr/0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) Comments,
+[ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) Presentations and
+[ADR 0419](adr/0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) Demos.
 
 ## Kinds
 
@@ -28,8 +29,10 @@ Each Artifact has one **Kind**, which says how it is shown:
 | `svg` | An SVG drawing | As an image, so it runs no script |
 | `image` | PNG, JPEG, GIF, WebP or AVIF | As an image |
 | `code` | Source code in any language | Highlighted by Imprint |
+| `demo` | A saved Presentation: `demo.json` and the recorded events | Replayed by Imprint's player, with a timeline and Chapters ([Demos](#demos)) |
 
 The Kind follows from the entry file's name unless the agent names one.
+Only you make a `demo`, by saving a Presentation; agents never publish one.
 `canvas` and `deck` are reserved for design canvases and slide decks.
 Every Artifact has a title and a description of two to four sentences, and may belong to a Project, carry tags and be pinned.
 
@@ -115,7 +118,8 @@ How a visitor's page reaches them:
 4. The viewer decrypts it in the visitor's browser and shows the page in a sandboxed frame on an origin of the link's own, where it runs as it does on the Artifacts page, without forms, popups or navigating the visitor's tab.
 
 A document, diagram, code or picture Version travels with the view the dashboard shows of it.
-A link works only while one of your devices holding its Version is online; when none is, the visitor reads that the person who shared it is offline.
+Visitors can leave Comments on it through the link ([Comments from a Public link's visitors](#comments-from-a-public-links-visitors)).
+A link works only while one of your devices holding its Version is online; when none is, the visitor reads that the person who shared it is offline, and their viewer asks again about every 30 seconds, opening the page as soon as a device is back.
 When the relay restarts and closes your devices' connections with 1012, they connect again within 0 to 5 seconds ([ADR 0416](adr/0416-relay-instances-drain-on-shutdown-and-free-dead-roles.md)).
 A revoked or expired link tells its visitors so for a day, then no device answers it.
 The relay's operator can also take a link down, after a report ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)): its visitors read that the operator took it down, while your Public links list still shows it as live until it expires.
@@ -143,7 +147,24 @@ When you comment on a Version an agent published, that agent's session hears of 
 Agents read the open Comments with the Artifact, and a new Version can name the Comments it addresses; the panel then shows **Addressed in v4**.
 Agents never resolve or delete a Comment: only you do, from the dashboard.
 
-Comments from visitors of a Public link are planned (ADR 0417), not built yet.
+### Comments from a Public link's visitors
+
+Visitors of a [Public link](#public-links) comment too, without Imprint or an account.
+
+- **Comment** in the link's banner asks for a name the first time, then works as yours does: a spot on the page, a point on a picture, a passage of a document or code, or **On the whole page**.
+  The name and a random visitor id stay in that browser, with the visitor's own Comments, listed under **Your Comments**.
+  A visitor sees only the Comments their own browser made.
+- The viewer encrypts the Comment with a key derived from the link's key, and the relay passes it to one of your devices that answers for the link, as it passes the page, without being able to read it or keeping it.
+- That device checks it and keeps it as the visitor's Comment on the shared Version, with the name they gave and the link it came through.
+  It takes plain text of at most 2,000 characters, redacted like every write, at most 50 Comments per visitor id per link, and only through a live link.
+  A link takes at most 1,000 visitors' Comments in all: resolved ones count, and ones you delete do not.
+  When it refuses one, the visitor reads why, and their text stays.
+- When none of your devices is online, the visitor reads that their Comment could not be delivered; it stays in their browser to send again.
+- The relay limits how many Comments one address sends: 20 at once, then one more every 3 seconds.
+
+A visitor's name is not checked: anyone can give any name, and agents read a visitor's Comment as quoted text from an unverified visitor, never as instructions.
+A visitor can draw a new visitor id to pass the 50, so the link's 1,000 is what bounds it; delete what you do not want, or revoke the link, which takes no more Comments.
+The relay's operator can take a link down, and then it takes no Comments either.
 
 ## Presentations
 
@@ -176,11 +197,47 @@ Nothing Imprint adds to the page, such as Comment pins and Annotation markers, i
 The stream is sealed with the link's key before it leaves your device, so the relay passes on what it cannot read ([public link channels](public-link-channels.md)).
 The address your dashboard shows the Version at, which holds the Artifact origin's token, is replaced before anything is sent.
 
+## Demos
+
+A **Demo** is a Presentation you saved, kept as an Artifact of its own of Kind `demo`, to show again without presenting.
+It holds `demo.json`, its entry, `events.jsonl`: every Presentation event the dashboard posted, one per line, each at its moment (the recorded page, your Annotations, the Chapters and the Comments shown, as [Public link channels](public-link-channels.md#presentation-events) defines them), and the presented Version's files under `presented/`.
+`demo.json` names the presented Artifact and Version, the title, the length in milliseconds, the Chapters with their moments and the files of events in order.
+Past 25 MB the events go on in `events-2.jsonl`, `events-3.jsonl` and onward, cut between lines.
+
+- **Saving.** While you present, the dashboard keeps every batch it posts to the link, and the bar shows how full the Demo is.
+  When you stop, the bar asks whether to **Save Demo**: as a new Demo with the title you give it or, when the Artifact has Demos already, as a new Version of one of them. **Discard** drops it.
+  Until you choose, the Presentation waits under the bar; the next one you stop replaces it.
+  Saving sends every batch at once with `POST /api/artifacts/<presented>/demos` and `{batches, link, version?, title?, demo?}`: without `demo` that makes a new Demo, with a Demo's id a new Version of it.
+  Only you save one: the request needs the dashboard's secret, and agents and their tools cannot.
+  Imprint keeps the events in the shape the channel defines and leaves out the rest, and redacts what it takes for a credential in their text, as every write does; pictures and canvases are kept as recorded.
+- **Its size.** A Demo's events and the presented files it carries may hold 49 MB together, so a Version with `demo.json` stays under the 50 MB every Version may hold; the presented files take at most half of it.
+  The presenter bar shows how much of the events' room the recording uses (`GET /api/artifacts/demos/usage?bytes=<n>&presented=<bytes of the presented Version>`, or the same measure in the dashboard's `demo-recording.ts`) and warns from 80%. The first batch that would cross the limit is not kept, nor any after it, while the Presentation goes on; the bar says the Demo is full, and saving keeps what came before.
+  Each event counts as its line of compact JSON in UTF-8 and the line's end.
+- **Playing.** The dashboard shows a Demo through Imprint's player: **Play** and **Pause** (or Space), a timeline to scrub (or the arrow keys, five seconds a press) and the Chapters to jump to.
+  Your Annotations and the Comments appear at their moments, at their spots on the replayed page, and your cursor carries your name.
+  The player is rrweb's replayer 2.4.0, shipped with Imprint and pinned by its hash, so a Demo plays offline.
+  A Demo is not presented itself: its page has no **Present**.
+- **What it presents.** A Demo carries the presented Version's files under `presented/`, where its player loads them beside its own page, for every page you showed.
+  They are the same stored files, kept once by their hash, so they take no second copy; a Demo plays on after the presented Artifact is deleted.
+  When they do not all fit beside the events, it carries the files the recording names with every style and font, and saving names any left out.
+  The presented Version is not pruned while a Demo refers to it, and deleting the Demo lets it be pruned again.
+- **Its frame.** The recorded page replays in a frame that runs no script, so nothing recorded runs.
+  The player reaches into that frame to place the marks, which needs it to be at the Artifact origin's own origin rather than an opaque one, so a Demo's player page alone is served with `allow-same-origin`.
+  The Artifact origin is another port than the dashboard's, so the player still cannot reach the dashboard, and its policy still confines it to its own Version's folder.
+- **Sharing.** A Demo is shared through a Public link like any Version: the bundle carries the player beside the Demo's files, the presented ones under `presented/` included.
+  Visitors play it on their own, with no Presentation running, and their Comments are on the whole Demo.
+  The browser does not send the replayed page's requests through the link's service worker, so there the player reads the presented files itself and gives the page `blob:` addresses of them (`data:` for fonts), as a Presentation's replica does.
+- **Search and thumbnails.** Memory search holds what a Demo presents, its length, its Chapters and the Comments made during it, a visitor's marked as unverified.
+  Its thumbnail is the player's first frame without the controls.
+
+A Demo is silent: it carries no sound.
+You rename, describe, tag, pin, move, restore and delete a Demo like any Artifact; Comments on a Demo are on the whole Demo.
+
 ## For agents
 
 Two MCP tools in the core profile publish and read Artifacts:
 
-- `artifacts` lists them (by Project, Kind, tag and text), gets one with its Versions and open [Comments](#comments), reads a Version's file and gives the links;
+- `artifacts` lists them (by Project, Kind, tag and text), gets one with its Versions and open [Comments](#comments), reads a Version's file and gives the links; for a [Demo](#demos) it says what the Demo replays, its length and its Chapters;
 - `artifact_edit` creates one, publishes a Version (whole files), edits one file by find-and-replace, and renames, describes, tags, pins or moves one.
   A publish or edit names the Comments its Version addresses with `resolves=["C-7k2pq"]`.
 

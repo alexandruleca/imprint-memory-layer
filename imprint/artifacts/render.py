@@ -6,12 +6,19 @@ page served from the Artifact origin under the same policy as a page.
 Markdown and code are rendered here, so they read without a network; only a
 diagram needs Mermaid, loaded from jsDelivr at a pinned version and checked
 against its hash. Without it the diagram's source is shown.
+
+A Demo (ADR 0419) is shown through Imprint's player (``demo_player.js`` and
+``demo_player.css``) on rrweb's replayer, a pinned copy shipped with Imprint
+(``vendor/``), all inline in the page, so it plays offline and inside a
+Public link's bundle alike. The player reads ``demo.json`` and the events
+beside it, and the presented Version's files under ``presented/``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import html
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 MERMAID_VERSION = '12.4.1'
 MERMAID_URL = f'https://cdn.jsdelivr.net/npm/mermaid@{MERMAID_VERSION}/dist/mermaid.min.js'
@@ -127,11 +134,63 @@ def figure(entry: str, title: str) -> str:
                  wide=True)
 
 
+# rrweb's replayer, pinned (ADR 0419): @rrweb/replay 2.4.0's
+# dist/replay.umd.min.cjs and dist/style.min.css, unchanged, from the npm
+# tarball whose integrity is
+# sha512-Czh3EA5gVVi597MXc1dqdOrMw0bSUWy6UJ5xB1vQQ7TVDETWZp0fkI/2apK1F37dk4lzDaMRWmjrXLLjZy0s7Q==.
+# Its licence is in THIRD_PARTY_LICENSES.md. Imprint serves it from its own
+# files, never from a CDN.
+RRWEB_VERSION = '2.4.0'
+_VENDOR = Path(__file__).with_name('vendor')
+RRWEB_REPLAY = _VENDOR / f'rrweb-replay-{RRWEB_VERSION}.umd.min.cjs'
+RRWEB_REPLAY_SHA256 = 'a00646547cfc8bc7d1c45b274532921587c6938b27471583c79055adb466788f'
+RRWEB_REPLAY_CSS = _VENDOR / f'rrweb-replay-{RRWEB_VERSION}.style.min.css'
+RRWEB_REPLAY_CSS_SHA256 = '334d222824ebab92111f7db3231829847443a86ae26326cf4f68d5c5fdee40f9'
+DEMO_PLAYER = Path(__file__).with_name('demo_player.js')
+DEMO_PLAYER_CSS = Path(__file__).with_name('demo_player.css')
+_demo: dict = {'page': None}
+
+
+def _pinned(path: Path, sha256: str) -> str:
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise RuntimeError(f'{path.name} is not the pinned rrweb {RRWEB_VERSION} replayer')
+    return data.decode('ascii')
+
+
+def _inline(text: str, closing: str) -> str:
+    """Text to put inside an inline element that ``closing`` ends."""
+    if closing in text.lower() or '<!--' in text:
+        raise RuntimeError(f'Imprint cannot inline a file holding {closing} or <!--')
+    return text
+
+
+def demo(title: str) -> str:
+    """The Demo player's page (ADR 0419): the replayer and the player inline,
+    the replayer inside a function that hides module loaders from its UMD
+    wrapper and keeps it off the page's globals, so the player finds it as
+    ``vendor.rrwebReplay``. The player loads ``demo.json`` beside the page."""
+    if _demo['page'] is None:
+        style = _inline(_pinned(RRWEB_REPLAY_CSS, RRWEB_REPLAY_CSS_SHA256) + '\n'
+                        + DEMO_PLAYER_CSS.read_text(encoding='utf-8'), '</style')
+        script = _inline('(function(){var vendor={};(function(define,module,exports){\n'
+                         + _pinned(RRWEB_REPLAY, RRWEB_REPLAY_SHA256) + '\n}).call(vendor);\n'
+                         + DEMO_PLAYER.read_text(encoding='utf-8') + '\n})();', '</script')
+        _demo['page'] = (f'<style>{style}</style></head><body>'
+                         '<script data-imprint-demo data-entry="demo.json" data-presented="presented/">'
+                         f'{script}</script></body></html>\n')
+    return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>{html.escape(title)}</title>' + _demo['page'])
+
+
 def view(kind: str, entry: str, data: bytes, title: str) -> str | None:
     """The viewer page of a Version's entry, or None for a page, which shows
     itself."""
     if kind == 'page':
         return None
+    if kind == 'demo':
+        return demo(title)
     if kind in ('svg', 'image'):
         return figure(entry, title)
     text = data.decode('utf-8', errors='replace')

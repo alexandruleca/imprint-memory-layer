@@ -217,7 +217,11 @@ overlay network's private ranges (`--trusted-proxy`), so its per-client limits
 apply to each client rather than to Traefik's one address. Keep the relay off
 any published port. If a CDN sits in front of Traefik, Traefik must trust the
 CDN's forwarded header (`forwardedHeaders.trustedIPs`) and `--trusted-proxy`
-must list the CDN's ranges too ([sync.md](./sync.md)).
+must list the CDN's ranges too ([sync.md](./sync.md)). Behind Cloudflare and a
+Traefik that other stacks share, leave Traefik as it is and give the relay
+Cloudflare's ranges instead (`--cloudflare @/path/to/cloudflare-ips`): it then
+counts each visitor under the `CF-Connecting-IP` Cloudflare sets, and ignores
+that header from anywhere else ([ADR 0420](./adr/0420-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md)).
 
 Edit the `Host(...)` rule to match your domain before deploying. Updates start
 the new relay before stopping the old one and roll back if it never turns
@@ -285,6 +289,8 @@ It forwards each visitor's encrypted request to the sharing person's device and 
 5. **Start the relay with `--public-links examplelinks.net`** and the access flag; `/health` then reports `"public_links": "examplelinks.net"` and `"public_links_access": "token"` (or `"open"`), and devices that sync through the relay, with a token it lists when it asks for one, offer Public links.
    Devices connect to `/_share` on the relay's usual address, so the sync host's proxy needs nothing new.
 6. **Stream responses through the proxy**: a Version can be up to 64 MiB, a visitor's request waits up to two minutes for a device, and buffering a whole response first delays every visitor.
+7. **Pass WebSockets on the share host too**: visitors follow a Presentation of a link over a WebSocket at `/.imprint/present` on its name ([ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md)).
+   `--presentation-visitors N` sets how many may follow one Presentation, 50 by default; see [Sync](sync.md) for its other limits.
 
 **Taking a link down.** When someone reports a link, take its id, the first label of its address (`<id>` in `https://<id>.examplelinks.net/#…`, or `<id>-p` from the page's own address), and add it to a block list the relay reads with `--public-links-block` ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)):
 
@@ -336,6 +342,8 @@ server {
         proxy_pass         http://127.0.0.1:8430;
         proxy_http_version 1.1;
         proxy_set_header   Host $host;
+        proxy_set_header   Upgrade $http_upgrade;   # Presentations' visitors
+        proxy_set_header   Connection $http_connection;
         proxy_buffering    off;
         proxy_read_timeout 180s;
     }
@@ -373,6 +381,10 @@ With Docker Swarm and [`docker-compose.relay.yml`](https://github.com/alexandrul
 3. **Keep the peer port private.** Instances talk to each other on port 8431 (`--peer-port`), which must differ from `--port`; publish it nowhere and give no router a rule for it.
    Like the proxy's traffic to the relay, the peer traffic has no TLS: sync frames and Public link bundles are encrypted end to end, but room names, link ids and client addresses cross in clear, so keep it on the private network the proxy reaches the relay on (`docker network create --opt encrypted` encrypts a Swarm overlay network).
    A connection that cannot prove it holds the secret is closed, and the relay logs it at most every 10 seconds.
+   The peer port listens on every network the relay joins, so put the relay on a network that only its instances and the proxy share.
+   On it, nothing without the secret gets past the challenge, but anything can connect: the relay lets at most 32 connections prove themselves at once, 4 from one address, and closes one whose first bytes take more than 2 seconds, so a container that only knocks cannot keep the instances from reaching each other.
+   [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml) uses `traefik-public`; when other stacks' containers share that network too, give the relay and Traefik an overlay network of their own instead, and name it in the `traefik.docker.network` label.
+   A second network beside `traefik-public` only for the peer traffic would not help, since the peer port would still listen on `traefik-public`.
 4. **Give every instance the same share tokens and block list.** An instance checks a device's token where the device connects and the block list where a visitor arrives.
    A Swarm secret reaches every replica; a block-list folder must exist on every node the replicas run on, or pin them all to the node that holds it.
 5. **Let the proxy check `/health` often**, so it stops sending clients to an instance that drains: the compose file carries Traefik's health check commented out.

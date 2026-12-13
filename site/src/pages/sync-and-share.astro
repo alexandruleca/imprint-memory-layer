@@ -73,7 +73,7 @@ const steps = [
   },
   {
     n: 4, title: 'Memories arrive', machine: 'sam-workstation', src: receiveDone,
-    body: 'Memories travel with their vectors, so nothing is re-embedded on arrival, and facts come along. Everything is deduplicated, so running it again only adds what is new.',
+    body: 'Memories travel with their vectors, so a machine on the same embedding model re-embeds nothing on arrival, and facts come along. Everything is deduplicated, so running it again only adds what is new.',
     alt: 'Sync complete on sam-workstation: 4000 memories and 2 facts pulled into the new workspace from-alice',
   },
 ] as const;
@@ -99,7 +99,7 @@ const faqs = [
   },
   {
     q: 'Do both machines need the same embedding model?',
-    a: 'Yes. Vectors arrive precomputed, so both sides must use the same embedding profile. A mismatch is refused before anything is stored.',
+    a: 'No. Vectors arrive precomputed, and a machine on the same embedding profile stores them as they are. A machine on another profile, such as a Mac running models on MLX beside a Windows PC on llama.cpp, embeds each new memory it receives itself, so the first sync between them takes longer.',
   },
   {
     q: 'Do deletions sync?',
@@ -111,7 +111,11 @@ const faqs = [
   },
   {
     q: 'Can I sync without a relay?',
-    a: 'Yes: export a snapshot on one machine and import it on the other, from Sync → Snapshots or `imprint sync export` and `imprint sync import`. Or run your own relay: it is a small stateless Docker image.',
+    a: 'Yes: export a snapshot on one machine and import it on the other, from Sync → Snapshots or `imprint sync export` and `imprint sync import`. Or run your own relay: it is a small stateless Docker image, and several instances of it can act as one, each forwarding a connection to the instance where its room lives.',
+  },
+  {
+    q: 'What happens when the relay restarts?',
+    a: 'Your devices are back within seconds. A relay told to stop, for an update or a move, closes every connection with 1012 "service restart", and devices of this release reconnect within 0 to 5 seconds, at random so they do not all arrive at once; a paired sync picks up from the chunks the other device already acknowledged, while a one-time `imprint sync <code>` session has to be started again. Any other dropped connection keeps the usual wait, so a relay that keeps failing is not hammered. The relay also pings every device in a room, so one whose network changed can rejoin within about 40 seconds.',
   },
 ];
 ---
