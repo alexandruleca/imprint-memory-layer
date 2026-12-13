@@ -134,6 +134,8 @@ export const TOURS: Tour[] = [
         body: "Search their titles and contents, or narrow the library by project, kind, the agent that made it, device or tag." },
       { target: "artifacts-list", optional: true, title: "Open one",
         body: "A card opens its latest Version. Its history lists every Version: open, compare, keep or restore one, and copy a link to it." },
+      { target: "artifacts-comments", optional: true, title: "Comments",
+        body: "Press Comment, click a spot in the Artifact and write what should change. The agent that made it reads your Comments; you resolve each one once a new Version addresses it." },
     ],
   },
   {

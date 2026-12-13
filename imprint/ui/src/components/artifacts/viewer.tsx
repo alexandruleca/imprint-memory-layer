@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import {
   ArchiveRestore, ArrowLeft, BookmarkCheck, Bookmark, Copy, Download, Ellipsis, FolderInput, GitCompare, Globe, Link2, Maximize, Pencil,
@@ -25,10 +25,12 @@ import {
   renameArtifact, restoreArtifactVersion, tagArtifact, type ArtifactDetail, type ArtifactLinks, type ArtifactVersion,
 } from "@/lib/api";
 import { withoutAddresses } from "@/lib/artifact-links";
+import { withPinTool } from "@/lib/pin-protocol";
 import { useCached } from "@/lib/use-cached";
 import { useProjectNames } from "@/lib/use-projects";
 import { cn } from "@/lib/utils";
 import { authorName, kindOf } from "./artifact-card";
+import { CommentedArtifact } from "./comments";
 import { CompareDialog } from "./compare";
 import { LinksDialog, ShareDialog } from "./share";
 
@@ -138,8 +140,12 @@ function History(props: Omit<Parameters<typeof VersionRow>[0], "version" | "show
   );
 }
 
-/** The Artifact's Version in its sandboxed frame, from the Artifact origin. */
-function Frame({ artifact, version, origin }: { artifact: ArtifactDetail; version: ArtifactVersion; origin?: ArtifactDetail["origin"] }) {
+/** The Artifact's Version in its sandboxed frame, from the Artifact origin,
+ * with the pin tool asked for (ADR 0417). */
+function Frame({ artifact, version, origin, frame, onLoad }: {
+  artifact: ArtifactDetail; version: ArtifactVersion; origin?: ArtifactDetail["origin"];
+  frame: RefObject<HTMLIFrameElement | null>; onLoad: () => void;
+}) {
   const box = useRef<HTMLDivElement>(null);
   if (!version.view) {
     return (
@@ -152,8 +158,8 @@ function Frame({ artifact, version, origin }: { artifact: ArtifactDetail; versio
   }
   return (
     <div ref={box} className="group relative overflow-hidden rounded-xl border border-border bg-white" data-tour="artifacts-frame">
-      <iframe key={version.id} src={version.view} title={`${artifact.title}, v${version.number}`} sandbox={FRAME_SANDBOX}
-        referrerPolicy="no-referrer" className="block h-[min(70dvh,56rem)] w-full" />
+      <iframe key={version.id} ref={frame} src={withPinTool(version.view)} title={`${artifact.title}, v${version.number}`}
+        sandbox={FRAME_SANDBOX} referrerPolicy="no-referrer" className="block h-[min(70dvh,56rem)] w-full" onLoad={onLoad} />
       <Button size="icon-sm" variant="secondary" className="absolute top-2 right-2 opacity-80 hover:opacity-100" aria-label="Full screen"
         onClick={() => void box.current?.requestFullscreen?.().catch(() => toast.error("Full screen is not available here"))}>
         <Maximize />
@@ -369,7 +375,9 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
         </div>
       )}
 
-      <Frame artifact={artifact} version={shown} origin={detail.data?.origin} />
+      <CommentedArtifact key={shown.id} artifact={artifact} shown={shown} workspace={workspace} now={now}>
+        {(frame, onLoad) => <Frame artifact={artifact} version={shown} origin={detail.data?.origin} frame={frame} onLoad={onLoad} />}
+      </CommentedArtifact>
 
       <History artifact={artifact} shownId={shown.id} numbers={numbers} workspace={workspace} now={now} busy={busy}
         onOpen={(v) => onOpenVersion(v.id === artifact.latest ? undefined : v.id)}

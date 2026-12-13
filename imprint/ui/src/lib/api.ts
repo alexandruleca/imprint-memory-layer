@@ -1,5 +1,6 @@
 import { API_BASE } from "./api-base";
 import { requestRootApproval, type RootRequest } from "./root-approval";
+import type { PinSpot } from "./pin-protocol";
 
 export type WorkspaceScope = {
   workspace: string; roots: string[];
@@ -2040,6 +2041,39 @@ export const restoreArtifactVersion = (id: string, version: string, workspace?: 
   changeArtifact(id, `/versions/${encodeURIComponent(version)}/restore`, {}, workspace);
 export const deleteArtifact = (id: string, workspace?: string) =>
   changeArtifact<{ deleted: string }>(id, "/delete", {}, workspace);
+
+// ── Comments (ADR 0417): read by a GET, written by the person's POSTs, each
+// answered with the Comments as the shown Version has them.
+
+/** Who wrote a Comment: the person, or a visitor of a Public link (unverified). */
+export type ArtifactCommentAuthor = { kind: "person" } | { kind: "visitor"; name: string; link: string };
+export type ArtifactComment = {
+  id: string; version: string; number: number; text: string; author: ArtifactCommentAuthor;
+  /** Where it was pinned on its own Version; null: on the whole Artifact. */
+  pin: PinSpot | null;
+  /** The pin to draw on the shown Version, null when there is none there. */
+  here: PinSpot | null;
+  /** Made on the shown Version, found again on it, its spot not on it, made on a later Version, or on the whole Artifact. */
+  where: "own" | "carried" | "elsewhere" | "later" | "whole";
+  state: "open" | "resolved"; at: number; by: ArtifactAuthor;
+  resolved: null | { at: number; by: ArtifactAuthor };
+  /** The agents' Versions that name it as addressed. */
+  addressed: { version: string; number: number; at: number; by: ArtifactAuthor }[];
+};
+export type ArtifactComments = {
+  artifact: string; version: string; number: number; open: number; comments: ArtifactComment[];
+  /** The id of the Comment a POST made. */
+  created?: string;
+};
+export function getArtifactComments(id: string, version: string, workspace?: string) {
+  const qs = new URLSearchParams({ version });
+  if (workspace) qs.set("workspace", workspace);
+  return fetchAPI<ArtifactComments>(artifactPath(id, `/comments?${qs}`));
+}
+export const addArtifactComment = (id: string, comment: { version: string; text: string; pin: PinSpot | null }, workspace?: string) =>
+  changeArtifact<ArtifactComments>(id, "/comments", { ...comment, shown: comment.version }, workspace);
+export const changeArtifactComment = (id: string, comment: string, action: "resolve" | "reopen" | "delete", shown: string, workspace?: string) =>
+  changeArtifact<ArtifactComments>(id, `/comments/${encodeURIComponent(comment)}/${action}`, { shown }, workspace);
 
 // ── Public links (ADR 0412): every address arrives in the answer to a POST,
 // which carries the dashboard's secret, and never goes into an address or a GET.

@@ -50,6 +50,8 @@ An Artifact's page runs there in a sandbox at an opaque origin: it cannot read t
 Its scripts, styles and fonts load from its own files and from cdnjs, jsDelivr, unpkg and Google Fonts; links open in a new tab of your browser.
 Each address holds a token drawn when the dashboard server starts, so only the dashboard and the pages it shows know them, and they change when the server restarts.
 A Version that is not a page is shown through a viewer page Imprint renders, so a document, code or picture reads offline.
+The Artifacts page asks for a Version with `?pin`, and the origin then adds Imprint's pin tool to its entry page as an inline script, which takes the spot of a Comment and draws the pins; every other response is served as stored.
+The dashboard takes the pin tool's messages only from the frame's own window and only in their documented shapes, and never sends the frame a Comment's text.
 When another program holds the port, the Artifacts page and `imprint doctor` say so; choose another with `imprint config set artifacts.port <port>`.
 In the container image, publish the port next to the dashboard's, `-p 127.0.0.1:8421:8421` (see [Docker](docker.md)).
 
