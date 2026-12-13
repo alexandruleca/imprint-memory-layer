@@ -539,7 +539,10 @@ function SaveDemo({ presentation, waiting }: { presentation: Presentation; waiti
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let live = true;
-    void getArtifactDemos(artifact.id, artifact.workspace).then((answer) => { if (live) setDemos(answer.demos); }, () => {});
+    // Without the list, the Presentation is still saved as a new Demo.
+    void getArtifactDemos(artifact.id, artifact.workspace).then((answer) => {
+      if (live) setDemos(Array.isArray(answer?.demos) ? answer.demos : []);
+    }, () => {});
     return () => { live = false; };
   }, [artifact.id, artifact.workspace]);
   const { usage, recording } = waiting;
