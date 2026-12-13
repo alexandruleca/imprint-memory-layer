@@ -177,11 +177,28 @@ class ProgramTests(unittest.TestCase):
     def test_wsl_inherited_programs_are_read_from_that_distribution(self):
         from imprint.dispatch import wsl
         reply = 'GIT_SSH=/home/person/key helper\0SSH_ASKPASS=prompt=one\0GIT_ASKPASS=\0'
-        with patch.object(wsl, 'call', return_value=(0, reply, '')) as query:
+        with patch.dict(git._wsl_programs, clear=True), \
+                patch.object(wsl, 'call', return_value=(0, reply, '')) as query:
             self.assertEqual(git._wsl_network_programs('Fixture', 5), {
                 'GIT_SSH': '/home/person/key helper', 'SSH_ASKPASS': 'prompt=one', 'GIT_ASKPASS': '',
             })
         self.assertEqual(query.call_args.args[0], 'Fixture')
+
+    def test_a_distributions_programs_are_read_once_while_the_server_runs(self):
+        """Its ``--exec`` environment is WSL's own plus what WSLENV carries
+        from the server's, which no command changes: one wsl.exe per
+        distribution, not per command. A failed read is not kept."""
+        from imprint.dispatch import wsl
+        replies = [(1, '', 'no distribution'), (0, 'GIT_SSH_COMMAND=ssh -i /home/me/key\0', ''), (0, '', '')]
+        with patch.dict(git._wsl_programs, clear=True), \
+                patch.object(wsl, 'call', side_effect=replies) as query:
+            with self.assertRaises(git.GitError):
+                git._wsl_network_programs('Fixture', 5)
+            for _ in range(3):
+                self.assertEqual(git._wsl_network_programs('Fixture', 5), {'GIT_SSH_COMMAND': 'ssh -i /home/me/key'})
+            self.assertEqual(git._wsl_network_programs('Other', 5), {})
+            self.assertEqual(git._wsl_network_programs('Other', 0), {})  # kept: no time needed
+        self.assertEqual([call.args[0] for call in query.call_args_list], ['Fixture', 'Fixture', 'Other'])
 
     def test_a_signing_program_the_repository_names_never_runs(self):
         evil = self.program('evil.sh', 'exit 1')

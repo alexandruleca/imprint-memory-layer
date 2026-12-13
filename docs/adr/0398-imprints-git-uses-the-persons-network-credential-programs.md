@@ -3,9 +3,10 @@ title: ADR 0398 — Imprint's git uses the person's network credential programs
 description: Imprint uses SSH and credential programs from system and global Git settings, including the person's conditional includes.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) — the settings that can choose network credential programs
+- Amended by: [ADR 0423](0423-imprint-reads-a-wsl-distributions-network-program-variables-once-per-server.md) — when the environment of the WSL distribution that runs git is read
 
 ## Context
 
