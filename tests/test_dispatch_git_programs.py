@@ -200,6 +200,37 @@ class ProgramTests(unittest.TestCase):
             self.assertEqual(git._wsl_network_programs('Other', 0), {})  # kept: no time needed
         self.assertEqual([call.args[0] for call in query.call_args_list], ['Fixture', 'Fixture', 'Other'])
 
+    def test_git_inside_a_distribution_gets_that_distributions_programs_never_windows(self):
+        """``_drivers_off`` on a WSL path passes the programs read in the
+        distribution into the ``wsl.exe … env`` argv: Windows' own GIT_SSH
+        (plink.exe) and askpass never reach git in Linux."""
+        from imprint.dispatch import wsl
+        windows = {'GIT_SSH': 'C:\\Program Files\\PuTTY\\plink.exe', 'GIT_SSH_COMMAND': 'plink.exe -batch',
+                   'GIT_ASKPASS': 'C:\\Git\\askpass.exe', 'SSH_ASKPASS': 'C:\\Git\\ssh-askpass.exe'}
+        ran = []
+
+        def run(argv, **options):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, b'', b'')  # the settings read finds none
+
+        for inside, ssh, askpass in (('GIT_SSH=/usr/bin/ssh\0SSH_ASKPASS=/usr/bin/ksshaskpass\0',
+                                      '/usr/bin/ssh', '/usr/bin/ksshaskpass'),
+                                     ('', 'ssh', '')):
+            ran.clear()
+            with self.subTest(inside=inside), patch.dict(os.environ, windows), \
+                    patch.dict(git._wsl_programs, clear=True), \
+                    patch.object(git, 'location', return_value=('Fixture', '/home/me/repo')), \
+                    patch.object(git, '_linked_worktree', return_value=None), \
+                    patch.object(wsl, 'call', return_value=(0, inside, '')) as query, \
+                    patch.object(git.subprocess, 'run', side_effect=run):
+                git.result('//wsl.localhost/Fixture/home/me/repo', 'fetch', 'origin', network=True)
+                fetch = ran[-1]
+                self.assertEqual(fetch[:5], ['wsl.exe', '-d', 'Fixture', '--exec', 'env'])
+                self.assertEqual([arg for arg in fetch if 'plink' in arg or 'C:\\' in arg], [])
+                self.assertIn(f'GIT_SSH_COMMAND={ssh}', fetch)
+                self.assertIn(f'GIT_ASKPASS={askpass}', fetch)
+                self.assertEqual([call.args[0] for call in query.call_args_list], ['Fixture'])
+
     def test_a_signing_program_the_repository_names_never_runs(self):
         evil = self.program('evil.sh', 'exit 1')
         sh(self.repo, 'config', 'commit.gpgSign', 'true')
