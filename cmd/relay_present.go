@@ -167,6 +167,13 @@ func presentFrameMessage(key, more bool, data string) []byte {
 		`,"data":"` + data + `"}`)
 }
 
+// presentLinkFrameMessage is a piece as a device sends it, which its
+// instance passes on to the link's home.
+func presentLinkFrameMessage(link string, key, more bool, data string) []byte {
+	return []byte(`{"type":"frame","link":"` + link + `","key":` + strconv.FormatBool(key) + `,"more":` +
+		strconv.FormatBool(more) + `,"data":"` + data + `"}`)
+}
+
 func presentLinkMessage(kind, link string) []byte {
 	return []byte(`{"type":"` + kind + `","link":"` + link + `"}`)
 }
@@ -338,7 +345,7 @@ func (r *presentRoute) frame(key, more bool, data string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.up != nil {
-		r.up.send(presentFrameMessage(key, more, data))
+		r.up.send(presentLinkFrameMessage(r.link, key, more, data))
 		return
 	}
 	r.s.fanOut(r, r.link, key, more, data)

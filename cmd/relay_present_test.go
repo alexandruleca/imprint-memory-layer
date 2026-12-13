@@ -767,3 +767,112 @@ func TestPresentEndsAndTellsVisitorsWhy(t *testing.T) {
 		}
 	})
 }
+
+func (st *shareTest) followers(id string) int {
+	st.share.pmu.Lock()
+	defer st.share.pmu.Unlock()
+	if ch := st.share.channels[id]; ch != nil {
+		return len(ch.visitors)
+	}
+	return 0
+}
+
+func TestPresentationsMeetAtTheLinksHome(t *testing.T) {
+	a, b, c := newShareInstance(t), newShareInstance(t), newShareInstance(t)
+	a.st.share.presentPlace = 20 * time.Millisecond
+	listAll(a.testInstance, b.testInstance, c.testInstance)
+	members := membersOf(a.testInstance)
+	if len(members) != 3 {
+		t.Fatalf("members %v", members)
+	}
+	// One link homed at another instance than the device's, one at the
+	// device's own; the visitors come to the third, and to the device's.
+	far, farID := linkHomedAt(t, "present far", b.addr, members)
+	near, nearID := linkHomedAt(t, "present near", a.addr, members)
+	d := a.st.device()
+	d.announce(far, near)
+	a.st.waitAnnounced(farID, 1)
+	a.st.waitAnnounced(nearID, 1)
+	if !a.registerAll() {
+		t.Fatal("registering the links failed")
+	}
+
+	onC := c.st.follow(farID)
+	onC.expectState(false)
+	d.present(farID)
+	onC.expectState(true)
+	d.expectVisitors(farID, 1)
+	onA := a.st.follow(farID)
+	onA.expectState(true)
+	d.expectVisitors(farID, 2)
+	d.expectSnapshot(farID)
+	key := piece("far key", 2000)
+	d.frame(farID, true, false, key)
+	onC.expectPiece(true, false, key)
+	onA.expectPiece(true, false, key)
+	if b.st.followers(farID) != 2 || a.st.followers(farID) != 0 || c.st.followers(farID) != 0 {
+		t.Fatalf("the channel's visitors are not all at the link's home: a %d, b %d, c %d",
+			a.st.followers(farID), b.st.followers(farID), c.st.followers(farID))
+	}
+	d.send(map[string]any{"type": "stop", "link": farID})
+	onC.expectEnd(presentStopped)
+	onA.expectEnd(presentStopped)
+
+	// The link homed at the device's own instance is served there.
+	nearC := c.st.follow(nearID)
+	nearC.expectState(false)
+	d.present(nearID)
+	nearC.expectState(true)
+	d.expectVisitors(nearID, 1)
+	d.frame(nearID, true, false, key)
+	nearC.expectPiece(true, false, key)
+	if a.st.followers(nearID) != 1 {
+		t.Fatal("the near link's channel is not at its home, the device's instance")
+	}
+
+	// The device's connection is lost: both Presentations end, the far
+	// one at its home too.
+	d.present(farID)
+	onC.expectState(true)
+	onA.expectState(true)
+	d.conn.CloseNow()
+	nearC.expectEnd(presentPresenterGone)
+	onC.expectEnd(presentPresenterGone)
+	onA.expectEnd(presentPresenterGone)
+
+	// A new connection presents again; then the link's home leaves the
+	// members. The device's instance moves the stream to the new home, the
+	// old home closes its visitors with 1012, and they find it there.
+	d = a.st.device()
+	d.announce(far)
+	a.st.waitAnnounced(farID, 1)
+	d.present(farID)
+	onC.expectState(true)
+	onA.expectState(true)
+	d.expectVisitors(farID, 2)
+	*a.listed, *c.listed = []string{a.addr, c.addr}, []string{a.addr, c.addr}
+	a.refresh()
+	c.refresh()
+	if code := onC.closedWith(); code != websocket.StatusServiceRestart {
+		t.Fatalf("a visitor of the old home was closed with %v, want 1012", code)
+	}
+	newHome := relayHome("link:"+farID, []string{a.addr, c.addr})
+	// The new home may hear of the device after the visitor comes back.
+	back := c.st.follow(farID)
+	if m := back.next(); m.Type != "state" || m.Presenting == nil {
+		t.Fatalf("the visitor got %v first, want its state", m)
+	} else if !*m.Presenting {
+		back.expectState(true)
+	}
+	d.expectSnapshot(farID)
+	moved := piece("moved", 500)
+	d.frame(farID, true, false, moved)
+	back.expectPiece(true, false, moved)
+	at := a
+	if newHome == c.addr {
+		at = c
+	}
+	if at.st.followers(farID) != 1 || b.st.followers(farID) != 0 {
+		t.Fatalf("the channel did not move to the new home %s", newHome)
+	}
+}
