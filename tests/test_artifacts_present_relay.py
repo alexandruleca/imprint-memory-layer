@@ -29,14 +29,18 @@ class Visitor:
     """A visitor's WebSocket at /.imprint/present on a link's name, reached
     through one relay port, that opens what it receives."""
 
-    def __init__(self, ws, key: bytes, link: str):
-        self.ws, self.key, self.link = ws, key, link
+    def __init__(self, ws, key: bytes, link: str, number: int):
+        self.ws, self.key, self.link, self.number = ws, key, link, number
 
     @classmethod
     async def follow(cls, port: int, share_host: str, link: str, key: bytes) -> 'Visitor':
+        """Connect, and take the relay's welcome, which comes first with this
+        connection's number (ADR 0425)."""
         sock = socket.create_connection(('127.0.0.1', port))
         ws = await ws_connect(f'ws://{link}.{share_host}{PRESENT}', sock=sock, max_size=None, compression=None)
-        return cls(ws, P.present_key(key), link)
+        welcome = json.loads(await asyncio.wait_for(ws.recv(), 20))
+        assert welcome['type'] == 'welcome' and 1 <= welcome['id'] <= 2**31 - 1, welcome
+        return cls(ws, P.present_key(key), link, welcome['id'])
 
     async def next(self) -> dict:
         return json.loads(await asyncio.wait_for(self.ws.recv(), 20))
@@ -48,7 +52,9 @@ class Visitor:
 
     async def batch(self) -> tuple[bool, int, dict]:
         """The next batch: whether it is a key batch, its first counter and
-        its events, opened from its pieces."""
+        the dashboard's events, opened from its pieces. A key batch ends with
+        everyone present and every pointer shown (ADR 0425): nobody here,
+        since these visitors say no hello."""
         pieces, key = [], None
         while True:
             message = await self.next()
@@ -60,6 +66,11 @@ class Visitor:
             pieces.append(message['data'])
             if not message['more']:
                 _, counter, batch = P.open_batch(self.key, self.link, pieces)
+                if key:
+                    *events, roster, shown = batch['events']
+                    assert (roster['k'], roster['visitors'], shown['k'], shown['p']) == ('presence', [], 'pointers', []), \
+                        (roster, shown)
+                    batch = {**batch, 'events': events}
                 return key, counter, batch
 
     async def end(self) -> str:
