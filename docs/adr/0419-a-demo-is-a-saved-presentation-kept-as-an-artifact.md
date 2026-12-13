@@ -27,11 +27,23 @@ On 2026-12-13 Alex asked to save a Presentation as a demo he can show again (gri
   - A Demo is at most 50 MB a Version and 25 MB a file, as for every Artifact.
   - While presenting, the dashboard shows how much of that the recording uses and warns at 80%. At the limit the recording stops while the Presentation goes on. As it fills, canvases are sampled less often.
 - **It is silent.** A Demo carries no sound in this release. Narration from the microphone, aligned with the timeline, is left to a later Task.
+- **Only the person saves one.** Agents never publish or edit a Version of Kind `demo`; the dashboard saves it with the batches it posted, behind the dashboard's secret. The events are redacted like every write; encoded pictures and canvases are kept as recorded.
+- **The presented files stay where they are.**
+  - A Demo's Version names the Version it presents (`presents` in its `published` event) instead of copying its files.
+  - The Artifact origin serves that Version's files at `.presented/` beside the Demo's player, and a Public link's bundle carries them under the same prefix, so the player finds them relative to its own page in both.
+  - The presented Artifact records a `demo_ref` event for each Demo that keeps one of its Versions, and another when the Demo is deleted; pruning reads only these events, as it reads links.
+- **The player runs at the Artifact origin's own origin.**
+  - The recorded page replays in rrweb's frame, which runs no script. The player reaches into that frame to place the marks, so the frame must be of the player's origin.
+  - The Artifact origin therefore serves a Demo's player page, and only that page, with `allow-same-origin` added to its sandbox, and the dashboard's frame of a Demo carries the same flag. Its policy still confines every load and fetch to its own Version's folder.
+  - Canvases are recorded as sampled pictures. The player draws each picture into the replayed canvas itself and shows it as the canvas's background, since a canvas in a frame that runs no script shows its fallback content.
 
 ## Rejected alternatives
 
 - **The Demo as a file inside the presented Artifact.** Versions are immutable, and a Demo of v3 would add a Version that changes nothing in the page. A Demo is something to find, share and keep on its own.
 - **A video recording.** It is far larger, blurs text at other sizes, and cannot be scrubbed through Chapters or carry pinned Comments. The stream exists already.
+- **Copying the presented Version's files into the Demo.** It counts them twice against the 50 MB a Version may hold, and stores them twice on every device. Keeping the presented Version costs nothing while it is kept anyway.
+- **Playing in the usual sandbox, at an opaque origin.** On 2026-12-13, in Chromium, a page served with a `sandbox` policy without `allow-same-origin` gave the frame it made an opaque origin of its own, even with `sandbox="allow-same-origin"` on that frame: the page's `contentDocument` of it was `null`, framed by the dashboard or opened alone. rrweb's replayer builds the page through that document, so it cannot replay there.
+- **Letting rrweb replay canvases itself (`UNSAFE_replayCanvas`).** It needs scripts in the replay's frame, where the recorded page would then run its own.
 - **Recording the person's voice in this release.** The person talks on their call. Narration needs its own alignment work with Recordings ([ADR 0131](0131-meetings-are-recorded-by-channel-and-transcribed-locally.md)), and a silent Demo is useful on its own.
 
 ## Consequences
@@ -44,7 +56,10 @@ The presented Version stays on the person's devices as long as a Demo refers to 
 
 - If Demos routinely hit 50 MB, compress the stream, which rrweb supports, or raise the limit for Kind `demo`.
 - If people ask for sound, add the narration Task.
+- If the Artifact origin ever serves anything at its origin that a page must not reach (cookies, storage, an API), the player's `allow-same-origin` must go: give the player an origin of its own.
 
 ## Validation
 
-Proposed: not built yet. It will be built under the Demos Feature.
+Proposed: being built under the Demos Feature.
+The Kind, saving, pruning, sync, search, the player, the origin and the bundle are built and tested by `tests/test_artifacts_demos.py` and `imprint/ui/tests/demo-player.spec.ts`.
+Saving from the presenter bar and a Public link of a Demo played by a visitor are not built yet.
