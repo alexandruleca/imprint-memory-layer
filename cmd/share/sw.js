@@ -17,6 +17,7 @@ const CDNS = 'https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpk
   'https://fonts.googleapis.com https://fonts.gstatic.com';
 const MEDIA = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
 const RELAY_PATHS = new Set(['/', '/.imprint/bootstrap.js']);
+RELAY_PATHS.add('/.imprint/pin.js'); // the pin tool the bootstrap adds to the entry (ADR 0417)
 
 const LABEL = self.location.hostname.split('.')[0];
 const VIEWER = self.location.protocol + '//' + LABEL.replace(/-p$/, '') +

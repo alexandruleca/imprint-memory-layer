@@ -267,8 +267,9 @@
   }
 
   // start frames the page origin and answers its bootstrap: the files once,
-  // moved rather than copied, and later only that they were sent.
-  function start(origin, entry, files, title, expires) {
+  // moved rather than copied, and later only that they were sent. It returns
+  // the frame.
+  function start(origin, entry, files, title, expires, kind) {
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -278,11 +279,13 @@
     window.addEventListener('message', (event) => {
       if (event.origin !== origin || event.source !== frame.contentWindow) return;
       const message = event.data;
-      if (!message || typeof message !== 'object') return;
+      // The pin tool's messages (imprint: 'pin') are the Comment tool's (comment.js).
+      if (!message || typeof message !== 'object' || message.imprint) return;
       if (message.type === 'ready') {
         if (waiting) {
           const transfer = waiting.map((file) => file.data);
-          frame.contentWindow.postMessage({type: 'files', entry, files: waiting, expires}, origin, transfer);
+          // kind: the bootstrap adds the pin tool to the entry for it (ADR 0417).
+          frame.contentWindow.postMessage({type: 'files', entry, files: waiting, expires, kind}, origin, transfer);
           waiting = null;
         } else {
           frame.contentWindow.postMessage({type: 'again'}, origin);
@@ -296,6 +299,7 @@
     });
     frame.src = origin + '/';
     stage.replaceChildren(frame);
+    return frame;
   }
 
   async function main() {
@@ -337,7 +341,12 @@
       return show('decrypt');
     }
     showHeader(bundle.header);
-    start(origin, bundle.header.entry, bundle.files, bundle.header.title, bundle.header.expires_at * 1000 - skew);
+    const frame = start(origin, bundle.header.entry, bundle.files, bundle.header.title,
+      bundle.header.expires_at * 1000 - skew, bundle.header.kind);
+    // The Comment tool (comment.js, ADR 0417) works over the frame, with the link's key.
+    document.dispatchEvent(new CustomEvent('imprint-page', {
+      detail: {frame, origin, link: label, key: raw, header: bundle.header},
+    }));
   }
 
   main();
