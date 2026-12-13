@@ -23,13 +23,14 @@ body { color: var(--demo-fg); background: var(--demo-stage);
                     background: var(--demo-accent); color: #fff; font-size: 12px; font-weight: 600;
                     transform: scale(calc(1 / var(--demo-scale, 1))); transform-origin: 0 0; }
 
-/* Annotations and Comments over the replay. */
+/* Annotations and Comments over the replay. A text beside a point is as wide
+   as it needs, up to its limit, not as narrow as its box of no width. */
 .demo-marks { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 .demo-callout { position: absolute; }
 .demo-dot { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%;
             background: var(--demo-mark); box-shadow: 0 0 0 4px rgba(212, 167, 44, .35); }
 .demo-callout-text, .demo-highlight-text, .demo-arrow-text {
-  position: absolute; margin: 0; max-width: 260px; padding: 6px 9px; border-radius: 8px; background: #fff8c5; color: #1f2328;
+  position: absolute; margin: 0; width: max-content; max-width: 260px; padding: 6px 9px; border-radius: 8px; background: #fff8c5; color: #1f2328;
   box-shadow: 0 2px 8px rgba(0, 0, 0, .25); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .demo-callout-text { left: 14px; top: 10px; }
 .demo-highlight { position: absolute; border: 3px solid var(--demo-mark); border-radius: 6px;

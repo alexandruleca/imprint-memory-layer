@@ -79,6 +79,9 @@ test('play runs the recording, pause holds it, and the timeline moves through it
   const callout = player.locator('[data-annotation="a1"]');
   await expect(callout).toHaveAttribute('data-shape', 'callout');
   await expect(callout).toContainText('Our launch');
+  // Its text reads on one line, not a letter a line in its point's box of no width.
+  const said = await callout.locator('.demo-callout-text').boundingBox();
+  expect(said!.width).toBeGreaterThan(said!.height * 2);
   const comment = player.locator('[data-comment="C-7k2pq"]');
   await expect(comment).toHaveAttribute('data-author', 'visitor');
   await expect(comment).toContainText('Dana (visitor)');
