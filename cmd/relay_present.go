@@ -11,6 +11,7 @@ package cmd
 //	                 {"type":"stop","link":"<id>","reason":"stopped"|"presenter-gone"|"link-ended"}
 //	relay → device   {"type":"snapshot","link":"<id>"}
 //	                 {"type":"visitors","link":"<id>","count":N}
+//	                 {"type":"ended","link":"<id>","reason":"link-ended"}
 //	relay → visitor  {"type":"state","presenting":bool}
 //	                 {"type":"frame","key":bool,"more":bool,"data":"<sealed piece>"}
 //	                 {"type":"end","reason":"stopped"|"link-ended"|"presenter-gone"}
@@ -29,7 +30,8 @@ package cmd
 // default); one more is refused with HTTP 503. A Presentation ends when its
 // device stops it, when the link ends (the device withdraws it, or the
 // operator takes it down: its visitors are then closed) or when the device's
-// connection is lost.
+// connection is lost. The relay tells the device only of an end it did not
+// ask for: a takedown, with ended.
 //
 // Among several instances (ADR 0415) the channel lives at the link's home:
 // a visitor is forwarded there like every request on the link's names, and
@@ -165,6 +167,18 @@ func presentEndMessage(reason string) []byte {
 func presentFrameMessage(key, more bool, data string) []byte {
 	return []byte(`{"type":"frame","key":` + strconv.FormatBool(key) + `,"more":` + strconv.FormatBool(more) +
 		`,"data":"` + data + `"}`)
+}
+
+// presentLinkFrameMessage is a piece as a device sends it, which its
+// instance passes on to the link's home.
+func presentLinkFrameMessage(link string, key, more bool, data string) []byte {
+	return []byte(`{"type":"frame","link":"` + link + `","key":` + strconv.FormatBool(key) + `,"more":` +
+		strconv.FormatBool(more) + `,"data":"` + data + `"}`)
+}
+
+// presentEndedMessage tells a device the relay ended its Presentation.
+func presentEndedMessage(link, reason string) []byte {
+	return []byte(`{"type":"ended","link":"` + link + `","reason":"` + reason + `"}`)
 }
 
 func presentLinkMessage(kind, link string) []byte {
@@ -338,7 +352,7 @@ func (r *presentRoute) frame(key, more bool, data string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.up != nil {
-		r.up.send(presentFrameMessage(key, more, data))
+		r.up.send(presentLinkFrameMessage(r.link, key, more, data))
 		return
 	}
 	r.s.fanOut(r, r.link, key, more, data)
@@ -472,24 +486,33 @@ func (s *shareRelay) moveChannel(src presentSource, id string) {
 }
 
 // takeDownChannels ends the Presentations of the links the operator took
-// down, and closes their visitors.
+// down, closes their visitors, and tells each presenting device.
 func (s *shareRelay) takeDownChannels() {
 	if s.blocks == nil {
 		return
 	}
+	type told struct {
+		src  presentSource
+		link string
+	}
+	var tell []told
 	s.pmu.Lock()
-	defer s.pmu.Unlock()
 	for id, ch := range s.channels {
 		if !s.blocks.has(id) {
 			continue
 		}
 		log.Printf("share block list: ending the presentation of %s, taken down", id)
 		if ch.source != nil {
+			tell = append(tell, told{ch.source, id})
 			s.endLocked(ch, presentLinkEnded)
 		}
 		for v := range ch.visitors {
 			v.closeAfter(websocket.StatusNormalClosure, presentTakenDownClose)
 		}
+	}
+	s.pmu.Unlock()
+	for _, t := range tell {
+		go t.src.tell(presentEndedMessage(t.link, presentLinkEnded))
 	}
 }
 
@@ -973,14 +996,14 @@ func (up *presentUpstream) stream(conn *websocket.Conn) bool {
 	}
 }
 
-// fromHome says whether data is a snapshot or visitors message for this
-// link, which the device gets as the home sent it.
+// fromHome says whether data is a snapshot, visitors or ended message for
+// this link, which the device gets as the home sent it.
 func (up *presentUpstream) fromHome(data []byte) bool {
 	var m struct {
 		Type string `json:"type"`
 		Link string `json:"link"`
 	}
-	return json.Unmarshal(data, &m) == nil && (m.Type == "snapshot" || m.Type == "visitors") && m.Link == up.route.link
+	return json.Unmarshal(data, &m) == nil && (m.Type == "snapshot" || m.Type == "visitors" || m.Type == "ended") && m.Link == up.route.link
 }
 
 // presentPeer is, at a link's home, the instance that carries a device's
