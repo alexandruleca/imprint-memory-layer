@@ -2,9 +2,12 @@
 // (present-device.mjs) announces its own link on the relay and presents the
 // page recorded in presentation.json; visitors follow it in Chromium at two
 // window sizes, stop following, catch up, recover from a gap and from 1012
-// and 1013 closes, and see it end.
+// and 1013 closes, and see it end. On a second link, what cannot be followed
+// (a browser without raw deflate, a replica that cannot run, a channel lost
+// at every key batch) leaves visitors on their own copy without asking the
+// device again and again, and an end keeps its reason behind a large batch.
 
-import {createHash} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -313,4 +316,119 @@ export async function checkPresentations({browser, port, host, check, waitFor, o
   await wide.context.close();
   await narrow.context.close();
   device.socket.close();
+
+  // 7. What cannot be followed leaves the visitor on their own copy and
+  // stops asking the device for key batches: a browser without raw deflate,
+  // a replica that cannot run, a channel whose every key batch is lost. And
+  // the relay's end, then state false, keeps the end's reason while a large
+  // batch is still being opened. A link of its own, so the counts are its.
+  const trouble = new Device({linkKey: secret('trouble key'), proof: secret('trouble proof'), files,
+    title: 'Trouble', expiresAt: Math.floor(Date.now() / 1000) + 86400});
+  await trouble.announce(`ws://127.0.0.1:${port}/_share`);
+  await waitFor('the trouble link', async () => (await status(`${trouble.id}.${host}`, '/bundle')) === 200);
+  const troubleURL = `http://${trouble.id}.${host}/#${Buffer.from(secret('trouble key')).toString('base64url')}`;
+  const troubleOrigin = `http://${trouble.id}-p.${host}`;
+  // One batch at a time, so the pieces' counters reach the relay in order.
+  let sending = Promise.resolve();
+  const sendTrouble = (events, options) => {
+    const sent = sending.then(() => trouble.send(events, options));
+    sending = sent.catch(() => {});
+    return sent;
+  };
+  // A key batch without meta first is lost, every time (present.js's Opener).
+  let keyless = false;
+  const troubleKey = () => {
+    const delta = now() - session[0].timestamp;
+    const snapshot = session.slice(0, 2).map((e) => ({k: 'rr', e: shifted(e, delta)}));
+    return sendTrouble(keyless ? snapshot : [meta, ...snapshot], {key: true});
+  };
+  trouble.onSnapshot = () => {
+    troubleKey().catch((error) => console.log('trouble device:', error));
+  };
+  trouble.present();
+  async function troubleVisit(setup) {
+    const context = await browser.newContext({viewport: {width: 1024, height: 700}});
+    if (setup) await setup(context);
+    const page = await context.newPage();
+    const sockets = [];
+    page.on('websocket', (ws) => {
+      if (ws.url().endsWith('/.imprint/present')) sockets.push(ws);
+    });
+    await page.goto(troubleURL);
+    await waitFor('the trouble link\'s own copy', async () => page.frames().find((f) => f.url() === `${troubleOrigin}/index.html`), 30000);
+    return {context, page, sockets};
+  }
+  const onOwnCopy = (seen) => seen.shown && seen.replica === 'none' && seen.page === 'shown' && !seen.following;
+
+  // A browser with DecompressionStream but without 'deflate-raw', as
+  // Chromium 80 to 102: it could open no batch.
+  const old = await troubleVisit((context) => context.addInitScript(() => {
+    const Native = self.DecompressionStream;
+    self.DecompressionStream = class extends Native {
+      constructor(format) {
+        if (format === 'deflate-raw') throw new TypeError(`Unsupported compression format: '${format}'`);
+        super(format);
+      }
+    };
+  }));
+  await old.page.waitForTimeout(3000);
+  shown = await bar(old);
+  check('a browser without raw deflate does not follow, and asks the device for nothing',
+    old.sockets.length === 0 && !shown.shown && shown.replica === 'none' && shown.page === 'shown',
+    `${old.sockets.length} connections, ${JSON.stringify(shown)}`);
+  await old.context.close();
+
+  // A replica that reports failed (its replayer did not arrive), then a key
+  // batch and more batches than a loading replica keeps.
+  const failing = await troubleVisit((context) => context.route('**/.imprint/rrweb-replay.js',
+    (route) => route.fulfill({status: 200, contentType: 'text/javascript', body: '/* not the replayer */'})));
+  const failed = await waitFor('the replica to fail', async () => {
+    const seen = await bar(failing);
+    return seen.who === 'Alex is presenting' && onOwnCopy(seen) ? seen : null;
+  }, 20000).catch(() => null);
+  const connected = failing.sockets.length;
+  await troubleKey();
+  for (let i = 0; i < 520; i++) {
+    await sendTrouble([{k: 'rr', e: {type: 3, timestamp: now(), data: {source: 1, positions: [{x: i % 500, y: 100, id: 1, timeOffset: 0}]}}}]);
+    if (i % 50 === 49) await failing.page.waitForTimeout(20);
+  }
+  await failing.page.waitForTimeout(3000);
+  shown = await bar(failing);
+  check('a replica that cannot run leaves the visitor on their own copy, and no stream of batches asks again',
+    failed !== null && onOwnCopy(shown) && failing.sockets.length === connected,
+    `${failing.sockets.length - connected} new connections, ${JSON.stringify(failed ? shown : {failed, ...shown})}`);
+  await failing.context.close();
+
+  // A channel whose every key batch is lost asks a few times, then stops.
+  keyless = true;
+  const lossy = await troubleVisit();
+  const stopped = await waitFor('the viewer to stop asking', async () => {
+    const seen = await bar(lossy);
+    return onOwnCopy(seen) && !/Catching up|Joining/.test(seen.who) ? seen : null;
+  }, 30000).catch(() => null);
+  const asked = trouble.snapshots;
+  const connections = lossy.sockets.length;
+  await lossy.page.waitForTimeout(5000);
+  check('a channel lost at every key batch stops asking the device, and leaves the visitor on their own copy',
+    stopped !== null && trouble.snapshots === asked && lossy.sockets.length === connections,
+    `${lossy.sockets.length} connections, ${trouble.snapshots} key batches asked for since the link was presented, ` +
+    `then ${trouble.snapshots - asked} more; ${JSON.stringify(stopped || await bar(lossy))}`);
+  await lossy.context.close();
+  keyless = false;
+
+  // The relay sends end, then state false: the notice says why it ended,
+  // though a batch of incompressible text, several pieces, is still being
+  // opened when both arrive.
+  const ending = await troubleVisit();
+  await waitFor('the trouble link\'s presenter', async () => (await bar(ending)).who === 'Alex is presenting', 20000);
+  await sendTrouble([{k: 'rr', e: {type: 5, timestamp: now(), data: {tag: 'filler', payload: randomBytes(2 << 20).toString('base64')}}}]);
+  trouble.sink({type: 'stop', link: trouble.id, reason: 'presenter-gone'});
+  shown = await waitFor('the end notice', async () => ((await bar(ending)).notice ? bar(ending) : null), 20000).catch(() => bar(ending));
+  await ending.page.waitForTimeout(1000);
+  shown = await bar(ending);
+  check('the end keeps its reason and the person\'s name while a large batch is still being opened',
+    shown.notice === 'Alex\'s device went offline, so the presentation ended. You\'re on your own copy of the page.' &&
+    !shown.shown && shown.replica === 'none', JSON.stringify(shown));
+  await ending.context.close();
+  trouble.socket.close();
 }

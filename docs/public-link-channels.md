@@ -107,7 +107,11 @@ It shows who presents and the current Chapter, and follows by default.
 - **A broken channel asks for a fresh key batch.**
   When a piece is missing or does not open, the viewer drops the replica and reconnects, and the relay asks the device for a key batch.
   It also reconnects after a 1012 or 1013 close, and with a growing wait after other closes.
+- **What cannot be followed leaves the visitor on their own copy.**
+  A browser without `DecompressionStream('deflate-raw')` (Chromium before 103) does not open the channel.
+  A replica that cannot run, or three broken channels in a row with no batch opened between them, closes the replica and turns Follow off, so the device is not asked for key batches again and again; Follow on tries again.
 - **The end** (an `end` frame, or an `end` event in a batch) removes the replica and leaves the visitor on their own copy with a notice.
+  The viewer takes `state`, `frame` and `end` messages in the order they arrive, so the notice gives the end's reason even while a batch is still being opened when the relay's `end` and `state` false come.
   After an end with `link-ended` the viewer stops listening: the link is over.
 
 ## Presentation events
