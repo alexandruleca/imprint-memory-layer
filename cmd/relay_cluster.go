@@ -53,9 +53,11 @@ const (
 	relayRegisterEvery   = time.Minute
 	relayPeerCallTimeout = 3 * time.Second
 	relayPeerDialTimeout = 3 * time.Second
-	// Connections on the peer port still proving themselves; more are closed
-	// at once, so nobody holds the port with connections that never answer.
-	relayPeerHandshakes = 32
+	// Connections on the peer port still proving themselves, in all and from
+	// one address; more are closed at once, so nobody holds the port with
+	// connections that never answer. An instance needs one at a time.
+	relayPeerHandshakes            = 32
+	relayPeerHandshakesFromAddress = 4
 	// A registration lists at most every link and room one instance may
 	// hold (256 connections of 1,000 links each).
 	relayPeerBodyLimit   = 32 << 20
@@ -1011,7 +1013,7 @@ func (c *relayCluster) listen(addr string, relay http.Handler) (*http.Server, er
 		c.port = inner.Addr().(*net.TCPAddr).Port // tests listen on any free port
 	}
 	ln := &relayPeerListener{inner: inner, secret: c.secret, conns: make(chan net.Conn),
-		slots: make(chan struct{}, relayPeerHandshakes), done: make(chan struct{})}
+		from: make(map[netip.Addr]int), done: make(chan struct{})}
 	go ln.accept()
 	server := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1039,12 +1041,45 @@ func (c *relayCluster) listen(addr string, relay http.Handler) (*http.Server, er
 // relayPeerListener hands the HTTP server only connections that proved
 // themselves.
 type relayPeerListener struct {
-	inner     net.Listener
-	secret    []byte
-	conns     chan net.Conn
-	slots     chan struct{}
+	inner  net.Listener
+	secret []byte
+	conns  chan net.Conn
+
+	mu      sync.Mutex
+	proving int                // handshakes running
+	from    map[netip.Addr]int // handshakes running, by remote address
+
 	done      chan struct{}
 	closeOnce sync.Once
+}
+
+// take reserves a handshake for a connection from addr, or says the port
+// has none to give it.
+func (l *relayPeerListener) take(addr netip.Addr) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.proving >= relayPeerHandshakes || l.from[addr] >= relayPeerHandshakesFromAddress {
+		return false
+	}
+	l.proving++
+	l.from[addr]++
+	return true
+}
+
+func (l *relayPeerListener) give(addr netip.Addr) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.proving--
+	if l.from[addr]--; l.from[addr] <= 0 {
+		delete(l.from, addr)
+	}
+}
+
+func relayRemoteAddr(conn net.Conn) netip.Addr {
+	if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+		return tcp.AddrPort().Addr().Unmap()
+	}
+	return netip.Addr{}
 }
 
 func (l *relayPeerListener) accept() {
@@ -1062,14 +1097,13 @@ func (l *relayPeerListener) accept() {
 			time.Sleep(10 * time.Millisecond)
 			continue
 		}
-		select {
-		case l.slots <- struct{}{}:
-		default:
+		addr := relayRemoteAddr(conn)
+		if !l.take(addr) {
 			conn.Close()
 			continue
 		}
 		go func() {
-			defer func() { <-l.slots }()
+			defer l.give(addr)
 			if err := relayPeerAccept(conn, l.secret); err != nil {
 				conn.Close()
 				if errors.Is(err, errRelayPeerRefused) {

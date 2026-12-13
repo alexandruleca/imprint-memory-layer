@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -234,6 +235,43 @@ func TestRelayPeerPortServesOnlyInstancesHoldingTheSecret(t *testing.T) {
 	member := newTestInstance(t, testPeerSecret, nil)
 	if hello, err := member.hello(home.addr); err != nil || hello.Instance != home.instance {
 		t.Fatalf("hello between members: %v %v", hello, err)
+	}
+}
+
+func TestRelayPeerPortKeepsRoomForPeersWhileAStrangerWaits(t *testing.T) {
+	a, b := newTestInstance(t, testPeerSecret, nil), newTestInstance(t, testPeerSecret, nil)
+	listAll(a, b)
+	if got := membersOf(a); len(got) != 2 {
+		t.Fatalf("members before: %v", got)
+	}
+	// A stranger on another address of the network opens as many
+	// connections as the port takes handshakes at once, and says nothing.
+	stranger := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 2)}, Timeout: testtime.Slack(5 * time.Second)}
+	began := time.Now()
+	var silent []net.Conn
+	for range relayPeerHandshakes {
+		conn, err := stranger.Dial("tcp", b.addr)
+		if err != nil {
+			if len(silent) == 0 {
+				t.Skipf("no second loopback address to connect from: %v", err)
+			}
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		silent = append(silent, conn)
+	}
+	// A real peer still gets through: its calls are answered and it stays a member.
+	a.transport.CloseIdleConnections()
+	a.refresh()
+	if got := membersOf(a); len(got) != 2 {
+		t.Fatalf("a real peer was turned away while a stranger held the handshakes: members %v", got)
+	}
+	// Each silent connection is closed once its first bytes are late.
+	for i, conn := range silent {
+		_ = conn.SetReadDeadline(began.Add(testtime.Slack(relayPeerFirstBytes + 2*time.Second)))
+		if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
+			t.Fatalf("silent connection %d, %s after it opened: %v, want it closed by the relay", i, time.Since(began), err)
+		}
 	}
 }
 
