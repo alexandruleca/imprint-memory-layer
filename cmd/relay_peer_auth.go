@@ -30,6 +30,9 @@ const (
 	relayPeerMagic       = "imprint-relay-peer/1\n"
 	relayPeerChallenge   = 32
 	relayPeerAuthTimeout = 5 * time.Second
+	// A connection to the peer port whose first bytes are later than this
+	// is no instance: an instance writes them as soon as it connects.
+	relayPeerFirstBytes = 2 * time.Second
 	// A secret shorter than this is not one an operator drew at random.
 	relayPeerSecretMin = 16
 )
@@ -84,12 +87,14 @@ func relayPeerDial(conn net.Conn, secret []byte) error {
 // the instance that opened it. The connection carries nothing else unless
 // it returns nil.
 func relayPeerAccept(conn net.Conn, secret []byte) error {
-	_ = conn.SetDeadline(time.Now().Add(relayPeerAuthTimeout))
+	began := time.Now()
+	_ = conn.SetDeadline(began.Add(relayPeerFirstBytes))
 	defer conn.SetDeadline(time.Time{})
 	first := make([]byte, len(relayPeerMagic)+relayPeerChallenge)
 	if _, err := io.ReadFull(conn, first); err != nil {
 		return err
 	}
+	_ = conn.SetDeadline(began.Add(relayPeerAuthTimeout))
 	if string(first[:len(relayPeerMagic)]) != relayPeerMagic {
 		return errRelayPeerRefused
 	}

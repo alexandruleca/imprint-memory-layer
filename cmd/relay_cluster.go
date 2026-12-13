@@ -53,9 +53,11 @@ const (
 	relayRegisterEvery   = time.Minute
 	relayPeerCallTimeout = 3 * time.Second
 	relayPeerDialTimeout = 3 * time.Second
-	// Connections on the peer port still proving themselves; more are closed
-	// at once, so nobody holds the port with connections that never answer.
-	relayPeerHandshakes = 32
+	// Connections on the peer port still proving themselves, in all and from
+	// one address; more are closed at once, so nobody holds the port with
+	// connections that never answer. An instance needs one at a time.
+	relayPeerHandshakes            = 32
+	relayPeerHandshakesFromAddress = 4
 	// A registration lists at most every link and room one instance may
 	// hold (256 connections of 1,000 links each).
 	relayPeerBodyLimit   = 32 << 20
@@ -181,9 +183,10 @@ type relayCluster struct {
 }
 
 type relayPeerSeen struct {
-	instance string
-	down     bool // did not answer: out until it answers again
-	draining bool
+	instance  string
+	down      bool      // did not answer: out until it answers again
+	downSince time.Time // when it stopped answering
+	draining  bool
 }
 
 type relayHeld struct {
@@ -361,10 +364,13 @@ func (c *relayCluster) refresh() {
 	for addr, hello := range answers {
 		seen := c.seenLocked(addr)
 		if hello == nil {
-			if !seen.down {
+			c.downLocked(seen)
+			// What it registered is kept while it may come back with it:
+			// whereHere and linkHolder pass it over meanwhile. Silent for
+			// longer than a registration takes to come round, it is gone.
+			if time.Since(seen.downSince) > c.registerEvery {
 				c.purgeLocked(addr)
 			}
-			seen.down = true
 			continue
 		}
 		if seen.instance != "" && seen.instance != hello.Instance {
@@ -373,7 +379,7 @@ func (c *relayCluster) refresh() {
 			c.purgeLocked(addr)
 			delete(c.told, addr)
 		}
-		seen.instance, seen.down, seen.draining = hello.Instance, false, hello.Draining
+		seen.instance, seen.down, seen.downSince, seen.draining = hello.Instance, false, time.Time{}, hello.Draining
 		if hello.Draining {
 			c.purgeLocked(addr)
 		}
@@ -422,7 +428,9 @@ func (c *relayCluster) settleLocked(force bool) {
 	}
 }
 
-// markDown takes addr out of the members until it answers again.
+// markDown takes addr out of the members until it answers again. One
+// failed call may be a blip, so what addr registered here is kept: the
+// refresh it starts finds out whether addr still answers.
 func (c *relayCluster) markDown(addr string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -431,10 +439,15 @@ func (c *relayCluster) markDown(addr string) {
 		return
 	}
 	log.Printf("relay peers: %s does not answer; leaving it out until it does", addr)
-	seen.down = true
-	c.purgeLocked(addr)
+	c.downLocked(seen)
 	c.settleLocked(false)
 	c.pokeRefresh()
+}
+
+func (c *relayCluster) downLocked(seen *relayPeerSeen) {
+	if !seen.down {
+		seen.down, seen.downSince = true, time.Now()
+	}
 }
 
 func (c *relayCluster) pokeRefresh() {
@@ -1000,7 +1013,7 @@ func (c *relayCluster) listen(addr string, relay http.Handler) (*http.Server, er
 		c.port = inner.Addr().(*net.TCPAddr).Port // tests listen on any free port
 	}
 	ln := &relayPeerListener{inner: inner, secret: c.secret, conns: make(chan net.Conn),
-		slots: make(chan struct{}, relayPeerHandshakes), done: make(chan struct{})}
+		from: make(map[netip.Addr]int), done: make(chan struct{})}
 	go ln.accept()
 	server := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1028,12 +1041,45 @@ func (c *relayCluster) listen(addr string, relay http.Handler) (*http.Server, er
 // relayPeerListener hands the HTTP server only connections that proved
 // themselves.
 type relayPeerListener struct {
-	inner     net.Listener
-	secret    []byte
-	conns     chan net.Conn
-	slots     chan struct{}
+	inner  net.Listener
+	secret []byte
+	conns  chan net.Conn
+
+	mu      sync.Mutex
+	proving int                // handshakes running
+	from    map[netip.Addr]int // handshakes running, by remote address
+
 	done      chan struct{}
 	closeOnce sync.Once
+}
+
+// take reserves a handshake for a connection from addr, or says the port
+// has none to give it.
+func (l *relayPeerListener) take(addr netip.Addr) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.proving >= relayPeerHandshakes || l.from[addr] >= relayPeerHandshakesFromAddress {
+		return false
+	}
+	l.proving++
+	l.from[addr]++
+	return true
+}
+
+func (l *relayPeerListener) give(addr netip.Addr) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.proving--
+	if l.from[addr]--; l.from[addr] <= 0 {
+		delete(l.from, addr)
+	}
+}
+
+func relayRemoteAddr(conn net.Conn) netip.Addr {
+	if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+		return tcp.AddrPort().Addr().Unmap()
+	}
+	return netip.Addr{}
 }
 
 func (l *relayPeerListener) accept() {
@@ -1051,14 +1097,13 @@ func (l *relayPeerListener) accept() {
 			time.Sleep(10 * time.Millisecond)
 			continue
 		}
-		select {
-		case l.slots <- struct{}{}:
-		default:
+		addr := relayRemoteAddr(conn)
+		if !l.take(addr) {
 			conn.Close()
 			continue
 		}
 		go func() {
-			defer func() { <-l.slots }()
+			defer l.give(addr)
 			if err := relayPeerAccept(conn, l.secret); err != nil {
 				conn.Close()
 				if errors.Is(err, errRelayPeerRefused) {
