@@ -113,7 +113,8 @@ def usage(used: int, presented: int = 0) -> dict:
 # ── Reading what the dashboard sends ──
 
 def _number(value) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    # An int past 2**53 would make math.isfinite and float() raise, not answer.
+    return (type(value) is float and math.isfinite(value)) or (type(value) is int and abs(value) < 2 ** 53)
 
 
 def _valid(event) -> bool:

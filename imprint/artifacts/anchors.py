@@ -50,7 +50,8 @@ def collapse(text: str) -> str:
 
 
 def _fraction(value) -> bool:
-    return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1
+    # The range comes first: math.isfinite raises on an int too big for a float.
+    return type(value) in (int, float) and 0 <= value <= 1 and math.isfinite(value)
 
 
 def _context(value, limit: int, *, required: bool = False) -> bool:

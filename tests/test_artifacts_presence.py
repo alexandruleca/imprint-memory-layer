@@ -146,6 +146,13 @@ class SealTests(unittest.TestCase):
                 ('a view of NaN', b'{"k":"pointer","at":{"page":"index.html","spot":{"type":"point","x":0.5,'
                                   b'"y":0.5},"view":{"x":NaN,"y":1}}}'),
                 ('a view of true', json.dumps(pointer({**AT, 'view': {'x': True, 'y': 1}})).encode()),
+                # Too big for a float: math.isfinite would raise, not answer.
+                ('a view of a 309-digit integer', json.dumps(pointer({**AT, 'view': {'x': 10 ** 308 * 9,
+                                                                                      'y': 1}})).encode()),
+                ('a view of a huge negative integer', json.dumps(pointer({**AT, 'view': {'x': 1,
+                                                                                          'y': -10 ** 400}})).encode()),
+                ('a spot at a 400-digit integer', json.dumps(ping({'page': 'index.html', 'spot': {
+                    'type': 'point', 'x': 10 ** 400, 'y': 0.5}})).encode()),
                 ('a view without y', json.dumps(pointer({**AT, 'view': {'x': 1}})).encode()),
                 ('a ping at nothing', json.dumps({'k': 'ping', 'at': None}).encode()),
                 ('a where past 200 characters of heading', json.dumps(where(heading='h' * 201)).encode()),
@@ -232,22 +239,25 @@ class RosterTests(unittest.TestCase):
     def test_names_are_cleaned_numbered_and_told_apart_from_the_persons(self):
         roster = S.Roster('  Dana ')
         named = {1: '  Eek\u202e  the\x00 great\n', 2: '', 3: 'x' * 59 + ' tail', 4: '   ', 5: 'dANA', 6: 'D\u200bana',
-                 7: 'Dana\u200e'}
+                 7: 'Dana\u200e', 11: 'Dana\ufe0f', 12: 'Da\u034fna', 13: 'Dana\u3164', 14: '\u3164\u200b\ufe0f'}
         for sender, name in named.items():
             roster.take(sender, hello(name), 0.0, 1)
         self.assertEqual({sender: roster.label(visitor) for sender, visitor in roster.visitors.items()}, {
             1: 'Eek the great', 2: 'Visitor 2', 3: 'x' * 59, 4: 'Visitor 4', 5: 'dANA (visitor)',
-            6: 'D\u200bana (visitor)', 7: 'Dana (visitor)'})
+            6: 'D\u200bana (visitor)', 7: 'Dana (visitor)',
+            # Other code points that draw nothing or blank keep no name apart
+            # either, and a name of nothing but them is no name.
+            11: 'Dana\ufe0f (visitor)', 12: 'Da\u034fna (visitor)', 13: 'Dana\u3164 (visitor)', 14: 'Visitor 11'})
         # A number is never given again: not to a newcomer after one left,
         # while the one who went quiet keeps theirs when they speak again.
         roster.gone(2)
         roster.take(8, hello(), 0.0, 1)
-        self.assertEqual(roster.label(roster.visitors[8]), 'Visitor 8')
+        self.assertEqual(roster.label(roster.visitors[8]), 'Visitor 12')
         roster.expire(S.SILENCE)
         self.assertEqual(roster.visitors, {})
         roster.take(4, hello(), S.SILENCE + 1, 1)
         roster.take(2, hello(), S.SILENCE + 1, 1)  # a number the relay said is gone starts afresh
-        self.assertEqual([roster.label(v) for v in roster.visitors.values()], ['Visitor 4', 'Visitor 9'])
+        self.assertEqual([roster.label(v) for v in roster.visitors.values()], ['Visitor 4', 'Visitor 13'])
         # The person's name as their next key batch gives it.
         roster.flush(1)
         roster.take(10, hello('Eek'), S.SILENCE + 1, 1)
@@ -382,6 +392,10 @@ class RosterTests(unittest.TestCase):
         # A heading is shown as one line without control characters.
         roster.take(1, where(heading='  Plans\u202e and\nprices '), 4.0, 1)
         self.assertEqual(roster.flush(1)[1][0]['visitors'][0]['where']['heading'], 'Plans and prices')
+        # It is cut at the contract's 200 characters, not a name's 60.
+        long = 'Choosing a plan that fits a team of fifty people across three offices and two time zones ' * 2
+        roster.take(1, where(heading=long[:200]), 5.0, 1)
+        self.assertEqual(roster.flush(1)[1][0]['visitors'][0]['where']['heading'], long[:200].rstrip())
 
     def test_the_person_asks_to_follow_at_most_every_5_seconds(self):
         roster = S.Roster()
@@ -695,6 +709,79 @@ class DeviceTests(PresentationTestCase):
 
 
 # ── The dashboard's local API ──
+
+    def test_a_visitors_message_never_ends_the_devices_relay_connection(self):
+        async def scenario():
+            async with FakeRelay() as relay:
+                provider, task = await self.connect(relay)
+                await presentations.start(self.state['id'], self.link)
+                await relay.frame()  # present
+                await self.say(relay, 7, hello('Eek'))
+                # A coordinate too big for a float, which math.isfinite raises on.
+                await self.say(relay, 7, pointer({**AT, 'view': {'x': 10 ** 400, 'y': 1}}))
+                await self.say(relay, 7, ping({'page': 'index.html', 'spot': {'type': 'point', 'x': 10 ** 400,
+                                                                              'y': 0.5}}))
+                # And a defect past the checks: the message is dropped, not the connection.
+                heard = presentations.Presentation.heard
+
+                def flawed(presentation, sender, data):
+                    if sender == 9:
+                        raise RuntimeError('a defect')
+                    heard(presentation, sender, data)
+
+                with patch.object(presentations.Presentation, 'heard', flawed):
+                    await self.say(relay, 9, hello('Bee'))
+                    await self.say(relay, 7, ping())
+                    seen = Seen()
+                    await self.visitors_see(relay, seen, lambda: seen.pings)
+                self.assertEqual((seen.names(), seen.pings), ([(7, 'Eek')], [(7, ELSEWHERE)]))
+                self.assertEqual(relay.connections, 1)
+                self.assertIs(provider._ws, presentations._presentations[self.link].socket)
+                await self.stop_provider(task)
+
+        self.run_async(scenario())
+
+
+class SealerTests(unittest.TestCase):
+    def test_seals_running_at_once_never_share_a_counter(self):
+        # A seal a cancelled caller left running in its thread must not take
+        # the counter the next one takes.
+        import threading
+        sealer = P.Sealer(LINK_KEY, LINK_ID, session=bytes(8), piece=96)
+        real = P.seal_pieces
+        started = threading.Barrier(2, timeout=5)
+
+        def slow(key, link, session, counter, deflated, piece):
+            try:
+                started.wait()
+            except threading.BrokenBarrierError:
+                pass  # the other seal waits for this one's lock: it has its own counter
+            return real(key, link, session, counter, deflated, piece)
+
+        results = []
+        with patch.object(P, 'seal_pieces', side_effect=slow):
+            threads = [threading.Thread(target=lambda n=n: results.append(
+                sealer.seal_deflated(P.deflate({'events': [{'k': 'end', 'n': n}]})))) for n in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(10)
+        counters = [P.open_piece(sealer.key, LINK_ID, piece)[1] for pieces in results for piece in pieces]
+        self.assertEqual(sorted(counters), list(range(len(counters))))
+        self.assertEqual(sealer.counter, len(counters))
+
+
+class HugeNumberTests(unittest.TestCase):
+    def test_a_number_too_big_for_a_float_is_refused_not_raised_on(self):
+        from imprint.artifacts import anchors
+        self.assertFalse(anchors.valid({'type': 'point', 'x': 10 ** 400, 'y': 0.5}))
+        self.assertFalse(anchors.valid({'type': 'point', 'x': 0.5, 'y': -10 ** 400}))
+        self.assertTrue(anchors.valid({'type': 'point', 'x': 1, 'y': 0}))
+        self.assertFalse(demos._number(10 ** 400))
+        self.assertFalse(demos._number(2 ** 53))
+        self.assertTrue(demos._number(1_765_000_000_000))
+        self.assertFalse(demos._number(float('nan')))
+
 
 class FollowApiTests(ArtifactsTestCase):
     def setUp(self):
