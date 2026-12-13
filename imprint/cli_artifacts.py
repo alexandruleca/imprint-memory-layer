@@ -2,7 +2,7 @@
 
 Usage:
     python -m imprint.cli_artifacts [list] [--project P] [--kind K] [--tag T] [--text T] [--json]
-    python -m imprint.cli_artifacts show ARTIFACT [--version V] [--json]
+    python -m imprint.cli_artifacts show ARTIFACT [--version V] [--json]   (with its Comments)
     python -m imprint.cli_artifacts open ARTIFACT [--version V]
     python -m imprint.cli_artifacts export ARTIFACT [--version V] --to PATH
     python -m imprint.cli_artifacts delete ARTIFACT [--yes]
@@ -27,7 +27,7 @@ import zipfile
 from pathlib import Path
 
 from . import artifacts, workspace_policy
-from .artifacts import files as artifact_files, links as artifact_links
+from .artifacts import anchors, files as artifact_files, links as artifact_links
 from .tasks.actors import label
 
 
@@ -61,7 +61,8 @@ def _parser() -> argparse.ArgumentParser:
                          help='Only this Kind')
     listing.add_argument('--tag', help='Only Artifacts with this tag')
     listing.add_argument('--text', help='Only Artifacts whose id, title, description, project or tags hold this')
-    commands.add_parser('show', parents=[common, versioned], help='One Artifact, a Version of it and its history')
+    commands.add_parser('show', parents=[common, versioned],
+                        help='One Artifact, a Version of it, its history and its Comments')
     commands.add_parser('open', parents=[common, versioned], help='Open it in the dashboard in your browser')
     export = commands.add_parser('export', parents=[common, versioned],
                                  help="Write a Version's files into a folder, or a zip when the path ends in .zip")
@@ -156,7 +157,34 @@ def _show_text(state: dict, shown: dict, workspace: str) -> str:
     lines += ['', f"History ({len(state['versions'])} Version{'s' if len(state['versions']) != 1 else ''}, "
                   'oldest first):']
     lines += [_history_line(version, shown, device, state) for version in state['versions']]
+    lines += _comments_text(state)
     return '\n'.join(lines)
+
+
+def _comment_by(comment: dict) -> str:
+    author = comment['author']
+    if author['kind'] == 'visitor':
+        return f"visitor {author['name']!r} via a Public link (unverified)"
+    return 'you'
+
+
+def _comments_text(state: dict) -> list[str]:
+    """The Artifact's Comments (ADR 0417), open ones first, each with its
+    Version, spot and text."""
+    found = state.get('comments') or []
+    if not found:
+        return []
+    numbers = {version['id']: version['number'] for version in state['versions']}
+    opened = sum(1 for comment in found if comment['state'] == 'open')
+    lines = ['', f"Comments ({opened} open, {len(found) - opened} resolved):"]
+    for comment in sorted(found, key=lambda c: (c['state'] != 'open', c['at'])):
+        marks = [comment['state']]
+        if comment['addressed']:
+            marks.append('addressed by ' + ', '.join(f"v{item['number']}" for item in comment['addressed']))
+        lines.append(f"  {comment['id']}  v{numbers.get(comment['version'], '?'):<3} {_when(comment['at'])} · "
+                     f"{_comment_by(comment)} · {anchors.describe(comment['pin'])} [{', '.join(marks)}]")
+        lines += [f"      {line}" for line in comment['text'].splitlines()]
+    return lines
 
 
 # ── Commands ──

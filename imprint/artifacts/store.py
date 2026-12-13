@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .. import config, event_clock
 from ..sqlite_wal import enable_wal
-from .state import fold
+from .state import COMMENT_ACTORS, fold
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +57,23 @@ CREATE TABLE IF NOT EXISTS refs (
     artifact TEXT NOT NULL,
     PRIMARY KEY (sha, artifact)
 );
+CREATE TABLE IF NOT EXISTS comments (
+    id       TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    version  TEXT NOT NULL,
+    session  TEXT,
+    state    TEXT NOT NULL,
+    at       REAL NOT NULL,
+    PRIMARY KEY (artifact, id)
+);
+CREATE INDEX IF NOT EXISTS comments_by_id ON comments (id);
+CREATE INDEX IF NOT EXISTS comments_by_session ON comments (session, state);
+CREATE TABLE IF NOT EXISTS comment_notices (
+    session TEXT NOT NULL,
+    key     TEXT NOT NULL,
+    at      REAL NOT NULL,
+    PRIMARY KEY (session, key)
+);
 """ + event_clock.CLOCK_TABLE
 
 
@@ -70,6 +87,14 @@ def workspace_name(workspace: str | None) -> str:
     return name
 
 
+# Event kinds each release of the fold began to read, by the store's
+# ``user_version`` that release brings. An older release kept such events
+# from paired devices as they came, unread; once a store's version is
+# behind, the Artifacts that hold them are projected again, once.
+_FOLD_READS = {1: frozenset(COMMENT_ACTORS)}
+FOLD_VERSION = max(_FOLD_READS)
+
+
 def _open(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=10, isolation_level=None)
@@ -77,7 +102,32 @@ def _open(path: Path) -> sqlite3.Connection:
     enable_wal(conn, 10)
     conn.execute('PRAGMA busy_timeout=10000')
     conn.executescript(_SCHEMA)
+    if conn.execute('PRAGMA user_version').fetchone()[0] < FOLD_VERSION:
+        try:
+            _fold_again(conn)
+        except sqlite3.OperationalError as error:  # another process held the store too long: the next open does it
+            log.warning('Artifacts store %s: could not project older events again yet: %s', path, error)
     return conn
+
+
+def _fold_again(conn: sqlite3.Connection) -> None:
+    """Project again the Artifacts holding events an older release of the
+    fold did not read (``_FOLD_READS``), then record the fold's version.
+    Another process that got there first leaves nothing to do."""
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        held = conn.execute('PRAGMA user_version').fetchone()[0]
+        kinds = sorted(set().union(*(reads for version, reads in _FOLD_READS.items() if version > held)))
+        if kinds:
+            marks = ', '.join('?' * len(kinds))
+            for row in conn.execute(f'SELECT DISTINCT artifact FROM events WHERE kind IN ({marks}) ORDER BY artifact',
+                                    kinds).fetchall():
+                project(conn, row['artifact'])
+            conn.execute(f'PRAGMA user_version = {FOLD_VERSION}')
+    except BaseException:
+        conn.execute('ROLLBACK')
+        raise
+    conn.execute('COMMIT')
 
 
 @contextmanager
@@ -157,9 +207,27 @@ def project(conn: sqlite3.Connection, artifact: str, released: set[str] | None =
         conn.execute('INSERT INTO artifacts (uid, id, state) VALUES (?, ?, ?) '
                      'ON CONFLICT (uid) DO UPDATE SET id = excluded.id, state = excluded.state',
                      (artifact, state['id'], json.dumps(state, ensure_ascii=False)))
+    _project_comments(conn, artifact, state)
     if released is not None:
         released.update(before - needed)
     return state
+
+
+def _project_comments(conn: sqlite3.Connection, artifact: str, state: dict) -> None:
+    """The Artifact's Comments as rows (ADR 0417): what draws new ids and
+    what the notice registry asks, without reading every state. ``session``
+    is the agent session that published the Version a Comment is on;
+    ``state`` is ``open``, ``addressed`` (open, and a Version addresses it)
+    or ``resolved``."""
+    conn.execute('DELETE FROM comments WHERE artifact = ?', (artifact,))
+    if state.get('deleted'):
+        return
+    sessions = {version['id']: version['by'].get('session') if version['by'].get('kind') == 'agent' else None
+                for version in state.get('versions') or []}
+    conn.executemany('INSERT INTO comments (id, artifact, version, session, state, at) VALUES (?, ?, ?, ?, ?, ?)',
+                     [(comment['id'], artifact, comment['version'], sessions.get(comment['version']),
+                       comment['state'] if comment['state'] == 'resolved' or not comment['addressed'] else 'addressed',
+                       comment['at']) for comment in state.get('comments') or []])
 
 
 def remove_unneeded(workspace: str, candidates: set[str]) -> None:

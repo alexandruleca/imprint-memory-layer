@@ -8,7 +8,7 @@ import re
 import uuid
 
 from ..tasks.actors import USER, _actor
-from . import files as F
+from . import comments as C, files as F
 from .state import version_of
 from .store import append, artifact_ref, draw_id, draw_version_id, put_file, project, remove_unneeded, state_of, \
     reading, uid_of, workspace_name, writing
@@ -216,9 +216,10 @@ def create(*, title: str, description: str, files: dict | None = None, paths: di
 
 def publish(artifact: str, *, base: str, files: dict | None = None, paths: dict | None = None, entry: str = '',
             kind: str = '', note: str = '', task: str | None = None, roots: list[str] | None = None,
-            actor: dict | None = None, workspace: str | None = None) -> dict:
+            resolves=None, actor: dict | None = None, workspace: str | None = None) -> dict:
     """A new Version made from ``base``, which must be the latest: the files
-    given are added or replaced, a None removes one, the rest carry over."""
+    given are added or replaced, a None removes one, the rest carry over.
+    ``resolves`` names the Comments it addresses (ADR 0417)."""
     ws = workspace_name(workspace)
     actor = _agent_or_user(actor)
     incoming = _incoming(files, paths, roots or [])
@@ -232,18 +233,20 @@ def publish(artifact: str, *, base: str, files: dict | None = None, paths: dict 
         _check_base(state, base)
         current = version_of(state, None)
         note = _note(note, state['number'] + 1)
+        addressed = C.addressed(state, resolves, actor)
         fields, added = _build(current['files'], incoming, entry, kind or '', current, ws)
-        _version_event(conn, uid, state, fields, added, note=note, task=task, actor=actor, workspace=ws)
+        made = _version_event(conn, uid, state, fields, added, note=note, task=task, actor=actor, workspace=ws)
+        C.record_addressed(conn, uid, addressed, made['data']['version'], actor)
         state = project(conn, uid, released)
     remove_unneeded(ws, released)
     return state
 
 
 def edit(artifact: str, *, base: str, path: str = '', edits: list[dict] | None = None, note: str = '',
-         task: str | None = None, actor: dict | None = None, workspace: str | None = None) -> dict:
+         task: str | None = None, resolves=None, actor: dict | None = None, workspace: str | None = None) -> dict:
     """A new Version with find-and-replace edits applied to one text file of
     ``base``, in order; each ``old`` must occur exactly once when its turn
-    comes."""
+    comes. ``resolves`` names the Comments it addresses (ADR 0417)."""
     ws = workspace_name(workspace)
     actor = _agent_or_user(actor)
     if not edits:
@@ -252,6 +255,7 @@ def edit(artifact: str, *, base: str, path: str = '', edits: list[dict] | None =
         uid = uid_of(conn, artifact)
         state = state_of(conn, uid)
         _check_base(state, base)
+        C.addressed(state, resolves, actor)
         current = version_of(state, None)
         target = F.clean_path(path) if path else current['entry']
         item = next((f for f in current['files'] if f['path'] == target), None)
@@ -274,9 +278,11 @@ def edit(artifact: str, *, base: str, path: str = '', edits: list[dict] | None =
     with writing(ws) as conn:
         state = state_of(conn, uid_of(conn, artifact))
         _check_base(state, base)  # nobody published while the edit was scanned
+        addressed = C.addressed(state, resolves, actor)
         current = version_of(state, None)
         fields, added = _build(current['files'], changed, '', '', current, ws)
-        _version_event(conn, uid, state, fields, added, note=note, task=task, actor=actor, workspace=ws)
+        made = _version_event(conn, uid, state, fields, added, note=note, task=task, actor=actor, workspace=ws)
+        C.record_addressed(conn, uid, addressed, made['data']['version'], actor)
         state = project(conn, uid, released)
     remove_unneeded(ws, released)
     return state

@@ -15,7 +15,7 @@ from unittest.mock import DEFAULT, patch
 from fastapi.testclient import TestClient
 
 from imprint import artifacts
-from imprint.artifacts import origin, render
+from imprint.artifacts import anchors, origin, render
 
 from dashboard_client import dashboard_client
 from test_artifacts import AGENT, DESCRIPTION, PNG, ArtifactsTestCase
@@ -363,3 +363,66 @@ class ApiTests(ArtifactsTestCase):
                     response = anyone.request(method, path, headers={**headers, **dict(secret)})
                     self.assertEqual(response.status_code, 403, response.text)
         self.assertEqual(len(artifacts.listing()), 1)
+
+
+PIN_PAGE = ('<!DOCTYPE html><html><head><title>Plans</title></head><body><main><h1>Plans</h1></main></body></html>')
+PIN_NOTES = '# Launch notes\n\nWe ship on **Monday**.\n'
+
+
+class PinToolTests(ArtifactsTestCase):
+    """The Artifact origin adds the pin tool to an entry page only when the
+    dashboard asks (ADRs 0407, 0417)."""
+
+    def get(self, state, name, query=''):
+        path = f'/{origin.TOKEN}/default/{state["id"]}/{state["latest"]}/{name}'
+        return origin.respond('GET', path, query, '127.0.0.1:8421', '127.0.0.1')
+
+    def test_the_pin_tool_is_added_only_on_request_and_the_policy_stays(self):
+        page = self.make(files={'index.html': PIN_PAGE, 'other.html': '<p>x</p>', 'app.js': 'var a;'})
+        plain = self.get(page, 'index.html')
+        pinned = self.get(page, 'index.html', 'pin')
+        self.assertEqual(plain[1], PIN_PAGE.encode())
+        self.assertEqual(dict(plain[2])['Content-Security-Policy'], dict(pinned[2])['Content-Security-Policy'])
+        script = origin.pin_script()
+        tool = b'<script data-kind="page">' + script + b'</script>'
+        self.assertEqual(pinned[1], PIN_PAGE.encode().replace(b'</body>', tool + b'</body>'))
+        # Only the entry page, and never another file of the Version.
+        self.assertEqual(self.get(page, 'other.html', 'pin')[1], b'<p>x</p>')
+        self.assertEqual(self.get(page, 'app.js', 'pin')[1], b'var a;')
+        # A page without a body gets it at its end; the script is ASCII and closes no tag early.
+        bare = self.make(files={'index.html': '<h1>Hi</h1>'})
+        self.assertTrue(self.get(bare, 'index.html', 'pin')[1].endswith(tool))
+        self.assertTrue(script.isascii())
+        self.assertNotIn(b'</script', script.lower())
+        self.assertNotIn(b'<!--', script)
+
+    def test_every_kinds_viewer_page_gets_it_with_its_kind(self):
+        for name, data, kind in (('notes.md', PIN_NOTES, 'document'), ('flow.mmd', 'graph TD; a-->b', 'diagram'),
+                                 ('main.py', 'print(1)\n', 'code'), ('logo.svg', '<svg xmlns="x"/>', 'svg'),
+                                 ('shot.png', None, 'image')):
+            with self.subTest(kind=kind):
+                state = self.picture() if data is None else self.make(files={name: data})
+                status, body, _ = self.get(state, name, 'view&pin')
+                self.assertEqual(status, 200)
+                self.assertIn(f'<script data-kind="{kind}">'.encode(), body)
+                self.assertNotIn(b'data-kind', self.get(state, name, 'view')[1])
+
+    def picture(self):
+        import tempfile
+        from pathlib import Path
+        folder = tempfile.mkdtemp()
+        (Path(folder) / 'shot.png').write_bytes(PNG)
+        return self.make(files=None, paths={'shot.png': str(Path(folder) / 'shot.png')}, roots=[folder])
+
+    def test_the_pin_script_reads_whitespace_and_context_as_the_server_does(self):
+        # The browser runs pin.js in the dashboard's Playwright suite (artifact-comments.spec.ts).
+        script = origin.pin_script().decode()
+        escapes = r'\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+        self.assertIn(f'var SPACE = /[{escapes}]/;', script)
+        for code in (0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680, *range(0x2000, 0x200b), 0x2028, 0x2029,
+                     0x202f, 0x205f, 0x3000, 0xfeff):
+            self.assertEqual(anchors.collapse(f'a{chr(code)}{chr(code)}b'), 'a b', hex(code))
+        for code in (0x1c, 0x85, 0x200b):  # Python's \s would take these; the script does not
+            self.assertEqual(anchors.collapse(f'a{chr(code)}b'), f'a{chr(code)}b', hex(code))
+        self.assertIn(f'var CONTEXT = {anchors.CONTEXT};', script)
+        self.assertIn(f'var QUOTE_CHARS = {anchors.QUOTE_CHARS};', script)

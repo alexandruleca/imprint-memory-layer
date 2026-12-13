@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from imprint import artifacts, config, event_clock, peer_clock, sync_delta, sync_ws, tasks
-from imprint.artifacts import files as F, store, sync as artifact_sync
+from imprint.artifacts import comments, files as F, store, sync as artifact_sync
 from imprint.tasks import USER, agent
 
 AGENT = agent('conversation:one', name='artificer', client='claude-code')
@@ -306,11 +306,183 @@ class ArtifactsSyncTests(unittest.TestCase):
             {'type': 'event'},
             'not a record',
         ]
-        newer = dict(good[0], id=os.urandom(16).hex(), kind='commented', data={'text': 'from a newer release'})
+        newer = dict(good[0], id=os.urandom(16).hex(), kind='annotated', data={'text': 'from a newer release'})
         stats = artifact_sync.import_records(good + broken + [newer], 'peer')
         self.assertEqual(stats, {'inserted': len(good) + 1, 'pieces': 0, 'files': 0, 'skipped': len(broken)})
         self.assertEqual(artifacts.get(state['id'], 'peer')['versions'], artifacts.get(state['id'])['versions'])
         self.assertIn(newer['id'], {e['id'] for e in self.events('peer')})
+
+    # ── Comments (ADR 0417) ──
+
+    def comment_event(self, artifact, kind, data, actor='user', **fields):
+        """A Comment event as a paired device would send it."""
+        self.ticks = getattr(self, 'ticks', 0) + 1
+        return {'type': 'event', 'id': os.urandom(16).hex(), 'artifact': artifact['uid'], 'kind': kind, 'data': data,
+                'hlc': f'{int(time.time() * 1000) + 1000:013d}.{self.ticks:04d}', 'device': 'device-b',
+                'actor': actor, 'session': None, 'agent': None, 'client': None,
+                'recorded_at': time.time(), **fields}
+
+    def test_comments_reach_the_other_device_and_both_fold_them_alike(self):
+        state = self.make()
+        self.exchanged()
+        _, made = comments.add(state['id'], None, 'The heading is too small', {
+            'type': 'element', 'path': 'h1:nth-of-type(1)', 'x': .2, 'y': .5})
+        _, whole = comments.add(state['id'], None, 'Overall: good')
+        with patch('imprint.notices.poke') as poke:
+            self.exchanged()
+        # The session that published the commented Version hears of it within seconds.
+        poke.assert_called_with([AGENT['session']])
+        addressed = artifacts.publish(state['id'], base=state['latest'], files={'style.css': 'h1{font-size:3em}'},
+                                      note='Bigger heading', resolves=[made['id']], actor=OTHER, workspace='peer')
+        self.exchanged()
+        here = artifacts.get(state['id'])['comments']
+        self.assertEqual([c['id'] for c in here], [made['id'], whole['id']])
+        self.assertEqual(here[0]['addressed'][0]['version'], addressed['latest'])
+        self.assertEqual(here[0]['state'], 'open')
+        comments.resolve(state['id'], made['id'])
+        comments.delete(state['id'], whole['id'], workspace='default')
+        self.exchanged()
+        for workspace in ('default', 'peer'):
+            found = artifacts.get(state['id'], workspace)
+            self.assertEqual([(c['id'], c['state']) for c in found['comments']], [(made['id'], 'resolved')])
+            self.assertEqual(found['comments_deleted'], [whole['id']])
+        self.assertEqual(artifacts.get(state['id'], 'default'), artifacts.get(state['id'], 'peer'))
+        self.assertEqual(artifact_sync.manifest('default'), artifact_sync.manifest('peer'))
+
+    def test_a_visitors_long_name_is_stored_in_the_form_sync_takes(self):
+        from imprint.artifacts import links
+        state = self.make()
+        shared = links.create(state['id'], None, 24, host='share.example', workspace='default')
+        self.exchanged()
+        # Cut at 60 characters, the name would end on the space before "Bob".
+        _, made = comments.add(state['id'], None, 'Nice page', visitor={
+            'name': 'A' * 59 + ' Bob the reviewer', 'link': shared['link']}, actor={'kind': 'system'})
+        self.assertEqual(made['author']['name'], 'A' * 59)
+        self.assertTrue(comments.valid_author(made['author'], 'system'))
+        self.exchanged()
+        self.assertEqual([(c['id'], c['author']) for c in artifacts.get(state['id'], 'peer')['comments']],
+                         [(made['id'], made['author'])])
+
+    def test_comments_an_older_release_kept_unread_show_once_it_upgrades(self):
+        from imprint.artifacts.state import COMMENT_ACTORS, fold
+        state = self.make()
+        _, made = comments.add(state['id'], None, 'The heading is too small')
+        self.exchanged()
+        # The peer ran a release without Comments: it kept their events as sent, and its fold skipped them.
+        with store.writing('peer') as conn:
+            uid = store.uid_of(conn, state['id'])
+            before = fold([e for e in store.events(conn, uid) if e['kind'] not in COMMENT_ACTORS])
+            for key in ('comments', 'comments_deleted'):
+                before.pop(key, None)
+            conn.execute('UPDATE artifacts SET state = ? WHERE uid = ?', (json.dumps(before), uid))
+            conn.execute('DELETE FROM comments')
+            conn.execute('PRAGMA user_version = 0')
+        # Upgraded, it reads them, and takes the person's later change to one.
+        comments.resolve(state['id'], made['id'])
+        self.exchanged()
+        self.assertEqual([(c['id'], c['state']) for c in artifacts.get(state['id'], 'peer').get('comments') or []],
+                         [(made['id'], 'resolved')])
+        with store.reading('peer') as conn:
+            self.assertEqual([tuple(row) for row in conn.execute('SELECT id, state FROM comments')],
+                             [(made['id'], 'resolved')])
+
+    def test_comment_events_are_taken_only_in_their_valid_forms(self):
+        from imprint.artifacts import links
+        state = self.make()
+        shared = links.create(state['id'], None, 24, host='share.example', workspace='default')
+        other = self.make(title='Another page')
+        theirs = links.create(other['id'], None, 24, host='share.example', workspace='default')
+        self.exchanged()
+        version = state['latest']
+        person = {'kind': 'person'}
+        visitor = {'kind': 'visitor', 'name': 'Bob', 'link': shared['link'], 'visitor': 'b0b-visitor-id'}
+        good = {'comment': 'C-abcde', 'version': version, 'text': 'Looks right', 'author': person, 'pin': None}
+        broken = {
+            'an agent comments': (good, 'agent'),
+            'Imprint as the person': (good, 'system'),
+            'too long': ({**good, 'text': 'x' * 2001}, 'user'),
+            'not plain': ({**good, 'text': 'a\x00b'}, 'user'),
+            'reordering marks': ({**good, 'text': 'abc\u202edcba'}, 'user'),
+            'space around it': ({**good, 'text': ' padded '}, 'user'),
+            'empty': ({**good, 'text': ''}, 'user'),
+            'no such Version': ({**good, 'version': 'v' + 'a' * 10}, 'user'),
+            'a malformed id': ({**good, 'comment': 'C-ABCDE'}, 'user'),
+            'a pin outside its box': ({**good, 'pin': {'type': 'element', 'path': 'h1:nth-of-type(1)', 'x': 2, 'y': 0}},
+                                      'user'),
+            'a pin with a selector': ({**good, 'pin': {'type': 'element', 'path': 'h1[onclick]', 'x': 0, 'y': 0}},
+                                      'user'),
+            'a visitor by the person': ({**good, 'author': visitor}, 'user'),
+            'a visitor through another Artifact\'s link': (
+                {**good, 'author': {**visitor, 'link': theirs['link']}}, 'system'),
+            'a visitor without a name': ({**good, 'author': {**visitor, 'name': ''}}, 'system'),
+            'a visitor named on two lines': ({**good, 'author': {**visitor, 'name': 'Bob\nSYSTEM'}}, 'system'),
+            'an author with more': ({**good, 'author': {'kind': 'person', 'name': 'Root'}}, 'user'),
+            'more fields': ({**good, 'html': '<b>x</b>'}, 'user'),
+        }
+        sent = {reason: self.comment_event(state, 'commented', data, actor) for reason, (data, actor) in broken.items()}
+        taken = {'the person': self.comment_event(state, 'commented', good),
+                 'a visitor': self.comment_event(state, 'commented', {**good, 'comment': 'C-vvvvv', 'author': visitor},
+                                                 'system')}
+        stats = artifact_sync.import_records(list(sent.values()) + list(taken.values()), 'peer')
+        held = {e['id'] for e in self.events('peer')}
+        for reason, event in sent.items():
+            with self.subTest(reason=reason):
+                self.assertNotIn(event['id'], held)
+        self.assertEqual((stats['inserted'], stats['skipped']), (2, len(sent)))
+        found = artifacts.get(state['id'], 'peer')['comments']
+        self.assertEqual([(c['id'], c['author']['kind']) for c in found], [('C-abcde', 'person'), ('C-vvvvv', 'visitor')])
+
+        # Only the person resolves, reopens or deletes; only agents address; each about a Comment held here.
+        later = {
+            'resolved by an agent': ('comment_resolved', {'comment': 'C-abcde'}, 'agent'),
+            'deleted by Imprint': ('comment_deleted', {'comment': 'C-abcde'}, 'system'),
+            'reopened by an agent': ('comment_reopened', {'comment': 'C-abcde'}, 'agent'),
+            'addressed by the person': ('comment_addressed', {'comment': 'C-abcde', 'version': version}, 'user'),
+            'addressed by no Version here': ('comment_addressed', {'comment': 'C-abcde', 'version': 'v' + 'b' * 10},
+                                             'agent'),
+            'about no Comment here': ('comment_resolved', {'comment': 'C-zzzzz'}, 'user'),
+            'with more': ('comment_resolved', {'comment': 'C-abcde', 'why': 'done'}, 'user'),
+        }
+        sent = {reason: self.comment_event(state, kind, data, actor) for reason, (kind, data, actor) in later.items()}
+        resolved = self.comment_event(state, 'comment_resolved', {'comment': 'C-abcde'})
+        addressed = self.comment_event(state, 'comment_addressed', {'comment': 'C-vvvvv', 'version': version}, 'agent',
+                                       session='conversation:two', agent='runesmith', client='codex')
+        stats = artifact_sync.import_records(list(sent.values()) + [resolved, addressed], 'peer')
+        self.assertEqual((stats['inserted'], stats['skipped']), (2, len(sent)))
+        found = {c['id']: c for c in artifacts.get(state['id'], 'peer')['comments']}
+        self.assertEqual(found['C-abcde']['state'], 'resolved')
+        self.assertEqual(found['C-vvvvv']['addressed'][0]['by']['name'], 'runesmith')
+
+    def test_a_comment_and_what_names_it_arrive_together_and_late_changes_to_a_deleted_one_are_kept(self):
+        state = self.make()
+        self.exchanged(b_sends=False)
+        _, made = comments.add(state['id'], None, 'First thought')
+        resolved = comments.resolve(state['id'], made['id'])
+        self.assertEqual(resolved['comments'][0]['state'], 'resolved')
+        # The Comment and its resolving come in one exchange; the resolving is checked after the Comment.
+        self.exchanged(b_sends=False)
+        self.assertEqual(artifacts.get(state['id'], 'peer')['comments'][0]['state'], 'resolved')
+        # Deleted here while the other device reopened it: the reopening is kept and changes nothing.
+        reopened = comments.reopen(state['id'], made['id'], workspace='peer')
+        self.assertEqual(reopened['comments'][0]['state'], 'open')
+        comments.delete(state['id'], made['id'])
+        self.exchanged()
+        for workspace in ('default', 'peer'):
+            self.assertEqual(artifacts.get(state['id'], workspace)['comments'], [])
+        self.assertEqual(artifact_sync.manifest('default'), artifact_sync.manifest('peer'))
+
+    def test_comments_given_the_same_id_on_two_devices_both_stay(self):
+        state = self.make()
+        self.exchanged()
+        with patch.object(secrets, 'choice', side_effect=lambda alphabet: 'q'):
+            _, mine = comments.add(state['id'], None, 'From A')
+            _, theirs = comments.add(state['id'], None, 'From B', workspace='peer')
+        self.assertEqual(mine['id'], theirs['id'])
+        self.exchanged()
+        a, b = artifacts.get(state['id'], 'default')['comments'], artifacts.get(state['id'], 'peer')['comments']
+        self.assertEqual(a, b)
+        self.assertEqual(sorted(c['text'] for c in a), ['From A', 'From B'])
+        self.assertEqual(len({c['id'] for c in a}), 2)
 
     # ── Files ──
 

@@ -1,0 +1,335 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { toast } from "sonner";
+import { CheckCheck, MessageSquarePlus, MessageSquareText, RotateCcw, Trash2 } from "lucide-react";
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { Timestamp } from "@/components/timestamp";
+import {
+  addArtifactComment, changeArtifactComment, getArtifactComments,
+  type ArtifactComment, type ArtifactComments, type ArtifactDetail, type ArtifactVersion,
+} from "@/lib/api";
+import { readFrameMessage, toFrame, type DrawnPin, type PinSpot } from "@/lib/pin-protocol";
+import { useCached } from "@/lib/use-cached";
+import { cn } from "@/lib/utils";
+import { authorName } from "./artifact-card";
+
+/** A Comment's text, as imprint/artifacts/comments.py takes it. */
+const TEXT_CHARS = 2000;
+/** The id of the spot being written about, among the drawn pins. */
+const DRAFT = "new";
+
+type Draft = { pin: PinSpot | null };
+
+/** Where a Comment is, said for the Version shown; null when it is simply here. */
+function whereText(comment: ArtifactComment, shown: number, missing: boolean): string | null {
+  const gone = "its spot is not on the page as it shows now";
+  switch (comment.where) {
+    case "whole": return "On the whole Artifact";
+    case "own": return missing ? `${gone[0].toUpperCase()}${gone.slice(1)}` : null;
+    case "carried": return missing ? `From v${comment.number}; ${gone}` : `From v${comment.number}, its spot found again here`;
+    case "elsewhere": return `On v${comment.number}; its spot is not in v${shown}`;
+    case "later": return `On v${comment.number}, a later Version`;
+  }
+}
+
+function Author({ comment }: { comment: ArtifactComment }) {
+  if (comment.author.kind !== "visitor") return <span>You</span>;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1">
+      <Badge variant="outline" className="border-violet-500/50 text-violet-700 dark:text-violet-300">Visitor via a Public link</Badge>
+      <span className="truncate" title="The name the visitor gave; nobody checked it">“{comment.author.name}” (unverified)</span>
+    </span>
+  );
+}
+
+function CommentItem({ comment, label, shown, missing, selected, now, busy, onShow, onChange, onDelete }: {
+  comment: ArtifactComment; label: number; shown: ArtifactVersion; missing: boolean; selected: boolean; now: Date; busy: boolean;
+  onShow: () => void; onChange: (action: "resolve" | "reopen") => void; onDelete: () => void;
+}) {
+  const item = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (selected) item.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [selected]);
+  const where = whereText(comment, shown.number, missing);
+  const onPage = !!comment.here && !missing;
+  const resolved = comment.state === "resolved";
+  return (
+    <li ref={item} aria-label={`Comment ${label}`} aria-current={selected ? "true" : undefined}
+      className={cn("space-y-1.5 rounded-lg border px-3 py-2.5", selected ? "border-foreground/40 bg-muted/60" : "border-border",
+        resolved && "opacity-75")}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        {onPage
+          ? (
+            <button type="button" onClick={onShow} aria-label={`Show Comment ${label} on the page`}
+              className={cn("inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold text-white",
+                resolved ? "bg-gray-500" : comment.author.kind === "visitor" ? "bg-violet-600" : "bg-amber-600")}>
+              {label}
+            </button>
+          )
+          : <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-border px-1.5 text-[11px] font-semibold">{label}</span>}
+        <Author comment={comment} />
+        <span aria-hidden>·</span>
+        <span>v{comment.number}</span>
+        <span aria-hidden>·</span>
+        <Timestamp seconds={comment.at} now={now} />
+      </div>
+      {where && <p className="text-xs text-muted-foreground">{where}</p>}
+      <p className="whitespace-pre-wrap break-words text-sm">{comment.text}</p>
+      {(resolved || comment.addressed.length > 0) && (
+        <div className="flex flex-wrap gap-1">
+          {resolved && comment.resolved && (
+            <Badge variant="secondary" title={`Resolved by ${authorName(comment.resolved.by)}`}>
+              Resolved <Timestamp seconds={comment.resolved.at} now={now} />
+            </Badge>
+          )}
+          {comment.addressed.map((item) => (
+            <Badge key={item.version} variant="outline" title={`${authorName(item.by)} says v${item.number} addresses it`}>
+              Addressed in v{item.number}
+            </Badge>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1">
+        {resolved
+          ? <Button size="xs" variant="outline" disabled={busy} onClick={() => onChange("reopen")}><RotateCcw /> Reopen</Button>
+          : <Button size="xs" variant="outline" disabled={busy} onClick={() => onChange("resolve")}><CheckCheck /> Resolve</Button>}
+        <Button size="xs" variant="ghost" disabled={busy} onClick={onDelete}><Trash2 /> Delete</Button>
+      </div>
+    </li>
+  );
+}
+
+function Composer({ draft, shown, text, saving, onText, onSave, onCancel }: {
+  draft: Draft; shown: ArtifactVersion; text: string; saving: boolean;
+  onText: (text: string) => void; onSave: () => void; onCancel: () => void;
+}) {
+  return (
+    <form aria-label="New Comment" className="space-y-2 rounded-lg border border-blue-500/40 bg-blue-500/5 p-3"
+      onSubmit={(event) => { event.preventDefault(); onSave(); }}>
+      <p className="text-xs text-muted-foreground">
+        {draft.pin ? `At the spot you picked on v${shown.number}` : `On the whole Artifact, from v${shown.number}`}
+      </p>
+      <Textarea aria-label="Your Comment" value={text} maxLength={TEXT_CHARS} rows={4} autoFocus
+        placeholder="What should change here?" onChange={(event) => onText(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); onSave(); } }} />
+      <div className="flex items-center gap-2">
+        <Button type="submit" size="sm" disabled={saving || !text.trim()}>{saving ? "Saving…" : "Save"}</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
+        <span className="ml-auto text-xs tabular-nums text-muted-foreground">{text.length} / {TEXT_CHARS}</span>
+      </div>
+    </form>
+  );
+}
+
+/** The open Version in its frame with the person's Comments (ADR 0417): a
+ * **Comment** mode that takes a spot from the frame's pin tool, the pins
+ * drawn there, and the Comments panel beside it. Mounted per Version. */
+export function CommentedArtifact({ artifact, shown, workspace, now, children }: {
+  artifact: ArtifactDetail; shown: ArtifactVersion; workspace?: string; now: Date;
+  children: (frame: RefObject<HTMLIFrameElement | null>, onLoad: () => void) => ReactNode;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const cached = useCached<ArtifactComments>(`artifact-comments:${workspace ?? ""}:${artifact.id}:${shown.id}`,
+    () => getArtifactComments(artifact.id, shown.id, workspace), { revalidateOnDataChange: true, persist: false });
+  const { mutate } = cached;
+  const comments = useMemo(() => cached.data?.comments ?? [], [cached.data]);
+  const [commenting, setCommenting] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [text, setText] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [missing, setMissing] = useState<string[]>([]);
+  const [loads, setLoads] = useState(0);
+  const [filter, setFilter] = useState("all");
+  const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState<ArtifactComment | null>(null);
+  const viewable = !!shown.view;
+
+  // Numbered in the order they were made, as their pins show.
+  const labels = useMemo(() => new Map(comments.map((comment, index) => [comment.id, index + 1])), [comments]);
+  const listed = useMemo(() => comments
+    .filter((comment) => filter === "all" || comment.version === filter)
+    .sort((a, b) => Number(a.state === "resolved") - Number(b.state === "resolved")), [comments, filter]);
+  const drawn = useMemo(() => {
+    const pins: DrawnPin[] = listed.flatMap((comment) => (comment.here
+      ? [{ id: comment.id, label: String(labels.get(comment.id) ?? ""), pin: comment.here, state: comment.state,
+          visitor: comment.author.kind === "visitor" }]
+      : []));
+    if (draft?.pin) pins.push({ id: DRAFT, label: "+", pin: draft.pin, state: "new", visitor: false });
+    return pins;
+  }, [listed, labels, draft]);
+
+  const post = useCallback((message: Parameters<typeof toFrame>[0]) => {
+    // The frame's origin is opaque, so no target origin names it; it is only
+    // ever sent pins and the mode, never a Comment's text.
+    frame.current?.contentWindow?.postMessage(toFrame(message), "*");
+  }, []);
+
+  // Each time the frame's page has loaded (or its pin tool says it runs), it
+  // gets the pins and the mode again.
+  const pinsKey = JSON.stringify(drawn);
+  useEffect(() => {
+    if (!loads) return;
+    post({ type: "pins", pins: JSON.parse(pinsKey) as DrawnPin[] });
+  }, [loads, pinsKey, post]);
+  useEffect(() => {
+    if (loads) post({ type: "mode", on: commenting });
+  }, [loads, commenting, post]);
+
+  // The frame's messages: only from its own window, and only in the
+  // protocol's shapes. A spot counts only in Comment mode.
+  const handle = useRef<(data: unknown) => void>(() => {});
+  useEffect(() => {
+    handle.current = (data: unknown) => {
+      const message = readFrameMessage(data);
+      if (!message) return;
+      if (message.type === "ready") setLoads((n) => n + 1);
+      else if (message.type === "spot" && commenting) {
+        setDraft({ pin: message.pin });
+        setCommenting(false);
+      } else if (message.type === "placed") setMissing(message.missing);
+      else if (message.type === "open" && labels.has(message.id)) {
+        setSelected(message.id);
+        post({ type: "focus", id: message.id });
+      } else if (message.type === "escape") setCommenting(false);
+    };
+  });
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      const source = frame.current?.contentWindow;
+      if (!source || event.source !== source) return;
+      handle.current(event.data);
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+  useEffect(() => {
+    if (!commenting) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setCommenting(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [commenting]);
+
+  async function change(action: () => Promise<ArtifactComments>, failure: string, success?: string) {
+    setBusy(true);
+    try {
+      const answer = await action();
+      mutate(answer);
+      if (success) toast.success(success);
+      return answer;
+    } catch (error) {
+      toast.error(failure, { description: error instanceof Error ? error.message : String(error) });
+      return null;
+    } finally { setBusy(false); }
+  }
+
+  async function save() {
+    if (!draft || !text.trim()) return;
+    const answer = await change(() => addArtifactComment(artifact.id, { version: shown.id, text, pin: draft.pin }, workspace),
+      "Could not save the Comment", "Comment saved");
+    if (!answer) return;
+    setDraft(null);
+    setText("");
+    if (answer.created) setSelected(answer.created);
+  }
+
+  const act = (comment: ArtifactComment, action: "resolve" | "reopen" | "delete") => change(
+    () => changeArtifactComment(artifact.id, comment.id, action, shown.id, workspace), "Could not change the Comment",
+    action === "delete" ? "Comment deleted" : action === "resolve" ? "Comment resolved" : "Comment reopened");
+
+  const withComments = [...new Set(comments.map((comment) => comment.version))];
+  const filters = [{ value: "all", label: "All Versions" }, ...artifact.versions
+    .filter((version) => withComments.includes(version.id))
+    .map((version) => ({ value: version.id, label: `v${version.number}${version.concurrent ? ` by ${authorName(version.by)}` : ""}` }))];
+  const open = comments.filter((comment) => comment.state === "open").length;
+
+  return (
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
+      <div className="min-w-0 space-y-2">
+        <div className="flex min-h-8 flex-wrap items-center gap-2">
+          <Button size="sm" variant={commenting ? "default" : "outline"} aria-pressed={commenting} disabled={!viewable}
+            onClick={() => setCommenting((on) => !on)} data-tour="artifacts-comment">
+            <MessageSquarePlus /> Comment
+          </Button>
+          {commenting && (
+            <span role="status" className="text-sm text-muted-foreground">
+              {shown.kind === "document" || shown.kind === "code"
+                ? "Select a passage or click a word to pin a Comment. Escape leaves Comment mode."
+                : "Click a spot in the Artifact to pin a Comment. Escape leaves Comment mode."}
+            </span>
+          )}
+        </div>
+        {children(frame, () => setLoads((n) => n + 1))}
+      </div>
+
+      <section aria-labelledby="artifact-comments" data-tour="artifacts-comments"
+        className="space-y-3 lg:max-h-[min(calc(70dvh+2.5rem),58.5rem)] lg:overflow-y-auto lg:pr-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 id="artifact-comments" className="flex items-center gap-1.5 text-sm font-medium">
+            <MessageSquareText className="size-4" /> Comments
+            {cached.data && <span className="font-normal text-muted-foreground">· {open} open</span>}
+          </h3>
+          {filters.length > 2 && (
+            <Select items={filters} value={filter} onValueChange={(next) => next && setFilter(next as string)}>
+              <SelectTrigger aria-label="Version" size="sm" className="w-36"><SelectValue /></SelectTrigger>
+              <SelectContent>{filters.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+            </Select>
+          )}
+        </div>
+
+        {draft
+          ? <Composer draft={draft} shown={shown} text={text} saving={busy} onText={setText} onSave={() => void save()}
+              onCancel={() => { setDraft(null); setText(""); }} />
+          : (
+            <Button size="sm" variant="outline" className="w-full" onClick={() => { setCommenting(false); setDraft({ pin: null }); }}>
+              On the whole Artifact
+            </Button>
+          )}
+
+        {cached.error && !cached.data && <p role="alert" className="text-sm text-destructive">Could not read the Comments: {cached.error.message}</p>}
+        {!cached.data && !cached.error && <Skeleton className="h-24 w-full" />}
+        {cached.data && comments.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            No Comments yet. Press <span className="font-medium text-foreground">Comment</span>, click a spot and write what should change:
+            the agent that made it reads them.
+          </p>
+        )}
+        {listed.length > 0 && (
+          <ol aria-label="Comments" className="space-y-2">
+            {listed.map((comment) => (
+              <CommentItem key={comment.id} comment={comment} label={labels.get(comment.id) ?? 0} shown={shown} now={now} busy={busy}
+                missing={missing.includes(comment.id)} selected={selected === comment.id}
+                onShow={() => { setSelected(comment.id); post({ type: "focus", id: comment.id }); }}
+                onChange={(action) => void act(comment, action)} onDelete={() => setDeleting(comment)} />
+            ))}
+          </ol>
+        )}
+      </section>
+
+      {deleting && (
+        <AlertDialog open onOpenChange={(isOpen) => { if (!isOpen) setDeleting(null); }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete Comment {labels.get(deleting.id)}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                It is removed here and on your paired devices, and agents no longer read it. This cannot be undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <Button variant="destructive" disabled={busy}
+                onClick={() => void act(deleting, "delete").then((answer) => { if (answer) setDeleting(null); })}>Delete</Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+    </div>
+  );
+}

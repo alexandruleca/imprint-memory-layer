@@ -211,7 +211,7 @@ test('an Artifact opens in a sandboxed frame from the Artifact origin that reach
   await expect(page).toHaveURL(/\/artifacts\/\?id=A-plans$/);
   const frame = page.locator('iframe');
   await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
-  await expect(frame).toHaveAttribute('src', `${ORIGIN}/default/A-plans/v3a/index.html`);
+  await expect(frame).toHaveAttribute('src', `${ORIGIN}/default/A-plans/v3a/index.html?pin`);
   await expect(frame).toHaveAttribute('title', 'Pricing page, v3');
   const body = page.frameLocator('iframe').locator('body');
   await expect(body).toHaveAttribute('data-ran', 'yes');
@@ -239,7 +239,7 @@ test('the history lists every Version, concurrent ones side by side, and opens, 
 
   await history.getByLabel('Version 1').getByRole('button', { name: 'Open' }).click();
   await expect(page).toHaveURL(/\?id=A-plans&v=v1$/);
-  await expect(page.locator('iframe')).toHaveAttribute('src', `${ORIGIN}/default/A-plans/v1/index.html`);
+  await expect(page.locator('iframe')).toHaveAttribute('src', `${ORIGIN}/default/A-plans/v1/index.html?pin`);
   await expect(page.getByRole('status').filter({ hasText: 'You are looking at v1. The latest is v3.' })).toBeVisible();
   await expect(history.getByLabel('Version 1').getByRole('link', { name: 'Download' }))
     .toHaveAttribute('href', '/api/artifacts/A-plans/versions/v1/download?workspace=default');
