@@ -24,7 +24,7 @@ Imprint reads the four variables once per distribution and keeps them for the li
 The values are keyed by the distribution's name and never dropped while the process runs.
 A change to `WSLENV` or to those variables on Windows reaches Imprint's git when the dashboard server restarts, as it reaches the server's own environment.
 A read that fails is not kept, so the next command reads again.
-The rest of ADR 0398 stands: the person's system and global settings are still read in the checkout for every command and come first, and every invocation still sets the SSH command and askpass program.
+The rest of ADR 0398 stands: the person's system and global settings are still read in the checkout for every command, and every invocation still sets the SSH command and askpass program.
 
 ## Rejected alternatives
 

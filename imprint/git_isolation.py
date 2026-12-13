@@ -486,16 +486,20 @@ NETWORK_PROGRAM_VARS = ('GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_ASKPASS', 'SSH_ASKPAS
 
 
 def _network_programs(entries: list[tuple[str, str, str]], inherited: dict[str, str]) -> dict[str, str]:
-    """Environment choices outrank even configuration read after our snapshot."""
+    """The SSH command and askpass program, in git's own order (``connect.c``
+    and ``prompt.c``; ADR 0424): an ``inherited`` GIT_SSH_COMMAND, else the
+    person's ``core.sshCommand``, else ``inherited`` GIT_SSH, else ``ssh``;
+    GIT_ASKPASS, else ``core.askPass``, else SSH_ASKPASS, else none. Only
+    system and global settings are the person's (ADR 0398). Passed as
+    variables, the choice outranks settings git reads after this snapshot."""
     own = {key: value for scope, key, value in entries if scope in ('system', 'global')
            and key in ('core.sshcommand', 'core.askpass')}
-    ssh = inherited.get('GIT_SSH_COMMAND')
+    ssh = inherited.get('GIT_SSH_COMMAND', own.get('core.sshcommand'))
     if ssh is None:
         executable = inherited.get('GIT_SSH')
         ssh = shlex.quote(executable) if executable else 'ssh'
-    askpass = inherited.get('GIT_ASKPASS', inherited.get('SSH_ASKPASS', ''))
-    return {'GIT_SSH_COMMAND': own.get('core.sshcommand', ssh),
-            'GIT_ASKPASS': own.get('core.askpass', askpass)}
+    askpass = inherited.get('GIT_ASKPASS', own.get('core.askpass', inherited.get('SSH_ASKPASS', '')))
+    return {'GIT_SSH_COMMAND': ssh, 'GIT_ASKPASS': askpass}
 
 
 def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str]]:
