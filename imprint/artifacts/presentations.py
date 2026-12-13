@@ -27,7 +27,7 @@ import time
 
 import websockets
 
-from . import present_seal
+from . import present_seal, visitor_comments
 from .bundle import unb64
 
 log = logging.getLogger(__name__)
@@ -330,6 +330,11 @@ def visitor_commented(link: str, comment: str) -> None:
 
     with contextlib.suppress(RuntimeError):  # the loop closed meanwhile
         loop.call_soon_threadsafe(tell)
+
+
+# A visitor's Comment stored through a presented link shows on the
+# presenter's dashboard at once (ADRs 0417 and 0418).
+visitor_comments.on_stored(visitor_commented)
 
 
 __all__ = ['IDLE', 'Refused', 'start', 'post', 'stop', 'listen', 'unlisten', 'relay_said', 'connected',

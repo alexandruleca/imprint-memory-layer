@@ -421,3 +421,31 @@ class ApiTests(ArtifactsTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class VisitorCommentTests(unittest.TestCase):
+    """A visitor's Comment stored through a presented link reaches the
+    presenter's dashboard at once (ADRs 0417 and 0418)."""
+
+    def test_a_stored_visitor_comment_tells_the_presented_links_dashboard(self):
+        from imprint.artifacts import visitor_comments
+
+        class Shown:
+            def __init__(self):
+                self.events = []
+
+            def emit(self, event):
+                self.events.append(event)
+
+        shown, elsewhere = Shown(), Shown()
+        loop = asyncio.new_event_loop()
+        try:
+            with patch.object(presentations, '_loop', loop), \
+                    patch.dict(presentations._presentations, {'presented': shown, 'other': elsewhere}):
+                visitor_comments._tell_stored('presented', 'C-abc')  # as the worker thread does once it is kept
+                loop.run_until_complete(asyncio.sleep(0))
+                loop.run_until_complete(asyncio.sleep(0))
+        finally:
+            loop.close()
+        self.assertEqual(shown.events, [{'type': 'comment', 'id': 'C-abc'}])
+        self.assertEqual(elsewhere.events, [])
