@@ -28,8 +28,10 @@ services:
     # (tasks.<stack>_<service>: every instance of this service, here deployed
     # as the stack "imprint"), uncomment the relay-peer-secret secret here and
     # at the bottom, and raise replicas below. Instances reach each other on
-    # the peer port, 8431, which no router here exposes; every instance needs
-    # the same share tokens and block list.
+    # the peer port, 8431, which no router here exposes; it listens on every
+    # network the relay joins, so keep those to networks only the relay and
+    # Traefik share (docs/docker.md). Every instance needs the same share
+    # tokens and block list.
     # secrets:
     #   - share-tokens
     #   - relay-peer-secret
