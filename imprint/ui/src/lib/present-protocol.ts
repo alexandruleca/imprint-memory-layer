@@ -154,6 +154,15 @@ export function presentedView(view: string, key: string): string | null {
   return `${origin.base}.present-${key}/${view.slice(origin.base.length)}`;
 }
 
+/** The address of the Version's page `target` in the presented folder, as Go to opens it. The entry opens as the
+ * frame first opened it (`view`, the Version's own address with the pin tool asked): a document, diagram, picture
+ * or code Version is shown by the origin's `?view` of its entry, without which the frame gets the raw file and no
+ * bridge. */
+export function presentedPage(origin: FrameOrigin & { presented: string }, target: string, entry: string, view: string): string {
+  if (target === entry && view.startsWith(origin.base)) return `${origin.presented}${view.slice(origin.base.length)}`;
+  return `${origin.presented}${target.split("/").map(encodeURIComponent).join("/")}`;
+}
+
 /** The frame's addresses with the presented folder's. */
 export function presentedOrigin(view: string, key: string): FrameOrigin | null {
   const origin = frameOrigin(view);
