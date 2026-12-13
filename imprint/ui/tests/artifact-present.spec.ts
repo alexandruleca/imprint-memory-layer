@@ -3,13 +3,14 @@ import { join } from 'node:path';
 import { test, expect, type Frame, type Page, type Route } from '@playwright/test';
 import { base, mockUi } from './ui-fixtures';
 import {
-  frameOrigin, readBridgeMessage, readStreamEvent, STAND_IN_BASE, withoutOrigin, withPresentTool, type Batch, type RrEvent,
+  frameOrigin, presentedOrigin, presentedView, readBridgeMessage, readStreamEvent, STAND_IN_BASE, withoutOrigin, type Batch, type RrEvent,
 } from '../src/lib/present-protocol';
 import { KEEPALIVE_MS, PresentSession, RETRY_MS } from '../src/lib/present-session';
 
 // Presentations (ADR 0418), the person's side: Present on a live Public link,
-// the bridge the Artifact origin adds to the frame when the dashboard asks
-// (`?present`), and the stream the dashboard posts to its server. The origin
+// the bridge the Artifact origin adds to every page of the Version it serves
+// under the presented folder the dashboard opens (`.present-<key>/`), and the
+// stream the dashboard posts to its server. The origin
 // here serves the real pin tool, recorder and bridge, composed as
 // imprint/artifacts/origin.py composes them; the local API is mocked exactly
 // as docs/public-link-channels.md describes it.
@@ -31,6 +32,7 @@ const person = { kind: 'user', device: 'dev-a', device_name: 'Workbench' };
 const PLANS = `<!DOCTYPE html><html><head><title>Plans</title>
 <style>body{font:16px sans-serif} .tall{height:1400px}</style></head><body>
 <h1>Plans</h1>
+<nav><a href="docs/about.html">About us</a> <a href="https://elsewhere.example/">Elsewhere</a></nav>
 <section><p>Basic</p><p>Pro</p></section>
 <form><input type="password" id="secret" aria-label="Password"><input type="text" id="who" aria-label="Who"></form>
 <canvas id="chart" width="120" height="60"></canvas>
@@ -40,6 +42,22 @@ const PLANS = `<!DOCTYPE html><html><head><title>Plans</title>
 <p>Ten a month.</p>
 <div class="tall"></div>
 </body></html>`;
+
+// A second page of the Version, in a folder, with a picture beside the entry page.
+const ABOUT = `<!DOCTYPE html><html><head><title>About</title></head><body>
+<h1>About us</h1>
+<img src="../logo.svg" alt="Logo" width="40" height="40">
+<p>We sell plans.</p>
+<a href="../index.html">Back to plans</a>
+</body></html>`;
+const LOGO = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#06c"/></svg>';
+const FILES: Record<string, { type: string; body: string }> = {
+  'index.html': { type: 'text/html', body: PLANS },
+  'docs/about.html': { type: 'text/html', body: ABOUT },
+  'logo.svg': { type: 'image/svg+xml', body: LOGO },
+};
+// The frame's address while presenting: the Version's folder, then the presented folder with its key.
+const PRESENTED_SRC = new RegExp(`^${ORIGIN}/default/A-plans/p3/\\.present-[A-Za-z0-9_-]{22}/index\\.html\\?pin$`);
 
 type Pin = { type: 'element'; path: string; x: number; y: number };
 const H1: Pin = { type: 'element', path: 'h1:nth-of-type(1)', x: 0.5, y: 0.5 };
@@ -58,7 +76,8 @@ function detail() {
     origin: { port: 8421, url: `${ORIGIN}/`, error: null },
     versions: [{
       id: 'p3', number: 3, note: 'Change 3', at: now - 3600, by: agent, task: null, kind: 'page', entry: 'index.html', parent: null,
-      restored_from: null, kept: false, pruned: false, thumbnail: false, shared: 1, files: [{ path: 'index.html', size: 200, type: 'text/html' }],
+      restored_from: null, kept: false, pruned: false, thumbnail: false, shared: 1,
+      files: Object.entries(FILES).map(([path, file]) => ({ path, size: file.body.length, type: file.type })),
       size: 200, concurrent: false, link: 'http://127.0.0.1:8420/artifacts/?id=A-plans&v=p3', view: `${ORIGIN}/default/A-plans/p3/index.html`,
     }],
   };
@@ -71,7 +90,11 @@ type Present = {
 
 /** The Artifact with a live link, its Comments, the origin serving the
  * Version with the tools asked for, and the local Presentation API. */
-async function mockPresent(page: Page, options: { name?: string; comments?: ReturnType<typeof comment>[]; refuse?: boolean } = {}) {
+async function mockPresent(page: Page, options: {
+  name?: string; comments?: ReturnType<typeof comment>[]; refuse?: boolean;
+  /** Holds the server's answer to the start until it settles. */
+  hold?: Promise<void>;
+} = {}) {
   const queue: Record<string, unknown>[] = [];
   let wake: (() => void) | null = null;
   const state: Present = {
@@ -103,6 +126,7 @@ async function mockPresent(page: Page, options: { name?: string; comments?: Retu
     if (rest === '' && request.method() === 'POST') {
       state.starts += 1;
       state.log.push('present');
+      if (options.hold) await options.hold;
       if (state.refuse) return route.fulfill({ status: 409, json: { error: 'No relay connection announced the link' } });
       return route.fulfill({ json: { presentation: '0011223344556677' } });
     }
@@ -131,17 +155,26 @@ async function mockPresent(page: Page, options: { name?: string; comments?: Retu
   });
   await page.route(`${ORIGIN}/**`, route => {
     const url = new URL(route.request().url());
-    let html = PLANS;
-    const at = () => html.toLowerCase().lastIndexOf('</body');
-    // As imprint/artifacts/origin.py adds them: inline, before the last </body>, only when asked.
-    if (url.searchParams.has('pin')) html = `${html.slice(0, at())}<script data-kind="page">${PIN_JS}</script>${html.slice(at())}`;
-    if (url.searchParams.has('present')) html = `${html.slice(0, at())}<script data-imprint-present>${PRESENT_TOOL}</script>${html.slice(at())}`;
-    // Under the policy imprint/artifacts/origin.py serves every Version with.
     const own = `${ORIGIN}/default/A-plans/p3/`;
+    let path = url.href.startsWith(own) ? url.pathname.slice(new URL(own).pathname.length) : '';
+    // As imprint/artifacts/origin.py serves a presented Version: every file under the presented folder as at its own path.
+    const folder = /^\.present-[A-Za-z0-9_-]{16,64}\//.exec(path);
+    if (folder) path = path.slice(folder[0].length);
+    const file = FILES[path];
+    if (!file) return route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' });
+    let html = file.body;
+    const at = () => html.toLowerCase().lastIndexOf('</body');
+    // As origin.py adds them: inline, before the last </body>; the pin tool on the entry page when asked, and
+    // both tools on every page under the presented folder.
+    if (file.type === 'text/html' && (folder || (path === 'index.html' && url.searchParams.has('pin')))) {
+      html = `${html.slice(0, at())}<script data-kind="page">${PIN_JS}</script>${html.slice(at())}`;
+    }
+    if (file.type === 'text/html' && folder) html = `${html.slice(0, at())}<script data-imprint-present>${PRESENT_TOOL}</script>${html.slice(at())}`;
+    // Under the policy imprint/artifacts/origin.py serves every Version with.
     const policy = [`default-src 'none'`, `script-src ${own} 'unsafe-inline' 'unsafe-eval'`, `style-src ${own} 'unsafe-inline'`,
       `img-src ${own} data: blob:`, `worker-src ${own} blob:`, `connect-src ${own}`, `form-action 'none'`, `base-uri 'none'`,
       'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox'].join('; ');
-    return route.fulfill({ contentType: 'text/html', body: html, headers: { 'Content-Security-Policy': policy } });
+    return route.fulfill({ contentType: file.type, body: html, headers: { 'Content-Security-Policy': policy } });
   });
   return state;
 }
@@ -159,7 +192,7 @@ const rrJson = (state: Present) => JSON.stringify(events(state).filter(e => e.k 
 
 /** The presented frame as a Playwright Frame, once its bridge runs. */
 async function presented(page: Page): Promise<Frame> {
-  const find = () => page.frames().find(f => f.url().startsWith(ORIGIN) && f.url().includes('present'));
+  const find = () => page.frames().find(f => f.url().startsWith(ORIGIN) && f.url().includes('/.present-'));
   await expect.poll(() => !!find()).toBe(true);
   const frame = find()!;
   await expect.poll(() => frame.evaluate(() => (window as unknown as { __imprintPresent?: boolean }).__imprintPresent === true)).toBe(true);
@@ -188,25 +221,28 @@ test('presenting asks for the name once, posts a key batch with meta and a full 
   await expect.poll(() => state.log.slice(0, 2)).toEqual(['name Alex', 'present']);
   await expect(bar(page)).toContainText('Presenting v3');
   await expect(bar(page).getByLabel('0 following')).toBeVisible();
-  // The frame reloads with the recorder and the bridge asked for; the sandbox stays.
-  await expect(iframe).toHaveAttribute('src', `${ORIGIN}/default/A-plans/p3/index.html?pin&present`);
+  // The frame reloads the Version under the presented folder, whose pages carry the recorder and the bridge; the sandbox stays.
+  await expect(iframe).toHaveAttribute('src', PRESENTED_SRC);
   await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
   const frame = await presented(page);
 
   await expect.poll(() => keyBatches(state).length).toBe(1);
   const [first] = state.batches;
   expect(first.key).toBe(true);
-  expect(first.events[0]).toEqual({ k: 'meta', name: 'Alex', version: 'p3', base: STAND_IN_BASE });
+  expect(first.events[0]).toEqual({ k: 'meta', name: 'Alex', version: 'p3', base: STAND_IN_BASE, page: 'index.html' });
   expect(first.events.slice(1, 3).map(e => (e.k === 'rr' ? e.e.type : e.k))).toEqual([4, 2]);
   // The frame's own address, behind the stand-in (the fixture's init script adds the secret's fragment in every frame).
   const meta = first.events[1] as { k: 'rr'; e: RrEvent };
-  expect(String(meta.e.data.href).startsWith(`${STAND_IN_BASE}index.html?pin&present`)).toBe(true);
+  expect(String(meta.e.data.href).startsWith(`${STAND_IN_BASE}index.html?pin`)).toBe(true);
   // Every request carried the dashboard's secret, the events stream included.
   await expect.poll(() => state.log.includes('events')).toBe(true);
   expect(new Set(state.secrets)).toEqual(new Set([SECRET]));
 
-  // What the person does in the page streams in batches; a password never leaves masked.
+  // What the person does in the page streams in batches; a password never leaves masked, even once the page
+  // shows it as text (a "show password" button), nor what is typed into it then.
   await frameOf(page).locator('#secret').fill('hunter2-secret');
+  await frame.evaluate(() => { (document.querySelector('#secret') as HTMLInputElement).type = 'text'; });
+  await frameOf(page).locator('#secret').pressSequentially('-revealed');
   await frameOf(page).locator('#who').fill('Dana Visitor');
   await frame.evaluate(() => document.querySelector('h2')!.scrollIntoView());
   await expect.poll(() => rrJson(state)).toContain('Dana Visitor');
@@ -216,9 +252,11 @@ test('presenting asks for the name once, posts a key batch with meta and a full 
   await expect.poll(() => events(state).some(e => e.k === 'rr' && e.e.type === 3 && e.e.data.source === 9)).toBe(true);
   const all = JSON.stringify(state.batches);
   expect(all).not.toContain('hunter2-secret');
+  expect(all).not.toContain('revealed');
   // The Artifact origin's address, which holds its token, never leaves the dashboard.
   expect(all).not.toContain(TOKEN);
   expect(all).not.toContain('127.0.0.1:8421');
+  expect(all).not.toContain('.present-');
 });
 
 test('a visitor joining asks for a key batch that carries every Annotation, Comment and the Chapter, and nothing of Imprint\'s is recorded', async ({ page }) => {
@@ -280,7 +318,7 @@ test('a visitor joining asks for a key batch that carries every Annotation, Comm
   const key = keyBatches(state)[1].events;
   expect(key.map(e => (e.k === 'rr' ? `rr${e.e.type}` : e.k === 'annotation' && e.op === 'add' ? e.shape : e.k))).toEqual(
     ['meta', 'rr4', 'rr2', 'callout', 'arrow', 'comment', 'chapter', 'where']);
-  expect(key[0]).toEqual({ k: 'meta', name: 'Alex', version: 'p3', base: STAND_IN_BASE });
+  expect(key[0]).toEqual({ k: 'meta', name: 'Alex', version: 'p3', base: STAND_IN_BASE, page: 'index.html' });
   // Events before the snapshot went first, in their own batch.
   const keyAt = state.batches.indexOf(keyBatches(state)[1]);
   expect(state.batches.slice(0, keyAt).some(batch => !batch.key && batch.events.length > 0)).toBe(true);
@@ -292,6 +330,159 @@ test('a visitor joining asks for a key batch that carries every Annotation, Comm
   }
   // The page's own content is.
   expect(recorded).toContain('Basic');
+});
+
+test('moving to another page of the Version sends a key batch for it with its own Annotations, and a site outside is not presented', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-abc12', 'Make the header darker')] });
+  await page.route('https://elsewhere.example/**', route => route.fulfill({ contentType: 'text/html', body: '<h1>Elsewhere</h1>' }));
+  await startPresenting(page, state);
+  const comments = page.getByRole('region', { name: /Comments/ });
+  // A highlight on the entry page.
+  await bar(page).getByRole('button', { name: 'Highlight' }).click();
+  await frameOf(page).locator('h1').click({ force: true });
+  await expect.poll(() => events(state).some(e => e.k === 'annotation' && e.op === 'add' && e.shape === 'highlight')).toBe(true);
+  const highlight = events(state).find(e => e.k === 'annotation' && e.op === 'add' && e.shape === 'highlight') as { id: string };
+
+  // The person follows a link to the Version's second page: its own bridge runs there and starts a key batch for it.
+  await frameOf(page).getByRole('link', { name: 'About us' }).click();
+  await expect.poll(() => keyBatches(state).length).toBe(2);
+  const about = keyBatches(state)[1].events;
+  expect(about[0]).toEqual({ k: 'meta', name: 'Alex', version: 'p3', base: STAND_IN_BASE, page: 'docs/about.html' });
+  expect(about.slice(1, 3).map(e => (e.k === 'rr' ? e.e.type : e.k))).toEqual([4, 2]);
+  // (The fixture's init script adds the secret's fragment in every frame.)
+  expect(String((about[1] as { k: 'rr'; e: RrEvent }).e.data.href).replace(/#.*$/, '')).toBe(`${STAND_IN_BASE}docs/about.html`);
+  // Its picture is named by the Version's own path, behind the stand-in; nothing of the presented folder or the token leaves.
+  expect(JSON.stringify(about)).toContain(`${STAND_IN_BASE}logo.svg`);
+  // The entry page's highlight and Comment are not this page's.
+  expect(about.some(e => e.k === 'annotation' || e.k === 'comment')).toBe(false);
+  await expect(bar(page).getByLabel('Page')).toHaveText('docs/about.html');
+  await expect(bar(page).getByRole('listitem', { name: 'Highlight, on index.html' })).toBeVisible();
+  // Comments are pinned to the entry page: Comment mode waits for it.
+  await expect(page.getByRole('button', { name: 'Comment', exact: true })).toBeDisabled();
+  await expect(comments.getByRole('listitem', { name: 'Comment 1' })).toBeVisible();
+
+  // A callout on this page streams, and a visitor who joins here gets it, and not the entry page's highlight.
+  await bar(page).getByRole('button', { name: 'Callout' }).click();
+  await frameOf(page).locator('h1').click({ force: true });
+  await bar(page).getByLabel('Callout text').fill('Who we are');
+  await bar(page).getByRole('button', { name: 'Add' }).click();
+  await expect.poll(() => events(state).some(e => e.k === 'annotation' && e.op === 'add' && e.text === 'Who we are')).toBe(true);
+  await expect(frameOf(page).getByText('Who we are')).toBeVisible();
+  state.push({ type: 'snapshot' });
+  await expect.poll(() => keyBatches(state).length).toBe(3);
+  const joined = keyBatches(state)[2].events;
+  expect(joined[0]).toMatchObject({ k: 'meta', page: 'docs/about.html' });
+  expect(joined.filter(e => e.k === 'annotation').map(e => (e as { text: string }).text)).toEqual(['Who we are']);
+
+  // Back on the entry page: its key batch carries its highlight and the Comment again, and not the callout.
+  await frameOf(page).getByRole('link', { name: 'Back to plans' }).click();
+  await expect.poll(() => keyBatches(state).length).toBe(4);
+  const back = keyBatches(state)[3].events;
+  expect(back[0]).toMatchObject({ k: 'meta', page: 'index.html' });
+  expect(back.filter(e => e.k === 'annotation').map(e => (e as { id: string }).id)).toEqual([highlight.id]);
+  expect(back).toContainEqual(expect.objectContaining({ k: 'comment', id: 'C-abc12', op: 'add' }));
+  await expect(page.getByRole('button', { name: 'Comment', exact: true })).toBeEnabled();
+  await expect(bar(page).getByLabel('Page')).toHaveCount(0);
+
+  // A site outside the Version is not presented: the bar says so, and visitors keep the last page.
+  await frameOf(page).getByRole('link', { name: 'Elsewhere' }).click();
+  await expect(bar(page).getByRole('status').filter({ hasText: 'outside the Version' })).toBeVisible();
+  await expect(bar(page).getByRole('button', { name: 'Highlight', exact: true })).toBeDisabled();
+  await page.waitForTimeout(500);
+  expect(keyBatches(state)).toHaveLength(4);
+  const pages = events(state).filter(e => e.k === 'rr' && e.e.type === 4).map(e => String((e as { k: 'rr'; e: RrEvent }).e.data.href));
+  expect(pages.map(href => href.replace(/[?#].*$/, ''))).toEqual([`${STAND_IN_BASE}index.html`, `${STAND_IN_BASE}docs/about.html`,
+    `${STAND_IN_BASE}docs/about.html`, `${STAND_IN_BASE}index.html`]);
+  const all = JSON.stringify(state.batches);
+  expect(all).not.toContain(TOKEN);
+  expect(all).not.toContain('.present-');
+});
+
+test('nothing visitors get holds the origin\'s address or token: not a heading, nor a Comment\'s passage', async ({ page }) => {
+  // A page that shows its own address, and a Comment on a passage of it.
+  const passage = { type: 'passage', quote: `${ORIGIN}/default/A-plans/p3/index.html`, prefix: `token ${TOKEN}`, suffix: '' };
+  const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-pas12', 'Shorten the address', { pin: passage, here: passage })] });
+  const frame = await startPresenting(page, state);
+  await frame.evaluate(() => { document.querySelector('h1')!.textContent = `Address ${location.href}`; });
+  await expect.poll(() => events(state).some(e => e.k === 'where' && e.heading.startsWith('Address '))).toBe(true);
+  expect(events(state).find(e => e.k === 'where' && e.heading.startsWith('Address '))).toMatchObject({
+    heading: expect.stringMatching(new RegExp(`^Address ${STAND_IN_BASE.replace(/[.]/g, '\\.')}index\\.html`)) });
+  expect(keyBatches(state)[0].events).toContainEqual(expect.objectContaining({
+    k: 'comment', id: 'C-pas12', pin: { type: 'passage', quote: `${STAND_IN_BASE}index.html`, prefix: 'token token', suffix: '' } }));
+  // A visitor who joins gets the heading again, in the key batch.
+  state.push({ type: 'snapshot' });
+  await expect.poll(() => keyBatches(state).length).toBe(2);
+  const all = JSON.stringify(state.batches);
+  expect(all).not.toContain(TOKEN);
+  expect(all).not.toContain('127.0.0.1:8421');
+  expect(all).not.toContain('.present-');
+});
+
+test('the pointer over a pin or an Annotation is the pointer over the page\'s body, never a node of Imprint\'s layers', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-abc12', 'Make the header darker')] });
+  await startPresenting(page, state);
+  // The body's id in the recording, from the first full snapshot.
+  type Node = { id: number; tagName?: string; childNodes?: Node[] };
+  const full = keyBatches(state)[0].events.find(e => e.k === 'rr' && e.e.type === 2) as { k: 'rr'; e: RrEvent };
+  const find = (node: Node, tag: string): Node | undefined => node.tagName === tag ? node
+    : (node.childNodes ?? []).map(child => find(child, tag)).find(Boolean);
+  const body = find(full.e.data.node as Node, 'body')!.id;
+  const pointer = () => events(state).flatMap(e => (e.k === 'rr' && e.e.type === 3 ? [e.e.data] : []));
+  // The Comment's pin takes the pointer in the pin tool's layer; a click on it opens the Comment.
+  const pin = frameOf(page).getByRole('button', { name: 'Comment 1' });
+  await pin.hover();
+  await pin.click();
+  await expect(page.getByRole('region', { name: /Comments/ }).getByRole('listitem', { name: 'Comment 1' })).toHaveAttribute('aria-current', 'true');
+  await expect.poll(() => pointer().some(data => data.source === 2 && data.type === 2 && data.id === body)).toBe(true);
+  // rrweb samples the pointer's moves: move over the pin until a sample lands there.
+  const box = (await pin.boundingBox())!;
+  let step = 0;
+  await expect(async () => {
+    step = (step + 1) % 4;
+    await page.mouse.move(box.x + 2 + step, box.y + 2 + step, { steps: 3 });
+    expect(pointer().some(data => data.source === 1 && (data.positions as { id: number }[]).some(position => position.id === body))).toBe(true);
+  }).toPass({ intervals: [300, 600, 1000], timeout: 15_000 });
+  // Every node a pointer event names is one the recording itself holds: the snapshot's, or one a mutation added.
+  const known = new Set<number>();
+  const walk = (node: Node) => { known.add(node.id); (node.childNodes ?? []).forEach(walk); };
+  walk(full.e.data.node as Node);
+  for (const data of pointer()) if (data.source === 0) for (const add of (data.adds as { node: Node }[])) walk(add.node);
+  for (const data of pointer()) {
+    if (data.source === 2) expect(known.has(data.id as number), `click on ${data.id}`).toBe(true);
+    if (data.source === 1) for (const position of data.positions as { id: number }[]) expect(known.has(position.id), `move over ${position.id}`).toBe(true);
+  }
+});
+
+test('a Comment hidden before presenting never reaches visitors, and stays hidden for the next Presentation', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-abc12', 'Make the header darker'), comment('C-def34', 'Bigger buttons')] });
+  await page.goto('/artifacts/?id=A-plans');
+  const item = page.getByRole('region', { name: /Comments/ }).getByRole('listitem', { name: 'Comment 1' });
+  // A live link shows this Version, so the person may choose before pressing Present.
+  await item.getByRole('button', { name: 'Hide from visitors' }).click();
+  await expect(item.getByRole('button', { name: 'Show to visitors' })).toBeVisible();
+  await page.getByRole('button', { name: 'Present', exact: true }).click();
+  await expect.poll(() => keyBatches(state).length).toBeGreaterThan(0);
+  const first = keyBatches(state)[0].events;
+  expect(first).toContainEqual(expect.objectContaining({ k: 'comment', id: 'C-def34', op: 'add' }));
+  expect(JSON.stringify(state.batches)).not.toContain('C-abc12');
+  await bar(page).getByRole('button', { name: 'Stop' }).click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(item.getByRole('button', { name: 'Show to visitors' })).toBeVisible();
+});
+
+test('leaving the Artifact while the server starts the Presentation stops it there and posts nothing', async ({ page }) => {
+  let release = () => {};
+  const state = await mockPresent(page, { name: 'Alex', hold: new Promise<void>(resolve => { release = resolve; }) });
+  await page.goto('/artifacts/?id=A-plans');
+  await page.getByRole('button', { name: 'Present', exact: true }).click();
+  await expect(bar(page)).toContainText('Starting');
+  await expect.poll(() => state.starts).toBe(1);
+  await page.getByRole('button', { name: 'All Artifacts' }).click();
+  await expect(bar(page)).toHaveCount(0);
+  release();
+  await expect.poll(() => state.stops).toBe(1);
+  await page.waitForTimeout(KEEPALIVE_MS + 1_000);
+  expect(state.batches).toEqual([]);
 });
 
 test('the person hides a Comment from visitors and shows it again, and a visitor\'s Comment arriving live shows as a pin', async ({ page }) => {
@@ -362,22 +553,26 @@ test('the dashboard takes the bridge\'s messages only from the presented frame, 
     other.srcdoc = `<script>parent.postMessage(${JSON.stringify(message)}, '*')</script>`;
     document.body.appendChild(other);
   }, forged('from-another-frame'));
-  // From the frame, nothing outside the documented shapes.
+  // From the frame: without the presented folder's key (a site outside the Version opened there does not know it),
+  // or with it, outside the documented shapes.
+  const key = await frame.evaluate(() => /\/\.present-([A-Za-z0-9_-]+)\//.exec(location.pathname)![1]);
   for (const message of [
-    { ...forged('wrong-version'), v: 2 },
-    { ...forged('wrong-type'), events: [{ type: 9, timestamp: 1, data: { marker: 'wrong-type' } }] },
-    { imprint: 'present', v: 1, type: 'snapshot', events: [{ type: 2, timestamp: 1, data: { marker: 'half-snapshot' } }] },
-    { imprint: 'present', v: 1, type: 'where', heading: 'long-heading'.repeat(40) },
-    { imprint: 'pin', v: 1, type: 'events', events: forged('other-protocol').events },
+    forged('no-key'),
+    { ...forged('wrong-key'), key: 'A'.repeat(22) },
+    { ...forged('wrong-version'), v: 2, key },
+    { ...forged('wrong-type'), key, events: [{ type: 9, timestamp: 1, data: { marker: 'wrong-type' } }] },
+    { imprint: 'present', v: 1, key, type: 'snapshot', events: [{ type: 2, timestamp: 1, data: { marker: 'half-snapshot' } }] },
+    { imprint: 'present', v: 1, key, type: 'where', heading: 'long-heading'.repeat(40) },
+    { imprint: 'pin', v: 1, key, type: 'events', events: forged('other-protocol').events },
   ]) await frame.evaluate((sent) => parent.postMessage(sent, '*'), message);
   // A well-formed message from the frame is the page's, passed on rebuilt: only an event's type, data and time.
   await frame.evaluate((sent) => parent.postMessage(sent, '*'), {
-    ...forged('from-the-frame'), events: [{ ...forged('from-the-frame').events[0], extra: 'dropped-field' }] });
+    ...forged('from-the-frame'), key, events: [{ ...forged('from-the-frame').events[0], extra: 'dropped-field' }] });
   await expect.poll(() => rrJson(state)).toContain('from-the-frame');
   await page.waitForTimeout(500);
   const all = JSON.stringify(state.batches);
-  for (const marker of ['from-the-dashboard', 'from-another-frame', 'wrong-version', 'wrong-type', 'half-snapshot', 'long-heading',
-    'other-protocol', 'dropped-field']) expect(all, marker).not.toContain(marker);
+  for (const marker of ['from-the-dashboard', 'from-another-frame', 'no-key', 'wrong-key', 'wrong-version', 'wrong-type', 'half-snapshot',
+    'long-heading', 'other-protocol', 'dropped-field']) expect(all, marker).not.toContain(marker);
   expect(keyBatches(state)).toHaveLength(1);
 });
 
@@ -402,27 +597,42 @@ test('Present in the Public links list presents that link', async ({ page }) => 
 test('the Presentation protocol reads only its documented shapes', () => {
   const meta = { type: 4, timestamp: 1, data: { href: 'x', width: 1, height: 1 } };
   const full = { type: 2, timestamp: 2, data: { node: {}, initialOffset: { left: 0, top: 0 } } };
-  expect(readBridgeMessage({ imprint: 'present', v: 1, type: 'ready', extra: 1 })).toEqual({ type: 'ready' });
-  expect(readBridgeMessage({ imprint: 'present', v: 1, type: 'snapshot', events: [meta, full] })).toEqual({ type: 'snapshot', events: [meta, full] });
-  expect(readBridgeMessage({ imprint: 'present', v: 1, type: 'snapshot', events: [full, meta] })).toBeNull();
-  expect(readBridgeMessage({ imprint: 'present', v: 1, type: 'events', events: [] })).toBeNull();
-  expect(readBridgeMessage({ imprint: 'present', v: 1, type: 'events', events: [{ ...meta, data: [] }] })).toBeNull();
-  expect(readBridgeMessage({ imprint: 'present', v: 1, type: 'events', events: [{ ...meta, timestamp: Number.NaN }] })).toBeNull();
-  expect(readBridgeMessage({ imprint: 'present', v: 1, type: 'where', heading: 'Pricing' })).toEqual({ type: 'where', heading: 'Pricing' });
-  expect(readBridgeMessage({ imprint: 'present', v: 1, type: 'where', heading: 'x'.repeat(201) })).toBeNull();
-  expect(readBridgeMessage({ imprint: 'present', v: 1, type: 'eval', code: '1' })).toBeNull();
+  const key = 'k'.repeat(22);
+  const read = (message: Record<string, unknown>) => readBridgeMessage({ imprint: 'present', v: 1, key, ...message }, key);
+  expect(read({ type: 'ready', page: 'docs/about.html', extra: 1 })).toEqual({ type: 'ready', page: 'docs/about.html' });
+  for (const page of ['', '../index.html', '/index.html', 'docs//a.html', '.present-x/a.html', 'a b.html', 'x'.repeat(513), 7]) {
+    expect(read({ type: 'ready', page })).toEqual({ type: 'ready', page: null });
+  }
+  // Only with the Presentation's key: not without it, with another, or when the dashboard holds none.
+  expect(readBridgeMessage({ imprint: 'present', v: 1, type: 'ready', page: 'index.html' }, key)).toBeNull();
+  expect(readBridgeMessage({ imprint: 'present', v: 1, key: 'j'.repeat(22), type: 'ready', page: 'index.html' }, key)).toBeNull();
+  expect(readBridgeMessage({ imprint: 'present', v: 1, key: '', type: 'ready', page: 'index.html' }, '')).toBeNull();
+  expect(read({ type: 'snapshot', events: [meta, full] })).toEqual({ type: 'snapshot', events: [meta, full] });
+  expect(read({ type: 'snapshot', events: [full, meta] })).toBeNull();
+  expect(read({ type: 'events', events: [] })).toBeNull();
+  expect(read({ type: 'events', events: [{ ...meta, data: [] }] })).toBeNull();
+  expect(read({ type: 'events', events: [{ ...meta, timestamp: Number.NaN }] })).toBeNull();
+  expect(read({ type: 'where', heading: 'Pricing' })).toEqual({ type: 'where', heading: 'Pricing' });
+  expect(read({ type: 'where', heading: 'x'.repeat(201) })).toBeNull();
+  expect(read({ type: 'eval', code: '1' })).toBeNull();
   expect(readStreamEvent({ type: 'visitors', count: 2 })).toEqual({ type: 'visitors', count: 2 });
   expect(readStreamEvent({ type: 'visitors', count: -1 })).toBeNull();
   expect(readStreamEvent({ type: 'comment', id: 'C-7k2pq', text: 'ignored' })).toEqual({ type: 'comment', id: 'C-7k2pq' });
   expect(readStreamEvent({ type: 'comment', id: '<img>' })).toBeNull();
   expect(readStreamEvent({ type: 'end', reason: 'link-ended' })).toEqual({ type: 'end', reason: 'link-ended' });
   expect(readStreamEvent({ type: 'end', reason: '<b>' })).toEqual({ type: 'end', reason: 'ended' });
-  expect(withPresentTool('http://o/t/a/v/index.html?pin')).toBe('http://o/t/a/v/index.html?pin&present');
-  expect(withPresentTool('http://o/t/a/v/index.html#top')).toBe('http://o/t/a/v/index.html?present#top');
-  const origin = frameOrigin(`${ORIGIN}/default/A-plans/p3/site/index.html`)!;
+  const view = `${ORIGIN}/default/A-plans/p3/site/index.html?pin`;
+  expect(presentedView(view, key)).toBe(`${ORIGIN}/default/A-plans/p3/.present-${key}/site/index.html?pin`);
+  expect(presentedView(view, 'short')).toBeNull();
+  expect(presentedView('http://127.0.0.1:8421/short', key)).toBeNull();
+  const origin = frameOrigin(view)!;
   expect(origin).toEqual({ base: `${ORIGIN}/default/A-plans/p3/`, root: `${ORIGIN}/`, token: TOKEN });
   expect(withoutOrigin({ src: `${ORIGIN}/default/A-plans/p3/logo.png`, other: `${ORIGIN}/default/A-other/v1/x.png`, text: `my ${TOKEN}` }, origin))
     .toEqual({ src: `${STAND_IN_BASE}logo.png`, other: 'https://origin.imprint.invalid/default/A-other/v1/x.png', text: 'my token' });
+  // While presenting, the presented folder's files are the Version's own.
+  const presentedAt = presentedOrigin(view, key)!;
+  expect(withoutOrigin({ href: `${ORIGIN}/default/A-plans/p3/.present-${key}/docs/about.html`, src: `${ORIGIN}/default/A-plans/p3/logo.svg` },
+    presentedAt)).toEqual({ href: `${STAND_IN_BASE}docs/about.html`, src: `${STAND_IN_BASE}logo.svg` });
   expect(frameOrigin('http://127.0.0.1:8421/short')).toBeNull();
 });
 
@@ -434,7 +644,7 @@ test('a session posts nothing before its first key batch, keeps the Presentation
   let asked = 0;
   let ended = 0;
   const session = new PresentSession({
-    name: 'Alex', version: 'p3', origin: frameOrigin(`${ORIGIN}/default/A-plans/p3/index.html`)!,
+    name: 'Alex', version: 'p3', entry: 'index.html', origin: frameOrigin(`${ORIGIN}/default/A-plans/p3/index.html`)!,
     send: async (batch) => { if (failing) throw new Error('offline'); sent.push(batch); return sent.length > 20 ? 'ended' : 'ok'; },
     askSnapshot: () => { asked += 1; }, onEnded: () => { ended += 1; },
     now: () => clock, later: (run) => { later.push(run); },
@@ -446,7 +656,8 @@ test('a session posts nothing before its first key batch, keeps the Presentation
 
   // Before the first key batch, the page's events help nobody; an Annotation waits for that batch.
   session.takeEvents([move]);
-  session.addAnnotation({ id: 'a1', shape: 'highlight', pin: H1, to: null, text: '', t: 5 });
+  session.addAnnotation({ id: 'a1', shape: 'highlight', pin: H1, to: null, text: '', t: 5, page: 'index.html' });
+  session.showComments([{ id: 'C-abc12', pin: H1, label: '1', author: 'person', name: 'Alex', text: 'Darker' }]);
   session.tick();
   await settle();
   expect(sent).toEqual([]);
@@ -458,7 +669,9 @@ test('a session posts nothing before its first key batch, keeps the Presentation
   session.takeSnapshot([meta, full]);
   await settle();
   expect(sent[1].key).toBe(true);
-  expect(sent[1].events.map(e => e.k)).toEqual(['meta', 'rr', 'rr', 'annotation']);
+  expect(sent[1].events.map(e => e.k)).toEqual(['meta', 'rr', 'rr', 'annotation', 'comment']);
+  // The stream carries an Annotation without the page it belongs to.
+  expect(sent[1].events[3]).toEqual({ k: 'annotation', id: 'a1', op: 'add', shape: 'highlight', pin: H1, to: null, text: '', t: 5 });
   expect(JSON.stringify(sent[1])).toContain(`${STAND_IN_BASE}index.html`);
   session.takeEvents([move]);
   session.tick();
@@ -483,6 +696,28 @@ test('a session posts nothing before its first key batch, keeps the Presentation
   await settle();
   expect(sent[3].key).toBe(true);
 
+  // Another page of the Version: its key batch names it and carries its own Annotations, and the entry page's
+  // Comments stay with the entry page. What belongs to another page is not streamed.
+  session.setWhere('Plans');
+  session.setPage('docs/about.html');
+  session.takeSnapshot([{ ...meta, data: { ...meta.data, href: `${ORIGIN}/default/A-plans/p3/docs/about.html` } }, full]);
+  session.addAnnotation({ id: 'a2', shape: 'callout', pin: H1, to: null, text: 'Who we are', t: 6, page: 'docs/about.html' });
+  session.removeAnnotation('a1');
+  session.showComments([]);
+  session.tick();
+  await settle();
+  expect(sent[4]).toEqual({ key: false, events: [{ k: 'where', heading: 'Plans', t: clock }] });
+  // The last page's heading is not the new page's.
+  expect(sent[5].events[0]).toEqual({ k: 'meta', name: 'Alex', version: 'p3', base: STAND_IN_BASE, page: 'docs/about.html' });
+  expect(sent[5].events.map(e => e.k)).toEqual(['meta', 'rr', 'rr']);
+  expect(sent[6].events).toEqual([{ k: 'annotation', id: 'a2', op: 'add', shape: 'callout', pin: H1, to: null, text: 'Who we are', t: 6 }]);
+  expect(sent).toHaveLength(7);
+  session.setPage('index.html');
+  session.takeSnapshot([meta, full]);
+  await settle();
+  expect(sent[7].events.map(e => e.k)).toEqual(['meta', 'rr', 'rr']);
+  expect(sent[7].events[0]).toMatchObject({ page: 'index.html' });
+
   // Stop posts the end after what waits.
   session.startChapter('Pricing');
   await session.stop();
@@ -490,4 +725,35 @@ test('a session posts nothing before its first key batch, keeps the Presentation
   expect(session.live).toBe(false);
   expect(ended).toBe(0);
   expect(RETRY_MS).toBeGreaterThan(0);
+});
+
+test('a session takes the origin\'s address and token out of every kind of event it posts', async () => {
+  const sent: Batch[] = [];
+  const key = 'k'.repeat(22);
+  const session = new PresentSession({
+    name: 'Alex', version: 'p3', entry: 'index.html', origin: presentedOrigin(`${ORIGIN}/default/A-plans/p3/index.html?pin`, key)!,
+    send: async (batch) => { sent.push(batch); return 'ok'; }, askSnapshot: () => {}, onEnded: () => {},
+  });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  const address = `${ORIGIN}/default/A-plans/p3/.present-${key}/index.html`;
+  const leak = { type: 'passage' as const, quote: `Open ${address}`, prefix: `token ${TOKEN}`, suffix: `${ORIGIN}/` };
+  session.setWhere(`Address ${address}`);
+  session.addAnnotation({ id: 'a1', shape: 'callout', pin: leak, to: null, text: `See ${TOKEN}`, t: 1, page: 'index.html' });
+  session.showComments([{ id: 'C-abc12', pin: leak, label: '1', author: 'person', name: 'Alex', text: `At ${address}` }]);
+  session.startChapter(`About ${TOKEN}`);
+  session.takeSnapshot([{ type: 4, timestamp: 1, data: { href: address, width: 1, height: 1 } }, { type: 2, timestamp: 2, data: { node: {} } }]);
+  await settle();
+  session.setWhere(`Now ${ORIGIN}/elsewhere`);
+  session.addAnnotation({ id: 'a2', shape: 'arrow', pin: leak, to: leak, text: '', t: 2, page: 'index.html' });
+  session.showComments([{ id: 'C-abc12', pin: leak, label: '1', author: 'person', name: 'Alex', text: `Moved to ${address}` }]);
+  session.startChapter(`Then ${address}`);
+  session.tick();
+  await settle();
+  expect(sent.map(batch => batch.events.map(e => e.k))).toEqual([
+    ['meta', 'rr', 'rr', 'annotation', 'comment', 'chapter', 'where'], ['where', 'annotation', 'comment', 'chapter']]);
+  const all = JSON.stringify(sent);
+  expect(all).not.toContain(TOKEN);
+  expect(all).not.toContain('127.0.0.1:8421');
+  expect(all).not.toContain('.present-');
+  expect(sent[0].events.at(-1)).toMatchObject({ k: 'where', heading: `Address ${STAND_IN_BASE}index.html` });
 });

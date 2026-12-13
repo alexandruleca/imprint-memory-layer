@@ -5,10 +5,13 @@
  * vendor/), hands its events to the dashboard, takes a full snapshot when
  * the dashboard asks, tells it the heading nearest the top of the view, and
  * draws the person's Annotations. Plain JavaScript without a build step: the
- * Artifact origin adds it to a Version's entry page when the dashboard asks
- * (`?present`), in one inline script after the recorder, inside a function
- * where `vendor.rrwebRecord` is the recorder, so nothing of it is a global
- * of the page (imprint/artifacts/origin.py, `with_present_tool`).
+ * Artifact origin adds it to every HTML page of a Version it serves under the
+ * presented folder `<version>/.present-<key>/` the dashboard opens while the
+ * person presents, in one inline script after the recorder, inside a
+ * function where `vendor.rrwebRecord` is the recorder, so nothing of it is a
+ * global of the page (imprint/artifacts/origin.py, `with_present_tool`).
+ * Each page the person opens there runs its own bridge, which says which
+ * page it is.
  *
  * The frame runs at an opaque origin, so its messages arrive with the origin
  * "null": the dashboard takes a message only when `event.source` is the
@@ -26,7 +29,10 @@
  * the target of a pointer over them. Password fields are masked, and
  * canvases are sampled twice a second.
  *
- * Every message is an object `{imprint: "present", v: 1, type, ...}`.
+ * Every message is an object `{imprint: "present", v: 1, type, ...}`; those
+ * to the parent also carry `key`, the presented folder's key from this
+ * page's address, which a site outside the Version opened in the frame does
+ * not know.
  *
  * From the parent:
  *   {type: "snapshot"}
@@ -41,7 +47,10 @@
  *     Stop recording.
  *
  * To the parent:
- *   {type: "ready"}                         the bridge runs
+ *   {type: "ready", page}                   the bridge runs, in the page at
+ *                                           `page`, its path inside the
+ *                                           Version ("" when its address
+ *                                           has none)
  *   {type: "events", events: [event]}       rrweb events, in the order the
  *                                           recorder emitted them
  *   {type: "snapshot", events: [meta, full]}
@@ -77,9 +86,15 @@
   var STEP = /^[A-Za-z][A-Za-z0-9-]{0,63}:nth-of-type\([1-9][0-9]{0,4}\)$/;
   var SPACE = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
   var UNREAD = { script: 1, style: 1, noscript: 1, template: 1 };
+  // The presented folder's key and this page's path inside the Version, from its address.
+  var PRESENTED = /\/\.present-([A-Za-z0-9_-]{16,64})\/([^?#]*)$/.exec(location.pathname) || ['', '', ''];
+  var KEY = PRESENTED[1];
+  var PAGE = (function () {
+    try { return decodeURIComponent(PRESENTED[2]); } catch (error) { return ''; }
+  })();
 
   function send(type, fields) {
-    var message = { imprint: 'present', v: 1, type: type };
+    var message = { imprint: 'present', v: 1, type: type, key: KEY };
     for (var key in fields) message[key] = fields[key];
     window.parent.postMessage(message, '*');
   }
@@ -97,7 +112,10 @@
   }
 
   // rrweb blocks the hosts of Imprint's layers, but still watches what changes in their shadow
-  // roots and names their nodes as the pointer's targets: none of that is the page's.
+  // roots and names their nodes as the pointer's targets: none of that is the page's. rrweb's
+  // ids are never reused, so the ids of nodes seen in those layers are remembered, for events
+  // that name one after it left the page.
+  var oursSeen = {};
   function ours(node) {
     for (var at = node; at; at = at.parentNode || at.host) {
       if (at.nodeType === 1 && (at.hasAttribute('data-imprint-pins') || at.hasAttribute('data-imprint-present'))) return true;
@@ -106,8 +124,23 @@
   }
 
   function oursId(id) {
-    var node = typeof id === 'number' ? recorder.mirror.getNode(id) : null;
-    return !!node && ours(node);
+    if (typeof id !== 'number') return false;
+    if (oursSeen[id]) return true;
+    var node = recorder.mirror.getNode(id);
+    if (!node || !ours(node)) return false;
+    oursSeen[id] = true;
+    return true;
+  }
+
+  /** Whether `id` names a node of the page now: the pointer's targets are only those. */
+  function pageNode(id) {
+    return typeof id === 'number' && !oursId(id) && !!recorder.mirror.getNode(id);
+  }
+
+  function remember(node) {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.id === 'number') oursSeen[node.id] = true;
+    if (Array.isArray(node.childNodes)) node.childNodes.forEach(remember);
   }
 
   function pageId() {
@@ -139,7 +172,11 @@
     if (data.source === MUTATION) {
       var html = recorder.mirror.getId(document.documentElement);
       var list = function (name, keep) { data[name] = Array.isArray(data[name]) ? data[name].filter(keep) : []; return data[name].length; };
-      var changed = list('adds', function (add) { return !oursId(add.parentId) && !(add.node && oursId(add.node.id)); }) +
+      var changed = list('adds', function (add) {
+        if (!oursId(add.parentId) && !(add.node && oursId(add.node.id))) return true;
+        remember(add.node);
+        return false;
+      }) +
         list('removes', function (remove) { return !oursId(remove.parentId) && !oursId(remove.id); }) +
         list('texts', function (text) { return !oursId(text.id); }) +
         list('attributes', function (change) { return !oursId(change.id); });
@@ -150,14 +187,16 @@
       });
       return changed > 0;
     }
+    // The pointer over a pin or the Comment mode's cover is still the pointer over the page, and so
+    // is the pointer over a node that left the page before rrweb sent the sample.
     if (Array.isArray(data.positions)) {
-      data.positions.forEach(function (position) { if (oursId(position.id)) position.id = pageId(); });
+      data.positions.forEach(function (position) { if (!pageNode(position.id)) position.id = pageId(); });
     }
     if (Array.isArray(data.ranges) && data.ranges.some(function (range) { return oursId(range.start) || oursId(range.end); })) return false;
-    if (typeof data.id === 'number' && oursId(data.id)) {
-      // The pointer over a pin or the Comment mode's cover is still the pointer over the page.
-      if (!POINTER[data.source]) return false;
+    if (typeof data.id === 'number' && POINTER[data.source] && !pageNode(data.id)) {
       data.id = pageId();
+    } else if (typeof data.id === 'number' && oursId(data.id)) {
+      return false;
     }
     return true;
   }
@@ -501,7 +540,7 @@
       .observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
-  send('ready', {});
+  send('ready', { page: PAGE });
   start();
   whereSoon();
 })();

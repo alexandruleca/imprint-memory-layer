@@ -26,7 +26,7 @@ import {
 } from "@/lib/api";
 import { withoutAddresses } from "@/lib/artifact-links";
 import { withPinTool } from "@/lib/pin-protocol";
-import { withPresentTool } from "@/lib/present-protocol";
+import { presentedView } from "@/lib/present-protocol";
 import { useCached } from "@/lib/use-cached";
 import { useProjectNames } from "@/lib/use-projects";
 import { cn } from "@/lib/utils";
@@ -142,11 +142,11 @@ function History(props: Omit<Parameters<typeof VersionRow>[0], "version" | "show
 }
 
 /** The Artifact's Version in its sandboxed frame, from the Artifact origin,
- * with the pin tool asked for (ADR 0417), and the Presentation bridge while
- * the person presents it (ADR 0418). */
-function Frame({ artifact, version, origin, frame, onLoad, present }: {
+ * with the pin tool asked for (ADR 0417); while the person presents it (ADR
+ * 0418), under the folder whose every page carries the Presentation bridge. */
+function Frame({ artifact, version, origin, frame, onLoad, marker }: {
   artifact: ArtifactDetail; version: ArtifactVersion; origin?: ArtifactDetail["origin"];
-  frame: RefObject<HTMLIFrameElement | null>; onLoad: () => void; present: boolean;
+  frame: RefObject<HTMLIFrameElement | null>; onLoad: () => void; marker: string | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
   if (!version.view) {
@@ -160,7 +160,7 @@ function Frame({ artifact, version, origin, frame, onLoad, present }: {
   }
   return (
     <div ref={box} className="group relative overflow-hidden rounded-xl border border-border bg-white" data-tour="artifacts-frame">
-      <iframe key={version.id} ref={frame} src={present ? withPresentTool(withPinTool(version.view)) : withPinTool(version.view)}
+      <iframe key={version.id} ref={frame} src={(marker && presentedView(withPinTool(version.view), marker)) || withPinTool(version.view)}
         title={`${artifact.title}, v${version.number}`}
         sandbox={FRAME_SANDBOX} referrerPolicy="no-referrer" className="block h-[min(70dvh,56rem)] w-full" onLoad={onLoad} />
       <Button size="icon-sm" variant="secondary" className="absolute top-2 right-2 opacity-80 hover:opacity-100" aria-label="Full screen"
@@ -403,9 +403,10 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
       )}
 
       <CommentedArtifact key={shown.id} artifact={artifact} shown={shown} workspace={workspace} now={now}
+        presentable={live.some((l) => l.version === shown.id)}
         presenting={presenting?.version === shown.id ? presenting : null} onPresentEnd={() => setPresenting(null)}>
-        {(frame, onLoad, recording) => (
-          <Frame artifact={artifact} version={shown} origin={detail.data?.origin} frame={frame} onLoad={onLoad} present={recording} />
+        {(frame, onLoad, marker) => (
+          <Frame artifact={artifact} version={shown} origin={detail.data?.origin} frame={frame} onLoad={onLoad} marker={marker} />
         )}
       </CommentedArtifact>
 

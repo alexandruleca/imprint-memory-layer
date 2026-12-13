@@ -438,40 +438,73 @@ def _function(script: str, name: str) -> str:
 
 
 class PresentToolTests(ArtifactsTestCase):
-    """The Artifact origin adds rrweb's pinned recorder and the Presentation
-    bridge to an entry page only when the dashboard asks (ADR 0418)."""
+    """While the person presents a Version (ADR 0418), the dashboard's frame
+    opens it under a presented folder of its own: there the Artifact origin
+    adds the pin tool, rrweb's pinned recorder and the Presentation bridge to
+    every page, and nowhere else."""
 
-    def get(self, state, name, query=''):
-        path = f'/{origin.TOKEN}/default/{state["id"]}/{state["latest"]}/{name}'
+    KEY = 'k7Qx2-Lm9_Pz4Rt8Vw3NbA'
+
+    def get(self, state, name, query='', folder=''):
+        path = f'/{origin.TOKEN}/default/{state["id"]}/{state["latest"]}/{folder + "/" if folder else ""}{name}'
         return origin.respond('GET', path, query, '127.0.0.1:8421', '127.0.0.1')
 
-    def test_the_recorder_and_bridge_are_added_only_on_request_and_the_policy_stays(self):
-        page = self.make(files={'index.html': PIN_PAGE, 'other.html': '<p>x</p>', 'app.js': 'var a;'})
-        plain = self.get(page, 'index.html')
-        presented = self.get(page, 'index.html', 'present')
-        self.assertEqual(plain[1], PIN_PAGE.encode())
-        self.assertNotIn(b'rrwebRecord', self.get(page, 'index.html', 'pin')[1])
-        self.assertEqual(dict(plain[2])['Content-Security-Policy'], dict(presented[2])['Content-Security-Policy'])
-        tag = b'<script data-imprint-present>' + origin.present_script() + b'</script>'
-        self.assertEqual(presented[1], PIN_PAGE.encode().replace(b'</body>', tag + b'</body>'))
-        # With the pin tool too, as the dashboard asks while presenting: the pin tool first.
-        both = self.get(page, 'index.html', 'pin&present')[1]
-        pin = b'<script data-kind="page">' + origin.pin_script() + b'</script>'
-        self.assertEqual(both, PIN_PAGE.encode().replace(b'</body>', pin + tag + b'</body>'))
-        # Only the entry page, and never another file of the Version.
-        self.assertEqual(self.get(page, 'other.html', 'present')[1], b'<p>x</p>')
-        self.assertEqual(self.get(page, 'app.js', 'present')[1], b'var a;')
-        bare = self.make(files={'index.html': '<h1>Hi</h1>'})
-        self.assertTrue(self.get(bare, 'index.html', 'present')[1].endswith(tag))
+    def presented(self, state, name, query=''):
+        return self.get(state, name, query, folder=f'.present-{self.KEY}')
 
-    def test_every_kinds_viewer_page_gets_it(self):
-        for name, data in (('notes.md', PIN_NOTES), ('flow.mmd', 'graph TD; a-->b'), ('main.py', 'print(1)\n')):
+    def tools(self, kind='page'):
+        return (b'<script data-kind="' + kind.encode() + b'">' + origin.pin_script() + b'</script>'
+                + b'<script data-imprint-present>' + origin.present_script() + b'</script>')
+
+    def test_every_page_under_the_presented_folder_gets_the_tools_and_the_policy_stays(self):
+        page = self.make(files={'index.html': PIN_PAGE, 'docs/about.html': '<body><h1>About</h1></body>', 'app.js': 'var a;'})
+        plain = self.get(page, 'index.html')
+        presented = self.presented(page, 'index.html')
+        self.assertEqual(plain[1], PIN_PAGE.encode())
+        self.assertEqual(presented[0], 200)
+        self.assertEqual(dict(plain[2])['Content-Security-Policy'], dict(presented[2])['Content-Security-Policy'])
+        # The pin tool first, then the recorder and the bridge, with or without ?pin.
+        self.assertEqual(presented[1], PIN_PAGE.encode().replace(b'</body>', self.tools() + b'</body>'))
+        self.assertEqual(self.presented(page, 'index.html', 'pin')[1], presented[1])
+        # Another page of the Version, which the person reaches by a relative link, gets them too.
+        about = self.presented(page, 'docs/about.html')
+        self.assertEqual(about[1], b'<body><h1>About</h1>' + self.tools() + b'</body>')
+        self.assertEqual(dict(about[2])['Content-Security-Policy'], dict(plain[2])['Content-Security-Policy'])
+        # Every other file is served there as at its own path, unchanged.
+        self.assertEqual(self.presented(page, 'app.js')[1:], self.get(page, 'app.js')[1:])
+        bare = self.make(files={'index.html': '<h1>Hi</h1>'})
+        self.assertTrue(self.presented(bare, 'index.html')[1].endswith(self.tools()))
+
+    def test_nothing_is_added_outside_the_presented_folder(self):
+        page = self.make(files={'index.html': PIN_PAGE, 'docs/about.html': '<body><h1>About</h1></body>'})
+        # Not for a query, and not to another page, even with ?pin.
+        for name, query in (('index.html', ''), ('index.html', 'present'), ('index.html', 'pin&present'),
+                            ('docs/about.html', ''), ('docs/about.html', 'present'), ('docs/about.html', 'pin')):
+            with self.subTest(name=name, query=query):
+                status, body, _ = self.get(page, name, query)
+                self.assertEqual(status, 200)
+                self.assertNotIn(b'data-imprint-present', body)
+                self.assertNotIn(b'rrwebRecord', body)
+        self.assertNotIn(b'data-kind', self.get(page, 'docs/about.html', 'pin')[1])
+        # A folder that is not a presented one is no folder of the Version.
+        for folder in ('.present', '.present-short', f'.present-{self.KEY}!', 'present-' + self.KEY):
+            with self.subTest(folder=folder):
+                self.assertEqual(self.get(page, 'about.html', folder=folder)[0], 404)
+        self.assertEqual(self.presented(page, 'missing.html')[0], 404)
+        self.assertEqual(self.presented(page, '../index.html')[0], 404)
+
+    def test_every_kinds_viewer_page_gets_it_with_its_kind(self):
+        for name, data, kind in (('notes.md', PIN_NOTES, 'document'), ('flow.mmd', 'graph TD; a-->b', 'diagram'),
+                                 ('main.py', 'print(1)\n', 'code')):
             with self.subTest(name=name):
                 state = self.make(files={name: data})
-                status, body, _ = self.get(state, name, 'view&pin&present')
+                status, body, _ = self.presented(state, name, 'view&pin')
                 self.assertEqual(status, 200)
+                self.assertIn(f'<script data-kind="{kind}">'.encode(), body)
                 self.assertIn(b'<script data-imprint-present>', body)
                 self.assertNotIn(b'data-imprint-present', self.get(state, name, 'view&pin')[1])
+                # The file itself, without ?view, is no page: served as it is.
+                self.assertEqual(self.presented(state, name)[1], data.encode())
 
     def test_the_recorder_is_the_pinned_rrweb_release_shipped_with_imprint(self):
         import hashlib

@@ -13,7 +13,7 @@ The relay forwards both without being able to read them.
 
 | From | To | Over | Carries |
 | --- | --- | --- | --- |
-| The presented page | The dashboard | `postMessage` from the Artifact frame | rrweb events, the nearest heading |
+| The presented page | The dashboard | `postMessage` from the Artifact frame | Which page of the Version it is, rrweb events, the nearest heading |
 | The dashboard | The person's server | The local API below | Plain batches of Presentation events |
 | The person's server | The relay | The device's `/_share` WebSocket | Sealed Presentation pieces |
 | The relay | Each visitor | `wss://<id>.<share host>/.imprint/present` | The same sealed pieces, fanned out |
@@ -128,7 +128,7 @@ Each element of a batch's `events` is an object whose `k` names it.
 
 | `k` | Fields | Meaning |
 | --- | --- | --- |
-| `meta` | `name`, `version`, `base` | First in every key batch: the person's display name, the presented Version's id, and the URL prefix that stands for the Version's files in the events, which the viewer replaces with its own copy's. The dashboard writes `https://version.imprint.invalid/` in place of its frame's own prefix, which holds the Artifact origin's token, so the token never leaves the device |
+| `meta` | `name`, `version`, `base`, `page` | First in every key batch: the person's display name, the presented Version's id, the URL prefix that stands for the Version's files in the events, which the viewer replaces with its own copy's, and the path inside the Version of the page the person shows (`index.html`, `docs/about.html`). The dashboard writes `https://version.imprint.invalid/` in place of its frame's own prefix, which holds the Artifact origin's token, so the token never leaves the device. `base` stays that prefix on every page: rrweb writes the page's addresses out in full, so `https://version.imprint.invalid/logo.svg` names the Version's `logo.svg` from any page |
 | `rr` | `e` | One rrweb event, as rrweb 2.4.0's recorder emits it |
 | `where` | `heading`, `t` | The heading nearest the top of the person's view, for visitors who do not follow |
 | `annotation` | `id`, `op` (`add`, `remove`), `shape` (`callout`, `highlight`, `arrow`), `pin`, `to`, `text`, `t` | An Annotation; `pin` and the arrow's `to` are spots in the pin protocol's shape |
@@ -136,7 +136,9 @@ Each element of a batch's `events` is an object whose `k` names it.
 | `comment` | `id`, `op` (`add`, `hide`), `pin`, `label`, `author` (`person`, `visitor`), `name`, `text`, `t` | A Comment shown as a pin for everyone |
 | `end` | `reason` | The person stopped |
 
-A key batch carries `meta`, then rrweb's full snapshot, then every Annotation and Comment still shown, the current Chapter and the latest `where`, so a visitor who joins needs nothing earlier.
+A key batch carries `meta`, then rrweb's full snapshot, then every Annotation and Comment still shown on that page, the current Chapter and the latest `where`, so a visitor who joins needs nothing earlier.
+When the person moves to another page of the Version, that page's first full snapshot starts a key batch for it, which visitors replay as the page they now see.
+An Annotation belongs to the page it was made on, and Comments to the Version's entry page, whose text their spots are in: a key batch carries only its page's, and the events between key batches only those of the page shown.
 Times `t` are Unix milliseconds on the person's clock, as rrweb's own timestamps are.
 
 ## The dashboard's local API
@@ -158,10 +160,12 @@ It also ends when its link ends (expired, revoked or taken down); the stream the
 
 ## The presented page
 
-While the person presents, the Artifact origin adds the pinned rrweb 2.4.0 recorder (`@rrweb/record`, shipped with Imprint in `imprint/artifacts/vendor/`, never from a CDN) and a small bridge (`imprint/artifacts/present.js`) to the presented entry page, only when the dashboard asks with `?present`, as it adds the pin tool on `?pin`.
-Both go in one inline script after the pin tool, inside a function that keeps the recorder off the page's globals and out of sight of the page's module loaders; the content security policy stays the same.
-The bridge records with password inputs masked and canvases sampled about twice a second, and posts its events to the dashboard as pin-protocol-style messages `{imprint: "present", v: 1, type, ...}`, which `present.js` documents: rrweb events in their order, each full snapshot as its Meta and FullSnapshot events, and the heading nearest the top of the view.
+While the person presents, the dashboard's frame opens the Version under a folder of its own inside the Version's, `<version>/.present-<key>/<path>`, with a random key per Presentation; no file of a Version can be named so.
+The Artifact origin serves every file there as at its own path, and adds the pin tool, the pinned rrweb 2.4.0 recorder (`@rrweb/record`, shipped with Imprint in `imprint/artifacts/vendor/`, never from a CDN) and a small bridge (`imprint/artifacts/present.js`) to every HTML page there, and nowhere else.
+The Version's relative links keep the person's moves between its pages under that folder, so each page the person opens is presented; a site outside the Version opened in the frame is not, and the presenter bar says so.
+The recorder and the bridge go in one inline script after the pin tool, inside a function that keeps the recorder off the page's globals and out of sight of the page's module loaders; the content security policy stays the same.
+The bridge records with password inputs masked and canvases sampled about twice a second, and posts its events to the dashboard as pin-protocol-style messages `{imprint: "present", v: 1, key, type, ...}`, which `present.js` documents: which page of the Version it runs in, rrweb events in their order, each full snapshot as its Meta and FullSnapshot events, and the heading nearest the top of the view.
 It takes a full snapshot when the dashboard asks, and draws the person's Annotations in a layer of its own.
 The pin tool's layer and the bridge's are rrweb's blocked elements, recorded as empty boxes without attributes or contents.
 rrweb still watches the shadow roots inside them, so the bridge drops every change it reports there and gives the page's body as the target of a pointer over them: no pin, marker or Comment text of Imprint's reaches the recording.
-The dashboard takes the bridge's messages only from the Artifact frame's window, as it takes the pin tool's, rebuilds them field by field, and replaces its frame's addresses in every event before it posts them (`meta.base` above).
+The dashboard takes the bridge's messages only from the Artifact frame's window and only with the Presentation's key, which a site outside the Version opened in the frame does not know, rebuilds them field by field, and replaces its frame's addresses, the presented folder's among them, in every event before it posts them (`meta.base` above).
