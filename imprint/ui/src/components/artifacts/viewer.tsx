@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import {
   ArchiveRestore, ArrowLeft, BookmarkCheck, Bookmark, Copy, Download, Ellipsis, FolderInput, GitCompare, Globe, Link2, Maximize, Pencil,
@@ -150,10 +150,11 @@ function History(props: Omit<Parameters<typeof VersionRow>[0], "version" | "show
 /** The Artifact's Version in its sandboxed frame, from the Artifact origin,
  * with the pin tool asked for (ADR 0417); while the person presents it (ADR
  * 0418), under the folder whose every page carries the Presentation bridge.
- * A Demo's player is shown without either (ADR 0419). */
-function Frame({ artifact, version, origin, frame, onLoad, marker }: {
+ * A Demo's player is shown without either (ADR 0419). `overlay` is drawn
+ * over the frame in the dashboard, in full screen too. */
+function Frame({ artifact, version, origin, frame, onLoad, marker, overlay }: {
   artifact: ArtifactDetail; version: ArtifactVersion; origin?: ArtifactDetail["origin"];
-  frame: RefObject<HTMLIFrameElement | null>; onLoad: () => void; marker: string | null;
+  frame: RefObject<HTMLIFrameElement | null>; onLoad: () => void; marker: string | null; overlay?: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const demo = version.kind === "demo";
@@ -172,6 +173,7 @@ function Frame({ artifact, version, origin, frame, onLoad, marker }: {
         src={demo ? version.view : (marker && presentedView(withPinTool(version.view), marker)) || withPinTool(version.view)}
         title={`${artifact.title}, v${version.number}`} sandbox={demo ? DEMO_FRAME_SANDBOX : FRAME_SANDBOX} referrerPolicy="no-referrer"
         allow={demo ? "fullscreen" : undefined} className="block h-[min(70dvh,56rem)] w-full" onLoad={onLoad} />
+      {overlay}
       <Button size="icon-sm" variant="secondary" className="absolute top-2 right-2 opacity-80 hover:opacity-100" aria-label="Full screen"
         onClick={() => void box.current?.requestFullscreen?.().catch(() => toast.error("Full screen is not available here"))}>
         <Maximize />
@@ -426,8 +428,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
       <CommentedArtifact key={shown.id} artifact={artifact} shown={shown} workspace={workspace} now={now}
         presentable={presentsLinks && live.some((l) => l.version === shown.id)}
         presenting={presenting?.version === shown.id ? presenting : null} onPresentEnd={() => setPresenting(null)}>
-        {(frame, onLoad, marker) => (
-          <Frame artifact={artifact} version={shown} origin={detail.data?.origin} frame={frame} onLoad={onLoad} marker={marker} />
+        {(frame, onLoad, marker, overlay) => (
+          <Frame artifact={artifact} version={shown} origin={detail.data?.origin} frame={frame} onLoad={onLoad} marker={marker} overlay={overlay} />
         )}
       </CommentedArtifact>
 

@@ -9,18 +9,20 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
-  followPresentation, getArtifactDemos, getConfigValue, postPresentFrames, PresentationRefused, saveDemo, setConfigValue, startPresentation,
-  stopPresentation, type ArtifactComment, type ArtifactDemo, type ArtifactDetail, type ArtifactLink, type ArtifactVersion,
+  askToFollow, followPresentation, getArtifactDemos, getConfigValue, postPresentFrames, PresentationRefused, saveDemo, setConfigValue,
+  startPresentation, stopPresentation, type ArtifactComment, type ArtifactDemo, type ArtifactDetail, type ArtifactLink, type ArtifactVersion,
 } from "@/lib/api";
 import { DemoRecording, type DemoBatch, type DemoUsage } from "@/lib/demo-recording";
 import type { PinSpot } from "@/lib/pin-protocol";
 import {
   ANNOTATION_TEXT_CHARS, CHAPTER_CHARS, endedNotice, presentedOrigin, presentKey, readBridgeMessage, readStreamEvent, toBridge, versionFolder,
-  type Annotation, type AnnotationShape, type ShownComment, type StreamEvent,
+  type Annotation, type AnnotationShape, type FrameOrigin, type LocateSpot, type ShownComment, type StreamEvent,
 } from "@/lib/present-protocol";
 import { annotationId, PresentSession } from "@/lib/present-session";
+import { PresenceStore, visitorName, type Target } from "@/lib/presence-store";
 import { cn } from "@/lib/utils";
 import { artifactHref } from "./artifact-card";
+import { VisitorsPanel, VisitorsToggle } from "./presence";
 
 /** The person's display name for visitors (config_schema.py). */
 const NAME_KEY = "share.presenter_name";
@@ -32,6 +34,8 @@ const REOPEN_MS = 1_000;
 /** How long after the frame loaded a page that no bridge of this Presentation answers for (another site, a
  * file that is no page) the bar says it is not presented. */
 const AWAY_MS = 1_000;
+/** How long Go to waits for the visitor's page to open in the frame before it no longer scrolls there. */
+const GOTO_WAIT_MS = 15_000;
 
 type Phase = "idle" | "naming" | "starting" | "live" | "stopping";
 type Draft = { shape: AnnotationShape; pin: PinSpot };
@@ -88,7 +92,13 @@ export type Presentation = ReturnType<typeof usePresentation>;
  * keeps every batch it posts (`DemoRecording`), measured against what a Demo
  * holds, so that when the Presentation ends the person can save it as a Demo
  * (ADR 0419). `link` is the link the person asked to present, null
- * otherwise; `onEnd` tells the page it is over. */
+ * otherwise; `onEnd` tells the page it is over.
+ *
+ * Visitors' presence (ADR 0425) comes on the same stream and stays in the
+ * dashboard (`PresenceStore`): drawn above the frame, listed in the bar, and
+ * never in a batch. Go to opens a visitor's page of the Version under the
+ * presented folder, as the person's own moves do, and once that page's
+ * bridge answered, asks it to scroll their spot into view. */
 export function usePresentation({ artifact, shown, link, workspace, frame, comments, labels, refreshComments, onEnd }: {
   artifact: ArtifactDetail; shown: ArtifactVersion; link: ArtifactLink | null; workspace?: string;
   frame: RefObject<HTMLIFrameElement | null>; comments: ArtifactComment[]; labels: Map<string, number>;
@@ -127,6 +137,16 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
   /** Whether the bridge's events are taken: not from a page whose `ready` was refused, nor after no bridge answered. */
   const accepting = useRef(false);
   const awayTimer = useRef<number | null>(null);
+  /** The presented folder's addresses, for Go to's pages. */
+  const presentedAt = useRef<FrameOrigin | null>(null);
+  /** Where Go to takes the person once the page there answers. */
+  const going = useRef<{ target: Target; until: number } | null>(null);
+  /** The page shown, for Go to from a ping's notice, which may be clicked a while after it came. */
+  const shownNow = useRef({ page, away });
+  useEffect(() => { shownNow.current = { page, away }; });
+  const [asking, setAsking] = useState(false);
+  const files = useMemo(() => new Set(shown.files.map((file) => file.path)), [shown.files]);
+  const [presence] = useState(() => new PresenceStore());
   const requested = link?.link ?? null;
 
   // What callbacks started earlier (the stream, the frame's messages, the
@@ -184,6 +204,9 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     toFrame({ type: "stop" });
     keyed.current = null;
     folder.current = null;
+    presentedAt.current = null;
+    going.current = null;
+    presence.reset();
     accepting.current = false;
     settle();
     setKey(null);
@@ -207,6 +230,7 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
       if (!session.current) return;
       if (event.type === "snapshot") toFrame({ type: "snapshot" });
       else if (event.type === "visitors") setVisitors(event.count);
+      else if (presence.take(event)) return;
       else if (event.type === "comment") {
         latest.current.refreshComments();
         toast.info("A visitor commented", { description: "Their Comment shows as a pin for everyone following." });
@@ -276,6 +300,7 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     session.current = created;
     keyed.current = fresh;
     folder.current = versionFolder(origin);
+    presentedAt.current = origin;
     accepting.current = false;
     setKey(fresh);
     setPage(shown.entry);
@@ -426,6 +451,8 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
       if (received.type === "events") live.takeEvents(received.events);
       else if (received.type === "snapshot") live.takeSnapshot(received.events);
       else if (received.type === "where") live.setWhere(received.heading);
+      // Where visitors' spots are: drawn by the dashboard, never posted.
+      else if (received.type === "located") presence.located(received);
     };
   });
   useEffect(() => {
@@ -472,6 +499,62 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     if (phase === "live") session.current?.showComments(shownComments);
   }, [phase, shownComments]);
 
+  /** Opens a page of the Version in the frame under the presented folder, as the Version's own links do. */
+  function openPage(target: string) {
+    const at = presentedAt.current;
+    const iframe = frame.current;
+    if (!at?.presented || !iframe) return false;
+    iframe.setAttribute("src", `${at.presented}${target.split("/").map(encodeURIComponent).join("/")}`);
+    return true;
+  }
+
+  /** Go to (ADR 0425): the visitor's page of the Version, opened when the frame shows another, and their spot
+   * scrolled into view once the page there answered the latest ask, so it goes to no other page. */
+  function goTo(target: Target) {
+    if (!running.current || !files.has(target.page)) return;
+    going.current = { target, until: Date.now() + GOTO_WAIT_MS };
+    if (shownNow.current.away || target.page !== shownNow.current.page) {
+      if (!openPage(target.page)) going.current = null;
+    } else {
+      probe();
+    }
+  }
+  useEffect(() => {
+    const waiting = going.current;
+    const key = keyed.current;
+    if (!waiting || !key || phase !== "live" || confirmed?.page !== waiting.target.page || confirmed.seq !== probed.current) return;
+    going.current = null;
+    if (waiting.target.pin && Date.now() <= waiting.until) toFrame({ type: "goto", key, page: waiting.target.page, pin: waiting.target.pin });
+    // toFrame reads the frame's ref only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [confirmed, phase]);
+
+  // A ping shows as a ripple where it is; the person may go there from anywhere.
+  useEffect(() => presence.onPing((ping, visitor) => {
+    toast(`${visitorName(visitor)} pinged`, {
+      id: `presence-ping-${ping.id}`, duration: 6_000,
+      description: ping.at.page === page && !away ? "On the page you show." : `On ${ping.at.page}.`,
+      ...(files.has(ping.at.page) ? { action: { label: "Go to", onClick: () => goTo({ page: ping.at.page, pin: ping.at.spot }) } } : {}),
+    });
+  }));
+
+  /** Asks every visitor who does not follow to follow: a banner with a one-click Follow, never forced. */
+  async function askEveryone() {
+    const run = running.current;
+    if (!run || asking) return;
+    setAsking(true);
+    try {
+      const answer = await askToFollow(artifact.id, run.link, workspace);
+      if (answer === "asked") toast.success("Asked everyone to follow", { description: "Visitors who do not follow see a banner with a one-click Follow." });
+      else if (answer === "too-soon") toast.info("You asked a moment ago", { description: "Visitors still see that request. Ask again in a few seconds." });
+      else toast.error("Could not ask everyone to follow", { description: "Your server no longer presents this link." });
+    } catch (error) {
+      toast.error("Could not ask everyone to follow", { description: message(error) });
+    } finally {
+      if (alive.current) setAsking(false);
+    }
+  }
+
   function add(shape: AnnotationShape, pin: PinSpot, to: PinSpot | null, text: string) {
     const made: Annotation = { id: annotationId(), shape, pin, to: shape === "arrow" ? to : null, text, t: Date.now(), page };
     session.current?.addAnnotation(made);
@@ -481,6 +564,15 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
   const recording = phase === "live" || phase === "stopping";
   return {
     phase, name, visitors, tool, draft, annotations, chapter, notice, hidden, page, away, confirmed, probe, usage, unsaved, saved,
+    /** Who is at the Presentation (ADR 0425): the store the layer above the frame and the Visitors list read. */
+    presence, files, goTo, asking, askEveryone,
+    /** Whether the page in the frame is the page shown and answered the latest ask: visitors' spots go only there. */
+    canLocate: () => phase === "live" && !away && confirmed?.page === page && confirmed.seq === probed.current,
+    /** Asks the page's bridge where these spots are. */
+    locate: (ask: { seq: number; spots: LocateSpot[] }) => {
+      const key = keyed.current;
+      if (key) toFrame({ type: "locate", key, ...ask });
+    },
     /** The Artifact presented, for the Demo's default title and the Demos that replay it. */
     artifact: { id: artifact.id, title: artifact.title, workspace },
     /** The frame shows the Version with the bridge. */
@@ -690,10 +782,12 @@ function AfterPresenting({ presentation }: { presentation: Presentation }) {
 }
 
 /** The presenter's controls above the frame while presenting: Stop, how many
- * follow, how much of a Demo it fills, the Annotation tools, the Chapter, and
- * the Annotations shown. Between Presentations, what the last one left. */
+ * follow and the Visitors list, how much of a Demo it fills, the Annotation
+ * tools, the Chapter, and the Annotations shown. Between Presentations, what
+ * the last one left. */
 export function PresenterBar({ presentation, version }: { presentation: Presentation; version: number }) {
   const [chaptering, setChaptering] = useState(false);
+  const [listing, setListing] = useState(false);
   const { phase, tool, draft, annotations, chapter, visitors, page, away, onEntry, usage } = presentation;
 
   if (phase === "naming") return <NameDialog onSave={(name) => void presentation.named(name)} onCancel={presentation.cancelNaming} />;
@@ -713,6 +807,7 @@ export function PresenterBar({ presentation, version }: { presentation: Presenta
         <Badge variant="secondary" aria-label={`${visitors} following`}>
           <Users /> {visitors} following
         </Badge>
+        {phase !== "starting" && <VisitorsToggle store={presentation.presence} open={listing} onToggle={() => setListing((on) => !on)} />}
         {usage && phase !== "starting" && <DemoMeter usage={usage} />}
         {!onEntry && !away && <span className="truncate text-xs text-muted-foreground" aria-label="Page">{page}</span>}
         <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
@@ -730,6 +825,10 @@ export function PresenterBar({ presentation, version }: { presentation: Presenta
           <Square /> {phase === "stopping" ? "Stopping…" : "Stop"}
         </Button>
       </div>
+      {listing && phase !== "starting" && (
+        <VisitorsPanel store={presentation.presence} page={page} files={presentation.files} asking={presentation.asking}
+          onGoTo={presentation.goTo} onAsk={() => void presentation.askEveryone()} />
+      )}
       {hint && <p role="status" className="text-sm text-muted-foreground">{hint}</p>}
       {usage?.full ? (
         <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
