@@ -402,6 +402,59 @@ func TestRelayHomeKnowsWhereItsKeysLive(t *testing.T) {
 	}
 }
 
+func TestRelayHomeKeepsAHoldersKeysThroughAMissedCall(t *testing.T) {
+	home, holder := newTestInstance(t, testPeerSecret, nil), newTestInstance(t, testPeerSecret, nil)
+	listAll(home, holder)
+	members := sorted(home.addr, holder.addr)
+	room := keyHomedAt(t, "room", "r", home.addr, members)
+	link := keyHomedAt(t, "link", "l", home.addr, members)
+	holder.local.set(map[string]bool{room: false}, link) // a member waits at the holder; a device announced the link there
+	if !holder.registerAll() {
+		t.Fatal("registering failed")
+	}
+	held := func() bool {
+		home.mu.Lock()
+		defer home.mu.Unlock()
+		return home.held[holder.addr] != nil
+	}
+
+	// One call to the holder fails (a timeout, a dial that did not get
+	// through) and the next refresh finds it answering: the home still
+	// knows what it holds, though the holder sent nothing again.
+	home.markDown(holder.addr)
+	home.refresh()
+	if got := membersOf(home); len(got) != 2 {
+		t.Fatalf("members after the holder answered again: %v", got)
+	}
+	if at := home.whereHere(room); at != holder.addr {
+		t.Fatalf("after a missed call the home says %s lives at %q, want %s", room, at, holder.addr)
+	}
+	if at := home.linkHolder(link); at != holder.addr {
+		t.Fatalf("after a missed call the home says %s is announced at %q, want %s", link, at, holder.addr)
+	}
+	if target := home.roomTarget(context.Background(), room); target != holder.addr {
+		t.Fatalf("after a missed call the home sends the second member of %s to %q, want %s", room, target, holder.addr)
+	}
+
+	// A holder that stays silent is passed over at once, and forgotten once
+	// it has been silent longer than its registrations take to come round.
+	home.registerEvery = 50 * time.Millisecond
+	holder.server.Close()
+	home.transport.CloseIdleConnections()
+	home.refresh()
+	if home.whereHere(room) != "" || home.linkHolder(link) != "" {
+		t.Fatal("the home sends clients to a holder that does not answer")
+	}
+	if !held() {
+		t.Fatal("the home forgot a silent holder's keys at once")
+	}
+	time.Sleep(2 * home.registerEvery)
+	home.refresh()
+	if held() {
+		t.Fatal("the home kept the keys of a holder silent longer than a registration round")
+	}
+}
+
 func TestRelayForwardsWebSocketsAndRequestsByteForByte(t *testing.T) {
 	type seen struct {
 		client netip.Addr

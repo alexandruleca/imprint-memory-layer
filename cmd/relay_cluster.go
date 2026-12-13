@@ -181,9 +181,10 @@ type relayCluster struct {
 }
 
 type relayPeerSeen struct {
-	instance string
-	down     bool // did not answer: out until it answers again
-	draining bool
+	instance  string
+	down      bool      // did not answer: out until it answers again
+	downSince time.Time // when it stopped answering
+	draining  bool
 }
 
 type relayHeld struct {
@@ -361,10 +362,13 @@ func (c *relayCluster) refresh() {
 	for addr, hello := range answers {
 		seen := c.seenLocked(addr)
 		if hello == nil {
-			if !seen.down {
+			c.downLocked(seen)
+			// What it registered is kept while it may come back with it:
+			// whereHere and linkHolder pass it over meanwhile. Silent for
+			// longer than a registration takes to come round, it is gone.
+			if time.Since(seen.downSince) > c.registerEvery {
 				c.purgeLocked(addr)
 			}
-			seen.down = true
 			continue
 		}
 		if seen.instance != "" && seen.instance != hello.Instance {
@@ -373,7 +377,7 @@ func (c *relayCluster) refresh() {
 			c.purgeLocked(addr)
 			delete(c.told, addr)
 		}
-		seen.instance, seen.down, seen.draining = hello.Instance, false, hello.Draining
+		seen.instance, seen.down, seen.downSince, seen.draining = hello.Instance, false, time.Time{}, hello.Draining
 		if hello.Draining {
 			c.purgeLocked(addr)
 		}
@@ -422,7 +426,9 @@ func (c *relayCluster) settleLocked(force bool) {
 	}
 }
 
-// markDown takes addr out of the members until it answers again.
+// markDown takes addr out of the members until it answers again. One
+// failed call may be a blip, so what addr registered here is kept: the
+// refresh it starts finds out whether addr still answers.
 func (c *relayCluster) markDown(addr string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -431,10 +437,15 @@ func (c *relayCluster) markDown(addr string) {
 		return
 	}
 	log.Printf("relay peers: %s does not answer; leaving it out until it does", addr)
-	seen.down = true
-	c.purgeLocked(addr)
+	c.downLocked(seen)
 	c.settleLocked(false)
 	c.pokeRefresh()
+}
+
+func (c *relayCluster) downLocked(seen *relayPeerSeen) {
+	if !seen.down {
+		seen.down, seen.downSince = true, time.Now()
+	}
 }
 
 func (c *relayCluster) pokeRefresh() {
