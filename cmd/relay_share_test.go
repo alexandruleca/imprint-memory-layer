@@ -1372,13 +1372,16 @@ func TestShareServesAVisitorSlowerThanTheDevice(t *testing.T) {
 	const size = 16 << 20
 	streamingDevice(p, map[string]int{id: size}, make(chan uint32, 8))
 
-	// A small receive buffer, so what the visitor has not read waits at the
-	// relay rather than in this machine's sockets.
+	// A fixed receive buffer, so most of what the visitor has not read waits
+	// at the relay rather than in this machine's sockets. It stays above
+	// loopback's 64 KiB segments: a buffer smaller than one segment leaves Linux 6.8
+	// sending no window updates, and the transfer then moves one window per
+	// 200 ms persist probe, too slow to finish in time.
 	client := &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
 			if err == nil {
-				_ = conn.(*net.TCPConn).SetReadBuffer(16 << 10)
+				_ = conn.(*net.TCPConn).SetReadBuffer(256 << 10)
 			}
 			return conn, err
 		},
