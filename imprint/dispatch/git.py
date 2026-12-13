@@ -198,9 +198,10 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
 # as ``wsl.home`` is (ADR 0423). That environment is WSL's own defaults plus
 # the variables WSLENV carries from this process's environment; it reads no
 # profile or /etc/environment, and nothing in this process changes WSLENV or
-# those variables. A change to them on Windows reaches git after the
-# dashboard server restarts, as it reaches the server itself. A failed read
-# is not kept.
+# those variables. A change to them on Windows reaches git after this
+# process restarts (the dashboard server, or an agent client's MCP server
+# or the CLI for landing's background fetches), as it reaches the process
+# itself. A failed read is not kept.
 _wsl_programs: dict[str, dict[str, str]] = {}
 
 
@@ -227,6 +228,15 @@ def _wsl_network_programs(distro: str, timeout: float) -> dict[str, str]:
              for key, _, value in [item.partition('=')] if key in names}
     _wsl_programs[distro] = found
     return dict(found)
+
+
+def inherited_network(path: str) -> dict[str, str] | None:
+    """The SSH and askpass variables git inherits where it runs on ``path``:
+    the WSL distribution's for a folder there (``_wsl_network_programs``),
+    else None, which means this process's own. For landing's git, which
+    Deploy runs through ``command`` (``adr_landing.configure``)."""
+    distro, _ = location(path)
+    return _wsl_network_programs(distro, TIMEOUT) if distro else None
 
 
 def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str], bytes]:

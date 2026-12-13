@@ -1,6 +1,6 @@
 ---
 title: ADR 0423 — Imprint reads a WSL distribution's network program variables once per server
-description: The SSH and askpass variables of the WSL distribution that runs Imprint's git are read once per distribution and kept until the dashboard server restarts, as that environment cannot change while it runs.
+description: The SSH and askpass variables of the WSL distribution that runs Imprint's git are read once per distribution and kept for the life of the process that runs Imprint's git, as that environment cannot change while it runs.
 ---
 
 - Status: Accepted
@@ -22,7 +22,7 @@ Nothing in Imprint's server changes `WSLENV` or those four variables in its own 
 
 Imprint reads the four variables once per distribution and keeps them for the life of the process that reads them, as it keeps the distribution's home folder (`wsl.home`; `_wsl_programs` in [`git.py`](../../imprint/dispatch/git.py)).
 The values are keyed by the distribution's name and never dropped while the process runs.
-A change to `WSLENV` or to those variables on Windows reaches Imprint's git when the dashboard server restarts, as it reaches the server's own environment.
+A change to `WSLENV` or to those variables on Windows reaches Imprint's git when the process that runs it restarts, as it reaches that process's own environment: the dashboard server, or for landing's background fetches the agent client's Imprint MCP server or the `imprint` CLI.
 A read that fails is not kept, so the next command reads again.
 The rest of ADR 0398 stands: the person's system and global settings are still read in the checkout for every command, and every invocation still sets the SSH command and askpass program.
 
@@ -34,7 +34,7 @@ The rest of ADR 0398 stands: the person's system and global settings are still r
 ## Consequences
 
 - A command that replaces the repository's settings on a WSL project starts one `wsl.exe` fewer, except the first per distribution: a `status` took a median 324 to 396 ms instead of 531 to 565 ms.
-- A person who changes `WSLENV` or those variables on Windows restarts the dashboard server for Imprint's git to see the change.
+- A person who changes `WSLENV` or those variables on Windows restarts the dashboard server and their agent clients for Imprint's git to see the change.
 - A distribution removed and installed again under the same name keeps the values read before, which come from the same Windows environment.
 
 ## Invalidation conditions

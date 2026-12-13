@@ -40,15 +40,17 @@ def _plain(path: str, *args: str, env: dict | None = None) -> tuple[list[str], d
     return git_isolation.native_command(path, *args, extra=env)
 
 
-_command, _error = _plain, GitFailed
+_command, _error, _network = _plain, GitFailed, None
 
 
-def configure(command, error: type[Exception]) -> None:
+def configure(command, error: type[Exception], network=None) -> None:
     """Run git through ``command(path, *args) -> (argv, options)`` and raise
     ``error`` when it fails: the Dispatcher's, which runs git where a folder
-    lives (inside its WSL distribution on a Windows runtime)."""
-    global _command, _error
-    _command, _error = command, error
+    lives (inside its WSL distribution on a Windows runtime). ``network(path)``
+    gives the SSH and askpass variables git inherits there, None for this
+    process's own (ADRs 0423, 0424)."""
+    global _command, _error, _network
+    _command, _error, _network = command, error, network
 
 
 @dataclass
@@ -531,9 +533,12 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
         try:
             submodules = git_isolation.submodules_by_commit_settings(args, listing, read)
             # Counted after this process's own; the Dispatcher's command
-            # numbers them from 0 again for git inside a WSL distribution.
+            # numbers them from 0 again for git inside a WSL distribution,
+            # whose own SSH and askpass variables count there (``_network``).
+            inherited = _network(path) if _network else None
             env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})},
-                                                              submodules), **git_isolation.lazy_fetch_env(listing)}
+                                                              submodules, inherited_network=inherited),
+                   **git_isolation.lazy_fetch_env(listing)}
             args = git_isolation.pack_programs(args, listing)
         except git_isolation.SettingsRefused as error:
             raise _error(f'{path}: {error}') from None
