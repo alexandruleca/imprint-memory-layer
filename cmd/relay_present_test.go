@@ -27,6 +27,8 @@ type presentTestMessage struct {
 	Data       string `json:"data"`
 	Reason     string `json:"reason"`
 	Count      *int   `json:"count"`
+	ID         *int   `json:"id"`   // a visitor's welcome
+	From       *int   `json:"from"` // a visitor's presence or gone, to the device
 }
 
 func (m presentTestMessage) String() string {
@@ -38,13 +40,18 @@ func (m presentTestMessage) String() string {
 }
 
 // testVisitor follows a link. Its messages are read in the background from
-// its first use on: a read that times out would close the connection.
+// its first use on: a read that times out would close the connection. The
+// relay's welcome, when it is the first message, is kept out of msgs.
 type testVisitor struct {
 	t     *testing.T
 	conn  *websocket.Conn
 	start sync.Once
 	msgs  chan presentTestMessage
 	err   error // why reading ended, once msgs is closed
+	// The number the welcome gave, once first is closed: 0 when the first
+	// message was no welcome.
+	id    int
+	first chan struct{}
 }
 
 // followDial opens a visitor's WebSocket at /.imprint/present on link id's
@@ -80,7 +87,7 @@ func (st *shareTest) followWith(id string, window int) *testVisitor {
 	}
 	conn.SetReadLimit(-1)
 	st.t.Cleanup(func() { conn.CloseNow() })
-	return &testVisitor{t: st.t, conn: conn, msgs: make(chan presentTestMessage, 1024)}
+	return &testVisitor{t: st.t, conn: conn, msgs: make(chan presentTestMessage, 1024), first: make(chan struct{})}
 }
 
 // refused is the HTTP status a visitor of id who cannot follow gets.
@@ -103,6 +110,12 @@ func (v *testVisitor) reading() {
 	v.start.Do(func() {
 		go func() {
 			defer close(v.msgs)
+			greeted := false
+			defer func() {
+				if !greeted {
+					close(v.first)
+				}
+			}()
 			for {
 				kind, data, err := v.conn.Read(context.Background())
 				if err != nil {
@@ -112,6 +125,17 @@ func (v *testVisitor) reading() {
 				var m presentTestMessage
 				if kind != websocket.MessageText || json.Unmarshal(data, &m) != nil {
 					m = presentTestMessage{Type: fmt.Sprintf("not JSON text: %v %q", kind, data)}
+				}
+				if !greeted {
+					greeted = true
+					welcome := m.Type == "welcome" && m.ID != nil
+					if welcome {
+						v.id = *m.ID
+					}
+					close(v.first)
+					if welcome {
+						continue
+					}
 				}
 				v.msgs <- m
 			}
@@ -271,13 +295,23 @@ func (d *testDevice) toldWithin(wait time.Duration) []presentTestMessage {
 	}
 }
 
+// channelMessage says whether m is one of what the relay tells a device of
+// link id's channel: snapshot requests, counts, and visitors' presence.
+func channelMessage(m presentTestMessage, id string) bool {
+	switch m.Type {
+	case "visitors", "snapshot", "presence", "gone":
+		return m.Link == id
+	}
+	return false
+}
+
 // expectVisitors reads the device's messages until the visitors' count is
-// want, skipping snapshot requests and counts on the way.
+// want, skipping snapshot requests, counts and presence on the way.
 func (d *testDevice) expectVisitors(id string, want int) {
 	d.t.Helper()
 	for range 100 {
 		m := d.told()
-		if m.Link != id || (m.Type != "visitors" && m.Type != "snapshot") {
+		if !channelMessage(m, id) {
 			d.t.Fatalf("the relay told the device %v", m)
 		}
 		if m.Type == "visitors" && m.Count != nil && *m.Count == want {
@@ -291,7 +325,7 @@ func (d *testDevice) expectSnapshot(id string) {
 	d.t.Helper()
 	for range 100 {
 		m := d.told()
-		if m.Link != id || (m.Type != "visitors" && m.Type != "snapshot") {
+		if !channelMessage(m, id) {
 			d.t.Fatalf("the relay told the device %v", m)
 		}
 		if m.Type == "snapshot" {
@@ -603,7 +637,7 @@ func TestPresentRefusesOtherSitesAndPlainRequests(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("the channel on the page's origin got %d, want 404", resp.StatusCode)
 	}
-	// A visitor who sends something is closed: visitors only listen.
+	// A visitor who sends anything but its presence is closed.
 	v := st.follow(id)
 	v.expectState(false)
 	_ = v.conn.Write(ctx, websocket.MessageText, []byte(`{"type":"hello"}`))

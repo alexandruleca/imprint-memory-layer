@@ -44,12 +44,36 @@ package cmd
 // carries snapshot and visitors back. When the home changes, the device's
 // instance moves the stream, and the old home closes its visitors with 1012
 // so they reconnect to the new one.
+//
+// Visitors' presence (ADR 0425): each visitor sends its name, pointer and
+// pings sealed on the same socket, and the relay passes them, with the
+// number it gave the visitor's connection, to the connection that presents
+// the link and to no other. The device merges them into its own pieces.
+//
+//	relay → visitor  {"type":"welcome","id":N}     first, on connecting
+//	visitor → relay  {"type":"presence","data":"<sealed>"}
+//	relay → device   {"type":"presence","link":"<id>","from":N,"data":"<sealed>"}
+//	                 {"type":"gone","link":"<id>","from":N}
+//
+// N is random, from 1 to 2147483647, and no other visitor connection of the
+// link here has it while this one lasts. A visitor's text frame is at most
+// 1 KiB (1009 past it); a binary frame, anything but a presence, data that
+// is not base64url text, or more than 20 frames within a second closes the
+// socket with 1008. Presence while nobody presents the link is dropped, and
+// gone is sent for a visitor who leaves while it is presented. Presence is
+// lossy: what a presenter has not taken yet is bounded, and past that new
+// presence is dropped, so a slow device never holds up visitors or the
+// channel (presentOutbox). Among several instances both travel from the
+// link's home to the device's instance like snapshot and visitors.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
+	"math"
+	"math/rand/v2"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -95,6 +119,24 @@ const (
 	// visitor each would otherwise hold tens of GiB.
 	presentPoolDefault = 128 << 20
 
+	// A visitor's presence frame (ADR 0425): a sealed pointer, ping or
+	// hello fits in it, and the viewer cuts a spot's path until it does.
+	presentPresenceLimit = 1024
+	// Frames a visitor may send within any one second: pointers come at
+	// most 10 a second, and the rest far less often.
+	presentPresenceRate = 20
+	// What one presenter's presence may hold before newer presence is
+	// dropped, and what every presenter's presence of an instance holds
+	// together. About 60 of the largest messages, a burst of a full link's
+	// pointers: past that the device's downlink is slow, and what waits for
+	// it is already stale.
+	presentPresenceQueueDefault = 64 << 10
+	presentPresenceAllDefault   = 16 << 20
+	// What a link's home sends the device's instance: snapshot, visitors
+	// and ended, and visitors' presence and gone. The largest is a presence
+	// frame with the link and the visitor's number added, about 1.1 KiB.
+	presentHomeLimit = 4 << 10
+
 	presentStopped       = "stopped"
 	presentLinkEnded     = "link-ended"
 	presentPresenterGone = "presenter-gone"
@@ -128,6 +170,10 @@ type presentSource interface {
 	// tell sends the device a snapshot or visitors message; it may wait up
 	// to a write's timeout and is never called under a lock.
 	tell(message []byte)
+	// pass queues a visitor's presence or gone message for the device, or
+	// drops it, without waiting (presentOutbox). Called under
+	// shareRelay.pmu.
+	pass(message []byte, gone bool)
 }
 
 type presentVisitor struct {
@@ -137,6 +183,9 @@ type presentVisitor struct {
 	ready chan struct{}
 	pool  *presentPool
 
+	// Under shareRelay.pmu: the number of this connection among the link's
+	// visitors here, given when it joins, by which the device names it.
+	id int
 	// Under shareRelay.pmu: follows from the next key batch on.
 	waiting bool
 
@@ -156,6 +205,7 @@ type presentRoute struct {
 	s    *shareRelay
 	p    *shareProvider
 	link string
+	out  *presentOutbox // visitors' presence for the device, from here or from home
 
 	mu    sync.Mutex
 	home  string           // where the channel is: "" for here
@@ -165,6 +215,8 @@ type presentRoute struct {
 }
 
 func (r *presentRoute) tell(message []byte) { _ = r.s.sendRaw(r.p, message) }
+
+func (r *presentRoute) pass(message []byte, gone bool) { r.out.put(message, gone) }
 
 // ── Messages ──
 
@@ -203,6 +255,20 @@ func presentVisitorsMessage(link string, count int) []byte {
 	return []byte(`{"type":"visitors","link":"` + link + `","count":` + strconv.Itoa(count) + `}`)
 }
 
+func presentWelcomeMessage(id int) []byte {
+	return []byte(`{"type":"welcome","id":` + strconv.Itoa(id) + `}`)
+}
+
+// presentPresenceMessage is a visitor's sealed presence as the device gets
+// it; data is base64url, so it needs no escaping.
+func presentPresenceMessage(link string, from int, data string) []byte {
+	return []byte(`{"type":"presence","link":"` + link + `","from":` + strconv.Itoa(from) + `,"data":"` + data + `"}`)
+}
+
+func presentGoneMessage(link string, from int) []byte {
+	return []byte(`{"type":"gone","link":"` + link + `","from":` + strconv.Itoa(from) + `}`)
+}
+
 // presentPieceProblem says why data is no sealed piece the relay passes on.
 func presentPieceProblem(data string) string {
 	if len(data) > presentPieceLimit {
@@ -211,13 +277,39 @@ func presentPieceProblem(data string) string {
 	if data == "" {
 		return "a frame carries its sealed piece in data"
 	}
+	if !presentBase64URL(data) {
+		return "a sealed piece is base64url without padding"
+	}
+	return ""
+}
+
+// presentBase64URL says whether data is base64url text without padding.
+func presentBase64URL(data string) bool {
 	for i := 0; i < len(data); i++ {
 		c := data[i]
 		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
-			return "a sealed piece is base64url without padding"
+			return false
 		}
 	}
-	return ""
+	return true
+}
+
+// presentPresenceData is the sealed message of a visitor's frame, or why the
+// frame is none: it must be exactly {"type":"presence","data":"<sealed>"},
+// with no other member, so the viewer cannot smuggle anything past it.
+func presentPresenceData(frame []byte) (data string, problem string) {
+	var members map[string]json.RawMessage
+	if json.Unmarshal(frame, &members) != nil || len(members) != 2 {
+		return "", "a visitor sends {\"type\":\"presence\",\"data\":\"<sealed>\"} alone"
+	}
+	var kind string
+	if json.Unmarshal(members["type"], &kind) != nil || kind != "presence" {
+		return "", "a visitor sends presence alone"
+	}
+	if json.Unmarshal(members["data"], &data) != nil || data == "" || !presentBase64URL(data) {
+		return "", "presence carries its sealed message in data, base64url without padding"
+	}
+	return data, ""
 }
 
 // presentStopReason is the end a device's stop gives its visitors.
@@ -303,6 +395,7 @@ func (s *shareRelay) homeOf(id string) string {
 
 func (s *shareRelay) newPresentRoute(p *shareProvider, id string) *presentRoute {
 	r := &presentRoute{s: s, p: p, link: id, done: make(chan struct{})}
+	r.out = newPresentOutbox(&s.presence, func(message []byte) error { return s.sendRaw(p, message) })
 	if s.cluster != nil {
 		go r.watch()
 	}
@@ -380,6 +473,7 @@ func (r *presentRoute) end(reason string) {
 	}
 	r.ended = true
 	close(r.done)
+	r.out.close() // visitors' presence of a Presentation that ended is moot
 	if r.up != nil {
 		r.up.end(reason)
 		r.up = nil
@@ -634,12 +728,19 @@ func (s *shareRelay) servePresent(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	v.conn = conn
-	conn.SetReadLimit(1024)
+	// A visitor sends its presence here; a frame past the limit is closed
+	// with 1009 by the read itself.
+	conn.SetReadLimit(presentPresenceLimit)
 	defer relayUntrack(relayTrack(conn, relayPathOf(r)))
-	// Visitors send nothing here: a message closes the socket.
-	ctx := conn.CloseRead(context.Background())
+	ctx, lost := context.WithCancel(context.Background())
+	defer lost()
 	go s.pingVisitor(ctx, conn)
-	s.joinVisitor(v)
+	s.joinVisitor(v) // its welcome is queued first
+	go func() {
+		if s.readVisitor(v) {
+			lost()
+		}
+	}()
 	code, reason := s.writeVisitor(ctx, v)
 	s.leaveVisitor(v)
 	if code != 0 {
@@ -683,15 +784,17 @@ func (s *shareRelay) releaseVisitor(v *presentVisitor) {
 	}
 }
 
-// joinVisitor adds a connected visitor: it learns whether the link is
-// presented, and follows from the next key batch on.
+// joinVisitor adds a connected visitor: it learns its number and whether
+// the link is presented, and follows from the next key batch on.
 func (s *shareRelay) joinVisitor(v *presentVisitor) {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	ch := s.channelLocked(v.link)
+	v.id = s.visitorIDLocked(ch)
 	ch.visitors[v] = struct{}{}
 	v.pool.add(v)
 	v.waiting = true
+	v.push(newPresentPiece(presentWelcomeMessage(v.id)), s.presentQueue)
 	v.push(newPresentPiece(presentStateMessage(ch.source != nil)), s.presentQueue)
 	if ch.source != nil {
 		ch.tellCount = true
@@ -762,9 +865,82 @@ func (s *shareRelay) leaveVisitor(v *presentVisitor) {
 	}
 	delete(ch.visitors, v)
 	if ch.source != nil {
+		// After this, its presence is dropped (passPresence): nothing of it
+		// follows its gone.
+		ch.source.pass(presentGoneMessage(ch.link, v.id), true)
 		ch.tellCount = true
 		s.kickLocked(ch)
 	}
+}
+
+// visitorIDLocked draws the number of a visitor joining ch, one no other
+// visitor of ch has. Under pmu.
+func (s *shareRelay) visitorIDLocked(ch *presentChannel) int {
+	for {
+		id := s.presence.drawID()
+		taken := false
+		for other := range ch.visitors {
+			if other.id == id {
+				taken = true
+				break
+			}
+		}
+		if !taken {
+			return id
+		}
+	}
+}
+
+// readVisitor reads the visitor's presence and passes each to the device
+// that presents the link, until the connection ends (true) or the visitor
+// breaks the rules (false): then it closes the visitor with 1008 and reads
+// no more, and the close handshake reads what is left. It never waits for
+// the device: passPresence only queues.
+func (s *shareRelay) readVisitor(v *presentVisitor) bool {
+	// When each of the last presentPresenceRate frames came: one more
+	// within a second of the oldest is one too many.
+	var came [presentPresenceRate]time.Time
+	for n := 0; ; n++ {
+		kind, r, err := v.conn.Reader(context.Background())
+		if err != nil {
+			return true
+		}
+		if kind != websocket.MessageText {
+			v.closeNow(websocket.StatusPolicyViolation, "a visitor sends text frames")
+			return false
+		}
+		frame, err := io.ReadAll(r)
+		if err != nil {
+			return true // past the read limit, closed with 1009
+		}
+		now := time.Now()
+		if oldest := came[n%presentPresenceRate]; !oldest.IsZero() && now.Sub(oldest) < time.Second {
+			v.closeNow(websocket.StatusPolicyViolation, "a visitor sends at most 20 frames a second")
+			return false
+		}
+		came[n%presentPresenceRate] = now
+		data, problem := presentPresenceData(frame)
+		if problem != "" {
+			v.closeNow(websocket.StatusPolicyViolation, problem)
+			return false
+		}
+		s.passPresence(v, data)
+	}
+}
+
+// passPresence queues a visitor's sealed presence for the connection that
+// presents its link, or drops it while nobody does.
+func (s *shareRelay) passPresence(v *presentVisitor, data string) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	ch := s.channels[v.link]
+	if ch == nil || ch.source == nil {
+		return
+	}
+	if _, here := ch.visitors[v]; !here {
+		return // it left, and the device was told
+	}
+	ch.source.pass(presentPresenceMessage(ch.link, v.id, data), false)
 }
 
 // push queues piece for the visitor without waiting. One whose queue
@@ -1072,7 +1248,7 @@ func (up *presentUpstream) dial(c *relayCluster) (*websocket.Conn, error) {
 		}
 		return nil, err
 	}
-	conn.SetReadLimit(4 << 10)
+	conn.SetReadLimit(presentHomeLimit)
 	return conn, nil
 }
 
@@ -1087,7 +1263,18 @@ func (up *presentUpstream) stream(conn *websocket.Conn) bool {
 			if err != nil {
 				return
 			}
-			if kind == websocket.MessageText && up.fromHome(data) {
+			if kind != websocket.MessageText {
+				continue
+			}
+			// Visitors' presence is queued for the device, never waited
+			// for: a slow device must not stall this stream, whose home
+			// would then end the Presentation as its writes time out.
+			switch up.fromHome(data) {
+			case "presence":
+				up.route.pass(data, false)
+			case "gone":
+				up.route.pass(data, true)
+			case "snapshot", "visitors", "ended":
 				up.route.tell(data)
 			}
 		}
@@ -1120,24 +1307,39 @@ func (up *presentUpstream) stream(conn *websocket.Conn) bool {
 	}
 }
 
-// fromHome says whether data is a snapshot, visitors or ended message for
-// this link, which the device gets as the home sent it.
-func (up *presentUpstream) fromHome(data []byte) bool {
+// fromHome is the type of data when it is a snapshot, visitors, ended,
+// presence or gone message for this link, which the device gets as the home
+// sent it; "" for anything else.
+func (up *presentUpstream) fromHome(data []byte) string {
 	var m struct {
 		Type string `json:"type"`
 		Link string `json:"link"`
 	}
-	return json.Unmarshal(data, &m) == nil && (m.Type == "snapshot" || m.Type == "visitors" || m.Type == "ended") && m.Link == up.route.link
+	if json.Unmarshal(data, &m) != nil || m.Link != up.route.link {
+		return ""
+	}
+	switch m.Type {
+	case "snapshot", "visitors", "ended", "presence", "gone":
+		return m.Type
+	}
+	return ""
 }
 
 // presentPeer is, at a link's home, the instance that carries a device's
 // stream of the link.
-type presentPeer struct{ conn *websocket.Conn }
+type presentPeer struct {
+	conn *websocket.Conn
+	out  *presentOutbox // visitors' presence, for the device beyond that instance
+}
 
-func (pp *presentPeer) tell(message []byte) {
+func (pp *presentPeer) tell(message []byte) { _ = pp.write(message) }
+
+func (pp *presentPeer) pass(message []byte, gone bool) { pp.out.put(message, gone) }
+
+func (pp *presentPeer) write(message []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), shareWriteTimeout())
 	defer cancel()
-	_ = pp.conn.Write(ctx, websocket.MessageText, message)
+	return pp.conn.Write(ctx, websocket.MessageText, message)
 }
 
 // servePresentPeer takes, at the link's home, the stream another instance
@@ -1168,6 +1370,7 @@ func (s *shareRelay) servePresentPeer(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(presentMessageLimit)
 	defer relayUntrack(relayTrack(conn, relayPathOf(r)))
 	src := &presentPeer{conn: conn}
+	src.out = newPresentOutbox(&s.presence, src.write)
 	alive, stop := context.WithCancel(context.Background())
 	defer stop()
 	go s.pingVisitor(alive, conn) // an instance that went silent presents nothing
@@ -1177,6 +1380,7 @@ func (s *shareRelay) servePresentPeer(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.endChannel(src, id, reason)
 	}
+	src.out.close()
 	conn.Close(websocket.StatusNormalClosure, "")
 }
 
@@ -1324,4 +1528,131 @@ func (p *presentPool) furthest() (presentHolder, int64) {
 		}
 	}
 	return found, most
+}
+
+// ── Visitors' presence ──
+
+// presentPresence is what an instance keeps for visitors' presence (ADR
+// 0425): the bytes every presenter's outbox holds together. Its zero value
+// is ready; tests lower the bounds, zero meaning the default, and choose
+// the visitors' numbers.
+type presentPresence struct {
+	held atomic.Int64
+
+	queue, all int64
+	draw       func() int
+}
+
+func (p *presentPresence) limits() (queue, all int64) {
+	queue, all = presentPresenceQueueDefault, presentPresenceAllDefault
+	if p.queue > 0 {
+		queue = p.queue
+	}
+	if p.all > 0 {
+		all = p.all
+	}
+	return queue, all
+}
+
+// drawID is a visitor connection's number, from 1 to 2147483647: random, so
+// it says nothing of how many came before, and means nothing elsewhere.
+func (p *presentPresence) drawID() int {
+	if p.draw != nil {
+		return p.draw()
+	}
+	return int(rand.Int32N(math.MaxInt32)) + 1
+}
+
+// charge takes n bytes from the instance's allowance, if it has them.
+func (p *presentPresence) charge(n int64) bool {
+	_, all := p.limits()
+	if p.held.Add(n) > all {
+		p.held.Add(-n)
+		return false
+	}
+	return true
+}
+
+func (p *presentPresence) release(n int64) {
+	if n != 0 {
+		p.held.Add(-n)
+	}
+}
+
+// presentOutbox holds visitors' presence and gone messages for one
+// presenter, a device connected here or the instance that carries a
+// device's stream to this home, and one goroutine at a time writes them
+// out.
+//
+// Presence is lossy, so the outbox never waits: a message that does not fit
+// is dropped. A pointer is replaced by the next within a tenth of a second,
+// a hello comes again within 10 seconds, and the device forgets a visitor
+// it has not heard from for 30. Waiting instead would hold up the visitor's
+// read loop, and with it its rate limit and close, or the channel's lock,
+// which every piece of the link takes; and a queue that grows for a slow
+// device costs the instance memory for pointers that are stale once they
+// arrive. A gone goes past the outbox's own bound, though not past the
+// instance's: there is one per visitor connection, and without it a visitor
+// who left would stay on everyone's screen for those 30 seconds.
+type presentOutbox struct {
+	presence *presentPresence
+	write    func(message []byte) error
+
+	mu      sync.Mutex
+	queue   [][]byte
+	held    int64
+	writing bool // a goroutine writes the queue out
+	closed  bool
+}
+
+func newPresentOutbox(presence *presentPresence, write func([]byte) error) *presentOutbox {
+	return &presentOutbox{presence: presence, write: write}
+}
+
+// put queues message, or drops it when the outbox is full (a gone only when
+// the instance's allowance is spent), and never waits.
+func (o *presentOutbox) put(message []byte, gone bool) {
+	cost := int64(len(message)) + presentQueueOverhead
+	queue, _ := o.presence.limits()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed || !gone && o.held+cost > queue || !o.presence.charge(cost) {
+		return
+	}
+	o.queue = append(o.queue, message)
+	o.held += cost
+	if !o.writing {
+		o.writing = true
+		go o.writeOut()
+	}
+}
+
+// writeOut writes the queue in order until it is empty. A write that fails
+// is not retried: the connection is closing, or a write to it timed out.
+func (o *presentOutbox) writeOut() {
+	for {
+		o.mu.Lock()
+		if len(o.queue) == 0 {
+			o.writing = false
+			o.mu.Unlock()
+			return
+		}
+		message := o.queue[0]
+		o.queue[0] = nil
+		o.queue = o.queue[1:]
+		cost := int64(len(message)) + presentQueueOverhead
+		o.held -= cost
+		o.presence.release(cost)
+		o.mu.Unlock()
+		_ = o.write(message)
+	}
+}
+
+// close drops what waits and takes nothing more: the presenter is gone.
+func (o *presentOutbox) close() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.closed = true
+	o.presence.release(o.held)
+	o.queue, o.held = nil, 0
 }
