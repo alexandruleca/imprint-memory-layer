@@ -462,8 +462,10 @@ class ProgramTests(unittest.TestCase):
         self.assertIn('lazy.sh', self.programs_run())
 
     def test_a_read_fetches_nothing_on_a_git_that_ignores_no_lazy_fetch(self):
-        """Commands that read no settings first allow no transport either: git
-        2.43.0 to 2.43.3 and 2.44.0 ignore ``GIT_NO_LAZY_FETCH`` (ADR 0394)."""
+        """Commands that read no settings first allow no transport either:
+        every git before 2.45.0 except the May 2024 security releases (2.39.4,
+        2.40.2, 2.41.1, 2.42.2, 2.43.4, 2.44.1) ignores ``GIT_NO_LAZY_FETCH``
+        (ADR 0394)."""
         other = self.root / 'other'
         sh(self.root, 'init', '-q', str(other))
         sh(other, 'commit', '-q', '--allow-empty', '-m', 'x')

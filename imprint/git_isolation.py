@@ -297,10 +297,10 @@ def lazy_fetch_env(listing: bytes | None) -> dict[str, str]:
     A command that reads no settings first reaches no remote, so it also
     gets no transport (``GIT_ALLOW_PROTOCOL`` empty): a git that ignores
     ``GIT_NO_LAZY_FETCH`` would fetch a missing object with the
-    repository's own ssh, askpass and credential programs. git honours it
-    from 2.45.0 and in the May 2024 security releases 2.39.4, 2.40.2,
-    2.41.1, 2.42.2, 2.43.4 and 2.44.1 (Ubuntu's 2.43.0-1ubuntu7.1 and
-    later); 2.43.0 to 2.43.3 and 2.44.0 ignore it."""
+    repository's own ssh, askpass and credential programs. Every git before
+    2.45.0 ignores it except the May 2024 security releases (2.39.4,
+    2.40.2, 2.41.1, 2.42.2, 2.43.4, 2.44.1; Ubuntu's 2.43.0-1ubuntu7.1 and
+    later), so keep this guard while such a git can run."""
     if listing is None:
         return {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
     if any(scope in _REPOSITORYS_OWN and key.startswith('remote.') and key.endswith('.uploadpack')
