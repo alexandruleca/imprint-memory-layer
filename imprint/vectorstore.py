@@ -818,17 +818,28 @@ def replace_source(records: list[dict], source: str, project: str,
         if provenance:
             client.set_payload(collection_name=coll, payload=provenance, points=ids, wait=True)
         if source_snapshot is not None:
+            from . import note_journal
+            from .workspace_policy import write_guard
             # Existing vectors/classification stay, while their source version and
             # offsets follow the newly committed complete source.
             for start in range(0, len(records), 256):
+                rows = records[start:start + 256]
+                points = [_point_uuid(_make_id(row['content'], project, source, row.get('chunk_index'))) for row in rows]
                 operations = [qm.SetPayloadOperation(set_payload=qm.SetPayload(
                     # Logical IDs normalize outer whitespace. Keep the exact
                     # current slice even when a whitespace-only edit reuses its ID.
                     payload={'content': row['content'], **{key: row[key] for key in
                              (*SPAN_FIELDS, 'doc_metadata', 'source_type', 'related_projects') if key in row}},
-                    points=[_point_uuid(_make_id(row['content'], project, source, row.get('chunk_index')))]))
-                    for row in records[start:start + 256]]
-                client.batch_update_points(collection_name=coll, update_operations=operations, wait=True)
+                    points=[point])) for row, point in zip(rows, points)]
+                # A kept legacy chunk upkeep journaled as a note becomes a
+                # chunk here. Its journal row goes first, in the same guarded
+                # step, so an import rebuild cannot journal it in between (ADR 0399).
+                with write_guard([], workspace):
+                    held = client.retrieve(collection_name=coll, ids=points, with_payload=['_mid', 'source_format'],
+                                           with_vectors=False)
+                    note_journal.forget([point.payload['_mid'] for point in held if note_journal.is_note(point.payload)],
+                                        workspace)
+                    client.batch_update_points(collection_name=coll, update_operations=operations, wait=True)
         obsolete = qm.Filter(
             must=[qm.FieldCondition(key="source", match=qm.MatchValue(value=source)),
                   qm.FieldCondition(key="project", match=qm.MatchValue(value=project))],

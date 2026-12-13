@@ -329,20 +329,39 @@ class NoteJournalTests(indexing.StorageTests):
         self.assertEqual([count for count in forgets_per_hold if count], [1, 1])
         self.assertEqual([row['payload']['content'] for row in note_journal.all_payloads()], ['Version two.'])
 
-    def test_a_file_indexed_again_forgets_the_legacy_chunks_upkeep_journaled(self):
-        # A chunk stored before source snapshots has no source_format, so
-        # upkeep's backfill journals it as a note (ADR 0403).
+    def legacy_chunk(self, content):
+        """A chunk of p/a.md stored before source snapshots: it has no
+        source_format, so upkeep's backfill journals it as a note (ADR 0403)."""
         client, coll = vs._ensure_collection()
-        legacy = vs._make_id('The file as it read before snapshots.', 'p', 'p/a.md', 0)
+        legacy = vs._make_id(content, 'p', 'p/a.md', 0)
         client.upsert(coll, [qm.PointStruct(
             id=vs._point_uuid(legacy), vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
-            payload={'_mid': legacy, 'content': 'The file as it read before snapshots.', 'project': 'p',
-                     'source': 'p/a.md', 'chunk_index': 0})])
+            payload={'_mid': legacy, 'content': content, 'project': 'p', 'source': 'p/a.md', 'chunk_index': 0})])
         self.assertEqual(note_journal.backfill_page([legacy], 'default'), 1)
-        doc = sm.document('The file as it reads today.\n')
+        return legacy
+
+    @staticmethod
+    def index_file(text):
+        """Index p/a.md as a file with its source snapshot."""
+        doc = sm.document(text)
         rows = [{**row, 'project': 'p', 'source': 'p/a.md', 'source_type': 'file'} for row in sm.records(doc)]
         vs.replace_source([{**rows[0], '_source_document': doc}, *rows[1:]], 'p/a.md', 'p')
+
+    def test_a_file_indexed_again_forgets_the_legacy_chunks_upkeep_journaled(self):
+        legacy = self.legacy_chunk('The file as it read before snapshots.')
+        self.index_file('The file as it reads today.\n')
         self.assertNotIn(legacy, {p['_mid'] for p in vs._scroll_all(['_mid'])})
+        self.assertEqual(note_journal.all_payloads(), [])
+
+    def test_a_file_indexed_again_forgets_a_legacy_chunk_it_keeps_under_the_guard(self):
+        # An unchanged chunk keeps its ID and point, and gains the snapshot's
+        # span fields: it is no longer a note.
+        legacy = self.legacy_chunk('The file as it reads today.\n')
+        with self.rebuilt_after_each_forget() as (forgets, deletes):
+            self.index_file('The file as it reads today.\n')
+        [payload] = vs.retrieve_payloads([legacy], ['source_format'], 'default')
+        self.assertEqual(payload['source_format'], sm.FORMAT_VERSION)
+        self.assertEqual((forgets, deletes), ([([legacy], True)], []))
         self.assertEqual(note_journal.all_payloads(), [])
 
     def test_a_note_a_received_snapshot_makes_its_chunk_leaves_the_journal(self):
