@@ -1,0 +1,216 @@
+/** A Presentation's stream as the dashboard sends it (ADR 0418,
+ * docs/public-link-channels.md): rrweb's events from the bridge, cut into
+ * batches in their order, a key batch for each full snapshot, and what the
+ * person shows besides the page (Annotations, Comments, the Chapter, where
+ * they are), kept so every key batch carries it again. It holds no React
+ * state and reaches the server only through `send`, so tests drive it with
+ * a clock of their own. */
+
+import type { PinSpot } from "./pin-protocol";
+import {
+  STAND_IN_BASE, withoutOrigin, type Annotation, type Batch, type FrameOrigin, type PresentEvent, type RrEvent, type ShownComment,
+} from "./present-protocol";
+
+/** How often the dashboard posts at least: an empty batch when nothing changed. */
+export const KEEPALIVE_MS = 8_000;
+/** How long after a failed post it asks the page for a new full snapshot. */
+export const RETRY_MS = 2_000;
+
+export type SessionOptions = {
+  /** The person's display name and the presented Version's id, for each key batch's `meta`. */
+  name: string;
+  version: string;
+  origin: FrameOrigin;
+  /** Posts one batch: "ok", or "ended" when the server no longer presents the link; throws when it cannot. */
+  send: (batch: Batch) => Promise<"ok" | "ended">;
+  /** Asks the page's bridge for a full snapshot. */
+  askSnapshot: () => void;
+  /** The server ended the Presentation. */
+  onEnded: () => void;
+  now?: () => number;
+  later?: (run: () => void, ms: number) => unknown;
+};
+
+export class PresentSession {
+  private readonly options: SessionOptions;
+  private readonly now: () => number;
+  /** Whether a key batch went out since the start or the last failure: events before it help nobody. */
+  private keyed = false;
+  private pending: PresentEvent[] = [];
+  private outbox: Batch[] = [];
+  private draining: Promise<void> | null = null;
+  private lastPost: number;
+  private retrying = false;
+  private ended = false;
+  private annotations = new Map<string, Annotation>();
+  private comments = new Map<string, ShownComment>();
+  private chapter: { title: string; t: number } | null = null;
+  private where: { heading: string; t: number } | null = null;
+
+  constructor(options: SessionOptions) {
+    this.options = options;
+    this.now = options.now ?? Date.now;
+    this.lastPost = this.now();
+  }
+
+  get live() { return !this.ended; }
+
+  /** rrweb events the page emitted: passed on once a key batch went out. */
+  takeEvents(events: RrEvent[]) {
+    if (!this.keyed || this.ended) return;
+    for (const event of events) {
+      const e = withoutOrigin(event, this.options.origin);
+      if (e) this.pending.push({ k: "rr", e });
+    }
+  }
+
+  /** A full snapshot: what came before it goes first, then a key batch. */
+  takeSnapshot(events: RrEvent[]) {
+    if (this.ended) return;
+    const snapshot = events.map((event) => withoutOrigin(event, this.options.origin));
+    if (snapshot.some((event) => event === null)) return;
+    this.cut();
+    this.outbox.push({ key: true, events: this.keyEvents(snapshot as RrEvent[]) });
+    this.keyed = true;
+    void this.drain();
+  }
+
+  setWhere(heading: string) {
+    this.where = { heading, t: this.now() };
+    this.queue({ k: "where", ...this.where });
+  }
+
+  addAnnotation(annotation: Annotation) {
+    this.annotations.set(annotation.id, annotation);
+    this.queue(annotationEvent(annotation));
+  }
+
+  removeAnnotation(id: string) {
+    if (!this.annotations.delete(id)) return;
+    this.queue({ k: "annotation", id, op: "remove", t: this.now() });
+  }
+
+  startChapter(title: string) {
+    this.chapter = { title, t: this.now() };
+    this.queue({ k: "chapter", ...this.chapter });
+  }
+
+  /** The Comments shown to visitors now: new or changed ones are added, the rest hidden. */
+  showComments(shown: ShownComment[]) {
+    const next = new Map(shown.map((comment) => [comment.id, comment]));
+    for (const id of [...this.comments.keys()]) {
+      if (next.has(id)) continue;
+      this.comments.delete(id);
+      this.queue({ k: "comment", id, op: "hide", t: this.now() });
+    }
+    for (const comment of shown) {
+      const before = this.comments.get(comment.id);
+      if (before && JSON.stringify(before) === JSON.stringify(comment)) continue;
+      this.comments.set(comment.id, comment);
+      this.queue({ k: "comment", op: "add", ...comment, t: this.now() });
+    }
+  }
+
+  /** Called a few times a second: posts what waits, and keeps the Presentation alive. */
+  tick() {
+    if (this.ended) return;
+    this.cut();
+    if (!this.outbox.length && !this.draining && this.now() - this.lastPost >= KEEPALIVE_MS) {
+      this.outbox.push({ key: false, events: [] });
+    }
+    void this.drain();
+  }
+
+  /** The person stops: what waits, then the end, all posted before this resolves. */
+  async stop() {
+    if (this.ended) return;
+    if (this.keyed) this.pending.push({ k: "end", reason: "stopped" });
+    this.cut();
+    // A drain about to finish may not see the last batch: drain until none waits.
+    while (this.outbox.length && !this.ended) await this.drain();
+    this.ended = true;
+  }
+
+  /** The Presentation is over: nothing more is posted. */
+  close() {
+    this.ended = true;
+    this.pending = [];
+    this.outbox = [];
+  }
+
+  private keyEvents(snapshot: RrEvent[]): PresentEvent[] {
+    const t = this.now();
+    return [
+      { k: "meta", name: this.options.name, version: this.options.version, base: STAND_IN_BASE },
+      ...snapshot.map((e): PresentEvent => ({ k: "rr", e })),
+      ...[...this.annotations.values()].map(annotationEvent),
+      ...[...this.comments.values()].map((comment): PresentEvent => ({ k: "comment", op: "add", ...comment, t })),
+      ...(this.chapter ? [{ k: "chapter" as const, ...this.chapter }] : []),
+      ...(this.where ? [{ k: "where" as const, ...this.where }] : []),
+    ];
+  }
+
+  private queue(event: PresentEvent) {
+    // Before the first key batch it is kept for that batch, which carries it.
+    if (this.keyed && !this.ended) this.pending.push(event);
+  }
+
+  private cut() {
+    if (this.pending.length) this.outbox.push({ key: false, events: this.pending.splice(0) });
+  }
+
+  private drain(): Promise<void> {
+    if (!this.draining) this.draining = this.post().finally(() => { this.draining = null; });
+    return this.draining;
+  }
+
+  private async post() {
+    while (this.outbox.length && !this.ended) {
+      const batch = this.outbox[0];
+      let answer: "ok" | "ended";
+      try {
+        answer = await this.options.send(batch);
+      } catch {
+        this.failed();
+        return;
+      }
+      this.outbox.shift();
+      this.lastPost = this.now();
+      if (answer === "ended") {
+        this.close();
+        this.options.onEnded();
+        return;
+      }
+    }
+  }
+
+  /** A batch did not reach the server: visitors would miss part of the page, so
+   * everything waiting goes, and a new full snapshot starts again from scratch. */
+  private failed() {
+    this.outbox = [];
+    this.pending = [];
+    this.keyed = false;
+    if (this.retrying) return;
+    this.retrying = true;
+    (this.options.later ?? setTimeout)(() => {
+      this.retrying = false;
+      if (!this.ended) this.options.askSnapshot();
+    }, RETRY_MS);
+  }
+}
+
+function annotationEvent(annotation: Annotation): PresentEvent {
+  return { k: "annotation", op: "add", ...annotation };
+}
+
+/** A new Annotation's id: short, as the bridge and the stream take it. */
+export function annotationId(): string {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return `a${Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 10)}`;
+}
+
+/** An Annotation from a spot the pin tool took. */
+export function annotation(shape: Annotation["shape"], pin: PinSpot, to: PinSpot | null, text: string, t: number): Omit<Annotation, "id"> {
+  return { shape, pin, to: shape === "arrow" ? to : null, text, t };
+}
