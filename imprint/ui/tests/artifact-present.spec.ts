@@ -574,6 +574,7 @@ test('the simple dashboard shows the same Present button and presenter bar', asy
 test('Present in the Public links list presents that link', async ({ page }) => {
   const state = await mockPresent(page, { name: 'Alex' });
   await page.goto('/artifacts/?id=A-plans');
+  await page.getByRole('toolbar', { name: 'Artifact' }).getByRole('button', { name: /^Share/ }).click();
   await page.getByRole('button', { name: /Public links/ }).click();
   await page.getByRole('dialog').getByRole('listitem', { name: 'Link to v3, live' }).getByRole('button', { name: 'Present' }).click();
   await expect(bar(page)).toContainText('Presenting v3');

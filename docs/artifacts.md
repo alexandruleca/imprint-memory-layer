@@ -84,19 +84,38 @@ When sync gives one of two Artifacts that drew the same id a new one, search fol
 
 ## The Artifacts page
 
-The page lists the workspace's Artifacts as cards, pinned ones first, then the most recently changed, each with its thumbnail, Kind, Project, the agent that made it and when.
+The library lists the workspace's Artifacts, pinned ones first, then the most recently changed.
+**Gallery** shows each as a card with its thumbnail large; **List** shows dense rows for scanning many at once; the browser remembers the choice.
+Each card or row shows the Kind, title, Project, the latest Version's number and note, who changed it and when, and what waits on it: its open Comments, its live Public links and the Demos made from it.
+Those counts come with the library's one request, from what the device holds, without reading any Artifact's files; Public links' visits are not on the cards.
 Filters narrow it by Project, Kind, the agent or client that made it, device and tag.
-Opening a card shows its latest Version in a sandboxed frame, with its history below: every Version with its number, note, author, time, device and Task.
-From there you open any Version, compare two Versions of a text Artifact line by line, download a Version (its one file, or a zip), open it full screen, copy the link to the Artifact or to the Version, share a Version through a [Public link](#public-links), restore or keep a Version, and rename, describe, tag, pin, move or delete the Artifact.
+
+Opening one shows its latest Version filling the page in a sandboxed frame, under two floating bars:
+
+- On the left, **All Artifacts**, the Kind, the title and the Version shown, which opens any other Version.
+- On the right, the toolbar: **Comment**, **Present** while a link is live, the **Versions**, **Comments**, **Share** and **About** panels with their counts, the frame's width (the page's, a tablet's at 834 pixels or a phone's at 390), **Full screen**, and **More actions** for pinning, downloading the Version (its one file, or a zip), copying the link to the Artifact or to the Version, and renaming, describing, tagging, moving or deleting the Artifact.
+
+The panel sits beside the Artifact where the window has room, with Comments open at first, over the Artifact's side on a narrower window, and as a sheet from a dock at the bottom on a phone, where the dock holds the toolbar's buttons; Escape closes it when it lies over the Artifact.
+
+- **Versions** lists every Version with its number, note, author, time, device, Task and size: open, restore, keep, download, copy the link to or share any of them.
+  **Compare** picks two Versions of a text Artifact, the shown one and the one before it at first, and shows them line by line.
+- **Comments** holds the [Comments](#comments).
+- **Share** lists the [Public links](#public-links) at a glance, makes a new one to the Version shown, presents a live one, opens the full **Public links** list, and lists the [Demos](#demos) saved from Presentations of the Artifact.
+- **About** has the description, Project, tags, who made it, the Version's files and the Artifact's id.
+
+**Full screen** fills the screen with the Artifact and a small bar to leave it (**Exit full screen**, or Escape); visitors' pointers while you present stay over the page.
+When the browser refuses full screen, has none (as on an iPhone), or has not answered within 0.7 seconds, the Artifact fills the window instead, and Escape or the same bar leaves it.
+The desktop app allows full screen to the dashboard and Agents windows' own page, never to an Artifact's frame ([ADR 0426](adr/0426-an-artifacts-full-screen-is-the-dashboards-to-ask-and-falls-back-to-the-window.md)).
+
 Home shows the four newest Artifacts.
 
 ## Public links
 
 A **Public link** shows one Version to people without Imprint, for a time you choose, without uploading it anywhere.
 
-- **Share** on a Version (in its history or on the open Version) asks how long the link lasts: 1 hour, 6 hours, 24 hours (the default), 3 days or 7 days, at most.
+- **Share** on a Version in **Versions**, or **New link** in the **Share** panel, asks how long the link lasts: 1 hour, 6 hours, 24 hours (the default), 3 days or 7 days, at most.
   It says plainly that anyone with the link can open it; **Create the link** gives the address to copy.
-- **Public links** on an open Artifact lists its links: the Version each shows, live, revoked or expired, its views, when it ends, and which device made it.
+- **Public links** in the **Share** panel lists the Artifact's links: the Version each shows, live, revoked or expired, its views, when it ends, and which device made it.
   **Copy** gives a live link's address again; **Revoke** ends it at once, on every device.
 - Only you share, from the dashboard.
   Agents cannot: the MCP tools and `imprint artifacts show` only say that a Version is shared and until when, and never give its address.
@@ -133,8 +152,8 @@ A **Comment** is a remark you pin to a spot in a Version, or to the whole Artifa
 
 - **Comment** above the open Artifact turns on Comment mode: click a spot in the frame, write, and **Save**.
   On a page you pin an element, on a picture a point, and in a document or code a passage you select or the word you click.
-  Press Escape, or **Comment** again, to leave Comment mode; **On the whole Artifact** in the panel comments without a spot.
-- The **Comments** panel beside the Artifact lists them, open ones first, each with its number, Version, author and time.
+  Press Escape, or **Comment** again, to leave Comment mode; **On a spot** in the panel does what **Comment** does, and **On the whole Artifact** comments without a spot.
+- The **Comments** panel lists them, open ones first, each with its number, Version, author and time; a spot taken in Comment mode, or a pin opened in the page, opens it.
   It filters by Version, and there you **Resolve**, **Reopen** or **Delete** one; a deleted Comment is gone on every device.
 - A Comment's pin shows on the Version it was made on, and on each later Version where its element, point or passage is still there.
   Otherwise the panel lists it as on its own Version.
@@ -172,13 +191,13 @@ The relay's operator can take a link down, and then it takes no Comments either.
 A **Presentation** lets everyone who opens a live [Public link](#public-links) follow you in the page while you talk them through it on a call.
 They see the page itself, crisp at any size, with your pointer labelled with your name, rather than a picture of your screen.
 
-- **Present** above an open Artifact presents a live link of the Version shown, and each live link in **Public links** has its own **Present**.
+- **Present** in the toolbar presents a live link of the Version shown, and each live link in the **Share** panel and in **Public links** has its own **Present**.
   Any Kind can be presented, and the Artifacts page opens the link's Version first.
 - The first time, Imprint asks for the name visitors see beside your pointer, and keeps it in `share.presenter_name`.
 - The page reloads once, and from then on what you do in it streams to everyone following: scrolling, clicks, typing, selections and your pointer.
   Password fields are masked, also once the page shows one as text, and canvases are sent about twice a second.
   Everything else you type is sent as you type it, text in an editable area of the page (contenteditable) included.
-- The bar above the page shows how many visitors follow, and holds the Annotation tools:
+- The bar above the page, which stays in full screen, shows how many visitors follow, and holds the Annotation tools:
   **Callout** pins a short note to a spot, **Highlight** marks an element or a passage you select, and **Arrow** points from one spot to another.
   Each tool takes its spot as Comment mode does, and Escape cancels it; the Annotations you made are listed under the bar, where you remove one or all.
   An Annotation stays on the page you made it on.

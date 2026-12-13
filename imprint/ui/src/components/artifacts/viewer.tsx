@@ -1,25 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import {
-  ArchiveRestore, ArrowLeft, BookmarkCheck, Bookmark, Copy, Download, Ellipsis, FolderInput, GitCompare, Globe, Link2, Maximize, Pencil,
-  Pin, PinOff, Presentation, Share2, Tag, Trash2,
+  ArchiveRestore, ArrowLeft, Copy, Download, Ellipsis, FolderInput, Globe, History, Info, Maximize, MessageSquarePlus, MessageSquareText,
+  Pencil, Pin, PinOff, Presentation, Tag, Trash2, type LucideIcon,
 } from "lucide-react";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { Timestamp, useNow } from "@/components/timestamp";
+import { useNow } from "@/components/timestamp";
 import {
   artifactDownloadUrl, deleteArtifact, describeArtifact, getArtifact, keepArtifactVersion, moveArtifact, pinArtifact,
   renameArtifact, restoreArtifactVersion, tagArtifact, type ArtifactDetail, type ArtifactLink, type ArtifactLinks, type ArtifactVersion,
@@ -30,10 +29,15 @@ import { presentedView } from "@/lib/present-protocol";
 import { useCached } from "@/lib/use-cached";
 import { useProjectNames } from "@/lib/use-projects";
 import { cn } from "@/lib/utils";
-import { artifactHref, authorName, kindOf } from "./artifact-card";
-import { CommentedArtifact } from "./comments";
+import { artifactHref, KindChip } from "./artifact-card";
+import { CommentedArtifact, type CommentedParts } from "./comments";
 import { CompareDialog } from "./compare";
-import { LinksDialog, ShareDialog } from "./share";
+import { FullscreenBar, fullscreenClass, useFullscreen, type FullscreenMode } from "./fullscreen";
+import { AboutPanel, SharePanel, VersionsPanel, type ComparePair, type Editing } from "./panels";
+import { LinksDialog, ShareDialog, standing } from "./share";
+import {
+  FRAME_WIDTHS, Pill, SidePanel, PANEL_ID, useStageLayout, VersionPicker, WidthSwitch, type FrameWidth, type PanelKey,
+} from "./stage";
 
 /** What an Artifact's frame may do (ADR 0407): run its scripts and open
  * links in a new window, never reach the dashboard. */
@@ -59,125 +63,39 @@ async function copy(text: string, what: string) {
   }
 }
 
-const sizeLabel = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
-
-type Editing = "rename" | "describe" | "tags" | "move" | "delete" | null;
-
-/** One Version's line in the history. */
-function VersionRow({ artifact, version, shown, latest, numbers, workspace, now, busy, onOpen, onKeep, onRestore, onShare }: {
-  artifact: ArtifactDetail; version: ArtifactVersion; shown: boolean; latest: boolean; numbers: Map<string, number>;
-  workspace?: string; now: Date; busy: boolean;
-  onOpen: () => void; onKeep: (kept: boolean) => void; onRestore: () => void; onShare: () => void;
-}) {
-  const restored = version.restored_from ? numbers.get(version.restored_from) : undefined;
-  return (
-    <div className={cn("flex min-w-0 flex-col gap-1.5 rounded-lg border px-3 py-2.5", shown ? "border-foreground/30 bg-muted/50" : "border-border")}
-      aria-label={`Version ${version.number}${version.concurrent ? ` by ${authorName(version.by)}` : ""}`} aria-current={shown ? "true" : undefined}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-sm font-medium">v{version.number}</span>
-        {latest && <Badge variant="secondary">Latest</Badge>}
-        {version.kept && <Badge variant="outline">Kept</Badge>}
-        {version.pruned && <Badge variant="outline">Pruned</Badge>}
-        {version.shared > 0 && (
-          <Badge variant="outline" title={version.shared === 1 ? "A Public link shows it" : `${version.shared} Public links show it`}>
-            <Globe /> Shared
-          </Badge>
-        )}
-        <span className="min-w-0 flex-1 truncate text-sm">{version.note || (restored ? `Restored v${restored}` : "")}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        <span>{authorName(version.by)}</span>
-        <span aria-hidden>·</span>
-        <Timestamp seconds={version.at} now={now} />
-        {version.by.device_name && <><span aria-hidden>·</span><span>{version.by.device_name}</span></>}
-        {version.task && (
-          <><span aria-hidden>·</span><Link className="underline-offset-2 hover:underline" href={`/agents/?task=${encodeURIComponent(version.task)}#board`}>{version.task}</Link></>
-        )}
-        {!version.pruned && <><span aria-hidden>·</span><span>{version.files.length === 1 ? "1 file" : `${version.files.length} files`}, {sizeLabel(version.size)}</span></>}
-      </div>
-      {!version.pruned && (
-        <div className="flex flex-wrap gap-1">
-          {!shown && <Button size="xs" variant="outline" onClick={onOpen}>Open</Button>}
-          {!latest && <Button size="xs" variant="ghost" disabled={busy} onClick={onRestore}><ArchiveRestore /> Restore</Button>}
-          <Button size="xs" variant="ghost" disabled={busy} aria-pressed={version.kept} onClick={() => onKeep(!version.kept)}
-            title="A kept Version is never pruned">
-            {version.kept ? <BookmarkCheck /> : <Bookmark />} {version.kept ? "Kept" : "Keep"}
-          </Button>
-          <a className={buttonVariants({ size: "xs", variant: "ghost" })} href={artifactDownloadUrl(artifact.id, version.id, workspace)} download>
-            <Download /> Download
-          </a>
-          <Button size="xs" variant="ghost" onClick={() => void copy(version.link, "Version link")}><Copy /> Link</Button>
-          <Button size="xs" variant="ghost" onClick={onShare}><Share2 /> Share</Button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Versions newest first, those that share a number side by side. */
-function History(props: Omit<Parameters<typeof VersionRow>[0], "version" | "shown" | "latest" | "onOpen" | "onKeep" | "onRestore" | "onShare"> & {
-  shownId: string; onOpen: (v: ArtifactVersion) => void; onKeep: (v: ArtifactVersion, kept: boolean) => void; onRestore: (v: ArtifactVersion) => void;
-  onShare: (v: ArtifactVersion) => void;
-}) {
-  const { artifact, shownId, onOpen, onKeep, onRestore, onShare, ...rest } = props;
-  const groups: ArtifactVersion[][] = [];
-  for (const version of artifact.versions) {
-    const last = groups.at(-1);
-    if (last && last[0].number === version.number) last.push(version);
-    else groups.push([version]);
-  }
-  return (
-    <section aria-labelledby="artifact-history" className="space-y-2" data-tour="artifacts-history">
-      <h3 id="artifact-history" className="text-sm font-medium">History <span className="font-normal text-muted-foreground">· {artifact.versions.length} {artifact.versions.length === 1 ? "Version" : "Versions"}</span></h3>
-      <ol className="space-y-2">
-        {groups.map((group) => (
-          <li key={group[0].id} className={cn("grid gap-2", group.length > 1 && "sm:grid-cols-2")}>
-            {group.map((version) => (
-              <VersionRow key={version.id} artifact={artifact} version={version} shown={version.id === shownId}
-                latest={version.id === artifact.latest} onOpen={() => onOpen(version)} onKeep={(kept) => onKeep(version, kept)}
-                onRestore={() => onRestore(version)} onShare={() => onShare(version)} {...rest} />
-            ))}
-          </li>
-        ))}
-      </ol>
-      {artifact.versions.some((v) => v.concurrent) && (
-        <p className="text-xs text-muted-foreground">Versions side by side share a number: they were published at the same time on different devices. Both are kept.</p>
-      )}
-    </section>
-  );
-}
-
 /** The Artifact's Version in its sandboxed frame, from the Artifact origin,
  * with the pin tool asked for (ADR 0417); while the person presents it (ADR
  * 0418), under the folder whose every page carries the Presentation bridge.
  * A Demo's player is shown without either (ADR 0419). `overlay` is drawn
- * over the frame in the dashboard, in full screen too. */
-function Frame({ artifact, version, origin, frame, onLoad, marker, overlay }: {
+ * over the frame's view, beside it in one box, so it follows the frame into
+ * full screen; `width` narrows the frame to a tablet's or phone's. */
+function Frame({ artifact, version, origin, frame, onLoad, marker, overlay, commenting, width }: {
   artifact: ArtifactDetail; version: ArtifactVersion; origin?: ArtifactDetail["origin"];
   frame: RefObject<HTMLIFrameElement | null>; onLoad: () => void; marker: string | null; overlay?: ReactNode;
+  commenting: boolean; width: number | null;
 }) {
-  const box = useRef<HTMLDivElement>(null);
   const demo = version.kind === "demo";
   if (!version.view) {
     return (
-      <div className="flex aspect-[16/10] items-center justify-center rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-        {version.pruned
-          ? `v${version.number} was pruned: only its line in the history is left.`
-          : `Artifacts cannot be shown on this device: ${origin?.error || "the Artifact origin is not serving."}`}
+      <div className="flex size-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
+        <p className="max-w-md">
+          {version.pruned
+            ? `v${version.number} was pruned: only its line in the history is left.`
+            : `Artifacts cannot be shown on this device: ${origin?.error || "the Artifact origin is not serving."}`}
+        </p>
       </div>
     );
   }
   return (
-    <div ref={box} className="group relative overflow-hidden rounded-xl border border-border bg-white" data-tour="artifacts-frame">
+    <div data-frame-width={width ?? "full"} style={width ? { maxWidth: width } : undefined}
+      className={cn("relative mx-auto size-full bg-white transition-[max-width] duration-300 ease-out",
+        width && "shadow-[0_0_0_1px_var(--border),0_12px_40px_-12px_rgb(0_0_0/0.3)]")}>
       <iframe key={version.id} ref={frame}
         src={demo ? version.view : (marker && presentedView(withPinTool(version.view), marker)) || withPinTool(version.view)}
         title={`${artifact.title}, v${version.number}`} sandbox={demo ? DEMO_FRAME_SANDBOX : FRAME_SANDBOX} referrerPolicy="no-referrer"
-        allow={demo ? "fullscreen" : undefined} className="block h-[min(70dvh,56rem)] w-full" onLoad={onLoad} />
+        allow={demo ? "fullscreen" : undefined} className="block size-full" onLoad={onLoad} />
       {overlay}
-      <Button size="icon-sm" variant="secondary" className="absolute top-2 right-2 opacity-80 hover:opacity-100" aria-label="Full screen"
-        onClick={() => void box.current?.requestFullscreen?.().catch(() => toast.error("Full screen is not available here"))}>
-        <Maximize />
-      </Button>
+      {commenting && <span aria-hidden className="pointer-events-none absolute inset-0 ring-2 ring-sky-500/70 ring-inset" />}
     </div>
   );
 }
@@ -260,8 +178,91 @@ function EditDialog({ editing, artifact, workspace, onClose, onSaved, onDeleted 
   );
 }
 
-/** One Artifact: the chosen Version (the latest by default) in its frame,
- * what the person can do with it, and its history. */
+/** Keeps whether Comment mode or a Presentation's tool takes Escape first
+ * where the page's own Escape handlers read it. */
+function EscapeOwner({ taken, escapeRef }: { taken: boolean; escapeRef: RefObject<boolean> }) {
+  useEffect(() => { escapeRef.current = taken; }, [taken, escapeRef]);
+  return null;
+}
+
+/** Pin, copy a link, download, edit and delete: the actions that need no room of their own. */
+function MoreMenu({ artifact, shown, workspace, busy, trigger, onPin, onEdit }: {
+  artifact: ArtifactDetail; shown: ArtifactVersion; workspace?: string; busy: boolean; trigger: React.ReactElement;
+  onPin: () => void; onEdit: (editing: Editing) => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={trigger} aria-label="More actions"><Ellipsis /></DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuItem disabled={busy} onClick={onPin}>
+          {artifact.pinned ? <PinOff /> : <Pin />} {artifact.pinned ? "Unpin" : "Pin"}
+        </DropdownMenuItem>
+        {!shown.pruned && (
+          <DropdownMenuItem render={<a href={artifactDownloadUrl(artifact.id, shown.id, workspace)} download />}>
+            <Download /> Download v{shown.number}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Copy link</DropdownMenuLabel>
+          <DropdownMenuItem onClick={() => void copy(artifact.link, "Artifact link")}><Copy /> Artifact link (follows the latest Version)</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void copy(shown.link, "Version link")}><Copy /> Link to v{shown.number} (never changes)</DropdownMenuItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => onEdit("rename")}><Pencil /> Rename</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onEdit("describe")}><Pencil /> Edit the description</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onEdit("tags")}><Tag /> Tags</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onEdit("move")}><FolderInput /> Move to a project</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onClick={() => onEdit("delete")}><Trash2 /> Delete</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** A button of the toolbar: its label beside the icon when there is room,
+ * the icon and count alone when not, its name the same either way. */
+function ToolButton({ icon: Icon, label, count, tone, labels, pressed, className, title, ...rest }: Omit<React.ComponentProps<typeof Button>, "children"> & {
+  icon: LucideIcon; label: string; count?: number | null; tone?: "amber" | "emerald" | "red"; labels: boolean; pressed?: boolean;
+}) {
+  return (
+    <Button size="sm" variant={pressed ? "secondary" : "ghost"} aria-pressed={pressed} title={title ?? (labels ? undefined : label)}
+      className={cn("rounded-full", !labels && "px-2", tone === "red" && "text-red-600 hover:text-red-700 dark:text-red-400", className)}
+      {...rest} aria-label={count ? `${label} ${count}` : label}>
+      <Icon aria-hidden />
+      {labels && <span>{label}</span>}
+      {!!count && (
+        <span aria-hidden className={cn("min-w-4 rounded-full px-1.5 text-[11px] leading-4 tabular-nums",
+          tone === "amber" ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+            : tone === "emerald" ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-muted text-muted-foreground")}>
+          {count}
+        </span>
+      )}
+    </Button>
+  );
+}
+
+/** A button of the phone's dock: its icon over a short label. */
+function DockButton({ icon: Icon, label, short, count, pressed, ...rest }: Omit<React.ComponentProps<typeof Button>, "children"> & {
+  icon: LucideIcon; label: string; short: string; count?: number | null; pressed?: boolean;
+}) {
+  return (
+    <Button size="sm" variant={pressed ? "secondary" : "ghost"} aria-pressed={pressed}
+      className="relative h-12 min-w-12 flex-col gap-0.5 rounded-2xl px-2 text-[10px] font-medium" {...rest} aria-label={count ? `${label} ${count}` : label}>
+      <Icon className="size-4" aria-hidden />
+      <span aria-hidden>{short}</span>
+      {!!count && (
+        <span aria-hidden className="absolute top-1 right-1 min-w-4 rounded-full bg-foreground px-1 text-[9px] leading-4 tabular-nums text-background">{count}</span>
+      )}
+    </Button>
+  );
+}
+
+/** One Artifact on its stage: the chosen Version (the latest by default)
+ * filling the page, the controls floating above it, and About, Versions,
+ * Comments and Share in a panel beside it (over it on a narrow window, a
+ * sheet from a dock at the bottom on a phone). Full screen fills the screen,
+ * or the window when the browser will not. */
 export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }: {
   id: string; version?: string; workspace?: string;
   onOpenVersion: (version?: string) => void; onBack: () => void;
@@ -271,8 +272,16 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   });
   const artifact = detail.data;
   const now = useNow();
+  const root = useRef<HTMLDivElement>(null);
+  const { layout, labels } = useStageLayout(root);
+  // The person's choice of panel; until they make one, Comments where the panel has room beside the Artifact.
+  const [chosen, setPanel] = useState<PanelKey | null | undefined>(undefined);
+  const panel = chosen === undefined ? (layout === "wide" ? "comments" : null) : chosen;
+  const [frameWidth, setFrameWidth] = useState<FrameWidth>("full");
+  const escapeRef = useRef(false);
+  const fullscreen = useFullscreen<HTMLDivElement>(() => escapeRef.current);
   const [editing, setEditing] = useState<Editing>(null);
-  const [comparing, setComparing] = useState(false);
+  const [comparing, setComparing] = useState<ComparePair | null>(null);
   const [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState<ArtifactVersion | null>(null);
   const [listing, setListing] = useState(false);
@@ -292,33 +301,64 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
     void refresh();
   }, [mutate, refresh, origin]);
 
+  // Escape closes a panel that lies over the Artifact, once Comment mode, a menu or a dialog has had it.
+  const overlaid = !!panel && layout !== "wide" && !fullscreen.mode;
+  useEffect(() => {
+    if (!overlaid) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || escapeRef.current) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      setPanel(null);
+    };
+    // Heard before Comment mode's own handler, as full screen's is.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [overlaid]);
+
+  const frame = (content: ReactNode) => (
+    <div ref={root} className="flex h-full min-h-[32rem] flex-col gap-2 bg-muted/40 p-2 sm:gap-3 sm:p-3 dark:bg-black/20">{content}</div>
+  );
   if (detail.error && !artifact) {
-    return (
-      <div className="space-y-3">
+    return frame(
+      <div className="space-y-3 p-2">
         <Button variant="ghost" size="sm" onClick={onBack}><ArrowLeft /> All Artifacts</Button>
         <p role="alert" className="text-sm text-destructive">Could not open {id}: {detail.error.message}</p>
-      </div>
+      </div>,
     );
   }
-  if (!artifact) return <div className="space-y-3"><Skeleton className="h-8 w-64" /><Skeleton className="aspect-[16/10] w-full rounded-xl" /></div>;
+  if (!artifact) {
+    return frame(
+      <>
+        <Skeleton className="h-10 w-72 rounded-full" />
+        <Skeleton className="min-h-0 flex-1 rounded-2xl" />
+      </>,
+    );
+  }
 
   const shown = artifact.versions.find((v) => v.id === version || `v${v.number}` === version) ?? artifact.versions[0];
   const latest = shown.id === artifact.latest;
-  const kind = kindOf(shown.kind);
   const texts = artifact.versions.filter((v) => !v.pruned);
   const canCompare = shown.kind !== "image" && shown.kind !== "demo" && texts.length > 1;
   const links = artifact.links ?? [];
-  const live = links.filter((l) => !l.ended && l.live && l.expires_at > now.getTime() / 1000);
+  const live = links.filter((l) => standing(l, now) === "live");
   const newest = artifact.latest;
-  const liveLinks = live.length;
   // A Demo replays a Presentation; it is not presented itself (ADR 0419).
   const presentsLinks = shown.kind !== "demo";
+  const openVersion = (v: ArtifactVersion) => onOpenVersion(v.id === artifact.latest ? undefined : v.id);
 
   /** Presents a live link: its Version opens first when another is shown. */
   function present(link: ArtifactLink) {
     setListing(false);
     if (link.version !== shown.id) onOpenVersion(link.version === newest ? undefined : link.version);
     setPresenting(link);
+  }
+  /** The newest live link of the Version shown, else the only live link, else the person picks one. */
+  function presentNow(link?: ArtifactLink) {
+    if (link) return present(link);
+    const own = live.find((l) => l.version === shown.id);
+    if (own) present(own);
+    else if (live.length === 1) present(live[0]);
+    else setListing(true);
   }
 
   async function act(action: () => Promise<unknown>, failure: string, success?: string) {
@@ -328,124 +368,163 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
       await detail.refresh();
     } finally { setBusy(false); }
   }
+  const restore = (v: ArtifactVersion) => void act(() => restoreArtifactVersion(artifact.id, v.id, workspace), "Could not restore it",
+    `v${v.number} restored as the latest Version`).then(() => onOpenVersion(undefined));
+  const pin = () => void act(() => pinArtifact(artifact.id, !artifact.pinned, workspace), "Could not pin it");
+  const toggle = (key: PanelKey) => setPanel(panel === key ? null : key);
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start gap-3">
-        <Button variant="ghost" size="sm" onClick={onBack}><ArrowLeft /> All Artifacts</Button>
-      </div>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <h2 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-            {artifact.pinned && <Pin className="size-4 shrink-0" aria-label="Pinned" />}
-            <span className="truncate">{artifact.title}</span>
-          </h2>
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            <Badge variant="secondary">{kind.label}</Badge>
-            <span className="font-mono">{artifact.id}</span>
-            {artifact.project && <><span aria-hidden>·</span><span>{artifact.project}</span></>}
-            <span aria-hidden>·</span><span>v{shown.number} by {authorName(shown.by)}</span>
-            <span aria-hidden>·</span><Timestamp seconds={shown.at} now={now} />
-            {artifact.tags.map((tag) => <Badge key={tag} variant="outline">{tag}</Badge>)}
+  const stage = (parts: CommentedParts) => {
+    const { comment } = parts;
+    const startComment = () => { comment.toggle(); };
+    const tabs = [
+      { key: "about" as const, label: "About", content: <AboutPanel artifact={artifact} shown={shown} now={now} onEdit={setEditing} /> },
+      {
+        key: "versions" as const, label: "Versions", count: artifact.versions.length,
+        content: (
+          <VersionsPanel artifact={artifact} shown={shown} numbers={numbers} workspace={workspace} now={now} busy={busy} canCompare={canCompare}
+            onOpen={openVersion} onRestore={restore} onShare={setSharing} onCompare={setComparing}
+            onCopy={(v) => void copy(v.link, "Version link")}
+            onKeep={(v, kept) => void act(() => keepArtifactVersion(artifact.id, v.id, kept, workspace), "Could not change it",
+              kept ? `v${v.number} is kept` : `v${v.number} may be pruned again`)} />
+        ),
+      },
+      { key: "comments" as const, label: "Comments", count: parts.open, content: parts.panel },
+      {
+        key: "share" as const, label: "Share", count: live.length,
+        content: (
+          <SharePanel artifact={artifact} shown={shown} workspace={workspace} now={now} presentable={presentsLinks} presenting={!!presenting}
+            onShare={() => setSharing(shown)} onList={() => setListing(true)} onPresent={presentNow} />
+        ),
+      },
+    ];
+    const sidePanel = panel && layout && !fullscreen.mode && (
+      <SidePanel layout={layout} value={panel} tabs={tabs} onChange={setPanel} onClose={() => setPanel(null)} />
+    );
+    const controls = panel ? PANEL_ID : undefined;
+    return (
+      <>
+        <EscapeOwner taken={parts.escapeTaken} escapeRef={escapeRef} />
+        <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
+          <Pill className="max-w-[min(100%,34rem)] min-w-0 pr-2">
+            <Button size="icon-sm" variant="ghost" className="shrink-0 rounded-full" aria-label="All Artifacts" title="All Artifacts" onClick={onBack}>
+              <ArrowLeft />
+            </Button>
+            <span className="mx-1 h-5 w-px shrink-0 bg-border" aria-hidden />
+            {layout !== "phone" && <KindChip kind={shown.kind} className="ml-1 border-transparent bg-muted" />}
+            {artifact.pinned && <Pin className="ml-1.5 size-3.5 shrink-0 text-muted-foreground" aria-label="Pinned" />}
+            <h1 className="mx-1.5 min-w-0 truncate text-sm font-semibold tracking-tight" title={artifact.title}>{artifact.title}</h1>
+            <VersionPicker artifact={artifact} shown={shown} now={now} onOpen={openVersion} />
+          </Pill>
+          {layout && layout !== "phone" && (
+            <Pill role="toolbar" aria-label="Artifact" data-tour="artifacts-actions" className="ml-auto shrink-0">
+              {comment.can && (
+                <ToolButton icon={MessageSquarePlus} label="Comment" labels={labels.actions} pressed={comment.on} disabled={comment.disabled}
+                  title={comment.title} data-tour="artifacts-comment" onClick={startComment} />
+              )}
+              {presentsLinks && live.length > 0 && !presenting && (
+                <ToolButton icon={Presentation} label="Present" labels={labels.actions} tone="red" data-tour="artifacts-present"
+                  title="Visitors of a live Public link follow you in the page" onClick={() => presentNow()} />
+              )}
+              <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+              <ToolButton icon={History} label="Versions" count={artifact.versions.length} labels={labels.panels} pressed={panel === "versions"}
+                aria-controls={controls} onClick={() => toggle("versions")} />
+              <ToolButton icon={MessageSquareText} label="Comments" count={parts.open} tone="amber" labels={labels.panels} pressed={panel === "comments"}
+                aria-controls={controls} onClick={() => toggle("comments")} />
+              <ToolButton icon={Globe} label="Share" count={live.length} tone="emerald" labels={labels.panels} pressed={panel === "share"}
+                aria-controls={controls} onClick={() => toggle("share")} />
+              <ToolButton icon={Info} label="About" labels={false} pressed={panel === "about"} aria-controls={controls} onClick={() => toggle("about")} />
+              <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+              <WidthSwitch value={frameWidth} onChange={setFrameWidth} />
+              <Button size="icon-sm" variant="ghost" className="rounded-full" aria-label="Full screen" title="Full screen" onClick={fullscreen.enter}>
+                <Maximize />
+              </Button>
+              <MoreMenu artifact={artifact} shown={shown} workspace={workspace} busy={busy} onPin={pin} onEdit={setEditing}
+                trigger={<Button size="icon-sm" variant="ghost" className="rounded-full" />} />
+            </Pill>
+          )}
+        </div>
+
+        {(!latest || shown.presents) && (
+          <div className="flex shrink-0 flex-wrap justify-center gap-2">
+            {!latest && (
+              <div role="status"
+                className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-amber-500/30 bg-amber-50 px-3 py-1 text-xs text-amber-950 shadow-sm dark:bg-amber-950/50 dark:text-amber-100">
+                <span>You are looking at v{shown.number}. The latest is v{artifact.number}.</span>
+                <Button size="xs" variant="outline" className="rounded-full" onClick={() => onOpenVersion(undefined)}>Open the latest</Button>
+                {!shown.pruned && (
+                  <Button size="xs" variant="ghost" className="rounded-full" disabled={busy} onClick={() => restore(shown)}>
+                    <ArchiveRestore /> Restore this Version
+                  </Button>
+                )}
+              </div>
+            )}
+            {shown.presents && (
+              <p className="rounded-2xl border border-border bg-background/80 px-3 py-1 text-xs text-muted-foreground shadow-sm">
+                A saved Presentation of{" "}
+                <Link className="font-medium text-foreground underline-offset-2 hover:underline"
+                  href={artifactHref(shown.presents.artifact, shown.presents.version, workspace)}>
+                  {shown.presents.title}, v{shown.presents.number}
+                </Link>
+                {shown.presents.pruned && " (that Version was pruned)"}
+              </p>
+            )}
           </div>
-          <p className="max-w-3xl text-sm text-muted-foreground">{artifact.description}</p>
-          {shown.presents && (
-            <p className="text-sm text-muted-foreground">
-              A saved Presentation of{" "}
-              <Link className="font-medium text-foreground underline-offset-2 hover:underline"
-                href={artifactHref(shown.presents.artifact, shown.presents.version, workspace)}>
-                {shown.presents.title}, v{shown.presents.number}
-              </Link>
-              {shown.presents.pruned && " (that Version was pruned)"}
-            </p>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-1" data-tour="artifacts-actions">
-          <Button size="sm" variant="outline" disabled={busy} aria-pressed={artifact.pinned}
-            onClick={() => void act(() => pinArtifact(artifact.id, !artifact.pinned, workspace), "Could not pin it")}>
-            {artifact.pinned ? <PinOff /> : <Pin />} {artifact.pinned ? "Unpin" : "Pin"}
-          </Button>
-          {canCompare && <Button size="sm" variant="outline" onClick={() => setComparing(true)}><GitCompare /> Compare</Button>}
-          {!shown.pruned && (
-            <a className={buttonVariants({ size: "sm", variant: "outline" })} href={artifactDownloadUrl(artifact.id, shown.id, workspace)} download>
-              <Download /> Download
-            </a>
-          )}
-          {!shown.pruned && <Button size="sm" variant="outline" onClick={() => setSharing(shown)}><Share2 /> Share</Button>}
-          {presentsLinks && liveLinks > 0 && !presenting && (
-            <Button size="sm" variant="outline" data-tour="artifacts-present"
-              title="Visitors of a live Public link follow you in the page"
-              onClick={() => {
-                // The newest live link of the Version shown, else the only live link, else the person picks one.
-                const own = live.find((l) => l.version === shown.id);
-                if (own) present(own);
-                else if (liveLinks === 1) present(live[0]);
-                else setListing(true);
-              }}>
-              <Presentation /> Present
-            </Button>
-          )}
-          {links.length > 0 && (
-            <Button size="sm" variant="outline" onClick={() => setListing(true)}>
-              <Link2 /> Public links{liveLinks > 0 && <span className="tabular-nums text-muted-foreground">{liveLinks}</span>}
-            </Button>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button size="sm" variant="outline" />}><Copy /> Copy link</DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => void copy(artifact.link, "Artifact link")}>Artifact link (follows the latest Version)</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void copy(shown.link, "Version link")}>Link to v{shown.number} (never changes)</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" />} aria-label="More actions"><Ellipsis /></DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => setEditing("rename")}><Pencil /> Rename</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setEditing("describe")}><Pencil /> Edit the description</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setEditing("tags")}><Tag /> Tags</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setEditing("move")}><FolderInput /> Move to a project</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onClick={() => setEditing("delete")}><Trash2 /> Delete</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
+        )}
 
-      {!latest && (
-        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm">
-          <span>You are looking at v{shown.number}. The latest is v{artifact.number}.</span>
-          <Button size="xs" variant="outline" onClick={() => onOpenVersion(undefined)}>Open the latest</Button>
-          {!shown.pruned && (
-            <Button size="xs" variant="ghost" disabled={busy}
-              onClick={() => void act(() => restoreArtifactVersion(artifact.id, shown.id, workspace), "Could not restore it",
-                `v${shown.number} restored as the latest Version`).then(() => onOpenVersion(undefined))}>
-              <ArchiveRestore /> Restore this Version
-            </Button>
-          )}
+        <div className="relative flex min-h-0 flex-1 gap-3">
+          <StageBox mode={fullscreen.mode} boxRef={fullscreen.ref} presenter={parts.presenter} hint={comment.hint}
+            bar={fullscreen.mode && (
+              <FullscreenBar title={artifact.title} version={shown.number} mode={fullscreen.mode} open={parts.open ?? 0}
+                onComments={() => { fullscreen.exit(); setPanel("comments"); }} onExit={fullscreen.exit} />
+            )}>
+            <Frame artifact={artifact} version={shown} origin={origin} frame={parts.frame} onLoad={parts.onLoad} marker={parts.marker}
+              overlay={parts.overlay} commenting={comment.on} width={fullscreen.mode ? null : FRAME_WIDTHS[frameWidth]} />
+          </StageBox>
+          {layout !== "phone" && sidePanel}
         </div>
-      )}
 
+        {layout === "phone" && (
+          <>
+            <div className="flex shrink-0 justify-center">
+              <Pill role="toolbar" aria-label="Artifact" data-tour="artifacts-actions" className="max-w-full overflow-x-auto rounded-3xl">
+                {comment.can && (
+                  <DockButton icon={MessageSquarePlus} label="Comment" short="Comment" pressed={comment.on} disabled={comment.disabled}
+                    onClick={() => { if (!comment.on) setPanel(null); startComment(); }} />
+                )}
+                <DockButton icon={Info} label="About" short="About" pressed={panel === "about"} aria-controls={controls} onClick={() => toggle("about")} />
+                <DockButton icon={History} label="Versions" short="Versions" count={artifact.versions.length} pressed={panel === "versions"}
+                  aria-controls={controls} onClick={() => toggle("versions")} />
+                <DockButton icon={MessageSquareText} label="Comments" short="Comments" count={parts.open} pressed={panel === "comments"}
+                  aria-controls={controls} onClick={() => toggle("comments")} />
+                <DockButton icon={Globe} label="Share" short="Share" count={live.length} pressed={panel === "share"}
+                  aria-controls={controls} onClick={() => toggle("share")} />
+                <DockButton icon={Maximize} label="Full screen" short="Full" onClick={fullscreen.enter} />
+                <MoreMenu artifact={artifact} shown={shown} workspace={workspace} busy={busy} onPin={pin} onEdit={setEditing}
+                  trigger={<Button size="sm" variant="ghost" className="h-12 min-w-12 rounded-2xl" />} />
+              </Pill>
+            </div>
+            {sidePanel}
+          </>
+        )}
+      </>
+    );
+  };
+
+  return frame(
+    <>
       <CommentedArtifact key={shown.id} artifact={artifact} shown={shown} workspace={workspace} now={now}
         presentable={presentsLinks && live.some((l) => l.version === shown.id)}
-        presenting={presenting?.version === shown.id ? presenting : null} onPresentEnd={() => setPresenting(null)}>
-        {(frame, onLoad, marker, overlay) => (
-          <Frame artifact={artifact} version={shown} origin={detail.data?.origin} frame={frame} onLoad={onLoad} marker={marker} overlay={overlay} />
-        )}
+        presenting={presenting?.version === shown.id ? presenting : null} onPresentEnd={() => setPresenting(null)}
+        onReveal={() => setPanel("comments")}
+        onCommenting={() => { if (layout !== "wide") setPanel(null); }}>
+        {stage}
       </CommentedArtifact>
-
-      <History artifact={artifact} shownId={shown.id} numbers={numbers} workspace={workspace} now={now} busy={busy}
-        onOpen={(v) => onOpenVersion(v.id === artifact.latest ? undefined : v.id)}
-        onKeep={(v, kept) => void act(() => keepArtifactVersion(artifact.id, v.id, kept, workspace), "Could not change it",
-          kept ? `v${v.number} is kept` : `v${v.number} may be pruned again`)}
-        onRestore={(v) => void act(() => restoreArtifactVersion(artifact.id, v.id, workspace), "Could not restore it",
-          `v${v.number} restored as the latest Version`).then(() => onOpenVersion(undefined))}
-        onShare={setSharing} />
 
       {editing && (
         <EditDialog key={editing ?? "closed"} editing={editing} artifact={artifact} workspace={workspace} onClose={() => setEditing(null)}
           onSaved={async () => { await detail.refresh(); }} onDeleted={() => { setEditing(null); onBack(); }} />
       )}
-      {comparing && <CompareDialog artifact={artifact} shown={shown} workspace={workspace} onClose={() => setComparing(false)} />}
+      {comparing && <CompareDialog artifact={artifact} shown={shown} pair={comparing} workspace={workspace} onClose={() => setComparing(null)} />}
       {sharing && (
         <ShareDialog key={sharing.id} artifact={artifact} version={sharing} workspace={workspace} now={now} onAnswer={tookLinks}
           onShowLinks={() => { setSharing(null); setListing(true); }} onClose={() => setSharing(null)} />
@@ -454,6 +533,30 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
         <LinksDialog artifact={artifact} urls={urls} workspace={workspace} now={now} onAnswer={tookLinks} onClose={() => setListing(false)}
           onPresent={presenting || !presentsLinks ? undefined : present} />
       )}
+    </>,
+  );
+}
+
+/** The box that holds the frame and goes full screen: the presenter's bar
+ * over the frame, Comment mode's hint, and while full, the bar to leave it. */
+function StageBox({ mode, boxRef, presenter, hint, bar, children }: {
+  mode: FullscreenMode; boxRef: RefObject<HTMLDivElement | null>; presenter: ReactNode; hint: string | null; bar: ReactNode; children: ReactNode;
+}) {
+  return (
+    <div ref={boxRef} data-tour="artifacts-frame" data-fullscreen={mode ?? undefined}
+      className={cn("relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-muted/50 shadow-sm",
+        mode && "bg-background", fullscreenClass(mode))}>
+      <div className="shrink-0 p-2 pb-0 empty:hidden">{presenter}</div>
+      <div className={cn("relative flex min-h-0 flex-1 justify-center", mode !== "native" && "overflow-hidden")}>
+        {children}
+        {hint && (
+          <p role="status"
+            className="pointer-events-none absolute top-3 left-1/2 z-10 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-full bg-sky-600 px-3 py-1 text-center text-xs font-medium text-white shadow-lg">
+            {hint}
+          </p>
+        )}
+      </div>
+      {bar}
     </div>
   );
 }

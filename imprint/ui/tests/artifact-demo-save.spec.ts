@@ -220,8 +220,10 @@ test.describe('the presenter bar', () => {
   test('a Demo is not presented itself', async ({ page }) => {
     const state = await mockPresenting(page, { kind: 'demo' });
     await page.goto('/artifacts/?id=A-plans');
+    await page.getByRole('toolbar', { name: 'Artifact' }).getByRole('button', { name: /^Share/ }).click();
     await expect(page.getByRole('button', { name: /Public links/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Present', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Present/ })).toHaveCount(0);
     expect(state.batches).toEqual([]);
   });
 

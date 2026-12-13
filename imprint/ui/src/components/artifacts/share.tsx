@@ -211,7 +211,7 @@ export function ShareDialog({ artifact, version, workspace, now, onAnswer, onSho
 }
 
 /** How a link stands now: its server answer, or expired since then. */
-function standing(link: ArtifactLink, now: Date): "live" | "revoked" | "expired" {
+export function standing(link: ArtifactLink, now: Date): "live" | "revoked" | "expired" {
   if (link.ended) return link.ended.reason === "revoked" ? "revoked" : "expired";
   return link.live && link.expires_at > now.getTime() / 1000 ? "live" : "expired";
 }

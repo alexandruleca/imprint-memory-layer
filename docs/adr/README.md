@@ -341,6 +341,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) **Presentations let a Public link's visitors follow the person live.** The person presents any live link from the dashboard; the page streams as rrweb events, sealed under the link's key and fanned out by the relay, and visitors follow a scaled replica with the person's cursor or switch Follow off. Amended by [ADR 0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) (visitors share their names, pointers and pings through the person's device).
 - [ADR 0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) **A Demo is a saved Presentation kept as an Artifact.** A stopped Presentation can be saved from the presenter bar as an Artifact of Kind demo that carries the presented Version's files and replays with a timeline and Chapters on the dashboard and through a Public link, in the Version limits.
 - [ADR 0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) **Presentation visitors share their pointers and pings through the person's device.** During a Presentation every visitor's name, pointer and pings reach the person and the other visitors: visitors send them sealed on their presentation socket, the relay forwards them to the person's device alone, and the device merges them into its sealed stream; they are drawn outside the page and never recorded in Demos. Amends ADR 0418.
+- [ADR 0426](0426-an-artifacts-full-screen-is-the-dashboards-to-ask-and-falls-back-to-the-window.md) **An Artifact's full screen is the dashboard's to ask for, and falls back to the window.** The dashboard asks for full screen on the box holding an Artifact's frame, its visitors' pointers and the presenter's bar; the desktop app grants it to the dashboard and Agents windows' own page only, and when the browser refuses, has none or leaves the request unanswered for 0.7 seconds, the box fills the window instead.
 
 ### Dashboard and desktop
 
@@ -925,6 +926,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0423](0423-imprints-git-takes-the-ssh-and-askpass-programs-in-gits-own-order.md) | 2026-12-13 | Accepted | Imprint's git takes the SSH and askpass programs in git's own order |
 | [0424](0424-imprints-git-reads-a-repositorys-own-settings-only-from-a-private-copy.md) | 2026-12-13 | Accepted | Imprint's git reads a repository's own settings only from a private copy |
 | [0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) | 2026-12-13 | Accepted | Presentation visitors share their pointers and pings through the person's device |
+| [0426](0426-an-artifacts-full-screen-is-the-dashboards-to-ask-and-falls-back-to-the-window.md) | 2026-12-13 | Accepted | An Artifact's full screen is the dashboard's to ask for, and falls back to the window |
 
 ## How to write and maintain ADRs
 

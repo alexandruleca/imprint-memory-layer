@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
-import { CheckCheck, Eye, EyeOff, MessageSquarePlus, MessageSquareText, RotateCcw, Trash2 } from "lucide-react";
+import { CheckCheck, Crosshair, Eye, EyeOff, RotateCcw, Trash2 } from "lucide-react";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -67,13 +67,13 @@ function CommentItem({ comment, label, shown, missing, selected, now, busy, visi
   const resolved = comment.state === "resolved";
   return (
     <li ref={item} aria-label={`Comment ${label}`} aria-current={selected ? "true" : undefined}
-      className={cn("space-y-1.5 rounded-lg border px-3 py-2.5", selected ? "border-foreground/40 bg-muted/60" : "border-border",
+      className={cn("space-y-1.5 rounded-xl border bg-card px-3 py-2.5 shadow-xs transition-colors", selected ? "border-foreground/40 bg-muted/60" : "border-border",
         resolved && "opacity-75")}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         {onPage
           ? (
             <button type="button" onClick={onShow} aria-label={`Show Comment ${label} on the page`}
-              className={cn("inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold text-white",
+              className={cn("inline-flex h-5 min-w-5 items-center justify-center rounded-full rounded-bl-sm px-1.5 text-[11px] font-semibold text-white outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                 resolved ? "bg-gray-500" : comment.author.kind === "visitor" ? "bg-violet-600" : "bg-amber-600")}>
               {label}
             </button>
@@ -139,18 +139,43 @@ function Composer({ draft, shown, text, saving, onText, onSave, onCancel }: {
   );
 }
 
+/** What the page lays out around the open Version: the frame's ref and load
+ * handler, the presented folder's key while presenting (`marker`), what is
+ * drawn over the frame's view outside the page (`overlay`, visitors'
+ * pointers while presenting, ADR 0425), the presenter's bar, Comment mode,
+ * and the Comments `panel`. */
+export type CommentedParts = {
+  frame: RefObject<HTMLIFrameElement | null>; onLoad: () => void; marker: string | null; overlay: ReactNode;
+  presenter: ReactNode;
+  comment: {
+    /** Comment mode takes spots; a Demo's player has none (ADR 0419). */
+    can: boolean; on: boolean; disabled: boolean; title?: string; toggle: () => void;
+    /** What to do while it is on. */
+    hint: string | null;
+  };
+  /** The open Comments, null until they are read. */
+  open: number | null;
+  /** Escape belongs to Comment mode or a Presentation's tool first. */
+  escapeTaken: boolean;
+  panel: ReactNode;
+};
+
 /** The open Version in its frame with the person's Comments (ADR 0417): a
  * **Comment** mode that takes a spot from the frame's pin tool, the pins
- * drawn there, and the Comments panel beside it. Mounted per Version. */
-export function CommentedArtifact({ artifact, shown, workspace, now, presenting = null, presentable = false, onPresentEnd, children }: {
+ * drawn there, and the Comments panel. The page places each part
+ * (`children`). Mounted per Version. */
+export function CommentedArtifact({ artifact, shown, workspace, now, presenting = null, presentable = false, onPresentEnd, onReveal, onCommenting,
+  children }: {
   artifact: ArtifactDetail; shown: ArtifactVersion; workspace?: string; now: Date;
   /** The live Public link of this Version the person asked to present (ADR 0418). */
   presenting?: ArtifactLink | null; onPresentEnd?: () => void;
   /** Whether a live Public link shows this Version: the person may hide Comments from visitors before presenting it. */
   presentable?: boolean;
-  /** `marker` is the presented folder's key while the person presents the Version, null otherwise; `overlay` is
-   * drawn over the frame's view, outside the page (visitors' pointers while presenting, ADR 0425). */
-  children: (frame: RefObject<HTMLIFrameElement | null>, onLoad: () => void, marker: string | null, overlay: ReactNode) => ReactNode;
+  /** The Comments panel should show: a spot was taken for a new Comment, or a pin in the page was opened. */
+  onReveal?: () => void;
+  /** Comment mode started: the frame should be in sight to take a spot. */
+  onCommenting?: () => void;
+  children: (parts: CommentedParts) => ReactNode;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const cached = useCached<ArtifactComments>(`artifact-comments:${workspace ?? ""}:${artifact.id}:${shown.id}`,
@@ -265,10 +290,12 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
       else if (message.type === "spot" && commenting) {
         setDraft({ pin: message.pin });
         setCommenting(false);
+        onReveal?.();
       } else if (message.type === "placed") setMissing(message.missing);
       else if (message.type === "open" && labels.has(message.id)) {
         setSelected(message.id);
         show(message.id);
+        onReveal?.();
       } else if (message.type === "escape") {
         setCommenting(false);
         presentation.cancelTool();
@@ -331,79 +358,93 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
     .map((version) => ({ value: version.id, label: `v${version.number}${version.concurrent ? ` by ${authorName(version.by)}` : ""}` }))];
   const open = comments.filter((comment) => comment.state === "open").length;
 
-  return (
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
-      <div className="min-w-0 space-y-2">
-        <PresenterBar version={shown.number}
-          presentation={{ ...presentation, pick: (shape) => { setCommenting(false); presentation.pick(shape); } }} />
-        <div className="flex min-h-8 flex-wrap items-center gap-2">
-          {pinnable && (
-            <Button size="sm" variant={commenting ? "default" : "outline"} aria-pressed={commenting} disabled={!viewable || !onEntry}
-              title={onEntry ? undefined : "Comments are pinned to the Version's first page"}
-              onClick={() => { presentation.pick(null); setCommenting((on) => !on); }} data-tour="artifacts-comment">
-              <MessageSquarePlus /> Comment
-            </Button>
-          )}
-          {commenting && (
-            <span role="status" className="text-sm text-muted-foreground">
-              {shown.kind === "document" || shown.kind === "code"
-                ? "Select a passage or click a word to pin a Comment. Escape leaves Comment mode."
-                : "Click a spot in the Artifact to pin a Comment. Escape leaves Comment mode."}
-            </span>
-          )}
-        </div>
-        {children(frame, onFrameLoad, presentation.marker, presentation.recording && (
-          <PresenceLayer store={presentation.presence} frame={frame} page={presentation.page} confirmed={presentation.confirmed}
-            showing={presentation.phase === "live" && !presentation.away} canAsk={presentation.canLocate} locate={presentation.locate} />
-        ))}
+  const resolvedCount = comments.length - open;
+  const toggle = () => {
+    presentation.pick(null);
+    setCommenting(!commenting);
+    if (!commenting) onCommenting?.();
+  };
+  const disabled = !viewable || !onEntry;
+  const title = onEntry ? undefined : "Comments are pinned to the Version's first page";
+
+  const panel = (
+    <section aria-labelledby="artifact-comments" data-tour="artifacts-comments" className="space-y-3">
+      <h3 id="artifact-comments" className="sr-only">Comments</h3>
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">
+          {cached.data ? <>{open} open · {resolvedCount} resolved · the agent that made it reads the open ones</> : "Reading the Comments…"}
+        </p>
+        {filters.length > 2 && (
+          <Select items={filters} value={filter} onValueChange={(next) => next && setFilter(next as string)}>
+            <SelectTrigger aria-label="Version" size="sm" className="w-36"><SelectValue /></SelectTrigger>
+            <SelectContent>{filters.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+          </Select>
+        )}
       </div>
 
-      <section aria-labelledby="artifact-comments" data-tour="artifacts-comments"
-        className="space-y-3 lg:max-h-[min(calc(70dvh+2.5rem),58.5rem)] lg:overflow-y-auto lg:pr-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 id="artifact-comments" className="flex items-center gap-1.5 text-sm font-medium">
-            <MessageSquareText className="size-4" /> Comments
-            {cached.data && <span className="font-normal text-muted-foreground">· {open} open</span>}
-          </h3>
-          {filters.length > 2 && (
-            <Select items={filters} value={filter} onValueChange={(next) => next && setFilter(next as string)}>
-              <SelectTrigger aria-label="Version" size="sm" className="w-36"><SelectValue /></SelectTrigger>
-              <SelectContent>{filters.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
-            </Select>
-          )}
-        </div>
-
-        {draft
-          ? <Composer draft={draft} shown={shown} text={text} saving={busy} onText={setText} onSave={() => void save()}
-              onCancel={() => { setDraft(null); setText(""); }} />
-          : (
-            <Button size="sm" variant="outline" className="w-full" onClick={() => { setCommenting(false); setDraft({ pin: null }); }}>
+      {draft
+        ? <Composer draft={draft} shown={shown} text={text} saving={busy} onText={setText} onSave={() => void save()}
+            onCancel={() => { setDraft(null); setText(""); }} />
+        : (
+          <div className={cn("grid gap-2", pinnable && "grid-cols-2")}>
+            {pinnable && (
+              <Button size="sm" variant={commenting ? "default" : "outline"} aria-pressed={commenting} disabled={disabled} title={title}
+                onClick={toggle}>
+                <Crosshair /> On a spot
+              </Button>
+            )}
+            <Button size="sm" variant="outline" onClick={() => { setCommenting(false); setDraft({ pin: null }); }}>
               On the whole Artifact
             </Button>
-          )}
+          </div>
+        )}
 
-        {cached.error && !cached.data && <p role="alert" className="text-sm text-destructive">Could not read the Comments: {cached.error.message}</p>}
-        {!cached.data && !cached.error && <Skeleton className="h-24 w-full" />}
-        {cached.data && comments.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            No Comments yet. Press <span className="font-medium text-foreground">Comment</span>, click a spot and write what should change:
-            the agent that made it reads them.
-          </p>
-        )}
-        {listed.length > 0 && (
-          <ol aria-label="Comments" className="space-y-2">
-            {listed.map((comment) => (
-              <CommentItem key={comment.id} comment={comment} label={labels.get(comment.id) ?? 0} shown={shown} now={now} busy={busy}
-                missing={missing.includes(comment.id)} selected={selected === comment.id}
-                visitors={!(presentation.recording || presentable) || comment.state !== "open" || !comment.here ? null
-                  : presentation.hidden.includes(comment.id) ? "hidden" : "shown"}
-                onVisitors={() => presentation.toggleHidden(comment.id)}
-                onShow={() => { setSelected(comment.id); show(comment.id); }}
-                onChange={(action) => void act(comment, action)} onDelete={() => setDeleting(comment)} />
-            ))}
-          </ol>
-        )}
-      </section>
+      {cached.error && !cached.data && <p role="alert" className="text-sm text-destructive">Could not read the Comments: {cached.error.message}</p>}
+      {!cached.data && !cached.error && <Skeleton className="h-24 w-full" />}
+      {cached.data && comments.length === 0 && (
+        <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
+          No Comments yet. Press <span className="font-medium text-foreground">Comment</span>, click a spot and write what should change:
+          the agent that made it reads them.
+        </p>
+      )}
+      {listed.length > 0 && (
+        <ol aria-label="Comments" className="space-y-2">
+          {listed.map((comment) => (
+            <CommentItem key={comment.id} comment={comment} label={labels.get(comment.id) ?? 0} shown={shown} now={now} busy={busy}
+              missing={missing.includes(comment.id)} selected={selected === comment.id}
+              visitors={!(presentation.recording || presentable) || comment.state !== "open" || !comment.here ? null
+                : presentation.hidden.includes(comment.id) ? "hidden" : "shown"}
+              onVisitors={() => presentation.toggleHidden(comment.id)}
+              onShow={() => { setSelected(comment.id); show(comment.id); }}
+              onChange={(action) => void act(comment, action)} onDelete={() => setDeleting(comment)} />
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+
+  return (
+    <>
+      {children({
+        frame, onLoad: onFrameLoad, marker: presentation.marker,
+        overlay: presentation.recording && (
+          <PresenceLayer store={presentation.presence} frame={frame} page={presentation.page} confirmed={presentation.confirmed}
+            showing={presentation.phase === "live" && !presentation.away} canAsk={presentation.canLocate} locate={presentation.locate} />
+        ),
+        presenter: (
+          <PresenterBar version={shown.number}
+            presentation={{ ...presentation, pick: (shape) => { setCommenting(false); presentation.pick(shape); } }} />
+        ),
+        comment: {
+          can: pinnable, on: commenting, disabled, title, toggle,
+          hint: !commenting ? null : shown.kind === "document" || shown.kind === "code"
+            ? "Select a passage or click a word to pin a Comment. Escape leaves Comment mode."
+            : "Click a spot in the Artifact to pin a Comment. Escape leaves Comment mode.",
+        },
+        open: cached.data ? open : null,
+        escapeTaken: commenting || annotating,
+        panel,
+      })}
 
       {deleting && (
         <AlertDialog open onOpenChange={(isOpen) => { if (!isOpen) setDeleting(null); }}>
@@ -422,6 +463,6 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
           </AlertDialogContent>
         </AlertDialog>
       )}
-    </div>
+    </>
   );
 }

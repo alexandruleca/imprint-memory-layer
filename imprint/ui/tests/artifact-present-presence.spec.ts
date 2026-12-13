@@ -131,6 +131,38 @@ test('visitors\' pointers are drawn above the frame: followers by their view, th
   expectNothingOfPresencePosted(state);
 });
 
+test('in full screen the visitors\' pointers stay over the frame, beside the presenter\'s bar', async ({ page }) => {
+  // The window-filling view, as where the browser refuses full screen, and the browser's own.
+  for (const refuse of [false, true]) {
+    const state = await mockPresent(page, { name: 'Alex' });
+    if (refuse) await page.addInitScript(() => { Element.prototype.requestFullscreen = () => Promise.reject(new TypeError('Refused')); });
+    await startPresenting(page, state);
+    state.push({ type: 'presence', visitors: [ANA] });
+    state.push({ type: 'pointers', p: [{ id: ANA.id, at: at('index.html', H1, { x: 200, y: 120 }) }] });
+    await expect(pointer(page, ANA.id)).toHaveCount(1);
+
+    await page.getByRole('toolbar', { name: 'Artifact' }).getByRole('button', { name: 'Full screen' }).click();
+    const box = page.locator('[data-fullscreen]');
+    await expect(box).toHaveAttribute('data-fullscreen', refuse ? 'overlay' : 'native');
+    // The layer and the presenter's bar are in the box that fills the screen, over the frame as before.
+    expect(await layer(page).evaluate((drawn) => !!drawn.closest('[data-fullscreen]'))).toBe(true);
+    expect(await bar(page).evaluate((drawn) => !!drawn.closest('[data-fullscreen]'))).toBe(true);
+    await expect(bar(page)).toBeVisible();
+    await expect(layer(page)).toBeVisible();
+    await expect(pointer(page, ANA.id)).toHaveCount(1);
+    await expect.poll(() => distance(page, `[data-presence-pointer="${ANA.id}"]`, { x: 200, y: 120 })).toBeLessThan(1);
+    const drawn = (await drawnAt(page, '[data-presence-layer]'))!;
+    expect([Math.round(drawn.x), Math.round(drawn.y), Math.round(drawn.right), Math.round(drawn.bottom)])
+      .toEqual([0, 0, Math.round(drawn.width), Math.round(drawn.height)]);
+    const window = await page.evaluate(() => innerWidth);
+    expect(Math.round(drawn.width)).toBe(window);
+
+    await page.getByRole('button', { name: 'Exit full screen' }).click();
+    await expect(box).toHaveCount(0);
+    await expect(pointer(page, ANA.id)).toHaveCount(1);
+  }
+});
+
 test('the Visitors list shows who is there, and the switch hides visitors\' pointers while pings still show', async ({ page }) => {
   const state = await mockPresent(page, { name: 'Alex' });
   await startPresenting(page, state);
