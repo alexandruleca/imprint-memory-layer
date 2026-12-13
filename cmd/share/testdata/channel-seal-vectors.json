@@ -1,5 +1,5 @@
 {
-  "about": "Seal test vectors for Presentations (ADR 0418) and visitor Comments (ADR 0417); see docs/public-link-channels.md. Generated once; implementations must open every vector, and the device must seal 'deflated' to exactly 'pieces' given the session and counters.",
+  "about": "Seal test vectors for Presentations (ADR 0418), visitor Comments (ADR 0417) and presence (ADR 0425); see docs/public-link-channels.md. Generated once; implementations must open every vector, and the device must seal 'deflated' to exactly 'pieces' given the session and counters.",
   "link_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
   "link_id": "abcdefghijklmnopqrstuvwx",
   "present": {
@@ -79,5 +79,153 @@
       }
     },
     "sealed": "oaKjpKWmp6ipqqusODNlFSGDEVaH5k7hsbVHFwsQSNbtsN1TfF5q82dD-c9IkpBiDdeWOvmPCFFqhA4RtFLS5L87d_U_ZWVew_wr2iwOSnR6eqrSUtjgViXknhLEIGQGsoeScB_Zx0ANbNucXEC9VEk73N6mGZTWqQ1lPjavsbo9TCgrRf97bF2SbTczSSUePx2AgjDRlQBFs8hJNi1yjOKxVfFeRQI4eHYGrPPMPoA9Sz3L8jmwVi49cDqgvy8x8zIS4-IK4UwZG11fcBJT"
+  },
+  "presence": {
+    "info": "imprint-presence-v1",
+    "key": "-CRv3DT3ZtJVo5HpZOV04Ol0FtfPR1eLBJBfziYTebQ",
+    "messages": [
+      {
+        "plain": {
+          "k": "hello",
+          "name": "Eek",
+          "following": true,
+          "hidden": false,
+          "touch": false
+        },
+        "sealed": "MDEyMzQ1Njc4OTo78ZR0ron0GNJ5t_fq499r1IFT71v_oj36EDhGvE1onyegcBzON3k2dAMzldDiypx6KhGULi7RQcGzk7WEQAS1yqjIE_jfrKmYsx_QDxoYG8P2otI1HmNTMg"
+      },
+      {
+        "plain": {
+          "k": "pointer",
+          "at": {
+            "page": "index.html",
+            "spot": {
+              "type": "element",
+              "path": "main:nth-of-type(1) > section:nth-of-type(2) > h2:nth-of-type(1)",
+              "x": 0.25,
+              "y": 0.5
+            },
+            "view": {
+              "x": 412.5,
+              "y": 236
+            }
+          }
+        },
+        "sealed": "MTIzNDU2Nzg5Ojs87ayMzKaF6gxPj34nZmxuO3T-RX8BVMTzdsK23OQhj6AjavhktKi7i0yorEx5AxbG9gUcWxP8ySXm6NjegfQuVAFVqx1hJHsBKtbgDu_xcdYqNHedlopQpS9GT29baLp0GgfEED25XsSvQEMEQsR3HQNcZudnaB_kkCf1qRrIbJeOwb7LyKPMt-OWLD1Mh65RzQuhdvEL44gM5HdRt5Fb1pe0ajhrKI4ryCNnDv067KyMjvcpcoHam1FFiqLCbSGHqnLIVSd4s9Klag"
+      },
+      {
+        "plain": {
+          "k": "ping",
+          "at": {
+            "page": "docs/about.html",
+            "spot": {
+              "type": "point",
+              "x": 0.4,
+              "y": 0.75
+            }
+          }
+        },
+        "sealed": "MjM0NTY3ODk6Ozw9CwEqb5oTwfLhxSvhp1NeiXuZVoWRTU4ymUUOw3pWlAZ1cfootSXlilKhENiL2_BRYQm-BMM7TnFK9sf61cne1tdZNNDcTOp1rq8m5wsLLtd0m8NPRhigxcSMlGuTWaOGPmZ5pM0"
+      },
+      {
+        "plain": {
+          "k": "where",
+          "page": "docs/about.html",
+          "heading": "Pricing"
+        },
+        "sealed": "MzQ1Njc4OTo7PD0-zczxn-e40YgYSYHlpnO7JH_P2qwsAtrcqWKn4BCEqNO5mA_yjXdwvnLUSgRZ2O80uGNTOgfVKCJrYwUCq-bOypt3oTlC2LoC7Zg"
+      },
+      {
+        "plain": {
+          "k": "pointer",
+          "at": null
+        },
+        "sealed": "NDU2Nzg5Ojs8PT4_tFmAT6mAhj9-oNHLy1itu7_oAm_ueTRIxixU2Pw6oS7L1vOPgLFSy4s"
+      }
+    ],
+    "frame": {
+      "session": "Dx4tPEtaaXg",
+      "first_counter": 0,
+      "piece": 96,
+      "key": false,
+      "batch": {
+        "events": [
+          {
+            "k": "presence",
+            "visitors": [
+              {
+                "id": 1804289383,
+                "name": "Eek",
+                "following": true,
+                "hidden": false
+              },
+              {
+                "id": 846930886,
+                "name": "Alex (visitor)",
+                "following": false,
+                "hidden": false
+              },
+              {
+                "id": 1681692777,
+                "name": "Visitor 3",
+                "following": true,
+                "hidden": true
+              }
+            ],
+            "t": 1765600002000
+          },
+          {
+            "k": "pointers",
+            "p": [
+              {
+                "id": 1804289383,
+                "at": {
+                  "page": "index.html",
+                  "spot": {
+                    "type": "element",
+                    "path": "main:nth-of-type(1) > section:nth-of-type(2) > h2:nth-of-type(1)",
+                    "x": 0.25,
+                    "y": 0.5
+                  },
+                  "view": {
+                    "x": 412.5,
+                    "y": 236
+                  }
+                }
+              },
+              {
+                "id": 846930886,
+                "at": null
+              }
+            ],
+            "t": 1765600002100
+          },
+          {
+            "k": "ping",
+            "id": 846930886,
+            "at": {
+              "page": "docs/about.html",
+              "spot": {
+                "type": "point",
+                "x": 0.4,
+                "y": 0.75
+              }
+            },
+            "t": 1765600002200
+          },
+          {
+            "k": "follow",
+            "t": 1765600002300
+          }
+        ]
+      },
+      "deflated": "fVHLbsIwEPyVaE8gGZo4iWN8qNRDf6GXioNLFmLh2BExL6H8e-2E0kKBSJHizOzMzvgEuEPjWhCfJ1iDgGaDLZoFAoGdapWzmwFTJYiExxnls5SnBIys0dPfce2ZS6u13SuzAuE2WyRQqbJEA2IpdYsdGcZ5xmZpzDm7TL9pPESjs8_4WqgffaCUMJ6wGS2K4iL1MYhE6bN1wqmbE3BeomA5i_1D_Rt0-_BWGYc-MYHmbmrpJ0_QyFWwVKbEw7Rytfb8trE95o5NwFBj7XsNQtJV_kctlRHGVRO7nATOKBlHr1GLC6fsNUADUNEbslc6gIinNCdwDB95F24I98HUI1lCpwNEU9Z1dzoPu5ut1v8KSP4UEEoj9yYvqUu7aF_kl926B9H7En_Wzc7bFrlf6dqW_toOFwY3hNQT5t03",
+      "pieces": [
+        "Dx4tPEtaaXgAAAAApvyXB150ZzYsS1p6PuYreL01EfwJp1Xa1dSu9WrH3o-zLX7_6WWZwG2ePjeVxLAe2kutQ108LnaMOHdCglAbOiGofDh4jPjKap9YDGC_az_VUddkMPhHZFLNhEqPHfb1UFAX7BR8GMQvN0HsZm1sRA",
+        "Dx4tPEtaaXgAAAABHl2IZOKfAo8f0eKiy6-dFimWMP5im-kYXw-pkzmO6cRCIj0i5c31ZI4dApbhz5KXrVmPTdfn16Nu9w68gUu8Kt4SPT9N1tIusBmO3oMZBCY5ZKR6979GxmNIlg2YfoiajQWZBZk6JoM4ModpBA4_vQ",
+        "Dx4tPEtaaXgAAAACwoxFoPpfORjOIBkDoIitW6nqU-78O6SAGFdfltRO_srn2Q4tyN8DGCkZOdOzsrf2Y-7OtkDKlvdZ0c0rqFRMfEDePF6h5Q0RQytHFKEmTGEntxWrlc08hTkdBdZsv-ZLLLeFm-_68DERoNFtZSUPUg",
+        "Dx4tPEtaaXgAAAADwEvgj_Es1HQUnVUmDEQxr61SmAaftU8sZSfvc7tl_w_qKySjCj-XdMWdjsU95w"
+      ]
+    }
   }
 }

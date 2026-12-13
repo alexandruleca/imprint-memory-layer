@@ -177,3 +177,115 @@ The dashboard asks after each load of the frame, and before it sends the page an
 A page is presented when its answer names the presented Version and one of the files it lists.
 A page that names anything else (another Artifact's page under the key, a file the Version does not list), or that no bridge answers for within a second of its load (a site outside the Version, a file that is no page), is not: the presenter bar says so, and the dashboard drops what the frame's bridge sends until a page of the Version answers.
 A page of the Version that answers late is presented again from a new full snapshot.
+
+## Presence
+
+> Proposed in [ADR 0425](adr/0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) and being built under Feature T-754j8: none of this section is current behavior yet.
+
+During a Presentation, every visitor's name and pointer, and the pings they make, reach the person and every other visitor.
+Visitors send them to the person's device, which merges them and sends them on to everyone inside its sealed Presentation pieces.
+The relay reads none of it: it only adds the number it gave each visitor's connection.
+
+| From | To | Over | Carries |
+| --- | --- | --- | --- |
+| A visitor's viewer | The relay | Its `/.imprint/present` WebSocket | Sealed presence messages |
+| The relay | The person's server | `/_share` | Each sealed presence message, with the number of the visitor's connection, and that a visitor left |
+| The person's server | Every visitor | Presentation pieces | The `presence`, `pointers`, `ping` and `follow` events below |
+| The person's server | The dashboard | The events stream | Visitors, their pointers and pings, and the page and heading of each visitor who does not follow |
+| The dashboard | The person's server | `POST …/present/follow` | Ask everyone to follow |
+
+### Sealing presence
+
+- A visitor seals each message as a visitor Comment is sealed, under its own key: HKDF-SHA256(link key, info `imprint-presence-v1`), 12 random bytes of nonce before the ciphertext and tag, the link's id as associated data, base64url without padding.
+  A presence message therefore never opens as a Comment, nor a Comment as presence.
+- What the device sends back travels as Presentation events, in pieces sealed under the Presentation's key like every other batch.
+- `channel-seal-vectors.json` holds `presence`: sealed visitor messages, and a batch of the device's presence events sealed as pieces.
+
+### What a visitor sends
+
+The plaintext of a presence message is a JSON object whose `k` names it:
+
+| `k` | Fields | When |
+| --- | --- | --- |
+| `hello` | `name`, `following`, `hidden`, `touch` | On joining a running Presentation (a `state` with `presenting` true), whenever one of its fields changes, and every 10 seconds while the Presentation runs |
+| `pointer` | `at`, or `null` | When the pointer moves, at most 10 times a second; `null` when it leaves the page or the visitor hides it. Never while `hidden`, and never from a touch screen |
+| `ping` | `at` | A click on the replica while following; an Alt-click or the Ping button in the visitor's own copy; a long press on a touch screen. At most one every 2 seconds |
+| `where` | `page`, `heading` | A visitor whose Follow is off, when the page or heading they are at changes, at most every 300 ms |
+
+- `name` is the name the visitor chose, at most 60 characters, or `""` for none; the viewer offers the name kept for their Comments.
+  `following`, `hidden` (Hide my pointer) and `touch` (a touch screen, no hovering pointer) are booleans.
+- `heading` is the heading nearest the top of the visitor's view, found as the bridge finds the person's (at most 200 characters, `""` when there is none); `page` is the path inside the Version of the page they are on (at most 512 characters).
+- `at` is `{"page": "<path>", "spot": <spot>, "view": {"x": n, "y": n}}`:
+  - `page`: the page of the Version the visitor sees.
+  - `spot`: the point under the pointer as a pin protocol spot (`imprint/artifacts/pin.js`), `element` or `point`, never `passage`, taken in the page the visitor sees: the replica's rebuilt page while following, their own copy otherwise.
+  - `view`: only while following, the same point in the person's view, in the person's CSS pixels as the replica's scale gives them, each from 0 to 100000.
+- A message must fit the relay's 1 KiB: when an element spot's path would make it larger, the viewer takes the spot of the nearest ancestor whose path fits.
+
+### The relay
+
+On a visitor's `/.imprint/present` WebSocket:
+
+| Direction | Frame | Meaning |
+| --- | --- | --- |
+| relay → visitor | `{"type":"welcome","id":N}` | Sent first on connecting: the number of this connection, by which the device's events name the visitor |
+| visitor → relay | `{"type":"presence","data":"<sealed>"}` | One sealed presence message |
+
+- `id` is a random integer from 1 to 2147483647, unique among the link's visitor connections on that instance for as long as the connection lasts.
+- The relay closes a visitor's socket with 1009 for a text frame over 1024 bytes, and with 1008 for a binary frame, another `type`, a `data` that is not base64url text, or more than 20 frames within one second.
+- While the link is presented, the relay forwards each `presence` to the connection that presents it; while it is not, it drops them.
+
+On `/_share`:
+
+| Direction | Frame | Meaning |
+| --- | --- | --- |
+| relay → device | `{"type":"presence","link":"<id>","from":N,"data":"<sealed>"}` | A visitor's sealed presence message, with their connection's `id` |
+| relay → device | `{"type":"gone","link":"<id>","from":N}` | A visitor's connection closed while the link was presented; the device drops a `from` it does not know |
+
+- Over several instances, both travel from the link's home to the device's instance as `snapshot` and `visitors` do.
+- The device sends the relay nothing new: what it shares goes in its pieces.
+- Older sides ignore what they do not know: an older device drops `presence` and `gone`, and an older viewer drops `welcome` and never sends `presence`.
+
+### The device
+
+- It opens each `presence` with the presence key and keeps the message only if it opens, is a JSON object with a known `k` and valid fields, and comes within the limits above; it keeps the first of messages that come faster and drops the rest.
+  It names a visitor by the relay's `from`, never by anything inside the message.
+- Its roster is per Presentation. A visitor joins with their first valid `hello` and leaves on `gone`, after 30 seconds without a message, or when the Presentation ends. It holds at most the link's visitor cap.
+- It shows a name trimmed, without control characters and cut to 60 characters.
+  A visitor without one is `Visitor N`, numbered by the order of their first `hello` in the Presentation, from 1, never reused.
+  A name equal to the person's display name, ignoring case, is shown with ` (visitor)` after it.
+- It adds the events below to its stream, in batches of their own at most 10 times a second, and appends the current `presence` and `pointers` to every key batch it seals, after the dashboard's events.
+  None of them is in what the dashboard posts, so a Demo, which keeps the dashboard's batches, never holds a visitor's presence.
+
+| `k` | Fields | Meaning |
+| --- | --- | --- |
+| `presence` | `visitors`: `[{id, name, following, hidden}]`, `t` | Everyone present, on every change and in every key batch |
+| `pointers` | `p`: `[{id, at}]`, `t` | The pointers that moved since the last ones sent; `at` is `null` for a pointer that left or was hidden. A key batch carries every pointer shown |
+| `ping` | `id`, `at`, `t` | A visitor's ping |
+| `follow` | `t` | The person asks everyone who does not follow to follow |
+
+A visitor's `where` and `touch` go to the dashboard alone, never to other visitors.
+
+### Showing presence
+
+- **Nothing of it goes into a page.**
+  The dashboard and the viewer draw every visitor's pointer, name and ping in a layer of their own above the frame, never in the Artifact's page, the replica or the visitor's own copy.
+  What they send into those frames to find where a spot is carries no name.
+- **Where a pointer is drawn.**
+  By `view` when the one drawing shows the person's current view (the dashboard, or a visitor who follows) and the sender follows; otherwise by `spot`, when its `page` is the page shown.
+  A spot on the page shown but outside the view is a name tag at the edge nearest it; a spot on another page is shown only in the Visitors list.
+- **Colours.** A visitor's colour is `id` modulo 8 in this list, the same everywhere: `#e11d48`, `#2563eb`, `#16a34a`, `#d97706`, `#7c3aed`, `#0891b2`, `#db2777`, `#65a30d`.
+  The person's pointer keeps the replica's cursor and name label with a **presenting** badge, which no visitor's pointer has.
+- **Movement** is smoothed between updates over at most 100 ms. A ping shows as a ripple for 3 seconds.
+- **Others' pointers can be switched off** by anyone, the person included; pings still show.
+  A visitor never draws their own pointer from the device's events: its `id` is their `welcome`.
+- **Follow requests.** `follow` shows every visitor who does not follow a banner with a one-click Follow; it never turns Follow on by itself.
+
+### The dashboard's additions
+
+| Request | Answer |
+| --- | --- |
+| `GET …/present/events` | Also `{"type":"presence","visitors":[{id, name, following, hidden, touch, where}]}` on each change (`where` is `{page, heading}` or `null`), `{"type":"pointers","p":[{id, at}]}` at most 10 times a second, and `{"type":"ping","id":N,"at":{…}}` |
+| `POST /api/artifacts/{artifact}/links/{link}/present/follow` | 204, after which the device adds a `follow` event; 409 when the link is not being presented; 429 within 5 seconds of the last one |
+
+**Go to** is the dashboard's own: for a visitor whose `where.page` is another page of the Version, the dashboard opens that page in its frame, and the visitors who follow come along; then it scrolls the visitor's spot into view.
+The messages the dashboard and the viewer exchange with their frames for presence (finding a spot's place, the visitor's pointer in their own copy and the replica) are documented with the bridge in *The presented page* and with the replica in *The visitor's replica* by the parts that add them.

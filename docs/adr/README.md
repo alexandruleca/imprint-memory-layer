@@ -492,6 +492,7 @@ Under consideration; not current behavior.
 - [ADR 0009](0009-model-profiles-and-embedding-identity.md) **Model profiles and embedding identity.** Evaluate local model profiles with explicit embedding identity and safe re-embedding.
 - [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) **Paired devices show each other's agents over a live link.** One encrypted relay room per paired device that sends both ways, keyed by the pair's secret, with a versioned hello and bounded frames; a device pushes its Live report every 3 s while the other watches and serves an agent's conversation on request, for the agents whose workspace a pair both devices have on covers; the Agents page shows each online device's agents as its own.
 - [ADR 0277](0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md) **The dashboard denies a Cursor CLI call before Cursor asks in its terminal.** Cursor's beforeShellExecution and beforeMCPExecution hooks run before its prompt and can refuse but not approve; for a call Cursor will ask about in an attended session, the hook offers it to the dashboard for 10 s, where Deny refuses it with a reason the agent sees and Allow stays in the terminal; Dispatched, print, Run Everything, sandboxed and allowlisted calls go on at once. Amends ADR 0249.
+- [ADR 0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) **Presentation visitors share their pointers and pings through the person's device.** During a Presentation every visitor's name, pointer and pings reach the person and the other visitors: visitors send them sealed on their presentation socket, the relay forwards them to the person's device alone, and the device merges them into its sealed stream; they are drawn outside the page and never recorded in Demos. Would amend ADR 0418.
 
 ## Decision log
 
@@ -923,6 +924,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0422](0422-imprint-reads-a-wsl-distributions-network-program-variables-once-per-server.md) | 2026-12-13 | Accepted | Imprint reads a WSL distribution's network program variables once per server |
 | [0423](0423-imprints-git-takes-the-ssh-and-askpass-programs-in-gits-own-order.md) | 2026-12-13 | Accepted | Imprint's git takes the SSH and askpass programs in git's own order |
 | [0424](0424-imprints-git-reads-a-repositorys-own-settings-only-from-a-private-copy.md) | 2026-12-13 | Accepted | Imprint's git reads a repository's own settings only from a private copy |
+| [0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) | 2026-12-13 | Proposed | Presentation visitors share their pointers and pings through the person's device |
 
 ## How to write and maintain ADRs
 
