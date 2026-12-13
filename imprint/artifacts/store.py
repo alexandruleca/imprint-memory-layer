@@ -57,6 +57,23 @@ CREATE TABLE IF NOT EXISTS refs (
     artifact TEXT NOT NULL,
     PRIMARY KEY (sha, artifact)
 );
+CREATE TABLE IF NOT EXISTS comments (
+    id       TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    version  TEXT NOT NULL,
+    session  TEXT,
+    state    TEXT NOT NULL,
+    at       REAL NOT NULL,
+    PRIMARY KEY (artifact, id)
+);
+CREATE INDEX IF NOT EXISTS comments_by_id ON comments (id);
+CREATE INDEX IF NOT EXISTS comments_by_session ON comments (session, state);
+CREATE TABLE IF NOT EXISTS comment_notices (
+    session TEXT NOT NULL,
+    key     TEXT NOT NULL,
+    at      REAL NOT NULL,
+    PRIMARY KEY (session, key)
+);
 """ + event_clock.CLOCK_TABLE
 
 
@@ -157,9 +174,27 @@ def project(conn: sqlite3.Connection, artifact: str, released: set[str] | None =
         conn.execute('INSERT INTO artifacts (uid, id, state) VALUES (?, ?, ?) '
                      'ON CONFLICT (uid) DO UPDATE SET id = excluded.id, state = excluded.state',
                      (artifact, state['id'], json.dumps(state, ensure_ascii=False)))
+    _project_comments(conn, artifact, state)
     if released is not None:
         released.update(before - needed)
     return state
+
+
+def _project_comments(conn: sqlite3.Connection, artifact: str, state: dict) -> None:
+    """The Artifact's Comments as rows (ADR 0417): what draws new ids and
+    what the notice registry asks, without reading every state. ``session``
+    is the agent session that published the Version a Comment is on;
+    ``state`` is ``open``, ``addressed`` (open, and a Version addresses it)
+    or ``resolved``."""
+    conn.execute('DELETE FROM comments WHERE artifact = ?', (artifact,))
+    if state.get('deleted'):
+        return
+    sessions = {version['id']: version['by'].get('session') if version['by'].get('kind') == 'agent' else None
+                for version in state.get('versions') or []}
+    conn.executemany('INSERT INTO comments (id, artifact, version, session, state, at) VALUES (?, ?, ?, ?, ?, ?)',
+                     [(comment['id'], artifact, comment['version'], sessions.get(comment['version']),
+                       comment['state'] if comment['state'] == 'resolved' or not comment['addressed'] else 'addressed',
+                       comment['at']) for comment in state.get('comments') or []])
 
 
 def remove_unneeded(workspace: str, candidates: set[str]) -> None:

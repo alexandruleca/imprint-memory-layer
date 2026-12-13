@@ -7,12 +7,21 @@ Versions, the same latest one, and the same Versions pruned.
 from __future__ import annotations
 
 from ..event_clock import seconds
+from .anchors import valid as valid_pin
 
 
 # How many of an Artifact's newest Versions keep their files; Versions the
 # person marked Keep, and those a Public link not yet ended shows (ADR 0412),
 # are kept beside them.
 KEEP_VERSIONS = 50
+
+# Who may write each Comment event (ADR 0417): the person comments, or
+# Imprint records a visitor's Comment; agents mark one addressed; only the
+# person resolves, reopens or deletes one.
+COMMENT_ACTORS = {'commented': {'user', 'system'}, 'comment_addressed': {'agent'}, 'comment_resolved': {'user'},
+                  'comment_reopened': {'user'}, 'comment_deleted': {'user'}}
+# The author a Comment's event names for each actor who records it.
+COMMENT_AUTHORS = {'user': 'person', 'system': 'visitor'}
 
 
 def _who(event: dict) -> dict:
@@ -31,6 +40,8 @@ def fold(events: list[dict]) -> dict:
     state: dict = {}
     versions: dict[str, dict] = {}
     links: dict[str, dict] = {}
+    comments: dict[str, dict] = {}
+    gone: set[str] = set()
     for event in events:
         kind, data, at = event['kind'], event['data'], seconds(event['hlc'])
         if kind == 'created':
@@ -63,6 +74,9 @@ def fold(events: list[dict]) -> dict:
         elif kind in ('shared', 'unshared', 'share_views'):
             _link_event(links, event, at)
             continue  # Public links are the person's bookkeeping, not a change of the Artifact
+        elif kind in COMMENT_ACTORS:
+            _comment_event(comments, gone, event, versions, links, at)
+            continue  # Comments are about the Artifact, not changes of it
         elif kind == 'reidentified':
             # Another device drew the same id for an older Artifact (ADR 0408).
             # Both devices may record it; each records the same new id.
@@ -96,6 +110,8 @@ def fold(events: list[dict]) -> dict:
     state['versions'] = ordered
     state['links'] = [{**link, 'views': sum(link['views'].values())}
                       for link in sorted(links.values(), key=lambda link: (link['created_at'], link['link']))]
+    state['comments'] = sorted(comments.values(), key=lambda comment: (comment['hlc'], comment['id']))
+    state['comments_deleted'] = sorted(gone)
     latest = ordered[-1] if ordered else None
     state['latest'] = latest['id'] if latest else None
     state['number'] = latest['number'] if latest else 0
@@ -122,6 +138,68 @@ def _link_event(links: dict[str, dict], event: dict, at: float) -> None:
             link['ended'] = {'reason': data['reason'], 'at': at, 'by': _who(event)}
     elif kind == 'share_views':
         link['views'][data['device']] = max(link['views'].get(data['device'], 0), int(data['count']))
+
+
+def _derived_comment_id(event_id: str, taken) -> str:
+    """The id a Comment takes when another Comment of the Artifact already
+    has the one its device drew: derived from its event, so every device
+    gives it the same one."""
+    import hashlib
+    from .store import ID_ALPHABET, ID_LENGTH
+    attempt = 0
+    while True:
+        digest = hashlib.sha256(f'{event_id}:{attempt}'.encode()).digest()
+        found = 'C-' + ''.join(ID_ALPHABET[byte % len(ID_ALPHABET)] for byte in digest[:ID_LENGTH])
+        if found not in taken:
+            return found
+        attempt += 1
+
+
+def _comment_event(comments: dict[str, dict], gone: set[str], event: dict, versions: dict[str, dict],
+                   links: dict[str, dict], at: float) -> None:
+    """A Comment's event (ADR 0417), when the actor may write it and what it
+    names exists: a Comment on one of the Artifact's Versions (a visitor's
+    through a link that shows that Version), an agent's Version that
+    addresses it, and the person's resolving, reopening or deleting it. A
+    deleted Comment takes no later event."""
+    kind, data = event['kind'], event['data']
+    if event['actor'] not in COMMENT_ACTORS[kind] or not isinstance(data.get('comment'), str):
+        return
+    if kind == 'commented':
+        # Sync takes only well-formed Comments; one an older release kept
+        # unread is checked here too.
+        author = data.get('author')
+        if not (isinstance(author, dict) and author.get('kind') == COMMENT_AUTHORS[event['actor']]
+                and isinstance(data.get('version'), str) and data['version'] in versions
+                and isinstance(data.get('text'), str) and valid_pin(data.get('pin'))):
+            return
+        link = author.get('link')
+        if author['kind'] == 'visitor' and not (isinstance(link, str) and link in links
+                                                and links[link]['version'] == data['version']):
+            return
+        comment_id = data['comment']
+        if comment_id in comments or comment_id in gone:
+            comment_id = _derived_comment_id(event['id'], set(comments) | gone)
+        comments[comment_id] = {
+            'id': comment_id, 'version': data['version'], 'text': data['text'], 'author': dict(author),
+            'pin': data.get('pin'), 'at': at, 'hlc': event['hlc'], 'by': _who(event), 'state': 'open',
+            'resolved': None, 'addressed': []}
+        return
+    comment = comments.get(data.get('comment'))
+    if comment is None:
+        return
+    if kind == 'comment_addressed':
+        version = versions.get(data['version']) if isinstance(data.get('version'), str) else None
+        if version is not None and all(item['version'] != version['id'] for item in comment['addressed']):
+            comment['addressed'].append({'version': version['id'], 'number': version['number'], 'at': at,
+                                         'by': _who(event)})
+    elif kind == 'comment_resolved':
+        comment.update(state='resolved', resolved={'at': at, 'by': _who(event)})
+    elif kind == 'comment_reopened':
+        comment.update(state='open', resolved=None)
+    elif kind == 'comment_deleted':
+        del comments[comment['id']]
+        gone.add(comment['id'])
 
 
 def version_of(state: dict, ref: str | None) -> dict:

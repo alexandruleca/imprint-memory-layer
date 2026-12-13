@@ -13,7 +13,10 @@ sandbox without ``allow-same-origin``. Responses set no cookie and send no
 referrer, so the token never reaches a CDN.
 
 A Version that is not a page is shown through a viewer page Imprint renders
-(``render.view``) at its entry's address with ``?view``.
+(``render.view``) at its entry's address with ``?view``. With ``?pin`` the
+entry page, a Version's own or its viewer page, also carries the pin tool
+(``pin.js``, ADR 0417), which the dashboard asks for when it shows the
+Version; no other response changes.
 """
 
 from __future__ import annotations
@@ -143,10 +146,13 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
     media = item.get('type') or ''
     if not F.MEDIA_TYPE.fullmatch(media):
         media = F.media_type(file_path)
-    if 'view' in parse_qs(query, keep_blank_values=True) and file_path == found['entry']:
+    asked = parse_qs(query, keep_blank_values=True)
+    if 'view' in asked and file_path == found['entry']:
         page = render.view(found['kind'], file_path, data, state['title'])
         if page is not None:
             data, media = page.encode('utf-8'), 'text/html'
+    if 'pin' in asked and file_path == found['entry'] and media == 'text/html':
+        data = with_pin_tool(data, found['kind'])
     if media.startswith('text/') or media in ('application/javascript', 'application/json', 'image/svg+xml'):
         media += '; charset=utf-8'
     headers = [('Content-Type', media), ('Content-Security-Policy', policy(own, _state['ancestors'])),
@@ -154,6 +160,30 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
                ('Access-Control-Allow-Origin', '*'), ('Cross-Origin-Resource-Policy', 'cross-origin'),
                ('Cache-Control', 'private, max-age=86400')]
     return 200, data, headers
+
+
+def pin_script() -> bytes:
+    """The pin tool's source (``pin.js``), read once."""
+    if _pin['script'] is None:
+        from pathlib import Path
+        _pin['script'] = (Path(__file__).with_name('pin.js')).read_bytes()
+    return _pin['script']
+
+
+_pin: dict = {'script': None}
+
+
+def with_pin_tool(page: bytes, kind: str) -> bytes:
+    """An entry page with the pin tool as an inline script before its last
+    ``</body>`` (at its end when it has none), which the policy's
+    ``'unsafe-inline'`` already lets run. The script is ASCII, so it reads
+    alike in any charset a page declares; a page in UTF-16 is left as it is."""
+    if page[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        return page
+    tag = (f'<script data-kind="{kind if kind in F.KINDS else "page"}">'.encode('ascii') + pin_script()
+           + b'</script>')
+    at = page.lower().rfind(b'</body')
+    return page + tag if at == -1 else page[:at] + tag + page[at:]
 
 
 async def app(scope, receive, send) -> None:

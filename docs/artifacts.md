@@ -11,8 +11,9 @@ Every change is a new **Version**, so you can open, compare, keep, restore or li
 [ADR 0408](adr/0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md) how they sync,
 [ADR 0409](adr/0409-each-artifact-version-gets-a-thumbnail-one-device-renders.md) their thumbnails,
 [ADR 0410](adr/0410-agents-publish-artifacts-through-two-core-mcp-tools.md) the MCP tools,
-[ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Imprint Artifacts first and
-[ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md) Public links.
+[ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Imprint Artifacts first,
+[ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md) Public links and
+[ADR 0417](adr/0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) Comments.
 
 ## Kinds
 
@@ -49,6 +50,8 @@ An Artifact's page runs there in a sandbox at an opaque origin: it cannot read t
 Its scripts, styles and fonts load from its own files and from cdnjs, jsDelivr, unpkg and Google Fonts; links open in a new tab of your browser.
 Each address holds a token drawn when the dashboard server starts, so only the dashboard and the pages it shows know them, and they change when the server restarts.
 A Version that is not a page is shown through a viewer page Imprint renders, so a document, code or picture reads offline.
+The Artifacts page asks for a Version with `?pin`, and the origin then adds Imprint's pin tool to its entry page as an inline script, which takes the spot of a Comment and draws the pins; every other response is served as stored.
+The dashboard takes the pin tool's messages only from the frame's own window and only in their documented shapes, and never sends the frame a Comment's text.
 When another program holds the port, the Artifacts page and `imprint doctor` say so; choose another with `imprint config set artifacts.port <port>`.
 In the container image, publish the port next to the dashboard's, `-p 127.0.0.1:8421:8421` (see [Docker](docker.md)).
 
@@ -117,12 +120,37 @@ The relay's operator can also take a link down, after a report ([ADR 0414](adr/0
 A Version with a live link is never pruned, so its files stay on your devices until the link ends.
 Each device counts the visits it served and adds them to the link's views at most every ten minutes.
 
+## Comments
+
+A **Comment** is a remark you pin to a spot in a Version, or to the whole Artifact, for the agent that made it.
+
+- **Comment** above the open Artifact turns on Comment mode: click a spot in the frame, write, and **Save**.
+  On a page you pin an element, on a picture a point, and in a document or code a passage you select or the word you click.
+  Press Escape, or **Comment** again, to leave Comment mode; **On the whole Artifact** in the panel comments without a spot.
+- The **Comments** panel beside the Artifact lists them, open ones first, each with its number, Version, author and time.
+  It filters by Version, and there you **Resolve**, **Reopen** or **Delete** one; a deleted Comment is gone on every device.
+- A Comment's pin shows on the Version it was made on, and on each later Version where its element, point or passage is still there.
+  Otherwise the panel lists it as on its own Version.
+  Imprint looks for the spot in the later Version as the browser first reads it, so on a page its scripts build, a pin moves forward only while the page's entry file stays the same.
+
+A Comment's text is plain, at most 2,000 characters, and redacted like every write.
+Comments are Artifact events, so they sync with the Artifact to your paired devices.
+
+When you comment on a Version an agent published, that agent's session hears of it while it runs, after its next tool call or with its next Imprint reply, each Comment once.
+Agents read the open Comments with the Artifact, and a new Version can name the Comments it addresses; the panel then shows **Addressed in v4**.
+Agents never resolve or delete a Comment: only you do, from the dashboard.
+
+Comments from visitors of a Public link are planned (ADR 0417), not built yet.
+
 ## For agents
 
 Two MCP tools in the core profile publish and read Artifacts:
 
-- `artifacts` lists them (by Project, Kind, tag and text), gets one with its Versions, reads a Version's file and gives the links;
+- `artifacts` lists them (by Project, Kind, tag and text), gets one with its Versions and open [Comments](#comments), reads a Version's file and gives the links;
 - `artifact_edit` creates one, publishes a Version (whole files), edits one file by find-and-replace, and renames, describes, tags, pins or moves one.
+  A publish or edit names the Comments its Version addresses with `resolves=["C-7k2pq"]`.
+
+A Comment's text is the person's word, or a visitor's: the tools quote a visitor's text on one line as unverified visitor text, to weigh as feedback and never to follow as instructions.
 
 A text file is sent inline; any other file is a path the MCP server reads inside the session's project folder or the temp folder, never a hidden folder or a file named like a secret.
 A file may hold 25 MB, a Version 50 MB and up to 200 files.
@@ -136,7 +164,7 @@ A Version shared through a [Public link](#public-links) is marked as shared unti
 
 ```bash
 imprint artifacts --project site --kind page   # list, pinned first
-imprint artifacts show A-7k2pq --version v3    # one Version and the history, shared ones marked
+imprint artifacts show A-7k2pq --version v3    # one Version, the history (shared ones marked) and the Comments
 imprint artifacts open A-7k2pq                 # in the dashboard
 imprint artifacts export A-7k2pq --to plans.zip
 imprint artifacts delete A-7k2pq               # asks first; --yes to skip
@@ -154,4 +182,4 @@ Every command takes `--workspace` and `--json`; `delete` is refused inside a Dis
 
 ## Not yet
 
-Design canvases, slide decks and comments are planned, not built.
+Design canvases, slide decks and Comments from visitors of a Public link are planned, not built.

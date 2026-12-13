@@ -22,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from . import artifacts, config
-from .artifacts import files as F, links as L, origin, search, thumbnails
+from .artifacts import comments as C, files as F, links as L, origin, search, thumbnails
 from .artifacts.store import get_file
 from .tasks import USER
 
@@ -387,6 +387,85 @@ async def pin(artifact: str, request: Request, workspace: str = ""):
 async def move(artifact: str, request: Request, workspace: str = ""):
     return await _act(request, lambda body, ws: artifacts.move(artifact, body.get('project') or None,
                                                                actor=USER, workspace=ws), workspace)
+
+
+# ── Comments (ADR 0417): read by anyone on this machine, as every read here;
+# created, resolved, reopened and deleted by the person alone, every change a
+# POST that the dashboard's secret guards (ADR 0320) ──
+
+def _comment(comment: dict, names: dict[str, str]) -> dict:
+    author = comment['author']
+    return {
+        'id': comment['id'], 'version': comment['version'], 'number': comment['number'], 'text': comment['text'],
+        'author': {key: author[key] for key in ('kind', 'name', 'link') if key in author},
+        'pin': comment['pin'], 'here': comment['here'], 'where': comment['where'], 'state': comment['state'],
+        'at': comment['at'], 'by': _who(comment['by'], names),
+        'resolved': comment['resolved'] and {**comment['resolved'], 'by': _who(comment['resolved']['by'], names)},
+        'addressed': [{**item, 'by': _who(item['by'], names)} for item in comment['addressed']],
+    }
+
+
+def _comments(state: dict, ws: str, version: str | None) -> dict:
+    """Every Comment of an Artifact with where it is on one Version (the
+    latest by default): its own pin, its spot found again, or none."""
+    shown = artifacts.version_of(state, version)
+    placed = C.placed(state, shown, lambda v: C.surface_of(ws, v, state['title']))
+    names = _device_names()
+    return {'artifact': state['id'], 'version': shown['id'], 'number': shown['number'],
+            'open': sum(1 for comment in placed if comment['state'] == 'open'),
+            'comments': [_comment(comment, names) for comment in placed]}
+
+
+@router.get("/{artifact}/comments")
+def comments(artifact: str, version: str = "", workspace: str = ""):
+    try:
+        ws = _workspace(workspace)
+        return _comments(artifacts.get(artifact, ws), ws, version or None)
+    except (LookupError, ValueError) as error:
+        return _refused(error)
+
+
+async def _commented(request: Request, workspace: str, change):
+    """Run the person's change to Comments in a worker thread (redaction may
+    run a model) and answer with the Comments as the shown Version has them."""
+    try:
+        body = await _body(request) if request.headers.get('content-length') not in (None, '0') else {}
+        ws = _workspace(workspace or str(body.get('workspace') or ''))
+        shown = body.get('shown')
+        if shown is not None and not isinstance(shown, str):
+            raise ValueError('shown is a Version id')
+        return await run_in_threadpool(lambda: change(body, ws, shown or None))
+    except (LookupError, ValueError, PermissionError, RuntimeError) as error:
+        return _refused(error)  # a RuntimeError: the Privacy Filter could not run, so nothing was stored
+
+
+@router.post("/{artifact}/comments")
+async def add_comment(artifact: str, request: Request, workspace: str = ""):
+    """The person's Comment on ``version`` (the latest by default), pinned to
+    ``pin`` or to the whole Artifact; ``shown`` is the Version the answer
+    places the Comments on."""
+    def change(body, ws, shown):
+        text, pin, version = body.get('text'), body.get('pin'), body.get('version')
+        if not isinstance(text, str):
+            raise ValueError('text is the Comment\'s text')
+        if version is not None and not isinstance(version, str):
+            raise ValueError('version is a Version id')
+        state, made = C.add(artifact, version or None, text, pin, actor=USER, workspace=ws)
+        return {**_comments(state, ws, shown or made['version']), 'created': made['id']}
+    return await _commented(request, workspace, change)
+
+
+@router.post("/{artifact}/comments/{comment}/{action}")
+async def comment_action(artifact: str, comment: str, action: str, request: Request, workspace: str = ""):
+    """The person resolves, reopens or deletes a Comment."""
+    acts = {'resolve': C.resolve, 'reopen': C.reopen, 'delete': C.delete}
+    if action not in acts:
+        return JSONResponse({"error": f"No action {action}: resolve, reopen or delete"}, status_code=404)
+
+    def change(body, ws, shown):
+        state = acts[action](artifact, comment, actor=USER, workspace=ws)
+        return _comments(state, ws, shown)
+    return await _commented(request, workspace, change)
 
 
 # ── Public links (ADR 0412): the person's alone, every route a POST, so the
