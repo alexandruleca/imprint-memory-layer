@@ -56,7 +56,7 @@ from ..tasks.actors import SYSTEM
 from . import base_ci, folders, git, github, guards, landing_session, merge_repo, pr_landing, prs, store, worktrees
 
 # A branch's ADRs are numbered, and the index merged, as Land merges it (ADR 0305).
-adr_landing.configure(git.command, git.GitError)
+adr_landing.configure(git.command, git.GitError, private=git.private_for)
 
 NO_REMOTE = 'cannot deploy it: its base branch tracks no remote here'
 PR_ONLY_REFUSED = 'will not land it without an approved pull request'
