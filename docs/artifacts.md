@@ -154,14 +154,15 @@ They see the page itself, crisp at any size, with your pointer labelled with you
   Any Kind can be presented, and the Artifacts page opens the link's Version first.
 - The first time, Imprint asks for the name visitors see beside your pointer, and keeps it in `share.presenter_name`.
 - The page reloads once, and from then on what you do in it streams to everyone following: scrolling, clicks, typing, selections and your pointer.
-  Password fields are masked, and canvases are sent about twice a second.
+  Password fields are masked, also once the page shows one as text, and canvases are sent about twice a second.
+  Everything else you type is sent as you type it, text in an editable area of the page (contenteditable) included.
 - The bar above the page shows how many visitors follow, and holds the Annotation tools:
   **Callout** pins a short note to a spot, **Highlight** marks an element or a passage you select, and **Arrow** points from one spot to another.
   Each tool takes its spot as Comment mode does, and Escape cancels it; the Annotations you made are listed under the bar, where you remove one or all.
   An Annotation stays on the page you made it on.
 - **Chapter** starts a titled moment, such as "Pricing", so visitors know where you are.
 - The Version's open Comments with a spot show as pins to everyone following, with their text and your name, and so do the Comments visitors leave during the Presentation.
-  **Hide from visitors** on a Comment in the panel takes its pin away for this Presentation, and **Show to visitors** brings it back.
+  While a live link shows the Version, **Hide from visitors** on a Comment in the panel keeps its pin from them, before you press **Present** or during it, until you choose **Show to visitors**.
 - **Stop** ends it.
   It also ends when its link expires, is revoked or is taken down, and 30 seconds after you close the dashboard's tab; the page then says why.
 
