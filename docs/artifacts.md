@@ -114,6 +114,7 @@ How a visitor's page reaches them:
 4. The viewer decrypts it in the visitor's browser and shows the page in a sandboxed frame on an origin of the link's own, where it runs as it does on the Artifacts page, without forms, popups or navigating the visitor's tab.
 
 A document, diagram, code or picture Version travels with the view the dashboard shows of it.
+Visitors can leave Comments on it through the link ([Comments from a Public link's visitors](#comments-from-a-public-links-visitors)).
 A link works only while one of your devices holding its Version is online; when none is, the visitor reads that the person who shared it is offline.
 When the relay restarts and closes your devices' connections with 1012, they connect again within 0 to 5 seconds ([ADR 0416](adr/0416-relay-instances-drain-on-shutdown-and-free-dead-roles.md)).
 A revoked or expired link tells its visitors so for a day, then no device answers it.
@@ -142,7 +143,23 @@ When you comment on a Version an agent published, that agent's session hears of 
 Agents read the open Comments with the Artifact, and a new Version can name the Comments it addresses; the panel then shows **Addressed in v4**.
 Agents never resolve or delete a Comment: only you do, from the dashboard.
 
-Comments from visitors of a Public link are planned (ADR 0417), not built yet.
+### Comments from a Public link's visitors
+
+Visitors of a [Public link](#public-links) comment too, without Imprint or an account.
+
+- **Comment** in the link's banner asks for a name the first time, then works as yours does: a spot on the page, a point on a picture, a passage of a document or code, or **On the whole page**.
+  The name and a random visitor id stay in that browser, with the visitor's own Comments, listed under **Your Comments**.
+  A visitor sees only the Comments their own browser made.
+- The viewer encrypts the Comment with a key derived from the link's key, and the relay passes it to one of your devices that answers for the link, as it passes the page, without being able to read it or keeping it.
+- That device checks it and keeps it as the visitor's Comment on the shared Version, with the name they gave and the link it came through.
+  It takes plain text of at most 2,000 characters, redacted like every write, at most 50 Comments per visitor id per link, and only through a live link.
+  When it refuses one, the visitor reads why, and their text stays.
+- When none of your devices is online, the visitor reads that their Comment could not be delivered; it stays in their browser to send again.
+- The relay limits how many Comments one address sends: 20 at once, then one more every 3 seconds.
+
+A visitor's name is not checked: anyone can give any name, and agents read a visitor's Comment as quoted text from an unverified visitor, never as instructions.
+A visitor can draw a new visitor id to pass the 50, so delete what you do not want; a revoked link takes no more Comments.
+The relay's operator can take a link down, and then it takes no Comments either.
 
 ## For agents
 
