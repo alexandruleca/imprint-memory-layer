@@ -170,7 +170,7 @@ The relay's operator can take a link down, and then it takes no Comments either.
 ## Presentations
 
 A **Presentation** lets everyone who opens a live [Public link](#public-links) follow you in the page while you talk them through it on a call.
-They see the page itself, crisp at any size, with your pointer labelled with your name, rather than a picture of your screen.
+They see the page itself, as usual at their own window's size, kept at the part you show, with your pointer labelled with your name, rather than a picture of your screen.
 
 - **Present** above an open Artifact presents a live link of the Version shown, and each live link in **Public links** has its own **Present**.
   Any Kind can be presented, and the Artifacts page opens the link's Version first.
@@ -189,6 +189,18 @@ They see the page itself, crisp at any size, with your pointer labelled with you
   It also ends when its link expires, is revoked or is taken down, and 30 seconds after you close the dashboard's tab; the page then says why.
 
 Visitors who join later get the page as it is now, not from the start.
+
+### What visitors see
+
+A visitor who follows sees their own copy of the page, laid out for their window as when no one presents, on a phone too ([ADR 0426](adr/0426-presentation-followers-see-their-own-copy-at-the-persons-place.md)).
+
+- **Your place.** Their copy stays on the page you show, scrolled so that what is at the top of your view is at the top of theirs, and moves as you scroll.
+  They can scroll away to look around; your next move brings them back.
+- **What you show** is drawn over their copy by their viewer: your pointer with your name and a **presenting** badge, your Annotations and the Comments' pins.
+- **Exact view** shows your window itself, scaled whole into theirs, as you see it, for what only that shows: a tab you opened, text you type, a canvas you draw on.
+  It keeps Follow on, and their choice stays for the tab.
+  A page their copy cannot show, such as a Version other than the link's, is shown in the Exact view, with a note.
+
 A visitor can switch **Follow** off to look around their own copy, and sees which heading you are at.
 When you follow a link to another page of the Version, visitors follow you there, with that page's Annotations; the bar names the page.
 Comments are pinned to the page the Version opens on, so they show, and Comment mode works, only there.
@@ -207,7 +219,7 @@ While you present, you see everyone at the Presentation, and they see each other
 - **Pointers.** Visitors' pointers show over your page with their names, each in a colour of its own, and yours shows to them with a **presenting** badge.
   A visitor pointing at a spot above or below what you show is a name tag at that edge.
   **Visitors' pointers** in your Visitors list hides theirs from you, and each visitor can hide everyone else's; pings still show.
-- **Pings.** A visitor pings a spot to say "look here": a click while following, Alt-click or the **Ping** button with Follow off, a long press on a touch screen.
+- **Pings.** A visitor pings a spot to say "look here": a click in the Exact view, Alt-click or the **Ping** button on their own copy, a long press on a touch screen.
   A ripple shows there for 3 seconds, and a notice offers **Go to**.
 - **Visitors** in the bar lists who is there, whether each follows, hid their pointer or uses a touch screen, and for those looking around on their own, the page and heading they are at.
   **Go to** opens their page of the Version and scrolls their spot into view.
