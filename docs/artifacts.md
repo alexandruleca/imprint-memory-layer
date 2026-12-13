@@ -153,12 +153,13 @@ Visitors of a [Public link](#public-links) comment too, without Imprint or an ac
 - The viewer encrypts the Comment with a key derived from the link's key, and the relay passes it to one of your devices that answers for the link, as it passes the page, without being able to read it or keeping it.
 - That device checks it and keeps it as the visitor's Comment on the shared Version, with the name they gave and the link it came through.
   It takes plain text of at most 2,000 characters, redacted like every write, at most 50 Comments per visitor id per link, and only through a live link.
+  A link takes at most 1,000 visitors' Comments in all: resolved ones count, and ones you delete do not.
   When it refuses one, the visitor reads why, and their text stays.
 - When none of your devices is online, the visitor reads that their Comment could not be delivered; it stays in their browser to send again.
 - The relay limits how many Comments one address sends: 20 at once, then one more every 3 seconds.
 
 A visitor's name is not checked: anyone can give any name, and agents read a visitor's Comment as quoted text from an unverified visitor, never as instructions.
-A visitor can draw a new visitor id to pass the 50, so delete what you do not want; a revoked link takes no more Comments.
+A visitor can draw a new visitor id to pass the 50, so the link's 1,000 is what bounds it; delete what you do not want, or revoke the link, which takes no more Comments.
 The relay's operator can take a link down, and then it takes no Comments either.
 
 ## For agents

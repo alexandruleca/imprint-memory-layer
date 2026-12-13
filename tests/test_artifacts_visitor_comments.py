@@ -13,7 +13,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import artifacts
-from imprint.artifacts import bundle, comments, links, share_provider, visitor_comments as V
+from imprint.artifacts import bundle, comments, links, share_provider, store, visitor_comments as V
+from imprint.tasks.actors import SYSTEM
 
 from test_artifacts import AGENT, DESCRIPTION
 from test_artifacts_share_provider import HOST, FakeRelay, ProviderTestCase
@@ -140,6 +141,49 @@ class TakeTests(ProviderTestCase):
         with self.assertRaisesRegex(V.Refused, 'has ended'):
             self.take(text='Too late', visitor='a-late-visitor')
         self.assertEqual(len(self.stored), comments.VISITOR_COMMENTS + 1)
+
+    def flood(self, link: str, count: int) -> None:
+        """``count`` visitors' Comments through ``link``, each under its own
+        visitor id, written as one batch: storing each through ``take`` folds
+        the whole Artifact again each time and would slow the suite."""
+        who = comments._actor(SYSTEM)
+        with store.writing(self.item['workspace']) as conn:
+            uid = store.uid_of(conn, store.artifact_ref(self.state['id']))
+            for number in range(count):
+                store.append(conn, uid, 'commented', {
+                    'comment': comments._draw_id(conn), 'version': self.created['version'], 'text': f'Spam {number}',
+                    'author': {'kind': 'visitor', 'name': 'Bot', 'link': link, 'visitor': f'bot-visitor-{number:04d}'},
+                    'pin': None}, who)
+            store.project(conn, uid)
+
+    def test_a_link_takes_at_most_a_thousand_visitor_comments_whatever_their_ids(self):
+        # A script that draws a new visitor id for each Comment passes the 50
+        # of one id; the link's own total stops it.
+        self.assertEqual(comments.VISITOR_LINK_COMMENTS, 1000)
+        self.flood(self.created['link'], comments.VISITOR_LINK_COMMENTS - 1)
+        last = self.take(text='The thousandth', visitor='visitor-01000')
+        for visitor in ('visitor-01001', 'eek-visitor-01'):
+            with self.subTest(visitor=visitor), self.assertRaisesRegex(V.Refused, '^This link takes no more Comments$'):
+                self.take(text='One more', visitor=visitor)
+        self.assertEqual(V.answer(self.item, self.created['link'],
+                                  V.seal(self.plain(visitor='visitor-01002'), self.key, self.created['link'])),
+                         ('refused', 'This link takes no more Comments'))
+        # Another link to the same Version takes its own.
+        other = links.create(self.state['id'], None, 24, host=HOST)
+        item = self.items()[other['link']]
+        made = V.take(item, other['link'], V.seal(self.plain(version=other['version'], visitor='visitor-01003'),
+                                                   bundle.unb64(item['key']), other['link']))
+        self.assertEqual(made['author']['link'], other['link'])
+        # A Comment the person resolved still counts; one they deleted does not.
+        comments.resolve(self.state['id'], last['id'])
+        with self.assertRaisesRegex(V.Refused, 'no more Comments'):
+            self.take(text='Still full', visitor='visitor-01004')
+        comments.delete(self.state['id'], last['id'])
+        self.take(text='In its place', visitor='visitor-01005')
+        with self.assertRaisesRegex(V.Refused, 'no more Comments'):
+            self.take(text='Full again', visitor='visitor-01006')
+        visitors = [c for c in artifacts.get(self.state['id'])['comments'] if c['author']['link'] == self.created['link']]
+        self.assertEqual(len(visitors), comments.VISITOR_LINK_COMMENTS)
 
     def test_answer_says_accepted_or_refused_in_a_sentence_for_the_visitor(self):
         sealed = V.seal(self.plain(), self.key, self.created['link'])
