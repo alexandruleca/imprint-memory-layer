@@ -14,7 +14,8 @@ Every change is a new **Version**, so you can open, compare, keep, restore or li
 [ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Imprint Artifacts first,
 [ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md) Public links,
 [ADR 0417](adr/0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) Comments,
-[ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) Presentations and
+[ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) Presentations,
+[ADR 0425](adr/0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) what visitors share in them and
 [ADR 0419](adr/0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) Demos.
 
 ## Kinds
@@ -197,6 +198,26 @@ Nothing Imprint adds to the page, such as Comment pins and Annotation markers, i
 The stream is sealed with the link's key before it leaves your device, so the relay passes on what it cannot read ([public link channels](public-link-channels.md)).
 The address your dashboard shows the Version at, which holds the Artifact origin's token, is replaced before anything is sent.
 
+### Seeing who follows
+
+While you present, you see everyone at the Presentation, and they see each other ([ADR 0425](adr/0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md)).
+
+- **Names.** When a visitor joins, their viewer asks for the name to show, offering the one they gave for Comments; one who skips it is "Visitor 3".
+  A strip tells them that you and everyone watching see their name and pointer, beside **Hide my pointer**.
+- **Pointers.** Visitors' pointers show over your page with their names, each in a colour of its own, and yours shows to them with a **presenting** badge.
+  A visitor pointing at a spot above or below what you show is a name tag at that edge.
+  **Visitors' pointers** in your Visitors list hides theirs from you, and each visitor can hide everyone else's; pings still show.
+- **Pings.** A visitor pings a spot to say "look here": a click while following, Alt-click or the **Ping** button with Follow off, a long press on a touch screen.
+  A ripple shows there for 3 seconds, and a notice offers **Go to**.
+- **Visitors** in the bar lists who is there, whether each follows, hid their pointer or uses a touch screen, and for those looking around on their own, the page and heading they are at.
+  **Go to** opens their page of the Version and scrolls their spot into view.
+- **Ask everyone to follow** shows the visitors who switched Follow off a banner with a one-click **Follow**.
+  It never turns Follow on for them, and you can ask again after 5 seconds.
+
+Names, pointers and pings are drawn above the page by your dashboard and the visitors' viewers, never inside it, so the Artifact's own scripts cannot read who is there, and a Demo saved from the Presentation holds none of it.
+A visitor's name is what they typed: Imprint adds "(visitor)" to one that reads like yours, and cannot check who anyone is.
+What visitors send is sealed with the link's key like the rest; the relay passes it to your device alone, which shares it with everyone at most ten times a second.
+
 ## Demos
 
 A **Demo** is a Presentation you saved, kept as an Artifact of its own of Kind `demo`, to show again without presenting.
@@ -275,4 +296,4 @@ Every command takes `--workspace` and `--json`; `delete` is refused inside a Dis
 
 ## Not yet
 
-Design canvases, slide decks and Comments from visitors of a Public link are planned, not built.
+Design canvases and slide decks are planned, not built.

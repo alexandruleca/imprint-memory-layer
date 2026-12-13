@@ -3,8 +3,10 @@ title: ADR 0418 — Presentations let a Public link's visitors follow the person
 description: The person presents any live Public link from their dashboard; Imprint streams the page as it renders (rrweb) through the relay, sealed under the link's key, and each following visitor sees an exact replica with the person's cursor, or switches Follow off for a live copy of their own.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-13
+- Amended by:
+  - [ADR 0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) — what a visitor sends on its presentation socket: their sealed name, pointer and pings, which the relay forwards to the presenting device alone
 - Related: [ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md) (the Artifact origin), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (Public links), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) (relay instances), [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) (Comments), [ADR 0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) (Demos)
 
 ## Context

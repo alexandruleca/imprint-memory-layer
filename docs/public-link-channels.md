@@ -124,8 +124,6 @@ It shows who presents and the current Chapter, and follows by default.
 
 ### Presence in the viewer
 
-Proposed with *Presence* below (ADR 0425, Feature T-754j8).
-
 - **Joining asks a name.**
   On a running Presentation the viewer asks the name to show, offering the one kept for the visitor's Comments (`name` in the viewer origin's `localStorage` `imprint-comments`, which it only reads), and says that the name and pointer are visible to the person and everyone watching.
   The visitor may skip the question; the answer, the skip, Hide my pointer and Show others' pointers are kept for the tab in `sessionStorage` `imprint-presence`.
@@ -221,7 +219,7 @@ The page's own scripts see the spots and could answer in the bridge's place, whi
 
 ## Presence
 
-> Proposed in [ADR 0425](adr/0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) and being built under Feature T-754j8: none of this section is current behavior yet.
+Decided in [ADR 0425](adr/0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md).
 
 During a Presentation, every visitor's name and pointer, and the pings they make, reach the person and every other visitor.
 Visitors send them to the person's device, which merges them and sends them on to everyone inside its sealed Presentation pieces.

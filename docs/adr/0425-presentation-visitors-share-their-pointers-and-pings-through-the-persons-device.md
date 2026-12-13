@@ -3,9 +3,10 @@ title: ADR 0425 — Presentation visitors share their pointers and pings through
 description: During a Presentation every visitor's name, pointer and "look here" pings reach the person and the other visitors; visitors send them sealed on their presentation socket, the relay forwards them to the person's device only, and the device merges them into its own sealed stream; names and pointers are drawn outside the page and never recorded.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-13
-- Related: [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) (Presentations, which this would amend: visitors would send more than their Comments), [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) (Comments, their names and their seal), [ADR 0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) (Demos), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (Public links), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) (relay instances)
+- Amends: [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) — what a visitor sends on its presentation socket: their sealed name, pointer and pings, which the relay forwards to the presenting device alone, besides the Comments they send on the link's own socket
+- Related: [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) (Comments, their names and their seal), [ADR 0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) (Demos), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (Public links), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) (relay instances)
 
 ## Context
 
