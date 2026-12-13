@@ -12,8 +12,9 @@ Every change is a new **Version**, so you can open, compare, keep, restore or li
 [ADR 0409](adr/0409-each-artifact-version-gets-a-thumbnail-one-device-renders.md) their thumbnails,
 [ADR 0410](adr/0410-agents-publish-artifacts-through-two-core-mcp-tools.md) the MCP tools,
 [ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Imprint Artifacts first,
-[ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md) Public links and
-[ADR 0417](adr/0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) Comments.
+[ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md) Public links,
+[ADR 0417](adr/0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) Comments and
+[ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) Presentations.
 
 ## Kinds
 
@@ -143,6 +144,33 @@ Agents read the open Comments with the Artifact, and a new Version can name the 
 Agents never resolve or delete a Comment: only you do, from the dashboard.
 
 Comments from visitors of a Public link are planned (ADR 0417), not built yet.
+
+## Presentations
+
+A **Presentation** lets everyone who opens a live [Public link](#public-links) follow you in the page while you talk them through it on a call.
+They see the page itself, crisp at any size, with your pointer labelled with your name, rather than a picture of your screen.
+
+- **Present** above an open Artifact presents a live link of the Version shown, and each live link in **Public links** has its own **Present**.
+  Any Kind can be presented, and the Artifacts page opens the link's Version first.
+- The first time, Imprint asks for the name visitors see beside your pointer, and keeps it in `share.presenter_name`.
+- The page reloads once, and from then on what you do in it streams to everyone following: scrolling, clicks, typing, selections and your pointer.
+  Password fields are masked, and canvases are sent about twice a second.
+- The bar above the page shows how many visitors follow, and holds the Annotation tools:
+  **Callout** pins a short note to a spot, **Highlight** marks an element or a passage you select, and **Arrow** points from one spot to another.
+  Each tool takes its spot as Comment mode does, and Escape cancels it; the Annotations you made are listed under the bar, where you remove one or all.
+- **Chapter** starts a titled moment, such as "Pricing", so visitors know where you are.
+- The Version's open Comments with a spot show as pins to everyone following, with their text and your name, and so do the Comments visitors leave during the Presentation.
+  **Hide from visitors** on a Comment in the panel takes its pin away for this Presentation, and **Show to visitors** brings it back.
+- **Stop** ends it.
+  It also ends when its link expires, is revoked or is taken down, and 30 seconds after you close the dashboard's tab; the page then says why.
+
+Visitors who join later get the page as it is now, not from the start.
+A visitor can switch **Follow** off to look around their own copy, and sees which heading you are at.
+Only the page the Version opens on is presented: if you follow a link to another page of the Version, visitors keep seeing the last state of the first.
+
+Nothing Imprint adds to the page, such as Comment pins and Annotation markers, is recorded: visitors see the Annotations and pins drawn by their own viewer.
+The stream is sealed with the link's key before it leaves your device, so the relay passes on what it cannot read ([public link channels](public-link-channels.md)).
+The address your dashboard shows the Version at, which holds the Artifact origin's token, is replaced before anything is sent.
 
 ## For agents
 
