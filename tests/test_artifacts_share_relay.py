@@ -86,7 +86,7 @@ class RelayCase(ProviderTestCase):
                 break
             time.sleep(0.05)
         else:
-            self.fail(f'the relay did not start: {self.relay_log.read_text()}')
+            self.fail(f'the relay did not start: {self.relay_log.read_text(encoding="utf-8")}')
         # This device syncs the workspace through that relay, on this
         # computer: by the name a share token can go to without TLS.
         self.relay_host = f'localhost:{self.port}'
@@ -315,7 +315,7 @@ class TokenRelayEndToEndTests(RelayCase):
                     manager.cancel()
                     await asyncio.gather(manager, return_exceptions=True)
             self.run_async(withdrawn())
-        relay_log = self.relay_log.read_text()
+        relay_log = self.relay_log.read_text(encoding='utf-8')
         self.assertIn('closing a connection of alice', relay_log)
         for secret in (TOKEN, WRONG, BOB):
             self.assertNotIn(secret, '\n'.join(logs.output))

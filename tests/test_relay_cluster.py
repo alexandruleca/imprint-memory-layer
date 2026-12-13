@@ -288,6 +288,8 @@ class ClusterSyncTests(unittest.TestCase):
             await step('other', exchange(cluster.room_homed_at(1, 'other'), 20))
         cluster.run(scenario())
 
+    @unittest.skipIf(os.name == 'nt', 'Windows has no SIGTERM to send: send_signal ends the relay at once, so it '
+                                      'never drains')
     def test_a_drained_instance_sends_its_clients_on_within_seconds(self):
         cluster = self.cluster
 
@@ -309,7 +311,14 @@ class ClusterSyncTests(unittest.TestCase):
                         holder = next(i for i, port in enumerate(cluster.ports)
                                       if health(port)[1].get('rooms', 0) > 0)
                         cluster.processes[holder].send_signal(signal.SIGTERM)
-                        status, body = await asyncio.to_thread(health, cluster.ports[holder])
+                        # The relay takes the signal a moment later: until then it still answers ok.
+                        answers = []
+
+                        def answered_otherwise() -> bool:
+                            answers.append(health(cluster.ports[holder]))
+                            return (answers[-1][0], answers[-1][1].get('status')) != (200, 'ok')
+                        await until(answered_otherwise, seconds=5, every=.05)
+                        status, body = answers[-1]
                         self.assertIn((status, body.get('status')), ((503, 'draining'), (None, None)))
                         # Back within the 0-5 s a 1012 allows, though their backoff is 30 s.
                         self.assertTrue(await until(lambda: a.online and b.online and a.since != since, seconds=12),

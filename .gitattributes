@@ -4,3 +4,5 @@ tests/fixtures/chat_templates/** -text
 imprint/builtin_skills/** text eol=lf
 # rrweb's replayer is embedded byte for byte and checked against the npm package's SHA-256.
 cmd/share/vendor/** -text
+# rrweb's recorder and replayer are embedded byte for byte and checked against the npm packages' SHA-256.
+imprint/artifacts/vendor/** -text

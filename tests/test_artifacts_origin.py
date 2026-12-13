@@ -584,7 +584,7 @@ class PresentToolTests(ArtifactsTestCase):
         self.assertIn("host.setAttribute('data-imprint-present', '');", script)
 
     def test_the_bridge_finds_spots_as_the_pin_tool_does(self):
-        pin = origin.pin_script().decode()
+        pin = origin.pin_script().decode().replace('\r\n', '\n')  # as read_text reads a Windows checkout's
         script = (origin.Path(origin.__file__).with_name('present.js')).read_text()
         for name in ('readText', 'commonEnd', 'commonStart', 'findPassage', 'rangeOf', 'elementAt', 'picture', 'validPin'):
             with self.subTest(name=name):

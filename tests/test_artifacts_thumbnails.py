@@ -3,6 +3,7 @@ what order, images scaled with Pillow, pages captured by a real headless
 browser from the Artifact origin and killed after a time limit, failures
 that wait and then stop, and the desktop app's claim and delivery."""
 
+import contextlib
 import io
 import os
 import http.server
@@ -191,8 +192,8 @@ class RendererTests(ThumbnailTestCase):
             self.assertTrue(self.renderer.step())
         thumb = self.thumbnail(state)
         self.assertEqual(thumb.size, (640, 400))
-        events = [e for e in store.events(store._open(self.data / 'artifacts.sqlite3'), state['uid'])
-                  if e['kind'] == 'thumbnail']
+        with contextlib.closing(store._open(self.data / 'artifacts.sqlite3')) as db:
+            events = [e for e in store.events(db, state['uid']) if e['kind'] == 'thumbnail']
         self.assertEqual([e['actor'] for e in events], ['system'])
         self.assertFalse(self.renderer.step())  # nothing else waits
 

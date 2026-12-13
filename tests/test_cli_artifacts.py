@@ -62,10 +62,11 @@ class CliArtifactsTestCase(unittest.TestCase):
         return out.getvalue(), err.getvalue()
 
     def process(self, *args, code=0) -> subprocess.CompletedProcess:
-        """``imprint artifacts`` as the Go command runs it: a process of its own."""
+        """``imprint artifacts`` as the Go command runs it: a process of its own,
+        its input an empty pipe (Windows takes the NUL device for a terminal)."""
         env = {**os.environ, 'PYTHONPATH': str(ROOT)}
         done = subprocess.run([sys.executable, '-m', 'imprint.cli_artifacts', *args], cwd=self.root, env=env,
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8',
+                              input='', capture_output=True, text=True, encoding='utf-8',
                               timeout=slack(120))
         self.assertEqual(done.returncode, code, done.stderr)
         self.assertNotIn('Traceback', done.stderr)
