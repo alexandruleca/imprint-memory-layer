@@ -1394,8 +1394,10 @@ func TestShareServesAVisitorSlowerThanTheDevice(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	// At most 16 KiB a millisecond: far below what the device sends here.
+	// The pause goes by what was read, not by reads, which the small
+	// buffer makes many and short.
 	buf := make([]byte, 16<<10)
-	got := 0
+	got, unpaced := 0, 0
 	for {
 		n, err := resp.Body.Read(buf)
 		got += n
@@ -1405,7 +1407,9 @@ func TestShareServesAVisitorSlowerThanTheDevice(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the slow visitor was cut after %d of %d bytes: %v", got, size, err)
 		}
-		time.Sleep(time.Millisecond)
+		for unpaced += n; unpaced >= len(buf); unpaced -= len(buf) {
+			time.Sleep(time.Millisecond)
+		}
 	}
 	if resp.StatusCode != 200 || got != size {
 		t.Fatalf("the slow visitor got %d, %d of %d bytes", resp.StatusCode, got, size)

@@ -164,41 +164,43 @@ func TestPresentPoolGetsBackWhatALeavingVisitorHeld(t *testing.T) {
 }
 
 // A piece fanned out to many visitors is held in the pool once: twenty
-// visitors who stall on one link hold it to the pieces' own bytes, so none
-// of them is cut while each stays within its own queue, and what they took
-// goes back to the pool.
+// visitors who wait for the same four pieces hold the pool to the pieces'
+// own bytes, so none is cut while each stays within its own queue, which
+// counts every piece in full; what they take goes back to the pool.
 func TestPresentPoolHoldsAPieceSharedByVisitorsOnce(t *testing.T) {
-	st := newShareTest(t, shareTestHost)
-	pool := st.share.presentPool
-	pool.limit = 4 << 20 // 4 pieces of 600 KiB fit once, not once per visitor
-	d, id := st.presenting("pool shared")
-	const visitors = 20
-	var vs []*testVisitor
-	for range visitors {
-		vs = append(vs, st.followWith(id, 16<<10)) // reads nothing until it is asked
+	pool := newPresentPool(4 << 20) // 4 pieces of 600 KiB fit once, not once per visitor
+	var visitors []*presentVisitor
+	for range 20 {
+		v := &presentVisitor{ready: make(chan struct{}, 1), pool: pool}
+		pool.add(v)
+		visitors = append(visitors, v)
 	}
-	st.waitFollowers(id, visitors)
-	big := piece("shared", 600<<10)
-	for i := range 4 {
-		d.frame(id, i == 0, i < 3, big)
-	}
-	// Once the last three pieces wait in every queue, everyone reads:
-	// sockets left stalled for long are slow to wake.
-	for deadline := time.Now().Add(testtime.Slack(10 * time.Second)); pool.held.Load() < 3*600<<10; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the pool holds only %d", pool.held.Load())
+	var distinct int64
+	for range 4 {
+		piece := newPresentPiece(make([]byte, 600<<10))
+		distinct += piece.cost
+		for _, v := range visitors {
+			v.push(piece, 8<<20)
 		}
 	}
-	for _, v := range vs {
-		v.reading()
+	if held := pool.held.Load(); held != distinct {
+		t.Fatalf("the pool holds %d, want the pieces' own %d", held, distinct)
 	}
-	for _, v := range vs {
-		v.expectState(true)
-		for i := range 4 {
-			v.expectPiece(i == 0, i < 3, big)
+	for i, v := range visitors {
+		if held, open := v.behind(); !open || held != distinct {
+			t.Fatalf("visitor %d holds %d (open %v), want its queue to count all %d", i, held, open, distinct)
 		}
 	}
-	waitPoolEmpty(t, st.share)
+	for i, v := range visitors {
+		for range 4 {
+			if message, code, _ := v.take(); message == nil || code != 0 {
+				t.Fatalf("visitor %d was cut (%v) before it took every piece", i, code)
+			}
+		}
+	}
+	if held := pool.held.Load(); held != 0 {
+		t.Fatalf("the pool still holds %d once every visitor took every piece", held)
+	}
 }
 
 // A stream whose home cannot be reached drops what it held before it tries

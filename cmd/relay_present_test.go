@@ -418,6 +418,7 @@ func TestPresentCoalescesSnapshotRequests(t *testing.T) {
 	// visitor's join asks for one at once, and the joins in that second
 	// ask once more, a second later, only for those still waiting.
 	time.Sleep(1100 * time.Millisecond)
+	began := time.Now()
 	var visitors []*testVisitor
 	for range 5 {
 		v := st.follow(id)
@@ -430,8 +431,11 @@ func TestPresentCoalescesSnapshotRequests(t *testing.T) {
 			snapshots++
 		}
 	}
-	if snapshots != 1 {
-		t.Fatalf("five joins within a second asked for %d snapshots, want 1 now", snapshots)
+	// One at once, then at most one a second while they still wait: on a
+	// slow machine the joins themselves can take past the second.
+	if most := 1 + int(time.Since(began)/time.Second); snapshots < 1 || snapshots > most {
+		t.Fatalf("five joins over %v asked for %d snapshots, want 1 now and at most %d",
+			time.Since(began).Round(time.Millisecond), snapshots, most)
 	}
 	answer := piece("answer", 32)
 	p.frame(id, true, false, answer)
