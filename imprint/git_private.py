@@ -373,17 +373,16 @@ def _changes(before: dict, after: dict) -> str:
     return '; '.join(parts)
 
 
-def _as_left(before: dict, after: dict, private: Private) -> bool:
+def _as_left(before: dict, after: dict) -> bool:
     """Whether the folder is as Imprint left it: unchanged, or without only
-    the link to the worktrees folder, now empty. git removes that folder
-    once it empties it; Git for Windows removes the link there (a junction),
-    which git elsewhere cannot."""
+    the link to the worktrees folder. git removes that folder when a
+    worktree command may have emptied it; on Windows its rmdir removes the
+    link (a junction) whatever the folder holds, and git elsewhere cannot
+    remove a link that way. The folder it points to is untouched."""
     if after == before:
         return True
-    target = os.path.join(private.common, 'worktrees')
     return (before.get('worktrees', ('',))[0] == 'link' and 'worktrees' not in after
-            and after == {name: entry for name, entry in before.items() if name != 'worktrees'}
-            and (not os.path.isdir(target) or not os.listdir(target)))
+            and after == {name: entry for name, entry in before.items() if name != 'worktrees'})
 
 
 def _kept_error(folder: str, what: str, private: Private, argv) -> Kept:
@@ -430,7 +429,7 @@ def run(argv: list[str], options: dict, private: Private | None, *, timeout: flo
         _unseal(folder)
     except OSError:
         pass
-    if not _as_left(before, after, private):
+    if not _as_left(before, after):
         raise _kept_error(folder, f'what Imprint had not put there ({_changes(before, after)})',
                           private, argv) from error
     _remove(folder)

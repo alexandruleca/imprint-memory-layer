@@ -234,35 +234,38 @@ class FolderTests(Repository):
         self.assertEqual(sh(self.repo, 'rev-parse', 'dev'), dev)
         self.assertEqual(self.folders(), [])
 
-    def test_git_removing_the_link_to_the_worktrees_folder_it_emptied_is_no_change(self):
-        """Git for Windows removes the link (a junction) when it empties the
-        worktrees folder, as git elsewhere removes that folder: simulated, so
-        it runs everywhere. A link removed while worktrees remain is kept."""
-        worktree = self.root / 'wt'
-        git.run(str(self.repo), 'worktree', 'add', '-q', '-b', 'wt', str(worktree), 'dev')
+    def test_git_removing_the_link_to_the_worktrees_folder_is_no_change(self):
+        """git removes the worktrees folder when a worktree command may have
+        emptied it; Git for Windows, whose rmdir removes a junction whatever
+        it points to, removes the link: simulated, so it runs everywhere. A
+        folder git made there instead is kept."""
+        first, second = self.root / 'wt1', self.root / 'wt2'
+        git.run(str(self.repo), 'worktree', 'add', '-q', '-b', 'wt1', str(first), 'dev')
+        git.run(str(self.repo), 'worktree', 'add', '-q', '-b', 'wt2', str(second), 'dev')
         real = subprocess.run
 
-        def unlinking(when):
+        def after_git(change):
             def run(argv, *args, **kwargs):
                 done = real(argv, *args, **kwargs)
                 common = (kwargs.get('env') or {}).get('GIT_COMMON_DIR')
                 link = os.path.join(common, 'worktrees') if common else ''
-                if common and os.path.lexists(link) and when(link):
+                if common and os.path.lexists(link):
                     os.chmod(common, 0o700)
                     os.rmdir(link) if getattr(os.path, 'isjunction', lambda _: False)(link) else os.unlink(link)
+                    change(link)
                 return done
             return run
 
-        with patch.object(subprocess, 'run', unlinking(lambda link: True)), self.assertRaises(git.GitError) as kept:
-            git.result(str(self.repo), 'status', '--porcelain')
-        self.assertIn('removed worktrees', str(kept.exception))
-        for folder in self.folders():
-            shutil.rmtree(self.root / 'data' / 'git-settings' / folder)
-        with patch.object(subprocess, 'run', unlinking(lambda link: not os.listdir(link))):
-            git.run(str(self.repo), 'worktree', 'remove', str(worktree))
-        self.assertFalse(worktree.exists())
+        with patch.object(subprocess, 'run', after_git(lambda link: None)):
+            git.run(str(self.repo), 'worktree', 'remove', str(first))
+        self.assertFalse(first.exists())
+        self.assertIn(second.as_posix(), sh(self.repo, 'worktree', 'list'))
         self.assertEqual(self.folders(), [])
-        self.assertEqual(git_private.problems()['kept'], [])
+        with patch.object(subprocess, 'run', after_git(lambda link: (os.mkdir(link), Path(link, 'x').write_text('x')))), \
+                self.assertRaises(git.GitError) as kept:
+            git.result(str(self.repo), 'status', '--porcelain')
+        self.assertIn('worktrees', str(kept.exception))
+        self.assertEqual(len(self.folders()), 1)
 
     def test_the_persons_settings_apply_their_includes_and_filters_too(self):
         """includeIf gitdir and onbranch in the person's global settings, and
