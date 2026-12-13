@@ -20,7 +20,7 @@ from imprint import artifacts
 from imprint.artifacts import bundle, links, present_seal as P, presentations, share_provider
 
 from test_artifacts import AGENT, DESCRIPTION
-from test_artifacts_share_relay import GIVEN, GO, RelayCase
+from test_artifacts_share_relay import GIVEN, GO, NO_RELAY, RelayCase
 
 PRESENT = '/.imprint/present'
 
@@ -134,7 +134,7 @@ async def present_to_visitors(case, artifact: str, link: str, key: bytes, ports:
     case.assertEqual(len(session), 16)
 
 
-@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
 class PresentRelayEndToEndTests(RelayCase):
     def access(self) -> list[str]:
         return ['--public-links-open']

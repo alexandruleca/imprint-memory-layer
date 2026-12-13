@@ -31,6 +31,9 @@ from test_artifacts_share_provider import ProviderTestCase
 ROOT = Path(__file__).resolve().parents[1]
 GO = shutil.which('go')
 GIVEN = os.environ.get('IMPRINT_TEST_RELAY')
+# Why the relay's end-to-end tests are skipped, as the test runner's summary
+# lists it: they pass silently otherwise on a machine without Go.
+NO_RELAY = 'NO RELAY TO TEST: put Go on PATH, or set IMPRINT_TEST_RELAY to a built imprint binary'
 
 
 def free_port() -> int:
@@ -118,7 +121,7 @@ class RelayCase(ProviderTestCase):
 
 
 
-@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
 class RelayEndToEndTests(RelayCase):
     def access(self) -> list[str]:
         return ['--public-links-open']
@@ -164,7 +167,7 @@ WRONG = 'Zk8_Ue2-Wq5Lr1Xc9Vb3Nm7Ah0Sd4Fg6Jh2Kl8Pt1Qy'
 BOB = 'M3n_B7v-C1x5Z9a2S6d0F4g8H3j7K1l5Q9w2E6r0Ty4'
 
 
-@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
 class TokenRelayEndToEndTests(RelayCase):
     """ADR 0413: the relay started with a tokens file."""
 
@@ -259,7 +262,7 @@ class TokenRelayEndToEndTests(RelayCase):
         return relay
 
 
-@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
 class BlockRelayEndToEndTests(RelayCase):
     """ADR 0414: the relay's operator takes a link down and puts it back."""
 
@@ -319,7 +322,7 @@ class BlockRelayEndToEndTests(RelayCase):
         self.run_async(scenario())
 
 
-@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
 class RelayStartTests(unittest.TestCase):
     def test_public_links_without_an_access_rule_refuse_to_start(self):
         unknown = "is not a flag of the relay's"

@@ -40,7 +40,7 @@ from imprint.artifacts import bundle, links, presentations, share_provider
 from test_artifacts import AGENT, DESCRIPTION
 from test_artifacts_present_relay import announced, present_to_visitors
 from test_artifacts_share_provider import ProviderTestCase
-from test_artifacts_share_relay import GIVEN, GO, free_port, relay_binary
+from test_artifacts_share_relay import GIVEN, GO, NO_RELAY, free_port, relay_binary
 from test_live_link import A, B, ONE, REPORT_A, REPORT_B, SECRET, identity
 
 
@@ -206,7 +206,7 @@ class Balancer:
                 writer.close()
 
 
-@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
 class ClusterSyncTests(unittest.TestCase):
     """Paired devices, as tests/test_sync_pairs.py runs them, over instances."""
 
@@ -326,7 +326,7 @@ class ClusterSyncTests(unittest.TestCase):
         cluster.run(scenario())
 
 
-@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
 class ClusterLinkTests(ProviderTestCase):
     """A Public link whose device is on one instance, opened on the others."""
 
