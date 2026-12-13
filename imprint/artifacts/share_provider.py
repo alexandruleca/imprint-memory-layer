@@ -156,6 +156,7 @@ class Provider:
     async def set_links(self, found: dict[str, dict]) -> None:
         self.links = found
         self._forget(time.monotonic())
+        presentations.links_read(self)
         await self._announce()
 
     def _forget(self, now: float) -> None:

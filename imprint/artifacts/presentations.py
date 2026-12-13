@@ -10,9 +10,11 @@ stream. A link has at most one Presentation; a new one replaces it.
 
 A Presentation ends when the person stops it, 30 seconds after the
 dashboard's last post (it posts at least every 10 seconds, an empty batch
-when nothing changed), and when its link ends: expired or revoked (the
-provider withdraws it) or taken down (the relay says so). Everything here
-runs on the dashboard server's event loop, beside the share provider.
+when nothing changed), and when its link ends: at its expiry, when the
+provider reads it revoked (it keeps answering a revoked link with 410 for a
+day, so it does not withdraw it yet), when the provider withdraws it, or
+when the relay says its operator took it down. Everything here runs on the
+dashboard server's event loop, beside the share provider.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import time
 
 import websockets
@@ -61,6 +64,8 @@ class Presentation:
     def __init__(self, item: dict, provider):
         self.link, self.artifact, self.workspace = item['link'], item['artifact'], item['workspace']
         self.proof = item['proof']
+        # Wall-clock time; a link's expiry never changes.
+        self.expires = item.get('expires_at', math.inf)
         self.provider = provider
         self.sealer = present_seal.Sealer(unb64(item['key']), self.link)
         self.posted = time.monotonic()
@@ -71,6 +76,7 @@ class Presentation:
         # The connection the relay heard this Presentation's present on.
         self.socket = None
         self._idle: asyncio.Task | None = None
+        self._checking = False
 
     @property
     def session(self) -> str:
@@ -146,14 +152,31 @@ class Presentation:
                     await self.provider._send({'type': 'stop', 'link': self.link, 'reason': reason})
 
     async def _watch(self) -> None:
-        """End the Presentation IDLE seconds after the dashboard's last post:
-        its tab closed or lost this server."""
+        """End the Presentation IDLE seconds after the dashboard's last post
+        (its tab closed or lost this server), or at its link's expiry."""
         while not self.ended:
             left = self.posted + IDLE - time.monotonic()
             if left <= 0:
                 self.end(PRESENTER_GONE)
                 return
-            await asyncio.sleep(left)
+            over = self.expires - time.time()
+            if over <= 0:
+                self.end(LINK_ENDED)
+                return
+            await asyncio.sleep(min(left, over))
+
+    async def _check(self, item: dict) -> None:
+        """End the Presentation when its link no longer shows its Version."""
+        from . import share_provider
+        if self._checking:
+            return
+        self._checking = True
+        try:
+            status, _, _ = await asyncio.to_thread(share_provider._shown, item)
+        finally:
+            self._checking = False
+        if status != 200:
+            self.end(LINK_ENDED)
 
 
 # ── The dashboard's side (presentations_api) ──
@@ -264,6 +287,18 @@ async def connected(provider) -> None:
             presentation.emit({'type': 'snapshot'})
 
 
+def links_read(provider) -> None:
+    """The provider read its links again, as it does when one is revoked
+    here and at least every TICK: end the Presentations of those that ended
+    and are still announced, for the 410 their visitors get; the relay tells
+    their followers the link ended. Those it no longer has are withdrawn
+    next (withdrawing)."""
+    for presentation in list(_presentations.values()):
+        item = provider.links.get(presentation.link)
+        if presentation.provider is provider and item is not None:
+            _later(presentation._check(item))
+
+
 def withdrawing(provider, proofs) -> None:
     """The provider is about to withdraw these proofs: their links ended.
     The relay ends their Presentations at the withdraw, and takes nothing
@@ -298,4 +333,4 @@ def visitor_commented(link: str, comment: str) -> None:
 
 
 __all__ = ['IDLE', 'Refused', 'start', 'post', 'stop', 'listen', 'unlisten', 'relay_said', 'connected',
-           'withdrawing', 'provider_gone', 'visitor_commented']
+           'links_read', 'withdrawing', 'provider_gone', 'visitor_commented']

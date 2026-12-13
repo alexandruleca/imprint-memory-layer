@@ -8,6 +8,7 @@ import asyncio
 import base64
 import json
 import os
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -240,21 +241,57 @@ class PresentationTests(PresentationTestCase):
 
         self.run_async(scenario())
 
-    def test_a_presentation_ends_when_its_link_ends(self):
+    def test_a_presentation_ends_when_its_link_is_revoked(self):
         async def scenario():
             async with FakeRelay() as relay:
                 provider, task = await self.connect(relay)
-                # Revoked: the provider withdraws the link, and the relay
-                # ends the Presentation at the withdraw; no frame follows it.
                 await presentations.start(self.state['id'], self.link)
                 await relay.frame()
                 _, queue = presentations.listen(self.state['id'], self.link)
                 await asyncio.to_thread(links.revoke, self.state['id'], self.link)
+                # The provider reads its links again: the revoked one stays
+                # announced for its 410, and the relay is told it ended.
+                await provider.set_links(self.items())
+                self.assertIn(self.link, provider.links)
+                self.assertEqual(await relay.frame(), {'type': 'stop', 'link': self.link, 'reason': 'link-ended'})
+                self.assertEqual(await asyncio.wait_for(queue.get(), 10), {'type': 'end', 'reason': 'link-ended'})
+                with self.assertRaises(presentations.Refused):
+                    await presentations.post(self.state['id'], self.link, True, [{'k': 'chapter'}])
+                await self.stop_provider(task)
+
+        self.run_async(scenario())
+
+    def test_a_presentation_ends_when_its_link_is_withdrawn(self):
+        async def scenario():
+            async with FakeRelay() as relay:
+                provider, task = await self.connect(relay)
+                await presentations.start(self.state['id'], self.link)
+                await relay.frame()
+                _, queue = presentations.listen(self.state['id'], self.link)
+                # This device answers for it no more (it lost the Version):
+                # the relay ends the Presentation at the withdraw, no stop.
                 await provider.set_links({})
                 self.assertEqual(await relay.frame(), {'type': 'withdraw', 'proofs': [self.secrets['proof']]})
                 self.assertEqual(await asyncio.wait_for(queue.get(), 10), {'type': 'end', 'reason': 'link-ended'})
                 with self.assertRaises(presentations.Refused):
                     await presentations.post(self.state['id'], self.link, True, [{'k': 'chapter'}])
+                await self.stop_provider(task)
+
+        self.run_async(scenario())
+
+    def test_a_presentation_ends_at_its_links_expiry(self):
+        self.state, self.created = self.make_shared(hours=1.5 / 3600)
+        self.link = self.created['link']
+
+        async def scenario():
+            async with FakeRelay() as relay:
+                provider, task = await self.connect(relay)
+                await presentations.start(self.state['id'], self.link)
+                await relay.frame()
+                _, queue = presentations.listen(self.state['id'], self.link)
+                self.assertEqual(await relay.frame(), {'type': 'stop', 'link': self.link, 'reason': 'link-ended'})
+                self.assertGreaterEqual(time.time(), self.created['expires_at'])
+                self.assertEqual(await asyncio.wait_for(queue.get(), 10), {'type': 'end', 'reason': 'link-ended'})
                 await self.stop_provider(task)
 
         self.run_async(scenario())
