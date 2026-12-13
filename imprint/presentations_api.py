@@ -76,7 +76,9 @@ async def stop(artifact: str, link: str):
 @router.get(_ROUTE + "/events")
 async def events(artifact: str, link: str, request: Request):
     """The Presentation's events as text/event-stream: snapshot, visitors,
-    comment and, last, end. Reading it changes nothing."""
+    comment and, last, end. While it is open the Presentation does not end
+    for want of posts; it starts or changes nothing, and only the dashboard
+    may open it."""
     # Who follows and what they comment is the person's to read (ADR 0320):
     # the dashboard reads the stream with its secret, as it sends changes.
     if not dashboard_auth.authorized(request.headers, request.app.state.dashboard_secret):

@@ -8,6 +8,8 @@ import asyncio
 import base64
 import json
 import os
+import socket
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -222,6 +224,16 @@ class PresentationTests(PresentationTestCase):
 
         self.run_async(scenario())
 
+    async def gone(self, relay, presentation) -> float:
+        """When the Presentation ended for want of its dashboard, which the
+        relay hears as a stop."""
+        while not presentation.ended:
+            await asyncio.sleep(0.01)
+        at = time.monotonic()
+        self.assertEqual(presentation.ended, 'presenter-gone')
+        self.assertEqual(await relay.frame(), {'type': 'stop', 'link': self.link, 'reason': 'presenter-gone'})
+        return at
+
     def test_a_presentation_ends_30_seconds_after_the_dashboards_last_post(self):
         async def scenario():
             async with FakeRelay() as relay:
@@ -229,14 +241,58 @@ class PresentationTests(PresentationTestCase):
                 with patch.object(presentations, 'IDLE', 0.4):
                     await presentations.start(self.state['id'], self.link)
                     await relay.frame()  # present
-                    _, queue = presentations.listen(self.state['id'], self.link)
+                    presentation = presentations._presentations[self.link]
                     for _ in range(3):  # posts, empty ones too, keep it alive
                         await asyncio.sleep(0.2)
                         await presentations.post(self.state['id'], self.link, False, [])
-                    self.assertIsNotNone(presentations._presentations.get(self.link))
-                    self.assertEqual(await asyncio.wait_for(queue.get(), 10), {'type': 'end', 'reason': 'presenter-gone'})
-                    self.assertEqual(await relay.frame(),
-                                     {'type': 'stop', 'link': self.link, 'reason': 'presenter-gone'})
+                    self.assertIsNone(presentation.ended)
+                    posted = time.monotonic()
+                    self.assertGreaterEqual(await self.gone(relay, presentation) - posted, 0.35)
+                    self.assertIsNone(presentations._presentations.get(self.link))
+                await self.stop_provider(task)
+
+        self.run_async(scenario())
+
+    def test_an_open_event_stream_keeps_a_presentation_without_posts(self):
+        async def scenario():
+            async with FakeRelay() as relay:
+                provider, task = await self.connect(relay)
+                with patch.object(presentations, 'IDLE', 0.4):
+                    await presentations.start(self.state['id'], self.link)
+                    await relay.frame()  # present
+                    # The dashboard's tab is hidden: its timers slow and it
+                    # posts nothing, but its event stream stays open.
+                    presentation, first = presentations.listen(self.state['id'], self.link)
+                    _, second = presentations.listen(self.state['id'], self.link)
+                    await asyncio.sleep(1.2)  # three times IDLE
+                    self.assertIsNone(presentation.ended)
+                    presentations.unlisten(presentation, first)
+                    await asyncio.sleep(0.6)  # one stream is still open
+                    self.assertIsNone(presentation.ended)
+                    # The tab closed: its last stream with it.
+                    presentations.unlisten(presentation, second)
+                    closed = time.monotonic()
+                    self.assertGreaterEqual(await self.gone(relay, presentation) - closed, 0.35)
+                await self.stop_provider(task)
+
+        self.run_async(scenario())
+
+    def test_a_post_after_the_last_stream_closes_starts_the_countdown_again(self):
+        async def scenario():
+            async with FakeRelay() as relay:
+                provider, task = await self.connect(relay)
+                with patch.object(presentations, 'IDLE', 0.4):
+                    await presentations.start(self.state['id'], self.link)
+                    await relay.frame()  # present
+                    presentation, queue = presentations.listen(self.state['id'], self.link)
+                    await asyncio.sleep(0.6)
+                    presentations.unlisten(presentation, queue)
+                    await asyncio.sleep(0.25)
+                    await presentations.post(self.state['id'], self.link, False, [])
+                    posted = time.monotonic()
+                    await asyncio.sleep(0.25)  # past IDLE since the stream closed
+                    self.assertIsNone(presentation.ended)
+                    self.assertGreaterEqual(await self.gone(relay, presentation) - posted, 0.35)
                 await self.stop_provider(task)
 
         self.run_async(scenario())
@@ -417,6 +473,30 @@ class ApiTests(ArtifactsTestCase):
         self.assertEqual(data, [{'type': 'visitors', 'count': 3}, {'type': 'snapshot'},
                                 {'type': 'comment', 'id': 'C-abcde'}, {'type': 'end', 'reason': 'stopped'}])
         self.assertEqual(unlistened, [('presentation', queue)])
+
+    def test_a_closed_tab_closes_its_events_stream_at_once(self):
+        # The Presentation outlives its posts while a stream is open, so a
+        # tab that closes must close the stream through the server and its
+        # middleware at once, not at the next keepalive.
+        import uvicorn
+        from imprint import dashboard_auth
+        listening = socket.create_server(('127.0.0.1', 0))
+        port = listening.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(self.app, lifespan='off', log_level='warning'))
+        closed = threading.Event()
+        with patch.object(presentations, 'listen', side_effect=lambda *args: ('presentation', asyncio.Queue())), \
+                patch.object(presentations, 'unlisten', side_effect=lambda *args: closed.set()):
+            running = threading.Thread(target=server.run, kwargs={'sockets': [listening]}, daemon=True)
+            running.start()
+            self.addCleanup(running.join, 10)
+            self.addCleanup(setattr, server, 'should_exit', True)
+            tab = socket.create_connection(('127.0.0.1', port), timeout=10)
+            tab.sendall((f'GET {self.base}/events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n'
+                         f'{dashboard_auth.HEADER}: {self.app.state.dashboard_secret}\r\n\r\n').encode())
+            self.assertTrue(tab.recv(4096).startswith(b'HTTP/1.1 200'))
+            self.assertFalse(closed.wait(0.3))
+            tab.close()
+            self.assertTrue(closed.wait(5), 'the stream outlived the tab')
 
 
 if __name__ == '__main__':

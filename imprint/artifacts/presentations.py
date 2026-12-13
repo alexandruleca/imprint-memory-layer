@@ -8,9 +8,13 @@ link's key (``present_seal``) and sends over the share provider's
 answers (a visitor waits for a key batch, how many follow) as an event
 stream. A link has at most one Presentation; a new one replaces it.
 
-A Presentation ends when the person stops it, 30 seconds after the
-dashboard's last post (it posts at least every 10 seconds, an empty batch
-when nothing changed), and when its link ends: at its expiry, when the
+A Presentation ends when the person stops it, when the dashboard is gone,
+and when its link ends. The dashboard is there while it reads the event
+stream, and for 30 seconds after the stream closes or after its last post
+(it posts at least every 10 seconds, an empty batch when nothing changed):
+a browser slows the timers of a tab hidden for minutes, such as while the
+person shows their slides, so posts alone could miss the 30 seconds, but a
+closed tab closes its stream at once. Its link ends at its expiry, when the
 provider reads it revoked (it keeps answering a revoked link with 410 for a
 day, so it does not withdraw it yet), when the provider withdraws it, or
 when the relay says its operator took it down. Everything here runs on the
@@ -32,7 +36,8 @@ from .bundle import unb64
 
 log = logging.getLogger(__name__)
 
-# A Presentation ends this long after the dashboard's last post.
+# A Presentation ends this long after the dashboard's last sign: its last
+# post, or its last event stream closing.
 IDLE = 30.0
 # What one listener of a Presentation's events may hold before it is let go.
 LISTENER_QUEUE = 256
@@ -68,7 +73,13 @@ class Presentation:
         self.expires = item.get('expires_at', math.inf)
         self.provider = provider
         self.sealer = present_seal.Sealer(unb64(item['key']), self.link)
-        self.posted = time.monotonic()
+        # The dashboard's last sign while no event stream is open: a post,
+        # or its last stream closing (monotonic).
+        self.seen = time.monotonic()
+        # The event streams open now (listen/unlisten); while there is one,
+        # the Presentation does not end for want of posts.
+        self.streams: set[asyncio.Queue] = set()
+        self._quiet = asyncio.Event()  # set when the last stream closes
         self.lock = asyncio.Lock()
         self.listeners: set[asyncio.Queue] = set()
         self.count: int | None = None
@@ -152,16 +163,22 @@ class Presentation:
                     await self.provider._send({'type': 'stop', 'link': self.link, 'reason': reason})
 
     async def _watch(self) -> None:
-        """End the Presentation IDLE seconds after the dashboard's last post
-        (its tab closed or lost this server), or at its link's expiry."""
+        """End the Presentation at its link's expiry, or IDLE seconds after
+        the dashboard's last sign while none of its event streams is open:
+        its tab closed or lost this server."""
         while not self.ended:
-            left = self.posted + IDLE - time.monotonic()
-            if left <= 0:
-                self.end(PRESENTER_GONE)
-                return
             over = self.expires - time.time()
             if over <= 0:
                 self.end(LINK_ENDED)
+                return
+            if self.streams:
+                self._quiet.clear()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._quiet.wait(), over)
+                continue
+            left = self.seen + IDLE - time.monotonic()
+            if left <= 0:
+                self.end(PRESENTER_GONE)
                 return
             await asyncio.sleep(min(left, over))
 
@@ -225,7 +242,7 @@ async def post(artifact: str, link: str, key: bool, events: list) -> None:
     """Take one batch from the dashboard: sent sealed, or, empty, only a
     sign the dashboard is still there."""
     presentation = _running(artifact, link)
-    presentation.posted = time.monotonic()
+    presentation.seen = time.monotonic()
     if link not in presentation.provider.links:
         presentation.end(LINK_ENDED, tell_relay=False)
         raise Refused('This link has ended')
@@ -242,17 +259,26 @@ def stop(artifact: str, link: str) -> None:
 def listen(artifact: str, link: str) -> tuple[Presentation, asyncio.Queue]:
     """A queue of the Presentation's events for one reader of its stream,
     starting with the visitors' count when the relay gave one; None in it
-    marks the end."""
+    marks the end. Until unlisten, the Presentation does not end for want
+    of posts."""
     presentation = _running(artifact, link)
     queue: asyncio.Queue = asyncio.Queue(LISTENER_QUEUE)
     if presentation.count is not None:
         queue.put_nowait({'type': 'visitors', 'count': presentation.count})
     presentation.listeners.add(queue)
+    presentation.streams.add(queue)
     return presentation, queue
 
 
 def unlisten(presentation: Presentation, queue: asyncio.Queue) -> None:
+    """The stream reading ``queue`` closed; once none is left, the
+    Presentation ends IDLE seconds later unless a post comes."""
     presentation.listeners.discard(queue)
+    if queue in presentation.streams:
+        presentation.streams.discard(queue)
+        if not presentation.streams:
+            presentation.seen = time.monotonic()
+            presentation._quiet.set()
 
 
 # ── The share provider's side ──
