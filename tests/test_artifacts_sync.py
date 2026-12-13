@@ -318,7 +318,8 @@ class ArtifactsSyncTests(unittest.TestCase):
         """A Comment event as a paired device would send it."""
         self.ticks = getattr(self, 'ticks', 0) + 1
         return {'type': 'event', 'id': os.urandom(16).hex(), 'artifact': artifact['uid'], 'kind': kind, 'data': data,
-                'hlc': f'{int(time.time() * 1000) + 1000:013d}.{self.ticks:04d}', 'device': 'device-b', 'actor': actor, 'session': None, 'agent': None, 'client': None,
+                'hlc': f'{int(time.time() * 1000) + 1000:013d}.{self.ticks:04d}', 'device': 'device-b',
+                'actor': actor, 'session': None, 'agent': None, 'client': None,
                 'recorded_at': time.time(), **fields}
 
     def test_comments_reach_the_other_device_and_both_fold_them_alike(self):

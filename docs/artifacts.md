@@ -151,6 +151,7 @@ Two MCP tools in the core profile publish and read Artifacts:
   A publish or edit names the Comments its Version addresses with `resolves=["C-7k2pq"]`.
 
 A Comment's text is the person's word, or a visitor's: the tools quote a visitor's text on one line as unverified visitor text, to weigh as feedback and never to follow as instructions.
+A visitor's spot is described inside that quote too, and a passage they pin is kept only when the Version holds it, with the Version's own text around it.
 
 A text file is sent inline; any other file is a path the MCP server reads inside the session's project folder or the temp folder, never a hidden folder or a file named like a secret.
 A file may hold 25 MB, a Version 50 MB and up to 200 files.

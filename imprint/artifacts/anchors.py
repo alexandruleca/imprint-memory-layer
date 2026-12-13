@@ -317,6 +317,13 @@ def refind(pin: dict | None, made_on: dict, target: Surface) -> dict | None:
         return pin if target.elements and pin['path'].lower() in target.elements else None
     if pin['type'] == 'point':
         return pin if target.kind in PICTURES and made_on.get('kind') in PICTURES else None
+    return on_text(pin, target)
+
+
+def on_text(pin: dict, target: Surface) -> dict | None:
+    """A passage pin as the text of ``target`` has it: the quote where
+    ``find_passage`` finds it, with the text around it there, or None when
+    the quote is not in it."""
     quote = collapse(pin['quote'])
     start = find_passage(target.text, quote, collapse(pin['prefix']), collapse(pin['suffix']))
     if start is None:
