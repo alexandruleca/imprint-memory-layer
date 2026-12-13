@@ -44,7 +44,7 @@ The design was grilled that day (Q1-Q14), and every recommendation was accepted.
   The relay forwards it, with a random number it gave the visitor's connection, to the device that presents the link, and to no one else.
   The device opens it, applies its limits, keeps the roster of the Presentation, and sends `presence`, `pointers`, `ping` and `follow` events to everyone in its sealed stream, at most 10 batches a second, with the current roster and pointers in every key batch.
   It names visitors by the relay's number, never by what they claim.
-- **Limits at the relay.** A visitor's frame is at most 1 KiB, and more than 20 frames in a second, a binary frame or another type closes the socket.
+- **Limits at the relay.** A visitor's frame is at most 1 KiB, and a binary frame, another type, or a frame beyond a bucket that holds 60 frames and refills 20 a second closes the socket.
 - **Nothing of presence goes into a page or a recording.**
   The dashboard and the viewer draw pointers, names and pings in a layer of their own above the frame; what they send into a frame to find where a spot is carries no name.
   Presence is not in what the dashboard posts, so Demos never hold it.
@@ -58,6 +58,7 @@ The wire contract is [Public link channels](../public-link-channels.md#presence)
 - **Recording visitors in Demos.** Visitors agreed to be seen live, not kept; a Demo stays the person's recording with the Comments it already keeps.
 - **Visitors sharing their pointer only after turning it on.** In a meeting being seen is expected, and a switch that starts off leaves the person looking at nobody; a banner and Hide my pointer keep the choice with the visitor.
 - **Visitors driving the person's page.** The page runs on the person's device; input from visitors would be remote control of it.
+- **At most 20 frames in any one second at the relay.** A viewer sends up to about 14 a second, and frames that a network stall of half a second bunches together arrive faster than that; the relay would close the visitor's socket, which also carries the Presentation they follow. The review of the relay's first build found this; a bucket of 60 lets a stall of about four seconds through at the viewer's pace, and the viewer holds back pointers while its socket is still sending.
 - **Naming visitors by the id kept with their Comments.** A message could claim any id, and showing everyone each visitor's Comment id would link their Comments to them; the relay's number for the connection cannot be claimed and means nothing elsewhere.
 
 ## Consequences
