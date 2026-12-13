@@ -217,6 +217,23 @@ class FolderTests(Repository):
         self.assertEqual(git_private.problems()['kept'], [])
         self.assertEqual(symptoms._git_isolation(now=time.time(), workspace='default'), [])
 
+    def test_the_main_checkout_and_its_branch_stay_the_repositorys_from_a_linked_worktree(self):
+        """git takes the main worktree's HEAD from the common git folder: the
+        main checkout's branch stays protected, and the listing names it."""
+        linked = self.root / 'linked'
+        git.run(str(self.repo), 'worktree', 'add', '-q', '-b', 'side', str(linked), 'task')
+        dev = sh(self.repo, 'rev-parse', 'dev')
+        main = sh(self.repo, 'worktree', 'list', '--porcelain').splitlines()[0]
+        self.assertEqual(git.run(str(linked), 'worktree', 'list', '--porcelain').splitlines()[0], main)
+        code, out, err = git.result(str(linked), 'worktree', 'add', '-q', str(self.root / 'twice'), 'dev')
+        self.assertNotEqual(code, 0, out + err)
+        self.assertFalse((self.root / 'twice').exists())
+        code, out, err = git.result(str(linked), 'fetch', '-q', str(self.repo), '+task:dev', network=True)
+        self.assertNotEqual(code, 0, out + err)
+        self.assertIn('checked out', err)
+        self.assertEqual(sh(self.repo, 'rev-parse', 'dev'), dev)
+        self.assertEqual(self.folders(), [])
+
     def test_git_removing_the_link_to_the_worktrees_folder_it_emptied_is_no_change(self):
         """Git for Windows removes the link (a junction) when it empties the
         worktrees folder, as git elsewhere removes that folder: simulated, so

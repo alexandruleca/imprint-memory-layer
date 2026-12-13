@@ -269,14 +269,16 @@ def _make(private: Private) -> str:
         os.mkdir(os.path.join(folder, 'info'))
         with open(os.path.join(folder, 'config'), 'xb') as handle:
             handle.write(private.copy)
-        for name in ('attributes', 'exclude'):
+        for name in ('info/attributes', 'info/exclude', 'HEAD'):
             try:
-                with open(os.path.join(private.common, 'info', name), 'rb') as handle:
+                with open(os.path.join(private.common, name), 'rb') as handle:
                     data = handle.read()
             except FileNotFoundError:
                 continue
-            with open(os.path.join(folder, 'info', name), 'xb') as handle:
+            with open(os.path.join(folder, name), 'xb') as handle:
                 handle.write(data)
+        with open(os.path.join(folder, 'commondir'), 'xb') as handle:
+            handle.write(os.fsencode(private.common) + b'\n')
         # git fails on a link to nothing, so the folders are made first.
         targets = ['worktrees']
         if private.lfs or os.path.isdir(os.path.join(private.common, 'lfs')):
@@ -454,9 +456,10 @@ d=$(mktemp -d "$root/XXXXXXXXXX") || fail "could not make a folder in $root"
 mkdir "$d/refs" "$d/info" || fail "could not fill $d"
 printf '%s' "${IMPRINT_GIT_SETTINGS:-}" | base64 -d > "$d/config" || fail "could not write $d/config"
 unset IMPRINT_GIT_SETTINGS
-for name in attributes exclude; do
-  if [ -f "$common/info/$name" ]; then cp "$common/info/$name" "$d/info/$name" || fail "could not copy info/$name"; fi
+for name in info/attributes info/exclude HEAD; do
+  if [ -f "$common/$name" ]; then cp "$common/$name" "$d/$name" || fail "could not copy $name"; fi
 done
+printf '%s\n' "$common" > "$d/commondir" || fail "could not write $d/commondir"
 mkdir -p "$common/worktrees" && ln -s "$common/worktrees" "$d/worktrees" || fail "could not link worktrees"
 if [ "$lfs" = 1 ] || [ -d "$common/lfs" ]; then
   mkdir -p "$common/lfs" && ln -s "$common/lfs" "$d/lfs" || fail "could not link lfs"
@@ -469,7 +472,7 @@ state() {
    for name in worktrees lfs shallow; do if [ -L "$name" ]; then printf '%s -> %s\n' "$name" "$(readlink "$name")"; fi; done) 2>&1
 }
 before=$(state)
-chmod a-w "$d/config" "$d/info/attributes" "$d/info/exclude" 2>/dev/null
+chmod a-w "$d/config" "$d/commondir" "$d/HEAD" "$d/info/attributes" "$d/info/exclude" 2>/dev/null
 chmod a-w "$d/refs" "$d/info" "$d" || fail "could not make $d read-only"
 GIT_COMMON_DIR=$d GIT_OBJECT_DIRECTORY=$common/objects "$@"
 code=$?
@@ -604,7 +607,8 @@ def self_check(*, root: str, distro: str | None, key: str, command, runtime: Cal
                remove: Callable[[str], None]) -> None:
     """Check, in a throwaway repository under ``root``, that git run in a
     private settings folder writes and deletes a loose ref, packs refs,
-    adds a linked worktree and commits in it, and fetches from a path remote,
+    adds a linked worktree and commits in it, refuses there to move the
+    branch the main checkout has checked out, and fetches from a path remote,
     every change showing in the repository and none in the folder, and that
     a filter the repository's settings define after the copy was made does
     not run on a checkout. CheckFailed names the step that showed otherwise.
@@ -699,6 +703,14 @@ def self_check(*, root: str, distro: str | None, key: str, command, runtime: Cal
         made = ref(worktree, 'HEAD')
         if made in (None, first) or ref(project, 'refs/heads/imprint-check') != made:
             raise CheckFailed('a commit in a linked worktree: the branch did not move in the repository')
+        own = plain(project, 'symbolic-ref', '--short', 'HEAD')
+        try:
+            code, _, _ = git(worktree, 'branch', '-f', own, made, private=private)
+        except Kept as found:
+            raise CheckFailed(f'moving the main checkout\'s branch: the private folder changed ({found})') from None
+        if code == 0 or ref(project, f'refs/heads/{own}') != first:
+            raise CheckFailed("moving the main checkout's branch from a linked worktree: git did not see it "
+                              'checked out there')
         step('a fetch from a path remote', project, 'fetch', '-q', '--no-tags', source,
              f'+refs/heads/{branch}:refs/remotes/imprint-check/{branch}')
         if ref(project, f'refs/remotes/imprint-check/{branch}') != fetched:
