@@ -589,6 +589,41 @@ class ApiTests(DemoTestCase):
             large = self.client.post(self.path, json={'batches': recording(self.page['latest'])})
         self.assertEqual(large.status_code, 413)
 
+    def test_the_library_says_what_waits_on_each_artifact_at_a_glance(self):
+        from imprint.artifacts import comments, links
+        page = self.page['id']
+        quiet = self.make(title='Quiet notes')
+        cards = lambda: {card['id']: card for card in self.client.get('/api/artifacts').json()['artifacts']}
+        self.assertEqual(cards()[page]['demos'], 0)
+        artifacts.publish(page, base=self.page['latest'], files={'style.css': 'h1{color:#1d4ed8}'}, note='Bluer heading',
+                          actor=AGENT)
+        first = comments.add(page, None, 'Name the launch day')[1]
+        comments.add(page, None, 'Bigger heading')
+        comments.resolve(page, first['id'])
+        links.create(page, None, 24, host='share.example')
+        links.revoke(page, links.create(page, None, 24, host='share.example')['link'])
+        demo = demos.save(page, recording(self.page['latest']), link=LINK)['state']
+        demos.save(page, recording(self.page['latest']))
+
+        listed = cards()
+        glance = ('latest_note', 'comments_open', 'links_live', 'demos')
+        self.assertEqual([listed[page][key] for key in glance], ['Bluer heading', 1, 1, 2])
+        self.assertEqual([listed[quiet['id']][key] for key in glance], ['', 0, 0, 0])
+        self.assertEqual(listed[demo['id']]['demos'], 0)
+        # The detail says the same, and a deleted Demo is no longer counted.
+        self.assertEqual([self.client.get(f'/api/artifacts/{page}').json()[key] for key in glance], ['Bluer heading', 1, 1, 2])
+        artifacts.delete(demo['id'])
+        self.assertEqual(cards()[page]['demos'], 1)
+        self.assertEqual(self.client.get(f'/api/artifacts/{page}').json()['demos'], 1)
+
+    def test_listing_reads_no_artifact_file(self):
+        demos.save(self.page['id'], recording(self.page['latest']), link=LINK)
+        # Every read of a kept file finds it by its path, as get_file and has_file do.
+        with patch('imprint.artifacts.store.file_path', side_effect=AssertionError('a file was read')):
+            listed = self.client.get('/api/artifacts')
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(len(listed.json()['artifacts']), 2)
+
     def test_usage_answers_as_the_presenter_bar_reads_it(self):
         answer = self.client.get(f'/api/artifacts/demos/usage?bytes={int(demos.LIMIT * 0.9)}')
         self.assertEqual(answer.status_code, 200)

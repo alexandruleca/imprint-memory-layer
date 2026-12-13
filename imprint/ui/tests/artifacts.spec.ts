@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { base, mockUi } from './ui-fixtures';
 import { lineDiff, withContext, MAX_PAIRS } from '../src/lib/line-diff';
 import { withoutAddresses } from '../src/lib/artifact-links';
@@ -78,7 +78,8 @@ async function mockArtifacts(page: Page) {
     detailFails: false, detailFailures: 0, addressesFail: false,
   };
   const cards = [
-    card('A-plans', 'Pricing page', { pinned: true, thumbnail: true, number: 3, latest: 'v3a', updated_at: now - 7200 }),
+    card('A-plans', 'Pricing page', { pinned: true, thumbnail: true, number: 3, latest: 'v3a', updated_at: now - 7200,
+      latest_note: 'Darker header', comments_open: 2, links_live: 1, demos: 1 }),
     card('A-notes', 'Launch notes', { kind: 'document', project: 'launch', updated_at: now - 60, by: peer }),
     card('A-flow', 'Checkout flow', { kind: 'diagram', updated_at: now - 600 }),
     card('A-icon', 'Logo', { kind: 'svg', updated_at: now - 900 }),
@@ -183,7 +184,7 @@ test('the library shows each Artifact as a card, pinned first, and narrows by se
   await expect(page.getByRole('heading', { name: /Artifacts/, level: 1 })).toContainText('5');
   const cards = page.getByRole('list', { name: 'Artifacts' }).getByRole('link');
   await expect(cards).toHaveCount(5);
-  await expect(cards.first()).toHaveAccessibleName('Pricing page');
+  await expect(cards.first()).toHaveAccessibleName(/^Pricing page, Pinned,/);
   await expect(cards.first().getByLabel('Pinned')).toBeVisible();
   // A thumbnail when there is one, else its Kind and description.
   await expect(cards.first().locator('img')).toHaveAttribute('src', /\/api\/artifacts\/A-plans\/versions\/v3a\/thumbnail/);
@@ -222,10 +223,10 @@ test('an Artifact opens in a sandboxed frame from the Artifact origin that reach
   await expect(body).toHaveAttribute('data-cookie', 'blocked');
 });
 
-test('the history lists every Version, concurrent ones side by side, and opens, keeps and restores one', async ({ page }) => {
+test('Versions lists every one, concurrent ones together, and opens, keeps and restores one', async ({ page }) => {
   const state = await mockArtifacts(page);
   await page.goto('/artifacts/?id=A-plans');
-  const history = page.getByRole('region', { name: /History/ });
+  const history = await versionsPanel(page);
   await expect(history.getByRole('listitem')).toHaveCount(3);
   const three = history.getByRole('listitem').first();
   await expect(three.getByLabel(/^Version 3/)).toHaveCount(2);
@@ -257,7 +258,7 @@ test('the history lists every Version, concurrent ones side by side, and opens, 
 test('two Versions of a text Artifact compare line by line', async ({ page }) => {
   await mockArtifacts(page);
   await page.goto('/artifacts/?id=A-plans&v=v2');
-  await page.getByRole('button', { name: 'Compare' }).click();
+  await compareShown(page, 'Compare v1 with v2');
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('combobox', { name: 'Earlier Version' })).toContainText('v1');
   await expect(dialog.getByRole('combobox', { name: 'Later Version' })).toContainText('v2');
@@ -265,6 +266,24 @@ test('two Versions of a text Artifact compare line by line', async ({ page }) =>
   await expect(dialog.locator('tr[data-change="added"]')).toHaveText(/<p>Team<\/p>/);
   await expect(dialog.locator('tr[data-change="removed"]')).toHaveCount(0);
 });
+
+/** The Artifact page's toolbar, and one of its panels opened from it (About, Versions, Comments or Share). */
+const toolbar = (page: Page) => page.getByRole('toolbar', { name: 'Artifact' });
+async function openPanel(page: Page, name: 'About' | 'Versions' | 'Comments' | 'Share') {
+  const button = toolbar(page).getByRole('button', { name: new RegExp(`^${name}`) });
+  if (await button.getAttribute('aria-pressed') !== 'true') await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+}
+async function versionsPanel(page: Page) {
+  await openPanel(page, 'Versions');
+  return page.getByRole('region', { name: /Versions/ });
+}
+/** Compare: the shown Version and the one before it are picked first. */
+async function compareShown(page: Page, label: string) {
+  const versions = await versionsPanel(page);
+  await versions.getByRole('button', { name: 'Compare', exact: true }).click();
+  await versions.getByRole('group', { name: 'Compare two Versions' }).getByRole('button', { name: label }).click();
+}
 
 // Fetched again as the window regains focus, as on every change an agent makes.
 async function refetched(page: Page, state: { details: string[] }) {
@@ -276,7 +295,7 @@ async function refetched(page: Page, state: { details: string[] }) {
 test('a link without a workspace opens the default workspace\'s Artifact whichever is active', async ({ page }) => {
   const state = await mockArtifacts(page);
   await page.goto('/artifacts/?id=A-plans');
-  await expect(page.getByRole('heading', { name: 'Pricing page', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Pricing page', level: 1 })).toBeVisible();
   expect(state.details).toContain('?workspace=default');
   expect(state.details.every((search) => search === '?workspace=default')).toBe(true);
 });
@@ -296,7 +315,7 @@ test('what the person types in a dialog stays while the Artifact is fetched agai
 test('comparing keeps its lines while the Artifact is fetched again', async ({ page }) => {
   const state = await mockArtifacts(page);
   await page.goto('/artifacts/?id=A-plans&v=v2');
-  await page.getByRole('button', { name: 'Compare' }).click();
+  await compareShown(page, 'Compare v1 with v2');
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('status')).toHaveText('1 changed line');
   const read = state.files.length;
@@ -310,21 +329,28 @@ test('the person pins, renames, copies links and deletes with a confirmation', a
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const state = await mockArtifacts(page);
   await page.goto('/artifacts/?id=A-plans');
-  await page.getByRole('button', { name: 'Unpin' }).click();
+  await expect(page.getByLabel('Pinned')).toBeVisible();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Unpin' }).click();
   await expect.poll(() => state.posts.at(-1)).toEqual({ path: '/pin', body: { pinned: false } });
-  await expect(page.getByRole('button', { name: 'Pin', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Pinned')).toHaveCount(0);
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Pin', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Download v3' }))
+    .toHaveAttribute('href', '/api/artifacts/A-plans/versions/v3a/download?workspace=default');
+  await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Rename' }).click();
   await page.getByRole('dialog').getByLabel('Rename').fill('Plans page');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect.poll(() => state.posts.at(-1)).toEqual({ path: '/rename', body: { title: 'Plans page' } });
-  await expect(page.getByRole('heading', { name: 'Plans page', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Plans page', level: 1 })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Copy link' }).click();
+  await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: /Link to v3/ }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${DASHBOARD}?id=A-plans&v=v3a`);
-  await page.getByRole('button', { name: 'Copy link' }).click();
+  await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: /Artifact link/ }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${DASHBOARD}?id=A-plans`);
 
@@ -365,7 +391,7 @@ test('a Version is shared for the chosen time behind a warning, and its link cop
   await mockUi(page, { mode: 'advanced', tutorials: false });
   const state = await mockArtifacts(page);
   await page.goto('/artifacts/?id=A-plans');
-  const history = page.getByRole('region', { name: /History/ });
+  const history = await versionsPanel(page);
   await expect(history.getByLabel('Version 2')).not.toContainText('Shared');
   await history.getByLabel('Version 2').getByRole('button', { name: 'Share' }).click();
 
@@ -413,9 +439,13 @@ test('the Links list shows each link\'s Version, expiry and views, ended ones gr
   state.detail.links = threeLinks();
   state.detail.versions[0] = { ...state.detail.versions[0], shared: 1 };
   await page.goto('/artifacts/?id=A-plans');
-  await expect(page.getByRole('region', { name: /History/ }).getByLabel('Version 3').first()).toContainText('Shared');
+  await expect((await versionsPanel(page)).getByLabel('Version 3').first()).toContainText('Shared');
   expect(state.addresses).toBe(0);
-  // One live link of three.
+  // One live link of three, at a glance in Share.
+  await openPanel(page, 'Share');
+  await expect(toolbar(page).getByRole('button', { name: 'Share 1' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Links at a glance' }).getByRole('listitem')).toHaveCount(3);
+  expect(state.addresses).toBe(0);
   await page.getByRole('button', { name: 'Public links 1' }).click();
   // Its addresses are read as it opens, by a POST.
   await expect.poll(() => state.addresses).toBe(1);
@@ -445,6 +475,7 @@ test('revoking a link asks first, and the revoked link can no longer be copied',
   const state = await mockArtifacts(page);
   state.detail.links = threeLinks();
   await page.goto('/artifacts/?id=A-plans');
+  await openPanel(page, 'Share');
   await page.getByRole('button', { name: /^Public links/ }).click();
   const list = page.getByRole('dialog').getByRole('list', { name: 'Public links' });
   await list.getByLabel('Link to v3, live').getByRole('button', { name: 'Revoke' }).click();
@@ -470,7 +501,8 @@ test('without a relay that serves Public links, Share says why and can ask again
   const state = await mockArtifacts(page);
   state.shareHost = unavailable;
   await page.goto('/artifacts/?id=A-plans');
-  await page.locator('[data-tour="artifacts-actions"]').getByRole('button', { name: 'Share' }).click();
+  await openPanel(page, 'Share');
+  await page.getByRole('button', { name: 'New link to v3' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading')).toHaveText('Share v3 of “Pricing page”');
   await expect(dialog).toContainText('Public links are not available');
@@ -501,7 +533,7 @@ test('a Public link\'s address and key never go into a GET, the page\'s address 
   const requests: { method: string; url: string; body: string }[] = [];
   page.on('request', request => requests.push({ method: request.method(), url: request.url(), body: request.postData() ?? '' }));
   await page.goto('/artifacts/?id=A-plans');
-  await page.getByRole('region', { name: /History/ }).getByLabel('Version 1').getByRole('button', { name: 'Share' }).click();
+  await (await versionsPanel(page)).getByLabel('Version 1').getByRole('button', { name: 'Share' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Create the link' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Copy' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Public links' }).click();
@@ -528,6 +560,7 @@ test('an expired link shows when it expired, not when a device that slept past i
   const state = await mockArtifacts(page);
   state.detail.links = threeLinks();
   await page.goto('/artifacts/?id=A-plans');
+  await openPanel(page, 'Share');
   await page.getByRole('button', { name: /^Public links/ }).click();
   const expired = page.getByRole('dialog').getByLabel('Link to v1, expired');
   await expect(expired).toContainText('Expired 3 d ago');
@@ -538,9 +571,11 @@ test('an expired link shows when it expired, not when a device that slept past i
 test('a share and a revoke show at once from their answers, even when the Artifact cannot be fetched again', async ({ page }) => {
   const state = await mockArtifacts(page);
   await page.goto('/artifacts/?id=A-plans');
-  const history = page.getByRole('region', { name: /History/ });
-  await expect(history.getByLabel('Version 2')).not.toContainText('Shared');
+  await openPanel(page, 'Share');
+  await expect(page.getByText('Not shared yet.')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Public links/ })).toHaveCount(0);
+  const history = await versionsPanel(page);
+  await expect(history.getByLabel('Version 2')).not.toContainText('Shared');
   state.detailFails = true;
   state.addressesFail = true;
 
@@ -549,13 +584,14 @@ test('a share and a revoke show at once from their answers, even when the Artifa
   await expect(page.getByRole('dialog').getByRole('heading')).toHaveText('v2 is shared');
   await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
   await expect(history.getByLabel('Version 2')).toContainText('Shared');
-  await expect(page.getByRole('button', { name: 'Public links 1' })).toBeVisible();
+  await expect(toolbar(page).getByRole('button', { name: 'Share 1' })).toBeVisible();
   // The GET after it failed, and what the share's answer showed stays.
   await expect.poll(() => state.detailFailures).toBeGreaterThan(0);
   await expect(history.getByLabel('Version 2')).toContainText('Shared');
 
   // The list holds the new link although neither the GET nor the addresses POST answered,
   // and it copies with the address the share's answer gave.
+  await openPanel(page, 'Share');
   await page.getByRole('button', { name: 'Public links 1' }).click();
   const links = page.getByRole('dialog');
   await expect(links.getByRole('alert')).toContainText('Could not read the links: The server hiccupped');
@@ -573,8 +609,9 @@ test('a share and a revoke show at once from their answers, even when the Artifa
   await expect.poll(() => state.detailFailures).toBeGreaterThan(failures);
   await expect(row).toHaveAccessibleName('Link to v2, revoked');
   await links.getByRole('button', { name: 'Done' }).click();
-  await expect(history.getByLabel('Version 2')).not.toContainText('Shared');
   await expect(page.getByRole('button', { name: 'Public links', exact: true })).toBeVisible();
+  await expect(toolbar(page).getByRole('button', { name: 'Share', exact: true })).toBeVisible();
+  await expect((await versionsPanel(page)).getByLabel('Version 2')).not.toContainText('Shared');
 });
 
 /** The Artifact as every component on the page holds it, from the cache the
@@ -616,9 +653,9 @@ test('the cached Artifact never holds a Public link\'s address, even when a POST
   const state = await mockArtifacts(page);
   state.detail.links = threeLinks();
   await page.goto('/artifacts/?id=A-plans');
-  await expect(page.getByRole('heading', { name: 'Pricing page', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Pricing page', level: 1 })).toBeVisible();
   state.detailFails = true;
-  await page.getByRole('region', { name: /History/ }).getByLabel('Version 1').getByRole('button', { name: 'Share' }).click();
+  await (await versionsPanel(page)).getByLabel('Version 1').getByRole('button', { name: 'Share' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Create the link' }).click();
   await expect(page.getByRole('dialog').getByLabel('Public link')).toHaveValue(urlOf(linkId(11)));
   await page.getByRole('dialog').getByRole('button', { name: 'Public links' }).click();
@@ -645,13 +682,283 @@ test('the cached Artifact never holds a Public link\'s address, even when a POST
   }
 });
 
+test('the library is a gallery or a list, as the person last chose in this browser, and each says what waits on it', async ({ page }) => {
+  const state = await mockArtifacts(page);
+  await page.goto('/artifacts/');
+  const list = page.getByRole('list', { name: 'Artifacts' });
+  await expect(list).toHaveAttribute('data-density', 'gallery');
+  const gallery = page.getByRole('button', { name: 'Gallery' });
+  const rows = page.getByRole('button', { name: 'List' });
+  await expect(gallery).toHaveAttribute('aria-pressed', 'true');
+  const pricing = list.getByRole('link', { name: 'Pricing page' });
+  await expect(pricing).toContainText('v3 · Darker header');
+  await expect(pricing.getByText('2 open Comments')).toBeAttached();
+  await expect(pricing.getByText('1 live Public link')).toBeAttached();
+  await expect(pricing.getByText('1 Demo', { exact: true })).toBeAttached();
+  // What a screen reader says of the link: its title, its pin and what waits on it.
+  await expect(pricing).toHaveAccessibleName('Pricing page, Pinned, 2 open Comments, 1 live Public link, 1 Demo');
+  await expect(list.getByRole('link', { name: 'Launch notes' }).locator('[data-signal]')).toHaveCount(0);
+  await expect(list.getByRole('link', { name: 'Launch notes' })).toHaveAccessibleName('Launch notes');
+
+  await rows.click();
+  await expect(list).toHaveAttribute('data-density', 'list');
+  await expect(rows).toHaveAttribute('aria-pressed', 'true');
+  await expect(list.getByRole('link')).toHaveCount(5);
+  await expect(pricing.locator('[data-signal]')).toHaveCount(3);
+  await expect(pricing).toHaveAccessibleName('Pricing page, Pinned, 2 open Comments, 1 live Public link, 1 Demo');
+  await page.reload();
+  await expect(page.getByRole('list', { name: 'Artifacts' })).toHaveAttribute('data-density', 'list');
+  await page.getByRole('button', { name: 'Gallery' }).click();
+  await expect(page.getByRole('list', { name: 'Artifacts' })).toHaveAttribute('data-density', 'gallery');
+  expect(state.library.length).toBeGreaterThan(0);
+});
+
+test('the panel opens beside the Artifact on Comments, and the toolbar and its tabs move between About, Versions, Comments and Share', async ({ page }) => {
+  await mockArtifacts(page);
+  await page.goto('/artifacts/?id=A-plans');
+  const panel = page.getByRole('complementary', { name: 'Artifact details' });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('tab', { name: /Comments/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(toolbar(page).getByRole('button', { name: /^Comments/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('region', { name: 'Comments' })).toBeVisible();
+  // Beside the Artifact: the frame and the panel do not overlap.
+  const frameBox = (await page.locator('iframe').boundingBox())!;
+  const panelBox = (await panel.boundingBox())!;
+  expect(frameBox.x + frameBox.width).toBeLessThanOrEqual(panelBox.x);
+
+  await panel.getByRole('tab', { name: 'About' }).click();
+  await expect(toolbar(page).getByRole('button', { name: 'About' })).toHaveAttribute('aria-pressed', 'true');
+  const about = page.getByRole('region', { name: 'Pricing page' });
+  await expect(about).toContainText('Pricing page: what it is');
+  await expect(about).toContainText('A-plans');
+  await expect(about).toContainText('v3 by artificer (claude-code) on Workbench');
+  await expect(about.getByRole('link', { name: 'T-ab123' })).toHaveAttribute('href', '/agents/?task=T-ab123#board');
+
+  await toolbar(page).getByRole('button', { name: /^Versions/ }).click();
+  await expect(panel.getByRole('tab', { name: /Versions/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('region', { name: /Versions/ })).toBeVisible();
+  await toolbar(page).getByRole('button', { name: /^Versions/ }).click();
+  await expect(panel).toHaveCount(0);
+  await toolbar(page).getByRole('button', { name: /^Share/ }).click();
+  await expect(page.getByRole('region', { name: 'Share' })).toContainText('Not shared yet.');
+  await panel.getByRole('button', { name: 'Close the panel' }).click();
+  await expect(panel).toHaveCount(0);
+  for (const name of [/^Versions/, /^Comments/, /^Share/, /^About/]) {
+    await expect(toolbar(page).getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
+  }
+  // Comment mode needs the frame in sight; a spot it takes opens Comments again.
+  await toolbar(page).getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(toolbar(page).getByRole('button', { name: 'Comment', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('Compare picks any two Versions, the shown one and the one before it at first', async ({ page }) => {
+  await mockArtifacts(page);
+  await page.goto('/artifacts/?id=A-plans');
+  const versions = await versionsPanel(page);
+  const compare = versions.getByRole('button', { name: 'Compare', exact: true });
+  await compare.click();
+  await expect(compare).toHaveAttribute('aria-pressed', 'true');
+  const picking = versions.getByRole('group', { name: 'Compare two Versions' });
+  // Concurrent Versions share a number, so each says whose it is.
+  await expect(versions.getByRole('checkbox', { name: 'Compare v3 by artificer (claude-code)' })).toBeChecked();
+  await expect(versions.getByRole('checkbox', { name: 'Compare v3 by runesmith (codex)' })).toBeChecked();
+  await expect(versions.getByRole('checkbox', { name: 'Compare v1' })).not.toBeChecked();
+  // A third pick takes the place of the earlier of the two.
+  await versions.getByRole('checkbox', { name: 'Compare v1' }).click();
+  await expect(versions.getByRole('checkbox', { name: 'Compare v3 by runesmith (codex)' })).not.toBeChecked();
+  await versions.getByRole('checkbox', { name: 'Compare v3 by artificer (claude-code)' }).click();
+  await expect(picking.getByRole('button', { name: /^Compare/ })).toBeDisabled();
+  await expect(picking).toContainText('Pick two Versions to compare.');
+  await versions.getByRole('checkbox', { name: 'Compare v2' }).click();
+  await picking.getByRole('button', { name: 'Compare v1 with v2' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('combobox', { name: 'Earlier Version' })).toContainText('v1');
+  await expect(dialog.getByRole('combobox', { name: 'Later Version' })).toContainText('v2');
+  await expect(dialog.getByRole('status')).toHaveText('1 changed line');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(picking).toHaveCount(0);
+});
+
+test('the frame takes a tablet\'s or a phone\'s width, and the page\'s again', async ({ page }) => {
+  await mockArtifacts(page);
+  await page.goto('/artifacts/?id=A-plans');
+  const widths = page.getByRole('group', { name: 'Frame width' });
+  const frame = page.locator('iframe');
+  const full = (await frame.boundingBox())!.width;
+  expect(full).toBeGreaterThan(600);
+  await widths.getByRole('button', { name: /^Tablet width/ }).click();
+  await expect(widths.getByRole('button', { name: /^Tablet width/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-frame-width="834"]')).toBeVisible();
+  await expect.poll(async () => (await frame.boundingBox())!.width).toBeLessThanOrEqual(Math.min(834, full));
+  await widths.getByRole('button', { name: /^Phone width/ }).click();
+  await expect.poll(async () => Math.round((await frame.boundingBox())!.width)).toBe(390);
+  await widths.getByRole('button', { name: 'Full width' }).click();
+  await expect.poll(async () => Math.round((await frame.boundingBox())!.width)).toBe(Math.round(full));
+});
+
+test('Share lists the Demos saved from Presentations of the Artifact', async ({ page }) => {
+  await mockArtifacts(page);
+  const asked: string[] = [];
+  await page.route(/\/api\/artifacts\/A-plans\/demos(\?.*)?$/, route => {
+    asked.push(new URL(route.request().url()).search);
+    return route.fulfill({ json: { demos: [
+      { id: 'A-demo1', title: 'Pricing walkthrough', number: 2, latest: 'd2', updated_at: now - 600, presents: ['v2', 'v1'], link: null },
+    ] } });
+  });
+  await page.goto('/artifacts/?id=A-plans');
+  expect(asked).toEqual([]);
+  await openPanel(page, 'Share');
+  const demos = page.getByRole('list', { name: 'Demos' });
+  await expect(demos.getByRole('link', { name: /Pricing walkthrough/ })).toHaveAttribute('href', '/artifacts/?id=A-demo1');
+  await expect(demos.getByRole('listitem')).toContainText('v2 · of v2, v1');
+  expect(asked).toEqual(['?workspace=default']);
+});
+
+test('on a phone the controls are a dock at the bottom and the panel a sheet over the Artifact', async ({ page }) => {
+  await mockArtifacts(page);
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.goto('/artifacts/');
+  await expect(page.getByRole('list', { name: 'Artifacts' }).getByRole('link')).toHaveCount(5);
+  // Nothing of the library is wider than the phone.
+  const overflow = () => page.evaluate(() => [document.documentElement.scrollWidth, document.getElementById('main-content')!.scrollWidth,
+    document.getElementById('main-content')!.clientWidth]);
+  const [doc, main, client] = await overflow();
+  expect(doc).toBeLessThanOrEqual(360);
+  expect(main).toBeLessThanOrEqual(client);
+
+  await page.goto('/artifacts/?id=A-plans');
+  const dock = toolbar(page);
+  await expect(dock).toBeVisible();
+  const box = (await dock.boundingBox())!;
+  expect(box.y + box.height).toBeGreaterThan(760 - 80);
+  const panel = page.getByRole('complementary', { name: 'Artifact details' });
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Frame width' })).toHaveCount(0);
+  await dock.getByRole('button', { name: /^Versions/ }).click();
+  await expect(panel).toHaveAttribute('data-panel-layout', 'phone');
+  await expect(page.getByRole('region', { name: /Versions/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await dock.getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(dock.getByRole('button', { name: 'Comment', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('status').filter({ hasText: 'Click a spot in the Artifact' })).toBeVisible();
+  const [docWidth, mainWidth, clientWidth] = await overflow();
+  expect(docWidth).toBeLessThanOrEqual(360);
+  expect(mainWidth).toBeLessThanOrEqual(clientWidth);
+});
+
+/** The box that goes full screen, while it is. */
+const fullBox = (page: Page) => page.locator('[data-fullscreen]');
+
+test('full screen fills the screen with the Artifact, and Exit full screen or the browser leaving it ends it', async ({ page }) => {
+  await mockArtifacts(page);
+  await page.goto('/artifacts/?id=A-plans');
+  const enter = toolbar(page).getByRole('button', { name: 'Full screen' });
+  await enter.click();
+  await expect(fullBox(page)).toHaveAttribute('data-fullscreen', 'native');
+  expect(await page.evaluate(() => document.fullscreenElement?.getAttribute('data-tour'))).toBe('artifacts-frame');
+  const bar = page.getByRole('group', { name: 'Full screen' });
+  const exit = bar.getByRole('button', { name: 'Exit full screen' });
+  await expect(bar).toContainText('Pricing page');
+  await expect(exit).toBeFocused();
+  // Box and frame take the whole screen, without rounding.
+  const screen = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  const frame = (await page.locator('iframe').boundingBox())!;
+  expect(Math.round(frame.width)).toBe(screen.width);
+  expect(await fullBox(page).evaluate((box) => getComputedStyle(box).borderRadius)).toBe('0px');
+  await exit.click();
+  await expect(fullBox(page)).toHaveCount(0);
+  expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+  await expect(enter).toBeFocused();
+
+  // The browser leaves it (its own Escape): the page follows.
+  await enter.click();
+  await expect(fullBox(page)).toHaveAttribute('data-fullscreen', 'native');
+  await page.evaluate(() => document.exitFullscreen());
+  await expect(fullBox(page)).toHaveCount(0);
+  await expect(bar).toHaveCount(0);
+});
+
+for (const [why, stub] of [
+  ['refuses it', 'Element.prototype.requestFullscreen = function () { return Promise.reject(new TypeError("Permissions check failed")); };'],
+  ['has none, as on an iPhone', 'delete Element.prototype.requestFullscreen;'],
+] as const) {
+  test(`when the browser ${why}, the Artifact fills the window and Escape leaves it`, async ({ page }) => {
+    await page.addInitScript(stub);
+    await mockArtifacts(page);
+    await page.goto('/artifacts/?id=A-plans');
+    const enter = toolbar(page).getByRole('button', { name: 'Full screen' });
+    await enter.click();
+    await expect(fullBox(page)).toHaveAttribute('data-fullscreen', 'overlay');
+    const window = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    expect(await fullBox(page).boundingBox()).toEqual({ x: 0, y: 0, ...window });
+    await expect(page.getByRole('group', { name: 'Full screen' }).getByRole('button', { name: 'Exit full screen' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(fullBox(page)).toHaveCount(0);
+    await expect(enter).toBeFocused();
+    // Again, left with its button this time.
+    await enter.click();
+    await page.getByRole('button', { name: 'Exit full screen' }).click();
+    await expect(fullBox(page)).toHaveCount(0);
+  });
+}
+
+test('a full screen request left unanswered gives way to the window-filling view, for every Kind', async ({ page }) => {
+  // The desktop app left the request pending while it refused full screen.
+  await page.addInitScript(() => { Element.prototype.requestFullscreen = () => new Promise<void>(() => {}); });
+  const state = await mockArtifacts(page);
+  for (const kind of ['page', 'document', 'image', 'diagram', 'demo']) {
+    state.detail = { ...plans(), kind, versions: plans().versions.map((v) => ({ ...v, kind })) };
+    await page.goto(`/artifacts/?id=A-plans&kind=${kind}`);
+    await toolbar(page).getByRole('button', { name: 'Full screen' }).click();
+    await expect(fullBox(page), kind).toHaveCount(0);
+    await expect(fullBox(page), kind).toHaveAttribute('data-fullscreen', 'overlay');
+    const window = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    const frame = (await page.locator('iframe').boundingBox())!;
+    expect([Math.round(frame.width), Math.round(frame.height)], kind).toEqual([window.width, window.height]);
+    await page.keyboard.press('Escape');
+    await expect(fullBox(page), kind).toHaveCount(0);
+  }
+});
+
+test('Escape in the window-filling view leaves Comment mode first, and a dialog over it first', async ({ page }) => {
+  await page.addInitScript(() => { delete (Element.prototype as Partial<Element>).requestFullscreen; });
+  await mockArtifacts(page);
+  await page.goto('/artifacts/?id=A-plans');
+  const comment = toolbar(page).getByRole('button', { name: 'Comment', exact: true });
+  await comment.click();
+  await expect(comment).toHaveAttribute('aria-pressed', 'true');
+  await toolbar(page).getByRole('button', { name: 'Full screen' }).click();
+  await expect(fullBox(page)).toHaveAttribute('data-fullscreen', 'overlay');
+  // Comment mode's hint shows below the bar to leave full screen, not behind it.
+  const hint = await fullBox(page).getByRole('status').filter({ hasText: /click|tap/i }).boundingBox();
+  const exitBar = await page.locator('[data-fullscreen-bar]').boundingBox();
+  expect(hint && exitBar && hint.y >= exitBar.y + exitBar.height).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(comment).toHaveAttribute('aria-pressed', 'false');
+  await expect(fullBox(page)).toHaveAttribute('data-fullscreen', 'overlay');
+  await page.keyboard.press('Escape');
+  await expect(fullBox(page)).toHaveCount(0);
+});
+
+/** Waits until the dialog has taken the focus, as it does a frame after it shows. */
+async function focusSettled(dialog: Locator) {
+  await expect(dialog.locator(':focus')).toHaveCount(1);
+}
+
 test('the focus stays in the dialogs after a link is made and after a revoke', async ({ page }) => {
   const state = await mockArtifacts(page);
   state.detail.links = threeLinks();
   await page.goto('/artifacts/?id=A-plans');
-  await page.getByRole('region', { name: /History/ }).getByLabel('Version 2').getByRole('button', { name: 'Share' }).click();
+  await (await versionsPanel(page)).getByLabel('Version 2').getByRole('button', { name: 'Share' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Create the link' }).focus();
+  // A dialog moves the focus into itself a frame after it shows, and Create the link waits for the relay's answer:
+  // the person's keys go where the focus is once both are done.
+  await focusSettled(dialog);
+  const create = dialog.getByRole('button', { name: 'Create the link' });
+  await expect(create).toBeEnabled();
+  await create.focus();
   await page.keyboard.press('Enter');
   // The link takes the focus, selected, and Tab goes on to Copy.
   const field = dialog.getByLabel('Public link');
@@ -664,16 +971,20 @@ test('the focus stays in the dialogs after a link is made and after a revoke', a
   await dialog.getByRole('button', { name: 'Public links' }).click();
   const links = page.getByRole('dialog').filter({ hasText: 'Public links of' });
   const revoke = links.getByLabel('Link to v3, live').getByRole('button', { name: 'Revoke' });
-  // Cancelled, the focus goes back to the link's Revoke.
+  await focusSettled(links);
+  // The confirmation opens on its safe choice; cancelled, the focus goes back to the link's Revoke.
   await revoke.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('alertdialog')).toBeVisible();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(confirm).toHaveCount(0);
   await expect(revoke).toBeFocused();
   // Confirmed, the button is gone with the live link: the focus goes to Done, in the dialog.
   await page.keyboard.press('Enter');
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).focus();
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(confirm.getByRole('button', { name: 'Revoke' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(links.getByLabel('Link to v3, revoked')).toBeVisible();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);

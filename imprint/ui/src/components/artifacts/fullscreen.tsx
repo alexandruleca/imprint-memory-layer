@@ -1,0 +1,136 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MessageSquareText, Minimize } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import { cn } from "@/lib/utils";
+
+/** The browser's own full screen, or the window-filling overlay that stands
+ * in for it; null while the Artifact is on its page. */
+export type FullscreenMode = "native" | "overlay" | null;
+
+/** How long a request may go unanswered before the overlay takes over: the
+ * desktop app left it pending for as long as it refused full screen. */
+export const FULLSCREEN_SETTLE_MS = 700;
+
+/** Full screen that works for every Artifact: the browser's element full
+ * screen when it is granted, else a fixed overlay over the window, when the
+ * request is refused, missing (iPhone Safari) or still unanswered after
+ * `FULLSCREEN_SETTLE_MS`. Escape leaves either, unless `escapeTaken` says
+ * Escape belongs to something else first (Comment mode, a Presentation's
+ * tool); the browser takes Escape itself in its own full screen. The focus
+ * goes back to where it was once full screen ends. */
+export function useFullscreen<T extends HTMLElement>(escapeTaken?: () => boolean) {
+  const ref = useRef<T>(null);
+  const [mode, setMode] = useState<FullscreenMode>(null);
+  // Each request's number: an answer to an older one changes nothing.
+  const asked = useRef(0);
+  const opener = useRef<HTMLElement | null>(null);
+  const taken = useRef(escapeTaken);
+  useEffect(() => { taken.current = escapeTaken; });
+
+  useEffect(() => {
+    const changed = () => {
+      if (ref.current && document.fullscreenElement === ref.current) setMode("native");
+      else setMode((current) => (current === "native" ? null : current));
+    };
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
+
+  const enter = useCallback(() => {
+    const element = ref.current;
+    if (!element) return;
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const request = ++asked.current;
+    const fallBack = () => {
+      if (asked.current === request && document.fullscreenElement !== element) setMode("overlay");
+    };
+    if (typeof element.requestFullscreen !== "function") {
+      setMode("overlay");
+      return;
+    }
+    let settled = false;
+    element.requestFullscreen().then(() => { settled = true; }, () => { settled = true; fallBack(); });
+    window.setTimeout(() => { if (!settled) fallBack(); }, FULLSCREEN_SETTLE_MS);
+  }, []);
+
+  const exit = useCallback(() => {
+    asked.current += 1;  // a request still pending no longer opens the overlay
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    setMode(null);
+  }, []);
+
+  // Escape leaves the overlay; a dialog over it, or Comment mode, takes it first. Heard before the page's
+  // own handlers (capture), so Comment mode has not yet ended when this asks whether it takes Escape.
+  useEffect(() => {
+    if (mode !== "overlay") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || taken.current?.()) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      exit();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [mode, exit]);
+
+  // Back to the control that asked, once full screen ends: the browser takes no focus outside its full
+  // screen element, so after it has left it.
+  const was = useRef<FullscreenMode>(null);
+  useEffect(() => {
+    if (was.current && !mode) {
+      const target = opener.current;
+      const restore = () => { if (target?.isConnected) target.focus({ preventScroll: true }); };
+      if (document.fullscreenElement) document.addEventListener("fullscreenchange", restore, { once: true });
+      else restore();
+    }
+    was.current = mode;
+  }, [mode]);
+
+  return { ref, mode, enter, exit };
+}
+
+/** The element's look in each mode: the overlay covers the window above the
+ * dashboard's frame and below the dialogs opened over it. */
+export function fullscreenClass(mode: FullscreenMode) {
+  if (mode === "overlay") return "fixed inset-0 z-50 h-dvh w-screen rounded-none border-0 ring-0";
+  if (mode === "native") return "h-full w-full rounded-none border-0 ring-0";
+  return "";
+}
+
+/** Over the Artifact while it fills the screen: what it is, its open
+ * Comments, and the way out. It shows plainly for a moment, then rests
+ * faintly until pointed at or focused. */
+export function FullscreenBar({ title, version, mode, open, onComments, onExit }: {
+  title: string; version: number; mode: Exclude<FullscreenMode, null>; open: number;
+  onComments?: () => void; onExit: () => void;
+}) {
+  const [resting, setResting] = useState(false);
+  const exit = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    exit.current?.focus({ preventScroll: true });
+    const timer = window.setTimeout(() => setResting(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center p-3">
+      <div role="group" aria-label="Full screen" data-fullscreen-bar={mode}
+        className={cn("pointer-events-auto flex max-w-full min-w-0 items-center gap-2 rounded-full border border-white/10 bg-zinc-950/85 py-1 pr-1 pl-4 text-sm text-white shadow-2xl backdrop-blur-md transition-opacity duration-500 hover:opacity-100 focus-within:opacity-100",
+          resting && "opacity-35")}>
+        <span className="min-w-0 truncate font-medium">{title}</span>
+        <span className="shrink-0 font-mono text-xs text-white/60">v{version}</span>
+        {onComments && open > 0 && (
+          <button type="button" onClick={onComments}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 py-1 text-xs outline-none transition-colors hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white/60">
+            <MessageSquareText className="size-3.5" aria-hidden /> {open} open
+          </button>
+        )}
+        <Kbd className="hidden shrink-0 border-white/15 bg-white/10 text-white/70 sm:inline-flex">Esc</Kbd>
+        <Button ref={exit} size="sm" variant="secondary" className="shrink-0 rounded-full" onClick={onExit}>
+          <Minimize /> Exit full screen
+        </Button>
+      </div>
+    </div>
+  );
+}

@@ -23,26 +23,26 @@ function Artifacts() {
   const onCount = useCallback((total: number | undefined, updating: boolean) => setCount({ total, updating }), []);
   const go = (href: string) => router.push(href);
 
+  // An Artifact fills the page under its own controls; the library sits in the page's column with its header.
+  if (id) {
+    return (
+      <ArtifactViewer key={`${workspace ?? ""}:${id}`} id={id} version={version} workspace={workspace}
+        onOpenVersion={(v) => go(artifactHref(id, v, workspace))} onBack={() => go("/artifacts/")} />
+    );
+  }
   return (
-    <>
-      <PageHeader title="Artifacts" count={id ? undefined : count.total} description={DESCRIPTION} updating={id ? undefined : count.updating} />
-      <div className="px-4 sm:px-8">
-        {id
-          ? <ArtifactViewer key={`${workspace ?? ""}:${id}`} id={id} version={version} workspace={workspace}
-              onOpenVersion={(v) => go(artifactHref(id, v, workspace))} onBack={() => go("/artifacts/")} />
-          : <ArtifactLibraryView onCount={onCount} />}
-      </div>
-    </>
+    <div className="mx-auto max-w-[96rem] pb-10">
+      <PageHeader title="Artifacts" count={count.total} description={DESCRIPTION} updating={count.updating} />
+      <div className="px-4 sm:px-8"><ArtifactLibraryView onCount={onCount} /></div>
+    </div>
   );
 }
 
 export default function ArtifactsPage() {
   // The static page has no address to read: the browser fills it in.
   return (
-    <div className="mx-auto max-w-7xl pb-10">
-      <Suspense fallback={<PageHeader title="Artifacts" description={DESCRIPTION} />}>
-        <Artifacts />
-      </Suspense>
-    </div>
+    <Suspense fallback={<div className="mx-auto max-w-[96rem]"><PageHeader title="Artifacts" description={DESCRIPTION} /></div>}>
+      <Artifacts />
+    </Suspense>
   );
 }

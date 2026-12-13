@@ -342,6 +342,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) **A Demo is a saved Presentation kept as an Artifact.** A stopped Presentation can be saved from the presenter bar as an Artifact of Kind demo that carries the presented Version's files and replays with a timeline and Chapters on the dashboard and through a Public link, in the Version limits.
 - [ADR 0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) **Presentation visitors share their pointers and pings through the person's device.** During a Presentation every visitor's name, pointer and pings reach the person and the other visitors: visitors send them sealed on their presentation socket, the relay forwards them to the person's device alone, and the device merges them into its sealed stream; they are drawn outside the page and never recorded in Demos. Amends ADR 0418.
 - [ADR 0426](0426-presentation-followers-see-their-own-copy-at-the-persons-place.md) **Presentation followers see their own copy at the person's place; the exact replica is a choice.** A following visitor sees their own live copy at their own size, kept on the person's page with the content at the top of the person's view at the top of theirs, and the person's pointer, Annotations and pins drawn over it outside the page; the scaled replica is the Exact view, chosen or used when the copy cannot show the person's page, and Demos keep neither the place nor the pointer. Amends ADR 0418.
+- [ADR 0427](0427-an-artifacts-full-screen-is-the-dashboards-to-ask-and-falls-back-to-the-window.md) **An Artifact's full screen is the dashboard's to ask for, and falls back to the window.** The dashboard asks for full screen on the box holding an Artifact's frame, its visitors' pointers and the presenter's bar; the desktop app grants it to the dashboard and Agents windows' own page only, and when the browser refuses, has none or leaves the request unanswered for 0.7 seconds, the box fills the window instead.
 
 ### Dashboard and desktop
 
@@ -927,6 +928,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0424](0424-imprints-git-reads-a-repositorys-own-settings-only-from-a-private-copy.md) | 2026-12-13 | Accepted | Imprint's git reads a repository's own settings only from a private copy |
 | [0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) | 2026-12-13 | Accepted | Presentation visitors share their pointers and pings through the person's device |
 | [0426](0426-presentation-followers-see-their-own-copy-at-the-persons-place.md) | 2026-12-13 | Accepted | Presentation followers see their own copy at the person's place; the exact replica is a choice |
+| [0427](0427-an-artifacts-full-screen-is-the-dashboards-to-ask-and-falls-back-to-the-window.md) | 2026-12-13 | Accepted | An Artifact's full screen is the dashboard's to ask for, and falls back to the window |
 
 ## How to write and maintain ADRs
 

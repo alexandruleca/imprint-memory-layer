@@ -23,14 +23,16 @@ function VersionSelect({ label, versions, value, onChange }: {
 }
 
 /** Two Versions of a file side by side as one list of lines: removed, added and
- * the unchanged lines around them. */
-export function CompareDialog({ artifact, shown, workspace, onClose }: {
-  artifact: ArtifactDetail; shown: ArtifactVersion; workspace?: string; onClose: () => void;
+ * the unchanged lines around them. `pair` names the two the person picked;
+ * without it, the shown Version and the one before it. */
+export function CompareDialog({ artifact, shown, pair, workspace, onClose }: {
+  artifact: ArtifactDetail; shown: ArtifactVersion; pair?: { before: string; after: string }; workspace?: string; onClose: () => void;
 }) {
   const versions = artifact.versions.filter((v) => !v.pruned);
   const at = versions.findIndex((v) => v.id === shown.id);
-  const [after, setAfter] = useState(shown.pruned ? versions[0].id : shown.id);
-  const [before, setBefore] = useState(versions[Math.min(Math.max(at, 0) + 1, versions.length - 1)].id);
+  const kept = (id?: string) => (id && versions.some((v) => v.id === id) ? id : undefined);
+  const [after, setAfter] = useState(kept(pair?.after) ?? (shown.pruned ? versions[0].id : shown.id));
+  const [before, setBefore] = useState(kept(pair?.before) ?? versions[Math.min(Math.max(at, 0) + 1, versions.length - 1)].id);
   const older = versions.find((v) => v.id === before)!;
   const newer = versions.find((v) => v.id === after)!;
   const paths = useMemo(() => [...new Set([...newer.files, ...older.files].map((f) => f.path))], [older, newer]);
