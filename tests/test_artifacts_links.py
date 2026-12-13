@@ -427,6 +427,29 @@ class ShareHostTests(LinksTestCase):
         self.assertIsNone(host)
         self.assertIn('did not answer', why)
 
+    def test_a_relay_behind_cloudflare_is_asked_as_imprint_not_as_pythons_default_client(self):
+        # Cloudflare's Browser Integrity Check, on by default, answers 403
+        # "error code: 1010" to Python-urllib's signature, before the relay.
+        class Cloudflare(BaseHTTPRequestHandler):
+            def do_GET(self):
+                agent = self.headers.get('User-Agent', '')
+                refused = not agent or agent.startswith('Python-urllib')
+                payload = b'error code: 1010' if refused else json.dumps({'public_links': HOST}).encode()
+                self.send_response(403 if refused else 200)
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Cloudflare)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        host, why, answered, _ = links._asked(f'http://127.0.0.1:{server.server_address[1]}/health')
+        self.assertEqual((host, why, answered), (HOST, '', True))
+
 
 TOKEN = 'q5Yv3Jx2mWnR8sKdT0bLhPzA7uEgC1oFiN4yVwX6eQ9'
 OTHER_TOKEN = 'Zk8_Ue2-Wq5Lr1Xc9Vb3Nm7Ah0Sd4Fg6Jh2Kl8Pt1Qy'

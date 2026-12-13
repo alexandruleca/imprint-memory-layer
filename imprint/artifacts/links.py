@@ -44,6 +44,9 @@ HOST_RETRY = 30.0
 # visitor learns it ended rather than that its device is offline.
 ENDED_ANSWERED = 86400.0
 HEALTH_TIMEOUT = 5.0
+# Cloudflare's Browser Integrity Check, on by default, refuses Python-urllib's
+# own User-Agent with 403 (error 1010) before the request reaches the relay.
+HEALTH_USER_AGENT = 'imprint/1.0'
 
 # A share host as a relay reports it and a link event carries it: a
 # lower-case DNS name of at least two labels, or localhost for a relay on
@@ -117,7 +120,7 @@ def _asked(url: str) -> tuple[str | None, str, bool, str]:
     relay answered at all, and who may share through it: ``token`` when only
     holders of its operator's tokens may (ADR 0413), else ``open``."""
     try:
-        request = urllib.request.Request(url, headers={'Accept': 'application/json'})
+        request = urllib.request.Request(url, headers={'Accept': 'application/json', 'User-Agent': HEALTH_USER_AGENT})
         with urllib.request.urlopen(request, timeout=HEALTH_TIMEOUT) as response:  # noqa: S310 - a relay the person paired through
             body = json.loads(response.read(64 * 1024))
     except (OSError, ValueError, http.client.HTTPException) as error:
