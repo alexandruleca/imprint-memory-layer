@@ -170,7 +170,7 @@ Visitors who join later get the page as it is now, not from the start.
 A visitor can switch **Follow** off to look around their own copy, and sees which heading you are at.
 When you follow a link to another page of the Version, visitors follow you there, with that page's Annotations; the bar names the page.
 Comments are pinned to the page the Version opens on, so they show, and Comment mode works, only there.
-A site outside the Version that you open in the frame is not presented: the bar says so, and visitors keep seeing the last page of the Version you showed until you come back.
+A site outside the Version that you open in the frame is not presented, nor is a file of the Version that is no page or another Artifact's page: the bar says so, the frame's page gets none of your Annotations or Comment pins, and visitors keep seeing the last page of the Version you showed until you come back.
 
 Nothing Imprint adds to the page, such as Comment pins and Annotation markers, is recorded: visitors see the Annotations and pins drawn by their own viewer.
 The stream is sealed with the link's key before it leaves your device, so the relay passes on what it cannot read ([public link channels](public-link-channels.md)).
