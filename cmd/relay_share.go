@@ -169,6 +169,8 @@ type shareRelay struct {
 	access *shareAccess
 	// The links the operator took down, or nil (ADR 0414).
 	blocks *shareBlocks
+	// The instances this relay acts as one with, or nil (ADR 0415).
+	cluster *relayCluster
 
 	mu        sync.Mutex
 	providers map[*shareProvider]struct{}
@@ -263,7 +265,7 @@ func (s *shareRelay) handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&
 			(r.URL.Path == shareProviderPath || strings.HasPrefix(r.URL.Path, shareProviderPath+"/")) {
-			if r.URL.Path != shareProviderPath {
+			if r.URL.Path != shareProviderPath || relayFromPeer(r) {
 				http.NotFound(w, r)
 				return
 			}
@@ -275,8 +277,74 @@ func (s *shareRelay) handler(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if c := s.cluster; c != nil && valid && s.routeElsewhere(w, r, c, name) {
+			return
+		}
 		s.serveName(w, r, name, valid)
 	})
+}
+
+// routeElsewhere sends a request on a link's names to where it is served,
+// among several instances (ADR 0415), and says whether it did: every route
+// on those names, whatever it is, goes to the link's home, which serves it
+// when a device announced the link here or none did anywhere, and otherwise
+// forwards it to an instance where one did. A link the block list names is
+// served where its visitor arrived, as without instances (ADR 0414).
+func (s *shareRelay) routeElsewhere(w http.ResponseWriter, r *http.Request, c *relayCluster, name shareName) bool {
+	route := relayRouteOf(r)
+	if route == relayRouteHolder || s.takenDown(name.id) {
+		return false
+	}
+	// When an instance cannot be reached, it is left out and the next in
+	// line is tried; anything else is served here.
+	again := func(w http.ResponseWriter, r *http.Request, unreachable bool) {
+		if unreachable && s.routeElsewhere(w, r, c, name) {
+			return
+		}
+		s.serveName(w, r, name, true)
+	}
+	client := relayClientAddress(r)
+	if route == "" {
+		if home := c.linkHome(name.id); home != "" {
+			c.forward(w, r, &relayForwarding{addr: home, route: relayRouteHome, client: client, fallback: again})
+			return true
+		}
+	}
+	if s.announces(name.id) {
+		return false
+	}
+	holder := c.linkHolder(name.id)
+	if holder == "" {
+		return false
+	}
+	c.forward(w, r, &relayForwarding{addr: holder, route: relayRouteHolder, client: client, fallback: again})
+	return true
+}
+
+// clusterChanged tells the instances this relay acts as one with that the
+// links announced here changed.
+func (s *shareRelay) clusterChanged() {
+	if s.cluster != nil {
+		s.cluster.changed()
+	}
+}
+
+// announces says whether a device connected here announced link id.
+func (s *shareRelay) announces(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.announced[id]) > 0
+}
+
+// announcedLinks is every link a device connected here announced.
+func (s *shareRelay) announcedLinks() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids := make([]string, 0, len(s.announced))
+	for id := range s.announced {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // nameOf reads the Host header: share is whether it is under the share host,
@@ -729,6 +797,8 @@ func (s *shareRelay) serveProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(4 + shareChunkLimit)
+	// A drain closes it with 1012, and the device connects again at once.
+	defer relayUntrack(relayTrack(conn, nil))
 	p := &shareProvider{conn: conn, token: token, links: make(map[string]struct{}), gets: make(map[uint32]*shareRequest)}
 	if !s.join(p) {
 		s.dropProvider(p)
@@ -879,6 +949,8 @@ func (s *shareRelay) command(p *shareProvider, data []byte) string {
 		if problem != "" {
 			return problem
 		}
+		// Among several instances, the links' homes learn where they are.
+		defer s.clusterChanged()
 		if c.Type == "withdraw" {
 			s.withdraw(p, ids)
 			return ""
@@ -973,6 +1045,7 @@ func (s *shareRelay) dropProvider(p *shareProvider) {
 	s.mu.Lock()
 	p.gone = true
 	delete(s.providers, p)
+	links := len(p.links)
 	for id := range p.links {
 		s.unannounce(p, id)
 	}
@@ -981,6 +1054,9 @@ func (s *shareRelay) dropProvider(p *shareProvider) {
 		gets = append(gets, req)
 	}
 	s.mu.Unlock()
+	if links > 0 {
+		s.clusterChanged()
+	}
 	for _, req := range gets {
 		// A request the device ended is written out whole.
 		if !req.ended.Load() {
