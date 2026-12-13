@@ -7,8 +7,8 @@ for the link, and the link's id is derived from it, so only a holder of the
 proof can announce the link to the relay.
 
 The packed Version is a 4-byte big-endian header length, a UTF-8 JSON
-header {format, title, kind, number, entry, expires_at, files} and the
-files' bytes in the header's order. The bundle is ``MAGIC``, a random
+header {format, title, kind, number, version, entry, expires_at, files} and
+the files' bytes in the header's order. The bundle is ``MAGIC``, a random
 8-byte nonce prefix and the packed bytes in 65,536-byte chunks, each sealed
 with AES-256-GCM under the key, its nonce the prefix and the chunk's 4-byte
 big-endian number, its additional data ``0x01`` for the last chunk and
@@ -117,8 +117,9 @@ def pack(state: dict, version: dict | str, workspace: str | None, expires_at: in
             media = F.media_type(item['path'])
         entries.append({'path': item['path'], 'type': media, 'size': len(data), 'sha256': item['sha256']})
         contents.append(data)
+    # The Version's id names it in a visitor's Comments (ADR 0417).
     header = {'format': FORMAT, 'title': state['title'], 'kind': found['kind'], 'number': found['number'],
-              'entry': found['entry'], 'expires_at': expires_at, 'files': entries}
+              'version': found['id'], 'entry': found['entry'], 'expires_at': expires_at, 'files': entries}
     shown = next((data for item, data in zip(found['files'], contents) if item['path'] == found['entry']), b'')
     page = render.view(found['kind'], found['entry'], shown, state['title'])
     if page is not None:
