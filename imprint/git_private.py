@@ -1,4 +1,4 @@
-"""Imprint's git reads a repository's own settings only from a private copy (ADR 0422).
+"""Imprint's git reads a repository's own settings only from a private copy (ADR 0424).
 
 git reads a repository's settings again in every process it starts, so a
 program those settings gain while a command runs would escape any
@@ -632,7 +632,7 @@ def ensure(key: str, distro: str | None, check: Callable[[], None]) -> None:
         except (CheckFailed, Refused, OSError, subprocess.SubprocessError) as failure:
             message = (f"Imprint's git stopped: {describe(key, distro)} failed Imprint's check that it can keep "
                        f"a repository's own settings out of Imprint's git commands ({failure}). Imprint runs none "
-                       "of them with it until it is updated or replaced (ADR 0422).")
+                       "of them with it until it is updated or replaced (ADR 0424).")
             _checks[place] = (False, time.time(), message)
             record_failure(distro, key, message)
             raise Unavailable(message) from None

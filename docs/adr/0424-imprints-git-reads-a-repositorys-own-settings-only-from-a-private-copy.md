@@ -1,5 +1,5 @@
 ---
-title: ADR 0422 — Imprint's git reads a repository's own settings only from a private copy
+title: ADR 0424 — Imprint's git reads a repository's own settings only from a private copy
 description: Every git command Imprint runs in a repository that could start a program takes the repository's own settings from a copy Imprint makes from one read, holding only settings that describe the repository's data, in a folder of Imprint's own that git uses as the repository's common git folder; no git process of the command opens the repository's settings files, so a program they gain while it runs cannot start. Imprint first checks each git it uses this way and refuses these commands with one that fails, and a folder that holds anything else after a command is kept and the command fails.
 ---
 

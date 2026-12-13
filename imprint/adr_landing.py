@@ -44,7 +44,7 @@ def _plain(path: str, *args: str, env: dict | None = None,
 
 
 def _native_private(path: str, args, listing: bytes) -> git_private.Private | None:
-    """The private settings folder ``args`` run in, on this machine (ADR 0422)."""
+    """The private settings folder ``args`` run in, on this machine (ADR 0424)."""
     if git_isolation.subcommand(args) in ('clone', 'init'):
         return None
     common = git_private.common_dir(path, distro=None, runtime=Path)
@@ -85,7 +85,7 @@ def configure(command, error: type[Exception], network=None, private=None) -> No
     Windows runtime). ``network(path)`` gives the SSH and askpass variables
     git inherits there, None for this process's own (ADRs 0422, 0423).
     ``private(path, args, listing)`` gives the private settings folder a
-    command runs in there (ADR 0422)."""
+    command runs in there (ADR 0424)."""
     global _command, _error, _network, _private
     _command, _error, _network = command, error, network
     _private = private or _native_private
@@ -563,7 +563,7 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
     args = git_isolation.out_of_submodules(args)
     private = None
     if git_isolation.needs_drivers_off(args):
-        # The repository's own settings only from a private copy (ADR 0422), and
+        # The repository's own settings only from a private copy (ADR 0424), and
         # no merge driver, filter or diff program they define (ADR 0387).
         _, listing = _git(path, *git_isolation.DRIVERS_QUERY, ok=(0, 1))
 

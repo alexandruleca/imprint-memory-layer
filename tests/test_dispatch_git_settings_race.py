@@ -1,7 +1,7 @@
 """A program a repository's own settings gain while Imprint's git command
 runs never runs, and neither does an upload program they name on a git that
 ignores ``GIT_NO_LAZY_FETCH``: the command reads the repository's settings
-only from Imprint's private copy (ADR 0422).
+only from Imprint's private copy (ADR 0424).
 
 The settings are written right after Imprint's own read of them, so each
 command meets them every time; nothing here depends on timing."""

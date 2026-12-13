@@ -37,7 +37,7 @@ STOPGAP_DUE = 'stopgap_due'
 # Landed work waits for a release that a green base commit could carry (ADR 0332).
 RELEASE_DUE = releases.RELEASE_DUE
 # Imprint's git stopped: a git failed the check of its private settings folder,
-# or a folder was kept after a command (ADR 0422).
+# or a folder was kept after a command (ADR 0424).
 GIT_ISOLATION = 'git_isolation'
 
 KINDS = (PASS_OVER, FAILURES, SWITCH_OFF, NOT_LANDED, DEPLOY_CONFLICTS, CI_FAILED, PR_CI_FAILED, BASE_FLAKE,
@@ -200,7 +200,7 @@ def _git_isolation(*, now: float, workspace: str) -> list[dict]:
     """Imprint's git on this device: a git that failed the check of the
     private settings folder, which runs none of the commands that read a
     repository's settings, and folders kept after a command, while they are
-    there (ADR 0422). Shown whatever the thresholds; no Mend session can
+    there (ADR 0424). Shown whatever the thresholds; no Mend session can
     change git."""
     from .. import git_private
     device = current()

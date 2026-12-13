@@ -132,7 +132,7 @@ def command(path: str, *args: str, env: dict | None = None,
     explicit ``--git-dir`` and ``--work-tree`` after the link is checked
     (ADR 0371); a main checkout keeps ``git -C <folder>``. ``private``: the
     command runs in that private settings folder (``git_private.run``),
-    which inside a WSL distribution the command line itself makes (ADR 0422)."""
+    which inside a WSL distribution the command line itself makes (ADR 0424)."""
     distro, where = location(path)
     try:
         isolated = isolation.prefix(windows=False if distro else None)
@@ -293,7 +293,7 @@ def private_for(path: str, args, listing: bytes) -> git_private.Private | None:
     """The private settings folder ``args`` run in where ``path`` lives,
     from ``listing`` (``DRIVERS_QUERY``'s output there); None for a clone or
     init, and where no repository is. GitError when git there failed
-    Imprint's check (ADR 0422)."""
+    Imprint's check (ADR 0424)."""
     if isolation.subcommand(args) in ('clone', 'init'):
         return None
     distro, where = location(path)
@@ -359,7 +359,7 @@ def inherited_network(path: str) -> dict[str, str] | None:
 def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str], bytes,
                                                                 git_private.Private | None]:
     """The private settings folder ``args`` run in (``private_for``; ADR
-    0422), and git's environment settings that also replace the merge
+    0424), and git's environment settings that also replace the merge
     drivers, filters and diff programs the repository's own settings define,
     and keep a status it starts out of submodules (ADR 0387). GitError when
     they cannot be read, or cannot be passed to git exactly, or git failed

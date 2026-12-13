@@ -280,7 +280,7 @@ def needs_drivers_off(args) -> bool:
 def _lists_worktrees(args) -> bool:
     """Whether a ``worktree`` command is ``worktree list``, which reads each
     worktree's HEAD and starts nothing; a private settings folder would
-    stand in its listing for the main worktree's path (ADR 0422)."""
+    stand in its listing for the main worktree's path (ADR 0424)."""
     args = tuple(args)
     at = _subcommand_at(args) or 0
     return next((arg for arg in args[at + 1:] if not arg.startswith('-')), None) == 'list'

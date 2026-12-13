@@ -1,7 +1,7 @@
 """Imprint's git takes a repository's own settings only from a private copy
 in a folder of its own, after checking that the git that runs it keeps refs
 in the repository; a folder that holds anything else afterwards is kept and
-the command fails (ADR 0422)."""
+the command fails (ADR 0424)."""
 
 import os
 import shutil

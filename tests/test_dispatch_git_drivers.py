@@ -315,7 +315,7 @@ class DriverTests(unittest.TestCase):
     def test_only_add_makes_a_worktree(self):
         """Every worktree Imprint makes goes through ``worktrees.add``, but
         the one its check of a git makes in a throwaway repository of its own
-        (``git_private.self_check``, ADR 0422)."""
+        (``git_private.self_check``, ADR 0424)."""
         package = Path(worktrees.__file__).resolve().parents[1]
         found = [f'{path.relative_to(package).as_posix()}:{number}' for path in package.rglob('*.py')
                  if path.name != 'git_private.py'

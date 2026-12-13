@@ -346,7 +346,7 @@ def left_elsewhere(state: dict, workspace: str) -> str | None:
 
 # Symptoms no Mend session can mend: a git that cannot keep a repository's
 # settings out of Imprint's git, or a folder it kept, waits for the person
-# (ADR 0422). symptoms.GIT_ISOLATION, named here since symptoms imports this
+# (ADR 0424). symptoms.GIT_ISOLATION, named here since symptoms imports this
 # module through the loop.
 NOT_MENDED = frozenset({'git_isolation'})
 
