@@ -104,6 +104,17 @@ class CopyTests(unittest.TestCase):
             'user.email=w@example.com', 'gc.auto=0', 'maintenance.auto=false', 'rerere.enabled=false',
             'branch.autosetupmerge=false'])
 
+    def test_a_promisor_remote_without_a_filter_gets_the_one_gits_lazy_fetch_records(self):
+        listing = self.listing(
+            ('local', 'extensions.partialclone\nfirst'), ('local', 'remote.first.url\n/x'),
+            ('local', 'remote.sec.ond.promisor'), ('local', 'remote.filtered.promisor\ntrue'),
+            ('local', 'remote.filtered.partialclonefilter\ntree:0'), ('global', 'remote.persons.promisor\nyes'),
+            ('global', 'remote.persons.partialclonefilter\nblob:limit=1k'), ('local', 'remote.off.promisor\nfalse'))
+        found = self.read(git_private.settings_copy(listing))
+        self.assertEqual([line for line in found if 'partialclonefilter' in line], [
+            'remote.filtered.partialclonefilter=tree:0', 'remote.first.partialclonefilter=blob:none',
+            'remote.sec.ond.partialclonefilter=blob:none'])
+
     def test_values_and_names_come_back_from_the_copy_byte_for_byte(self):
         odd = 'a "quoted" \\ back\\slash\ttab\nline  '
         listing = self.listing(('local', f'remote.we"ird\\name.url\n{odd}'), ('local', 'core.bare'),
@@ -236,7 +247,7 @@ class FolderTests(Repository):
         self.assertEqual(sh(worktree, 'rev-parse', 'HEAD'), commit)
         self.assertEqual(Path(sh(worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir')),
                          self.repo / '.git')
-        self.assertIn(str(worktree), sh(self.repo, 'worktree', 'list'))
+        self.assertIn(worktree.as_posix(), sh(self.repo, 'worktree', 'list'))
         code, out, err = git.result(str(worktree), 'merge', '--no-ff', '--no-edit', 'dev')
         self.assertNotEqual(code, 0)
         self.assertIn('CONFLICT', out + err)
@@ -263,6 +274,20 @@ class FolderTests(Repository):
         self.assertEqual(code, 0, out + err)
         self.assertEqual((clone / 'f.txt').read_text(), 'task\n')
         self.assertEqual(self.runs(), [])
+        self.assertEqual(self.folders(), [])
+
+    def test_a_promisor_with_no_filter_recorded_fetches_and_writes_nothing_in_the_folder(self):
+        """git's own fetch of a missing object first records its filter for a
+        promisor remote that has none, a settings write: the copy holds it."""
+        source = self.root / 'source.git'
+        sh(self.root, 'clone', '-q', '--bare', str(self.repo), str(source))
+        sh(source, 'config', 'uploadpack.allowFilter', 'true')
+        clone = self.root / 'clone'
+        sh(self.root, 'clone', '-q', '--filter=blob:none', '--no-checkout', '-b', 'dev', source.as_uri(), str(clone))
+        sh(clone, 'config', '--unset', 'remote.origin.partialclonefilter')
+        git.run(str(clone), 'reset', '-q', '--hard')
+        self.assertEqual((clone / 'f.txt').read_text(), 'dev\n')
+        self.assertEqual(sh(clone, 'config', '--get-all', 'remote.origin.partialclonefilter', check=False), '')
         self.assertEqual(self.folders(), [])
 
 

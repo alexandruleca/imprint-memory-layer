@@ -89,6 +89,11 @@ _REMOTE = frozenset({'url', 'pushurl', 'fetch', 'push', 'tagopt', 'mirror', 'pru
                      'skipdefaultupdate', 'skipfetchall', 'followremotehead', 'serveroption'})
 # http settings carry no program; these two read and write a file of cookies.
 _HTTP_LEFT_OUT = frozenset({'cookiefile', 'savecookies'})
+# git's own fetch of a missing object asks for no blobs, and first records
+# that filter in the repository's settings for a promisor remote that has
+# none: a settings write, which the private folder refuses. The copy records
+# it for such a remote, as that fetch would.
+LAZY_FILTER = 'blob:none'
 # Imprint's own: nothing runs after a command (gc, maintenance), no
 # recorded resolution replays into a merge, and no branch a command makes
 # gains an upstream, which would be a settings write into the folder.
@@ -182,15 +187,35 @@ def settings_copy(listing: bytes) -> bytes:
     worktree) settings in ``listing`` (``DRIVERS_QUERY``'s output, includes
     already resolved) that ``kept`` keeps, in the order git read them, then
     Imprint's own (``OWN``)."""
+    entries = _parsed(listing)
     lines = []
-    for scope, key, value in _parsed(listing):
+    for scope, key, value in entries:
         if scope not in ('local', 'worktree') or not kept(key):
             continue
         section, _, rest = key.partition('.')
         subsection, _, variable = rest.rpartition('.')
         lines.append(_line(section, subsection if '.' in rest else None, variable, value))
+    lines.extend(_line('remote', name, 'partialclonefilter', LAZY_FILTER) for name in _filterless_promisors(entries))
     lines.extend(_line(section, subsection, variable, value) for section, subsection, variable, value in OWN)
     return ''.join(lines).encode('utf-8', 'surrogateescape')
+
+
+def _filterless_promisors(entries) -> list[str]:
+    """Promisor remotes, in any scope, with no filter in any: the one
+    ``extensions.partialClone`` names and those whose ``promisor`` is true."""
+    promisors, filtered = [], set()
+    for _, key, value in entries:
+        if key == 'extensions.partialclone' and value:
+            promisors.append(value)
+        elif key.startswith('remote.') and key.endswith('.promisor') and _true(value):
+            promisors.append(key[len('remote.'):-len('.promisor')])
+        elif key.startswith('remote.') and key.endswith('.partialclonefilter'):
+            filtered.add(key[len('remote.'):-len('.partialclonefilter')])
+    return [name for name in dict.fromkeys(promisors) if name not in filtered]
+
+
+def _true(value: str | None) -> bool:
+    return value is None or value.strip().lower() in ('true', 'yes', 'on', '1')
 
 
 def uses_lfs(listing: bytes) -> bool:
