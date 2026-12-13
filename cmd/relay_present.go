@@ -27,9 +27,11 @@ package cmd
 // Each visitor has a bounded queue: one who falls a queue behind is closed
 // with 1013 and reconnects to a fresh key batch, so it never stalls the
 // device or the others. Every queue of the instance, visitors' and those
-// held for links' homes, draws on one pool of presentPoolDefault bytes:
-// when it is full, the queue furthest behind is cut the same way. A link takes --presentation-visitors visitors (50 by
-// default); one more is refused with HTTP 503. A Presentation ends when its
+// held for links' homes, draws on one pool of presentPoolDefault bytes, a
+// piece that many visitors wait for counted once: when it is full, the
+// queue furthest behind is cut the same way. A link takes
+// --presentation-visitors visitors (50 by default); one more is refused
+// with HTTP 503. A Presentation ends when its
 // device stops it, when the link ends (the device withdraws it, or the
 // operator takes it down: its visitors are then closed) or when the device's
 // connection is lost. The relay tells the device only of an end it did not
@@ -139,8 +141,8 @@ type presentVisitor struct {
 	waiting bool
 
 	qmu   sync.Mutex
-	queue [][]byte
-	held  int64
+	queue []*presentPiece
+	held  int64 // what its queue holds, shared pieces counted in full
 	// Set when the visitor is to be closed once what is queued is written:
 	// with 1013 when it fell behind (its queue dropped), or after the
 	// operator took the link down.
@@ -425,7 +427,7 @@ func (s *shareRelay) startChannel(src presentSource, id string) {
 	for v := range ch.visitors {
 		v.waiting = true
 		if !was {
-			v.push(presentStateMessage(true), s.presentQueue)
+			v.push(newPresentPiece(presentStateMessage(true)), s.presentQueue)
 		}
 	}
 	ch.tellCount = true
@@ -438,7 +440,7 @@ func (s *shareRelay) startChannel(src presentSource, id string) {
 // fanOut passes one piece from src to link id's visitors, without waiting
 // for any of them.
 func (s *shareRelay) fanOut(src presentSource, id string, key, more bool, data string) {
-	message := presentFrameMessage(key, more, data)
+	message := newPresentPiece(presentFrameMessage(key, more, data))
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	ch := s.channels[id]
@@ -475,8 +477,8 @@ func (s *shareRelay) endLocked(ch *presentChannel, reason string) {
 		ch.due = nil
 	}
 	for v := range ch.visitors {
-		v.push(presentEndMessage(reason), s.presentQueue)
-		v.push(presentStateMessage(false), s.presentQueue)
+		v.push(newPresentPiece(presentEndMessage(reason)), s.presentQueue)
+		v.push(newPresentPiece(presentStateMessage(false)), s.presentQueue)
 	}
 	s.forgetLocked(ch)
 }
@@ -690,7 +692,7 @@ func (s *shareRelay) joinVisitor(v *presentVisitor) {
 	ch.visitors[v] = struct{}{}
 	v.pool.add(v)
 	v.waiting = true
-	v.push(presentStateMessage(ch.source != nil), s.presentQueue)
+	v.push(newPresentPiece(presentStateMessage(ch.source != nil)), s.presentQueue)
 	if ch.source != nil {
 		ch.tellCount = true
 		s.kickLocked(ch)
@@ -747,8 +749,7 @@ func (s *shareRelay) watchHomes() {
 func (s *shareRelay) leaveVisitor(v *presentVisitor) {
 	v.pool.remove(v)
 	v.qmu.Lock()
-	v.pool.release(v.held) // what a visitor that left did not take
-	v.queue, v.held = nil, 0
+	v.dropLocked() // what a visitor that left did not take
 	if v.closeCode == 0 {
 		v.closeCode = websocket.StatusNormalClosure
 	}
@@ -766,38 +767,44 @@ func (s *shareRelay) leaveVisitor(v *presentVisitor) {
 	}
 }
 
-// push queues message for the visitor without waiting. One whose queue
+// push queues piece for the visitor without waiting. One whose queue
 // would pass limit is cut: its queue is dropped and it is closed with 1013.
-func (v *presentVisitor) push(message []byte, limit int64) {
-	cost := int64(len(message)) + presentQueueOverhead
-	if !v.pool.charge(v, cost) {
+func (v *presentVisitor) push(piece *presentPiece, limit int64) {
+	if !piece.hold(v.pool, v) {
 		v.cut() // the pool is full, and this visitor is the furthest behind
 		return
 	}
 	v.qmu.Lock()
 	if v.closeCode != 0 {
 		v.qmu.Unlock()
-		v.pool.release(cost)
+		piece.drop(v.pool)
 		return
 	}
-	if v.held+cost > limit {
-		v.pool.release(v.held + cost)
-		v.queue, v.held = nil, 0
+	if v.held+piece.cost > limit {
+		v.dropLocked()
+		piece.drop(v.pool)
 		v.closeCode, v.closeReason = websocket.StatusTryAgainLater, presentBehindReason
 	} else {
-		v.queue = append(v.queue, message)
-		v.held += cost
+		v.queue = append(v.queue, piece)
+		v.held += piece.cost
 	}
 	v.qmu.Unlock()
 	v.signal()
+}
+
+// dropLocked lets go of everything the visitor's queue holds.
+func (v *presentVisitor) dropLocked() {
+	for _, piece := range v.queue {
+		piece.drop(v.pool)
+	}
+	v.queue, v.held = nil, 0
 }
 
 // closeNow drops what waits for the visitor and closes it with code.
 func (v *presentVisitor) closeNow(code websocket.StatusCode, reason string) {
 	v.qmu.Lock()
 	if v.closeCode == 0 {
-		v.pool.release(v.held)
-		v.queue, v.held = nil, 0
+		v.dropLocked()
 		v.closeCode, v.closeReason = code, reason
 	}
 	v.qmu.Unlock()
@@ -840,12 +847,12 @@ func (v *presentVisitor) take() (message []byte, code websocket.StatusCode, reas
 	v.qmu.Lock()
 	defer v.qmu.Unlock()
 	if len(v.queue) > 0 {
-		message = v.queue[0]
+		piece := v.queue[0]
 		v.queue[0] = nil
 		v.queue = v.queue[1:]
-		v.held -= int64(len(message)) + presentQueueOverhead
-		v.pool.release(int64(len(message)) + presentQueueOverhead)
-		return message, 0, ""
+		v.held -= piece.cost
+		piece.drop(v.pool)
+		return piece.data, 0, ""
 	}
 	return nil, v.closeCode, v.closeReason
 }
@@ -1219,6 +1226,44 @@ type presentPool struct {
 
 	mu     sync.Mutex
 	queues map[presentHolder]struct{}
+}
+
+// presentPiece is a message queued for one or more visitors: fanOut queues
+// one piece for every visitor of a link. The pool holds its bytes once,
+// however many queues wait for it, from the first queue that takes it until
+// the last lets it go; each visitor still counts it in full against its own
+// queue, by which it falls behind.
+type presentPiece struct {
+	data []byte
+	cost int64
+	refs atomic.Int64 // the queues holding it
+}
+
+func newPresentPiece(data []byte) *presentPiece {
+	return &presentPiece{data: data, cost: int64(len(data)) + presentQueueOverhead}
+}
+
+// hold takes the piece into q's queue, charging the pool when no other
+// queue holds it; false when the pool has no room and q is the furthest
+// behind. A piece is only ever taken from one goroutine at a time (fanOut
+// holds shareRelay.pmu), so a first hold races only with drops, which
+// cannot reach a piece nobody holds.
+func (p *presentPiece) hold(pool *presentPool, q presentHolder) bool {
+	if p.refs.Add(1) > 1 {
+		return true
+	}
+	if pool.charge(q, p.cost) {
+		return true
+	}
+	p.refs.Add(-1)
+	return false
+}
+
+// drop lets the piece go from one queue; the last gives its bytes back.
+func (p *presentPiece) drop(pool *presentPool) {
+	if p.refs.Add(-1) == 0 {
+		pool.release(p.cost)
+	}
 }
 
 // presentHolder is a queue that draws on the pool.
