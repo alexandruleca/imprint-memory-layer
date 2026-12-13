@@ -1937,6 +1937,9 @@ export type ArtifactCard = {
   id: string; title: string; description: string; kind: ArtifactKind; project: string | null; tags: string[];
   pinned: boolean; created_at: number; updated_at: number; number: number; latest: string;
   by: ArtifactAuthor; created_by: ArtifactAuthor; thumbnail: boolean; link: string;
+  /** What waits on it at a glance: the latest Version's note, its open Comments, its live
+   * Public links and the Demos on this device that replay one of its Versions. */
+  latest_note?: string; comments_open?: number; links_live?: number; demos?: number;
 };
 export type ArtifactVersion = {
   id: string; number: number; note: string; at: number; by: ArtifactAuthor; task: string | null; kind: ArtifactKind;

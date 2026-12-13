@@ -78,7 +78,8 @@ async function mockArtifacts(page: Page) {
     detailFails: false, detailFailures: 0, addressesFail: false,
   };
   const cards = [
-    card('A-plans', 'Pricing page', { pinned: true, thumbnail: true, number: 3, latest: 'v3a', updated_at: now - 7200 }),
+    card('A-plans', 'Pricing page', { pinned: true, thumbnail: true, number: 3, latest: 'v3a', updated_at: now - 7200,
+      latest_note: 'Darker header', comments_open: 2, links_live: 1, demos: 1 }),
     card('A-notes', 'Launch notes', { kind: 'document', project: 'launch', updated_at: now - 60, by: peer }),
     card('A-flow', 'Checkout flow', { kind: 'diagram', updated_at: now - 600 }),
     card('A-icon', 'Logo', { kind: 'svg', updated_at: now - 900 }),
@@ -643,6 +644,33 @@ test('the cached Artifact never holds a Public link\'s address, even when a POST
     expect(shown[i]).not.toHaveProperty('created');
     for (const link of shown[i].links ?? []) expect(link).not.toHaveProperty('url');
   }
+});
+
+test('the library is a gallery or a list, as the person last chose in this browser, and each says what waits on it', async ({ page }) => {
+  const state = await mockArtifacts(page);
+  await page.goto('/artifacts/');
+  const list = page.getByRole('list', { name: 'Artifacts' });
+  await expect(list).toHaveAttribute('data-density', 'gallery');
+  const gallery = page.getByRole('button', { name: 'Gallery' });
+  const rows = page.getByRole('button', { name: 'List' });
+  await expect(gallery).toHaveAttribute('aria-pressed', 'true');
+  const pricing = list.getByRole('link', { name: 'Pricing page' });
+  await expect(pricing).toContainText('v3 · Darker header');
+  await expect(pricing.getByText('2 open Comments')).toBeAttached();
+  await expect(pricing.getByText('1 live Public link')).toBeAttached();
+  await expect(pricing.getByText('1 Demo', { exact: true })).toBeAttached();
+  await expect(list.getByRole('link', { name: 'Launch notes' }).locator('[data-signal]')).toHaveCount(0);
+
+  await rows.click();
+  await expect(list).toHaveAttribute('data-density', 'list');
+  await expect(rows).toHaveAttribute('aria-pressed', 'true');
+  await expect(list.getByRole('link')).toHaveCount(5);
+  await expect(pricing.locator('[data-signal]')).toHaveCount(3);
+  await page.reload();
+  await expect(page.getByRole('list', { name: 'Artifacts' })).toHaveAttribute('data-density', 'list');
+  await page.getByRole('button', { name: 'Gallery' }).click();
+  await expect(page.getByRole('list', { name: 'Artifacts' })).toHaveAttribute('data-density', 'gallery');
+  expect(state.library.length).toBeGreaterThan(0);
 });
 
 /** Waits until the dialog has taken the focus, as it does a frame after it shows. */
