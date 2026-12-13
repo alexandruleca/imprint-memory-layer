@@ -508,6 +508,17 @@
     // pin tool there answers.
     let pinWaiting = true;
     let placePending = false;
+    // The page put in noTool when its pin tool did not answer in time, until
+    // it answers late or another page opens.
+    let gaveUp = null;
+    // The person's place last put at the top of the copy (its key), and
+    // whether the pin tool holds a place there now: a key batch, which comes
+    // whenever anyone joins, moves the copy only when the person moved, or
+    // on the first since the Presentation began or this visitor asked for
+    // one (fresh).
+    let applied = '';
+    let holding = false;
+    let fresh = true;
     let ownHeading = '';
     let pinReady = false;
     let pinSeq = 0;
@@ -577,8 +588,26 @@
         return;
       }
       if (!personPlace || personPlace.page !== personPage) return;
+      applied = placeKey(personPlace);
       placePending = !pinReady;
-      if (pinReady) tellPin({type: 'top', pin: personPlace.spot, smooth});
+      if (!pinReady) return;
+      holding = true;
+      tellPin({type: 'top', pin: personPlace.spot, smooth});
+    }
+
+    const placeKey = (at) => (at ? JSON.stringify([at.page, at.spot.type, at.spot.path, at.spot.x, at.spot.y]) : '');
+
+    // placeMoved: the person's place is not the one last put at the top of
+    // the copy, so the person moved since.
+    const placeMoved = () => !!personPlace && placeKey(personPlace) !== applied;
+
+    // letGo ends the pin tool's hold of the person's place once the copy no
+    // longer follows (Follow off, the Exact view, the end), so a page that
+    // changes its layout later does not move the visitor's view.
+    function letGo() {
+      if (!holding) return;
+      holding = false;
+      tellPin({type: 'top', pin: null, smooth: false});
     }
 
     function navigate(path) {
@@ -774,6 +803,7 @@
       const ownOn = presenting && view() === 'copy' && pinReady;
       tellPin({type: 'track', on: ownOn, limit: P.pathLimit(own() || '')});
       if (!ownOn && armed) setArmed(false);
+      if (!presenting || !following || view() !== 'copy') letGo();
     }
 
     function setArmed(on) {
@@ -828,8 +858,14 @@
         pinReady = true;
         pinWaiting = false;
         clearTimeout(pinTimer);
+        // The page given up on answers after all (no other page opened since): it can be followed.
+        if (gaveUp !== null) {
+          noTool.delete(gaveUp);
+          gaveUp = null;
+        }
         track();
         render();
+        redraw();
         if (placePending) keepUp(false);
       } else if (message.type === 'where') {
         const found = pageOf(message.path);
@@ -837,9 +873,12 @@
         if (found === null) return;
         const was = ownFile;
         const moved = found !== ownFile;
+        // A page whose pin tool answers was given up on too soon.
+        const freed = noTool.delete(found);
+        if (gaveUp === found) gaveUp = null;
         ownFile = found;
         ownHeading = heading;
-        if (moved) track();
+        if (moved || freed) track();
         sayWhere();
         // The page opened to follow the person, or the first known: the person's place goes to its top. A page
         // the visitor opened themselves stays theirs until the person moves.
@@ -1413,9 +1452,10 @@
       paceMoves(moves, result.key);
       render();
       redraw();
-      // A new page, or a fresh start: the copy goes there. Between, it moves with the person's place alone, so the
-      // visitor may look around until the person moves.
-      if (turned || result.key) keepUp(false);
+      // A new page, a fresh start or a place the person moved to: the copy goes there. A key batch made because
+      // someone else joined leaves a visitor who looks around where they are, until the person moves.
+      if (turned || (result.key && (fresh || placeMoved()))) keepUp(false);
+      if (result.key) fresh = false;
     }
 
     // paceMoves shows the person's place and pointer as they moved: a key
@@ -1430,7 +1470,8 @@
           if (at !== epoch || !presenting) return;
           if (event.k === 'place') {
             personPlace = {page: event.page, spot: event.spot};
-            keepUp(!key);
+            // A key batch's place is followed, or not, once the whole batch is in (handle).
+            if (!key && placeMoved()) keepUp(true);
           } else {
             personPointer = event.at && {page: event.at.page, spot: event.at.spot};
             redraw();
@@ -1458,6 +1499,9 @@
       epoch += 1;
       navigating = null;
       noTool.clear();
+      gaveUp = null;
+      applied = '';
+      fresh = true;
       comments.clear();
       roster.clear();
       pointers.clear();
@@ -1494,6 +1538,7 @@
       personPointer = null;
       epoch += 1;
       navigating = null;
+      applied = '';
       roster.clear();
       pointers.clear();
       pings.clear();
@@ -1581,6 +1626,7 @@
     // reconnect asks for a fresh key batch: the relay asks the device for
     // one when a visitor joins.
     function reconnect() {
+      fresh = true;
       const ws = socket;
       socket = null;
       forgetMe();
@@ -1646,6 +1692,8 @@
     page.addEventListener('load', () => {
       pinReady = false;
       pinWaiting = true;
+      holding = false;
+      gaveUp = null;
       pinSeq += 1;
       tellPin({type: 'hello', seq: pinSeq});
       clearTimeout(pinTimer);
@@ -1656,6 +1704,7 @@
         // A page opened to follow the person where no pin tool answers is followed in the Exact view.
         if (navigating !== null) {
           noTool.add(navigating);
+          gaveUp = navigating;
           navigating = null;
           if (presenting && following && !replica) {
             openReplica();

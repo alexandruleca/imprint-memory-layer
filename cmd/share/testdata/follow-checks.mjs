@@ -5,9 +5,12 @@
 // kept on the person's page and at their place, with the person's pointer,
 // Annotations, Comment pins and pings drawn over it from the viewer's layer.
 // The Exact view shows the scaled replica and keeps Follow on; a page the
-// copy cannot show falls back to it with a note; a visitor may look around
-// until the person moves; a late visitor lands at the person's place; and no
-// name goes into the copy's frame.
+// copy cannot show falls back to it with a note, until a page whose pin tool
+// answers late answers; a visitor may look around until the person moves,
+// though another visitor joins or they scroll in a way the pin tool cannot
+// see; a page whose body scrolls, not its window, is followed too; a late
+// visitor lands at the person's place; Follow off lets the page's layout
+// change under the visitor; and no name goes into the copy's frame.
 
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -34,6 +37,41 @@ const ABOUT = `<!doctype html>
 </html>
 `;
 
+// A page whose body scrolls rather than its window, as many pages make theirs.
+const SCROLLER = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Scroller</title><style>html, body {height: 100%; overflow-x: hidden} body {margin: 0}
+section {height: 500px; border-top: 1px solid #ccc}</style></head>
+<body>
+${Array.from({length: 10}, (_, i) => `<section><h2>Part ${i + 1}</h2></section>`).join('\n')}
+</body>
+</html>
+`;
+// A page whose pin tool starts late, past the viewer's wait for it, as on a
+// busy page: the page stops the pin tool added to it and adds it again 3 s on.
+const LATE = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Late</title></head>
+<body>
+<script>
+window.__imprintPin = true;
+setTimeout(() => {
+  window.__imprintPin = false;
+  const tool = document.createElement('script');
+  tool.src = '/.imprint/pin.js';
+  tool.dataset.kind = 'page';
+  tool.dataset.comments = 'off';
+  document.body.append(tool);
+}, 3000);
+</script>
+<h1>A busy page</h1>
+<div style="height: 1200px"></div>
+<p id="far">Further down.</p>
+<div style="height: 1200px"></div>
+</body>
+</html>
+`;
+
 // Spots on the recorded page and the second one, in the pin protocol's shape.
 const PRICING = {type: 'element', path: 'section:nth-of-type(2)', x: 0.5, y: 0.05};
 const TIMELINE = {type: 'element', path: 'section:nth-of-type(3)', x: 0.5, y: 0};
@@ -48,6 +86,8 @@ const YEAR = {type: 'passage', quote: 'first year', prefix: 'Total for the ', su
 const TITLE = {type: 'element', path: 'header:nth-of-type(1) > h1:nth-of-type(1)', x: 0.2, y: 0.5};
 const SPACE = {type: 'element', path: 'div:nth-of-type(1)', x: 0.5, y: 0.4};
 const STEP = {type: 'element', path: 'section:nth-of-type(3) > p:nth-of-type(1)', x: 0.5, y: 0.5};
+const PART = {type: 'element', path: 'section:nth-of-type(6)', x: 0.5, y: 0};
+const FAR = {type: 'element', path: 'p:nth-of-type(1)', x: 0.5, y: 0};
 
 // What the viewer draws over the visitor's own copy, in the viewer's pixels.
 function readShown() {
@@ -75,7 +115,8 @@ function readShown() {
 }
 
 export async function checkFollowing({browser, port, host, check, waitFor, out, status}) {
-  const files = {...recording.files, 'docs/about.html': {type: 'text/html', text: ABOUT}};
+  const files = {...recording.files, 'docs/about.html': {type: 'text/html', text: ABOUT},
+    'docs/scroller.html': {type: 'text/html', text: SCROLLER}, 'docs/late.html': {type: 'text/html', text: LATE}};
   const device = new Device({linkKey: secret('follow key'), proof: secret('follow proof'), files,
     title: 'Following', expiresAt: Math.floor(Date.now() / 1000) + 86400, version: VERSION});
   await device.announce(`ws://127.0.0.1:${port}/_share`);
@@ -192,6 +233,12 @@ export async function checkFollowing({browser, port, host, check, waitFor, out, 
     return {x: box.x + rect.left + fx * rect.width, y: box.y + rect.top + fy * rect.height};
   }
   const near = (a, b, d = 3) => a && b && Math.abs(a.x - b.x) <= d && Math.abs(a.y - b.y) <= d;
+  // The page's layout changes above the visitor's view (the header grows), with the browser's scroll anchoring off,
+  // so only a held place would move the view back; and the change undone.
+  const grow = (visitor, px) => own(visitor).evaluate((px) => {
+    document.documentElement.style.overflowAnchor = 'none';
+    document.querySelector('header').style.paddingTop = px ? `${px}px` : '';
+  }, px);
 
   // 1. A phone visitor follows in their own copy, at their own full width,
   // at the person's place, the person's pointer and marks drawn over it.
@@ -230,6 +277,16 @@ export async function checkFollowing({browser, port, host, check, waitFor, out, 
     drawn.shades.length >= 1 && drawn.shades.every(inside) && drawn.arrows === 1,
     `${JSON.stringify({callout: drawn.callout, shades: drawn.shades, arrows: drawn.arrows})}; heading ${JSON.stringify(heading)}, ` +
     `total ${JSON.stringify([from, to])}`);
+  // The page draws the passage's text again (new text nodes, as a script that renders again makes): the pin tool reads
+  // the text anew rather than its last reading, and the highlight stays on the passage.
+  await own(phone).evaluate(() => {
+    const line = document.querySelector('#card p');
+    line.innerHTML = line.innerHTML;
+  });
+  await phone.page.waitForTimeout(800);
+  const redrawn = await shown(phone);
+  check('a highlighted passage is found again after the page replaces its text',
+    redrawn.shades.length >= 1 && redrawn.shades.every(inside), JSON.stringify(redrawn.shades));
   check('the Comment pins are drawn over the copy without their text, and only they are for screen readers',
     drawn.pins.length === 2 && drawn.pins.every((pin) => pin.label === '1' || pin.label === '2') &&
     drawn.hiddenFromReaders.every((name) => /note-pin/.test(name)), JSON.stringify({pins: drawn.pins, readers: drawn.hiddenFromReaders}));
@@ -284,9 +341,33 @@ export async function checkFollowing({browser, port, host, check, waitFor, out, 
   const stayed = await spotTop(own(phone), TIMELINE);
   check('a follower who scrolls stays where they looked while the person does not move',
     looked.scrollY < top.scrollY - 100 && Math.abs(stayed.scrollY - looked.scrollY) <= 2, `${top.scrollY} ${looked.scrollY} ${stayed.scrollY}`);
+  // Another visitor joins: the device sends everyone a key batch, the person's place in it unchanged.
+  const other = await visit('another visitor', {width: 800, height: 700});
+  await placed(other, TIMELINE, 'index.html', 30000);
+  await phone.page.waitForTimeout(1500);
+  const joinedThen = await spotTop(own(phone), TIMELINE);
+  check('a follower who looks around stays there when another visitor joins and everyone gets a key batch',
+    Math.abs(joinedThen.scrollY - looked.scrollY) <= 2, `looked ${looked.scrollY} after the join ${joinedThen.scrollY} place ${top.scrollY}`);
+  await other.context.close();
   await move({to: OVERVIEW});
   top = await placed(phone, OVERVIEW);
   check('the person\'s next move brings the follower back to their place', !top.missed, JSON.stringify(top));
+  // A scroll the pin tool did not make, as a scrollbar dragged in a browser that sends no pointerdown for it: the
+  // view is the visitor's, and a later change of the page's layout does not take it back to the person's place.
+  await move({to: TIMELINE});
+  top = await placed(phone, TIMELINE);
+  await own(phone).evaluate(() => window.scrollBy(0, -150));
+  await phone.page.waitForTimeout(400);
+  const dragged = await spotTop(own(phone), TIMELINE);
+  await grow(phone, 100);
+  await phone.page.waitForTimeout(600);
+  const grown = await spotTop(own(phone), TIMELINE);
+  check('a scroll of the copy the pin tool did not make ends its hold of the person\'s place',
+    dragged.scrollY < top.scrollY - 100 && Math.abs(grown.scrollY - dragged.scrollY) <= 2 && Math.abs(grown.top - dragged.top - 100) <= 3,
+    `place ${top.scrollY} dragged ${JSON.stringify(dragged)} grown ${JSON.stringify(grown)}`);
+  await grow(phone, 0);
+  await move({to: OVERVIEW});
+  top = await placed(phone, OVERVIEW);
 
   // 4. The Exact view: the replica, scaled to the phone, Follow kept on.
   await phone.page.click('#present-exact');
@@ -321,6 +402,34 @@ export async function checkFollowing({browser, port, host, check, waitFor, out, 
   check('the first page\'s marks and pins are not drawn on the second', drawn.callout === null && drawn.pins.length === 0 &&
     drawn.arrows === 0, JSON.stringify(drawn));
   await phone.page.screenshot({path: join(out, 'follow-page-390.png')});
+  // A page whose body scrolls, not the window: the body is brought to the person's place.
+  page = 'docs/scroller.html';
+  place = PART;
+  await sendKey();
+  const scrolled = await waitFor('the copy\'s body at the person\'s place', async () => {
+    const frame = own(phone, 'docs/scroller.html');
+    const seen = frame && await frame.evaluate((path) => ({top: document.body.querySelector(':scope > ' + path).getBoundingClientRect().top,
+      body: document.body.scrollTop, window: window.scrollY}), PART.path);
+    return seen && Math.abs(seen.top) <= 2 ? seen : null;
+  }, 20000).catch(async () => {
+    const frame = own(phone, 'docs/scroller.html');
+    return {missed: true, seen: frame && await frame.evaluate(() => ({body: document.body.scrollTop, window: window.scrollY}))};
+  });
+  check('a page whose body scrolls rather than its window is followed: its body is scrolled to the person\'s place',
+    !scrolled.missed && scrolled.body > 400 && scrolled.window === 0, JSON.stringify(scrolled));
+
+  // A page whose pin tool answers after the viewer stopped waiting: the Exact view meanwhile, then the copy again.
+  page = 'docs/late.html';
+  place = FAR;
+  await sendKey();
+  state = await waitFor('the wait for a late pin tool', async () => ((await bar(phone)).note ? bar(phone) : null), 10000)
+    .catch(() => bar(phone));
+  check('a page whose pin tool has not answered is followed in the Exact view meanwhile', state.replica === 'shown' &&
+    state.note === 'Exact view: your copy cannot show the page Alex shows.', JSON.stringify(state));
+  top = await placed(phone, FAR, 'docs/late.html', 15000);
+  state = await bar(phone);
+  check('once its pin tool answers late, the copy shows the page at the person\'s place again', !top.missed &&
+    state.copy === 'shown' && state.note === null && top.scrollY > 1000, `${JSON.stringify(state)} ${JSON.stringify(top)}`);
 
   // 6. A page the copy cannot show is followed in the Exact view, with a note.
   page = 'missing.html';
@@ -355,6 +464,17 @@ export async function checkFollowing({browser, port, host, check, waitFor, out, 
   state = await bar(late);
   check('Follow off leaves the copy where the visitor is as the person moves', !state.following && state.exact === null &&
     Math.abs(after.scrollY - before.scrollY) <= 2, `${JSON.stringify(state)} ${before.scrollY} ${after.scrollY}`);
+  // The pin tool no longer holds the person's place: the page's layout changes under the visitor as it would.
+  await grow(late, 100);
+  await late.page.waitForTimeout(600);
+  const loose = await spotTop(own(late), TIMELINE);
+  const released = await own(late).evaluate(() => (self.__posted || []).some((text) => {
+    const message = JSON.parse(text);
+    return message.type === 'top' && message.pin === null;
+  }));
+  check('Follow off ends the pin tool\'s hold of the person\'s place', released && Math.abs(loose.scrollY - after.scrollY) <= 2 &&
+    Math.abs(loose.top - after.top - 100) <= 3, `${released} ${JSON.stringify(after)} ${JSON.stringify(loose)}`);
+  await grow(late, 0);
   await late.page.click('#present-follow');
   top = await placed(late, OVERVIEW);
   check('Follow on goes back to the person\'s place', !top.missed, JSON.stringify(top));
