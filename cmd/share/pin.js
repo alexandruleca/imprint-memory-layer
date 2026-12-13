@@ -16,6 +16,10 @@
  * Every message is an object `{imprint: "pin", v: 1, type, ...}`.
  *
  * From the parent:
+ *   {type: "hello", seq}
+ *     Answer with "ready" and the same `seq`, a positive integer: the
+ *     parent asks before it sends pins or the mode, so they go only to a
+ *     page that runs this script.
  *   {type: "mode", on: boolean}
  *     Comment mode: the next click (or, in a document or code, a selection)
  *     takes a spot instead of reaching the page.
@@ -28,7 +32,8 @@
  *     Scroll that pin into view and mark it.
  *
  * To the parent:
- *   {type: "ready", kind}            the script runs; `kind` is the Version's Kind
+ *   {type: "ready", kind, seq}       the script runs; `kind` is the Version's Kind,
+ *                                    `seq` only when it answers a "hello"
  *   {type: "spot", pin, at: {x, y}}  the person took a spot; `at` is where, in
  *                                    the frame's viewport (CSS pixels)
  *   {type: "placed", placed: [id], missing: [id]}
@@ -53,7 +58,8 @@
   var script = document.currentScript;
   var KIND = (script && script.getAttribute('data-kind')) || 'page';
   if (script && script.parentNode) script.parentNode.removeChild(script);
-  if (window.__imprintPin || window.parent === window) return;
+  // Only in the dashboard's frame: not in a page opened alone, nor in a frame a Version's page holds.
+  if (window.__imprintPin || window.parent === window || window.parent !== window.top) return;
   window.__imprintPin = true;
 
   var CONTEXT = 32;
@@ -453,7 +459,8 @@
     if (event.source !== window.parent || event.source === window) return;
     var data = event.data;
     if (!data || typeof data !== 'object' || data.imprint !== 'pin' || data.v !== 1) return;
-    if (data.type === 'mode' && typeof data.on === 'boolean') setMode(data.on);
+    if (data.type === 'hello' && typeof data.seq === 'number' && data.seq > 0 && data.seq % 1 === 0) send('ready', { kind: KIND, seq: data.seq });
+    else if (data.type === 'mode' && typeof data.on === 'boolean') setMode(data.on);
     else if (data.type === 'pins' && Array.isArray(data.pins) && data.pins.length <= 500) {
       shown = data.pins.filter(function (item) {
         return item && typeof item.id === 'string' && item.id.length <= 16 && typeof item.label === 'string' &&
