@@ -111,7 +111,11 @@ const faqs = [
   },
   {
     q: 'Can I sync without a relay?',
-    a: 'Yes: export a snapshot on one machine and import it on the other, from Sync → Snapshots or `imprint sync export` and `imprint sync import`. Or run your own relay: it is a small stateless Docker image.',
+    a: 'Yes: export a snapshot on one machine and import it on the other, from Sync → Snapshots or `imprint sync export` and `imprint sync import`. Or run your own relay: it is a small stateless Docker image, and several instances of it can act as one, each forwarding a connection to the instance where its room lives.',
+  },
+  {
+    q: 'What happens when the relay restarts?',
+    a: 'Your devices are back within seconds. A relay told to stop, for an update or a move, closes every connection with 1012 "service restart", and devices of this release reconnect within 0 to 5 seconds, at random so they do not all arrive at once; a paired sync picks up from the chunks the other device already acknowledged, while a one-time `imprint sync <code>` session has to be started again. Any other dropped connection keeps the usual wait, so a relay that keeps failing is not hammered. The relay also pings every device in a room, so one whose network changed can rejoin within about 40 seconds.',
   },
 ];
 ---
