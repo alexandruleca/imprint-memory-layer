@@ -336,7 +336,8 @@ func (d *testDevice) expectSnapshot(id string) {
 }
 
 // presenting sets up a device that announced and presents a link, and the
-// link's id.
+// link's id, once the relay took the present: a visitor who follows then
+// finds the link presented. It reads none of the device's messages.
 func (st *shareTest) presenting(seed string) (*testDevice, string) {
 	st.t.Helper()
 	proof, id := testProof(seed)
@@ -344,7 +345,26 @@ func (st *shareTest) presenting(seed string) (*testDevice, string) {
 	d.announce(proof)
 	st.waitAnnounced(id, 1)
 	d.present(id)
+	st.waitPresented(id)
 	return d, id
+}
+
+// waitPresented waits until link id's channel here has its presenter,
+// without reading anything the device is sent.
+func (st *shareTest) waitPresented(id string) {
+	st.t.Helper()
+	for deadline := time.Now().Add(testtime.Slack(10 * time.Second)); ; time.Sleep(2 * time.Millisecond) {
+		st.share.pmu.Lock()
+		ch := st.share.channels[id]
+		presented := ch != nil && ch.source != nil
+		st.share.pmu.Unlock()
+		if presented {
+			return
+		}
+		if time.Now().After(deadline) {
+			st.t.Fatalf("the relay never took the present of %s", id)
+		}
+	}
 }
 
 func (st *shareTest) waitFollowers(id string, want int) {
