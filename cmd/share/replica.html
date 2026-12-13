@@ -27,6 +27,12 @@ body { font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Robot
   font: 600 12px/18px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   box-shadow: 0 1px 3px rgba(0, 0, 0, .3);
 }
+/* The person's label carries a badge no visitor's pointer has (ADR 0425). */
+.who .badge {
+  margin-left: 6px; padding: 0 5px; border-radius: 6px; background: #fff; color: #1d4ed8;
+  font: 700 10px/16px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: .02em;
+  text-transform: uppercase; vertical-align: 1px;
+}
 .marks { position: absolute; left: 0; top: 0; overflow: hidden; pointer-events: none; z-index: 2; }
 .marks > * { position: absolute; }
 .mark { background: rgba(217, 119, 6, .22); border-bottom: calc(2px * var(--unscale, 1)) solid rgba(217, 119, 6, .8); }

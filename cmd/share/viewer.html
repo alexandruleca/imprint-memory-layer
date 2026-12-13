@@ -72,6 +72,59 @@ iframe.behind { visibility: hidden; }
 .present .follow[aria-pressed="true"] { background: #2563eb; border-color: #2563eb; color: #fff; }
 .comment .by { font-weight: 600; }
 .comment .text { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Presence (ADR 0425): what the visitor shares, who else is here, and their
+   pointers and pings, drawn here above the frames, never inside them. */
+.presence, .people {
+  flex: none; padding: 0.375rem 1rem;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem;
+  background: var(--surface); border-bottom: 1px solid var(--border); font-size: 0.8125rem;
+}
+.presence[hidden], .people[hidden], .presence .ask[hidden], .present button[hidden], .presence button[hidden] { display: none; }
+.presence .ask { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.presence input[type="text"] {
+  font: inherit; width: 12rem; padding: 0.125rem 0.5rem; border-radius: 0.375rem;
+  border: 1px solid var(--border); background: var(--bg); color: var(--ink);
+}
+.presence button {
+  font: inherit; color: inherit; cursor: pointer; padding: 0.125rem 0.75rem;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--bg);
+}
+.presence .said { color: var(--muted); }
+.presence label.switch { display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; }
+.present .ping[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.people { max-height: 6.5rem; overflow: auto; list-style: none; margin: 0; }
+.people li { display: inline-flex; align-items: center; gap: 0.3rem; }
+.people .dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--c); }
+.people .doing { color: var(--muted); }
+.presence-layer { position: absolute; inset: 0; z-index: 4; overflow: hidden; pointer-events: none; }
+.presence-layer > * { position: absolute; left: 0; top: 0; pointer-events: none; }
+.presence-layer .pointer { transition: transform 100ms linear; will-change: transform; }
+.presence-layer .pointer svg { display: block; width: 18px; height: 18px; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.4)); }
+.presence-layer .pointer svg path { fill: var(--c); stroke: #fff; stroke-width: 1.5; }
+.presence-layer .tag {
+  position: absolute; left: 13px; top: 15px; white-space: nowrap; max-width: 14rem; overflow: hidden; text-overflow: ellipsis;
+  padding: 1px 7px; border-radius: 9px; background: var(--c); color: #fff;
+  font: 600 12px/18px var(--sans); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.presence-layer .pointer.edge svg { display: none; }
+.presence-layer .pointer.edge .tag { left: 0; top: 0; }
+.presence-layer .pointer[data-edge="top"] .tag { transform: translate(-50%, 2px); }
+.presence-layer .pointer[data-edge="bottom"] .tag { transform: translate(-50%, calc(-100% - 2px)); }
+.presence-layer .pointer[data-edge="left"] .tag { transform: translate(2px, -50%); }
+.presence-layer .pointer[data-edge="right"] .tag { transform: translate(calc(-100% - 2px), -50%); }
+.presence-layer .pointer[data-edge="top"] .tag::before { content: "\2191  "; }
+.presence-layer .pointer[data-edge="bottom"] .tag::before { content: "\2193  "; }
+.presence-layer .pointer[data-edge="left"] .tag::before { content: "\2190  "; }
+.presence-layer .pointer[data-edge="right"] .tag::before { content: "\2192  "; }
+.presence-layer .ping .ring {
+  position: absolute; left: -20px; top: -20px; width: 40px; height: 40px; box-sizing: border-box;
+  border-radius: 50%; border: 3px solid var(--c); animation: presence-ping 1s ease-out 3;
+}
+@keyframes presence-ping { from { transform: scale(0.3); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .presence-layer .pointer { transition: none; }
+  .presence-layer .ping .ring { animation: none; }
+}
 .state { max-width: 34rem; margin: 4rem auto; padding: 0 1.25rem; }
 .state h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }
 .state p { margin: 0; color: var(--muted); }
@@ -89,6 +142,27 @@ progress { width: 100%; margin-top: 1rem; }
   <span class="chapter" id="present-chapter"></span>
   <span class="chip" id="present-where" hidden></span>
   <button type="button" class="follow" id="present-follow" aria-pressed="true">Follow</button>
+  <button type="button" class="ping" id="present-ping" aria-pressed="false" hidden
+    title="Then click a spot of the page to show it to everyone">Ping</button>
+  <button type="button" id="present-people" aria-expanded="false" aria-controls="present-list">People</button>
+</div>
+<div class="presence" id="presence" role="region" aria-label="What you share" hidden>
+  <span class="ask" id="presence-ask" hidden>
+    <label for="presence-name">Your name</label>
+    <input type="text" id="presence-name" maxlength="60" autocomplete="nickname">
+    <button type="button" id="presence-join">Join</button>
+    <button type="button" id="presence-skip">Skip</button>
+  </span>
+  <span class="said" id="presence-said"></span>
+  <button type="button" id="presence-rename" hidden>Change name</button>
+  <label class="switch"><input type="checkbox" id="presence-hide"> Hide my pointer</label>
+  <label class="switch"><input type="checkbox" id="presence-others" checked> Show others' pointers</label>
+</div>
+<ul class="people" id="present-list" aria-label="People here" hidden></ul>
+<div class="notice" id="present-ask" role="status" hidden>
+  <span id="present-ask-text"></span>
+  <button type="button" id="present-ask-follow">Follow</button>
+  <button type="button" id="present-ask-close">Dismiss</button>
 </div>
 <div class="notice" id="present-notice" role="status" hidden>
   <span id="present-notice-text"></span>

@@ -11,7 +11,10 @@
 // It exits non-zero when a check fails and writes screenshots to --out.
 // Presentations (ADR 0418) are checked in present-checks.mjs, with its own
 // stand-in device; --only presentations runs those alone, and --only demos
-// the Demo (ADR 0419) alone.
+// the Demo (ADR 0419) alone. Presence (ADR 0425) is checked in
+// presence-checks.mjs, with the stand-in device as its hub, after the
+// Presentations, or alone with --only presence; it needs a relay that
+// forwards presence.
 
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -25,6 +28,7 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
 import {checkPresentations} from './present-checks.mjs';
+import {checkPresence} from './presence-checks.mjs';
 import {Device} from './present-device.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -409,7 +413,7 @@ try {
 
   // 13. Visitor Comments (ADR 0417): the Comment tool over the page frame,
   // sealed in the viewer, taken by the device, for every Kind.
-  {
+  if (options.only !== 'presence') {
     const vectors = JSON.parse(readFileSync(join(here, 'channel-seal-vectors.json'), 'utf8'));
     const fromB64 = (text) => [...Buffer.from(text, 'base64url')];
 
@@ -663,6 +667,11 @@ try {
   // 14. Presentations, with their own device and link.
   if (!options.only || options.only === 'presentations') {
     await checkPresentations({browser, port, host, check, waitFor, out, status});
+  }
+  // 16. Presence in a Presentation (ADR 0425): visitors' names, pointers
+  // and pings through the stand-in device as the hub.
+  if (!options.only || options.only === 'presentations' || options.only === 'presence') {
+    await checkPresence({browser, port, host, check, waitFor, out, status});
   }
 } catch (error) {
   check('the run', false, error.stack || String(error));

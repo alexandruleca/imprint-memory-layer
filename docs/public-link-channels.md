@@ -122,6 +122,35 @@ It shows who presents and the current Chapter, and follows by default.
   The viewer takes `state`, `frame` and `end` messages in the order they arrive, so the notice gives the end's reason even while a batch is still being opened when the relay's `end` and `state` false come.
   After an end with `link-ended` the viewer stops listening: the link is over.
 
+### Presence in the viewer
+
+Proposed with *Presence* below (ADR 0425, Feature T-754j8).
+
+- **Joining asks a name.**
+  On a running Presentation the viewer asks the name to show, offering the one kept for the visitor's Comments (`name` in the viewer origin's `localStorage` `imprint-comments`, which it only reads), and says that the name and pointer are visible to the person and everyone watching.
+  The visitor may skip the question; the answer, the skip, Hide my pointer and Show others' pointers are kept for the tab in `sessionStorage` `imprint-presence`.
+- **The viewer's layer draws everyone.**
+  Others' pointers, names and pings are drawn in a layer of the viewer above both frames, which takes no pointer events.
+  The replica's own person label carries the **presenting** badge.
+- **The replica tells the viewer where the visitor points while following.**
+  The viewer and the replica exchange these messages, each checked by origin and source as the others are:
+
+| Direction | Message | Meaning |
+| --- | --- | --- |
+| viewer → replica | `{"type":"track","on":true,"kind":"<Kind>","limit":N}` | Report the visitor's pointer on the replayed page (`on` false stops it); `limit` is the longest path an element spot may name, past which the spot is the nearest ancestor's whose path fits |
+| viewer → replica | `{"type":"locate","seq":N,"spots":[spot]}` | Where these spots are, at most 500; only the spots go, no name or id |
+| replica → viewer | `{"type":"pointer","at":{"spot":spot,"view":{"x":n,"y":n}}}` | The mouse or pen is over `spot` of the replayed page, at `view` in the person's CSS pixels; `at` is `null` once it leaves the person's window. At most every 100 ms, never for a touch |
+| replica → viewer | `{"type":"ping","at":{"spot":spot,"view":{"x":n,"y":n}}}` | A click there (not on a Comment's pin), or a 500 ms long press on a touch screen |
+| replica → viewer | `{"type":"touch"}` | A touch screen was touched |
+| replica → viewer | `{"type":"layout","layout":{"left":n,"top":n,"width":n,"height":n,"scale":n}}` | Where the person's window is drawn in the replica frame and its scale, when it changes; `null` before there is one |
+| replica → viewer | `{"type":"located","seq":N,"at":[{"x":n,"y":n}]}` | Where each spot of a `locate` is, in the replica frame's pixels; `null` for one not on the replayed page |
+
+- **Follow off uses the pin tool in the visitor's own copy.**
+  The viewer asks it to `track` and, for the Ping button, to `arm`, and finds spots with its `locate`; it answers `pointer`, `ping`, `touch`, `where` and `located`, as the header of `imprint/artifacts/pin.js` documents.
+  An Alt-click there pings instead of reaching the page.
+  The bootstrap adds the pin tool to the entry page alone, so on another page of their own copy a visitor sends no pointer and no `where`.
+- **What the viewer sends** is paced as *What a visitor sends* says, at most 15 messages a second in all, each cut to fit the relay's 1 KiB; it starts once the relay's `welcome` has come while the person presents.
+
 ## Presentation events
 
 Each element of a batch's `events` is an object whose `k` names it.

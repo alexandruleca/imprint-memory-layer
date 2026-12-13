@@ -17,6 +17,13 @@
 // shown anyway: the replayed page, the person's name and the Comments' pins
 // without their text, which the viewer shows. It may draw over the replica,
 // as it may draw anything in its own page, but not over the viewer.
+//
+// Presence (ADR 0425): while the viewer asks it to track, it tells the
+// viewer where the visitor's pointer is on the replayed page, as a spot and
+// in the person's CSS pixels, and that a click (or a long press) pinged
+// there. It finds spots the viewer names and says where they are, and where
+// the person's window is drawn. Other visitors' names and pointers never
+// come here: the viewer draws them above this frame.
 (() => {
   const P = self.ImprintPresent;
   const CACHE = 'imprint-share';
@@ -124,10 +131,17 @@
     layer = document.createElement('div');
     layer.className = 'marks';
     replayer.wrapper.append(layer);
+    // The person's label: their name and a badge no visitor's pointer has.
+    const label = document.createElement('span');
+    label.className = 'who';
     who = document.createElement('span');
-    who.className = 'who';
+    who.className = 'who-name';
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = 'presenting';
+    label.append(who, badge);
     const mouse = replayer.wrapper.querySelector('.replayer-mouse');
-    if (mouse) mouse.append(who);
+    if (mouse) mouse.append(label);
     baseline = newest - BUFFER;
     started = performance.now();
     replayer.startLive(baseline);
@@ -293,6 +307,7 @@
 
   function draw() {
     if (!layer) return;
+    reportLayout();
     layer.replaceChildren();
     const doc = replayer.iframe.contentDocument;
     if (!doc || !doc.body) return;
@@ -350,6 +365,120 @@
     }
   }
 
+  // ── Presence (ADR 0425): the visitor's pointer on the replayed page ──
+
+  // Where the person's window is drawn here: its box in this frame's pixels
+  // and its scale, told to the viewer when it changes.
+  let reported = '';
+  function view() {
+    const doc = replayer && replayer.iframe.contentDocument;
+    if (!doc || !doc.body || !person.width || !person.height) return null;
+    const rect = replayer.iframe.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    return {doc, rect, scale: rect.width / person.width};
+  }
+
+  function reportLayout() {
+    const seen = view();
+    const layout = seen ? {left: seen.rect.left, top: seen.rect.top, width: seen.rect.width, height: seen.rect.height,
+      scale: seen.scale} : null;
+    const now = JSON.stringify(layout);
+    if (now === reported) return;
+    reported = now;
+    tell({type: 'layout', layout});
+  }
+
+  // tracking: whether the viewer asked for the pointer, the Version's Kind
+  // and the longest path a spot may name.
+  let tracking = null;
+  let lastPointer = 0;
+  let pointerTimer = null;
+  let pendingPointer = null;
+  let downType = 'mouse';
+  let press = null;
+  const round = (value) => Math.round(value * 10) / 10;
+
+  // pointAt is where the point (x, y) of this frame is on the replayed
+  // page: a spot and the person's CSS pixels; null off the person's window.
+  function pointAt(x, y) {
+    const seen = view();
+    if (!seen) return null;
+    const vx = (x - seen.rect.left) / seen.scale;
+    const vy = (y - seen.rect.top) / seen.scale;
+    if (!(vx >= 0 && vy >= 0 && vx <= person.width && vy <= person.height)) return null;
+    const spot = P.spotAt(seen.doc, vx, vy, tracking);
+    return spot ? {spot, view: {x: round(vx), y: round(vy)}} : null;
+  }
+
+  // The pointer goes to the viewer at most every 100 ms, the last one kept.
+  function pointer(found) {
+    pendingPointer = found;
+    if (pointerTimer) return;
+    const wait = Math.max(0, lastPointer + 100 - performance.now());
+    pointerTimer = setTimeout(() => {
+      pointerTimer = null;
+      lastPointer = performance.now();
+      if (tracking) tell({type: 'pointer', at: pendingPointer});
+    }, wait);
+  }
+
+  const onPin = (event) => event.target && event.target.closest && event.target.closest('.pin');
+
+  window.addEventListener('pointermove', (event) => {
+    if (!tracking) return;
+    if (event.pointerType === 'touch') {
+      if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelPress();
+      return;
+    }
+    pointer(pointAt(event.clientX, event.clientY));
+  });
+  window.addEventListener('pointerout', (event) => {
+    if (tracking && !event.relatedTarget && event.pointerType !== 'touch') pointer(null);
+  });
+  window.addEventListener('pointerdown', (event) => {
+    downType = event.pointerType || 'mouse';
+    if (!tracking || event.pointerType !== 'touch') return;
+    // A touch screen has no hovering pointer: a long press pings.
+    tell({type: 'touch'});
+    cancelPress();
+    const x = event.clientX;
+    const y = event.clientY;
+    press = {x, y, timer: setTimeout(() => {
+      press = null;
+      const found = pointAt(x, y);
+      if (found && tracking) tell({type: 'ping', at: found});
+    }, 500)};
+  });
+  function cancelPress() {
+    if (press) clearTimeout(press.timer);
+    press = null;
+  }
+  window.addEventListener('pointerup', cancelPress);
+  window.addEventListener('pointercancel', cancelPress);
+  // While following, a click pings; a Comment's pin opens it instead.
+  window.addEventListener('click', (event) => {
+    if (!tracking || downType === 'touch' || onPin(event)) return;
+    const found = pointAt(event.clientX, event.clientY);
+    if (found) tell({type: 'ping', at: found});
+  });
+
+  // locate says where the spots the viewer names are, in this frame's
+  // pixels: null for one not on the replayed page.
+  function locate(spots) {
+    const seen = view();
+    const placed = (spot) => {
+      const found = seen && P.place(seen.doc, spot);
+      return found ? {x: seen.rect.left + found.x * seen.scale, y: seen.rect.top + found.y * seen.scale} : null;
+    };
+    return spots.map((spot) => {
+      try {
+        return placed(spot);
+      } catch {
+        return null;
+      }
+    });
+  }
+
   window.addEventListener('message', (event) => {
     if (event.origin !== viewer || event.source !== window.parent) return;
     const message = event.data;
@@ -359,6 +488,14 @@
     } else if (message.type === 'drop') {
       drop();
       say(typeof message.text === 'string' ? message.text.slice(0, 300) : '');
+    } else if (message.type === 'track' && typeof message.on === 'boolean') {
+      const kind = typeof message.kind === 'string' ? message.kind : 'page';
+      const limit = Number.isInteger(message.limit) && message.limit >= 0 ? message.limit : 0;
+      tracking = message.on ? {kind, limit} : null;
+      if (!tracking) cancelPress();
+    } else if (message.type === 'locate' && Number.isInteger(message.seq) && Array.isArray(message.spots) &&
+        message.spots.length <= 500) {
+      tell({type: 'located', seq: message.seq, at: locate(message.spots)});
     }
   });
 

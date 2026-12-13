@@ -21,6 +21,8 @@
   const NAME_CHARS = 60;
   const SEALED_TEXT = 16 * 1024; // what the relay takes
   const KEPT = 100; // own Comments listed
+  // The viewer reads `name` here too, to offer it as a Presentation name
+  // (viewer.js commentName): keep it a string of at most NAME_CHARS.
   const STORE = 'imprint-comments';
   const SPOTS = new Set(['element', 'point', 'passage']);
 

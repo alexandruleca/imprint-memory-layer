@@ -26,7 +26,7 @@ const YEAR = {type: 'passage', quote: 'first year', prefix: 'Total for the ', su
 const CARD = {type: 'element', path: 'section:nth-of-type(2) > div:nth-of-type(1)', x: 0.6, y: 0.25};
 const TITLE = {type: 'element', path: 'header:nth-of-type(1) > h1:nth-of-type(1)', x: 0.2, y: 0.5};
 
-function findNode(node, id) {
+export function findNode(node, id) {
   if (node.attributes && node.attributes.id === id) return node;
   for (const child of node.childNodes || []) {
     const found = findNode(child, id);
@@ -38,7 +38,7 @@ function findNode(node, id) {
 // In the replica frame: what the replayed page shows, where the person's
 // pointer is and what is under it, and where the marks are, in this
 // frame's pixels.
-function readReplica() {
+export function readReplica() {
   const wrapper = document.querySelector('.replayer-wrapper');
   const iframe = wrapper && wrapper.querySelector('iframe');
   const doc = iframe && iframe.contentDocument;
@@ -70,7 +70,8 @@ function readReplica() {
     })(),
     scale,
     width: Number(iframe.getAttribute('width')),
-    who: wrapper.querySelector('.who') && wrapper.querySelector('.who').textContent,
+    who: wrapper.querySelector('.who-name') && wrapper.querySelector('.who-name').textContent,
+    badge: wrapper.querySelector('.who .badge') && wrapper.querySelector('.who .badge').textContent,
     pointing,
     under: under && under.closest('[id]') ? under.closest('[id]').id : null,
     callout: callout && heading ? {at: callout.getBoundingClientRect(), want: toScreen(heading.getBoundingClientRect(), 0.5, 0.5)} : null,

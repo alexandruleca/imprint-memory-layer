@@ -149,3 +149,190 @@ test('events are kept only in the contract\'s shapes', () => {
   assert.equal(P.eventOf({k: 'later', anything: true}), null);
   assert.deepEqual(P.eventOf({k: 'where', heading: '  Pricing ', t: 3}), {k: 'where', heading: 'Pricing', t: 3});
 });
+
+// ── Presence (ADR 0425, docs/public-link-channels.md "Presence") ──
+
+const presence = vectors.presence;
+const device = await import('./present-device.mjs');
+const nonceOf = (sealed) => P.fromBase64url(sealed).slice(0, 12);
+
+test('the presence key is HKDF-SHA256 of the link key with its own info', async () => {
+  assert.equal(presence.info, P.PRESENCE_INFO);
+  assert.deepEqual(await P.presenceKeyBytes(linkKey), P.fromBase64url(presence.key));
+  assert.notDeepEqual(await P.presenceKeyBytes(linkKey), await P.presentKeyBytes(linkKey));
+});
+
+test('the viewer seals every presence message of the vectors byte for byte', async () => {
+  const key = await P.presenceKey(linkKey);
+  for (const message of presence.messages) {
+    assert.equal(await P.sealPresence(key, vectors.link_id, message.plain, nonceOf(message.sealed)), message.sealed,
+      JSON.stringify(message.plain));
+  }
+});
+
+test('a presence message gets a fresh random nonce, and opens only under its own link and key', async () => {
+  const key = await P.presenceKey(linkKey);
+  const hub = await device.presenceKey(linkKey);
+  const plain = presence.messages[0].plain;
+  const one = await P.sealPresence(key, vectors.link_id, plain);
+  const two = await P.sealPresence(key, vectors.link_id, plain);
+  assert.notEqual(one, two);
+  assert.deepEqual(await device.openPresence(hub, vectors.link_id, one), plain);
+  await assert.rejects(device.openPresence(hub, 'zzzzzzzzzzzzzzzzzzzzzzzz', one));
+  // A presence message never opens as a Comment, under the Comment key.
+  const {webcrypto: {subtle}} = await import('node:crypto');
+  const base = await subtle.importKey('raw', linkKey, 'HKDF', false, ['deriveKey']);
+  const comment = await subtle.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0),
+    info: Buffer.from('imprint-comment-v1')}, base, {name: 'AES-GCM', length: 256}, false, ['decrypt']);
+  const sealed = P.fromBase64url(one);
+  await assert.rejects(subtle.decrypt({name: 'AES-GCM', iv: sealed.slice(0, 12), additionalData: Buffer.from(vectors.link_id)},
+    comment, sealed.slice(12)));
+});
+
+test('the stand-in device opens the vectors\' messages and seals the presence batch as the vector does', async () => {
+  const hub = await device.presenceKey(linkKey);
+  for (const message of presence.messages) {
+    assert.deepEqual(await device.openPresence(hub, vectors.link_id, message.sealed), message.plain);
+  }
+  const frame = presence.frame;
+  const state = {session: P.fromBase64url(frame.session), counter: frame.first_counter};
+  const sealed = await device.sealBatch(await device.presentKey(linkKey), vectors.link_id, state,
+    Buffer.from(P.fromBase64url(frame.deflated)), {key: frame.key, piece: frame.piece});
+  assert.deepEqual(sealed.map((f) => f.data), frame.pieces);
+  assert.deepEqual(sealed.map((f) => f.more), frame.pieces.map((_, i) => i < frame.pieces.length - 1));
+});
+
+test('the viewer opens the device\'s presence events from the vector\'s pieces', async () => {
+  const frame = presence.frame;
+  const key = await P.presentKey(linkKey);
+  const parts = [];
+  frame.pieces.forEach((piece, i) => assert.ok(P.fromBase64url(piece).length <= 12 + frame.piece + 16, `piece ${i}`));
+  for (const [i, piece] of frame.pieces.entries()) {
+    const opened = await P.openPiece(key, vectors.link_id, piece);
+    assert.equal(opened.session, Buffer.from(P.fromBase64url(frame.session)).toString('hex'));
+    assert.equal(opened.counter, frame.first_counter + i);
+    parts.push(...opened.plain);
+  }
+  // Every event of the batch is kept, in its fields: none is a kind this viewer drops.
+  const events = P.parseBatch(await P.inflate(Uint8Array.from(parts)));
+  assert.deepEqual(events, frame.batch.events);
+});
+
+test('the sealed length of a presence message is what the relay\'s 1 KiB is counted against', async () => {
+  for (const message of presence.messages) {
+    const plain = Buffer.byteLength(JSON.stringify(message.plain));
+    assert.equal(P.frameLength(plain), JSON.stringify({type: 'presence', data: message.sealed}).length);
+  }
+  assert.ok(P.frameLength(P.PLAIN_MAX) <= 1024 && P.frameLength(P.PLAIN_MAX + 1) > 1024, String(P.PLAIN_MAX));
+});
+
+test('an element spot too long for 1 KiB names the nearest ancestor whose path fits', async () => {
+  const step = 'div:nth-of-type(12)';
+  const deep = Array.from({length: 60}, () => step).join(' > ');
+  const message = {k: 'pointer', at: {page: 'docs/' + 'a'.repeat(300) + '.html',
+    spot: {type: 'element', path: deep, x: 0.1234, y: 0.5678}, view: {x: 99999.9, y: 12.5}}};
+  const fitted = P.fitPresence(message);
+  const plain = Buffer.byteLength(JSON.stringify(fitted));
+  assert.ok(plain <= P.PLAIN_MAX, String(plain));
+  assert.ok(deep.startsWith(fitted.at.spot.path + ' > '), 'an ancestor of the spot');
+  // One step more would not fit: it is the nearest that does.
+  const longer = deep.split(' > ').slice(0, fitted.at.spot.path.split(' > ').length + 1).join(' > ');
+  assert.ok(Buffer.byteLength(JSON.stringify({...fitted, at: {...fitted.at, spot: {...fitted.at.spot, path: longer}}})) > P.PLAIN_MAX);
+  const sealed = await P.sealPresence(await P.presenceKey(linkKey), vectors.link_id, fitted);
+  assert.ok(JSON.stringify({type: 'presence', data: sealed}).length <= 1024);
+  // What fits goes as it is; a point that cannot fit does not go.
+  const small = presence.messages[1].plain;
+  assert.equal(P.fitPresence(small), small);
+  assert.equal(P.fitPresence({k: 'where', page: 'x'.repeat(800), heading: ''}), null);
+  // The frames' limit for a path on a page: a spot within it always fits.
+  for (const page of ['index.html', 'p'.repeat(512)]) {
+    const limit = P.pathLimit(page);
+    const path = 'b'.repeat(limit);
+    const widest = {k: 'pointer', at: {page, spot: {type: 'element', path, x: 0.1234, y: 0.5678}, view: {x: 99999.9, y: 99999.9}}};
+    assert.equal(P.fitPresence(widest), widest, page.slice(0, 10));
+  }
+});
+
+test('presence events are kept only in the contract\'s shapes', () => {
+  const at = {page: 'index.html', spot: {type: 'element', path: 'main:nth-of-type(1)', x: 0.5, y: 0.5}, view: {x: 10, y: 20}};
+  assert.deepEqual(P.eventOf({k: 'ping', id: 7, at, t: 1, extra: true}), {k: 'ping', id: 7, at, t: 1});
+  assert.equal(P.eventOf({k: 'ping', id: 0, at, t: 1}), null, 'an id from 1');
+  assert.equal(P.eventOf({k: 'ping', id: 2147483648, at, t: 1}), null, 'an id to 2147483647');
+  assert.equal(P.eventOf({k: 'ping', id: 7, at: {...at, spot: {type: 'passage', quote: 'x', prefix: '', suffix: ''}}}), null,
+    'never a passage');
+  assert.equal(P.eventOf({k: 'ping', id: 7, at: {...at, view: {x: 100001, y: 0}}}), null, 'a view to 100000');
+  assert.equal(P.eventOf({k: 'ping', id: 7, at: {...at, page: 'p'.repeat(513)}}), null, 'a page to 512');
+  assert.deepEqual(P.eventOf({k: 'pointers', p: [{id: 3, at: null}, {id: 'x', at: null}, {id: 4, at: {page: 1}}], t: 2}),
+    {k: 'pointers', p: [{id: 3, at: null}], t: 2});
+  assert.deepEqual(P.eventOf({k: 'presence', visitors: [{id: 5, name: 'Eek', following: true, hidden: false, touch: true},
+    {id: 6, name: 'No state'}], t: 3}), {k: 'presence', visitors: [{id: 5, name: 'Eek', following: true, hidden: false}], t: 3});
+  assert.equal(P.eventOf({k: 'presence', visitors: 'everyone'}), null);
+  assert.deepEqual(P.eventOf({k: 'follow', t: 4, who: 'x'}), {k: 'follow', t: 4});
+  assert.deepEqual(P.eventOf({k: 'meta', name: 'Alex', version: 'v', base: 'https://version.imprint.invalid/', page: 'docs/a.html'}),
+    {k: 'meta', name: 'Alex', version: 'v', base: 'https://version.imprint.invalid/', page: 'docs/a.html'});
+});
+
+test('the Outbox keeps the relay\'s pace: pointers at most 10 a second and only on movement, pings every 2 seconds', () => {
+  let now = 0;
+  const box = new P.Outbox(() => now);
+  const sent = [];
+  const when = [];
+  const drain = () => {
+    for (let step = box.next(); step && step.message; step = box.next()) {
+      sent.push(step.message);
+      when.push(now);
+    }
+  };
+  const at = (x) => ({page: 'index.html', spot: {type: 'point', x, y: 0.5}});
+  // 100 moves in a second go out as at most 10 pointers in any second.
+  for (let i = 0; i < 100; i++) {
+    box.put({k: 'pointer', at: at(i / 100)});
+    drain();
+    now += 10;
+  }
+  drain();
+  assert.ok(when.length >= 9 && when.every((t) => when.filter((u) => u >= t && u < t + 1000).length <= 10), when.join(' '));
+  now += 200;
+  drain();
+  assert.deepEqual(sent.at(-1), {k: 'pointer', at: at(0.99)}, 'the latest position is kept and sent');
+  // A pointer that did not move is not sent again.
+  now += 1000;
+  assert.equal(box.put({k: 'pointer', at: at(0.99)}), false);
+  // Pings: one every 2 seconds, the rest dropped.
+  assert.equal(box.put({k: 'ping', at: at(0.1)}), true);
+  assert.equal(box.put({k: 'ping', at: at(0.2)}), false);
+  now += 1999;
+  assert.equal(box.put({k: 'ping', at: at(0.3)}), false);
+  now += 1;
+  assert.equal(box.put({k: 'ping', at: at(0.4)}), true);
+  // Never more than 15 frames in any second, whatever is asked.
+  const times = [];
+  const busy = new P.Outbox(() => now);
+  for (let i = 0; i < 3000; i++) {
+    busy.put({k: 'hello', name: String(i), following: true, hidden: false, touch: false});
+    busy.put({k: 'where', page: 'index.html', heading: String(i)});
+    busy.put({k: 'pointer', at: at((i % 1000) / 1000)});
+    if (i % 7 === 0) busy.put({k: 'ping', at: at(0.5)});
+    for (let step = busy.next(); step && step.message; step = busy.next()) times.push(now);
+    now += 1;
+  }
+  for (let i = 0; i < times.length; i++) {
+    assert.ok(times.filter((t) => t >= times[i] && t < times[i] + 1000).length <= 15, `at ${times[i]}`);
+  }
+  assert.ok(times.length >= 40, String(times.length));
+  // A new connection starts afresh: the same pointer goes again.
+  box.clear();
+  assert.equal(box.put({k: 'pointer', at: at(0.99)}), true);
+});
+
+test('a spot out of view is a tag at the edge nearest it, and colours follow the id', () => {
+  const box = {left: 10, top: 20, width: 100, height: 50};
+  assert.deepEqual(P.edgeOf({x: 50, y: 40}, box), {x: 50, y: 40, edge: null});
+  assert.deepEqual(P.edgeOf({x: 50, y: -300}, box), {x: 50, y: 20, edge: 'top'});
+  assert.deepEqual(P.edgeOf({x: 50, y: 900}, box), {x: 50, y: 70, edge: 'bottom'});
+  assert.deepEqual(P.edgeOf({x: -5, y: 40}, box), {x: 10, y: 40, edge: 'left'});
+  assert.deepEqual(P.edgeOf({x: 400, y: 0}, box), {x: 110, y: 20, edge: 'right'});
+  assert.deepEqual(P.COLOURS, ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#65a30d']);
+  assert.equal(P.colourOf(1804289383), P.COLOURS[1804289383 % 8]);
+  assert.equal(P.colourOf(8), '#e11d48');
+});
