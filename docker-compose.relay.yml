@@ -21,10 +21,24 @@ services:
     # mount of the host folder that holds that list of ids ("./share:/run/share:ro",
     # a folder, not the file, so a new list moved over it reaches the relay).
     # Compose reads `$` as a variable, so the rule ends its pattern with `$$`.
+    # Several instances acting as one (docs/docker.md#several-relay-instances):
+    # add
+    #   "--peers", "tasks.imprint_imprint-relay",
+    #   "--peer-secret", "/run/secrets/relay-peer-secret"
+    # (tasks.<stack>_<service>: every instance of this service, here deployed
+    # as the stack "imprint"), uncomment the relay-peer-secret secret here and
+    # at the bottom, and raise replicas below. Instances reach each other on
+    # the peer port, 8431, which no router here exposes; every instance needs
+    # the same share tokens and block list.
     # secrets:
     #   - share-tokens
+    #   - relay-peer-secret
+    # A relay told to stop drains: it closes every connection with 1012, which
+    # sends devices to another instance within seconds, and ends within 10 s.
+    stop_grace_period: 15s
     deploy:
       replicas: 1
+      # replicas: 2
       # An update (e.g. a webhook re-pulling :latest) starts the new relay
       # first and rolls back if it never turns healthy.
       update_config:
@@ -38,6 +52,10 @@ services:
         - "traefik.http.routers.imprint-relay.entrypoints=websecure"
         - "traefik.http.routers.imprint-relay.tls.certresolver=letsencrypt"
         - "traefik.http.services.imprint-relay.loadbalancer.server.port=8430"
+        # With several instances, stop routing to one that drains (/health 503):
+        # - "traefik.http.services.imprint-relay.loadbalancer.healthcheck.path=/health"
+        # - "traefik.http.services.imprint-relay.loadbalancer.healthcheck.interval=2s"
+        # - "traefik.http.services.imprint-relay.loadbalancer.healthcheck.timeout=1s"
         # - "traefik.http.routers.imprint-share.rule=HostRegexp(`^[a-z2-7]{24}(-p)?\\.examplelinks\\.net$$`)"
         # - "traefik.http.routers.imprint-share.entrypoints=websecure"
         # - "traefik.http.routers.imprint-share.tls.certresolver=letsencrypt-dns"
@@ -54,3 +72,5 @@ networks:
 # secrets:
 #   share-tokens:
 #     file: ./share-tokens
+#   relay-peer-secret:
+#     file: ./relay-peer-secret
