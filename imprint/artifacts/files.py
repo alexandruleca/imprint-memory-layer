@@ -15,6 +15,7 @@ import hashlib
 import mimetypes
 import os
 import re
+import sys
 from pathlib import Path, PurePosixPath
 
 
@@ -184,14 +185,27 @@ def _too_wide(root: Path) -> bool:
         return False
 
 
+# confstr's _CS_DARWIN_USER_TEMP_DIR in <unistd.h>: the per-user temp folder.
+DARWIN_USER_TEMP_DIR = 65537
+
+
 def session_roots(project_dir: str | None) -> list[str]:
     """Where a publish may read files from: the session's project folder
     (its repository or the folder of its .imprint/workspace.json, never just
     the folder the client started in) and the temp folders: this system's,
-    /tmp, which agents use whatever TMPDIR says, and a WSL client's /tmp."""
+    /tmp, which agents use whatever TMPDIR says, and a WSL client's /tmp.
+    On macOS also the person's own temp folder, which TMPDIR names: a client
+    that starts the server with a minimal environment leaves TMPDIR out."""
     import tempfile
     roots = [project_dir] if project_dir else []
     roots.append(tempfile.gettempdir())
+    if sys.platform == 'darwin':
+        try:
+            own = os.confstr(DARWIN_USER_TEMP_DIR)
+        except (OSError, ValueError):
+            own = None
+        if own:
+            roots.append(own)
     if os.name == 'posix' or os.environ.get('IMPRINT_WSL_DISTRO'):
         roots.append('/tmp')
     return list(dict.fromkeys(roots))

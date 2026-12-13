@@ -256,6 +256,18 @@ class IntakeTests(ArtifactsTestCase):
         if os.name == 'posix':
             self.assertIn('/tmp', roots)  # agents write there whatever TMPDIR says
 
+    def test_on_macos_the_users_own_temp_folder_counts_without_tmpdir(self):
+        # An MCP client may start the server with a minimal environment and no TMPDIR: the server's
+        # temp folder is then /tmp, while agents write to the per-user folder TMPDIR names.
+        with patch('tempfile.gettempdir', return_value='/tmp'), patch.object(F.sys, 'platform', 'darwin'), \
+                patch.object(F.os, 'confstr', create=True, return_value='/var/folders/ab/xyz/T/') as confstr:
+            roots = F.session_roots('/work/demo')
+        confstr.assert_called_once_with(F.DARWIN_USER_TEMP_DIR)
+        self.assertIn('/var/folders/ab/xyz/T/', roots)
+        with patch('tempfile.gettempdir', return_value='/tmp'), patch.object(F.sys, 'platform', 'darwin'), \
+                patch.object(F.os, 'confstr', create=True, side_effect=OSError('not here')):
+            self.assertEqual(F.session_roots('/work/demo')[:2], ['/work/demo', '/tmp'])
+
     def test_the_mcp_tool_reads_files_from_the_project_folder_not_the_clients_start_folder(self):
         from imprint import server
         with patch.dict(server._session, {'directory': '/', 'project_dir': str(self.root)}, clear=True), \
