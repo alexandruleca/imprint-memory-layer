@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { base, mockUi } from './ui-fixtures';
 import { lineDiff, withContext, MAX_PAIRS } from '../src/lib/line-diff';
 import { withoutAddresses } from '../src/lib/artifact-links';
@@ -645,13 +645,23 @@ test('the cached Artifact never holds a Public link\'s address, even when a POST
   }
 });
 
+/** Waits until the dialog has taken the focus, as it does a frame after it shows. */
+async function focusSettled(dialog: Locator) {
+  await expect(dialog.locator(':focus')).toHaveCount(1);
+}
+
 test('the focus stays in the dialogs after a link is made and after a revoke', async ({ page }) => {
   const state = await mockArtifacts(page);
   state.detail.links = threeLinks();
   await page.goto('/artifacts/?id=A-plans');
   await page.getByRole('region', { name: /History/ }).getByLabel('Version 2').getByRole('button', { name: 'Share' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Create the link' }).focus();
+  // A dialog moves the focus into itself a frame after it shows, and Create the link waits for the relay's answer:
+  // the person's keys go where the focus is once both are done.
+  await focusSettled(dialog);
+  const create = dialog.getByRole('button', { name: 'Create the link' });
+  await expect(create).toBeEnabled();
+  await create.focus();
   await page.keyboard.press('Enter');
   // The link takes the focus, selected, and Tab goes on to Copy.
   const field = dialog.getByLabel('Public link');
@@ -664,16 +674,20 @@ test('the focus stays in the dialogs after a link is made and after a revoke', a
   await dialog.getByRole('button', { name: 'Public links' }).click();
   const links = page.getByRole('dialog').filter({ hasText: 'Public links of' });
   const revoke = links.getByLabel('Link to v3, live').getByRole('button', { name: 'Revoke' });
-  // Cancelled, the focus goes back to the link's Revoke.
+  await focusSettled(links);
+  // The confirmation opens on its safe choice; cancelled, the focus goes back to the link's Revoke.
   await revoke.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('alertdialog')).toBeVisible();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(confirm).toHaveCount(0);
   await expect(revoke).toBeFocused();
   // Confirmed, the button is gone with the live link: the focus goes to Done, in the dialog.
   await page.keyboard.press('Enter');
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).focus();
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(confirm.getByRole('button', { name: 'Revoke' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(links.getByLabel('Link to v3, revoked')).toBeVisible();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
