@@ -22,7 +22,7 @@ import websockets
 from websockets.asyncio.client import connect as ws_connect
 
 from .. import config, sync_ws
-from . import bundle, links
+from . import bundle, links, presentations
 from .view import get as artifact_state
 
 log = logging.getLogger(__name__)
@@ -46,6 +46,8 @@ RETRY_MAX = 60.0
 
 _loop: asyncio.AbstractEventLoop | None = None
 _wake: asyncio.Event | None = None
+# The running providers by (relay, share host), while manage() runs.
+_providers: dict[tuple, tuple['Provider', asyncio.Task]] = {}
 
 
 def wake() -> None:
@@ -55,6 +57,16 @@ def wake() -> None:
     if loop is not None and event is not None:
         with contextlib.suppress(RuntimeError):  # the loop closed meanwhile
             loop.call_soon_threadsafe(event.set)
+
+
+def announcing(link: str) -> 'Provider | None':
+    """The provider whose connection announced ``link`` now, if any: the
+    one a Presentation of it goes through (ADR 0418)."""
+    for provider, _ in _providers.values():
+        item = provider.links.get(link)
+        if item is not None and provider._ws is not None and item['proof'] in provider._announced:
+            return provider
+    return None
 
 
 # ── What to answer ──
@@ -144,6 +156,7 @@ class Provider:
     async def set_links(self, found: dict[str, dict]) -> None:
         self.links = found
         self._forget(time.monotonic())
+        presentations.links_read(self)
         await self._announce()
 
     def _forget(self, now: float) -> None:
@@ -167,6 +180,7 @@ class Provider:
             gone, new = sorted(self._announced - want), sorted(want - self._announced)
             try:
                 if gone:
+                    presentations.withdrawing(self, gone)  # before the relay takes nothing more for them
                     await self._send({'type': 'withdraw', 'proofs': gone})
                 if new:
                     await self._send({'type': 'announce', 'proofs': new})
@@ -190,6 +204,7 @@ class Provider:
                     links.token_verdict(self.relay, token, True)
                     self._ws, self._announced = ws, set()
                     await self._announce()
+                    await presentations.connected(self)
                     self.retry = 1.0
                     async for message in ws:
                         if isinstance(message, str):
@@ -230,6 +245,8 @@ class Provider:
             frame = json.loads(message)
         except ValueError:
             return
+        if isinstance(frame, dict) and presentations.relay_said(self, frame):
+            return
         if not isinstance(frame, dict) or type(frame.get('req')) is not int or not 0 <= frame['req'] < 2 ** 32:
             return
         req = frame['req']
@@ -239,6 +256,10 @@ class Provider:
             task.add_done_callback(lambda _, req=req: (self._answers.pop(req, None), self._cancelled.discard(req)))
         elif frame.get('type') == 'cancel' and req in self._answers:
             self._cancelled.add(req)
+        elif frame.get('type') == 'comment':
+            # A visitor's Comment (ADR 0417): opened, checked, stored and answered there.
+            from . import visitor_comments
+            visitor_comments.receive(self, frame)
 
     async def _packed_of(self, item: dict) -> tuple[int, bytes | None]:
         now = time.monotonic()
@@ -349,7 +370,7 @@ async def manage(*, tick: float = TICK, views_every: float = VIEWS_EVERY) -> Non
         if not acquired:
             return
         _loop, _wake = asyncio.get_running_loop(), asyncio.Event()
-        providers: dict[tuple, tuple[Provider, asyncio.Task]] = {}
+        providers = _providers
         served: dict[tuple, int] = {}
         recorded = time.monotonic()
         try:
@@ -358,9 +379,13 @@ async def manage(*, tick: float = TICK, views_every: float = VIEWS_EVERY) -> Non
                 found = await asyncio.to_thread(wanted)
                 for key in list(providers):
                     if key not in found:
-                        providers.pop(key)[1].cancel()
+                        provider, task = providers.pop(key)
+                        presentations.provider_gone(provider)
+                        task.cancel()
                 for key, items in found.items():
                     if key not in providers or providers[key][1].done():
+                        if key in providers:
+                            presentations.provider_gone(providers[key][0])
                         provider = Provider(key[0], key[1], served)
                         providers[key] = (provider, asyncio.create_task(provider.run()))
                     await providers[key][0].set_links(items)
@@ -371,8 +396,10 @@ async def manage(*, tick: float = TICK, views_every: float = VIEWS_EVERY) -> Non
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(_wake.wait(), tick)
         finally:
-            for _, task in providers.values():
+            for provider, task in providers.values():
+                presentations.provider_gone(provider)
                 task.cancel()
+            providers.clear()
             _loop = _wake = None
             if served:
                 with contextlib.suppress(Exception):

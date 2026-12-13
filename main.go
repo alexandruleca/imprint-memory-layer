@@ -156,17 +156,20 @@ Usage:
   imprint sync import <dir>   Import snapshot bundle from another device
   imprint sync peers          List paired devices; enable|disable <id> resumes|pauses one,
                              forget <id> unpairs on both devices, remove <id> on this one now
-  imprint relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…]
-                [--public-links HOST (--public-links-tokens FILE | --public-links-open) [--public-links-block FILE]]
+  imprint relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…] [--cloudflare CIDR,…|@FILE]
+                [--public-links HOST (--public-links-tokens FILE | --public-links-open) [--public-links-block FILE]
+                 [--presentation-visitors N]]
                 [--peers DNS-NAME --peer-secret FILE [--peer-port N]]
                              Run the sync relay server; --ga4-id adds Google Analytics, behind a consent
                              banner, to its browser page; --privacy-url is the policy the banner links;
                              --trusted-proxy counts the clients behind those proxies by X-Forwarded-For;
+                             --cloudflare counts a client at one of Cloudflare's ranges by CF-Connecting-IP;
                              --public-links serves Public links at https://<id>.HOST/ (wildcard DNS + TLS);
                              HOST is a domain of its own, such as examplelinks.net, on the Public Suffix List;
                              --public-links-tokens lets only devices with a token from FILE ("<label> <token>"
                              lines, reread when it changes) share, --public-links-open lets every device share;
                              --public-links-block takes down the link ids FILE lists, one per line;
+                             --presentation-visitors lets N visitors follow one Presentation (50 by default);
                              --peers makes the instances DNS-NAME lists (such as tasks.<service>) act as one,
                              proving themselves with the secret in FILE on the peer port (8431 by default)
   imprint ui [--port N]      Dashboard UI foreground (FastAPI + Next.js; Ctrl+C to stop)

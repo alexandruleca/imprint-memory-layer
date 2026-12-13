@@ -32,6 +32,10 @@ TEXT_CHARS = 2000
 NAME_CHARS = 60
 # Comments one visitor id may leave through one link (ADR 0417).
 VISITOR_COMMENTS = 50
+# Visitors' Comments one link keeps, whatever ids they give: a visitor id is
+# whatever the sender chooses, so the 50 alone would not bound a link.
+# Resolved ones count; ones the person deleted do not.
+VISITOR_LINK_COMMENTS = 1000
 VISITOR_ID = re.compile(r'[A-Za-z0-9_-]{8,64}')
 LINK_ID = re.compile(r'[a-z2-7]{24}')
 EVENTS = frozenset(COMMENT_ACTORS)
@@ -216,9 +220,12 @@ def _visitor_may(state: dict, version: dict, author: dict) -> None:
         raise PermissionError('That Public link does not show this Version')
     if link['ended'] is not None or link['expires_at'] <= now:
         raise PermissionError('That Public link has ended')
-    if author.get('visitor') and sum(1 for item in state.get('comments') or []
-                                     if item['author'].get('link') == author['link']
-                                     and item['author'].get('visitor') == author['visitor']) >= VISITOR_COMMENTS:
+    through = [item['author'] for item in state.get('comments') or []
+               if item['author'].get('kind') == 'visitor' and item['author'].get('link') == author['link']]
+    if len(through) >= VISITOR_LINK_COMMENTS:
+        raise PermissionError('This link takes no more Comments')
+    if author.get('visitor') and sum(1 for item in through
+                                     if item.get('visitor') == author['visitor']) >= VISITOR_COMMENTS:
         raise PermissionError(f'A visitor leaves at most {VISITOR_COMMENTS} Comments through one link')
 
 

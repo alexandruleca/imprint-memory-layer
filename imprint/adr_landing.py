@@ -83,7 +83,7 @@ def configure(command, error: type[Exception], network=None, private=None) -> No
     (argv, options)`` and raise ``error`` when it fails: the Dispatcher's,
     which runs git where a folder lives (inside its WSL distribution on a
     Windows runtime). ``network(path)`` gives the SSH and askpass variables
-    git inherits there, None for this process's own (ADRs 0423, 0424).
+    git inherits there, None for this process's own (ADRs 0422, 0423).
     ``private(path, args, listing)`` gives the private settings folder a
     command runs in there (ADR 0422)."""
     global _command, _error, _network, _private

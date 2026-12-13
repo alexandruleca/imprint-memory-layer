@@ -16,22 +16,43 @@ A Version that is not a page is shown through a viewer page Imprint renders
 (``render.view``) at its entry's address with ``?view``. With ``?pin`` the
 entry page, a Version's own or its viewer page, also carries the pin tool
 (``pin.js``, ADR 0417), which the dashboard asks for when it shows the
-Version; no other response changes.
+Version. While the person presents the Version through a Public link (ADR
+0418), the dashboard's frame opens it under a folder of its own inside the
+Version's, ``<version>/.present-<key>/<path>``, which no file of a Version
+can be named: every file is served there as at its own path, and every HTML
+page also carries the pin tool, rrweb's recorder and the Presentation bridge
+(``present.js``). Relative links keep the person's moves between the
+Version's pages under that folder, so each page the person opens is
+presented; the bridge tells the dashboard the key, which an outside site
+opened in the frame does not know. Imprint's scripts go only into a page the
+browser opens as a document or frame (``Sec-Fetch-Dest``), never into HTML a
+page fetches as data. No other response changes, and the policy stays the
+same.
+
+A Demo (ADR 0419) is shown through Imprint's player, its viewer page, which
+replays the recording in a frame of its own that runs no script. That frame
+must be of the player's own origin, so the player's page alone is sandboxed
+with ``allow-same-origin`` (``DEMO_SANDBOX``): it runs at this origin, and
+its policy still keeps every load and fetch to its own Version's folder. The
+presented Version's files are the Demo Version's own, under ``presented/``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import re
 import secrets
 import socket
 import threading
 import time
+from pathlib import Path
 from urllib.parse import parse_qs, unquote
 
 from .. import config
 from ..http_security import local_host, loopback_address
-from . import files as F, render
+from . import demos, files as F, render
 from .state import version_of
 from .store import ARTIFACT_ID, VERSION_ID, get_file, reading, state_of, uid_of
 
@@ -42,6 +63,15 @@ HOST = '127.0.0.1'
 # The sandbox the policy puts every response in; the dashboard's frame has
 # the same flags (ADR 0407): scripts run, links open outside the sandbox.
 SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox'
+# The Demo player's page (ADR 0419): Imprint's own, at this origin, so the
+# replay's frame, which runs no script, is of its origin.
+DEMO_SANDBOX = SANDBOX + ' allow-same-origin'
+# The folder a presented Version's files are served under (ADR 0418): a dot
+# and the dashboard's random key, so it is never a file's path (files.clean_path).
+PRESENTED = re.compile(r'\.present-[A-Za-z0-9_-]{16,64}')
+# The Sec-Fetch-Dest values of a navigation: only a page opened so gets
+# Imprint's scripts. A client that sends none is taken as navigating.
+NAVIGATIONS = frozenset({'document', 'iframe', 'frame'})
 
 _state: dict = {'port': None, 'error': None, 'server': None, 'thread': None, 'ancestors': (), 'container': False}
 
@@ -71,7 +101,7 @@ def version_url(workspace: str, artifact: str, version: str, path: str, *, view:
     return f'{base}{workspace}/{artifact}/{version}/{path}' + ('?view' if view else '')
 
 
-def policy(own: str, ancestors: tuple[str, ...]) -> str:
+def policy(own: str, ancestors: tuple[str, ...], sandbox: str = SANDBOX) -> str:
     """The content security policy of a Version's files under ``own``, its
     folder's address."""
     cdns = ' '.join(F.CDNS)
@@ -88,7 +118,7 @@ def policy(own: str, ancestors: tuple[str, ...]) -> str:
         "form-action 'none'",
         "base-uri 'none'",
         f"frame-ancestors {frames}",
-        f'sandbox {SANDBOX}',
+        f'sandbox {sandbox}',
     ))
 
 
@@ -105,10 +135,12 @@ def _refusal(status: int, text: str) -> tuple[int, bytes, list[tuple[str, str]]]
                                    ('Referrer-Policy', 'no-referrer')]
 
 
-def respond(method: str, path: str, query: str, host: str, peer: str | None) -> tuple[int, bytes, list]:
-    """The response to one request, as (status, body, headers). In the
-    container image Docker's NAT hides the peer, as for the dashboard: the
-    port published on the host's loopback is the boundary."""
+def respond(method: str, path: str, query: str, host: str, peer: str | None,
+            dest: str | None = None) -> tuple[int, bytes, list]:
+    """The response to one request, as (status, body, headers); ``dest`` is
+    its Sec-Fetch-Dest. In the container image Docker's NAT hides the peer,
+    as for the dashboard: the port published on the host's loopback is the
+    boundary."""
     if not _state['container'] and (peer is None or not loopback_address(peer)):
         return _refusal(403, 'Only loopback connections are allowed')
     if not local_host(host):
@@ -119,6 +151,10 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
     if len(parts) < 5 or not secrets.compare_digest(parts[0], TOKEN):
         return _refusal(404, 'Not found')
     _, workspace, artifact, version, rest = (unquote(part) for part in parts)
+    folder, _, inside = rest.partition('/')
+    presented = PRESENTED.fullmatch(folder) is not None
+    if presented:
+        rest = inside
     try:
         # Each part of the folder goes into the policy as it is: only the
         # forms this device draws (a paired device's ids are checked alike).
@@ -147,15 +183,23 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
     if not F.MEDIA_TYPE.fullmatch(media):
         media = F.media_type(file_path)
     asked = parse_qs(query, keep_blank_values=True)
+    sandbox = SANDBOX
     if 'view' in asked and file_path == found['entry']:
         page = render.view(found['kind'], file_path, data, state['title'])
         if page is not None:
             data, media = page.encode('utf-8'), 'text/html'
-    if 'pin' in asked and file_path == found['entry'] and media == 'text/html':
+            if found['kind'] == demos.KIND and not presented:
+                sandbox = DEMO_SANDBOX
+    entry = file_path == found['entry']
+    opened = media == 'text/html' and (dest is None or dest in NAVIGATIONS)
+    if opened and presented:
+        # Every page the person opens while presenting: Annotations take their spots from the pin tool.
+        data = with_present_tool(with_pin_tool(data, found['kind'] if entry else 'page'))
+    elif opened and entry and 'pin' in asked:
         data = with_pin_tool(data, found['kind'])
     if media.startswith('text/') or media in ('application/javascript', 'application/json', 'image/svg+xml'):
         media += '; charset=utf-8'
-    headers = [('Content-Type', media), ('Content-Security-Policy', policy(own, _state['ancestors'])),
+    headers = [('Content-Type', media), ('Content-Security-Policy', policy(own, _state['ancestors'], sandbox)),
                ('X-Content-Type-Options', 'nosniff'), ('Referrer-Policy', 'no-referrer'),
                ('Access-Control-Allow-Origin', '*'), ('Cross-Origin-Resource-Policy', 'cross-origin'),
                ('Cache-Control', 'private, max-age=86400')]
@@ -165,25 +209,59 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
 def pin_script() -> bytes:
     """The pin tool's source (``pin.js``), read once."""
     if _pin['script'] is None:
-        from pathlib import Path
         _pin['script'] = (Path(__file__).with_name('pin.js')).read_bytes()
     return _pin['script']
 
 
-_pin: dict = {'script': None}
+_pin: dict = {'script': None, 'present': None}
+
+# rrweb's recorder, pinned (ADR 0418): @rrweb/record 2.4.0's
+# dist/record.umd.min.cjs, unchanged, from the npm tarball whose integrity is
+# sha512-YGBnyTvbqstR/3kiKpiHWGlq1qMVrXav2Fj6MUBfabhXpx7kJrCv0aAdbucHmcDjA4RY6gJglmbb0D9nnkNQJA==.
+# Its licence is in THIRD_PARTY_LICENSES.md. Imprint serves it from its own
+# files, never from a CDN.
+RRWEB_VERSION = '2.4.0'
+RRWEB_RECORDER = Path(__file__).with_name('vendor') / f'rrweb-record-{RRWEB_VERSION}.umd.min.cjs'
+RRWEB_SHA256 = 'd82a39c5dbf52ae9467c5251157994167d1dd204250d3ff62b36c937abe5c92a'
+
+
+def present_script() -> bytes:
+    """The recorder and the Presentation bridge (``present.js``) as one
+    script, read once: the recorder runs inside a function that hides the
+    page's module loaders from its UMD wrapper and keeps it off the page's
+    globals, and the bridge, after it in the same function, finds it as
+    ``vendor.rrwebRecord``."""
+    if _pin['present'] is None:
+        recorder = RRWEB_RECORDER.read_bytes()
+        if hashlib.sha256(recorder).hexdigest() != RRWEB_SHA256:
+            raise RuntimeError(f'{RRWEB_RECORDER.name} is not the pinned rrweb {RRWEB_VERSION} recorder')
+        _pin['present'] = (b'(function(){var vendor={};(function(define,module,exports){\n' + recorder
+                           + b'\n}).call(vendor);\n' + Path(__file__).with_name('present.js').read_bytes()
+                           + b'\n})();')
+    return _pin['present']
+
+
+def _before_body(page: bytes, tag: bytes) -> bytes:
+    """``tag`` before the page's last ``</body>``, at its end when it has
+    none. Imprint's scripts are ASCII, so they read alike in any charset a
+    page declares; a page in UTF-16 is left as it is."""
+    if page[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        return page
+    at = page.lower().rfind(b'</body')
+    return page + tag if at == -1 else page[:at] + tag + page[at:]
 
 
 def with_pin_tool(page: bytes, kind: str) -> bytes:
-    """An entry page with the pin tool as an inline script before its last
-    ``</body>`` (at its end when it has none), which the policy's
-    ``'unsafe-inline'`` already lets run. The script is ASCII, so it reads
-    alike in any charset a page declares; a page in UTF-16 is left as it is."""
-    if page[:2] in (b'\xff\xfe', b'\xfe\xff'):
-        return page
-    tag = (f'<script data-kind="{kind if kind in F.KINDS else "page"}">'.encode('ascii') + pin_script()
-           + b'</script>')
-    at = page.lower().rfind(b'</body')
-    return page + tag if at == -1 else page[:at] + tag + page[at:]
+    """A page with the pin tool as an inline script, which the policy's
+    ``'unsafe-inline'`` already lets run."""
+    return _before_body(page, f'<script data-kind="{kind if kind in F.KINDS else "page"}">'.encode('ascii')
+                        + pin_script() + b'</script>')
+
+
+def with_present_tool(page: bytes) -> bytes:
+    """A presented page with rrweb's recorder and the Presentation bridge as
+    one inline script, after the pin tool."""
+    return _before_body(page, b'<script data-imprint-present>' + present_script() + b'</script>')
 
 
 async def app(scope, receive, send) -> None:
@@ -198,7 +276,8 @@ async def app(scope, receive, send) -> None:
     headers = {k.decode('latin-1').lower(): v.decode('latin-1') for k, v in scope.get('headers') or []}
     client = scope.get('client')
     status_code, body, out = respond(scope['method'], scope['path'], scope.get('query_string', b'').decode('latin-1'),
-                                     headers.get('host', ''), client[0] if client else None)
+                                     headers.get('host', ''), client[0] if client else None,
+                                     headers.get('sec-fetch-dest'))
     await _send(send, status_code, b'' if scope['method'] == 'HEAD' else body,
                 out + [('Content-Length', str(len(body)))])
 

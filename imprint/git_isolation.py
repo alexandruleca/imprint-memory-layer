@@ -498,7 +498,7 @@ NETWORK_PROGRAM_VARS = ('GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_ASKPASS', 'SSH_ASKPAS
 
 def _network_programs(entries: list[tuple[str, str, str]], inherited: dict[str, str]) -> dict[str, str]:
     """The SSH command and askpass program, in git's own order (``connect.c``
-    and ``prompt.c``; ADR 0424): an ``inherited`` GIT_SSH_COMMAND, else the
+    and ``prompt.c``; ADR 0423): an ``inherited`` GIT_SSH_COMMAND, else the
     person's ``core.sshCommand``, else ``inherited`` GIT_SSH, else ``ssh``;
     GIT_ASKPASS, else ``core.askPass``, else SSH_ASKPASS, else none. Only
     system and global settings are the person's (ADR 0398). Passed as

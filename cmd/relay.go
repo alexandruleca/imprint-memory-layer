@@ -72,6 +72,10 @@ var (
 	// admission and the waiting budget count that client, not the proxy.
 	relayTrustedProxies []netip.Prefix
 
+	// Cloudflare's edge ranges (--cloudflare): a client counted at one of
+	// them is counted under the CF-Connecting-IP Cloudflare set (ADR 0420).
+	relayCloudflare []netip.Prefix
+
 	// A peer that stops reading or writing must not hold a transfer forever.
 	// Progress re-arms the deadline every relayThroughputChunk bytes. Held
 	// in a variable tests can shorten while rooms run (relayFrameTimeout).
@@ -127,9 +131,9 @@ const (
 // or "--flag=value"; relayShareFlags are every --public-links flag there is.
 var (
 	relayValueFlags = map[string]bool{
-		"--port": true, "--ga4-id": true, "--privacy-url": true, "--trusted-proxy": true,
+		"--port": true, "--ga4-id": true, "--privacy-url": true, "--trusted-proxy": true, "--cloudflare": true,
 		"--public-links": true, "--public-links-tokens": true, "--public-links-block": true,
-		"--peers": true, "--peer-port": true, "--peer-secret": true,
+		"--peers": true, "--peer-port": true, "--peer-secret": true, "--presentation-visitors": true,
 	}
 	relayShareFlags = map[string]bool{
 		"--public-links": true, "--public-links-tokens": true, "--public-links-open": true, "--public-links-block": true,
@@ -137,16 +141,19 @@ var (
 )
 
 // relayArgs spells every "--flag=value" of the relay's as "--flag value",
-// and refuses a --public-links flag it does not know, or one that takes no
-// value given one: a mistyped security flag must not start a relay without
-// it.
+// and refuses a --public-links flag it does not know, one that takes no
+// value given one, and a flag that takes a value given last with none: a
+// mistyped security flag must not start a relay without it.
 func relayArgs(args []string) ([]string, error) {
 	out := make([]string, 0, len(args))
-	for _, arg := range args {
+	for i, arg := range args {
 		name, value, hasValue := strings.Cut(arg, "=")
 		if hasValue && relayValueFlags[name] {
 			out = append(out, name, value)
 			continue
+		}
+		if relayValueFlags[arg] && i == len(args)-1 {
+			return nil, fmt.Errorf("%s takes a value", arg)
 		}
 		if relayShareFlags[name] && hasValue {
 			return nil, fmt.Errorf("%s takes no value", name)
@@ -172,6 +179,7 @@ func Relay(args []string, version string) {
 	tokensFile := ""
 	openLinks := false
 	blockFile := ""
+	presentationVisitors, presentationVisitorsSet := presentVisitorsDefault, false
 	peersName, peerSecretFile, peerPort, peerPortSet := "", "", relayPeerPortDefault, false
 	for i, arg := range args {
 		if arg == "--port" && i+1 < len(args) {
@@ -192,6 +200,13 @@ func Relay(args []string, version string) {
 				output.Fail("--trusted-proxy takes addresses or CIDR ranges, comma-separated: " + err.Error())
 			}
 			relayTrustedProxies = append(relayTrustedProxies, prefixes...)
+		}
+		if arg == "--cloudflare" && i+1 < len(args) {
+			prefixes, err := parseCloudflareRanges(args[i+1])
+			if err != nil {
+				output.Fail("--cloudflare takes Cloudflare's ranges, comma-separated, or @FILE with one per line: " + err.Error())
+			}
+			relayCloudflare = append(relayCloudflare, prefixes...)
 		}
 		if arg == "--public-links" {
 			if i+1 >= len(args) {
@@ -217,6 +232,16 @@ func Relay(args []string, version string) {
 				output.Fail("--public-links-block takes the file that lists the link ids taken down")
 			}
 			blockFile = args[i+1]
+		}
+		if arg == "--presentation-visitors" {
+			n := 0
+			if i+1 < len(args) {
+				n, _ = strconv.Atoi(args[i+1])
+			}
+			if n < 1 || n > presentVisitorsAll {
+				output.Fail(fmt.Sprintf("--presentation-visitors takes how many visitors may follow one Presentation, from 1 to %d", presentVisitorsAll))
+			}
+			presentationVisitors, presentationVisitorsSet = n, true
 		}
 		if arg == "--peers" {
 			if i+1 >= len(args) || args[i+1] == "" {
@@ -256,6 +281,9 @@ func Relay(args []string, version string) {
 	if blockFile != "" && publicLinks == "" {
 		output.Fail("--public-links-block applies only with --public-links <share host>")
 	}
+	if presentationVisitorsSet && publicLinks == "" {
+		output.Fail("--presentation-visitors applies only with --public-links <share host>")
+	}
 	if ga4ID != "" && !ga4IDPattern.MatchString(ga4ID) {
 		output.Fail("--ga4-id takes a GA4 measurement ID such as G-XXXXXXXXXX")
 	}
@@ -275,6 +303,7 @@ func Relay(args []string, version string) {
 	var share *shareRelay
 	if publicLinks != "" {
 		share = newShareRelay(publicLinks)
+		share.presentVisitors = presentationVisitors
 	}
 	if tokensFile != "" {
 		access, err := loadShareAccess(tokensFile)
@@ -314,6 +343,9 @@ func Relay(args []string, version string) {
 	if len(relayTrustedProxies) > 0 {
 		fmt.Printf("  Counts clients by X-Forwarded-For from %d trusted proxy range(s)\n", len(relayTrustedProxies))
 	}
+	if len(relayCloudflare) > 0 {
+		fmt.Printf("  Counts visitors from %d Cloudflare range(s) by CF-Connecting-IP\n", len(relayCloudflare))
+	}
 	if share != nil {
 		fmt.Printf("  Forwards Public links at https://<id>.%s/ to the devices that announce them\n", publicLinks)
 		if share.access == nil {
@@ -325,6 +357,7 @@ func Relay(args []string, version string) {
 		if share.blocks != nil {
 			fmt.Printf("  Takes down the %d Public link(s) listed in %s\n", share.blocks.count(), blockFile)
 		}
+		fmt.Printf("  Lets up to %d visitors follow each Presentation (--presentation-visitors)\n", share.presentVisitors)
 		go share.watchLists(shareListsCheck, nil)
 	}
 
@@ -547,6 +580,32 @@ func parseTrustedProxies(value string) ([]netip.Prefix, error) {
 	return prefixes, nil
 }
 
+// parseCloudflareRanges reads --cloudflare: Cloudflare's published ranges,
+// comma-separated, or @FILE with one per line, where # starts a comment.
+// Cloudflare changes them rarely, so the operator refreshes the file from
+// https://www.cloudflare.com/ips/ and restarts the relay.
+func parseCloudflareRanges(value string) ([]netip.Prefix, error) {
+	if path, ok := strings.CutPrefix(value, "@"); ok {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		var items []string
+		for _, line := range strings.Split(string(data), "\n") {
+			line, _, _ = strings.Cut(line, "#")
+			if line = strings.TrimSpace(line); line != "" {
+				items = append(items, line)
+			}
+		}
+		value = strings.Join(items, ",")
+	}
+	prefixes, err := parseTrustedProxies(value)
+	if err == nil && len(prefixes) == 0 {
+		err = fmt.Errorf("no ranges given")
+	}
+	return prefixes, err
+}
+
 func relayTrusted(ip netip.Addr) bool {
 	for _, prefix := range relayTrustedProxies {
 		if prefix.Contains(ip) {
@@ -565,7 +624,9 @@ const relayForwardedHops = 16
 // the right-most entry that is not itself a trusted proxy, as each proxy
 // appends the address it received from. Without one, or from any other
 // socket, the socket address counts, whatever the header says. The header is
-// read from the right one entry at a time, never split whole.
+// read from the right one entry at a time, never split whole. A client that
+// is one of Cloudflare's edges (--cloudflare) is counted as the visitor
+// Cloudflare names.
 func relayClientAddress(r *http.Request) netip.Addr {
 	peer := relayAddress(r.RemoteAddr)
 	if relayFromPeer(r) {
@@ -580,6 +641,42 @@ func relayClientAddress(r *http.Request) netip.Addr {
 		}
 		return peer
 	}
+	return relayBehindCloudflare(r, relayForwardedClient(r, peer))
+}
+
+// relayBehindCloudflare is the visitor Cloudflare names for a client counted
+// at one of Cloudflare's edge addresses (--cloudflare). Cloudflare sets
+// CF-Connecting-IP itself, replacing any a visitor sent, and only its edge
+// connects from those ranges, so a visitor who reaches the server directly
+// is counted at its own address whatever it sends. The relay trusts it only
+// as one header holding one address.
+func relayBehindCloudflare(r *http.Request, client netip.Addr) netip.Addr {
+	if !relayInCloudflare(client) {
+		return client
+	}
+	values := r.Header.Values("CF-Connecting-IP")
+	if len(values) != 1 || len(values[0]) > 64 {
+		return client
+	}
+	visitor, err := netip.ParseAddr(strings.TrimSpace(values[0]))
+	if err != nil {
+		return client
+	}
+	return visitor.Unmap().WithZone("")
+}
+
+func relayInCloudflare(ip netip.Addr) bool {
+	for _, prefix := range relayCloudflare {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// relayForwardedClient is the client a socket from peer is counted under
+// by X-Forwarded-For, as relayClientAddress describes.
+func relayForwardedClient(r *http.Request, peer netip.Addr) netip.Addr {
 	if !relayTrusted(peer) {
 		return peer
 	}

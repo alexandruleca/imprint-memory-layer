@@ -14,7 +14,8 @@ export type PinSpot =
 
 /** What the frame tells the dashboard. */
 export type FrameMessage =
-  | { type: "ready"; kind: string }
+  /** `seq` is the dashboard's `hello` it answers, absent when the pin tool just started. */
+  | { type: "ready"; kind: string; seq?: number }
   | { type: "spot"; pin: PinSpot }
   | { type: "placed"; placed: string[]; missing: string[] }
   | { type: "open"; id: string }
@@ -60,8 +61,11 @@ export function readFrameMessage(data: unknown): FrameMessage | null {
   const message = data as Record<string, unknown>;
   if (message.imprint !== "pin" || message.v !== 1) return null;
   switch (message.type) {
-    case "ready":
-      return { type: "ready", kind: typeof message.kind === "string" && KINDS.has(message.kind) ? message.kind : "page" };
+    case "ready": {
+      const { kind, seq } = message;
+      if (seq !== undefined && !(typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0)) return null;
+      return { type: "ready", kind: typeof kind === "string" && KINDS.has(kind) ? kind : "page", ...(seq === undefined ? {} : { seq }) };
+    }
     case "spot": {
       const pin = readSpot(message.pin);
       return pin && { type: "spot", pin };
@@ -80,8 +84,9 @@ export function readFrameMessage(data: unknown): FrameMessage | null {
   }
 }
 
-/** A message for the frame. */
-export function toFrame(message: { type: "mode"; on: boolean } | { type: "pins"; pins: DrawnPin[] } | { type: "focus"; id: string }) {
+/** A message for the frame; `hello` asks the page in the frame to answer with `ready` and the same `seq`. */
+export function toFrame(message: { type: "mode"; on: boolean } | { type: "pins"; pins: DrawnPin[] } | { type: "focus"; id: string }
+  | { type: "hello"; seq: number }) {
   return { imprint: "pin", v: 1, ...message };
 }
 

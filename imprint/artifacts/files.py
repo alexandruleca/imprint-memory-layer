@@ -27,6 +27,10 @@ MAX_PATH = 240
 # mockups and slides (ADR 0406).
 KINDS = ('page', 'document', 'diagram', 'svg', 'image', 'code')
 RESERVED_KINDS = ('canvas', 'deck')
+# A Demo, a saved Presentation (ADR 0419): Imprint makes its Versions when the
+# person saves one, so agents never publish it. Every Kind an Artifact shows as.
+DEMO = 'demo'
+SHOWN_KINDS = (*KINDS, DEMO)
 # Where a page may load scripts, styles, fonts and images from besides its
 # own files (ADR 0407); the imprint-artifacts skill names each one.
 CDNS = ('https://cdnjs.cloudflare.com', 'https://cdn.jsdelivr.net', 'https://unpkg.com',
@@ -111,6 +115,8 @@ def check_kind(kind: str, entry: str, data: bytes) -> str:
     given = (kind or '').strip().lower()
     if given in RESERVED_KINDS:
         raise ValueError(f'{given} is not available yet: it comes with design mockups and decks')
+    if given == DEMO:
+        raise ValueError('A Demo is saved from a Presentation on the dashboard; it cannot be published')
     if given and given not in KINDS:
         raise ValueError(f'Kind must be one of {", ".join(KINDS)}')
     found = given or kind_of(entry)

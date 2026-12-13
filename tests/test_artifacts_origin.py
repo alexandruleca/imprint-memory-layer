@@ -95,17 +95,31 @@ class OriginTests(ArtifactsTestCase):
         cases = {'notes.md': ('# Notes\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>', '<table>'),
                  'flow.mmd': ('graph TD; a-->b', 'class="mermaid"'),
                  'main.py': ('def plans():\n    return 3\n', 'class="hl"'),
-                 'logo.svg': ('<svg xmlns="http://www.w3.org/2000/svg"/>', '<img src="logo.svg"')}
+                 'logo.svg': ('<svg xmlns="http://www.w3.org/2000/svg"/>', '<img src="logo.svg"'),
+                 'shot.png': (PNG, '<img src="shot.png"')}
+        kinds = set()
         for name, (text, shown) in cases.items():
             with self.subTest(name=name):
-                state = self.make(files={name: text})
+                if isinstance(text, bytes):
+                    folder = self.data / 'upload'
+                    folder.mkdir(exist_ok=True)
+                    (folder / name).write_bytes(text)
+                    state = self.make(files=None, paths={name: str(folder / name)}, roots=[str(folder)])
+                else:
+                    state = self.make(files={name: text})
+                kinds.add(state['versions'][-1]['kind'])
                 path = f'/{origin.TOKEN}/default/{state["id"]}/{state["latest"]}/{name}'
                 status, body, headers = get(path, query='view')
                 self.assertEqual((status, headers['Content-Type']), (200, 'text/html; charset=utf-8'))
                 self.assertIn(shown.encode(), body)
                 self.assertNotIn(b'<script>alert', body)  # raw HTML in Markdown is text
-                self.assertIn('sandbox', headers['Content-Security-Policy'])
-                self.assertEqual(get(path)[1], text.encode())  # without ?view, the file itself
+                policy = dict(part.split(' ', 1) for part in headers['Content-Security-Policy'].split('; '))
+                # Sandboxed to an opaque origin: only a Demo's player keeps the origin's own (ADR 0419).
+                self.assertEqual(policy['sandbox'], origin.SANDBOX)
+                self.assertNotIn('allow-same-origin', headers['Content-Security-Policy'])
+                expected = text if isinstance(text, bytes) else text.encode()
+                self.assertEqual(get(path)[1], expected)  # without ?view, the file itself
+        self.assertEqual(kinds, {'document', 'diagram', 'code', 'svg', 'image'})
         self.assertIn(render.MERMAID_INTEGRITY, render.diagram('graph TD; a-->b', 'Flow'))
         self.assertIn(f'mermaid@{render.MERMAID_VERSION}/', render.MERMAID_URL)
 
@@ -426,3 +440,156 @@ class PinToolTests(ArtifactsTestCase):
             self.assertEqual(anchors.collapse(f'a{chr(code)}b'), f'a{chr(code)}b', hex(code))
         self.assertIn(f'var CONTEXT = {anchors.CONTEXT};', script)
         self.assertIn(f'var QUOTE_CHARS = {anchors.QUOTE_CHARS};', script)
+
+
+def _function(script: str, name: str) -> str:
+    """One top-level function of a tool's source, from its line to its closing brace."""
+    import re
+    found = re.search(rf'^  function {name}\(.*?^  }}$', script, re.S | re.M)
+    if not found:
+        raise AssertionError(f'{name} is not in the script')
+    return found.group(0)
+
+
+class PresentToolTests(ArtifactsTestCase):
+    """While the person presents a Version (ADR 0418), the dashboard's frame
+    opens it under a presented folder of its own: there the Artifact origin
+    adds the pin tool, rrweb's pinned recorder and the Presentation bridge to
+    every page, and nowhere else."""
+
+    KEY = 'k7Qx2-Lm9_Pz4Rt8Vw3NbA'
+
+    def get(self, state, name, query='', folder=''):
+        path = f'/{origin.TOKEN}/default/{state["id"]}/{state["latest"]}/{folder + "/" if folder else ""}{name}'
+        return origin.respond('GET', path, query, '127.0.0.1:8421', '127.0.0.1')
+
+    def presented(self, state, name, query=''):
+        return self.get(state, name, query, folder=f'.present-{self.KEY}')
+
+    def tools(self, kind='page'):
+        return (b'<script data-kind="' + kind.encode() + b'">' + origin.pin_script() + b'</script>'
+                + b'<script data-imprint-present>' + origin.present_script() + b'</script>')
+
+    def test_every_page_under_the_presented_folder_gets_the_tools_and_the_policy_stays(self):
+        page = self.make(files={'index.html': PIN_PAGE, 'docs/about.html': '<body><h1>About</h1></body>', 'app.js': 'var a;'})
+        plain = self.get(page, 'index.html')
+        presented = self.presented(page, 'index.html')
+        self.assertEqual(plain[1], PIN_PAGE.encode())
+        self.assertEqual(presented[0], 200)
+        self.assertEqual(dict(plain[2])['Content-Security-Policy'], dict(presented[2])['Content-Security-Policy'])
+        # The pin tool first, then the recorder and the bridge, with or without ?pin.
+        self.assertEqual(presented[1], PIN_PAGE.encode().replace(b'</body>', self.tools() + b'</body>'))
+        self.assertEqual(self.presented(page, 'index.html', 'pin')[1], presented[1])
+        # Another page of the Version, which the person reaches by a relative link, gets them too.
+        about = self.presented(page, 'docs/about.html')
+        self.assertEqual(about[1], b'<body><h1>About</h1>' + self.tools() + b'</body>')
+        self.assertEqual(dict(about[2])['Content-Security-Policy'], dict(plain[2])['Content-Security-Policy'])
+        # Every other file is served there as at its own path, unchanged.
+        self.assertEqual(self.presented(page, 'app.js')[1:], self.get(page, 'app.js')[1:])
+        bare = self.make(files={'index.html': '<h1>Hi</h1>'})
+        self.assertTrue(self.presented(bare, 'index.html')[1].endswith(self.tools()))
+
+    def test_nothing_is_added_outside_the_presented_folder(self):
+        page = self.make(files={'index.html': PIN_PAGE, 'docs/about.html': '<body><h1>About</h1></body>'})
+        # Not for a query, and not to another page, even with ?pin.
+        for name, query in (('index.html', ''), ('index.html', 'present'), ('index.html', 'pin&present'),
+                            ('docs/about.html', ''), ('docs/about.html', 'present'), ('docs/about.html', 'pin')):
+            with self.subTest(name=name, query=query):
+                status, body, _ = self.get(page, name, query)
+                self.assertEqual(status, 200)
+                self.assertNotIn(b'data-imprint-present', body)
+                self.assertNotIn(b'rrwebRecord', body)
+        self.assertNotIn(b'data-kind', self.get(page, 'docs/about.html', 'pin')[1])
+        # A folder that is not a presented one is no folder of the Version.
+        for folder in ('.present', '.present-short', f'.present-{self.KEY}!', 'present-' + self.KEY):
+            with self.subTest(folder=folder):
+                self.assertEqual(self.get(page, 'about.html', folder=folder)[0], 404)
+        self.assertEqual(self.presented(page, 'missing.html')[0], 404)
+        self.assertEqual(self.presented(page, '../index.html')[0], 404)
+
+    def test_only_a_navigation_gets_the_tools(self):
+        # A page the frame opens, or a frame inside it, says so (Sec-Fetch-Dest); HTML the page fetches as data does
+        # not, and gets the file as it is. A client that sends no Sec-Fetch-Dest is taken as navigating.
+        page = self.make(files={'index.html': PIN_PAGE, 'slide.html': '<body><p>Slide</p></body>'})
+        for dest in ('document', 'iframe', 'frame', None):
+            with self.subTest(dest=dest):
+                body = self.presented_as(page, 'slide.html', dest)[1]
+                self.assertIn(b'<script data-imprint-present>', body)
+                self.assertIn(b'<script data-kind="page">', body)
+        for dest in ('empty', 'script', 'style', 'image', 'object', 'embed', 'worker'):
+            with self.subTest(dest=dest):
+                self.assertEqual(self.presented_as(page, 'slide.html', dest)[1], b'<body><p>Slide</p></body>')
+                self.assertEqual(self.presented_as(page, 'index.html', dest, 'pin')[1], PIN_PAGE.encode())
+        # The pin tool on ?pin follows the same rule.
+        path = f'/{origin.TOKEN}/default/{page["id"]}/{page["latest"]}/index.html'
+        self.assertEqual(origin.respond('GET', path, 'pin', '127.0.0.1:8421', '127.0.0.1', 'empty')[1], PIN_PAGE.encode())
+        self.assertIn(b'data-kind="page"', origin.respond('GET', path, 'pin', '127.0.0.1:8421', '127.0.0.1', 'iframe')[1])
+
+    def presented_as(self, state, name, dest, query=''):
+        path = f'/{origin.TOKEN}/default/{state["id"]}/{state["latest"]}/.present-{self.KEY}/{name}'
+        return origin.respond('GET', path, query, '127.0.0.1:8421', '127.0.0.1', dest)
+
+    def test_the_tools_stand_down_in_a_frame_inside_the_version(self):
+        # A Version's page may frame another of its pages, which is served with the tools as any frame is: there
+        # they run nothing, since their parent is the Version's page and not the dashboard.
+        for script in ((origin.Path(origin.__file__).with_name('present.js')).read_text(), origin.pin_script().decode()):
+            self.assertIn('window.parent === window || window.parent !== window.top) return;', script)
+
+    def test_every_kinds_viewer_page_gets_it_with_its_kind(self):
+        for name, data, kind in (('notes.md', PIN_NOTES, 'document'), ('flow.mmd', 'graph TD; a-->b', 'diagram'),
+                                 ('main.py', 'print(1)\n', 'code')):
+            with self.subTest(name=name):
+                state = self.make(files={name: data})
+                status, body, _ = self.presented(state, name, 'view&pin')
+                self.assertEqual(status, 200)
+                self.assertIn(f'<script data-kind="{kind}">'.encode(), body)
+                self.assertIn(b'<script data-imprint-present>', body)
+                self.assertNotIn(b'data-imprint-present', self.get(state, name, 'view&pin')[1])
+                # The file itself, without ?view, is no page: served as it is.
+                self.assertEqual(self.presented(state, name)[1], data.encode())
+
+    def test_the_recorder_is_the_pinned_rrweb_release_shipped_with_imprint(self):
+        import hashlib
+        recorder = origin.RRWEB_RECORDER.read_bytes()
+        self.assertEqual(origin.RRWEB_VERSION, '2.4.0')
+        self.assertEqual(hashlib.sha256(recorder).hexdigest(), origin.RRWEB_SHA256)
+        self.assertTrue(recorder.startswith(b'(function (g, f) {'))
+        self.assertIn(b'g["rrwebRecord"] = f();', recorder)
+        script = origin.present_script()
+        # The recorder runs unchanged, with the page's module loaders out of its sight.
+        self.assertTrue(script.startswith(b'(function(){var vendor={};(function(define,module,exports){\n' + recorder
+                                          + b'\n}).call(vendor);\n'))
+        self.assertTrue(script.endswith(origin.Path(origin.__file__).with_name('present.js').read_bytes() + b'\n})();'))
+        # Nothing reaches another server: no CDN, no address at all in what Imprint adds.
+        self.assertNotIn(b'http://', script.replace(b'http://www.w3.org/2000/svg', b''))
+        self.assertNotIn(b'https://', script)
+        # Inline in any page: ASCII, and nothing that ends the script element or the HTML parser's script state early.
+        self.assertTrue(script.isascii())
+        self.assertNotIn(b'</script', script.lower())
+        self.assertNotIn(b'<!--', script)
+        # A tampered copy is refused rather than served.
+        with patch.dict(origin._pin, present=None), patch.object(origin, 'RRWEB_SHA256', '0' * 64):
+            with self.assertRaises(RuntimeError):
+                origin.present_script()
+
+    def test_the_bridge_masks_passwords_samples_canvases_and_blocks_imprints_own_layers(self):
+        # The browser runs it in the dashboard's Playwright suite (artifact-present.spec.ts).
+        script = (origin.Path(origin.__file__).with_name('present.js')).read_text()
+        self.assertIn("maskInputOptions: { password: true }", script)
+        self.assertIn("recordCanvas: true", script)
+        self.assertIn("sampling: { canvas: 2 }", script)
+        self.assertIn("var BLOCKED = '[data-imprint-pins], [data-imprint-present]';", script)
+        self.assertIn("blockSelector: BLOCKED", script)
+        self.assertIn("host.setAttribute('data-imprint-pins', '');", origin.pin_script().decode())
+        self.assertIn("host.setAttribute('data-imprint-present', '');", script)
+
+    def test_the_bridge_finds_spots_as_the_pin_tool_does(self):
+        pin = origin.pin_script().decode()
+        script = (origin.Path(origin.__file__).with_name('present.js')).read_text()
+        for name in ('readText', 'commonEnd', 'commonStart', 'findPassage', 'rangeOf', 'elementAt', 'picture', 'validPin'):
+            with self.subTest(name=name):
+                self.assertEqual(_function(script, name), _function(pin, name))
+        for constant in ('QUOTE_CHARS', 'MAX_STEPS', 'STEP', 'SPACE', 'UNREAD'):
+            with self.subTest(constant=constant):
+                line = next(line for line in pin.splitlines() if line.strip().startswith(f'var {constant} ='))
+                self.assertTrue(line in script.splitlines(), f'present.js should have {line.strip()}')

@@ -35,6 +35,11 @@ write each event (``comments.valid_event``), and only about what exists
 here: a Comment on a Version this device holds the publishing of (a
 visitor's through one of the Artifact's links), and the addressing,
 resolving, reopening or deleting of a Comment it holds or held.
+
+A Demo's Versions (ADR 0419) come only from the person: a ``published``
+event of Kind ``demo``, or naming what it ``presents``, or of any Kind about
+an Artifact that is a Demo, from anyone else is refused, as is a
+``demo_ref`` not by the person or Imprint.
 """
 
 from __future__ import annotations
@@ -50,10 +55,10 @@ import threading
 
 from .. import event_clock, peer_clock
 from ..tasks.actors import ACTORS, SYSTEM, _actor
-from . import comments as C, files as F
+from . import comments as C, demos as D, files as F
 from .bundle import link_id, unb64
 from .links import SHARE_HOST
-from .state import COMMENT_ACTORS
+from .state import COMMENT_ACTORS, DEMO_REF_ACTORS
 from .store import ARTIFACT_ID, ID_ALPHABET, ID_LENGTH, VERSION_ID, append, file_path, has_file, part_path, \
     project, reading, remove_unneeded, state_of, writing
 
@@ -313,6 +318,7 @@ def _merge(records: list[dict], workspace: str, stats: dict) -> None:
         else:
             refused = set()
         touched, commented = set(), {}
+        demos = _demos_among(conn, good)
         # Events about a Comment wait until the Comments among these events
         # are folded, so they are checked against the Artifact as it is then.
         about = [event for event in good if event['kind'] in COMMENT_ACTORS and event['kind'] != 'commented']
@@ -325,6 +331,9 @@ def _merge(records: list[dict], workspace: str, stats: dict) -> None:
                 continue
             if event['kind'] == 'commented' and not _commentable(conn, event, good):
                 stats['skipped'] += 1
+                continue
+            if event['kind'] == 'published' and event['actor'] != 'user' and event['artifact'] in demos:
+                stats['skipped'] += 1  # only the person saves a Demo's Versions (ADR 0419)
                 continue
             if _insert(conn, event, stats, latest):
                 touched.add(event['artifact'])
@@ -348,6 +357,18 @@ def _merge(records: list[dict], workspace: str, stats: dict) -> None:
     remove_unneeded(workspace, released)
     for uid, state in new_comments.items():
         C.poke(state, commented[uid])
+
+
+def _demos_among(conn, events: list[dict]) -> set[str]:
+    """The Artifacts among ``events`` that are Demos, here or by a
+    Version of Kind demo among them."""
+    uids = {event['artifact'] for event in events if event['kind'] == 'published'}
+    found = {event['artifact'] for event in events if event['kind'] == 'published' and event['data']['kind'] == D.KIND}
+    for uid in uids - found:
+        row = conn.execute('SELECT state FROM artifacts WHERE uid = ?', (uid,)).fetchone()
+        if row is not None and json.loads(row['state']).get('kind') == D.KIND:
+            found.add(uid)
+    return found
 
 
 def _insert(conn, event: dict, stats: dict, latest) -> bool:
@@ -475,7 +496,8 @@ def _published(data: dict) -> bool:
             and data['number'] >= 1 and _text(data.get('parent'), optional=True) and _text(data.get('kind'))
             and _version_files(data.get('files'))
             and isinstance(data.get('entry'), str) and data['entry'] in {item['path'] for item in data['files']}
-            and all(_text(data.get(key), optional=True) for key in ('note', 'task', 'restored_from')))
+            and all(_text(data.get(key), optional=True) for key in ('note', 'task', 'restored_from'))
+            and D.valid_presents(data.get('presents')))
 
 
 # What each event the fold reads needs in its data; an event of a kind a
@@ -520,6 +542,7 @@ _DATA = {
     'share_views': lambda d: (isinstance(d.get('link'), str) and bool(_LINK.fullmatch(d['link']))
                               and isinstance(d.get('device'), str) and 0 < len(d['device']) <= 256
                               and type(d.get('count')) is int and 0 <= d['count'] < 2 ** 53),
+    'demo_ref': D.valid_ref,
 }
 
 
@@ -550,6 +573,11 @@ def _checked(record: dict) -> dict | None:
         return None  # only in their one form, and only by whoever may write each
     if event['kind'] in _LINK_ACTORS and event['actor'] not in _LINK_ACTORS[event['kind']]:
         return None  # only the person shares; only Imprint counts views
+    if event['kind'] == 'demo_ref' and event['actor'] not in DEMO_REF_ACTORS:
+        return None  # only the person's Demos keep a Version (ADR 0419)
+    if event['kind'] == 'published' and (event['data']['kind'] == D.KIND or 'presents' in event['data']) \
+            and event['actor'] != 'user':
+        return None  # only the person saves a Demo's Versions (ADR 0419)
     if event['kind'] == 'shared' and not 0 < event['data']['expires_at'] - recorded <= _LONGEST_LINK:
         return None
     event['recorded_at'] = float(recorded)
