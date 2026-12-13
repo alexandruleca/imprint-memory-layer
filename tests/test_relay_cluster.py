@@ -4,7 +4,8 @@ Three relay processes built from this checkout run on loopback. They find
 each other through IMPRINT_RELAY_TEST_PEERS, the test-only stand-in for the
 DNS name --peers resolves, and prove themselves with a peer secret. A pair
 whose two devices reach different instances syncs; a Public link whose
-device is on one instance is served to visitors on the others; killing an
+device is on one instance is served to visitors on the others, and its
+Presentation reaches them through the link's home; killing an
 instance mid-exchange leaves the others serving; and an instance told to
 stop drains: its clients get 1012 and come back, through a proxy that
 balances connections as Traefik does, within seconds. Needs Go to build the
@@ -35,8 +36,9 @@ from websockets.asyncio.client import connect as ws_connect
 import test_sync_pairs
 from emulation import slack, until
 from imprint import artifacts, live_link, sync_pairs, sync_ws
-from imprint.artifacts import bundle, links, share_provider
+from imprint.artifacts import bundle, links, presentations, share_provider
 from test_artifacts import AGENT, DESCRIPTION
+from test_artifacts_present_relay import announced, present_to_visitors
 from test_artifacts_share_provider import ProviderTestCase
 from test_artifacts_share_relay import GIVEN, GO, free_port, relay_binary
 from test_live_link import A, B, ONE, REPORT_A, REPORT_B, SECRET, identity
@@ -383,6 +385,35 @@ class ClusterLinkTests(ProviderTestCase):
             await self.visit(self.cluster.ports[1], created['link'], 503)
 
         self.run_async(scenario())
+
+    def test_a_presentation_meets_its_visitors_at_the_links_home(self):
+        state = artifacts.create(title='Pricing page', description=DESCRIPTION, actor=AGENT,
+                                 files={'index.html': '<!DOCTYPE html><h1>Plans</h1>'})
+        # A link homed away from instance 0, which the device shares
+        # through: its frames, and visitors on every other instance, are
+        # forwarded to the home.
+        for _ in range(64):
+            created = links.create(state['id'])
+            at = self.cluster.instance_of_peer_port(home('link:' + created['link'], self.cluster.members))
+            if at != 0:
+                break
+        else:
+            self.fail('every link was homed at instance 0')
+        elsewhere = 3 - at  # neither the device's instance nor the home
+        key = bundle.unb64(urlsplit(created['url']).fragment)
+        self.addCleanup(presentations._presentations.clear)
+
+        async def scenario():
+            manager = asyncio.create_task(share_provider.manage(tick=0.1, views_every=0))
+            try:
+                await announced(created['link'])
+                ports = [self.cluster.ports[elsewhere], self.cluster.ports[0]]
+                await present_to_visitors(self, state['id'], created['link'], key, ports, self.cluster.share_host)
+            finally:
+                manager.cancel()
+                await asyncio.gather(manager, return_exceptions=True)
+
+        self.cluster.run(asyncio.wait_for(scenario(), 60))
 
 
 if __name__ == '__main__':
