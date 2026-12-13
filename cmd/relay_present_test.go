@@ -682,6 +682,12 @@ func TestPresentCutsASlowVisitorWithoutStallingOthers(t *testing.T) {
 	for i := range data {
 		data[i] = piece(fmt.Sprintf("piece %02d ", i), 600<<10)
 	}
+	// The device keeps at most `ahead` pieces in front of the fast visitor,
+	// well inside its 4 MiB queue, so the fast visitor is never cut however
+	// slowly this machine decodes; were the relay to wait for the slow
+	// visitor, the device's sends would stop and the fast visitor with them.
+	const ahead = 2
+	got := make(chan struct{}, pieces)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -693,6 +699,7 @@ func TestPresentCutsASlowVisitorWithoutStallingOthers(t *testing.T) {
 					t.Errorf("the fast visitor's piece %d: %v (%v)", i, m, fast.err)
 					return
 				}
+				got <- struct{}{}
 			case <-time.After(testtime.Slack(20 * time.Second)):
 				t.Errorf("the fast visitor waited for piece %d", i)
 				return
@@ -701,6 +708,14 @@ func TestPresentCutsASlowVisitorWithoutStallingOthers(t *testing.T) {
 	}()
 	began := time.Now()
 	for i, d := range data {
+		if i >= ahead {
+			select {
+			case <-got:
+			case <-time.After(testtime.Slack(20 * time.Second)):
+				wg.Wait()
+				t.Fatalf("the fast visitor never got piece %d", i-ahead)
+			}
+		}
 		p.frame(id, i == 0, false, d)
 	}
 	sent := time.Since(began)
