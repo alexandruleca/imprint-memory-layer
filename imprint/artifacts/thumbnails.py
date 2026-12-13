@@ -5,7 +5,8 @@ thumbnail one, in the background, one at a time:
 
 - an image Version is scaled with Pillow, without a browser;
 - any other Version is loaded from the Artifact origin (ADR 0407), through
-  its viewer page when it is not a page, and captured at 1280x800 CSS pixels
+  its viewer page when it is not a page (a Demo's player at its first frame,
+  ADR 0419), and captured at 1280x800 CSS pixels
   by an installed Chrome or Edge in headless mode, which is killed after a
   time limit (``artifacts.thumbnail_browser`` names another or turns it off);
 - without such a browser, the desktop app captures it in a hidden offscreen
@@ -122,8 +123,10 @@ class Job:
 
     def url(self) -> str | None:
         """Where the Artifact origin serves it, through the viewer page when
-        it is not a page; None while the origin does not serve."""
-        return origin.version_url(self.workspace, self.artifact, self.version, self.entry, view=self.kind != 'page')
+        it is not a page; None while the origin does not serve. A Demo's
+        player shows its first frame without its controls (``still``)."""
+        found = origin.version_url(self.workspace, self.artifact, self.version, self.entry, view=self.kind != 'page')
+        return found + '&still' if found and self.kind == 'demo' else found
 
 
 def _order(hlc: str, at: float) -> int:

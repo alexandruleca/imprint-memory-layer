@@ -20,6 +20,8 @@ services:
     # down, add "--public-links-block", "/run/share/share-block" and a bind
     # mount of the host folder that holds that list of ids ("./share:/run/share:ro",
     # a folder, not the file, so a new list moved over it reaches the relay).
+    # "--presentation-visitors", "N" lets N visitors follow one Presentation
+    # of a link (50 by default).
     # Compose reads `$` as a variable, so the rule ends its pattern with `$$`.
     # Several instances acting as one (docs/docker.md#several-relay-instances):
     # add

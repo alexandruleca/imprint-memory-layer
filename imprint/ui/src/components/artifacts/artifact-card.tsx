@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { FileCode, FileText, Image as ImageIcon, LayoutTemplate, Pin, Shapes, Workflow, type LucideIcon } from "lucide-react";
+import { FileCode, FileText, Image as ImageIcon, LayoutTemplate, MonitorPlay, Pin, Shapes, Workflow, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Timestamp } from "@/components/timestamp";
 import { artifactThumbnailUrl, type ArtifactAuthor, type ArtifactCard as Card, type ArtifactKind } from "@/lib/api";
@@ -15,6 +15,7 @@ export const KINDS: Record<ArtifactKind, { label: string; icon: LucideIcon }> = 
   svg: { label: "SVG", icon: Shapes },
   image: { label: "Image", icon: ImageIcon },
   code: { label: "Code", icon: FileCode },
+  demo: { label: "Demo", icon: MonitorPlay },
 };
 
 export const kindOf = (kind: string) => KINDS[kind as ArtifactKind] ?? { label: kind, icon: Shapes };

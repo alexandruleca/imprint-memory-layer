@@ -3,7 +3,7 @@ title: ADR 0418 — Presentations let a Public link's visitors follow the person
 description: The person presents any live Public link from their dashboard; Imprint streams the page as it renders (rrweb) through the relay, sealed under the link's key, and each following visitor sees an exact replica with the person's cursor, or switches Follow off for a live copy of their own.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-13
 - Related: [ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md) (the Artifact origin), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (Public links), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) (relay instances), [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) (Comments), [ADR 0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) (Demos)
 
@@ -66,4 +66,10 @@ Presenting needs one of the person's devices online, as every Public link does.
 
 ## Validation
 
-Proposed: not built yet. It will be built under the Presentations Feature.
+Built under the Presentations Feature (T-4wv5c relay, T-9pfyw dashboard, T-t6x8x viewer) and checked on 2026-12-13:
+
+- `cmd/relay_present_test.go`, `relay_present_peer_test.go` and `relay_present_pool_test.go`: fan-out, late joiners, slow visitors cut with 1013, the per-link visitor cap, takedown, a cluster where the channel lives at the link's home and follows it, the peer stream taken only from an instance, and one 128 MiB pool per instance in which a piece many visitors wait for counts once. Independent reviews reproduced a forwarded visitor reaching the peer stream and a pool that cut live visitors; both were fixed with tests, and mutants of every guard and release path fail them.
+- `tests/test_artifacts_presentations.py` and `test_artifacts_present_relay.py`: the sealed channel through a real relay, start, stop and the 30-second end, and a visitor's Comment reaching the presenting dashboard.
+- `imprint/ui/tests/artifact-present.spec.ts`: presenting, Annotations and Chapters, following the person between the Version's pages, a page outside the Version or another Artifact's page not presented, Comment pins hidden before presenting, and nothing posted carrying the dashboard origin, its token or the presented folder.
+- `cmd/share/testdata/browser.mjs`: visitors following in Chromium through the relay, Follow off and on, and the offline screen.
+- Full Python suite, `go test ./...`, the dashboard's Playwright suite and the site build passed on the integration branch before it landed.

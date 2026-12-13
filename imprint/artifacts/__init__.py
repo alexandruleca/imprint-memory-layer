@@ -15,6 +15,9 @@ their links). Callers use the names below.
 ``comments`` keeps the person's and visitors' Comments on Versions, and
 ``anchors`` the spots they are pinned to (ADR 0417).
 
+``demos`` saves a Presentation as an Artifact of Kind demo and reads one
+back (ADR 0419).
+
 ``search`` keeps each Artifact's latest Version in memory search as the
 source ``artifact/<id>``, and ``bundle`` seals a Version into the encrypted
 bundle a Public link serves (ADR 0412); callers import each as a module of
@@ -23,13 +26,13 @@ its own.
 
 from __future__ import annotations
 
-from .files import CDNS, KINDS, MAX_FILE, MAX_FILES, MAX_VERSION, RESERVED_KINDS, session_roots
+from .files import CDNS, KINDS, MAX_FILE, MAX_FILES, MAX_VERSION, RESERVED_KINDS, SHOWN_KINDS, session_roots
 from .state import KEEP_VERSIONS, version_of
 from .store import artifact_ref
 from .changes import Conflict, create, publish, edit, rename, describe, move, tag, pin, keep, restore, delete, \
     set_thumbnail
 from .view import get, listing, read_file, link
 
-__all__ = ['CDNS', 'KINDS', 'MAX_FILE', 'MAX_FILES', 'MAX_VERSION', 'RESERVED_KINDS', 'session_roots', 'KEEP_VERSIONS',
+__all__ = ['CDNS', 'KINDS', 'MAX_FILE', 'MAX_FILES', 'MAX_VERSION', 'RESERVED_KINDS', 'SHOWN_KINDS', 'session_roots', 'KEEP_VERSIONS',
            'version_of', 'artifact_ref', 'Conflict', 'create', 'publish', 'edit', 'rename', 'describe', 'move',
            'tag', 'pin', 'keep', 'restore', 'delete', 'set_thumbnail', 'get', 'listing', 'read_file', 'link']

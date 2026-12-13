@@ -2,7 +2,7 @@
 
 Imprint is licensed under [Apache 2.0](LICENSE). This document lists third-party dependencies and their licenses.
 
-Most dependencies are installed by `uv`/`go mod` at user install time or downloaded at runtime (Qdrant binary, Python interpreter, embedding model weights). The **one component redistributed in binary form** inside every release archive is Astral's `uv` — see [Bundled Binaries](#bundled-binaries) below. This file is provided as a courtesy reference for license audits.
+Most dependencies are installed by `uv`/`go mod` at user install time or downloaded at runtime (Qdrant binary, Python interpreter, embedding model weights). Two third-party components are **redistributed in binary form**: rrweb's replayer, embedded in the `imprint` binary of every release and Docker image, the relay's included, and Astral's `uv`, inside every release archive — see [Bundled Binaries](#bundled-binaries) below. This file is provided as a courtesy reference for license audits.
 
 ## Go Dependencies
 
@@ -41,6 +41,38 @@ Document extractors (`pypdf`, `python-docx`, `python-pptx`, `openpyxl`, `ebookli
 
 ## Bundled Binaries
 
+Embedded in the `imprint` binary, and so in every release archive and installer and in both Docker images ([`Dockerfile`](Dockerfile), the relay's, and [`Dockerfile.imprint`](Dockerfile.imprint)); `imprint relay` serves it to a Public link's visitors who follow a Presentation ([ADR 0418](docs/adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md)):
+
+| Component | License | Source | Pinned via |
+|---|---|---|---|
+| rrweb's replayer, `@rrweb/replay` 2.4.0: its `dist/replay.umd.min.cjs` and `dist/style.min.css`, unchanged | MIT | https://github.com/rrweb-io/rrweb (npm `@rrweb/replay@2.4.0`) | [`cmd/share/vendor/rrweb/`](cmd/share/vendor/rrweb/), embedded by [`cmd/relay_share_replica.go`](cmd/relay_share_replica.go), which records the npm tarball's integrity; `cmd/relay_share_replica_test.go` checks the files' SHA-256 |
+
+Its licence is kept beside the files at [`cmd/share/vendor/rrweb/LICENSE`](cmd/share/vendor/rrweb/LICENSE) and reads:
+
+```text
+MIT License
+
+Copyright (c) 2018 Contributors (https://github.com/rrweb-io/rrweb/graphs/contributors)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 Shipped inside every `imprint-<os>-<arch>.{tar.gz,zip}` release archive at `bin/uv[.exe]`:
 
 | Component | License | Source | Pinned via |
@@ -48,6 +80,40 @@ Shipped inside every `imprint-<os>-<arch>.{tar.gz,zip}` release archive at `bin/
 | `uv` (Astral) | Apache 2.0 **OR** MIT (dual) | https://github.com/astral-sh/uv | `UV_VERSION` in [Makefile](Makefile) / [scripts/fetch-uv.sh](scripts/fetch-uv.sh) |
 
 uv is a statically-linked Rust binary that provisions Imprint's Python venv and installs wheels at first run. Because it is redistributed in binary form, downstream consumers of an Imprint release archive inherit uv's dual Apache-2.0-or-MIT grant. Full license texts are shipped inside every release archive at `licenses/uv/LICENSE-APACHE` and `licenses/uv/LICENSE-MIT` (mirrored from https://github.com/astral-sh/uv at the pinned `UV_VERSION`). No NOTICE file is required (uv's upstream ships none of substance).
+
+## Vendored JavaScript
+
+Shipped in the source tree and every release, served from Imprint's own files and never fetched from a CDN:
+
+| Component | License | Source | Where |
+|---|---|---|---|
+| rrweb 2.4.0: `@rrweb/record` (the recorder) and `@rrweb/replay` (the replayer) | MIT | https://github.com/rrweb-io/rrweb, tags `@rrweb/record@2.4.0` and `rrweb@2.4.0` | The recorder's `dist/record.umd.min.cjs`, unchanged, at [`imprint/artifacts/vendor/rrweb-record-2.4.0.umd.min.cjs`](imprint/artifacts/vendor/rrweb-record-2.4.0.umd.min.cjs), which the Artifact origin adds to a page while the person presents it; the replayer's `dist/replay.umd.min.cjs` and `dist/style.min.css`, unchanged, at [`imprint/artifacts/vendor/rrweb-replay-2.4.0.umd.min.cjs`](imprint/artifacts/vendor/rrweb-replay-2.4.0.umd.min.cjs) and [`imprint/artifacts/vendor/rrweb-replay-2.4.0.style.min.css`](imprint/artifacts/vendor/rrweb-replay-2.4.0.style.min.css), which [`imprint/artifacts/render.py`](imprint/artifacts/render.py) inlines in a Demo's player page, on the dashboard and in a Public link's bundle ([ADR 0419](docs/adr/0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md)); the replayer in the relay's Public link viewer ([ADR 0418](docs/adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md)) |
+
+The recorder comes from the npm tarball of `@rrweb/record@2.4.0`, checked against the registry's integrity `sha512-YGBnyTvbqstR/3kiKpiHWGlq1qMVrXav2Fj6MUBfabhXpx7kJrCv0aAdbucHmcDjA4RY6gJglmbb0D9nnkNQJA==`; `imprint/artifacts/origin.py` pins the file's SHA-256 and refuses to serve another. The replayer's two files come from the npm tarball of `@rrweb/replay@2.4.0`, checked against the registry's integrity `sha512-Czh3EA5gVVi597MXc1dqdOrMw0bSUWy6UJ5xB1vQQ7TVDETWZp0fkI/2apK1F37dk4lzDaMRWmjrXLLjZy0s7Q==`; `imprint/artifacts/render.py` pins both files' SHA-256 and refuses to make a Demo's player page from others. Both packages are published under the rrweb repository's licence, which reads, at both tags:
+
+```text
+MIT License
+
+Copyright (c) 2018 Contributors (https://github.com/rrweb-io/rrweb/graphs/contributors)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Runtime-Downloaded Binaries
 
@@ -114,7 +180,7 @@ The dashboard vendors the static `shadcn@4.22.1` stylesheet at `imprint/ui/src/s
 
 | License | Applies to | Obligation met by |
 |---|---|---|
-| MIT / BSD-3-Clause | Python deps, `uv` (MIT branch), nhooyr/websocket, gitleaks rule patterns | This file lists the packages + upstream repo URLs (where full LICENSE texts live) |
+| MIT / BSD-3-Clause | Python deps, `uv` (MIT branch), nhooyr/websocket, gitleaks rule patterns, rrweb | This file lists the packages + upstream repo URLs (where full LICENSE texts live); rrweb's licence text and copyright are quoted in [Vendored JavaScript](#vendored-javascript) |
 | Apache 2.0 | Python deps, `uv` (Apache branch), Qdrant, obscura | Same + no modification to upstream code. uv is the only Apache-2.0 component we *redistribute* in binary form; we elect the MIT branch of its dual license to avoid the NOTICE redistribution requirement, but honor either at the recipient's choice |
 | CC-BY-4.0 | WeSpeaker ResNet34-LM weights (downloaded at runtime) | Credit to the WeSpeaker team and VoxCeleb, the license link and the note that it is used unmodified, in the model table above. Imprint does not redistribute the weights |
 | PSF License 2.0 | CPython (downloaded by uv on first run) | Pass-through; CPython is not redistributed by Imprint — `uv` fetches it from python-build-standalone on first bootstrap |

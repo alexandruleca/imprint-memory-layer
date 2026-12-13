@@ -133,7 +133,7 @@ var (
 	relayValueFlags = map[string]bool{
 		"--port": true, "--ga4-id": true, "--privacy-url": true, "--trusted-proxy": true, "--cloudflare": true,
 		"--public-links": true, "--public-links-tokens": true, "--public-links-block": true,
-		"--peers": true, "--peer-port": true, "--peer-secret": true,
+		"--peers": true, "--peer-port": true, "--peer-secret": true, "--presentation-visitors": true,
 	}
 	relayShareFlags = map[string]bool{
 		"--public-links": true, "--public-links-tokens": true, "--public-links-open": true, "--public-links-block": true,
@@ -179,6 +179,7 @@ func Relay(args []string, version string) {
 	tokensFile := ""
 	openLinks := false
 	blockFile := ""
+	presentationVisitors, presentationVisitorsSet := presentVisitorsDefault, false
 	peersName, peerSecretFile, peerPort, peerPortSet := "", "", relayPeerPortDefault, false
 	for i, arg := range args {
 		if arg == "--port" && i+1 < len(args) {
@@ -232,6 +233,16 @@ func Relay(args []string, version string) {
 			}
 			blockFile = args[i+1]
 		}
+		if arg == "--presentation-visitors" {
+			n := 0
+			if i+1 < len(args) {
+				n, _ = strconv.Atoi(args[i+1])
+			}
+			if n < 1 || n > presentVisitorsAll {
+				output.Fail(fmt.Sprintf("--presentation-visitors takes how many visitors may follow one Presentation, from 1 to %d", presentVisitorsAll))
+			}
+			presentationVisitors, presentationVisitorsSet = n, true
+		}
 		if arg == "--peers" {
 			if i+1 >= len(args) || args[i+1] == "" {
 				output.Fail("--peers takes the DNS name that lists every relay instance, such as tasks.imprint-relay")
@@ -270,6 +281,9 @@ func Relay(args []string, version string) {
 	if blockFile != "" && publicLinks == "" {
 		output.Fail("--public-links-block applies only with --public-links <share host>")
 	}
+	if presentationVisitorsSet && publicLinks == "" {
+		output.Fail("--presentation-visitors applies only with --public-links <share host>")
+	}
 	if ga4ID != "" && !ga4IDPattern.MatchString(ga4ID) {
 		output.Fail("--ga4-id takes a GA4 measurement ID such as G-XXXXXXXXXX")
 	}
@@ -289,6 +303,7 @@ func Relay(args []string, version string) {
 	var share *shareRelay
 	if publicLinks != "" {
 		share = newShareRelay(publicLinks)
+		share.presentVisitors = presentationVisitors
 	}
 	if tokensFile != "" {
 		access, err := loadShareAccess(tokensFile)
@@ -342,6 +357,7 @@ func Relay(args []string, version string) {
 		if share.blocks != nil {
 			fmt.Printf("  Takes down the %d Public link(s) listed in %s\n", share.blocks.count(), blockFile)
 		}
+		fmt.Printf("  Lets up to %d visitors follow each Presentation (--presentation-visitors)\n", share.presentVisitors)
 		go share.watchLists(shareListsCheck, nil)
 	}
 

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Presentation</title>
+<link rel="stylesheet" href="/.imprint/rrweb-replay.css">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #e5e5e5; }
+body { font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #0a0a0a; }
+.status { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 1rem; text-align: center; color: #525252; }
+.status[hidden] { display: none; }
+/* The replica: rrweb's wrapper holds the person's window at its own size,
+   and is scaled and centred into this one (replica.js layout). */
+.stage { position: absolute; inset: 0; overflow: hidden; }
+.replayer-wrapper { position: absolute; left: 0; top: 0; transform-origin: 0 0; box-shadow: 0 1px 6px rgba(0, 0, 0, .25); background: #fff; }
+.replayer-wrapper > iframe { border: 0; background: #fff; }
+/* The person's pointer keeps its size whatever the scale, its tip on the
+   spot of content; it shows once the person has moved it. */
+.replayer-mouse { z-index: 3; transform: scale(var(--unscale, 1)); transform-origin: 0 0; }
+.replayer-mouse.touch-device { transform-origin: 39px 39px; }
+.replayer-wrapper:not(.pointing) .replayer-mouse { display: none; }
+.who {
+  position: absolute; left: 0; top: 0; transform: translate(16px, 20px); white-space: nowrap;
+  padding: 1px 7px; border-radius: 9px; background: #2563eb; color: #fff;
+  font: 600 12px/18px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+}
+.marks { position: absolute; left: 0; top: 0; overflow: hidden; pointer-events: none; z-index: 2; }
+.marks > * { position: absolute; }
+.mark { background: rgba(217, 119, 6, .22); border-bottom: calc(2px * var(--unscale, 1)) solid rgba(217, 119, 6, .8); }
+.highlight { background: rgba(250, 204, 21, .35); outline: calc(2px * var(--unscale, 1)) solid rgba(234, 179, 8, .9); }
+.callout { width: 0; height: 0; }
+.callout::before {
+  content: ''; position: absolute; left: calc(-6px * var(--unscale, 1)); top: calc(-6px * var(--unscale, 1));
+  width: calc(12px * var(--unscale, 1)); height: calc(12px * var(--unscale, 1)); border-radius: 50%;
+  background: #2563eb; box-shadow: 0 0 0 calc(3px * var(--unscale, 1)) rgba(37, 99, 235, .3);
+}
+.bubble {
+  position: absolute; left: 0; top: 0; transform: scale(var(--unscale, 1)) translate(12px, 12px); transform-origin: 0 0;
+  max-width: 260px; width: max-content; padding: 6px 10px; border-radius: 8px; background: #1e3a8a; color: #fff;
+  white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: 0 2px 8px rgba(0, 0, 0, .3);
+}
+.arrow { left: 0; top: 0; overflow: visible; }
+.arrow line { stroke: #dc2626; stroke-linecap: round; }
+.arrow path { fill: #dc2626; }
+.pin {
+  box-sizing: border-box; min-width: 22px; height: 22px; margin: -22px 0 0 -2px; padding: 0 6px;
+  transform: scale(var(--unscale, 1)); transform-origin: 2px 22px;
+  border-radius: 11px 11px 11px 2px; border: 2px solid #fff; background: #d97706; color: #fff; cursor: pointer;
+  font: 600 12px/18px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; text-align: center;
+  pointer-events: auto; box-shadow: 0 1px 4px rgba(0, 0, 0, .35);
+}
+.pin.visitor { background: #7c3aed; }
+.pin:focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<p class="status" id="status" role="status">Waiting for the presentation…</p>
+<div class="stage" id="stage"></div>
+<script src="/.imprint/rrweb-replay.js"></script>
+<script src="/.imprint/present.js"></script>
+<script src="/.imprint/replica.js"></script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 import { API_BASE } from "./api-base";
 import { requestRootApproval, type RootRequest } from "./root-approval";
 import type { PinSpot } from "./pin-protocol";
+import type { DemoBatch, DemoUsage } from "./demo-recording";
 
 export type WorkspaceScope = {
   workspace: string; roots: string[];
@@ -1925,7 +1926,8 @@ export function getDashboard({ fresh = false }: { fresh?: boolean } = {}) {
 
 // ── Artifacts (ADRs 0406, 0407) ────────────────────────────────
 
-export type ArtifactKind = "page" | "document" | "diagram" | "svg" | "image" | "code";
+/** A Demo (ADR 0419) is saved from a Presentation by the person; agents never publish one. */
+export type ArtifactKind = "page" | "document" | "diagram" | "svg" | "image" | "code" | "demo";
 /** Who made an Artifact or a Version: an agent (its name and client) or the person. */
 export type ArtifactAuthor = {
   kind: "agent" | "user" | "system"; device?: string; device_name?: string;
@@ -1948,6 +1950,8 @@ export type ArtifactVersion = {
   view: string | null;
   /** How many Public links show it now (ADR 0412). */
   shared: number;
+  /** A Demo's Version: the Artifact and Version it replays, while that Artifact is on this device (ADR 0419). */
+  presents?: { artifact: string; title: string; version: string; number: number; pruned: boolean } | null;
 };
 export type ArtifactOrigin = { port: number; url: string | null; error: string | null };
 /** A Public link to one Version (ADR 0412), newest first. Its address comes
@@ -2075,6 +2079,40 @@ export const addArtifactComment = (id: string, comment: { version: string; text:
 export const changeArtifactComment = (id: string, comment: string, action: "resolve" | "reopen" | "delete", shown: string, workspace?: string) =>
   changeArtifact<ArtifactComments>(id, `/comments/${encodeURIComponent(comment)}/${action}`, { shown }, workspace);
 
+// ── Demos (ADR 0419): saved by the person from a Presentation's recorded
+// events, the batches the dashboard posted while presenting.
+
+/** A Demo that replays a Version of an Artifact. */
+export type ArtifactDemo = {
+  id: string; title: string; number: number; latest: string; updated_at: number;
+  /** The Versions of the presented Artifact it replays. */
+  presents: string[]; link: string | null;
+};
+export type DemoSave = {
+  batches: DemoBatch[]; link?: string | null;
+  /** The presented Version; the first `meta` event's when left out. */
+  version?: string; title?: string;
+  /** An existing Demo to add a Version to; a new Demo without it. */
+  demo?: string;
+};
+export type DemoSaved = ArtifactDetail & {
+  saved: {
+    kept: number; cut: number; dropped: number; redacted: Record<string, number>; usage: DemoUsage; length: number;
+    /** The presented Version's files the Demo carries, and the ones its events name that did not fit. */
+    carried: number; left_out: string[];
+  };
+};
+
+export function getDemoUsage(bytes: number, presented = 0) {
+  const count = (value: number) => Math.max(0, Math.floor(value));
+  return fetchAPI<DemoUsage>(`/api/artifacts/demos/usage?bytes=${count(bytes)}&presented=${count(presented)}`);
+}
+export function getArtifactDemos(id: string, workspace?: string) {
+  return fetchAPI<{ demos: ArtifactDemo[] }>(artifactPath(id, "/demos") + inWorkspace(workspace));
+}
+export const saveDemo = (id: string, save: DemoSave, workspace?: string) =>
+  changeArtifact<DemoSaved>(id, "/demos", save, workspace);
+
 // ── Public links (ADR 0412): every address arrives in the answer to a POST,
 // which carries the dashboard's secret, and never goes into an address or a GET.
 
@@ -2101,3 +2139,76 @@ export const getArtifactLinkAddresses = (id: string, workspace?: string) =>
   changeArtifact<ArtifactLinks>(id, "/links", {}, workspace);
 export const revokeArtifactLink = (id: string, link: string, workspace?: string) =>
   changeArtifact<ArtifactLinks>(id, `/links/${encodeURIComponent(link)}/revoke`, {}, workspace);
+
+// ── Presentations (ADR 0418, docs/public-link-channels.md): the person's
+// dashboard presents a live Public link through its own server, which seals
+// what it posts and passes on what visitors do. Every request carries the
+// dashboard's secret, the events stream included.
+
+const presentPath = (id: string, link: string, rest = "", workspace?: string) =>
+  `${artifactPath(id, `/links/${encodeURIComponent(link)}/present${rest}`)}${inWorkspace(workspace)}`;
+
+/** Starts presenting a live link; refused (409) when the link is not live or no relay connection announced it. */
+export function startPresentation(id: string, link: string, workspace?: string) {
+  return fetchAPI<{ presentation: string }>(presentPath(id, link, "", workspace), { method: "POST", body: JSON.stringify({}) });
+}
+
+/** Posts one batch: "ended" when the server no longer presents the link (409). */
+export async function postPresentFrames(id: string, link: string, batch: { key: boolean; events: unknown[] }, workspace?: string) {
+  const res = await fetch(`${API_BASE}${presentPath(id, link, "/frames", workspace)}`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...personHeaders() }, body: JSON.stringify(batch),
+  });
+  if (res.status === 409) return "ended" as const;
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
+    throw new ApiError(refusalMessage(res.status, detail, `Request failed (${res.status})`), detail);
+  }
+  return "ok" as const;
+}
+
+/** Stops presenting; sent as the page goes away too. */
+export async function stopPresentation(id: string, link: string, workspace?: string) {
+  await fetch(`${API_BASE}${presentPath(id, link, "/stop", workspace)}`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...personHeaders() }, body: "{}", keepalive: true,
+  });
+}
+
+/** Reads the Presentation's events stream until it ends or `signal` aborts:
+ * each event's JSON to `onEvent`. Resolves when the server closed it;
+ * rejects with the status when it refused it. */
+export async function followPresentation(id: string, link: string, workspace: string | undefined,
+  onEvent: (data: unknown) => void, signal: AbortSignal): Promise<void> {
+  const res = await fetch(`${API_BASE}${presentPath(id, link, "/events", workspace)}`, { headers: personHeaders(), signal });
+  if (!res.ok || !res.body) throw new PresentationRefused(res.status);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const take = (block: string) => {
+    const data = block.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, "")).join("\n");
+    if (!data) return;
+    try { onEvent(JSON.parse(data)); } catch { /* not JSON: not an event */ }
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, "\n");
+    const blocks = buffer.split("\n\n");
+    buffer = blocks.pop() ?? "";
+    blocks.forEach(take);
+  }
+  take(buffer);
+}
+
+/** The events stream was refused, with its status. */
+export class PresentationRefused extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`The Presentation's events were refused (${status})`);
+    this.status = status;
+  }
+}
+
+/** One setting's value, as the API shows it (secrets masked). */
+export function getConfigValue(key: string) {
+  return fetchAPI<{ key: string; value: unknown; source: string }>(`/api/config/${encodeURIComponent(key)}`);
+}

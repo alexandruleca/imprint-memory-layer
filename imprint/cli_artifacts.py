@@ -57,7 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     listing = commands.add_parser('list', parents=[common], help='Artifacts, pinned first, then the latest changed '
                                   '(the default)')
     listing.add_argument('--project', help='Only this project')
-    listing.add_argument('--kind', type=str.lower, choices=(*artifacts.KINDS, *artifacts.RESERVED_KINDS),
+    listing.add_argument('--kind', type=str.lower, choices=(*artifacts.SHOWN_KINDS, *artifacts.RESERVED_KINDS),
                          help='Only this Kind')
     listing.add_argument('--tag', help='Only Artifacts with this tag')
     listing.add_argument('--text', help='Only Artifacts whose id, title, description, project or tags hold this')
@@ -135,6 +135,18 @@ def _history_line(version: dict, shown: dict, device: str, state: dict) -> str:
             + (f" [{', '.join(marks)}]" if marks else ''))
 
 
+def _presents_line(version: dict, workspace: str) -> str:
+    """What a Demo's Version replays (ADR 0419), or ''."""
+    from .artifacts import demos
+    if version['kind'] != demos.KIND:
+        return ''
+    found = demos.presented_of(workspace, version)
+    if found is None:
+        return 'A Demo of an Artifact that is not on this device; it carries the files it replays'
+    presented, shown = found
+    return f"A Demo of {presented['id']} v{shown['number']} ({shown['id']}) · {presented['title']}"
+
+
 def _show_text(state: dict, shown: dict, workspace: str) -> str:
     facts = [f"Kind: {state.get('kind') or '?'}", f"Project: {state.get('project') or 'none'}",
              f"Tags: {', '.join(state['tags']) or 'none'}"]
@@ -150,6 +162,9 @@ def _show_text(state: dict, shown: dict, workspace: str) -> str:
     width = max((len(item['path']) for item in shown['files']), default=0)
     lines += [f"  {item['path']:<{width}}  {_size(item['size']):>9}  {item.get('type') or ''}"
               for item in shown['files']]
+    presents = _presents_line(shown, workspace)
+    if presents:
+        lines.append(presents)
     lines.append(f"Open: {artifacts.link(state, workspace=workspace)} (follows the latest Version)")
     if not latest:
         lines.append(f"This Version: {artifacts.link(state, shown, workspace)}")

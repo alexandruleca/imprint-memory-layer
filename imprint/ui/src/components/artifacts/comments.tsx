@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
-import { CheckCheck, MessageSquarePlus, MessageSquareText, RotateCcw, Trash2 } from "lucide-react";
+import { CheckCheck, Eye, EyeOff, MessageSquarePlus, MessageSquareText, RotateCcw, Trash2 } from "lucide-react";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -14,12 +14,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Timestamp } from "@/components/timestamp";
 import {
   addArtifactComment, changeArtifactComment, getArtifactComments,
-  type ArtifactComment, type ArtifactComments, type ArtifactDetail, type ArtifactVersion,
+  type ArtifactComment, type ArtifactComments, type ArtifactDetail, type ArtifactLink, type ArtifactVersion,
 } from "@/lib/api";
 import { readFrameMessage, toFrame, type DrawnPin, type PinSpot } from "@/lib/pin-protocol";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 import { authorName } from "./artifact-card";
+import { PresenterBar, usePresentation } from "./present";
 
 /** A Comment's text, as imprint/artifacts/comments.py takes it. */
 const TEXT_CHARS = 2000;
@@ -50,9 +51,11 @@ function Author({ comment }: { comment: ArtifactComment }) {
   );
 }
 
-function CommentItem({ comment, label, shown, missing, selected, now, busy, onShow, onChange, onDelete }: {
+function CommentItem({ comment, label, shown, missing, selected, now, busy, visitors, onShow, onChange, onDelete, onVisitors }: {
   comment: ArtifactComment; label: number; shown: ArtifactVersion; missing: boolean; selected: boolean; now: Date; busy: boolean;
-  onShow: () => void; onChange: (action: "resolve" | "reopen") => void; onDelete: () => void;
+  /** While the Version can be presented, or is, whether visitors see its pin ("shown"), the person hid it ("hidden"); null otherwise. */
+  visitors: "shown" | "hidden" | null;
+  onShow: () => void; onChange: (action: "resolve" | "reopen") => void; onDelete: () => void; onVisitors: () => void;
 }) {
   const item = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -102,6 +105,12 @@ function CommentItem({ comment, label, shown, missing, selected, now, busy, onSh
           ? <Button size="xs" variant="outline" disabled={busy} onClick={() => onChange("reopen")}><RotateCcw /> Reopen</Button>
           : <Button size="xs" variant="outline" disabled={busy} onClick={() => onChange("resolve")}><CheckCheck /> Resolve</Button>}
         <Button size="xs" variant="ghost" disabled={busy} onClick={onDelete}><Trash2 /> Delete</Button>
+        {visitors && (
+          <Button size="xs" variant="ghost" onClick={onVisitors} aria-pressed={visitors === "hidden"}
+            title={visitors === "shown" ? "Visitors following a Presentation of this Version see its pin" : "Hidden from visitors while you present this Version"}>
+            {visitors === "shown" ? <><EyeOff /> Hide from visitors</> : <><Eye /> Show to visitors</>}
+          </Button>
+        )}
       </div>
     </li>
   );
@@ -132,39 +141,58 @@ function Composer({ draft, shown, text, saving, onText, onSave, onCancel }: {
 /** The open Version in its frame with the person's Comments (ADR 0417): a
  * **Comment** mode that takes a spot from the frame's pin tool, the pins
  * drawn there, and the Comments panel beside it. Mounted per Version. */
-export function CommentedArtifact({ artifact, shown, workspace, now, children }: {
+export function CommentedArtifact({ artifact, shown, workspace, now, presenting = null, presentable = false, onPresentEnd, children }: {
   artifact: ArtifactDetail; shown: ArtifactVersion; workspace?: string; now: Date;
-  children: (frame: RefObject<HTMLIFrameElement | null>, onLoad: () => void) => ReactNode;
+  /** The live Public link of this Version the person asked to present (ADR 0418). */
+  presenting?: ArtifactLink | null; onPresentEnd?: () => void;
+  /** Whether a live Public link shows this Version: the person may hide Comments from visitors before presenting it. */
+  presentable?: boolean;
+  /** `marker` is the presented folder's key while the person presents the Version, null otherwise. */
+  children: (frame: RefObject<HTMLIFrameElement | null>, onLoad: () => void, marker: string | null) => ReactNode;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const cached = useCached<ArtifactComments>(`artifact-comments:${workspace ?? ""}:${artifact.id}:${shown.id}`,
     () => getArtifactComments(artifact.id, shown.id, workspace), { revalidateOnDataChange: true, persist: false });
-  const { mutate } = cached;
+  const { mutate, refresh } = cached;
   const comments = useMemo(() => cached.data?.comments ?? [], [cached.data]);
   const [commenting, setCommenting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [missing, setMissing] = useState<string[]>([]);
-  const [loads, setLoads] = useState(0);
+  /** The number of the pin tool's answer to the latest `hello`, while not presenting. */
+  const [answered, setAnswered] = useState(0);
+  const asked = useRef(0);
+  /** The Comment whose pin waits to be shown once the page in the frame answers. */
+  const focusing = useRef<string | null>(null);
   const [filter, setFilter] = useState("all");
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<ArtifactComment | null>(null);
   const viewable = !!shown.view;
+  // A Demo's player has no pin tool: its Comments are on the whole Artifact (ADR 0419).
+  const pinnable = shown.kind !== "demo";
 
   // Numbered in the order they were made, as their pins show.
   const labels = useMemo(() => new Map(comments.map((comment, index) => [comment.id, index + 1])), [comments]);
+  const presentation = usePresentation({
+    artifact, shown, link: presenting, workspace, frame, comments, labels,
+    refreshComments: () => void refresh(), onEnd: () => onPresentEnd?.(),
+  });
+  const annotating = presentation.tool !== null;
+  // Comments are pinned to the entry page: while presenting another page, the frame shows none and takes none.
+  const { onEntry } = presentation;
   const listed = useMemo(() => comments
     .filter((comment) => filter === "all" || comment.version === filter)
     .sort((a, b) => Number(a.state === "resolved") - Number(b.state === "resolved")), [comments, filter]);
   const drawn = useMemo(() => {
+    if (!onEntry) return [];
     const pins: DrawnPin[] = listed.flatMap((comment) => (comment.here
       ? [{ id: comment.id, label: String(labels.get(comment.id) ?? ""), pin: comment.here, state: comment.state,
           visitor: comment.author.kind === "visitor" }]
       : []));
     if (draft?.pin) pins.push({ id: DRAFT, label: "+", pin: draft.pin, state: "new", visitor: false });
     return pins;
-  }, [listed, labels, draft]);
+  }, [listed, labels, draft, onEntry]);
 
   const post = useCallback((message: Parameters<typeof toFrame>[0]) => {
     // The frame's origin is opaque, so no target origin names it; it is only
@@ -172,16 +200,53 @@ export function CommentedArtifact({ artifact, shown, workspace, now, children }:
     frame.current?.contentWindow?.postMessage(toFrame(message), "*");
   }, []);
 
-  // Each time the frame's page has loaded (or its pin tool says it runs), it
-  // gets the pins and the mode again.
+  // The page in the frame may be another site the person followed a link to, so it is asked first: the pin
+  // tool answers while not presenting, the presented page's bridge while presenting (for one of the
+  // Version's pages only). The pins, the mode and a pin to show go only in reply to the latest ask.
+  const { recording, probe } = presentation;
+  const asking = useRef({ recording, probe });
+  useEffect(() => { asking.current = { recording, probe }; });
+  const ask = useCallback(() => {
+    if (asking.current.recording) {
+      asking.current.probe();
+      return;
+    }
+    asked.current += 1;
+    post({ type: "hello", seq: asked.current });
+  }, [post]);
+  const answer = recording ? presentation.confirmed : answered || null;
   const pinsKey = JSON.stringify(drawn);
+  const mode = commenting || annotating;
+  const shownNow = useRef({ pinsKey, mode });
+  useEffect(() => { shownNow.current = { pinsKey, mode }; });
+  // Declared before the effect that posts, so an answer from before a change (the end of a Presentation
+  // included) is no longer the latest ask's when that effect reads it.
+  useEffect(() => { ask(); }, [pinsKey, mode, recording, ask]);
+  useEffect(() => {
+    if (!answer || (typeof answer === "number" && answer !== asked.current)) return;
+    // Comments are pinned to the entry page: another page of the Version gets none, but takes spots for Annotations.
+    const entry = typeof answer === "number" || answer.page === shown.entry;
+    post({ type: "pins", pins: entry ? JSON.parse(shownNow.current.pinsKey) as DrawnPin[] : [] });
+    // The pin tool takes spots for Comments and, while presenting, for Annotations.
+    post({ type: "mode", on: shownNow.current.mode });
+    if (focusing.current && entry) post({ type: "focus", id: focusing.current });
+    focusing.current = null;
+  }, [answer, shown.entry, post]);
+  const show = (id: string) => {
+    focusing.current = id;
+    ask();
+  };
+  // Each load of the frame: the page there is asked (while presenting, with the bridge's own check).
+  const [loads, setLoads] = useState(0);
+  const onFrameLoad = useCallback(() => setLoads((n) => n + 1), []);
+  const { loaded } = presentation;
+  const loading = useRef(loaded);
+  useEffect(() => { loading.current = loaded; });
   useEffect(() => {
     if (!loads) return;
-    post({ type: "pins", pins: JSON.parse(pinsKey) as DrawnPin[] });
-  }, [loads, pinsKey, post]);
-  useEffect(() => {
-    if (loads) post({ type: "mode", on: commenting });
-  }, [loads, commenting, post]);
+    if (asking.current.recording) loading.current();
+    else ask();
+  }, [loads, ask]);
 
   // The frame's messages: only from its own window, and only in the
   // protocol's shapes. A spot counts only in Comment mode.
@@ -190,15 +255,22 @@ export function CommentedArtifact({ artifact, shown, workspace, now, children }:
     handle.current = (data: unknown) => {
       const message = readFrameMessage(data);
       if (!message) return;
-      if (message.type === "ready") setLoads((n) => n + 1);
+      if (message.type === "ready") {
+        // The pin tool just started in a page (asked at once), or answers the latest ask.
+        if (message.seq === undefined) ask();
+        else if (message.seq === asked.current && !asking.current.recording) setAnswered(message.seq);
+      } else if (message.type === "spot" && annotating) presentation.takeSpot(message.pin);
       else if (message.type === "spot" && commenting) {
         setDraft({ pin: message.pin });
         setCommenting(false);
       } else if (message.type === "placed") setMissing(message.missing);
       else if (message.type === "open" && labels.has(message.id)) {
         setSelected(message.id);
-        post({ type: "focus", id: message.id });
-      } else if (message.type === "escape") setCommenting(false);
+        show(message.id);
+      } else if (message.type === "escape") {
+        setCommenting(false);
+        presentation.cancelTool();
+      }
     };
   });
   useEffect(() => {
@@ -210,12 +282,19 @@ export function CommentedArtifact({ artifact, shown, workspace, now, children }:
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
+  const { cancelTool } = presentation;
+  const cancelling = useRef(cancelTool);
+  useEffect(() => { cancelling.current = cancelTool; });
   useEffect(() => {
-    if (!commenting) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setCommenting(false); };
+    if (!commenting && !annotating) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setCommenting(false);
+      cancelling.current();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [commenting]);
+  }, [commenting, annotating]);
 
   async function change(action: () => Promise<ArtifactComments>, failure: string, success?: string) {
     setBusy(true);
@@ -253,11 +332,16 @@ export function CommentedArtifact({ artifact, shown, workspace, now, children }:
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
       <div className="min-w-0 space-y-2">
+        <PresenterBar version={shown.number}
+          presentation={{ ...presentation, pick: (shape) => { setCommenting(false); presentation.pick(shape); } }} />
         <div className="flex min-h-8 flex-wrap items-center gap-2">
-          <Button size="sm" variant={commenting ? "default" : "outline"} aria-pressed={commenting} disabled={!viewable}
-            onClick={() => setCommenting((on) => !on)} data-tour="artifacts-comment">
-            <MessageSquarePlus /> Comment
-          </Button>
+          {pinnable && (
+            <Button size="sm" variant={commenting ? "default" : "outline"} aria-pressed={commenting} disabled={!viewable || !onEntry}
+              title={onEntry ? undefined : "Comments are pinned to the Version's first page"}
+              onClick={() => { presentation.pick(null); setCommenting((on) => !on); }} data-tour="artifacts-comment">
+              <MessageSquarePlus /> Comment
+            </Button>
+          )}
           {commenting && (
             <span role="status" className="text-sm text-muted-foreground">
               {shown.kind === "document" || shown.kind === "code"
@@ -266,7 +350,7 @@ export function CommentedArtifact({ artifact, shown, workspace, now, children }:
             </span>
           )}
         </div>
-        {children(frame, () => setLoads((n) => n + 1))}
+        {children(frame, onFrameLoad, presentation.marker)}
       </div>
 
       <section aria-labelledby="artifact-comments" data-tour="artifacts-comments"
@@ -306,7 +390,10 @@ export function CommentedArtifact({ artifact, shown, workspace, now, children }:
             {listed.map((comment) => (
               <CommentItem key={comment.id} comment={comment} label={labels.get(comment.id) ?? 0} shown={shown} now={now} busy={busy}
                 missing={missing.includes(comment.id)} selected={selected === comment.id}
-                onShow={() => { setSelected(comment.id); post({ type: "focus", id: comment.id }); }}
+                visitors={!(presentation.recording || presentable) || comment.state !== "open" || !comment.here ? null
+                  : presentation.hidden.includes(comment.id) ? "hidden" : "shown"}
+                onVisitors={() => presentation.toggleHidden(comment.id)}
+                onShow={() => { setSelected(comment.id); show(comment.id); }}
                 onChange={(action) => void act(comment, action)} onDelete={() => setDeleting(comment)} />
             ))}
           </ol>

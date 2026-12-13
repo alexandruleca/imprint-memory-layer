@@ -11,9 +11,13 @@ from .anchors import valid as valid_pin
 
 
 # How many of an Artifact's newest Versions keep their files; Versions the
-# person marked Keep, and those a Public link not yet ended shows (ADR 0412),
-# are kept beside them.
+# person marked Keep, those a Public link not yet ended shows (ADR 0412) and
+# those a Demo not deleted presents (ADR 0419) are kept beside them.
 KEEP_VERSIONS = 50
+
+# Who records that a Demo keeps a Version of the Artifact it presents (ADR
+# 0419): the person saving or deleting it, or Imprint.
+DEMO_REF_ACTORS = {'user', 'system'}
 
 # Who may write each Comment event (ADR 0417): the person comments, or
 # Imprint records a visitor's Comment; agents mark one addressed; only the
@@ -42,6 +46,7 @@ def fold(events: list[dict]) -> dict:
     links: dict[str, dict] = {}
     comments: dict[str, dict] = {}
     gone: set[str] = set()
+    demos: dict[str, set[str]] = {}
     for event in events:
         kind, data, at = event['kind'], event['data'], seconds(event['hlc'])
         if kind == 'created':
@@ -62,6 +67,8 @@ def fold(events: list[dict]) -> dict:
                 'entry': data['entry'], 'kind': data['kind'], 'files': data['files'], 'note': data.get('note') or '',
                 'task': data.get('task'), 'restored_from': data.get('restored_from'), 'by': _who(event),
                 'at': at, 'hlc': event['hlc'], 'kept': False, 'thumbnail': None, 'pruned': False}
+            if isinstance(data.get('presents'), dict):
+                versions[data['version']]['presents'] = dict(data['presents'])  # a Demo's (ADR 0419)
         elif kind == 'kept':
             if data['version'] in versions:
                 versions[data['version']]['kept'] = bool(data['kept'])
@@ -77,6 +84,13 @@ def fold(events: list[dict]) -> dict:
         elif kind in COMMENT_ACTORS:
             _comment_event(comments, gone, event, versions, links, at)
             continue  # Comments are about the Artifact, not changes of it
+        elif kind == 'demo_ref':
+            if event['actor'] in DEMO_REF_ACTORS and isinstance(data.get('demo'), str):
+                if data.get('held') is True and isinstance(data.get('version'), str):
+                    demos.setdefault(data['demo'], set()).add(data['version'])
+                elif data.get('held') is False:
+                    demos.pop(data['demo'], None)
+            continue  # a Demo keeping a Version is bookkeeping, not a change of the Artifact
         elif kind == 'reidentified':
             # Another device drew the same id for an older Artifact (ADR 0408).
             # Both devices may record it; each records the same new id.
@@ -105,6 +119,7 @@ def fold(events: list[dict]) -> dict:
         return {'deleted': True}
     ordered = sorted(versions.values(), key=order)
     shown = {link['version'] for link in links.values() if link['ended'] is None}
+    shown |= {version for held in demos.values() for version in held}  # what Demos replay (ADR 0419)
     for rank, version in enumerate(reversed(ordered)):
         version['pruned'] = rank >= KEEP_VERSIONS and not version['kept'] and version['id'] not in shown
     state['versions'] = ordered
@@ -112,6 +127,7 @@ def fold(events: list[dict]) -> dict:
                       for link in sorted(links.values(), key=lambda link: (link['created_at'], link['link']))]
     state['comments'] = sorted(comments.values(), key=lambda comment: (comment['hlc'], comment['id']))
     state['comments_deleted'] = sorted(gone)
+    state['demos'] = [{'demo': demo, 'versions': sorted(held)} for demo, held in sorted(demos.items())]
     latest = ordered[-1] if ordered else None
     state['latest'] = latest['id'] if latest else None
     state['number'] = latest['number'] if latest else 0

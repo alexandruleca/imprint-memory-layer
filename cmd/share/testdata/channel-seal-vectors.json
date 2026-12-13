@@ -1,0 +1,83 @@
+{
+  "about": "Seal test vectors for Presentations (ADR 0418) and visitor Comments (ADR 0417); see docs/public-link-channels.md. Generated once; implementations must open every vector, and the device must seal 'deflated' to exactly 'pieces' given the session and counters.",
+  "link_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "link_id": "abcdefghijklmnopqrstuvwx",
+  "present": {
+    "info": "imprint-present-v1",
+    "key": "6c8-mTWXbNSbEWcqgsnXjjBKgaSrrJOclijm1Sgew28",
+    "session": "ASNFZ4mrze8",
+    "first_counter": 0,
+    "frames": [
+      {
+        "key": true,
+        "batch": {
+          "events": [
+            {
+              "k": "meta",
+              "name": "Alex",
+              "version": "v-123",
+              "base": "http://127.0.0.1:8421/A-abcde/v-123/"
+            },
+            {
+              "k": "rr",
+              "e": {
+                "type": 4,
+                "data": {
+                  "href": "http://127.0.0.1:8421/A-abcde/v-123/index.html",
+                  "width": 1280,
+                  "height": 800
+                },
+                "timestamp": 1765600000000
+              }
+            }
+          ]
+        },
+        "deflated": "jU3LDoIwEPyXPVfaIgLpje8wHopdbSNFQjeIIf1318cHuHvYzMzOzAa44EgJzHGDGxiISBYEjDYio27AldGCcwr3kYllp8s9M71Nb90TTUZKXTaF4tWmrUotu53tzw7l51lCFt_oeWYjuzag58S3EuAstzHhZ7z8GRdGh2vhKQ6c9giOPBhdtkqAx3D1BKZVKgugEDGRjRPLTX2o1W9yPuUX",
+        "pieces": [
+          "ASNFZ4mrze8AAAAARgoWXBd4hJiMgXHaSpubPCTPooXYsdaM0EQ1opTn-MuyFCcRqbYe9muSDh_FArTYP1jFoEFcZ6cKejovQLU80g",
+          "ASNFZ4mrze8AAAABqd-6t9AgoOe82b7cTfN8EJWqxbxKNtl2zXnkMTwUhpvpr70otJjHRRDhBUhg3v_O1FEncfMTH6HL8I16J0Hd9w",
+          "ASNFZ4mrze8AAAAC4D79gnRUScR9Au1tGJuyHcHMEp8PmfroLleKXM2G9bahgeWocQgWJRLdy-uQ1fhDHNnFJXif6advitv_6xlciw",
+          "ASNFZ4mrze8AAAADdN-S8lgG-hufKcVW-jilg8N6u9T3KBS-d9bW_GtkuNVDUA"
+        ]
+      },
+      {
+        "key": false,
+        "batch": {
+          "events": [
+            {
+              "k": "chapter",
+              "title": "Pricing",
+              "t": 1765600001000
+            },
+            {
+              "k": "where",
+              "heading": "Pricing",
+              "t": 1765600001000
+            }
+          ]
+        },
+        "deflated": "q1ZKLUvNKylWsoquVspWslJKzkgsKEktUtJRKsksyUkFigQUZSZn5qWDRJSsDM3NTM0MgMAQiGt1IHrKM1KLUoHyGamJKSCVePXE1gIA",
+        "pieces": [
+          "ASNFZ4mrze8AAAAEoVWAXA5DilMiLGrii84XXG97-NNzIbuXr5fNoqfhbincqlAs4AlRzUrPxF1h2zIeUxWkflayav9HH8CjqDolNRDFN4JQfMEsXGdj9MfSb5ULN3GNS1bMf97mepXS4w"
+        ]
+      }
+    ]
+  },
+  "comment": {
+    "info": "imprint-comment-v1",
+    "key": "u5xapXdl-Jctp3kWNjbXF_nnutuqwEkxTfV3dHzgf_I",
+    "plain": {
+      "text": "The total on the pricing card looks wrong.",
+      "name": "Eek",
+      "visitor": "vis-7f3a2c",
+      "version": "v-123",
+      "pin": {
+        "type": "passage",
+        "quote": "Total",
+        "prefix": "",
+        "suffix": " 27,500"
+      }
+    },
+    "sealed": "oaKjpKWmp6ipqqusODNlFSGDEVaH5k7hsbVHFwsQSNbtsN1TfF5q82dD-c9IkpBiDdeWOvmPCFFqhA4RtFLS5L87d_U_ZWVew_wr2iwOSnR6eqrSUtjgViXknhLEIGQGsoeScB_Zx0ANbNucXEC9VEk73N6mGZTWqQ1lPjavsbo9TCgrRf97bF2SbTczSSUePx2AgjDRlQBFs8hJNi1yjOKxVfFeRQI4eHYGrPPMPoA9Sz3L8jmwVi49cDqgvy8x8zIS4-IK4UwZG11fcBJT"
+  }
+}
