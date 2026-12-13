@@ -92,7 +92,9 @@ def visitor_of(value) -> dict:
     name = ' '.join(plain(str(value.get('name') or '')).split())
     if not name:
         raise ValueError('A visitor names themselves')
-    name = _redacted([name[:NAME_CHARS]])[0][:NAME_CHARS]
+    # Cut and redacted, then collapsed again: a cut can end on a space, and
+    # sync takes only the collapsed form (valid_author).
+    name = ' '.join(_redacted([name[:NAME_CHARS]])[0][:NAME_CHARS].split())
     link = value.get('link')
     if not (isinstance(link, str) and LINK_ID.fullmatch(link)):
         raise ValueError('A visitor comes through a Public link')
@@ -176,6 +178,7 @@ def add(artifact: str, version: str | None, text: str, pin: dict | None = None, 
         pin = _redacted_pin(anchors.clean(pin, found['kind']))
         if visitor is not None:
             _visitor_may(state, found, author)
+            pin = _visitor_pin(ws, found, state['title'], pin)
         comment_id = _draw_id(conn)
         data = {'comment': comment_id, 'version': found['id'], 'text': text, 'author': author, 'pin': pin}
         append(conn, uid, 'commented', data, who)
@@ -193,6 +196,17 @@ def _redacted_pin(pin: dict | None) -> dict | None:
     quote, prefix, suffix = _redacted([pin['quote'], pin['prefix'], pin['suffix']])
     return {'type': 'passage', 'quote': quote[:anchors.QUOTE_CHARS], 'prefix': prefix[-anchors.CONTEXT_CHARS:],
             'suffix': suffix[:anchors.CONTEXT_CHARS]}
+
+
+def _visitor_pin(workspace: str, version: dict, title: str, pin: dict | None) -> dict | None:
+    """A visitor's pin as it is kept. A passage comes from the visitor's
+    browser, so it is kept only as the Version's own text, the quote where
+    the Version holds it and the text around it there; a quote the Version
+    does not hold leaves the Comment on the whole Artifact. Agents then read
+    no words of a visitor's but their quoted Comment."""
+    if pin is None or pin['type'] != 'passage':
+        return pin
+    return anchors.on_text(pin, surface_of(workspace, version, title))
 
 
 def _visitor_may(state: dict, version: dict, author: dict) -> None:

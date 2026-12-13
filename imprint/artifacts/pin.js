@@ -144,15 +144,17 @@
     return range;
   }
 
-  /** The first character of the text at or after a point of the document (`after`), or the
-   * first one past it. Characters are in document order, so a binary search finds it. */
+  /** Where an edge of `range` falls in the text: for 'start' the first character that begins
+   * at or after it, for 'end' the first character that ends after it (so a selection ending
+   * inside a text node stops at its last selected character). Characters are in document
+   * order, so a binary search finds it. */
   function indexAt(map, range, edge) {
     var low = 0;
     var high = map.nodes.length;
     while (low < high) {
       var middle = (low + high) >> 1;
-      var where = range.comparePoint(map.nodes[middle], map.offsets[middle]);
-      if (edge === 'start' ? where < 0 : where <= 0) low = middle + 1;
+      var where = range.comparePoint(map.nodes[middle], map.offsets[middle] + (edge === 'start' ? 0 : 1));
+      if (where < 0 || (edge !== 'start' && where === 0)) low = middle + 1;
       else high = middle;
     }
     return low;

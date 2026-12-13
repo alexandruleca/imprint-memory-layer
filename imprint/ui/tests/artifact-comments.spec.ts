@@ -348,6 +348,36 @@ test('the dashboard takes the pin tool\'s messages only from the Artifact\'s fra
   expect(got.join('\n')).not.toContain('secret remark');
 });
 
+test('a selection that ends inside a text node pins exactly the characters selected', async ({ page }) => {
+  const state = await mockCommented(page, detail('A-notes', 'Launch notes', 'document', [NOTES_V2, NOTES_V1]), []);
+  await page.goto('/artifacts/?id=A-notes');
+  const frame = await framed(page);
+  const toggle = page.getByRole('button', { name: 'Comment', exact: true });
+  const form = page.getByRole('form', { name: 'New Comment' });
+  // Part of a word, and a word just before a full stop, each inside one text node.
+  for (const [selector, child, start, end, quote] of [
+    ['main > p', 0, 3, 7, 'laun'],
+    ['main > p', 4, 5, 10, 'teams'],
+  ] as const) {
+    await toggle.click();
+    await expect.poll(() => inCommentMode(frame)).toBe(true);
+    await frame.evaluate(([selector, child, start, end]) => {
+      const text = document.querySelector(selector)!.childNodes[child];
+      const range = document.createRange();
+      range.setStart(text, start);
+      range.setEnd(text, end);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 5, clientY: 5 }));
+    }, [selector, child, start, end] as const);
+    expect(await frame.evaluate(() => getSelection()!.toString())).toBe(quote);
+    await form.getByLabel('Your Comment').fill(`About ${quote}`);
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect.poll(() => state.posts.at(-1)?.body.text).toBe(`About ${quote}`);
+    expect(state.posts.at(-1)!.body.pin).toMatchObject({ type: 'passage', quote });
+  }
+});
+
 test('the simple dashboard shows the same Comments panel', async ({ page }) => {
   await mockCommented(page, detail('A-plans', 'Pricing page', 'page', [PLANS_V3]), [comment('C-abc12', PLANS_V3, 'Add a footer')]);
   await page.goto('/artifacts/?id=A-plans');
