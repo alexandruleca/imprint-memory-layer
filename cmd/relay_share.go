@@ -189,6 +189,10 @@ type shareRelay struct {
 	running   map[string]int             // link id → requests running
 	visitors  map[netip.Addr]int         // visitor address → requests running
 	requests  map[*shareRequest]struct{} // every request running
+
+	// Visitor Comments waiting for a device, and each address's allowance
+	// (relay_comment.go).
+	comments shareComments
 }
 
 type shareProvider struct {
@@ -460,6 +464,8 @@ func (s *shareRelay) serveName(w http.ResponseWriter, r *http.Request, name shar
 			serveShareFile(w, "text/javascript; charset=utf-8", shareServiceWorker)
 		case read && r.URL.Path == shareBootstrapPath:
 			serveShareFile(w, "text/javascript; charset=utf-8", shareBootstrapScript)
+		case read && r.URL.Path == sharePinPath: // the pin tool the bootstrap adds (relay_comment.go)
+			serveShareFile(w, "text/javascript; charset=utf-8", sharePinScript)
 		default:
 			// The service worker answers the page's own files.
 			shareRefuse(w, http.StatusNotFound)
@@ -476,6 +482,11 @@ func (s *shareRelay) serveName(w http.ResponseWriter, r *http.Request, name shar
 		serveShareFile(w, "text/javascript; charset=utf-8", shareViewerScript)
 	case read && r.URL.Path == shareViewerPresentScript:
 		serveShareFile(w, "text/javascript; charset=utf-8", sharePresentScript)
+	// Visitor Comments (relay_comment.go): the viewer's Comment tool, and where it posts.
+	case read && r.URL.Path == shareCommentScriptPath:
+		serveShareFile(w, "text/javascript; charset=utf-8", shareCommentScript)
+	case r.Method == http.MethodPost && r.URL.Path == shareCommentPath:
+		s.serveComment(w, r, name.id)
 	case r.Method == http.MethodGet && r.URL.Path == "/bundle":
 		s.serveBundle(w, r, name.id)
 	case r.URL.Path == presentPath:
@@ -995,10 +1006,14 @@ type shareCommand struct {
 
 func (s *shareRelay) command(p *shareProvider, data []byte) string {
 	var c shareCommand
-	if err := json.Unmarshal(data, &c); err != nil {
+	// A Comment's answer names its status in words, which shareCommand
+	// cannot hold: the type is still read, and commented reads the rest.
+	if err := json.Unmarshal(data, &c); err != nil && c.Type != "commented" {
 		return "a text frame is one JSON message"
 	}
 	switch c.Type {
+	case "commented":
+		return s.commented(p, data) // relay_comment.go
 	case "announce", "withdraw":
 		ids, problem := shareLinkIDs(c.Proofs)
 		if problem != "" {
@@ -1105,6 +1120,7 @@ func (s *shareRelay) dropProvider(p *shareProvider) {
 	s.mu.Lock()
 	p.gone = true
 	delete(s.providers, p)
+	s.dropComments(p) // its visitors' Comments were not delivered (relay_comment.go)
 	links := len(p.links)
 	for id := range p.links {
 		s.unannounce(p, id)

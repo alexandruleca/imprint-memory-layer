@@ -1,0 +1,483 @@
+/*
+ * Imprint's pin tool (ADR 0417): the script that runs inside an Artifact's
+ * frame so the person can pin a Comment to a spot of a Version, and that
+ * draws the Comments' pins there. Plain JavaScript without dependencies: the
+ * Artifact origin adds it to a Version's entry page when the dashboard asks
+ * (`?pin`), and a Public link's viewer can add the same file to its frame.
+ *
+ * The frame runs at an opaque origin, so its messages arrive with the origin
+ * "null": the page that holds the frame (the parent) must take a message only
+ * when `event.source` is the frame's window, and check its shape. This script
+ * takes messages only from its parent window. The page's own scripts share
+ * this window and can send the same messages, so a parent treats a spot as a
+ * suggestion: the person writes and saves the Comment outside the frame. The
+ * frame is never given a Comment's text.
+ *
+ * Every message is an object `{imprint: "pin", v: 1, type, ...}`.
+ *
+ * From the parent:
+ *   {type: "mode", on: boolean}
+ *     Comment mode: the next click (or, in a document or code, a selection)
+ *     takes a spot instead of reaching the page.
+ *   {type: "pins", pins: [{id, label, pin, state, visitor}]}
+ *     Draw these pins, replacing those drawn: `id` a string of at most 16
+ *     characters, `label` what the pin shows (at most 4 characters), `pin`
+ *     a spot as below, `state` "open", "resolved" or "new" (the spot being
+ *     written about), `visitor` true for a visitor's Comment.
+ *   {type: "focus", id}
+ *     Scroll that pin into view and mark it.
+ *
+ * To the parent:
+ *   {type: "ready", kind}            the script runs; `kind` is the Version's Kind
+ *   {type: "spot", pin, at: {x, y}}  the person took a spot; `at` is where, in
+ *                                    the frame's viewport (CSS pixels)
+ *   {type: "placed", placed: [id], missing: [id]}
+ *                                    which pins were drawn and which spots
+ *                                    are not on this page
+ *   {type: "open", id}               the person clicked a pin
+ *   {type: "escape"}                 the person pressed Escape in Comment mode
+ *
+ * A spot (`pin`) is one of:
+ *   {type: "element", path, x, y}    an element by its path from the body,
+ *       each step `tag:nth-of-type(n)` joined by " > " ("" is the body), and
+ *       the spot inside it as fractions of its box;
+ *   {type: "point", x, y}            a point of the picture (Kinds image and
+ *       svg), as fractions of it;
+ *   {type: "passage", quote, prefix, suffix}
+ *       a passage of the text, with up to 32 characters before and after
+ *       it; all three with every run of whitespace one space.
+ * imprint/artifacts/anchors.py reads the same spots on the server.
+ */
+(function () {
+  'use strict';
+  var script = document.currentScript;
+  var KIND = (script && script.getAttribute('data-kind')) || 'page';
+  if (script && script.parentNode) script.parentNode.removeChild(script);
+  if (window.__imprintPin || window.parent === window) return;
+  window.__imprintPin = true;
+
+  var CONTEXT = 32;
+  var QUOTE_CHARS = 500;
+  var MAX_STEPS = 64;
+  var TAG = /^[A-Za-z][A-Za-z0-9-]{0,63}$/;
+  var STEP = /^[A-Za-z][A-Za-z0-9-]{0,63}:nth-of-type\([1-9][0-9]{0,4}\)$/;
+  var SPACE = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+  var WORD = /[\p{L}\p{N}_]/u;
+  var UNREAD = { script: 1, style: 1, noscript: 1, template: 1 };
+  var TEXT_KINDS = { document: 1, code: 1 };
+  var PICTURES = { image: 1, svg: 1 };
+
+  var mode = false;
+  var shown = [];
+  var reported = '';
+  var host = null;
+  var root = null;
+  var catcher = null;
+
+  function send(type, fields) {
+    var message = { imprint: 'pin', v: 1, type: type };
+    for (var key in fields) message[key] = fields[key];
+    window.parent.postMessage(message, '*');
+  }
+
+  // -- The text of the body, whitespace collapsed, with where each character came from --
+
+  function readText() {
+    var nodes = [];
+    var offsets = [];
+    var text = '';
+    var space = false;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        for (var up = node.parentNode; up && up !== document.body; up = up.parentNode) {
+          if (UNREAD[(up.localName || '').toLowerCase()]) return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      var value = node.nodeValue;
+      for (var i = 0; i < value.length; i++) {
+        var blank = SPACE.test(value[i]);
+        if (blank && space) continue;
+        space = blank;
+        text += blank ? ' ' : value[i];
+        nodes.push(node);
+        offsets.push(i);
+      }
+    }
+    return { text: text, nodes: nodes, offsets: offsets };
+  }
+
+  function commonEnd(a, b) {
+    var n = 0;
+    while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++;
+    return n;
+  }
+
+  function commonStart(a, b) {
+    var n = 0;
+    while (n < a.length && n < b.length && a[n] === b[n]) n++;
+    return n;
+  }
+
+  /** Where `quote` is in `text`: its one place, else the one whose text around it is most like
+   * `prefix` and `suffix`, the first of equals; -1 when it is not there (as anchors.find_passage). */
+  function findPassage(text, quote, prefix, suffix) {
+    if (!quote) return -1;
+    var best = -1;
+    var score = -1;
+    for (var start = text.indexOf(quote); start !== -1; start = text.indexOf(quote, start + 1)) {
+      var end = start + quote.length;
+      var found = commonEnd(text.slice(Math.max(0, start - prefix.length), start), prefix) +
+        commonStart(text.slice(end, end + suffix.length), suffix);
+      if (found > score) { best = start; score = found; }
+    }
+    return best;
+  }
+
+  function rangeOf(map, start, end) {
+    if (start < 0 || end <= start || end > map.text.length) return null;
+    var range = document.createRange();
+    range.setStart(map.nodes[start], map.offsets[start]);
+    range.setEnd(map.nodes[end - 1], map.offsets[end - 1] + 1);
+    return range;
+  }
+
+  /** Where an edge of `range` falls in the text: for 'start' the first character that begins
+   * at or after it, for 'end' the first character that ends after it (so a selection ending
+   * inside a text node stops at its last selected character). Characters are in document
+   * order, so a binary search finds it. */
+  function indexAt(map, range, edge) {
+    var low = 0;
+    var high = map.nodes.length;
+    while (low < high) {
+      var middle = (low + high) >> 1;
+      var where = range.comparePoint(map.nodes[middle], map.offsets[middle] + (edge === 'start' ? 0 : 1));
+      if (where < 0 || (edge !== 'start' && where === 0)) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+
+  function passage(map, start, end) {
+    while (start < end && map.text[start] === ' ') start++;
+    while (end > start && map.text[end - 1] === ' ') end--;
+    if (end <= start) return null;
+    if (end - start > QUOTE_CHARS) end = start + QUOTE_CHARS;
+    return {
+      type: 'passage', quote: map.text.slice(start, end),
+      prefix: map.text.slice(Math.max(0, start - CONTEXT), start), suffix: map.text.slice(end, end + CONTEXT),
+    };
+  }
+
+  function selected() {
+    var selection = window.getSelection();
+    if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+    var range = selection.getRangeAt(0);
+    if (!document.body.contains(range.commonAncestorContainer)) return null;
+    var map = readText();
+    return passage(map, indexAt(map, range, 'start'), indexAt(map, range, 'end'));
+  }
+
+  function caretAt(x, y) {
+    if (document.caretPositionFromPoint) {
+      var position = document.caretPositionFromPoint(x, y);
+      return position && { node: position.offsetNode, offset: position.offset };
+    }
+    if (document.caretRangeFromPoint) {
+      var range = document.caretRangeFromPoint(x, y);
+      return range && { node: range.startContainer, offset: range.startOffset };
+    }
+    return null;
+  }
+
+  /** The word under a click in a document or code, as a passage. */
+  function wordAt(x, y) {
+    var caret = caretAt(x, y);
+    if (!caret || !caret.node || caret.node.nodeType !== 3) return null;
+    var map = readText();
+    var range = document.createRange();
+    range.setStart(caret.node, Math.min(caret.offset, caret.node.nodeValue.length));
+    var at = indexAt(map, range, 'start');
+    if (at >= map.text.length || !WORD.test(map.text[at])) {
+      if (at > 0 && WORD.test(map.text[at - 1])) at -= 1;
+      else return null;
+    }
+    var start = at;
+    var end = at + 1;
+    while (start > 0 && WORD.test(map.text[start - 1])) start--;
+    while (end < map.text.length && WORD.test(map.text[end])) end++;
+    return passage(map, start, end);
+  }
+
+  // -- Elements and pictures --
+
+  function pathOf(element) {
+    var steps = [];
+    var node = element;
+    while (node && node !== document.body && node.parentElement) {
+      var tag = node.localName;
+      if (!TAG.test(tag)) { steps = []; node = node.parentElement; continue; }
+      var place = 1;
+      for (var sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+        if (sibling.localName === tag) place++;
+      }
+      steps.unshift(tag + ':nth-of-type(' + place + ')');
+      node = node.parentElement;
+    }
+    if (node !== document.body) return null;
+    return steps.slice(0, MAX_STEPS).join(' > ');
+  }
+
+  function elementAt(path) {
+    if (path === '') return document.body;
+    var steps = path.split(' > ');
+    if (steps.length > MAX_STEPS || !steps.every(function (step) { return STEP.test(step); })) return null;
+    try { return document.body.querySelector(':scope > ' + path); } catch (e) { return null; }
+  }
+
+  function fraction(value, low, size) {
+    return size > 0 ? Math.min(1, Math.max(0, (value - low) / size)) : 0.5;
+  }
+
+  function picture() {
+    return document.querySelector('body img, body svg');
+  }
+
+  function under(x, y) {
+    var found = document.elementsFromPoint(x, y);
+    for (var i = 0; i < found.length; i++) {
+      if (found[i] !== host && document.body.contains(found[i])) return found[i];
+    }
+    return document.body;
+  }
+
+  function spotAt(x, y) {
+    if (PICTURES[KIND]) {
+      var image = picture();
+      if (!image) return null;
+      var box = image.getBoundingClientRect();
+      if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
+      return { type: 'point', x: fraction(x, box.left, box.width), y: fraction(y, box.top, box.height) };
+    }
+    if (TEXT_KINDS[KIND]) {
+      var word = wordAt(x, y);
+      if (word) return word;
+    }
+    var element = under(x, y);
+    var path = pathOf(element);
+    if (path === null) return null;
+    var target = elementAt(path) || document.body;
+    var rect = target.getBoundingClientRect();
+    return { type: 'element', path: path, x: fraction(x, rect.left, rect.width), y: fraction(y, rect.top, rect.height) };
+  }
+
+  function take(spot, x, y) {
+    if (spot) send('spot', { pin: spot, at: { x: Math.round(x), y: Math.round(y) } });
+  }
+
+  // -- Comment mode --
+
+  function ensureLayer() {
+    if (host) return;
+    host = document.createElement('div');
+    var style = 'position:absolute;left:0;top:0;width:0;height:0;margin:0;padding:0;border:0;overflow:visible;' +
+      'z-index:2147483647;pointer-events:none;display:block;transform:none;filter:none';
+    host.setAttribute('style', style.replace(/;/g, ' !important;'));
+    host.setAttribute('data-imprint-pins', '');
+    root = host.attachShadow({ mode: 'open' });
+    var sheet = document.createElement('style');
+    sheet.textContent = [
+      ':host{all:initial}',
+      '.pin{position:absolute;box-sizing:border-box;min-width:22px;height:22px;margin:-22px 0 0 -2px;padding:0 6px;',
+      'border-radius:11px 11px 11px 2px;border:2px solid #fff;background:#d97706;color:#fff;cursor:pointer;',
+      'font:600 12px/18px system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center;pointer-events:auto;',
+      'box-shadow:0 1px 4px rgba(0,0,0,.35)}',
+      '.pin.visitor{background:#7c3aed}.pin.resolved{background:#6b7280;opacity:.75}.pin.new{background:#2563eb}',
+      '.pin.focus{outline:3px solid #2563eb;outline-offset:2px}',
+      '.mark{position:absolute;background:rgba(217,119,6,.22);border-bottom:2px solid rgba(217,119,6,.8);pointer-events:none}',
+      '.mark.new{background:rgba(37,99,235,.2);border-color:rgba(37,99,235,.8)}',
+      '.mark.resolved{background:rgba(107,114,128,.15);border-color:rgba(107,114,128,.5)}',
+      '.catch{position:fixed;inset:0;cursor:crosshair;pointer-events:auto;background:transparent}',
+    ].join('');
+    root.appendChild(sheet);
+    document.documentElement.appendChild(host);
+  }
+
+  function setMode(on) {
+    mode = !!on;
+    ensureLayer();
+    if (mode && !TEXT_KINDS[KIND] && !catcher) {
+      catcher = document.createElement('div');
+      catcher.className = 'catch';
+      catcher.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        take(spotAt(event.clientX, event.clientY), event.clientX, event.clientY);
+      });
+      root.appendChild(catcher);
+    } else if (!mode && catcher) {
+      catcher.remove();
+      catcher = null;
+    }
+    document.documentElement.style.cursor = mode && TEXT_KINDS[KIND] ? 'text' : '';
+  }
+
+  // In a document or code the person selects a passage, or clicks a word; links do not open meanwhile.
+  var tookSelection = false;
+  function ours(event) {
+    return !mode || !TEXT_KINDS[KIND] || (host && event.composedPath().indexOf(host) !== -1);
+  }
+  document.addEventListener('mouseup', function (event) {
+    if (ours(event)) return;
+    var spot = selected();
+    if (!spot) return;
+    tookSelection = true;
+    setTimeout(function () { tookSelection = false; }, 0);
+    take(spot, event.clientX, event.clientY);
+  }, true);
+  document.addEventListener('click', function (event) {
+    if (ours(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!tookSelection) take(spotAt(event.clientX, event.clientY), event.clientX, event.clientY);
+  }, true);
+
+  document.addEventListener('keydown', function (event) {
+    if (mode && event.key === 'Escape') send('escape', {});
+  }, true);
+
+  // -- Drawing pins --
+
+  function validPin(pin) {
+    if (!pin || typeof pin !== 'object') return false;
+    var inside = function (value) { return typeof value === 'number' && isFinite(value) && value >= 0 && value <= 1; };
+    if (pin.type === 'element') return typeof pin.path === 'string' && pin.path.length <= 2048 && inside(pin.x) && inside(pin.y);
+    if (pin.type === 'point') return inside(pin.x) && inside(pin.y);
+    if (pin.type === 'passage') {
+      return typeof pin.quote === 'string' && pin.quote.length > 0 && pin.quote.length <= QUOTE_CHARS &&
+        typeof pin.prefix === 'string' && pin.prefix.length <= 64 && typeof pin.suffix === 'string' && pin.suffix.length <= 64;
+    }
+    return false;
+  }
+
+  function where(item, map) {
+    var pin = item.pin;
+    var scrollX = window.scrollX;
+    var scrollY = window.scrollY;
+    if (pin.type === 'point') {
+      var image = picture();
+      if (!image) return null;
+      var box = image.getBoundingClientRect();
+      return { x: box.left + pin.x * box.width + scrollX, y: box.top + pin.y * box.height + scrollY, marks: [] };
+    }
+    if (pin.type === 'element') {
+      var element = elementAt(pin.path);
+      if (!element) return null;
+      var rect = element.getBoundingClientRect();
+      if (!rect.width && !rect.height) return null;
+      return { x: rect.left + pin.x * rect.width + scrollX, y: rect.top + pin.y * rect.height + scrollY, marks: [] };
+    }
+    var start = findPassage(map.text, pin.quote, pin.prefix, pin.suffix);
+    var range = start < 0 ? null : rangeOf(map, start, start + pin.quote.length);
+    if (!range) return null;
+    var rects = Array.prototype.slice.call(range.getClientRects()).filter(function (r) { return r.width || r.height; });
+    if (!rects.length) return null;
+    var last = rects[rects.length - 1];
+    return {
+      x: last.right + scrollX, y: last.top + scrollY, range: range,
+      marks: rects.map(function (r) { return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }; }),
+    };
+  }
+
+  var focused = null;
+
+  function draw() {
+    if (!shown.length && !host) return;
+    ensureLayer();
+    Array.prototype.slice.call(root.querySelectorAll('.pin, .mark')).forEach(function (node) { node.remove(); });
+    var map = shown.some(function (item) { return item.pin.type === 'passage'; }) ? readText() : null;
+    var placed = [];
+    var missing = [];
+    shown.forEach(function (item) {
+      var spot = where(item, map);
+      if (!spot) { missing.push(item.id); return; }
+      placed.push(item.id);
+      var state = item.state === 'new' ? 'new' : item.state === 'resolved' ? 'resolved' : '';
+      spot.marks.forEach(function (box) {
+        var mark = document.createElement('div');
+        mark.className = 'mark ' + state;
+        mark.style.cssText = 'left:' + box.x + 'px;top:' + box.y + 'px;width:' + box.w + 'px;height:' + box.h + 'px';
+        root.appendChild(mark);
+      });
+      var pin = document.createElement('button');
+      pin.type = 'button';
+      pin.className = ['pin', state, item.visitor ? 'visitor' : '', focused === item.id ? 'focus' : ''].join(' ');
+      pin.textContent = item.label;
+      pin.setAttribute('aria-label', 'Comment ' + item.label);
+      pin.style.left = spot.x + 'px';
+      pin.style.top = spot.y + 'px';
+      pin.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        send('open', { id: item.id });
+      });
+      root.appendChild(pin);
+    });
+    var report = JSON.stringify([placed, missing]);
+    if (report !== reported) {
+      reported = report;
+      send('placed', { placed: placed, missing: missing });
+    }
+  }
+
+  var queued = false;
+  function redraw() {
+    if (queued) return;
+    queued = true;
+    setTimeout(function () { queued = false; draw(); }, 150);
+  }
+
+  function focus(id) {
+    focused = id;
+    var item = shown.filter(function (entry) { return entry.id === id; })[0];
+    if (item) {
+      var spot = where(item, item.pin.type === 'passage' ? readText() : null);
+      if (spot) window.scrollTo({ left: Math.max(0, spot.x - window.innerWidth / 2), top: Math.max(0, spot.y - window.innerHeight / 2) });
+    }
+    draw();
+  }
+
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || event.source === window) return;
+    var data = event.data;
+    if (!data || typeof data !== 'object' || data.imprint !== 'pin' || data.v !== 1) return;
+    if (data.type === 'mode' && typeof data.on === 'boolean') setMode(data.on);
+    else if (data.type === 'pins' && Array.isArray(data.pins) && data.pins.length <= 500) {
+      shown = data.pins.filter(function (item) {
+        return item && typeof item.id === 'string' && item.id.length <= 16 && typeof item.label === 'string' &&
+          item.label.length <= 4 && validPin(item.pin);
+      }).map(function (item) {
+        return { id: item.id, label: item.label, pin: item.pin, state: item.state, visitor: item.visitor === true };
+      });
+      reported = '';
+      draw();
+    } else if (data.type === 'focus' && typeof data.id === 'string') focus(data.id);
+  });
+
+  window.addEventListener('resize', redraw);
+  document.addEventListener('scroll', redraw, true);
+  window.addEventListener('load', redraw);
+  if (window.ResizeObserver) new ResizeObserver(redraw).observe(document.documentElement);
+  // Scripts that draw the page late (a Mermaid diagram, a chart) move the spots.
+  if (window.MutationObserver) {
+    new MutationObserver(function () { if (shown.length) redraw(); })
+      .observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(redraw);
+
+  // Exposed for tests of the matching only; the page reaches nothing else of the tool.
+  window.__imprintPinMatch = findPassage;
+  send('ready', { kind: KIND });
+})();

@@ -47,7 +47,12 @@ Sealed bytes travel as base64url without padding.
 
 - The key is HKDF-SHA256(link key, info `imprint-comment-v1`).
 - The nonce is 12 random bytes, and the sealed Comment is the nonce followed by the ciphertext and tag.
-- The plaintext is JSON: `text`, `name` (the display name the visitor chose), `visitor` (the random visitor id their browser keeps), `version` and `pin`, a spot in the pin protocol's shape (`imprint/artifacts/pin.js`).
+- The plaintext is JSON: `text`, `name` (the display name the visitor chose), `visitor` (the random visitor id their browser keeps), `version` and `pin`, a spot in the pin protocol's shape (`imprint/artifacts/pin.js`), or `null` for the whole page.
+  `version` is the shown Version's id, which the bundle's header carries as `version`.
+- The viewer posts the sealed Comment, as the request's whole body, to `/.imprint/comment` on the link's address.
+  The relay takes at most 16 KiB of it.
+- The relay answers with the device's word: 200 `{"status":"accepted"}`, or 422 `{"status":"refused","reason":"…"}`, a reason for the visitor.
+  Any other answer means the Comment was not delivered: 503 when no device announced the link, 504 when the device did not answer within 20 seconds, 502 when it left first, 410 for a link taken down, 429 past an address's allowance (20 Comments, and one more every 3 seconds) or 16 Comments of a link waiting at once, 413 past the size cap, 400 for a body that is not base64url, and 403 for a request from another site (`Sec-Fetch-Site`).
 
 ## The relay's messages
 
@@ -62,10 +67,11 @@ These extend the `/_share` protocol described at the top of `cmd/relay_share.go`
 | relay → device | `{"type":"visitors","link":"<id>","count":N}` | How many visitors follow, on each change |
 | relay → device | `{"type":"ended","link":"<id>","reason":"link-ended"}` | The relay ended the Presentation itself: its operator took the link down |
 | relay → device | `{"type":"comment","req":N,"link":"<id>","data":"<sealed Comment>"}` | A visitor Comment |
-| device → relay | `{"type":"commented","req":N,"status":"accepted"\|"refused","reason":"…"}` | The device's answer, passed to the visitor |
+| device → relay | `{"type":"commented","req":N,"status":"accepted"\|"refused","reason":"…"}` | The device's answer, passed to the visitor; a reason is at most 500 bytes |
 
 The relay takes `present`, `frame` and `stop` only for a link announced on that connection, and ends the connection otherwise, as it does for other protocol errors.
 A sealed piece is at most 1 MiB of text; the relay ends a connection that sends a larger one.
+A `comment`'s `req` is numbered with the connection's `get` requests; a `commented` for a number the relay never sent ends the connection, and one for a Comment whose visitor stopped waiting is ignored.
 Several `snapshot` requests within a second are sent once.
 
 A visitor's WebSocket at `/.imprint/present` receives JSON text frames:
