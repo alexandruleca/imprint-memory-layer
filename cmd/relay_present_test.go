@@ -751,7 +751,19 @@ func TestPresentEndsAndTellsVisitorsWhy(t *testing.T) {
 		if status := st.refused(id, nil); status != http.StatusGone {
 			t.Fatalf("a new visitor of a link taken down got %d, want 410", status)
 		}
-		// The device is not told, and presenting it again does nothing.
+		// The device is told, and presenting it again does nothing.
+		for {
+			m := p.told()
+			if m.Type == "ended" {
+				if m.Link != id || m.Reason != presentLinkEnded {
+					t.Fatalf("the device was told %v", m)
+				}
+				break
+			}
+			if m.Type != "visitors" && m.Type != "snapshot" {
+				t.Fatalf("the device was told %v", m)
+			}
+		}
 		p.present(id)
 		p.frame(id, true, false, piece("ignored", 10))
 		p.send(map[string]any{"type": "stop", "link": id})
