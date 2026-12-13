@@ -349,6 +349,7 @@ func TestParseShareHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	source = bytes.ReplaceAll(source, []byte("\r\n"), []byte("\n")) // a Windows checkout's line ends
 	block := regexp.MustCompile(`(?s)SHARE_HOST = re\.compile\((.*?)\)\n`).FindSubmatch(source)
 	if block == nil {
 		t.Fatal("links.py has no SHARE_HOST")
