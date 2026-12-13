@@ -720,7 +720,8 @@
     let waited = false;
     while (response === null || response.status === 503) {
       if (response) {
-        show('offline');
+        // Once: a screen reader reads a new alert out again.
+        if (!waited) show('offline');
         waited = true;
         if (response.body) response.body.cancel().catch(() => {});
       }
