@@ -239,6 +239,10 @@ class Provider:
             task.add_done_callback(lambda _, req=req: (self._answers.pop(req, None), self._cancelled.discard(req)))
         elif frame.get('type') == 'cancel' and req in self._answers:
             self._cancelled.add(req)
+        elif frame.get('type') == 'comment':
+            # A visitor's Comment (ADR 0417): opened, checked, stored and answered there.
+            from . import visitor_comments
+            visitor_comments.receive(self, frame)
 
     async def _packed_of(self, item: dict) -> tuple[int, bytes | None]:
         now = time.monotonic()
