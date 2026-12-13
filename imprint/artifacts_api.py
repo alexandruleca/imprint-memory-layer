@@ -110,7 +110,11 @@ def _presents(version: dict, workspace: str) -> dict | None:
             'pruned': shown['pruned']}
 
 
-def _card(state: dict, workspace: str, names: dict[str, str]) -> dict:
+def _card(state: dict, workspace: str, names: dict[str, str], demo_count: int) -> dict:
+    """An Artifact as the library shows it, with what waits on it at a
+    glance: its open Comments, its live Public links, the Demos on this
+    device that replay one of its Versions and its latest Version's note.
+    Each comes from the state already read, so listing reads no file."""
     latest = state['versions'][-1]
     return {
         'id': state['id'], 'title': state['title'], 'description': state['description'], 'kind': state['kind'],
@@ -118,7 +122,16 @@ def _card(state: dict, workspace: str, names: dict[str, str]) -> dict:
         'created_at': state['created_at'], 'updated_at': state['updated_at'], 'number': state['number'],
         'latest': state['latest'], 'by': _who(latest['by'], names), 'created_by': _who(state['created_by'], names),
         'thumbnail': bool(latest['thumbnail']), 'link': artifacts.link(state, None, workspace),
+        'latest_note': latest['note'], 'comments_open': len(C.open_ones(state)), 'links_live': len(L.live(state)),
+        'demos': demo_count,
     }
+
+
+def _demo_counts(states: list[dict]) -> dict[str, int]:
+    """How many of the listed Demos replay a Version of each Artifact, by
+    its uid: what ``demos.demos_of`` lists, counted from the states alone."""
+    present = {state['uid'] for state in states if state.get('kind') == demos.KIND}
+    return {state['uid']: sum(1 for ref in state.get('demos') or [] if ref['demo'] in present) for state in states}
 
 
 def _links(state: dict, names: dict[str, str], shown: list[dict] | None = None) -> list[dict]:
@@ -137,7 +150,7 @@ def _links(state: dict, names: dict[str, str], shown: list[dict] | None = None) 
 
 
 def _detail(state: dict, ws: str, names: dict[str, str]) -> dict:
-    return {**_card(state, ws, names), 'workspace': ws,
+    return {**_card(state, ws, names, len(demos.demos_of(state, ws))), 'workspace': ws,
             'versions': [_version(state, v, ws, names) for v in reversed(state['versions'])],
             'links': _links(state, names)}
 
@@ -181,7 +194,9 @@ def library(project: str = "", kind: str = "", client: str = "", agent: str = ""
     shown = [s for s in shown if _made_by(s, client=client, agent=agent, device=device)]
     shown, searched = _searched(shown, q.strip(), ws)
     names = _device_names()
-    return {'workspace': ws, 'artifacts': [_card(s, ws, names) for s in shown], 'total': len(every),
+    counts = _demo_counts(every)
+    return {'workspace': ws, 'artifacts': [_card(s, ws, names, counts.get(s['uid'], 0)) for s in shown],
+            'total': len(every),
             'search': searched, 'options': _options(every, names), 'origin': origin.status()}
 
 
