@@ -93,8 +93,11 @@ A device can also present a link it announced ([ADR 0418](adr/0418-presentations
 The relay takes a Presentation's messages only for links that connection announced and ends the connection on anything else; a piece is at most 1 MiB of base64url text.
 `--presentation-visitors N` lets N visitors follow one Presentation, 50 by default and at most 4096; the next one gets 503, one address may follow with at most 64 (or N, if more) at once before getting 429, and an instance holds 4096 followers in all.
 Each visitor may fall up to 8 MiB behind; then it is closed with 1013, so it never slows the others or the device, and the viewer reconnects and follows from the next key batch, which the relay asks the device for, at most once a second.
+Every Presentation queue of an instance, its visitors' and what it holds for other instances, draws on one pool of 128 MiB, apart from the bundles' 128 MiB; when the pool is full, the queue furthest behind is cut the same way.
 A browser opens one only from the link's own page (its `Origin`), and a visitor only listens: anything it sends closes it.
-The Presentation ends for its visitors when the device stops it, when its link is withdrawn or taken down, and when the device's connection is lost; over several instances it lives at the link's home ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)), to which other instances forward its visitors and the device's pieces.
+The Presentation ends for its visitors when the device stops it, when its link is withdrawn or taken down, and when the device's connection is lost.
+Over several instances it lives at the link's home ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)), to which other instances forward its visitors, and the device's pieces on a stream of their own that only an instance can open: a client's request, forwarded or not, never reaches it.
+When the members change, the old home closes its visitors with 1012, those still waiting for a Presentation too, and they reconnect to the new home; a visitor whose home cannot be reached goes to the next in line, or gets 503.
 
 **Dead sockets free their role.** The relay pings every client of a sync or live-link room every 30 seconds too ([ADR 0416](adr/0416-relay-instances-drain-on-shutdown-and-free-dead-roles.md)).
 It closes a client from which nothing, pong or data, arrived within 10 seconds of a ping, unless the relay was still writing to it or passing its data on, so a slow receiver in a long transfer is not cut.
