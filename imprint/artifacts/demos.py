@@ -375,9 +375,14 @@ def _carried(version: dict, text: str, room_files: int, room_bytes: int) -> tupl
     ``presented/``, as file rows, and the paths the recording names that it
     leaves out: every file when they all fit beside the Demo's own; else
     the files the events name, with the styles and fonts; else as many of
-    those as fit, styles and fonts first, then the smallest."""
-    rows = []
+    those as fit, styles and fonts first, then the smallest. A file whose
+    path under ``presented/`` would pass the longest a Version holds is
+    never carried: every paired device would refuse the whole Version."""
+    rows, too_long = [], []
     for item in version['files']:
+        if len(PRESENTED + item['path']) > F.MAX_PATH:
+            too_long.append(item['path'])
+            continue
         media = item.get('type') or ''
         if not F.MEDIA_TYPE.fullmatch(media):
             media = F.media_type(item['path'])
@@ -386,9 +391,10 @@ def _carried(version: dict, text: str, room_files: int, room_bytes: int) -> tupl
     def fits(chosen: list[dict]) -> bool:
         return len(chosen) <= room_files and sum(row['size'] for row in chosen) <= room_bytes
 
+    named = {unquote(path) for path in _REFERENCED.findall(text)} if too_long or not fits(rows) else set()
+    left_long = [path for path in too_long if path in named]
     if fits(rows):
-        return rows, []
-    named = {unquote(path) for path in _REFERENCED.findall(text)}
+        return rows, sorted(left_long)
     wanted = [row for row in rows if row['path'][len(PRESENTED):] in named or _asset(row['type'])]
     chosen = wanted
     if not fits(wanted):
@@ -399,8 +405,8 @@ def _carried(version: dict, text: str, room_files: int, room_bytes: int) -> tupl
                 files, size = files + 1, size + row['size']
         chosen.sort(key=lambda row: row['path'])
     kept = {row['path'] for row in chosen}
-    return chosen, sorted(row['path'][len(PRESENTED):] for row in wanted
-                          if row['path'] not in kept and row['path'][len(PRESENTED):] in named)
+    return chosen, sorted(left_long + [row['path'][len(PRESENTED):] for row in wanted
+                                       if row['path'] not in kept and row['path'][len(PRESENTED):] in named])
 
 
 def release(conn, state: dict, who: dict, released: set[str]) -> None:

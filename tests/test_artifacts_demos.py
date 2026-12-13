@@ -308,6 +308,27 @@ class SaveTests(DemoTestCase):
         self.assertEqual(carried(saved['state']), ['presented/style.css'])
         self.assertEqual(saved['left_out'], ['img/dot.png'])
 
+    def test_a_presented_path_too_long_under_presented_is_left_out_and_named(self):
+        # The presented Version holds paths up to the longest a Version may; under presented/ two of
+        # them would pass it, and every paired device would refuse the Demo's whole Version.
+        def path(letter, length, ext):
+            return (letter * 99 + '/') * 2 + letter * (length - 200 - len(ext)) + ext
+
+        longest = path('a', F.MAX_PATH, '.css')
+        unnamed = path('b', F.MAX_PATH, '.txt')
+        fits = path('c', F.MAX_PATH - len(demos.PRESENTED), '.css')
+        presented = artifacts.create(title='Launch plan', description=DESCRIPTION, actor=AGENT, project_name='rocket',
+                                     files={'index.html': PAGE, 'style.css': 'h1{color:#9a3412}',
+                                            longest: 'p{}', unnamed: 'unnamed', fits: 'i{}'})
+        batches = recording(presented['latest'])
+        batches[1]['events'].append(rr(3, 1800, source=0, texts=[], removes=[], adds=[], attributes=[
+            {'id': 3, 'attributes': {'data-a': demos.STAND_IN + longest, 'data-b': demos.STAND_IN + fits}}]))
+        saved = demos.save(presented['id'], batches)
+        paths = [f['path'] for f in artifacts.version_of(saved['state'], None)['files']]
+        self.assertTrue(all(F.clean_path(path) == path for path in paths), paths)
+        self.assertIn(demos.PRESENTED + fits, paths)
+        self.assertEqual(saved['left_out'], [longest])
+
     def test_usage_warns_from_80_percent_and_is_full_at_the_limit(self):
         self.assertEqual(demos.LIMIT, 49 * 1024 * 1024)
         self.assertEqual(demos.usage(0), {'used': 0, 'limit': demos.LIMIT, 'share': 0.0, 'warn': False, 'full': False,

@@ -220,6 +220,7 @@ Past 25 MB the events go on in `events-2.jsonl`, `events-3.jsonl` and onward, cu
 - **What it presents.** A Demo carries the presented Version's files under `presented/`, where its player loads them beside its own page, for every page you showed.
   They are the same stored files, kept once by their hash, so they take no second copy; a Demo plays on after the presented Artifact is deleted.
   When they do not all fit beside the events, it carries the files the recording names with every style and font, and saving names any left out.
+  A file whose path would pass 240 characters under `presented/` is never carried, since every paired device would refuse the Demo's Version; saving names it too when the recording uses it.
   The presented Version is not pruned while a Demo refers to it, and deleting the Demo lets it be pruned again.
 - **Its frame.** The recorded page replays in a frame that runs no script, so nothing recorded runs.
   The player reaches into that frame to place the marks, which needs it to be at the Artifact origin's own origin rather than an opaque one, so a Demo's player page alone is served with `allow-same-origin`.
