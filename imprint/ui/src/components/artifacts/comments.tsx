@@ -145,7 +145,8 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
   artifact: ArtifactDetail; shown: ArtifactVersion; workspace?: string; now: Date;
   /** The live Public link of this Version the person asked to present (ADR 0418). */
   presenting?: ArtifactLink | null; onPresentEnd?: () => void;
-  children: (frame: RefObject<HTMLIFrameElement | null>, onLoad: () => void, present: boolean) => ReactNode;
+  /** `marker` is the presented folder's key while the person presents the Version, null otherwise. */
+  children: (frame: RefObject<HTMLIFrameElement | null>, onLoad: () => void, marker: string | null) => ReactNode;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const cached = useCached<ArtifactComments>(`artifact-comments:${workspace ?? ""}:${artifact.id}:${shown.id}`,
@@ -170,17 +171,20 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
     refreshComments: () => void refresh(), onEnd: () => onPresentEnd?.(),
   });
   const annotating = presentation.tool !== null;
+  // Comments are pinned to the entry page: while presenting another page, the frame shows none and takes none.
+  const { onEntry } = presentation;
   const listed = useMemo(() => comments
     .filter((comment) => filter === "all" || comment.version === filter)
     .sort((a, b) => Number(a.state === "resolved") - Number(b.state === "resolved")), [comments, filter]);
   const drawn = useMemo(() => {
+    if (!onEntry) return [];
     const pins: DrawnPin[] = listed.flatMap((comment) => (comment.here
       ? [{ id: comment.id, label: String(labels.get(comment.id) ?? ""), pin: comment.here, state: comment.state,
           visitor: comment.author.kind === "visitor" }]
       : []));
     if (draft?.pin) pins.push({ id: DRAFT, label: "+", pin: draft.pin, state: "new", visitor: false });
     return pins;
-  }, [listed, labels, draft]);
+  }, [listed, labels, draft, onEntry]);
 
   const post = useCallback((message: Parameters<typeof toFrame>[0]) => {
     // The frame's origin is opaque, so no target origin names it; it is only
@@ -284,7 +288,8 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
         <PresenterBar version={shown.number}
           presentation={{ ...presentation, pick: (shape) => { setCommenting(false); presentation.pick(shape); } }} />
         <div className="flex min-h-8 flex-wrap items-center gap-2">
-          <Button size="sm" variant={commenting ? "default" : "outline"} aria-pressed={commenting} disabled={!viewable}
+          <Button size="sm" variant={commenting ? "default" : "outline"} aria-pressed={commenting} disabled={!viewable || !onEntry}
+            title={onEntry ? undefined : "Comments are pinned to the Version's first page"}
             onClick={() => { presentation.pick(null); setCommenting((on) => !on); }} data-tour="artifacts-comment">
             <MessageSquarePlus /> Comment
           </Button>
@@ -296,7 +301,7 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
             </span>
           )}
         </div>
-        {children(frame, () => setLoads((n) => n + 1), presentation.recording)}
+        {children(frame, () => { setLoads((n) => n + 1); presentation.loaded(); }, presentation.marker)}
       </div>
 
       <section aria-labelledby="artifact-comments" data-tour="artifacts-comments"

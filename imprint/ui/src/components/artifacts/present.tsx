@@ -13,7 +13,7 @@ import {
 } from "@/lib/api";
 import type { PinSpot } from "@/lib/pin-protocol";
 import {
-  ANNOTATION_TEXT_CHARS, CHAPTER_CHARS, endedNotice, frameOrigin, readBridgeMessage, readStreamEvent, toBridge,
+  ANNOTATION_TEXT_CHARS, CHAPTER_CHARS, endedNotice, presentedOrigin, presentKey, readBridgeMessage, readStreamEvent, toBridge,
   type Annotation, type AnnotationShape, type ShownComment, type StreamEvent,
 } from "@/lib/present-protocol";
 import { annotationId, PresentSession } from "@/lib/present-session";
@@ -26,6 +26,8 @@ const NAME_CHARS = 60;
 const TICK_MS = 250;
 /** How long before the events stream is opened again after it closed. */
 const REOPEN_MS = 1_000;
+/** How long after the frame loaded a page without a bridge (another site) the bar says it is not presented. */
+const AWAY_MS = 1_000;
 
 type Phase = "idle" | "naming" | "starting" | "live" | "stopping";
 type Draft = { shape: AnnotationShape; pin: PinSpot };
@@ -54,8 +56,13 @@ export type Presentation = ReturnType<typeof usePresentation>;
  * server, takes the bridge's events from the frame and posts them in
  * batches, answers the server's events (a visitor joined, how many follow,
  * a visitor's Comment, the end), and keeps the person's Annotations, Chapter
- * and the Comments shown to visitors. `link` is the link the person asked to
- * present, null otherwise; `onEnd` tells the page it is over. */
+ * and the Comments shown to visitors. The frame opens the Version under a
+ * folder of its own (`presentedView`), so each of the Version's pages the
+ * person moves to runs a bridge: its full snapshot starts a key batch for
+ * that page, with that page's Annotations, and the entry page's Comments
+ * only there. A page outside the Version is not presented. `link` is the
+ * link the person asked to present, null otherwise; `onEnd` tells the page
+ * it is over. */
 export function usePresentation({ artifact, shown, link, workspace, frame, comments, labels, refreshComments, onEnd }: {
   artifact: ArtifactDetail; shown: ArtifactVersion; link: ArtifactLink | null; workspace?: string;
   frame: RefObject<HTMLIFrameElement | null>; comments: ArtifactComment[]; labels: Map<string, number>;
@@ -71,8 +78,15 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
   const [hidden, setHidden] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [bridges, setBridges] = useState(0);
+  /** The presented folder's key, which the frame's address and every bridge message carry. */
+  const [key, setKey] = useState<string | null>(null);
+  /** The Version's page the frame shows, and whether it shows another site's instead. */
+  const [page, setPage] = useState(shown.entry);
+  const [away, setAway] = useState(false);
   const session = useRef<PresentSession | null>(null);
   const running = useRef<Running | null>(null);
+  const keyed = useRef<string | null>(null);
+  const bridged = useRef(false);
   const requested = link?.link ?? null;
 
   // What callbacks started earlier (the stream, the frame's messages, the
@@ -96,6 +110,10 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     session.current?.close();
     session.current = null;
     toFrame({ type: "stop" });
+    keyed.current = null;
+    setKey(null);
+    setPage(shown.entry);
+    setAway(false);
     setPhase("idle");
     setTool(null);
     setDraft(null);
@@ -141,7 +159,8 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
 
   async function begin(person: string) {
     const asked = link;
-    const origin = frameOrigin(shown.view ?? "");
+    const fresh = presentKey();
+    const origin = presentedOrigin(shown.view ?? "", fresh);
     if (!asked) return;
     if (!origin) {
       toast.error("Could not present the link", { description: "This device cannot show the Version: its Artifact origin is not serving." });
@@ -160,12 +179,16 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
       return;
     }
     const created = new PresentSession({
-      name: person, version: shown.id, origin,
+      name: person, version: shown.id, entry: shown.entry, origin,
       send: (batch) => postPresentFrames(artifact.id, asked.link, batch, workspace),
       askSnapshot: () => toFrame({ type: "snapshot" }),
       onEnded: () => finish("not-presented"),
     });
     session.current = created;
+    keyed.current = fresh;
+    bridged.current = false;
+    setKey(fresh);
+    setPage(shown.entry);
     const abort = new AbortController();
     running.current = { link: asked.link, abort, ticker: window.setInterval(() => created.tick(), TICK_MS) };
     setPhase("live");
@@ -243,15 +266,28 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requested]);
 
-  // The bridge's messages: only from the frame's own window, only in their shapes.
+  // The bridge's messages: only from the frame's own window, with this Presentation's key, only in their shapes.
   const onBridge = useRef<(data: unknown) => void>(() => {});
   useEffect(() => {
     onBridge.current = (data) => {
-      const received = readBridgeMessage(data);
-      if (!received) return;
-      if (received.type === "ready") { setBridges((n) => n + 1); return; }
+      const received = keyed.current ? readBridgeMessage(data, keyed.current) : null;
       const live = session.current;
-      if (!live) return;
+      if (!received || !live) return;
+      if (received.type === "ready") {
+        // A page of this Version: its full snapshot comes next, as the key batch for it.
+        const moved = received.page;
+        if (!moved || !shown.files.some((file) => file.path === moved)) return;
+        live.setPage(moved);
+        bridged.current = true;
+        setAway(false);
+        if (moved !== page) {
+          // A spot taken on the last page is no spot on this one.
+          setDraft(null);
+          setPage(moved);
+        }
+        setBridges((n) => n + 1);
+        return;
+      }
       if (received.type === "events") live.takeEvents(received.events);
       else if (received.type === "snapshot") live.takeSnapshot(received.events);
       else if (received.type === "where") live.setWhere(received.heading);
@@ -267,18 +303,20 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     return () => window.removeEventListener("message", onMessage);
   }, [frame]);
 
-  // The person's own frame draws the Annotations (and the one being made); visitors get them from the stream.
-  const drawnKey = JSON.stringify([annotations.map(({ id, shape, pin, to, text }) => ({ id, shape, pin, to, text })), draft]);
+  // The person's own frame draws the page's Annotations (and the one being made); visitors get them from the stream.
+  const drawnKey = JSON.stringify([annotations.filter((item) => item.page === page)
+    .map(({ id, shape, pin, to, text }) => ({ id, shape, pin, to, text })), draft]);
   useEffect(() => {
-    if (phase !== "live" || !bridges) return;
-    const [drawn, making] = JSON.parse(drawnKey) as [Omit<Annotation, "t">[], Draft | null];
+    // Another site in the frame gets nothing.
+    if (phase !== "live" || !bridges || away) return;
+    const [drawn, making] = JSON.parse(drawnKey) as [Omit<Annotation, "t" | "page">[], Draft | null];
     if (making) drawn.push({ id: "draft", shape: making.shape === "callout" ? "callout" : "highlight", pin: making.pin, to: null,
       text: making.shape === "callout" ? "..." : "" });
     toFrame({ type: "annotations", annotations: drawn });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, bridges, drawnKey]);
+  }, [phase, bridges, away, drawnKey]);
 
-  // The Version's open Comments with a spot here, but those the person hid, show to visitors.
+  // The Version's open Comments with a spot here, but those the person hid, show to visitors on its entry page.
   const shownComments = useMemo<ShownComment[]>(() => (phase === "live" || phase === "stopping"
     ? comments.filter((comment) => comment.state === "open" && comment.here && !hidden.includes(comment.id)).map((comment) => ({
       id: comment.id, pin: comment.here as PinSpot, label: String(labels.get(comment.id) ?? ""),
@@ -291,15 +329,31 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
   }, [phase, shownComments]);
 
   function add(shape: AnnotationShape, pin: PinSpot, to: PinSpot | null, text: string) {
-    const made: Annotation = { id: annotationId(), shape, pin, to: shape === "arrow" ? to : null, text, t: Date.now() };
+    const made: Annotation = { id: annotationId(), shape, pin, to: shape === "arrow" ? to : null, text, t: Date.now(), page };
     session.current?.addAnnotation(made);
     setAnnotations((list) => [...list, made]);
   }
 
+  const recording = phase === "live" || phase === "stopping";
   return {
-    phase, name, visitors, tool, draft, annotations, chapter, notice, hidden,
+    phase, name, visitors, tool, draft, annotations, chapter, notice, hidden, page, away,
     /** The frame shows the Version with the bridge. */
-    recording: phase === "live" || phase === "stopping",
+    recording,
+    /** The presented folder's key for the frame's address while presenting, null otherwise. */
+    marker: recording ? key : null,
+    /** Whether the frame shows the Version's entry page, where its Comments are pinned. */
+    onEntry: !recording || (page === shown.entry && !away),
+    /** The frame loaded a page: without a bridge of this Presentation soon, it is another site, which is not presented. */
+    loaded: () => {
+      if (!running.current) return;
+      if (bridged.current) {
+        bridged.current = false;
+        return;
+      }
+      window.setTimeout(() => {
+        if (running.current && !bridged.current) setAway(true);
+      }, AWAY_MS);
+    },
     named, cancelNaming, stop,
     dismissNotice: () => setNotice(null),
     pick: (shape: AnnotationShape | null) => { setDraft(null); setTool((now) => (now === shape ? null : shape)); },
@@ -375,7 +429,7 @@ function LineForm({ form, label, placeholder, max, action, onSubmit, onCancel }:
  * follow, the Annotation tools, the Chapter, and the Annotations shown. */
 export function PresenterBar({ presentation, version }: { presentation: Presentation; version: number }) {
   const [chaptering, setChaptering] = useState(false);
-  const { phase, tool, draft, annotations, chapter, visitors, notice } = presentation;
+  const { phase, tool, draft, annotations, chapter, visitors, notice, page, away, onEntry } = presentation;
 
   if (phase === "naming") return <NameDialog onSave={(name) => void presentation.named(name)} onCancel={presentation.cancelNaming} />;
   if (phase === "idle") {
@@ -401,10 +455,11 @@ export function PresenterBar({ presentation, version }: { presentation: Presenta
         <Badge variant="secondary" aria-label={`${visitors} following`}>
           <Users /> {visitors} following
         </Badge>
+        {!onEntry && !away && <span className="truncate text-xs text-muted-foreground" aria-label="Page">{page}</span>}
         <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
         {SHAPES.map(({ shape, label, icon: Icon }) => (
           <Button key={shape} size="sm" variant={tool === shape ? "default" : "outline"} aria-pressed={tool === shape}
-            disabled={phase !== "live"} onClick={() => { setChaptering(false); presentation.pick(shape); }}>
+            disabled={phase !== "live" || away} onClick={() => { setChaptering(false); presentation.pick(shape); }}>
             <Icon /> {label}
           </Button>
         ))}
@@ -417,6 +472,11 @@ export function PresenterBar({ presentation, version }: { presentation: Presenta
         </Button>
       </div>
       {hint && <p role="status" className="text-sm text-muted-foreground">{hint}</p>}
+      {away && (
+        <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
+          This page is outside the Version, so it is not presented: visitors keep seeing the last page of the Version you showed.
+        </p>
+      )}
       {draft?.shape === "callout" && (
         <LineForm form="New callout" label="Callout text" placeholder="What visitors should notice here" max={ANNOTATION_TEXT_CHARS} action="Add"
           onSubmit={presentation.writeCallout} onCancel={presentation.dropDraft} />
@@ -431,9 +491,12 @@ export function PresenterBar({ presentation, version }: { presentation: Presenta
           {annotations.length > 0 && (
             <ul aria-label="Annotations" className="flex flex-wrap items-center gap-1">
               {annotations.map((item) => (
-                <li key={item.id} aria-label={`${shapeLabel(item.shape)}${item.text ? `: ${item.text}` : ""}`}
-                  className={cn("flex max-w-56 items-center gap-1 rounded-md border border-border bg-background py-0.5 pr-0.5 pl-2")}>
-                  <span className="truncate">{shapeLabel(item.shape)}{item.text ? `: ${item.text}` : ""}</span>
+                <li key={item.id} aria-label={`${shapeLabel(item.shape)}${item.text ? `: ${item.text}` : ""}${item.page !== page ? `, on ${item.page}` : ""}`}
+                  className={cn("flex max-w-56 items-center gap-1 rounded-md border border-border bg-background py-0.5 pr-0.5 pl-2",
+                    item.page !== page && "opacity-60")}>
+                  <span className="truncate">
+                    {shapeLabel(item.shape)}{item.text ? `: ${item.text}` : ""}{item.page !== page ? ` (${item.page})` : ""}
+                  </span>
                   <Button size="icon-xs" variant="ghost" aria-label={`Remove ${shapeLabel(item.shape).toLowerCase()}`}
                     onClick={() => presentation.remove(item.id)}><X /></Button>
                 </li>

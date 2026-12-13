@@ -6,8 +6,10 @@
  * and only in the shapes read here, rebuilt field by field. The page's own
  * scripts share that window and can send the same messages, so what the
  * bridge sends is the page's: the dashboard passes it on to visitors, whose
- * viewer replays it in a sandbox, and never acts on it otherwise. This file
- * imports only the pin protocol, so tests read it. */
+ * viewer replays it in a sandbox, and never acts on it otherwise. Every
+ * message carries the key of the folder the Version is presented under,
+ * which a site outside the Version opened in the frame does not know. This
+ * file imports only the pin protocol, so tests read it. */
 
 import type { PinSpot } from "./pin-protocol";
 
@@ -16,15 +18,17 @@ export type RrEvent = { type: number; data: Record<string, unknown>; timestamp: 
 
 /** What the bridge tells the dashboard. */
 export type BridgeMessage =
-  | { type: "ready" }
+  /** The bridge runs in the page at `page`, its path inside the Version; null when that is not a path. */
+  | { type: "ready"; page: string | null }
   | { type: "events"; events: RrEvent[] }
   /** rrweb's Meta and FullSnapshot events, in that order. */
   | { type: "snapshot"; events: RrEvent[] }
   | { type: "where"; heading: string };
 
 export type AnnotationShape = "callout" | "highlight" | "arrow";
-/** An Annotation the person drew, as the bridge draws it and the stream carries it. */
-export type Annotation = { id: string; shape: AnnotationShape; pin: PinSpot; to: PinSpot | null; text: string; t: number };
+/** An Annotation the person drew, as the bridge draws it and the stream carries it, on the
+ * Version's page at `page` (the stream leaves that out: it carries only the page's own). */
+export type Annotation = { id: string; shape: AnnotationShape; pin: PinSpot; to: PinSpot | null; text: string; t: number; page: string };
 /** A Comment shown to visitors as a pin. */
 export type ShownComment = {
   id: string; pin: PinSpot; label: string; author: "person" | "visitor"; name: string; text: string;
@@ -32,7 +36,7 @@ export type ShownComment = {
 
 /** One element of a batch's `events` (docs/public-link-channels.md, Presentation events). */
 export type PresentEvent =
-  | { k: "meta"; name: string; version: string; base: string }
+  | { k: "meta"; name: string; version: string; base: string; page: string }
   | { k: "rr"; e: RrEvent }
   | { k: "where"; heading: string; t: number }
   | { k: "annotation"; id: string; op: "add"; shape: AnnotationShape; pin: PinSpot; to: PinSpot | null; text: string; t: number }
@@ -70,8 +74,36 @@ const STAND_IN_ORIGIN = "https://origin.imprint.invalid/";
 
 /** Where the frame's Version lives: its folder's address, and the origin's
  * address with its token, from the Version's frame address
- * (`<origin>/<token>/<workspace>/<artifact>/<version>/<path>`). */
-export type FrameOrigin = { base: string; root: string; token: string };
+ * (`<origin>/<token>/<workspace>/<artifact>/<version>/<path>`); while it is
+ * presented, also the folder it is presented under (`presentedView`). */
+export type FrameOrigin = { base: string; root: string; token: string; presented?: string };
+
+/** The presented folder's key: 16 random bytes, as imprint/artifacts/origin.py takes it. */
+const PRESENT_KEY = /^[A-Za-z0-9_-]{16,64}$/;
+/** A file's path inside a Version (imprint/artifacts/files.py, clean_path). */
+const VERSION_PATH = /^[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
+const MAX_PATH_CHARS = 512;
+
+export function presentKey(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** The Version's frame address under the folder the Artifact origin presents it
+ * from, `<version>/.present-<key>/<path>`: every page the person opens there
+ * carries the pin tool, rrweb's recorder and the Presentation bridge. */
+export function presentedView(view: string, key: string): string | null {
+  const origin = frameOrigin(view);
+  if (!origin || !PRESENT_KEY.test(key)) return null;
+  return `${origin.base}.present-${key}/${view.slice(origin.base.length)}`;
+}
+
+/** The frame's addresses with the presented folder's. */
+export function presentedOrigin(view: string, key: string): FrameOrigin | null {
+  const origin = frameOrigin(view);
+  return origin && PRESENT_KEY.test(key) ? { ...origin, presented: `${origin.base}.present-${key}/` } : null;
+}
 
 export function frameOrigin(view: string): FrameOrigin | null {
   let url: URL;
@@ -89,6 +121,8 @@ export function withoutOrigin<T>(value: T, origin: FrameOrigin): T | null {
   let json: string | undefined;
   try { json = JSON.stringify(value); } catch { return null; }
   if (json === undefined || json.length > MAX_JSON_CHARS) return null;
+  // The presented folder first: its files are the Version's own.
+  if (origin.presented) json = json.split(origin.presented).join(STAND_IN_BASE);
   json = json.split(origin.base).join(STAND_IN_BASE).split(origin.root).join(STAND_IN_ORIGIN);
   // A token a page's own script wrote out (its address, say) goes too; a short
   // one, as in tests, could match ordinary text.
@@ -112,16 +146,19 @@ function readRrEvents(value: unknown): RrEvent[] | null {
   return events.every((event): event is RrEvent => event !== null) ? events : null;
 }
 
-/** One message from the bridge in its documented shape, rebuilt from the
- * fields it may carry; null for anything else. Events keep their data as the
- * page made it: `withoutOrigin` copies them before they leave. */
-export function readBridgeMessage(data: unknown): BridgeMessage | null {
+/** One message from the bridge of the folder presented with `key` in its
+ * documented shape, rebuilt from the fields it may carry; null for anything
+ * else. Events keep their data as the page made it: `withoutOrigin` copies
+ * them before they leave. */
+export function readBridgeMessage(data: unknown, key: string): BridgeMessage | null {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const message = data as Record<string, unknown>;
-  if (message.imprint !== "present" || message.v !== 1) return null;
+  if (message.imprint !== "present" || message.v !== 1 || !PRESENT_KEY.test(key) || message.key !== key) return null;
   switch (message.type) {
-    case "ready":
-      return { type: "ready" };
+    case "ready": {
+      const page = message.page;
+      return { type: "ready", page: typeof page === "string" && page.length <= MAX_PATH_CHARS && VERSION_PATH.test(page) ? page : null };
+    }
     case "events": {
       const events = readRrEvents(message.events);
       return events && events.length ? { type: "events", events } : null;
@@ -175,9 +212,3 @@ export function endedNotice(reason: string): string {
   }
 }
 
-/** A Version's frame address with the Presentation bridge asked for. */
-export function withPresentTool(view: string): string {
-  const [address, fragment] = view.split("#", 2);
-  const asked = `${address}${address.includes("?") ? "&" : "?"}present`;
-  return fragment === undefined ? asked : `${asked}#${fragment}`;
-}

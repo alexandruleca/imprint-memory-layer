@@ -2,11 +2,12 @@
  * docs/public-link-channels.md): rrweb's events from the bridge, cut into
  * batches in their order, a key batch for each full snapshot, and what the
  * person shows besides the page (Annotations, Comments, the Chapter, where
- * they are), kept so every key batch carries it again. It holds no React
+ * they are), kept so every key batch carries it again. Annotations belong to
+ * the page they were made on and Comments to the Version's entry page, so a
+ * key batch carries those of the page shown, and the stream only theirs. It holds no React
  * state and reaches the server only through `send`, so tests drive it with
  * a clock of their own. */
 
-import type { PinSpot } from "./pin-protocol";
 import {
   STAND_IN_BASE, withoutOrigin, type Annotation, type Batch, type FrameOrigin, type PresentEvent, type RrEvent, type ShownComment,
 } from "./present-protocol";
@@ -17,9 +18,10 @@ export const KEEPALIVE_MS = 8_000;
 export const RETRY_MS = 2_000;
 
 export type SessionOptions = {
-  /** The person's display name and the presented Version's id, for each key batch's `meta`. */
+  /** The person's display name, the presented Version's id and its entry page's path, for each key batch's `meta`. */
   name: string;
   version: string;
+  entry: string;
   origin: FrameOrigin;
   /** Posts one batch: "ok", or "ended" when the server no longer presents the link; throws when it cannot. */
   send: (batch: Batch) => Promise<"ok" | "ended">;
@@ -46,14 +48,24 @@ export class PresentSession {
   private comments = new Map<string, ShownComment>();
   private chapter: { title: string; t: number } | null = null;
   private where: { heading: string; t: number } | null = null;
+  private page: string;
 
   constructor(options: SessionOptions) {
     this.options = options;
     this.now = options.now ?? Date.now;
     this.lastPost = this.now();
+    this.page = options.entry;
   }
 
   get live() { return !this.ended; }
+
+  /** The frame opened another page of the Version: its full snapshot, next, starts a key batch for it. */
+  setPage(page: string) {
+    if (page === this.page) return;
+    this.page = page;
+    // The heading was the last page's; the new page's bridge says its own.
+    this.where = null;
+  }
 
   /** rrweb events the page emitted: passed on once a key batch went out. */
   takeEvents(events: RrEvent[]) {
@@ -82,12 +94,14 @@ export class PresentSession {
 
   addAnnotation(annotation: Annotation) {
     this.annotations.set(annotation.id, annotation);
-    this.queue(annotationEvent(annotation));
+    if (annotation.page === this.page) this.queue(annotationEvent(annotation));
   }
 
   removeAnnotation(id: string) {
-    if (!this.annotations.delete(id)) return;
-    this.queue({ k: "annotation", id, op: "remove", t: this.now() });
+    const removed = this.annotations.get(id);
+    if (!removed) return;
+    this.annotations.delete(id);
+    if (removed.page === this.page) this.queue({ k: "annotation", id, op: "remove", t: this.now() });
   }
 
   startChapter(title: string) {
@@ -95,19 +109,20 @@ export class PresentSession {
     this.queue({ k: "chapter", ...this.chapter });
   }
 
-  /** The Comments shown to visitors now: new or changed ones are added, the rest hidden. */
+  /** The Comments shown to visitors now, on the entry page: new or changed ones are added, the rest hidden. */
   showComments(shown: ShownComment[]) {
     const next = new Map(shown.map((comment) => [comment.id, comment]));
+    const here = this.page === this.options.entry;
     for (const id of [...this.comments.keys()]) {
       if (next.has(id)) continue;
       this.comments.delete(id);
-      this.queue({ k: "comment", id, op: "hide", t: this.now() });
+      if (here) this.queue({ k: "comment", id, op: "hide", t: this.now() });
     }
     for (const comment of shown) {
       const before = this.comments.get(comment.id);
       if (before && JSON.stringify(before) === JSON.stringify(comment)) continue;
       this.comments.set(comment.id, comment);
-      this.queue({ k: "comment", op: "add", ...comment, t: this.now() });
+      if (here) this.queue({ k: "comment", op: "add", ...comment, t: this.now() });
     }
   }
 
@@ -140,11 +155,12 @@ export class PresentSession {
 
   private keyEvents(snapshot: RrEvent[]): PresentEvent[] {
     const t = this.now();
+    const comments = this.page === this.options.entry ? [...this.comments.values()] : [];
     return [
-      { k: "meta", name: this.options.name, version: this.options.version, base: STAND_IN_BASE },
+      { k: "meta", name: this.options.name, version: this.options.version, base: STAND_IN_BASE, page: this.page },
       ...snapshot.map((e): PresentEvent => ({ k: "rr", e })),
-      ...[...this.annotations.values()].map(annotationEvent),
-      ...[...this.comments.values()].map((comment): PresentEvent => ({ k: "comment", op: "add", ...comment, t })),
+      ...[...this.annotations.values()].filter((annotation) => annotation.page === this.page).map(annotationEvent),
+      ...comments.map((comment): PresentEvent => ({ k: "comment", op: "add", ...comment, t })),
       ...(this.chapter ? [{ k: "chapter" as const, ...this.chapter }] : []),
       ...(this.where ? [{ k: "where" as const, ...this.where }] : []),
     ];
@@ -199,8 +215,8 @@ export class PresentSession {
   }
 }
 
-function annotationEvent(annotation: Annotation): PresentEvent {
-  return { k: "annotation", op: "add", ...annotation };
+function annotationEvent({ id, shape, pin, to, text, t }: Annotation): PresentEvent {
+  return { k: "annotation", id, op: "add", shape, pin, to, text, t };
 }
 
 /** A new Annotation's id: short, as the bridge and the stream take it. */
@@ -210,7 +226,3 @@ export function annotationId(): string {
   return `a${Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 10)}`;
 }
 
-/** An Annotation from a spot the pin tool took. */
-export function annotation(shape: Annotation["shape"], pin: PinSpot, to: PinSpot | null, text: string, t: number): Omit<Annotation, "id"> {
-  return { shape, pin, to: shape === "arrow" ? to : null, text, t };
-}
