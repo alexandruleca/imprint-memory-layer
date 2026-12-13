@@ -58,6 +58,7 @@ From that read it makes a folder of its own ([`git_private.py`](../../imprint/gi
 - Imprint's own settings: no automatic gc or maintenance, no rerere, and no upstream for a branch a command makes, which would be a settings write; and, for a promisor remote with no partial clone filter, the one git's own fetch of a missing object would write.
 - Copies of the repository's `info/attributes` and `info/exclude`.
 - An empty `refs` folder, which git needs to take the folder as a git folder.
+- A copy of the repository's `HEAD` and a `commondir` file naming the repository's git folder: git takes the main worktree's checked-out branch from the common git folder's `HEAD` and the refs it names through that file, so its guards against checking that branch out twice or fetching into it hold from a linked worktree.
 - Links to the repository's `worktrees` folder and, when it has git-lfs objects or a git-lfs filter is set, its `lfs` folder, made after their targets, and, in a shallow clone, to its `shallow` file.
 
 git then runs with `GIT_COMMON_DIR` naming that folder and `GIT_OBJECT_DIRECTORY` naming the repository's object store.
@@ -70,8 +71,8 @@ The replacements by name of [ADR 0387](0387-imprints-git-runs-no-merge-driver-fi
 
 **Where refs go.** git writes refs in the repository the git folder belongs to, by the git folder's own link to it, not in `GIT_COMMON_DIR`.
 git does not document this, so three things make a change in it fail closed:
-- **A check of each git before its first use.** For each git, by its resolved path and `git --version` and the WSL distribution it runs in, Imprint first runs it in a throwaway repository: under a private folder it writes a loose ref, packs refs, deletes the packed ref, checks out a file whose filter the repository's settings define only after the copy was made, adds a linked worktree, commits in it, and fetches from a path remote.
-  The check passes only when every ref change shows in the repository, the new worktree's HEAD is the repository's when the folder is gone, the filter does not run, and the folder holds nothing new after each step.
+- **A check of each git before its first use.** For each git, by its resolved path and `git --version` and the WSL distribution it runs in, Imprint first runs it in a throwaway repository: under a private folder it writes a loose ref, packs refs, deletes the packed ref, checks out a file whose filter the repository's settings define only after the copy was made, adds a linked worktree, commits in it, tries there to move the branch the main checkout has checked out, and fetches from a path remote.
+  The check passes only when every ref change shows in the repository, the new worktree's HEAD is the repository's when the folder is gone, the filter does not run, git refuses to move the main checkout's branch, and the folder holds nothing new after each step.
   A pass is kept while the server runs; a failure is remembered for five minutes and then checked again, never kept as a pass.
   With a git that failed, Imprint runs none of the commands that read the repository's settings, and its error names that git's version, path and distribution.
   There is no fallback to reading and replacing names.
@@ -128,6 +129,7 @@ The reads git makes for Imprint before a merge (the submodule names of [ADR 0387
 - A repository setting outside the allow-list does not apply in Imprint's commands, which behave as git does without it.
   Settings that name programs, hooks, credentials, ssh or askpass already did not ([ADRs 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md), [0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md), [0398](0398-imprints-git-uses-the-persons-network-credential-programs.md)).
 - `info/attributes` and `info/exclude` apply as they were when the folder was made.
+- git's own messages about the main worktree, such as a branch it has checked out, name Imprint's folder as its path; `worktree list`, which starts no program, runs without a folder, so its listing names the main checkout.
 - A remote defined only in the older `remotes/` or `branches/` files is unknown to Imprint's git.
 - rerere does not replay recorded resolutions in Imprint's merges.
 - Programs the person's settings start (their filters, credential helper, signing program) see Imprint's folder as the repository's common git folder; one that looks for files there finds Imprint's copies, and one that writes there makes the command fail and the folder stay.
@@ -181,6 +183,8 @@ On 2026-12-13, in WSL on Linux x64 with git 2.53.0, and with Git for Windows 2.5
 - Through WSL from Windows (Windows Python driving git 2.53.0 in a distribution): a filter written into the repository's settings right after Imprint's read ran in 3 of 3 checkouts through each of the Dispatcher's and landing's git before this record and in none with it; a linked worktree, a commit in it, a conflicting merge left for the session, a fetch from a path remote and a landing read worked and left no folder; a folder a person's filter wrote into was kept, named in the error, and shown as a symptom.
   Medians of 21 commands, before and after: `cat-file blob` 275–280 and 336–347 ms, `status` 280–287 and 314–349 ms, a file's checkout 663–719 and 826–867 ms.
   One landing read in one run failed with an error of `wsl.exe` itself and passed when run again.
+- The full suite on Linux found that, in the folder, git listed the folder as the main worktree and saw the main checkout's branch checked out nowhere: from a linked worktree, `worktree add` of that branch and a fetch into it went ahead in plain git under such a folder.
+  With the copy of `HEAD` and the `commondir` file both are refused, and the listing runs without a folder; a test covers both through Imprint's git, and the check of a git with the copy of `HEAD` left out fails at that step.
 - The suites of the Dispatcher's and landing's git ([ADRs 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md), [0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md), [0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md)) pass on Linux; three of their checks that git's own command runs a program now use plain git, as Imprint's commands no longer run it.
 - Cost on Linux, median of 60 commands in a 200-file repository, before and after: `cat-file blob` 4.5–5.0 and 5.6–6.2 ms, a file's checkout 13.6 and 14.5–15.1 ms, `status` the same within noise; the first command, with the check, took 0.16 s.
 - Not exercised: macOS, git-lfs (not installed here), git 2.54 and 2.55, a real git that ignores `GIT_NO_LAZY_FETCH` (simulated by removing the variable), a shallow clone, and a git that fails the check for a reason of its own.
