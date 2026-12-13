@@ -322,10 +322,14 @@
   //
   // While the person presents the link, the relay fans their sealed view out
   // at /.imprint/present. The viewer opens it here, with the key no request
-  // carries, and hands the events to a replica page on the link's page
-  // origin, which replays them with the visitor's own copy of the files.
-  // The visitor's copy stays live in its frame behind the replica: Follow
-  // off shows it, with a chip saying where the person is.
+  // carries. A visitor who follows sees their own live copy of the page at
+  // their own size, kept on the person's page and at the person's place,
+  // with the person's pointer, Annotations and Comment pins drawn over it in
+  // this page's layer (ADR 0426). The events also go to a replica page on
+  // the link's page origin, which replays the person's window exactly with
+  // the visitor's own copy of the files: the Exact view, shown on the
+  // visitor's choice or when their copy cannot show the person's page. Follow
+  // off shows the copy alone, with a chip saying where the person is.
   const ENDED = {
     stopped: (who) => `${who} stopped presenting.`,
     'link-ended': () => 'The presentation ended with the link.',
@@ -365,13 +369,17 @@
 
   // The Comment tool's store (comment.js), read for the name it keeps.
   const COMMENTS = 'imprint-comments';
-  // This tab's choices for Presentations: name, asked, hidden, others.
+  // This tab's choices for Presentations: name, asked, hidden, others, and
+  // exact, the Exact view (ADR 0426).
   const CHOICES = 'imprint-presence';
   const NAME_CHARS = 60;
   const HELLO_EVERY = 10000;
   const PING_SHOWN = 3000;
   // How long a page of the visitor's own copy has to answer the pin tool's hello.
   const PIN_WAIT = 1500;
+  // The person's place and pointer show at the pace they were made, this
+  // long behind (present.js paced): the dashboard posts every 250 ms.
+  const SPREAD = 250;
 
   function commentName() {
     try {
@@ -387,12 +395,12 @@
       const found = JSON.parse(sessionStorage.getItem(CHOICES) || 'null');
       if (found && typeof found === 'object') {
         return {name: typeof found.name === 'string' ? found.name.slice(0, NAME_CHARS) : '', asked: found.asked === true,
-          hidden: found.hidden === true, others: found.others !== false};
+          hidden: found.hidden === true, others: found.others !== false, exact: found.exact === true};
       }
     } catch {
       // storage off: this visit keeps them in memory
     }
-    return {name: '', asked: false, hidden: false, others: true};
+    return {name: '', asked: false, hidden: false, others: true, exact: false};
   }
 
   function cleanName(text) {
@@ -411,7 +419,10 @@
     return value && ok(value.x) && ok(value.y) ? {x: value.x, y: value.y} : null;
   }
 
-  function present(origin, linkId, linkKey, page, kind, paths) {
+  // copy is what the visitor's own copy holds (present.js copyPage): its
+  // entry, its Version's id, its HTML pages and every path; null for a Demo,
+  // whose pages carry no pin tool.
+  function present(origin, linkId, linkKey, page, kind, copy) {
     const P = window.ImprintPresent;
     if (!P || typeof WebSocket !== 'function' || typeof DecompressionStream !== 'function' || !inflates()) return;
     const bar = document.getElementById('present');
@@ -419,6 +430,8 @@
     const chapterText = document.getElementById('present-chapter');
     const whereChip = document.getElementById('present-where');
     const followButton = document.getElementById('present-follow');
+    const exactButton = document.getElementById('present-exact');
+    const exactNote = document.getElementById('present-exact-note');
     const notice = document.getElementById('present-notice');
     const noticeText = document.getElementById('present-notice-text');
     const card = document.getElementById('present-comment');
@@ -461,7 +474,7 @@
 
     // Presence: this visitor's number on the current socket (the relay's
     // welcome), what they share, and everyone the device says is here.
-    const files = new Set(paths || []);
+    const files = copy ? copy.files : new Set();
     const choices = loadChoices();
     const outbox = new P.Outbox();
     let sealKey = null;
@@ -475,7 +488,26 @@
     let helloTimer = null;
     let touch = false;
     let personPage = null;
-    let ownPage = null;
+    // The presented Version's id, from meta, and where the person is and
+    // points on their page, as spots of content, and their Annotations
+    // there (ADR 0426).
+    let personVersion = null;
+    let personPlace = null;
+    let personPointer = null;
+    const marks = new Map();
+    // Moves made stale by a key batch or a new Presentation are not shown.
+    let epoch = 0;
+    // The page of the visitor's own copy shown now (its path), as the pin
+    // tool there says it; the page of the copy being opened to follow the
+    // person; and the pages that answered no pin tool, which cannot follow.
+    let ownFile = null;
+    let navigating = null;
+    const noTool = new Set();
+    // A page of the copy is opening, whose pin tool has yet to answer: the
+    // entry, at first. And the person's place, to put at the top once the
+    // pin tool there answers.
+    let pinWaiting = true;
+    let placePending = false;
     let ownHeading = '';
     let pinReady = false;
     let pinSeq = 0;
@@ -500,8 +532,66 @@
       redraw();
     }
 
+    // ── The visitor's view (ADR 0426) ──
+
+    // own is the page of the Version the visitor's own copy shows: the
+    // person's page when the copy shows it by the view it carries in its
+    // place (copyPage), so both name it alike; null when unknown.
+    function own() {
+      if (ownFile === null) return null;
+      return personPage !== null && ownFile !== personPage && P.copyPage(personPage, personVersion, copy) === ownFile
+        ? personPage : ownFile;
+    }
+
+    // target is the page of the copy that shows the person's, or null.
+    const target = () => (personPage === null ? null : P.copyPage(personPage, personVersion, copy));
+
+    // unfollowable: the copy cannot show the person's page (another
+    // Version, a page it lacks, a page where no pin tool answered, a meta
+    // that names no page). Until the first meta the visitor joins on their
+    // copy.
+    function unfollowable() {
+      if (personPage === null) return known;
+      const found = target();
+      return found === null || noTool.has(found);
+    }
+
+    // view is the frame a visitor sees: the replica while they follow in
+    // the Exact view, chosen or because their copy cannot follow; their own
+    // copy otherwise.
+    function view() {
+      return presenting && following && replica !== null && (choices.exact || unfollowable()) ? 'replica' : 'copy';
+    }
+
+    // keepUp keeps the visitor's own copy, while they follow in it, on the
+    // person's page, opening that page when the copy shows another, and asks
+    // the pin tool there to put the person's place at the top of the view.
+    function keepUp(smooth) {
+      if (!presenting || !following || view() !== 'copy' || unfollowable()) return;
+      const found = target();
+      if (found === null) return;
+      if (ownFile !== found) {
+        // Which page the copy shows is not known yet: its pin tool says so soon, and the page is kept if it is the person's.
+        if (ownFile === null && (pinWaiting || pinReady)) return;
+        if (navigating !== found) navigate(found);
+        return;
+      }
+      if (!personPlace || personPlace.page !== personPage) return;
+      placePending = !pinReady;
+      if (pinReady) tellPin({type: 'top', pin: personPlace.spot, smooth});
+    }
+
+    function navigate(path) {
+      navigating = path;
+      try {
+        page.contentWindow.location.replace(origin + '/' + path.split('/').map(encodeURIComponent).join('/'));
+      } catch {
+        navigating = null;
+      }
+    }
+
     function render() {
-      const showReplica = presenting && following && replica !== null;
+      const showReplica = view() === 'replica';
       if (replica) {
         replica.classList.toggle('behind', !showReplica);
         replica.inert = !showReplica;
@@ -515,8 +605,8 @@
         askFollow.hidden = true;
         return;
       }
-      // Without a replica the visitor is on their own copy, not joining.
-      const joining = !known && replica !== null;
+      // Without a replica, and not following, the visitor is on their own copy, not joining.
+      const joining = !known && (replica !== null || following);
       whoText.textContent = catching ? `Catching up with ${someone()}…` : joining ? 'Joining the presentation…' : `${someone()} is presenting`;
       chapterText.textContent = chapter ? `Chapter: ${chapter}` : '';
       whereChip.hidden = following || !where;
@@ -524,7 +614,13 @@
       followButton.setAttribute('aria-pressed', String(following));
       followButton.textContent = following ? 'Following' : 'Follow';
       if (following) askFollow.hidden = true;
-      pingButton.hidden = following || !pinReady;
+      // The Exact view is a choice while following; a page the copy cannot show is followed in it, with a note.
+      const forced = following && unfollowable();
+      exactButton.hidden = !following || forced;
+      exactButton.setAttribute('aria-pressed', String(showReplica));
+      exactNote.hidden = !forced;
+      exactNote.textContent = forced ? `Exact view: your copy cannot show the page ${someone()} shows.` : '';
+      pingButton.hidden = view() !== 'copy' || !pinReady;
       pingButton.setAttribute('aria-pressed', String(armed));
       renderPresence();
     }
@@ -635,8 +731,8 @@
     // sayWhere tells where the visitor is in their own copy, when it changed.
     let whereShared = '';
     function sayWhere() {
-      if (following || ownPage === null) return;
-      const message = {k: 'where', page: ownPage, heading: ownHeading};
+      if (following || own() === null) return;
+      const message = {k: 'where', page: own(), heading: ownHeading};
       const now = JSON.stringify(message);
       if (now !== whereShared && share(message)) whereShared = now;
     }
@@ -671,17 +767,17 @@
     }
 
     // track asks the frame the visitor sees for their pointer, and the other
-    // to stop: the replica while following, their own copy otherwise.
+    // to stop: the replica in the Exact view, their own copy otherwise.
     function track() {
-      const replicaOn = presenting && following && replica !== null && ready;
+      const replicaOn = view() === 'replica' && ready;
       post({type: 'track', on: replicaOn, kind: kind || 'page', limit: P.pathLimit(personPage || '')});
-      const ownOn = presenting && !following && pinReady;
-      tellPin({type: 'track', on: ownOn, limit: P.pathLimit(ownPage || '')});
+      const ownOn = presenting && view() === 'copy' && pinReady;
+      tellPin({type: 'track', on: ownOn, limit: P.pathLimit(own() || '')});
       if (!ownOn && armed) setArmed(false);
     }
 
     function setArmed(on) {
-      armed = on && !following && pinReady;
+      armed = on && view() === 'copy' && pinReady;
       tellPin({type: 'arm', on: armed});
       pingButton.setAttribute('aria-pressed', String(armed));
     }
@@ -712,13 +808,13 @@
       } else if (message.type === 'touch') {
         setTouch(true);
       } else if (message.type === 'pointer' || message.type === 'ping') {
-        if (!following || personPage === null) return;
+        if (view() !== 'replica' || personPage === null) return;
         let at = null;
         if (message.type === 'ping' || message.at !== null) {
           const spot = message.at && spotOf(P, message.at.spot);
-          const view = message.at && viewOf(message.at.view);
-          if (!spot || !view) return;
-          at = {page: personPage, spot, view};
+          const seen = message.at && viewOf(message.at.view);
+          if (!spot || !seen) return;
+          at = {page: personPage, spot, view: seen};
         }
         pointed(message.type, at);
       } else if (message.type === 'located') {
@@ -730,28 +826,38 @@
     function fromPin(message) {
       if (message.type === 'ready') {
         pinReady = true;
+        pinWaiting = false;
         clearTimeout(pinTimer);
         track();
         render();
+        if (placePending) keepUp(false);
       } else if (message.type === 'where') {
         const found = pageOf(message.path);
         const heading = typeof message.heading === 'string' ? message.heading.slice(0, 200) : '';
         if (found === null) return;
-        const moved = found !== ownPage;
-        ownPage = found;
+        const was = ownFile;
+        const moved = found !== ownFile;
+        ownFile = found;
         ownHeading = heading;
         if (moved) track();
         sayWhere();
+        // The page opened to follow the person, or the first known: the person's place goes to its top. A page
+        // the visitor opened themselves stays theirs until the person moves.
+        if (moved && (navigating === found || was === null)) {
+          if (navigating === found) navigating = null;
+          keepUp(false);
+        }
+        render();
         redraw();
       } else if (message.type === 'touch') {
         setTouch(true);
       } else if (message.type === 'pointer' || message.type === 'ping') {
-        if (following || ownPage === null) return;
+        if (view() !== 'copy' || own() === null) return;
         let at = null;
         if (message.type === 'ping' || message.pin !== null) {
           const spot = spotOf(P, message.pin);
           if (!spot) return;
-          at = {page: ownPage, spot};
+          at = {page: own(), spot};
         }
         if (message.type === 'ping') setArmed(false);
         pointed(message.type, at);
@@ -776,7 +882,6 @@
 
     const layer = document.createElement('div');
     layer.className = 'presence-layer';
-    layer.setAttribute('aria-hidden', 'true');
     stage.append(layer);
     const nodes = new Map();
     // Where spots are in a frame, from its last "located": key → {frame, spot, at}.
@@ -830,10 +935,10 @@
         nodes.clear();
         return;
       }
-      // The frame the visitor sees: the replica while following.
-      const onReplica = following && replica !== null;
+      // The frame the visitor sees: the replica in the Exact view, their own copy otherwise.
+      const onReplica = view() === 'replica';
       const frame = onReplica ? replica : page;
-      const seen = onReplica ? personPage : ownPage;
+      const seen = onReplica ? personPage : own();
       const base = layer.getBoundingClientRect();
       const box = frame.getBoundingClientRect();
       const dx = box.left - base.left;
@@ -863,6 +968,10 @@
         keep.add(item.key);
         place(item, placed, by);
       }
+      // What the person shows, while the visitor follows in their own copy on the person's page (ADR 0426).
+      if (!onReplica && following && personPage !== null && seen === personPage && bounds) {
+        drawShown({dx, dy, bounds, which, queries, keep});
+      }
       for (const [key, node] of nodes) {
         if (!keep.has(key)) {
           node.remove();
@@ -880,6 +989,8 @@
       if (!node) {
         node = document.createElement('div');
         node.className = item.ping ? 'ping' : 'pointer';
+        // Only the Comments' pins drawn here are for screen readers too.
+        node.setAttribute('aria-hidden', 'true');
         if (item.ping) {
           const ring = document.createElement('span');
           ring.className = 'ring';
@@ -906,6 +1017,163 @@
       node.style.setProperty('--c', P.colourOf(item.id));
       node.style.transform = `translate(${placed.x}px, ${placed.y}px)`;
       node.querySelector('.tag').textContent = nameOf(item.id);
+    }
+
+    // ── What the person shows, over the visitor's own copy (ADR 0426) ──
+    //
+    // The person's pointer, with their name and the presenting badge, their
+    // Annotations and the Comments' pins, each where its spot is in the copy
+    // shown, as its pin tool finds it: drawn in this page's layer, never in
+    // the page, whose scripts could read them.
+
+    function drawShown({dx, dy, bounds, which, queries, keep}) {
+      // Where the copy last found a spot, asking again for it.
+      const found = (key, spot) => {
+        queries.push({key, spot});
+        const known = spots.get(key);
+        return known && known.frame === which && known.at ? known.at : null;
+      };
+      const shift = (point) => ({x: dx + point.x, y: dy + point.y});
+      if (personPointer && personPointer.page === personPage) {
+        const point = found('m:person', personPointer.spot);
+        if (point) {
+          keep.add('m:person');
+          placePerson(P.edgeOf(shift(point), bounds));
+        }
+      }
+      for (const mark of marks.values()) {
+        const key = 'm:a:' + mark.id;
+        const from = found(key, mark.pin);
+        const to = mark.shape === 'arrow' ? found(key + ':to', mark.to) : null;
+        if (!from || (mark.shape === 'arrow' && !to)) continue;
+        keep.add(key);
+        if (mark.shape === 'arrow') keep.add(key + ':text');
+        placeMark(key, mark, from, to, dx, dy);
+      }
+      for (const comment of comments.values()) {
+        const key = 'm:c:' + comment.id;
+        const point = found(key, comment.pin);
+        if (!point) continue;
+        keep.add(key);
+        placePin(key, comment, shift(point));
+      }
+    }
+
+    function made(key, tag, className) {
+      let node = nodes.get(key);
+      if (!node) {
+        node = tag === 'svg' ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : document.createElement(tag);
+        node.setAttribute('class', className);
+        if (tag !== 'button') node.setAttribute('aria-hidden', 'true');
+        nodes.set(key, node);
+        layer.append(node);
+      }
+      return node;
+    }
+
+    function arrowHead(svg) {
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'M2 1.5 L2 15 L5.6 11.6 L8.2 17 L10.6 15.9 L8.1 10.7 L13 10.7 Z');
+      svg.setAttribute('viewBox', '0 0 18 18');
+      svg.append(path);
+      return svg;
+    }
+
+    function placePerson(placed) {
+      const fresh = !nodes.has('m:person');
+      const node = made('m:person', 'div', 'pointer person');
+      if (fresh) {
+        node.dataset.person = '';
+        const tag = document.createElement('span');
+        tag.className = 'tag';
+        const who = document.createElement('span');
+        who.className = 'who';
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = 'presenting';
+        tag.append(who, badge);
+        node.append(arrowHead(document.createElementNS('http://www.w3.org/2000/svg', 'svg')), tag);
+        node.style.transform = `translate(${placed.x}px, ${placed.y}px)`;
+      }
+      node.dataset.edge = placed.edge || '';
+      node.classList.toggle('edge', !!placed.edge);
+      node.style.transform = `translate(${placed.x}px, ${placed.y}px)`;
+      node.querySelector('.who').textContent = someone();
+    }
+
+    function bubble(words) {
+      const box = document.createElement('span');
+      box.className = 'bubble';
+      box.textContent = words;
+      return box;
+    }
+
+    // placeMark draws an Annotation: a callout's dot and words, a
+    // highlight's boxes, an arrow from its spot to the other.
+    function placeMark(key, mark, from, to, dx, dy) {
+      if (mark.shape === 'arrow') {
+        const svg = made(key, 'svg', 'mark arrow');
+        svg.dataset.annotation = mark.id;
+        const a = {x: dx + from.x, y: dy + from.y};
+        const b = {x: dx + to.x, y: dy + to.y};
+        const angle = Math.atan2(b.y - a.y, b.x - a.x);
+        const side = (turn) => `${b.x - 12 * Math.cos(angle + turn)},${b.y - 12 * Math.sin(angle + turn)}`;
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', String(a.x));
+        line.setAttribute('y1', String(a.y));
+        line.setAttribute('x2', String(b.x - Math.cos(angle) * 9.6));
+        line.setAttribute('y2', String(b.y - Math.sin(angle) * 9.6));
+        const tip = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        tip.setAttribute('d', `M${b.x},${b.y} L${side(0.45)} L${side(-0.45)} Z`);
+        svg.replaceChildren(line, tip);
+        const label = made(key + ':text', 'div', 'mark callout');
+        label.dataset.annotation = mark.id;
+        label.hidden = !mark.text;
+        label.style.transform = `translate(${a.x}px, ${a.y}px)`;
+        label.replaceChildren(bubble(mark.text));
+        return;
+      }
+      const node = made(key, 'div', mark.shape === 'highlight' ? 'mark highlight' : 'mark callout');
+      node.dataset.annotation = mark.id;
+      if (mark.shape === 'highlight') {
+        const boxes = (from.boxes && from.boxes.length ? from.boxes : [{x: from.x - 9, y: from.y - 9, w: 18, h: 18}]).map((box) => {
+          const shade = document.createElement('span');
+          shade.className = 'shade';
+          shade.style.cssText = `left:${dx + box.x}px;top:${dy + box.y}px;width:${box.w}px;height:${box.h}px`;
+          return shade;
+        });
+        const last = from.boxes && from.boxes.length ? from.boxes[from.boxes.length - 1] : {x: from.x, y: from.y, w: 0, h: 0};
+        const words = mark.text ? [bubble(mark.text)] : [];
+        words.forEach((word) => { word.style.cssText = `left:${dx + last.x + last.w}px;top:${dy + last.y + last.h}px`; });
+        node.replaceChildren(...boxes, ...words);
+        return;
+      }
+      node.style.transform = `translate(${dx + from.x}px, ${dy + from.y}px)`;
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      node.replaceChildren(dot, ...(mark.text ? [bubble(mark.text)] : []));
+    }
+
+    // placePin draws a Comment's pin without its text, which opens in the viewer's card.
+    function placePin(key, comment, point) {
+      const fresh = !nodes.has(key);
+      const node = made(key, 'button', comment.author === 'visitor' ? 'note-pin visitor' : 'note-pin');
+      if (fresh) {
+        node.type = 'button';
+        node.dataset.comment = comment.id;
+        node.addEventListener('click', () => openComment(comment.id));
+      }
+      node.textContent = comment.label;
+      node.setAttribute('aria-label', 'Comment ' + comment.label);
+      node.style.transform = `translate(${point.x}px, ${point.y}px)`;
+    }
+
+    function openComment(id) {
+      const comment = comments.get(id);
+      if (!comment) return;
+      cardBy.textContent = `${comment.label} · ${comment.author === 'person' ? someone() : comment.name || 'A visitor'}`;
+      cardText.textContent = comment.text;
+      card.hidden = false;
     }
 
     // locate asks the frame shown where the spots are; it is given the
@@ -939,10 +1207,15 @@
       const queries = locating.queries;
       locating = null;
       lastLocated = performance.now();
+      const number = (n) => typeof n === 'number' && Number.isFinite(n);
       queries.forEach((item, i) => {
         const at = message.at[i];
-        const ok = at && typeof at.x === 'number' && Number.isFinite(at.x) && typeof at.y === 'number' && Number.isFinite(at.y);
-        spots.set(item.key, {frame: which, at: ok ? {x: at.x, y: at.y} : null});
+        const ok = at && number(at.x) && number(at.y);
+        // The boxes a spot covers, which the pin tool gives for a highlight (ADR 0426).
+        const boxes = ok && Array.isArray(at.boxes) ? at.boxes.slice(0, 100)
+          .filter((box) => box && number(box.x) && number(box.y) && number(box.w) && number(box.h))
+          .map((box) => ({x: box.x, y: box.y, w: box.w, h: box.h})) : [];
+        spots.set(item.key, {frame: which, at: ok ? {x: at.x, y: at.y, boxes} : null});
       });
       redraw();
     }
@@ -1060,8 +1333,8 @@
       if (!result) return;
       if (result.lost) {
         waiting = [];
-        // Without a replica there is nothing to catch up with.
-        if (!replica) return;
+        // Without a replica, or the person's place to follow in the visitor's copy, there is nothing to catch up with.
+        if (!replica && !(presenting && following)) return;
         losses += 1;
         if (losses >= LOSSES) {
           leave();
@@ -1079,19 +1352,39 @@
       catching = false;
       if (result.key) {
         comments.clear();
-        // A key batch carries everyone present and every pointer shown.
+        // A key batch carries everyone present and every pointer shown,
+        // and the person's place, pointer and Annotations.
         roster.clear();
         pointers.clear();
+        marks.clear();
+        personPlace = null;
+        personPointer = null;
+        epoch += 1;
       }
+      const moves = [];
+      let turned = false;
       for (const event of result.events) {
         switch (event.k) {
           case 'meta':
             name = event.name;
             known = true;
+            personVersion = event.version;
             if (event.page !== undefined && event.page !== personPage) {
               personPage = event.page;
+              // Their place and pointer were on the page before.
+              personPlace = null;
+              personPointer = null;
+              turned = true;
               track();
             }
+            break;
+          case 'annotation':
+            if (event.op === 'add') marks.set(event.id, event);
+            else marks.delete(event.id);
+            break;
+          case 'place':
+          case 'pointer':
+            moves.push(event);
             break;
           case 'where':
             where = event.heading;
@@ -1112,8 +1405,40 @@
         }
       }
       forward(result);
+      // The Exact view, chosen or needed now, starts from the next key batch.
+      if (presenting && following && !replica && (choices.exact || unfollowable())) {
+        openReplica();
+        reconnect();
+      }
+      paceMoves(moves, result.key);
       render();
       redraw();
+      // A new page, or a fresh start: the copy goes there. Between, it moves with the person's place alone, so the
+      // visitor may look around until the person moves.
+      if (turned || result.key) keepUp(false);
+    }
+
+    // paceMoves shows the person's place and pointer as they moved: a key
+    // batch's at once, a batch's moves over the time they took, none after
+    // a later key batch (ADR 0426).
+    function paceMoves(moves, key) {
+      if (!moves.length) return;
+      const at = epoch;
+      const delays = key ? moves.map(() => 0) : P.paced(moves.map((event) => event.t), SPREAD);
+      moves.forEach((event, i) => {
+        const apply = () => {
+          if (at !== epoch || !presenting) return;
+          if (event.k === 'place') {
+            personPlace = {page: event.page, spot: event.spot};
+            keepUp(!key);
+          } else {
+            personPointer = event.at && {page: event.at.page, spot: event.at.spot};
+            redraw();
+          }
+        };
+        if (delays[i] > 0) setTimeout(apply, delays[i]);
+        else apply();
+      });
     }
 
     function begin() {
@@ -1126,6 +1451,13 @@
       chapter = '';
       where = '';
       personPage = null;
+      personVersion = null;
+      personPlace = null;
+      personPointer = null;
+      marks.clear();
+      epoch += 1;
+      navigating = null;
+      noTool.clear();
       comments.clear();
       roster.clear();
       pointers.clear();
@@ -1157,6 +1489,11 @@
       presenting = false;
       closeReplica();
       comments.clear();
+      marks.clear();
+      personPlace = null;
+      personPointer = null;
+      epoch += 1;
+      navigating = null;
       roster.clear();
       pointers.clear();
       pings.clear();
@@ -1266,6 +1603,8 @@
       sayWhere();
       render();
       redraw();
+      // Back to the person's place, in the visitor's own copy.
+      if (on) keepUp(false);
     }
 
     window.addEventListener('message', (event) => {
@@ -1285,14 +1624,18 @@
         queued.forEach(post);
         track();
       } else if (message.type === 'failed') {
-        // The replica cannot run here: the visitor keeps their own copy.
-        leave();
+        // The replica cannot run here: in the Exact view the visitor keeps
+        // their own copy and stops following; otherwise they go on following
+        // in it.
+        if (view() === 'replica') {
+          leave();
+        } else {
+          closeReplica();
+          render();
+          track();
+        }
       } else if (message.type === 'open' && typeof message.id === 'string') {
-        const comment = comments.get(message.id);
-        if (!comment) return;
-        cardBy.textContent = `${comment.label} · ${comment.author === 'person' ? someone() : comment.name || 'A visitor'}`;
-        cardText.textContent = comment.text;
-        card.hidden = false;
+        openComment(message.id);
       } else {
         fromReplica(message);
       }
@@ -1302,25 +1645,52 @@
     // runs there: only then are their pointer and place known on it.
     page.addEventListener('load', () => {
       pinReady = false;
+      pinWaiting = true;
       pinSeq += 1;
       tellPin({type: 'hello', seq: pinSeq});
       clearTimeout(pinTimer);
       pinTimer = setTimeout(() => {
         if (pinReady) return;
-        ownPage = null;
-        if (!following) leftPage();
+        pinWaiting = false;
+        ownFile = null;
+        // A page opened to follow the person where no pin tool answers is followed in the Exact view.
+        if (navigating !== null) {
+          noTool.add(navigating);
+          navigating = null;
+          if (presenting && following && !replica) {
+            openReplica();
+            reconnect();
+          }
+          track();
+        }
+        if (view() === 'copy') leftPage();
         render();
         redraw();
       }, PIN_WAIT);
     });
 
     followButton.addEventListener('click', () => {
-      // A replica closed since needs a key batch to start from.
+      // A replica closed since needs a key batch to start from, and so does a channel left behind.
       if (!following && !replica) {
         openReplica();
         reconnect();
       }
       setFollowing(!following);
+    });
+    // The Exact view, or the visitor's own copy: either way they go on following.
+    exactButton.addEventListener('click', () => {
+      choices.exact = !choices.exact;
+      saveChoices();
+      if (choices.exact && !replica) {
+        openReplica();
+        reconnect();
+      }
+      // The pointer was on the other frame: it left that page.
+      leftPage();
+      track();
+      render();
+      redraw();
+      keepUp(false);
     });
     document.getElementById('present-notice-close').addEventListener('click', () => {
       notice.hidden = true;
@@ -1458,9 +1828,17 @@
     showHeader(bundle.header);
     // The Version's paths, for the pages of the visitor's own copy (presence).
     const paths = bundle.files.map((file) => file.path);
+    // What the copy holds, to follow the person in it (ADR 0426): a Demo's pages carry no pin tool.
+    const copy = bundle.header.kind === 'demo' ? null : {
+      entry: bundle.header.entry,
+      version: typeof bundle.header.version === 'string' ? bundle.header.version : null,
+      // The HTML pages, each with the pin tool (bootstrap.js withPinTool).
+      pages: new Set(bundle.files.filter((file) => file.type === 'text/html').map((file) => file.path)),
+      files: new Set(paths),
+    };
     const frame = start(origin, bundle.header.entry, bundle.files, bundle.header.title,
       bundle.header.expires_at * 1000 - skew, bundle.header.kind,
-      (opened) => present(origin, label, raw, opened, bundle.header.kind, paths));
+      (opened) => present(origin, label, raw, opened, bundle.header.kind, copy));
     // The Comment tool (comment.js, ADR 0417) works over the frame, with the link's key.
     document.dispatchEvent(new CustomEvent('imprint-page', {
       detail: {frame, origin, link: label, key: raw, header: bundle.header},
