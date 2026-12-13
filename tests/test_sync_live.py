@@ -368,12 +368,23 @@ class LiveSyncTests(unittest.TestCase):
         self.assertEqual(provider[-1], {'type': 'error', 'message': 'Peer repeated a request; session ended'})
         self.export.assert_called_once_with('team')
 
-    def test_memories_without_vectors_are_refused(self):
+    def without_vector(self, **record):
         self.export.return_value = [EXPORT[0], json.dumps({'kind': 'batch', 'dataset': 'memories', 'seq': 1,
-                                                           'records': [{'content': 'no vector'}]}), EXPORT[2]]
+                                                           'records': [{'content': 'no vector', **record}]}),
+                                    EXPORT[2]]
         _, consumer, _ = self.sync(provider=SEND)
+        return consumer
+
+    def test_a_memory_of_this_profile_without_its_vector_is_refused(self):
+        consumer = self.without_vector(embedding_identity=config.embedding_identity())
         self.assertEqual(consumer[-1], {'type': 'error', 'message': 'Pull failed: unexpected frame in data stream'})
         self.importer.assert_not_called()
+
+    def test_a_memory_of_another_profile_may_come_without_its_vector(self):
+        # The receiver embeds it (ADR 0420).
+        consumer = self.without_vector(embedding_identity='mlx-profile')
+        self.assertEqual(consumer[-1]['type'], 'done')
+        self.importer.assert_called_once()
 
     def test_a_one_shot_stream_carrying_device_wide_data_is_refused(self):
         # Guidelines, skills and the Board travel only between paired devices

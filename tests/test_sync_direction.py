@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import os
 import tempfile
@@ -170,15 +171,39 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not exist'):
             cli_migrate.migrate('nowhere', 'curated', project='shared')
 
-    def import_lines(self, memories, workspace='default'):
-        lines = [json.dumps({'kind': 'meta', 'datasets': {'memories': len(memories), 'facts': 1}, 'vectors': True}),
-                 json.dumps({'kind': 'batch', 'dataset': 'memories', 'seq': 1, 'records': memories}),
-                 json.dumps({'kind': 'batch', 'dataset': 'facts', 'seq': 1, 'records': [{
-                     'subject': 'mac', 'predicate': 'runs', 'object': 'mlx', 'valid_from': 1.0, 'ended': None,
-                     'source': '', 'recorded_device': {}}]}),
-                 json.dumps({'kind': 'done'})]
+    def receive(self, memories, *, delta=False):
+        """A peer's stream of these memories and one fact, through the
+        stream receiver as full sync (``delta=False``) or delta sync reads
+        it: the import buffer it writes."""
+        frames = [{'kind': 'meta', 'datasets': {'memories': len(memories), 'facts': 1}, 'vectors': True},
+                  {'kind': 'batch', 'dataset': 'memories', 'seq': 1, 'records': memories},
+                  {'kind': 'batch', 'dataset': 'facts', 'seq': 1, 'records': [{
+                      'subject': 'mac', 'predicate': 'runs', 'object': 'mlx', 'valid_from': 1.0, 'ended': None,
+                      'source': '', 'recorded_device': {}}]},
+                  {'kind': 'done'}]
+
+        class Peer:
+            def __init__(self, frames):
+                self.frames = iter(frames)
+
+            async def recv(self, timeout=None):
+                return next(self.frames)
+
+        async def run():
+            out = io.StringIO()
+            if delta:
+                stream = sync_ws._receive_stream(Peer(frames[1:]), out, 'receive', asyncio.Event(),
+                                                 first=frames[0], datasets=sync_ws.ALL_DATASETS)
+            else:
+                stream = sync_ws._receive_stream(Peer(frames), out, 'receive', asyncio.Event())
+            async for _ in stream:
+                pass
+            return out.getvalue()
+        return asyncio.run(run())
+
+    def import_buffer(self, text, workspace='default'):
         with tempfile.NamedTemporaryFile('w', suffix='.jsonl', delete=False) as buffer:
-            buffer.write('\n'.join(lines) + '\n')
+            buffer.write(text)
         self.addCleanup(os.unlink, buffer.name)
         return sync_ws.process_import_buffer(buffer.name, workspace)
 
@@ -188,20 +213,31 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
         sent = [{'content': 'decided on the Mac', 'project': 'shared', 'source': 'manual', 'chunk_index': 0,
                  'vector': [0.25] * 1024, 'embedding_identity': 'mlx-profile'},
                 {'content': 'sent without a vector', 'project': 'shared', 'source': 'manual', 'chunk_index': 0,
-                 'embedding_identity': 'mlx-profile'}]
-        stats = self.import_lines(sent)
-        self.assertEqual(stats['memories'], {'inserted': 2, 'updated': 0, 'skipped': 0})
+                 'embedding_identity': 'mlx-profile'},
+                {'content': 'from a device that names no profile', 'project': 'shared', 'source': 'manual',
+                 'chunk_index': 0}]
+        buffer = self.receive(sent)
+        self.assertEqual(self.receive(sent, delta=True), buffer)
+        stats = self.import_buffer(buffer)
+        self.assertEqual(stats['memories'], {'inserted': 3, 'updated': 0, 'skipped': 0})
         self.assertEqual(stats['facts']['inserted'], 1)
         rows, _ = self.client.scroll(config.collection_name(), with_payload=['content'], with_vectors=True, limit=100)
         vectors = {row.payload['content']: row.vector['dense'] for row in rows}
-        self.assertEqual(vectors['decided on the Mac'], [1., 0., 0.])
-        self.assertEqual(vectors['sent without a vector'], [1., 0., 0.])
+        for memory in sent:
+            self.assertEqual(vectors[memory['content']], [1., 0., 0.], memory['content'])
 
     def test_a_memory_of_this_profile_without_its_vector_is_refused(self):
         self.prepare()
+        lost = [{'content': 'lost its vector', 'project': 'shared', 'source': 'manual', 'chunk_index': 0,
+                 'embedding_identity': config.embedding_identity()}]
+        for delta in (False, True):
+            with self.subTest(delta=delta), self.assertRaisesRegex(RuntimeError, 'unexpected frame'):
+                self.receive(lost, delta=delta)
+        # The importer refuses it too, whatever wrote its buffer.
+        lines = [{'kind': 'meta', 'datasets': {'memories': 1}, 'vectors': True},
+                 {'kind': 'batch', 'dataset': 'memories', 'seq': 1, 'records': lost}, {'kind': 'done'}]
         with self.assertRaisesRegex(ValueError, 'without its vector'):
-            self.import_lines([{'content': 'lost its vector', 'project': 'shared', 'source': 'manual',
-                                'chunk_index': 0, 'embedding_identity': config.embedding_identity()}])
+            self.import_buffer(''.join(json.dumps(line) + '\n' for line in lines))
 
     def test_synced_url_records_do_not_drive_local_refresh(self):
         self.prepare()

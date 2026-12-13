@@ -47,6 +47,6 @@ Qdrant snapshot imports (`imprint sync import`) restore a whole collection with 
 
 - Executed on Linux x86_64 with the repository's Python 3.12 venv:
   - `tests/test_indexing_retrieval.py` covers a mixed batch (this profile's vector, another profile's 768-dimension vector, no identity, no vector) stored under the expected IDs with local embeddings for all but the first. It also covers a same-profile vector of the wrong shape refused before any write, and a held memory of another profile taking only its classification.
-  - `tests/test_sync_direction.py` covers a stream import with another profile's memories, with and without vectors, that stores them and goes on to the facts after them. It also covers a same-profile memory without a vector, which is still refused.
+  - `tests/test_sync_direction.py` sends another profile's memories, with and without vectors and with no identity, through the stream receiver as full and delta sync read it, then imports them: they are stored and the facts after them follow. A same-profile memory without a vector is still refused, by the stream receiver and by the importer.
   - Against the previous `vectorstore.py` and `sync_ws.py`, these tests fail. 254 tests across indexing, sync, redaction, upkeep, note journal and tagging pass.
 - Not verified: a real sync between an Apple Silicon device on MLX and a llama.cpp device, and how long re-embedding takes on a CPU-only receiver.

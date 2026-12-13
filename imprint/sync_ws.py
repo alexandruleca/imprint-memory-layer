@@ -693,9 +693,7 @@ def process_import_buffer(
         payloads = []
         identity = config.embedding_identity()
         for r in records:
-            # Only a vector made with this device's embedding profile is kept;
-            # another profile's memory is embedded here (ADR 0420).
-            if r.get("embedding_identity") == identity and not isinstance(r.get("vector"), list):
+            if _lacks_its_vector(r, identity):
                 raise ValueError("received a memory without its vector")
             p = {
                 "content": r.get("content", ""),
@@ -1001,9 +999,17 @@ ONE_SHOT_DATASETS = frozenset(("memories", "facts"))
 ALL_DATASETS = frozenset(_STREAM_DATASETS)
 
 
+def _lacks_its_vector(memory: dict, identity: str) -> bool:
+    """A memory made with this device's embedding profile (``identity``)
+    must bring its vector. Another profile's, or one naming none, may come
+    without: this device embeds it (ADR 0420)."""
+    return memory.get("embedding_identity") == identity and not isinstance(memory.get("vector"), list)
+
+
 def _stream_line_ok(msg: dict, after_meta: bool, datasets: frozenset = ONE_SHOT_DATASETS) -> bool:
     """A data stream is one meta line (with vectors), batches of records,
-    source snapshot parts, then done. The importer checks the parts' order,
+    source snapshot parts, then done. A memory of this device's embedding
+    profile carries its vector (``_lacks_its_vector``). The importer checks the parts' order,
     size and checksum. A dataset outside ``datasets``, the ones the session
     takes, fails the stream."""
     kind = msg.get("kind")
@@ -1020,7 +1026,10 @@ def _stream_line_ok(msg: dict, after_meta: bool, datasets: frozenset = ONE_SHOT_
             return False
         if not all(isinstance(r, dict) for r in records):
             return False
-        return msg["dataset"] != "memories" or all(isinstance(r.get("vector"), list) for r in records)
+        if msg["dataset"] != "memories":
+            return True
+        identity = config.embedding_identity()
+        return not any(_lacks_its_vector(r, identity) for r in records)
     if kind == "source_snapshot":
         return (isinstance(msg.get("transfer"), str) and isinstance(msg.get("data"), str)
                 and type(msg.get("part")) is int and type(msg.get("parts")) is int)
