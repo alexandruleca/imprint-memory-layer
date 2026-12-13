@@ -892,7 +892,7 @@ func TestShareClosesProvidersThatBreakTheProtocol(t *testing.T) {
 		{"a binary frame over 64 KiB", func(p *testProvider) {
 			_ = p.raw(websocket.MessageBinary, make([]byte, 4+shareChunkLimit+1))
 		}, websocket.StatusMessageTooBig},
-		{"a text frame over the limit", text(`{"type":"withdraw","proofs":[],"pad":"` + strings.Repeat("x", shareChunkLimit) + `"}`),
+		{"a text frame over the limit", text(`{"type":"withdraw","proofs":[],"pad":"` + strings.Repeat("x", presentMessageLimit) + `"}`),
 			websocket.StatusMessageTooBig},
 	} {
 		t.Run(c.name, func(t *testing.T) {

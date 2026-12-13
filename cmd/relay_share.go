@@ -172,6 +172,17 @@ type shareRelay struct {
 	// The instances this relay acts as one with, or nil (ADR 0415).
 	cluster *relayCluster
 
+	// Presentations (ADR 0418, relay_present.go): the channels served here,
+	// by link id, and the visitors following them. Tests lower the bounds.
+	presentVisitors int           // visitors one link takes (--presentation-visitors)
+	presentQueue    int64         // bytes one visitor may fall behind
+	presentUpstream int64         // bytes held for a link's home on another instance
+	presentPlace    time.Duration // how often a presented link's home is checked
+	pmu             sync.Mutex
+	channels        map[string]*presentChannel
+	presentAll      int
+	presentAddrs    map[netip.Addr]int
+
 	mu        sync.Mutex
 	providers map[*shareProvider]struct{}
 	announced map[string]map[*shareProvider]struct{}
@@ -190,6 +201,8 @@ type shareProvider struct {
 	gets   map[uint32]*shareRequest
 	issued uint32 // the last request number sent on this connection
 	gone   bool
+	// The links it presents, by id: its read loop's alone.
+	presents map[string]*presentRoute
 	// When the read loop last took a frame: a device sending data is alive,
 	// though its pong waits behind that data on a slow uplink.
 	heard atomic.Int64
@@ -255,6 +268,13 @@ func newShareRelay(host string) *shareRelay {
 		running:    make(map[string]int),
 		visitors:   make(map[netip.Addr]int),
 		requests:   make(map[*shareRequest]struct{}),
+
+		presentVisitors: presentVisitorsDefault,
+		presentQueue:    presentQueueDefault,
+		presentUpstream: presentUpstreamDefault,
+		presentPlace:    2 * time.Second,
+		channels:        make(map[string]*presentChannel),
+		presentAddrs:    make(map[netip.Addr]int),
 	}
 }
 
@@ -263,6 +283,10 @@ func newShareRelay(host string) *shareRelay {
 // --public-links.
 func (s *shareRelay) handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == presentPeerPath && relayFromPeer(r) {
+			s.servePresentPeer(w, r) // a link's home takes a device's stream from another instance
+			return
+		}
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&
 			(r.URL.Path == shareProviderPath || strings.HasPrefix(r.URL.Path, shareProviderPath+"/")) {
 			if r.URL.Path != shareProviderPath || relayFromPeer(r) {
@@ -293,6 +317,16 @@ func (s *shareRelay) handler(next http.Handler) http.Handler {
 func (s *shareRelay) routeElsewhere(w http.ResponseWriter, r *http.Request, c *relayCluster, name shareName) bool {
 	route := relayRouteOf(r)
 	if route == relayRouteHolder || s.takenDown(name.id) {
+		return false
+	}
+	if !name.page && r.URL.Path == presentPath {
+		// A Presentation's visitors meet at the link's home, wherever the
+		// device presenting it is connected.
+		if home := c.linkHome(name.id); route == "" && home != "" {
+			c.forward(w, r, &relayForwarding{addr: home, route: relayRouteHome, client: relayClientAddress(r),
+				fallback: func(w http.ResponseWriter, r *http.Request, _ bool) { s.serveName(w, r, name, true) }})
+			return true
+		}
 		return false
 	}
 	// When an instance cannot be reached, it is left out and the next in
@@ -439,6 +473,8 @@ func (s *shareRelay) serveName(w http.ResponseWriter, r *http.Request, name shar
 		serveShareFile(w, "text/javascript; charset=utf-8", shareViewerScript)
 	case r.Method == http.MethodGet && r.URL.Path == "/bundle":
 		s.serveBundle(w, r, name.id)
+	case r.URL.Path == presentPath:
+		s.servePresent(w, r, name.id)
 	default:
 		shareRefuse(w, http.StatusNotFound)
 	}
@@ -796,10 +832,13 @@ func (s *shareRelay) serveProvider(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	conn.SetReadLimit(4 + shareChunkLimit)
+	// A binary frame carries 64 KiB of a bundle; a Presentation's frame up to
+	// 1 MiB of sealed text.
+	conn.SetReadLimit(max(4+shareChunkLimit, presentMessageLimit))
 	// A drain closes it with 1012, and the device connects again at once.
 	defer relayUntrack(relayTrack(conn, nil))
-	p := &shareProvider{conn: conn, token: token, links: make(map[string]struct{}), gets: make(map[uint32]*shareRequest)}
+	p := &shareProvider{conn: conn, token: token, links: make(map[string]struct{}), gets: make(map[uint32]*shareRequest),
+		presents: make(map[string]*presentRoute)}
 	if !s.join(p) {
 		s.dropProvider(p)
 		conn.Close(websocket.StatusPolicyViolation, shareTokenWithdrawn)
@@ -919,6 +958,11 @@ func (s *shareRelay) readProvider(p *shareProvider) string {
 		}
 		p.heard.Store(time.Now().UnixNano())
 		var problem string
+		if kind == websocket.MessageBinary && len(data) > 4+shareChunkLimit {
+			// The read limit is a Presentation's text frame (relay_present.go).
+			p.conn.Close(websocket.StatusMessageTooBig, "a binary frame carries at most 64 KiB")
+			return ""
+		}
 		if kind == websocket.MessageBinary {
 			problem = s.data(p, data)
 		} else {
@@ -936,6 +980,12 @@ type shareCommand struct {
 	Req    *uint32  `json:"req"`
 	Status int      `json:"status"`
 	Size   *int64   `json:"size"`
+	// A Presentation's (relay_present.go).
+	Link   string `json:"link"`
+	Key    bool   `json:"key"`
+	More   bool   `json:"more"`
+	Data   string `json:"data"`
+	Reason string `json:"reason"`
 }
 
 func (s *shareRelay) command(p *shareProvider, data []byte) string {
@@ -953,6 +1003,9 @@ func (s *shareRelay) command(p *shareProvider, data []byte) string {
 		defer s.clusterChanged()
 		if c.Type == "withdraw" {
 			s.withdraw(p, ids)
+			for _, id := range ids {
+				s.stopRoute(p, id, presentLinkEnded)
+			}
 			return ""
 		}
 		if !s.announce(p, ids) {
@@ -976,6 +1029,8 @@ func (s *shareRelay) command(p *shareProvider, data []byte) string {
 			s.end(req)
 		}
 		return ""
+	case "present", "frame", "stop":
+		return s.presentCommand(p, c)
 	}
 	return "unknown message type"
 }
@@ -1054,6 +1109,7 @@ func (s *shareRelay) dropProvider(p *shareProvider) {
 		gets = append(gets, req)
 	}
 	s.mu.Unlock()
+	s.stopRoutes(p, presentPresenterGone)
 	if links > 0 {
 		s.clusterChanged()
 	}
@@ -1147,6 +1203,10 @@ func (s *shareRelay) send(p *shareProvider, message map[string]any) error {
 	if err != nil {
 		return err
 	}
+	return s.sendRaw(p, data)
+}
+
+func (s *shareRelay) sendRaw(p *shareProvider, data []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), shareWriteTimeout())
 	defer cancel()
 	return p.conn.Write(ctx, websocket.MessageText, data)
