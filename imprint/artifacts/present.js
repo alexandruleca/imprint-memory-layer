@@ -21,8 +21,10 @@
  * (`[data-imprint-pins]`) and this script's (`[data-imprint-present]`) are
  * rrweb's blocked elements, which it records as empty boxes without their
  * attributes or contents, and both scripts remove their own elements before
- * the recorder starts. Password fields are masked, and canvases are sampled
- * twice a second.
+ * the recorder starts. rrweb still watches the shadow roots inside those
+ * layers, so `scrub` drops what it reports there and gives the page's body as
+ * the target of a pointer over them. Password fields are masked, and
+ * canvases are sampled twice a second.
  *
  * Every message is an object `{imprint: "present", v: 1, type, ...}`.
  *
