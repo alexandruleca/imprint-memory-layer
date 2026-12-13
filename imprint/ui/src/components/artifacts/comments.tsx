@@ -21,6 +21,7 @@ import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 import { authorName } from "./artifact-card";
 import { PresenterBar, usePresentation } from "./present";
+import { PresenceLayer } from "./presence";
 
 /** A Comment's text, as imprint/artifacts/comments.py takes it. */
 const TEXT_CHARS = 2000;
@@ -147,8 +148,9 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
   presenting?: ArtifactLink | null; onPresentEnd?: () => void;
   /** Whether a live Public link shows this Version: the person may hide Comments from visitors before presenting it. */
   presentable?: boolean;
-  /** `marker` is the presented folder's key while the person presents the Version, null otherwise. */
-  children: (frame: RefObject<HTMLIFrameElement | null>, onLoad: () => void, marker: string | null) => ReactNode;
+  /** `marker` is the presented folder's key while the person presents the Version, null otherwise; `overlay` is
+   * drawn over the frame's view, outside the page (visitors' pointers while presenting, ADR 0425). */
+  children: (frame: RefObject<HTMLIFrameElement | null>, onLoad: () => void, marker: string | null, overlay: ReactNode) => ReactNode;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const cached = useCached<ArtifactComments>(`artifact-comments:${workspace ?? ""}:${artifact.id}:${shown.id}`,
@@ -350,7 +352,10 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
             </span>
           )}
         </div>
-        {children(frame, onFrameLoad, presentation.marker)}
+        {children(frame, onFrameLoad, presentation.marker, presentation.recording && (
+          <PresenceLayer store={presentation.presence} frame={frame} page={presentation.page} confirmed={presentation.confirmed}
+            showing={presentation.phase === "live" && !presentation.away} canAsk={presentation.canLocate} locate={presentation.locate} />
+        ))}
       </div>
 
       <section aria-labelledby="artifact-comments" data-tour="artifacts-comments"

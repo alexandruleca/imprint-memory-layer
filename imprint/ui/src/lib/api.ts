@@ -2173,6 +2173,21 @@ export async function stopPresentation(id: string, link: string, workspace?: str
   });
 }
 
+/** Asks every visitor who does not follow to follow (ADR 0425): "asked"; "not-presented" (409) when the server no
+ * longer presents the link; "too-soon" (429) within a few seconds of the last ask. */
+export async function askToFollow(id: string, link: string, workspace?: string) {
+  const res = await fetch(`${API_BASE}${presentPath(id, link, "/follow", workspace)}`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...personHeaders() }, body: "{}",
+  });
+  if (res.status === 409) return "not-presented" as const;
+  if (res.status === 429) return "too-soon" as const;
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
+    throw new ApiError(refusalMessage(res.status, detail, `Request failed (${res.status})`), detail);
+  }
+  return "asked" as const;
+}
+
 /** Reads the Presentation's events stream until it ends or `signal` aborts:
  * each event's JSON to `onEvent`. Resolves when the server closed it;
  * rejects with the status when it refused it. */

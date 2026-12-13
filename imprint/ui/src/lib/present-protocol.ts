@@ -9,9 +9,16 @@
  * viewer replays it in a sandbox, and never acts on it otherwise. Every
  * message carries the key of the folder the Version is presented under,
  * which a site outside the Version opened in the frame does not know. This
- * file imports only the pin protocol, so tests read it. */
+ * file imports only the pin protocol, so tests read it.
+ *
+ * Presence (ADR 0425): the person's server names every visitor of the
+ * Presentation on the events stream, with their pointers and pings. The
+ * dashboard draws them in a layer of its own above the frame, never in the
+ * page, and asks the bridge only where a spot is (`locate`) and to scroll one
+ * into view (`goto`): spots and numbers, never a name. None of it is in what
+ * the dashboard posts. */
 
-import type { PinSpot } from "./pin-protocol";
+import { readSpot, type PinSpot } from "./pin-protocol";
 
 /** One rrweb event, as rrweb 2.4.0's recorder emits it. */
 export type RrEvent = { type: number; data: Record<string, unknown>; timestamp: number };
@@ -25,7 +32,29 @@ export type BridgeMessage =
   | { type: "events"; events: RrEvent[] }
   /** rrweb's Meta and FullSnapshot events, in that order. */
   | { type: "snapshot"; events: RrEvent[] }
-  | { type: "where"; heading: string };
+  | { type: "where"; heading: string }
+  /** Where the spots of the dashboard's `locate` numbered `seq` are in the frame's view, those on this page. */
+  | { type: "located"; seq: number; at: Located[] };
+
+/** A spot of a `locate` in the frame's view, in CSS pixels from its top left corner; `where` says whether that is
+ * inside the view or past which of its edges. */
+export type Located = { id: number; x: number; y: number; where: LocatedWhere };
+export type LocatedWhere = "in" | "above" | "below" | "left" | "right";
+
+/** A visitor's spot: an element or a point, never a passage. */
+export type PresenceSpot = Extract<PinSpot, { type: "element" | "point" }>;
+/** Where a visitor's pointer or ping is: the page of the Version they see, the spot under it there, and, while they
+ * follow, the same point in the person's view (the person's CSS pixels); `view` is null otherwise. */
+export type PresenceAt = { page: string; spot: PresenceSpot; view: { x: number; y: number } | null };
+/** A visitor of the Presentation as the person's server names them: by the relay's number for their connection, the
+ * name they chose (or `Visitor N`), whether they follow, hid their pointer or use a touch screen, and, while they do
+ * not follow, the page and heading they are at. */
+export type PresenceVisitor = {
+  id: number; name: string; following: boolean; hidden: boolean; touch: boolean;
+  where: { page: string; heading: string } | null;
+};
+/** One spot the dashboard asks the bridge to find: `id` is the dashboard's own number for it in that `locate`. */
+export type LocateSpot = { id: number; page: string; pin: PresenceSpot };
 
 export type AnnotationShape = "callout" | "highlight" | "arrow";
 /** An Annotation the person drew, as the bridge draws it and the stream carries it, on the
@@ -55,7 +84,16 @@ export type StreamEvent =
   | { type: "snapshot" }
   | { type: "visitors"; count: number }
   | { type: "comment"; id: string }
-  | { type: "end"; reason: string };
+  | { type: "end"; reason: string }
+  /** Everyone present now, on each change. */
+  | { type: "presence"; visitors: PresenceVisitor[] }
+  /** The pointers that moved; `at` null for one that left or was hidden. */
+  | { type: "pointers"; p: { id: number; at: PresenceAt | null }[] }
+  | { type: "ping"; id: number; at: PresenceAt };
+
+/** A visitor's colour: their number modulo 8 in this list, the same for the person and every visitor. */
+export const PRESENCE_COLOURS = ["#e11d48", "#2563eb", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d"] as const;
+export const presenceColour = (id: number) => PRESENCE_COLOURS[id % PRESENCE_COLOURS.length];
 
 /** rrweb's event types, Meta and FullSnapshot. */
 export const RR_META = 4;
@@ -87,6 +125,19 @@ const VERSION_PATH = /^[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*
 const MAX_PATH_CHARS = 512;
 /** A Version's folder on the origin, `<workspace>/<artifact>/<version>`. */
 const VERSION_FOLDER = /^[A-Za-z0-9_.-]{1,128}\/[A-Za-z0-9_.-]{1,128}\/[A-Za-z0-9_.-]{1,128}$/;
+/** Presence's limits: the relay's numbers for visitor connections, a visitor's name as the device shows it (60
+ * characters, and " (visitor)" after the person's own name), the person's view in CSS pixels, and the most
+ * visitors or spots one message names, far above a link's visitor cap. */
+const MAX_VISITOR_ID = 2_147_483_647;
+const PRESENCE_NAME_CHARS = 70;
+const MAX_VIEW = 100_000;
+export const MAX_PRESENCE = 500;
+/** How far outside the view a located spot may be: beyond any page's length. */
+const MAX_LOCATED = 10_000_000;
+const LOCATED_WHERE = new Set<LocatedWhere>(["in", "above", "below", "left", "right"]);
+/** Control and direction characters, which a name the server passes on should not hold anyway. */
+// eslint-disable-next-line no-control-regex
+const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
 
 export function presentKey(): string {
   const bytes = new Uint8Array(16);
@@ -187,15 +238,63 @@ export function readBridgeMessage(data: unknown, key: string): BridgeMessage | n
     case "where":
       return typeof message.heading === "string" && message.heading.length <= HEADING_CHARS
         ? { type: "where", heading: message.heading } : null;
+    case "located": {
+      const { seq, at } = message;
+      if (!positive(seq) || !Array.isArray(at) || at.length > MAX_PRESENCE) return null;
+      const spots = at.map(readLocated);
+      return spots.every((spot): spot is Located => spot !== null) ? { type: "located", seq, at: spots } : null;
+    }
     default:
       return null;
   }
 }
 
-/** A message for the bridge; `hello` asks the page in the frame to answer with `ready` and the same `seq`. */
+const positive = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+function readLocated(value: unknown): Located | null {
+  if (!isRecord(value)) return null;
+  const { id, x, y, where } = value;
+  const near = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= MAX_LOCATED;
+  if (typeof id !== "number" || !Number.isInteger(id) || id < 0 || id >= MAX_PRESENCE || !near(x) || !near(y)) return null;
+  return typeof where === "string" && LOCATED_WHERE.has(where as LocatedWhere) ? { id, x, y, where: where as LocatedWhere } : null;
+}
+
+/** A message for the bridge; `hello` asks the page in the frame to answer with `ready` and the same `seq`. `locate`
+ * asks where these spots of this page are in the view, answered by `located` with the same `seq`, then again while
+ * the view scrolls or the page moves; `goto` scrolls a spot of this page into view. Both carry the Presentation's
+ * key, and spots alone: never who they are. */
 export function toBridge(message: { type: "snapshot" } | { type: "stop" } | { type: "hello"; seq: number }
-  | { type: "annotations"; annotations: Pick<Annotation, "id" | "shape" | "pin" | "to" | "text">[] }) {
+  | { type: "annotations"; annotations: Pick<Annotation, "id" | "shape" | "pin" | "to" | "text">[] }
+  | { type: "locate"; key: string; seq: number; spots: LocateSpot[] }
+  | { type: "goto"; key: string; page: string; pin: PresenceSpot }) {
   return { imprint: "present", v: 1, ...message };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const versionPath = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_PATH_CHARS && VERSION_PATH.test(value);
+const visitorId = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= MAX_VISITOR_ID;
+
+/** A visitor's pointer or ping position from the stream, rebuilt; null when it is not one. */
+export function readPresenceAt(value: unknown): PresenceAt | null {
+  if (!isRecord(value) || !versionPath(value.page)) return null;
+  const spot = readSpot(value.spot);
+  if (!spot || spot.type === "passage") return null;
+  const { view } = value;
+  if (view === undefined || view === null) return { page: value.page, spot, view: null };
+  const inView = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= MAX_VIEW;
+  if (!isRecord(view) || !inView(view.x) || !inView(view.y)) return null;
+  return { page: value.page, spot, view: { x: view.x, y: view.y } };
+}
+
+function readVisitor(value: unknown): PresenceVisitor | null {
+  if (!isRecord(value) || !visitorId(value.id) || typeof value.name !== "string") return null;
+  const { where } = value;
+  const place = isRecord(where) && versionPath(where.page) && typeof where.heading === "string" && where.heading.length <= HEADING_CHARS
+    ? { page: where.page, heading: where.heading } : null;
+  return {
+    id: value.id, name: value.name.replace(UNPRINTABLE, "").trim().slice(0, PRESENCE_NAME_CHARS),
+    following: value.following === true, hidden: value.hidden === true, touch: value.touch === true, where: place,
+  };
 }
 
 /** One event of the local API's events stream, or null. */
@@ -212,6 +311,28 @@ export function readStreamEvent(value: unknown): StreamEvent | null {
       return typeof event.id === "string" && /^C-[a-z0-9]{1,16}$/.test(event.id) ? { type: "comment", id: event.id } : null;
     case "end":
       return { type: "end", reason: typeof event.reason === "string" && /^[a-z-]{1,40}$/.test(event.reason) ? event.reason : "ended" };
+    // A visitor or pointer the server could not have meant is left out, not the rest with it.
+    case "presence": {
+      if (!Array.isArray(event.visitors) || event.visitors.length > MAX_PRESENCE) return null;
+      const visitors = event.visitors.map(readVisitor).filter((visitor): visitor is PresenceVisitor => visitor !== null);
+      return { type: "presence", visitors: visitors.filter((visitor, index) => visitors.findIndex((other) => other.id === visitor.id) === index) };
+    }
+    case "pointers": {
+      if (!Array.isArray(event.p) || event.p.length > MAX_PRESENCE) return null;
+      return {
+        type: "pointers",
+        p: event.p.flatMap((pointer: unknown): { id: number; at: PresenceAt | null }[] => {
+          if (!isRecord(pointer) || !visitorId(pointer.id)) return [];
+          if (pointer.at === null) return [{ id: pointer.id, at: null }];
+          const at = readPresenceAt(pointer.at);
+          return at ? [{ id: pointer.id, at }] : [];
+        }),
+      };
+    }
+    case "ping": {
+      const at = readPresenceAt(event.at);
+      return visitorId(event.id) && at ? { type: "ping", id: event.id, at } : null;
+    }
     default:
       return null;
   }
