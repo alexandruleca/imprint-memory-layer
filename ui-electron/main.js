@@ -7,8 +7,8 @@ const http = require('node:http');
 const { execFile } = require('node:child_process');
 const { dashboardURL, withDashboardSecret, hasDashboardSecret, sameOrigin, externalURL } = require('./navigation');
 const { DesktopService } = require('./service');
-const { voicePage, listenerPage, audioPermission, displayCapturePermission, clipboardWritePermission, macMicrophoneConsent,
-  requestMicrophoneAccess, microphoneSettingsURL, systemAudioStreams } = require('./voice-permissions');
+const { voicePage, listenerPage, audioPermission, displayCapturePermission, clipboardWritePermission, fullscreenPermission,
+  macMicrophoneConsent, requestMicrophoneAccess, microphoneSettingsURL, systemAudioStreams } = require('./voice-permissions');
 const { SHORTCUT, fitBounds, fitLauncher, point, dragBounds, clientPoint, trayImage, dockCompanion, orbSide, haloLayout } = require('./companion');
 const { desktopRuntime } = require('./runtime');
 const { readActivity, describeActivity } = require('./activity');
@@ -1473,6 +1473,8 @@ app.whenReady().then(() => {
   });
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     if (clipboardWritePermission(contents, permission, details, UI_ORIGIN, [win, companionWin])) { callback(true); return; }
+    // An Artifact's full screen, on the Artifacts page of the dashboard or the Agents window.
+    if (fullscreenPermission(contents, permission, details, UI_ORIGIN, [win, agentsWin])) { callback(true); return; }
     // A meeting recording's computer audio (ADR 0131); the display-media handler below picks what it gets.
     if (displayCapturePermission(contents, permission, details, UI_ORIGIN, win)) { callback(true); return; }
     if (!audioPermission(contents, permission, details, UI_ORIGIN, [win, companionWin], wake.win)) { callback(false); return; }
@@ -1490,6 +1492,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
     if (!sameOrigin(requestingOrigin, UI_ORIGIN)) return false;
     if (clipboardWritePermission(contents, permission, details, UI_ORIGIN, [win, companionWin])) return true;
+    if (fullscreenPermission(contents, permission, details, UI_ORIGIN, [win, agentsWin])) return true;
     if (displayCapturePermission(contents, permission, details, UI_ORIGIN, win)) return true;
     return audioPermission(contents, permission, details, UI_ORIGIN, [win, companionWin], wake.win)
       && (process.platform !== 'darwin' || systemPreferences.getMediaAccessStatus('microphone') === 'granted');

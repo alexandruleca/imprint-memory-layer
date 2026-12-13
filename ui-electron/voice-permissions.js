@@ -45,13 +45,24 @@ function systemAudioCapture(request, origin, dashboard) {
 function systemAudioStreams(request, origin, dashboard) {
   return systemAudioCapture(request, origin, dashboard) ? { video: request.frame, audio: 'loopback' } : null;
 }
-function clipboardWritePermission(contents, permission, details, origin, windows) {
-  if (permission !== 'clipboard-sanitized-write' || !contents
-      || !windows.some(window => window?.webContents === contents) || details?.isMainFrame === false) return false;
+// The dashboard's own document in one of the given windows: their main
+// frame, on the dashboard's origin, never a frame inside it.
+function dashboardDocument(contents, details, origin, windows) {
+  if (!contents || !windows.some(window => window?.webContents === contents) || details?.isMainFrame === false) return false;
   try {
     return new URL(contents.getURL()).origin === origin
       && (!details?.requestingUrl || new URL(details.requestingUrl).origin === origin);
   } catch { return false; }
+}
+function clipboardWritePermission(contents, permission, details, origin, windows) {
+  return permission === 'clipboard-sanitized-write' && dashboardDocument(contents, details, origin, windows);
+}
+// An Artifact's full screen (ADR 0407): the dashboard asks for it on the box
+// around the Artifact's frame. Chromium asks the session first, and a refusal
+// left the page's request unanswered, so full screen never came. An Artifact
+// page asking from inside its frame, on the Artifact origin, is still refused.
+function fullscreenPermission(contents, permission, details, origin, windows) {
+  return permission === 'fullscreen' && dashboardDocument(contents, details, origin, windows);
 }
 // The OS consent check behind Enable microphone (ADR 0069). macOS asks only
 // while consent is undetermined; Windows reports its desktop privacy setting;
@@ -75,4 +86,4 @@ function microphoneSettingsURL(platform) {
     : platform === 'win32' ? 'ms-settings:privacy-microphone' : null;
 }
 module.exports = { voicePage, listenerPage, audioPermission, displayCapturePermission, systemAudioCapture, systemAudioStreams,
-  clipboardWritePermission, macMicrophoneConsent, requestMicrophoneAccess, microphoneSettingsURL };
+  clipboardWritePermission, fullscreenPermission, macMicrophoneConsent, requestMicrophoneAccess, microphoneSettingsURL };

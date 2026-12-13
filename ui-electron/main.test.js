@@ -519,6 +519,37 @@ test('a meeting recording gets the computer audio: display-capture is granted an
   }
 });
 
+test('an Artifact goes full screen from the dashboard and the Agents window, never from inside its frame', async () => {
+  // A refusal left requestFullscreen unanswered, and the Artifact never filled the screen.
+  const h = harness({ alreadyUp: true }); await settle();
+  const origin = 'http://127.0.0.1:8420';
+  const dashboard = h.windows[1];
+  dashboard.url = `${origin}/artifacts/?id=A-k3v9q`;
+  h.calls.menu.find(item => item.label === 'Open Agents').click(); await settle();
+  const agents = h.windows.at(-1);
+  agents.url = `${origin}/artifacts/?id=A-k3v9q`;
+  await h.invoke('voice-set-companion', dashboard, true);
+  const echo = h.windows.find(window => window !== dashboard && window !== agents && /companion/.test(window.url));
+  const request = (window, details) => new Promise(resolve => h.calls.request(window.webContents, 'fullscreen', resolve,
+    { requestingUrl: window.url, isMainFrame: true, ...details }));
+  const check = (window, details, requestingOrigin = origin) => h.calls.check(window.webContents, 'fullscreen', requestingOrigin,
+    { requestingUrl: window.url, isMainFrame: true, ...details });
+  for (const window of [dashboard, agents]) {
+    assert.equal(await request(window), true, window.url);
+    assert.equal(check(window), true, window.url);
+    // The Artifact page itself, on the Artifact origin in its frame.
+    const inside = { requestingUrl: 'http://127.0.0.1:8421/tok/default/A-k3v9q/v1/index.html', isMainFrame: false };
+    assert.equal(await request(window, inside), false);
+    assert.equal(check(window, inside, 'http://127.0.0.1:8421'), false);
+  }
+  assert.ok(echo, 'Echo opened');
+  assert.equal(await request(echo), false, 'Echo never goes full screen');
+  assert.equal(check(echo), false);
+  dashboard.url = 'https://example.com/';
+  assert.equal(await request(dashboard), false, 'a page that navigated away');
+  assert.equal(check(dashboard, {}, 'https://example.com'), false);
+});
+
 test('cancel during startup prevents service spawn or dashboard opening', async () => {
   const h = harness();
   await Promise.resolve();
