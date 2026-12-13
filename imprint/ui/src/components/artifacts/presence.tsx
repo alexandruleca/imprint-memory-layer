@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, EyeOff, Hand, LocateFixed, Megaphone } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -86,15 +86,24 @@ const EDGE_ICONS = { above: ChevronUp, below: ChevronDown, left: ChevronLeft, ri
 
 /** A visitor whose spot is on the page shown but outside the view: their name at the edge nearest it. */
 function EdgeTag({ tag, width, height }: { tag: DrawnTag; width: number; height: number }) {
-  const margin = 16;
-  const within = (n: number, size: number) => Math.min(Math.max(n, margin), Math.max(margin, size - margin));
+  const ref = useRef<HTMLSpanElement>(null);
+  // The tag's own size, so it is centred on the spot but kept whole inside the layer, which clips what overflows.
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element && (element.offsetWidth !== size.width || element.offsetHeight !== size.height)) {
+      setSize({ width: element.offsetWidth, height: element.offsetHeight });
+    }
+  }, [tag.name, tag.edge, size.width, size.height]);
+  const inset = 4;
+  const within = (n: number, half: number, room: number) => Math.min(Math.max(n, inset + half), Math.max(inset + half, room - inset - half));
   const across = tag.edge === "above" || tag.edge === "below";
   const style: CSSProperties = across
-    ? { left: within(tag.x, width), [tag.edge === "above" ? "top" : "bottom"]: 4, transform: "translateX(-50%)" }
-    : { top: within(tag.y, height), [tag.edge === "left" ? "left" : "right"]: 4, transform: "translateY(-50%)" };
+    ? { left: within(tag.x, size.width / 2, width), [tag.edge === "above" ? "top" : "bottom"]: inset, transform: "translateX(-50%)" }
+    : { top: within(tag.y, size.height / 2, height), [tag.edge === "left" ? "left" : "right"]: inset, transform: "translateY(-50%)" };
   const Icon = EDGE_ICONS[tag.edge];
   return (
-    <span data-presence-tag={tag.id} data-edge={tag.edge}
+    <span ref={ref} data-presence-tag={tag.id} data-edge={tag.edge}
       className={cn("absolute flex max-w-48 items-center gap-0.5 rounded-full py-px pr-2 pl-1 text-[11px] leading-4 font-medium whitespace-nowrap text-white shadow-md",
         tag.ping && "animate-pulse ring-2 ring-white")}
       style={{ background: tag.colour, ...style }}>

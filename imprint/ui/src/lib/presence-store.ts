@@ -8,7 +8,7 @@
  * redraw only what subscribes, and tests drive it without a page. */
 
 import {
-  presenceColour, type Located, type LocatedWhere, type LocateSpot, type PresenceAt, type PresenceSpot, type PresenceVisitor, type StreamEvent,
+  MAX_PRESENCE, presenceColour, type Located, type LocatedWhere, type LocateSpot, type PresenceAt, type PresenceSpot, type PresenceVisitor, type StreamEvent,
 } from "./present-protocol";
 
 /** How long a ping shows. */
@@ -115,9 +115,12 @@ export class PresenceStore {
    * there is nothing to ask and the bridge was asked nothing either. */
   locate(page: string, wanted: Wanted[]): { seq: number; spots: LocateSpot[] } | null {
     if (!wanted.length && !this.asked?.keys.length) return null;
+    // The bridge refuses an ask of more spots than it answers; pointers come first in `wantedSpots`, so past the
+    // limit the newest pings are the ones not placed.
+    const asked = wanted.slice(0, MAX_PRESENCE);
     this.seq += 1;
-    this.asked = { seq: this.seq, page, keys: wanted.map((spot) => spot.key) };
-    return { seq: this.seq, spots: wanted.map((spot, id) => ({ id, page, pin: spot.pin })) };
+    this.asked = { seq: this.seq, page, keys: asked.map((spot) => spot.key) };
+    return { seq: this.seq, spots: asked.map((spot, id) => ({ id, page, pin: spot.pin })) };
   }
 
   /** The bridge's answer: only to the last `locate`, and only for the ids it asked about. */

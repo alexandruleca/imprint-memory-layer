@@ -4,8 +4,10 @@ import {
   bar, detail, events, frameOf, H1, keyBatches, mockPresent, ORIGIN, rrJson, SECRET, startPresenting, type Present,
 } from './present-fixtures';
 import {
-  PRESENCE_COLOURS, presenceColour, readBridgeMessage, readStreamEvent, toBridge, type PresenceVisitor, type StreamEvent,
+  MAX_PRESENCE, PRESENCE_COLOURS, presenceColour, presentedOrigin, presentedPage, readBridgeMessage, readStreamEvent, toBridge,
+  type PresenceVisitor, type StreamEvent,
 } from '../src/lib/present-protocol';
+import { withPinTool } from '../src/lib/pin-protocol';
 import { drawnOn, PING_MS, PresenceStore, targetOf, wantedSpots } from '../src/lib/presence-store';
 
 // Presence (ADR 0425), the person's side: the visitors the person's server
@@ -513,4 +515,49 @@ test('the presence store draws followers by view and the rest by located spots, 
   store.reset();
   expect(store.snapshot()).toMatchObject({ visitors: [], pings: [], places: null });
   expect(store.snapshot().pointers.size).toBe(0);
+});
+
+test('an ask never names more spots than the bridge answers: pointers first, then the oldest pings', () => {
+  const store = new PresenceStore({ later: () => 0, cancel: () => {} });
+  const wanted = Array.from({ length: MAX_PRESENCE + 40 }, (_, n) => ({ key: n < 450 ? `v${n + 1}` : `p${n}`, pin: H2 }));
+  const asked = store.locate('index.html', wanted)!;
+  expect(asked.spots).toHaveLength(MAX_PRESENCE);
+  expect(asked.spots.at(-1)).toEqual({ id: MAX_PRESENCE - 1, page: 'index.html', pin: H2 });
+  // Its answer is taken for the spots it named.
+  store.located({ seq: asked.seq, at: [{ id: 0, x: 1, y: 2, where: 'in' }, { id: MAX_PRESENCE - 1, x: 3, y: 4, where: 'in' }] });
+  expect([...store.snapshot().places!.at.keys()]).toEqual(['v1', `p${MAX_PRESENCE - 1}`]);
+});
+
+test('Go to opens the entry as the frame first did, ?view and all, and any other page by its path', () => {
+  const view = 'http://127.0.0.1:8421/T0k/default/A-notes/v2/notes.md?view';
+  const origin = presentedOrigin(view, 'k'.repeat(22))!;
+  const presented = { ...origin, presented: origin.presented! };
+  // A document's entry is shown by the origin's ?view: without it the frame would get the raw Markdown and no bridge.
+  expect(presentedPage(presented, 'notes.md', 'notes.md', withPinTool(view)))
+    .toBe(`${presented.presented}notes.md?view&pin`);
+  expect(presentedPage(presented, 'docs/a b.html', 'notes.md', withPinTool(view)))
+    .toBe(`${presented.presented}docs/a%20b.html`);
+  // A page's entry the same way, with the pin tool asked as the frame first asked it.
+  const page = 'http://127.0.0.1:8421/T0k/default/A-plans/p3/index.html';
+  const site = presentedOrigin(page, 'k'.repeat(22))!;
+  expect(presentedPage({ ...site, presented: site.presented! }, 'index.html', 'index.html', withPinTool(page)))
+    .toBe(`${site.presented}index.html?pin`);
+});
+
+test('a name tag at the edge stays whole inside the frame, however near the side its visitor is', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex' });
+  await startPresenting(page, state);
+  const left = visitor(12, 'Visitor 12', { where: { page: 'index.html', heading: '' } });
+  const right = visitor(13, 'Bartholomew Longname', { where: { page: 'index.html', heading: '' } });
+  state.push({ type: 'presence', visitors: [left, right] });
+  state.push({ type: 'pointers', p: [
+    { id: left.id, at: at('index.html', { ...H2, x: 0 }) }, { id: right.id, at: at('index.html', { ...H2, x: 1 }) }] });
+  await expect(tag(page, left.id)).toBeVisible();
+  await expect(tag(page, right.id)).toBeVisible();
+  for (const id of [left.id, right.id]) {
+    await expect.poll(async () => {
+      const drawn = await drawnAt(page, `[data-presence-tag="${id}"]`);
+      return drawn !== null && drawn.x >= 0 && drawn.right <= drawn.width;
+    }, `tag ${id} inside the frame`).toBe(true);
+  }
 });

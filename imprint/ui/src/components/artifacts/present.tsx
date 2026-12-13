@@ -13,9 +13,9 @@ import {
   startPresentation, stopPresentation, type ArtifactComment, type ArtifactDemo, type ArtifactDetail, type ArtifactLink, type ArtifactVersion,
 } from "@/lib/api";
 import { DemoRecording, type DemoBatch, type DemoUsage } from "@/lib/demo-recording";
-import type { PinSpot } from "@/lib/pin-protocol";
+import { withPinTool, type PinSpot } from "@/lib/pin-protocol";
 import {
-  ANNOTATION_TEXT_CHARS, CHAPTER_CHARS, endedNotice, presentedOrigin, presentKey, readBridgeMessage, readStreamEvent, toBridge, versionFolder,
+  ANNOTATION_TEXT_CHARS, CHAPTER_CHARS, endedNotice, presentedOrigin, presentedPage, presentKey, readBridgeMessage, readStreamEvent, toBridge, versionFolder,
   type Annotation, type AnnotationShape, type FrameOrigin, type LocateSpot, type ShownComment, type StreamEvent,
 } from "@/lib/present-protocol";
 import { annotationId, PresentSession } from "@/lib/present-session";
@@ -504,7 +504,7 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     const at = presentedAt.current;
     const iframe = frame.current;
     if (!at?.presented || !iframe) return false;
-    iframe.setAttribute("src", `${at.presented}${target.split("/").map(encodeURIComponent).join("/")}`);
+    iframe.setAttribute("src", presentedPage({ ...at, presented: at.presented }, target, shown.entry, withPinTool(shown.view ?? "")));
     return true;
   }
 
