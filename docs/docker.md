@@ -377,6 +377,10 @@ With Docker Swarm and [`docker-compose.relay.yml`](https://github.com/alexandrul
 3. **Keep the peer port private.** Instances talk to each other on port 8431 (`--peer-port`), which must differ from `--port`; publish it nowhere and give no router a rule for it.
    Like the proxy's traffic to the relay, the peer traffic has no TLS: sync frames and Public link bundles are encrypted end to end, but room names, link ids and client addresses cross in clear, so keep it on the private network the proxy reaches the relay on (`docker network create --opt encrypted` encrypts a Swarm overlay network).
    A connection that cannot prove it holds the secret is closed, and the relay logs it at most every 10 seconds.
+   The peer port listens on every network the relay joins, so put the relay on a network that only its instances and the proxy share.
+   On it, nothing without the secret gets past the challenge, but anything can connect: the relay lets at most 32 connections prove themselves at once, 4 from one address, and closes one whose first bytes take more than 2 seconds, so a container that only knocks cannot keep the instances from reaching each other.
+   [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml) uses `traefik-public`; when other stacks' containers share that network too, give the relay and Traefik an overlay network of their own instead, and name it in the `traefik.docker.network` label.
+   A second network beside `traefik-public` only for the peer traffic would not help, since the peer port would still listen on `traefik-public`.
 4. **Give every instance the same share tokens and block list.** An instance checks a device's token where the device connects and the block list where a visitor arrives.
    A Swarm secret reaches every replica; a block-list folder must exist on every node the replicas run on, or pin them all to the node that holds it.
 5. **Let the proxy check `/health` often**, so it stops sending clients to an instance that drains: the compose file carries Traefik's health check commented out.
