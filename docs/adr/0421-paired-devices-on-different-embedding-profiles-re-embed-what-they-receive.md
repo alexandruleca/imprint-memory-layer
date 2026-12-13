@@ -1,5 +1,5 @@
 ---
-title: ADR 0420 — Paired devices on different embedding profiles re-embed what they receive
+title: ADR 0421 — Paired devices on different embedding profiles re-embed what they receive
 description: A synced memory keeps its sender's vector only when both devices share an embedding profile; otherwise the receiver embeds it from its content.
 ---
 

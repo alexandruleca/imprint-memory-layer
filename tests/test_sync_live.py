@@ -381,7 +381,7 @@ class LiveSyncTests(unittest.TestCase):
         self.importer.assert_not_called()
 
     def test_a_memory_of_another_profile_may_come_without_its_vector(self):
-        # The receiver embeds it (ADR 0420).
+        # The receiver embeds it (ADR 0421).
         consumer = self.without_vector(embedding_identity='mlx-profile')
         self.assertEqual(consumer[-1]['type'], 'done')
         self.importer.assert_called_once()

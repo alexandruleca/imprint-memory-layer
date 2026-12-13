@@ -655,7 +655,7 @@ def process_import_buffer(
     ``on_progress`` is called after each stored batch; an exception it raises
     stops the import there. A memory made with this device's embedding
     profile must carry its vector (every release that streams memories
-    sends them); one made with another profile is embedded here (ADR 0420).
+    sends them); one made with another profile is embedded here (ADR 0421).
     """
     from . import vectorstore as vs
 
@@ -1002,7 +1002,7 @@ ALL_DATASETS = frozenset(_STREAM_DATASETS)
 def _lacks_its_vector(memory: dict, identity: str) -> bool:
     """A memory made with this device's embedding profile (``identity``)
     must bring its vector. Another profile's, or one naming none, may come
-    without: this device embeds it (ADR 0420)."""
+    without: this device embeds it (ADR 0421)."""
     return memory.get("embedding_identity") == identity and not isinstance(memory.get("vector"), list)
 
 

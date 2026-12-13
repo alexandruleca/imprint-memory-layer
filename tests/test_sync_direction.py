@@ -208,7 +208,7 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
         return sync_ws.process_import_buffer(buffer.name, workspace)
 
     def test_memories_from_another_embedding_profile_are_stored_and_the_sync_goes_on(self):
-        # A llama.cpp device receiving from an Apple Silicon device on MLX (ADR 0420).
+        # A llama.cpp device receiving from an Apple Silicon device on MLX (ADR 0421).
         self.prepare()
         sent = [{'content': 'decided on the Mac', 'project': 'shared', 'source': 'manual', 'chunk_index': 0,
                  'vector': [0.25] * 1024, 'embedding_identity': 'mlx-profile'},

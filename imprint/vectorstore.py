@@ -955,7 +955,7 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
     A received vector is kept only when the record's ``embedding_identity`` is
     this device's: a record made with another embedding profile (an Apple
     Silicon device on MLX, another model) or with none is embedded here from
-    its content under the same ID, and its vector may be absent (ADR 0420).
+    its content under the same ID, and its vector may be absent (ADR 0421).
     Content is redacted here as in every write, whatever the sender did: a
     record it changes takes the ID of its redacted content, and its vector,
     computed from the secret, is replaced by an embedding of the redacted

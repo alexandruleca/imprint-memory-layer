@@ -378,7 +378,7 @@ class StorageTests(unittest.TestCase):
 
     def test_a_vector_from_another_embedding_profile_is_embedded_here(self):
         # An Apple Silicon device on MLX and a llama.cpp device have different
-        # embedding identities; their memories still reach each other (ADR 0420).
+        # embedding identities; their memories still reach each other (ADR 0421).
         same, foreign, legacy, absent = self.records(['same profile', 'mlx profile', 'no identity', 'no vector'])
         same.update(vector=[0., 0., 1.], embedding_identity=config.embedding_identity())
         foreign.update(vector=[0.5] * 768, embedding_identity='mlx-profile')
