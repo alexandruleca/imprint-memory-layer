@@ -186,6 +186,7 @@ class FolderTests(Repository):
         rows = symptoms._git_isolation(now=time.time(), workspace='default')
         self.assertEqual([row['kind'] for row in rows], [symptoms.GIT_ISOLATION])
         self.assertIn(version, rows[0]['facts'])
+        self.assertIn(symptoms.GIT_ISOLATION, [row['symptom'] for row in symptoms.needs_you_rows('default')])
         self.assertIn(symptoms.GIT_ISOLATION, mending.NOT_MENDED)
         # A git that passes clears it.
         git.result(str(self.repo), 'checkout', '-f', 'HEAD', '--', 'f.txt')
