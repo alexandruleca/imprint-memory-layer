@@ -204,16 +204,19 @@ It holds `demo.json`, its entry, `events.jsonl`: every Presentation event the da
 `demo.json` names the presented Artifact and Version, the title, the length in milliseconds, the Chapters with their moments and the files of events in order.
 Past 25 MB the events go on in `events-2.jsonl`, `events-3.jsonl` and onward, cut between lines.
 
-- **Saving.** While you present, the dashboard keeps every batch it posts to the link.
-  When you stop, it sends them all at once with `POST /api/artifacts/<presented>/demos` and `{batches, link, version?, title?, demo?}`: without `demo` that makes a new Demo, with a Demo's id a new Version of it.
+- **Saving.** While you present, the dashboard keeps every batch it posts to the link, and the bar shows how full the Demo is.
+  When you stop, the bar asks whether to **Save Demo**: as a new Demo with the title you give it or, when the Artifact has Demos already, as a new Version of one of them. **Discard** drops it.
+  Until you choose, the Presentation waits under the bar; the next one you stop replaces it.
+  Saving sends every batch at once with `POST /api/artifacts/<presented>/demos` and `{batches, link, version?, title?, demo?}`: without `demo` that makes a new Demo, with a Demo's id a new Version of it.
   Only you save one: the request needs the dashboard's secret, and agents and their tools cannot.
   Imprint keeps the events in the shape the channel defines and leaves out the rest, and redacts what it takes for a credential in their text, as every write does; pictures and canvases are kept as recorded.
 - **Its size.** A Demo's events and the presented files it carries may hold 49 MB together, so a Version with `demo.json` stays under the 50 MB every Version may hold; the presented files take at most half of it.
-  The presenter bar shows how much of the events' room the recording uses (`GET /api/artifacts/demos/usage?bytes=<n>&presented=<bytes of the presented Version>`, or the same measure in the dashboard's `demo-recording.ts`) and warns from 80%. The first batch that would cross the limit is not kept, nor any after it, while the Presentation goes on.
+  The presenter bar shows how much of the events' room the recording uses (`GET /api/artifacts/demos/usage?bytes=<n>&presented=<bytes of the presented Version>`, or the same measure in the dashboard's `demo-recording.ts`) and warns from 80%. The first batch that would cross the limit is not kept, nor any after it, while the Presentation goes on; the bar says the Demo is full, and saving keeps what came before.
   Each event counts as its line of compact JSON in UTF-8 and the line's end.
 - **Playing.** The dashboard shows a Demo through Imprint's player: **Play** and **Pause** (or Space), a timeline to scrub (or the arrow keys, five seconds a press) and the Chapters to jump to.
   Your Annotations and the Comments appear at their moments, at their spots on the replayed page, and your cursor carries your name.
   The player is rrweb's replayer 2.4.0, shipped with Imprint and pinned by its hash, so a Demo plays offline.
+  A Demo is not presented itself: its page has no **Present**.
 - **What it presents.** A Demo carries the presented Version's files under `presented/`, where its player loads them beside its own page, for every page you showed.
   They are the same stored files, kept once by their hash, so they take no second copy; a Demo plays on after the presented Artifact is deleted.
   When they do not all fit beside the events, it carries the files the recording names with every style and font, and saving names any left out.
@@ -222,6 +225,8 @@ Past 25 MB the events go on in `events-2.jsonl`, `events-3.jsonl` and onward, cu
   The player reaches into that frame to place the marks, which needs it to be at the Artifact origin's own origin rather than an opaque one, so a Demo's player page alone is served with `allow-same-origin`.
   The Artifact origin is another port than the dashboard's, so the player still cannot reach the dashboard, and its policy still confines it to its own Version's folder.
 - **Sharing.** A Demo is shared through a Public link like any Version: the bundle carries the player beside the Demo's files, the presented ones under `presented/` included.
+  Visitors play it on their own, with no Presentation running, and their Comments are on the whole Demo.
+  The browser does not send the replayed page's requests through the link's service worker, so there the player reads the presented files itself and gives the page `blob:` addresses of them (`data:` for fonts), as a Presentation's replica does.
 - **Search and thumbnails.** Memory search holds what a Demo presents, its length, its Chapters and the Comments made during it, a visitor's marked as unverified.
   Its thumbnail is the player's first frame without the controls.
 
