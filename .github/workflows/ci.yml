@@ -56,6 +56,15 @@ jobs:
       ${{ fromJSON(github.event_name == 'pull_request' && '{"ubuntu-latest": ["imprint-pr"]}' || '{"ubuntu-latest": ["self-hosted", "linux", "x64"], "windows-latest": ["self-hosted", "windows", "x64", "imprint-windows"], "macos-latest": ["self-hosted", "macOS", "ARM64", "imprint-apple-silicon"]}')[matrix.os] }}
     steps:
       - uses: actions/checkout@v4
+      # The Windows runner keeps its workspace, and git rewrites only files
+      # whose content changed: files checked out before .gitattributes kept
+      # them byte for byte would keep CRLF. Check them out afresh.
+      - name: Byte-exact files on the kept Windows workspace
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          rm -rf cmd/share/vendor tests/fixtures/chat_templates
+          git checkout -- cmd/share/vendor tests/fixtures/chat_templates
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
