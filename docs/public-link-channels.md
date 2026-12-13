@@ -17,6 +17,7 @@ The relay forwards both without being able to read them.
 | The dashboard | The person's server | The local API below | Plain batches of Presentation events |
 | The person's server | The relay | The device's `/_share` WebSocket | Sealed Presentation pieces |
 | The relay | Each visitor | `wss://<id>.<share host>/.imprint/present` | The same sealed pieces, fanned out |
+| A visitor's viewer | Its replica page | `postMessage` to `https://<id>-p.<share host>/.imprint/replica` | Opened events, Comments without their text |
 | A visitor | The relay | `POST https://<id>.<share host>/.imprint/comment` | One sealed visitor Comment |
 | The relay | The person's server | `/_share` | The sealed visitor Comment, forwarded |
 
@@ -79,6 +80,35 @@ A visitor who joins during a Presentation gets pieces from the next key batch on
 Each visitor has a bounded queue, and one who falls a queue behind is closed with code 1013 and reconnects to a fresh key batch.
 A link takes at most `--presentation-visitors` (50 by default) visitor connections; one more is refused with HTTP 503.
 Over several relay instances, the channel lives at the link's home ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
+
+## The visitor's replica
+
+The viewer at `https://<id>.<share host>/` opens `/.imprint/present` once the visitor's own copy of the page has opened, and keeps the socket for the next Presentation.
+It opens the pieces with the key from the address and never hands the key on.
+It shows who presents and the current Chapter, and follows by default.
+
+- **The replica runs on the page origin.**
+  The viewer frames `https://<id>-p.<share host>/.imprint/replica`, a page the relay serves there with the replayer (rrweb 2.4.0's `@rrweb/replay`, embedded in the relay), and posts it the opened events.
+  rrweb rebuilds the page into an `about:blank` frame sandboxed without scripts, so nothing of the page runs in the replica.
+- **The replica shows the visitor's own copy of the files.**
+  Chromium does not route an `about:blank` frame's requests through its origin's service worker, so the replica reads the files the bootstrap kept from that origin's Cache Storage and replaces `meta.base` and a path in every rrweb event with a `blob:` address of that file.
+  A query is dropped and a fragment kept; a path the copy lacks becomes the page origin's address of it, which the relay answers 404.
+  The service worker leaves `/.imprint/replica` and its scripts to the relay, so they never come from the cache.
+- **Its policy runs the relay's three scripts alone**, by path, and connects nowhere.
+  Styles, fonts, pictures and media load as the Artifact's own policy allows, and from `blob:` too.
+  The viewer's own policy is unchanged.
+- **The Artifact's page shares the page origin** and can reach the replica's document.
+  So the replica is given only what the visitor is shown anyway: the replayed page, the person's name and Annotations, and the Comments' pins without their text or authors' names.
+  A pin opens its Comment in the viewer, which holds the text.
+- **The replica is scaled** from the person's window to the visitor's frame, whole and centred, with the person's pointer labelled with their name.
+  It starts about 400 ms behind the newest event of the key batch it starts from, so later batches play at their pace.
+- **Follow off** shows the visitor's own copy, which stays live behind the replica, and a chip saying where the person is (the latest `where`).
+  The replica keeps playing behind it, so Follow on shows the current view at once.
+- **A broken channel asks for a fresh key batch.**
+  When a piece is missing or does not open, the viewer drops the replica and reconnects, and the relay asks the device for a key batch.
+  It also reconnects after a 1012 or 1013 close, and with a growing wait after other closes.
+- **The end** (an `end` frame, or an `end` event in a batch) removes the replica and leaves the visitor on their own copy with a notice.
+  After an end with `link-ended` the viewer stops listening: the link is over.
 
 ## Presentation events
 
