@@ -93,7 +93,8 @@ When the home moves, its visitors are closed with code 1012 and reconnect to the
 
 The viewer at `https://<id>.<share host>/` opens `/.imprint/present` once the visitor's own copy of the page has opened, and keeps the socket for the next Presentation.
 It opens the pieces with the key from the address and never hands the key on.
-It shows who presents and the current Chapter, and follows by default.
+It shows who presents and the current Chapter, and follows by default: in the visitor's own copy of the page at their own size ([Following in the visitor's own copy](#following-in-the-visitors-own-copy), [ADR 0426](adr/0426-presentation-followers-see-their-own-copy-at-the-persons-place.md)), or in the replica below, the **Exact view**.
+The replica plays behind the copy while the visitor follows there, so the Exact view shows the current view at once.
 
 - **The replica runs on the page origin.**
   The viewer frames `https://<id>-p.<share host>/.imprint/replica`, a page the relay serves there with the replayer (rrweb 2.4.0's `@rrweb/replay`, embedded in the relay), and posts it the opened events.
@@ -110,6 +111,7 @@ It shows who presents and the current Chapter, and follows by default.
   A pin opens its Comment in the viewer, which holds the text.
 - **The replica is scaled** from the person's window to the visitor's frame, whole and centred, with the person's pointer labelled with their name.
   It starts about 400 ms behind the newest event of the key batch it starts from, so later batches play at their pace.
+  It shows when the visitor chooses the Exact view, kept for the tab, or when their copy cannot show the person's page.
 - **Follow off** shows the visitor's own copy, which stays live behind the replica, and a chip saying where the person is (the latest `where`).
   The replica keeps playing behind it, so Follow on shows the current view at once.
 - **A broken channel asks for a fresh key batch.**
@@ -117,10 +119,36 @@ It shows who presents and the current Chapter, and follows by default.
   It also reconnects after a 1012 or 1013 close, and with a growing wait after other closes.
 - **What cannot be followed leaves the visitor on their own copy.**
   A browser without `DecompressionStream('deflate-raw')` (Chromium before 103) does not open the channel.
-  A replica that cannot run, or three broken channels in a row with no batch opened between them, closes the replica and turns Follow off, so the device is not asked for key batches again and again; Follow on tries again.
+  Three broken channels in a row with no batch opened between them close the replica and turn Follow off, so the device is not asked for key batches again and again; Follow on tries again.
+  A replica that cannot run does the same in the Exact view; otherwise the visitor goes on following in their own copy without it.
 - **The end** (an `end` frame, or an `end` event in a batch) removes the replica and leaves the visitor on their own copy with a notice.
   The viewer takes `state`, `frame` and `end` messages in the order they arrive, so the notice gives the end's reason even while a batch is still being opened when the relay's `end` and `state` false come.
   After an end with `link-ended` the viewer stops listening: the link is over.
+
+### Following in the visitor's own copy
+
+A visitor who follows sees their own live copy of the Version, laid out at their own window's size, as when no one presents ([ADR 0426](adr/0426-presentation-followers-see-their-own-copy-at-the-persons-place.md)).
+
+- **It is kept on the person's page.**
+  When `meta` names another page, the viewer opens it in the copy's frame; a view the link carries in place of a Version that is not a page (`.imprint-view.html`, beside the entry) stands for any file of its folder.
+- **It is kept at the person's place.**
+  The viewer asks the pin tool in the copy to bring the spot of the latest `place` to the top of the view (`top` below): the content at the top of the person's view is at the top of the visitor's, wherever the two layouts wrap it.
+  It scrolls every box around the spot that scrolls, and the body when the body scrolls rather than the window (`html, body {height: 100%; overflow-x: hidden}`).
+  Each batch's moves show at the pace they were made, a batch (250 ms) behind; a key batch's at once.
+  The pin tool keeps the spot there as the page's layout changes, until the visitor's own wheel, touch, key or click, or a scroll of the view it did not make that takes the spot from the top, such as a scrollbar dragged.
+  The visitor may look around until the person's next `place`.
+  A key batch moves the copy only on a new page, on the first batch since the Presentation began or since the viewer asked for one itself, or when its `place` is not the one the copy was last brought to: the device sends everyone a key batch whenever anyone joins, which is not the person moving.
+  Follow off, the Exact view and the end of the Presentation send `top` with `pin` null, so the pin tool lets the view go.
+- **What the person shows is drawn over it** in the viewer's layer, never in the page: their pointer at the spot of the latest `pointer`, labelled with their name and the **presenting** badge, or a tag at the edge nearest it when it is out of the visitor's view; the Annotations; and the Comments' pins, which open their Comment in the viewer.
+  The viewer finds each spot with the pin tool's `locate`, given the spots alone.
+- **Nothing of the page's input is replayed** in the copy: only the place and the pointer, as spots of content.
+  What only the replica shows, such as the person's open tabs, typed text or a canvas they drew on, is the Exact view's.
+- **The Exact view is a choice.**
+  Its button shows the replica and keeps Follow on; the choice is kept for the tab in `sessionStorage` `imprint-presence` as `exact`.
+- **A page the copy cannot show is followed in the Exact view, with a note.**
+  That is a page of another Version than the copy's, a page the copy lacks, a page where no pin tool answers within 1.5 seconds of its load, and a `meta` that names no page.
+  A page whose pin tool answers later, before another page opens, is followed in the copy again.
+- **A late visitor lands at the person's place**: the key batch it joins with carries the latest `place` and `pointer`.
 
 ### Presence in the viewer
 
@@ -128,9 +156,9 @@ It shows who presents and the current Chapter, and follows by default.
   On a running Presentation the viewer asks the name to show, offering the one kept for the visitor's Comments (`name` in the viewer origin's `localStorage` `imprint-comments`, which it only reads), and says that the name and pointer are visible to the person and everyone watching.
   The visitor may skip the question; the answer, the skip, Hide my pointer and Show others' pointers are kept for the tab in `sessionStorage` `imprint-presence`.
 - **The viewer's layer draws everyone.**
-  Others' pointers, names and pings are drawn in a layer of the viewer above both frames, which takes no pointer events.
-  The replica's own person label carries the **presenting** badge.
-- **The replica tells the viewer where the visitor points while following.**
+  Others' pointers, names and pings are drawn in a layer of the viewer above both frames, which takes no pointer events but on the Comments' pins drawn there.
+  The replica's own person label carries the **presenting** badge, and so does the person's pointer the layer draws over the visitor's own copy.
+- **The replica tells the viewer where the visitor points while following in the Exact view.**
   The viewer and the replica exchange these messages, each checked by origin and source as the others are:
 
 | Direction | Message | Meaning |
@@ -143,8 +171,10 @@ It shows who presents and the current Chapter, and follows by default.
 | replica → viewer | `{"type":"layout","layout":{"left":n,"top":n,"width":n,"height":n,"scale":n}}` | Where the person's window is drawn in the replica frame and its scale, when it changes; `null` before there is one |
 | replica → viewer | `{"type":"located","seq":N,"at":[{"x":n,"y":n}]}` | Where each spot of a `locate` is, in the replica frame's pixels; `null` for one not on the replayed page |
 
-- **Follow off uses the pin tool in the visitor's own copy.**
-  The viewer asks it to `track` and, for the Ping button, to `arm`, and finds spots with its `locate`; it answers `pointer`, `ping`, `touch`, `where` and `located`, as the header of `imprint/artifacts/pin.js` documents.
+- **Outside the Exact view the viewer uses the pin tool in the visitor's own copy**, following or not.
+  The viewer asks it to `track` and, for the Ping button, to `arm`, finds spots with its `locate`, and while following has it keep the person's place at the top of the view with `top`; it answers `pointer`, `ping`, `touch`, `where` and `located`, as the header of `imprint/artifacts/pin.js` documents.
+  A `located` spot carries the boxes it covers (an element's own box, a passage's lines), from which the viewer draws a highlight.
+  A visitor's pointer there goes as a spot alone, without the person's pixels, and is drawn by its spot.
   An Alt-click there pings instead of reaching the page.
   The bootstrap adds the pin tool to every HTML page of the visitor's copy (a Demo's pages excepted), so presence works on any page they open.
   Comments stay on the entry: the other pages carry it with `data-comments="off"`, it answers `ready` there with `comments: false` and takes no Comment mode or pins, and a Comment written on such a page is on the whole page.
@@ -166,12 +196,15 @@ Each element of a batch's `events` is an object whose `k` names it.
 | `meta` | `name`, `version`, `base`, `page` | First in every key batch: the person's display name, the presented Version's id, the URL prefix that stands for the Version's files in the events, which the viewer replaces with its own copy's, and the path inside the Version of the page the person shows (`index.html`, `docs/about.html`). The dashboard writes `https://version.imprint.invalid/` in place of its frame's own prefix, which holds the Artifact origin's token, so the token never leaves the device. `base` stays that prefix on every page: rrweb writes the page's addresses out in full, so `https://version.imprint.invalid/logo.svg` names the Version's `logo.svg` from any page |
 | `rr` | `e` | One rrweb event, as rrweb 2.4.0's recorder emits it |
 | `where` | `heading`, `t` | The heading nearest the top of the person's view, for visitors who do not follow |
+| `place` | `page`, `spot`, `t` | Where the person is: `spot` (an `element` or `point` spot) is the content at the top of their view on `page`, which a visitor following in their own copy keeps at the top of theirs ([ADR 0426](adr/0426-presentation-followers-see-their-own-copy-at-the-persons-place.md)); at most every 100 ms |
+| `pointer` | `at` (`{page, spot}` or `null`), `t` | The spot of content under the person's mouse or pen, drawn over a visitor's own copy; `null` once it left the person's window; at most every 100 ms |
 | `annotation` | `id`, `op` (`add`, `remove`), `shape` (`callout`, `highlight`, `arrow`), `pin`, `to`, `text`, `t` | An Annotation; `pin` and the arrow's `to` are spots in the pin protocol's shape |
 | `chapter` | `title`, `t` | A Chapter starts |
 | `comment` | `id`, `op` (`add`, `hide`), `pin`, `label`, `author` (`person`, `visitor`), `name`, `text`, `t` | A Comment shown as a pin for everyone |
 | `end` | `reason` | The person stopped |
 
-A key batch carries `meta`, then rrweb's full snapshot, then every Annotation and Comment still shown on that page, the current Chapter and the latest `where`, so a visitor who joins needs nothing earlier.
+A key batch carries `meta`, then rrweb's full snapshot, then every Annotation and Comment still shown on that page, the current Chapter, the latest `where`, and the person's latest `place` and `pointer` on that page, so a visitor who joins needs nothing earlier.
+A Demo keeps neither `place` nor `pointer`: its player replays the person's own view, whose rrweb events carry both, and its save leaves them out without counting them as malformed.
 When the person moves to another page of the Version, that page's first full snapshot starts a key batch for it, which visitors replay as the page they now see.
 An Annotation belongs to the page it was made on, and Comments to the Version's entry page, whose text their spots are in: a key batch carries only its page's, and the events between key batches only those of the page shown.
 Times `t` are Unix milliseconds on the person's clock, as rrweb's own timestamps are.
@@ -202,6 +235,9 @@ The Version's relative links keep the person's moves between its pages under tha
 The recorder and the bridge go in one inline script after the pin tool, inside a function that keeps the recorder off the page's globals and out of sight of the page's module loaders; the content security policy stays the same.
 The bridge records with password inputs masked and canvases sampled about twice a second, and posts its events to the dashboard as pin-protocol-style messages `{imprint: "present", v: 1, key, type, ...}`, which `present.js` documents: which page of the Version it runs in, rrweb events in their order, each full snapshot as its Meta and FullSnapshot events, and the heading nearest the top of the view.
 It takes a full snapshot when the dashboard asks, and draws the person's Annotations in a layer of its own.
+It also tells the person's place, the element spot of the content at the top of their view in the middle across, past any fixed or sticky box, and their pointer, the element spot under their mouse or pen or `null` once it left the window, each when it changes and at most every 100 ms, the latest kept ([ADR 0426](adr/0426-presentation-followers-see-their-own-copy-at-the-persons-place.md)).
+A spot's path is cut to the pin protocol's 64 steps and 2048 characters, to the nearest ancestor that fits.
+The dashboard posts them as `place` and `pointer` events on the page shown, and every key batch carries the latest of each.
 The pin tool's layer and the bridge's are rrweb's blocked elements, recorded as empty boxes without attributes or contents.
 rrweb still watches the shadow roots inside them, so the bridge drops every change it reports there and gives the page's body as the target of a pointer over them: no pin, marker or Comment text of Imprint's reaches the recording.
 The dashboard takes the bridge's messages only from the Artifact frame's window and only with the Presentation's key, which a site outside the Version opened in the frame does not know, rebuilds them field by field, and replaces its frame's addresses, the presented folder's among them, in every event before it posts them (`meta.base` above).

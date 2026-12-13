@@ -16,7 +16,14 @@
  * dashboard draws them in a layer of its own above the frame, never in the
  * page, and asks the bridge only where a spot is (`locate`) and to scroll one
  * into view (`goto`): spots and numbers, never a name. None of it is in what
- * the dashboard posts. */
+ * the dashboard posts.
+ *
+ * The person's place and pointer (ADR 0426): the bridge also tells the spot
+ * of content at the top of the person's view and the one under their pointer,
+ * which the dashboard posts as `place` and `pointer` events, so that a visitor
+ * who follows in their own copy, laid out at their own size, is kept at the
+ * same content with the person's pointer drawn on it. A Demo keeps neither
+ * (`LIVE_ONLY_KINDS`). */
 
 import { readSpot, type PinSpot } from "./pin-protocol";
 
@@ -34,7 +41,11 @@ export type BridgeMessage =
   | { type: "snapshot"; events: RrEvent[] }
   | { type: "where"; heading: string }
   /** Where the spots of the dashboard's `locate` numbered `seq` are in the frame's view, those on this page. */
-  | { type: "located"; seq: number; at: Located[] };
+  | { type: "located"; seq: number; at: Located[] }
+  /** The person's place (ADR 0426): the spot of content at the top of their view. */
+  | { type: "place"; spot: PresenceSpot }
+  /** The spot under the person's pointer, null once it left the window. */
+  | { type: "pointer"; spot: PresenceSpot | null };
 
 /** A spot of a `locate` in the frame's view, in CSS pixels from its top left corner; `where` says whether that is
  * inside the view or past which of its edges. */
@@ -75,7 +86,16 @@ export type PresentEvent =
   | { k: "chapter"; title: string; t: number }
   | ({ k: "comment"; op: "add"; t: number } & ShownComment)
   | { k: "comment"; id: string; op: "hide"; t: number }
+  /** Where the person is (ADR 0426): the page of the Version and the spot of content at the top of their view, which
+   * a visitor following in their own copy keeps at the top of theirs. */
+  | { k: "place"; page: string; spot: PresenceSpot; t: number }
+  /** The person's pointer, drawn by its spot in a visitor's own copy; `at` null once it left the window. */
+  | { k: "pointer"; at: { page: string; spot: PresenceSpot } | null; t: number }
   | { k: "end"; reason: "stopped" };
+
+/** The events only a live Presentation needs: a Demo replays the person's view itself, whose rrweb events carry the
+ * scroll and the pointer, and keeps neither (ADR 0426). */
+export const LIVE_ONLY_KINDS: ReadonlySet<PresentEvent["k"]> = new Set(["place", "pointer"]);
 
 export type Batch = { key: boolean; events: PresentEvent[] };
 
@@ -253,9 +273,29 @@ export function readBridgeMessage(data: unknown, key: string): BridgeMessage | n
       const spots = at.map(readLocated);
       return spots.every((spot): spot is Located => spot !== null) ? { type: "located", seq, at: spots } : null;
     }
+    case "place": {
+      const spot = readContentSpot(message.spot);
+      return spot ? { type: "place", spot } : null;
+    }
+    case "pointer": {
+      if (message.spot === null) return { type: "pointer", spot: null };
+      const spot = readContentSpot(message.spot);
+      return spot ? { type: "pointer", spot } : null;
+    }
     default:
       return null;
   }
+}
+
+/** The longest path of an element spot a visitor's viewer takes (cmd/share/present.js `validPin`, as pin.js). */
+const MAX_SPOT_PATH = 2048;
+
+/** A spot of content the bridge found (the person's place or pointer), rebuilt: an element or a point, never a
+ * passage, its path within the pin protocol's limits; null otherwise. */
+function readContentSpot(value: unknown): PresenceSpot | null {
+  const spot = readSpot(value);
+  if (!spot || spot.type === "passage" || (spot.type === "element" && spot.path.length > MAX_SPOT_PATH)) return null;
+  return spot;
 }
 
 const positive = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;

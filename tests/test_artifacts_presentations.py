@@ -166,9 +166,13 @@ class PresentationTests(PresentationTestCase):
                 self.assertEqual(await relay.frame(), {'type': 'present', 'link': self.link})
                 _, queue = presentations.listen(self.state['id'], self.link)
 
+                # The person's place and pointer (ADR 0426) are sealed as posted, as every kind is.
+                spot = {'type': 'element', 'path': 'h1:nth-of-type(1)', 'x': 0.5, 'y': 0.1}
                 key_batch = [{'k': 'meta', 'name': 'Alex', 'version': self.created['version'],
-                              'base': 'https://version.imprint.invalid/'},
-                             {'k': 'rr', 'e': {'type': 4, 'data': {}, 'timestamp': 1}}]
+                              'base': 'https://version.imprint.invalid/', 'page': 'index.html'},
+                             {'k': 'rr', 'e': {'type': 4, 'data': {}, 'timestamp': 1}},
+                             {'k': 'place', 'page': 'index.html', 'spot': spot, 't': 2},
+                             {'k': 'pointer', 'at': {'page': 'index.html', 'spot': spot}, 't': 3}]
                 await presentations.post(self.state['id'], self.link, True, key_batch)
                 frames = await self.pieces(relay)
                 self.assertEqual([(f['key'], f['more']) for f in frames], [(True, False)])

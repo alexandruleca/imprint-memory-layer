@@ -26,6 +26,22 @@ const YEAR = {type: 'passage', quote: 'first year', prefix: 'Total for the ', su
 const CARD = {type: 'element', path: 'section:nth-of-type(2) > div:nth-of-type(1)', x: 0.6, y: 0.25};
 const TITLE = {type: 'element', path: 'header:nth-of-type(1) > h1:nth-of-type(1)', x: 0.2, y: 0.5};
 
+// exactView makes a context's visitors choose the Exact view, as the Exact
+// view button keeps it for the tab (ADR 0426): these checks are of the
+// replica. follow-checks.mjs checks following in the visitor's own copy.
+export function exactView(context) {
+  return context.addInitScript(() => {
+    if (/-p\./.test(location.hostname)) return;
+    let kept = null;
+    try {
+      kept = JSON.parse(sessionStorage.getItem('imprint-presence') || 'null');
+    } catch {
+      kept = null;
+    }
+    if (!kept || kept.exact === undefined) sessionStorage.setItem('imprint-presence', JSON.stringify({...kept, exact: true}));
+  });
+}
+
 export function findNode(node, id) {
   if (node.attributes && node.attributes.id === id) return node;
   for (const child of node.childNodes || []) {
@@ -134,6 +150,7 @@ export async function checkPresentations({browser, port, host, check, waitFor, o
   const strays = [];
   async function visit(name, viewport, route) {
     const context = await browser.newContext({viewport});
+    await exactView(context);
     context.on('request', (request) => {
       if (request.url().includes('version.imprint.invalid')) strays.push(request.url());
     });
@@ -349,6 +366,7 @@ export async function checkPresentations({browser, port, host, check, waitFor, o
   trouble.present();
   async function troubleVisit(setup) {
     const context = await browser.newContext({viewport: {width: 1024, height: 700}});
+    await exactView(context);
     if (setup) await setup(context);
     const page = await context.newPage();
     const sockets = [];

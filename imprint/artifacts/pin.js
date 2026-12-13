@@ -39,7 +39,8 @@
  *     Answer "located" with where each spot (as below) is, the same `seq`.
  *   {type: "track", on: boolean, limit}
  *     Presence (ADR 0425), which a Public link's viewer asks for while its
- *     visitor does not follow a Presentation: while on, the script reports
+ *     visitor sees their own copy during a Presentation, with Follow off or
+ *     following there (ADR 0426): while on, the script reports
  *     the pointer ("pointer"), pings ("ping"), a touch screen ("touch") and
  *     where on the page the visitor is ("where"). An Alt-click pings instead
  *     of reaching the page, and so does a long press on a touch screen.
@@ -48,6 +49,19 @@
  *   {type: "arm", on: boolean}
  *     While tracking: the next click or tap pings instead of reaching the
  *     page (the viewer's Ping button).
+ *   {type: "top", pin, smooth: boolean}
+ *     Following (ADR 0426), which a Public link's viewer asks for while its
+ *     visitor follows a Presentation in their own copy: scroll so the spot
+ *     `pin` (an element or a point) is at the top of the view, through every
+ *     box that scrolls around it; `smooth` glides there when it is less than
+ *     a view and a half away. The body counts as such a box when it scrolls
+ *     itself instead of the window (`html, body {height: 100%; overflow-x:
+ *     hidden}`). The spot is kept there as the page's layout changes (late
+ *     pictures, fonts, a resize) until the next "top", one with `pin` null,
+ *     the visitor's own wheel, touch, key or click, or a scroll of the view
+ *     this script did not make that takes the spot from the top (a
+ *     scrollbar dragged, the page's own script). A spot not on this page
+ *     leaves the view as it is.
  *
  * To the parent:
  *   {type: "ready", kind, seq, comments}
@@ -62,10 +76,12 @@
  *                                    are not on this page
  *   {type: "open", id}               the person clicked a pin
  *   {type: "escape"}                 the person pressed Escape in Comment mode
- *   {type: "located", seq, at: [{x, y} | null]}
+ *   {type: "located", seq, at: [{x, y, boxes} | null]}
  *                                    where each spot of a "locate" is, in the
- *                                    frame's viewport (CSS pixels); null for
- *                                    one not on this page
+ *                                    frame's viewport (CSS pixels), and the
+ *                                    boxes it covers ([{x, y, w, h}]: an
+ *                                    element's, a passage's lines, none for a
+ *                                    point); null for one not on this page
  *   While tracking:
  *   {type: "pointer", pin}           the mouse or pen pointer is over the spot
  *                                    `pin` (an element or a point, never a
@@ -136,6 +152,20 @@
   }
 
   // -- The text of the body, whitespace collapsed, with where each character came from --
+
+  // The last text read, until the body changes (the MutationObserver below drops it): locating a passage ten times
+  // a second reads the whole text once, and finds the passage once.
+  var textRead = null;
+  var watched = null;
+
+  function textMap() {
+    if (!watched || watched !== document.body) return readText();
+    if (!textRead) {
+      textRead = readText();
+      textRead.found = {};
+    }
+    return textRead;
+  }
 
   function readText() {
     var nodes = [];
@@ -231,7 +261,7 @@
     if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
     var range = selection.getRangeAt(0);
     if (!document.body.contains(range.commonAncestorContainer)) return null;
-    var map = readText();
+    var map = textMap();
     return passage(map, indexAt(map, range, 'start'), indexAt(map, range, 'end'));
   }
 
@@ -251,7 +281,7 @@
   function wordAt(x, y) {
     var caret = caretAt(x, y);
     if (!caret || !caret.node || caret.node.nodeType !== 3) return null;
-    var map = readText();
+    var map = textMap();
     var range = document.createRange();
     range.setStart(caret.node, Math.min(caret.offset, caret.node.nodeValue.length));
     var at = indexAt(map, range, 'start');
@@ -434,7 +464,9 @@
       if (!rect.width && !rect.height) return null;
       return { x: rect.left + pin.x * rect.width + scrollX, y: rect.top + pin.y * rect.height + scrollY, marks: [] };
     }
-    var start = findPassage(map.text, pin.quote, pin.prefix, pin.suffix);
+    var key = JSON.stringify([pin.quote, pin.prefix, pin.suffix]);
+    var start = map.found && key in map.found ? map.found[key] : findPassage(map.text, pin.quote, pin.prefix, pin.suffix);
+    if (map.found) map.found[key] = start;
     var range = start < 0 ? null : rangeOf(map, start, start + pin.quote.length);
     if (!range) return null;
     var rects = Array.prototype.slice.call(range.getClientRects()).filter(function (r) { return r.width || r.height; });
@@ -452,7 +484,7 @@
     if (!shown.length && !host) return;
     ensureLayer();
     Array.prototype.slice.call(root.querySelectorAll('.pin, .mark')).forEach(function (node) { node.remove(); });
-    var map = shown.some(function (item) { return item.pin.type === 'passage'; }) ? readText() : null;
+    var map = shown.some(function (item) { return item.pin.type === 'passage'; }) ? textMap() : null;
     var placed = [];
     var missing = [];
     shown.forEach(function (item) {
@@ -497,9 +529,14 @@
   function focus(id) {
     focused = id;
     var item = shown.filter(function (entry) { return entry.id === id; })[0];
-    if (item) {
-      var spot = where(item, item.pin.type === 'passage' ? readText() : null);
-      if (spot) window.scrollTo({ left: Math.max(0, spot.x - window.innerWidth / 2), top: Math.max(0, spot.y - window.innerHeight / 2) });
+    var find = function () { return item && where(item, item.pin.type === 'passage' ? textMap() : null); };
+    var spot = find();
+    if (spot) {
+      var element = item.pin.type === 'element' ? elementAt(item.pin.path) : item.pin.type === 'point' ? picture()
+        : spot.range.startContainer.parentElement;
+      if (element) scrollAround(element, find, 0.5, false);
+      var across = find();
+      if (across && !bodyScroller()) window.scrollTo({ left: Math.max(0, across.x - window.innerWidth / 2), top: window.scrollY });
     }
     draw();
   }
@@ -666,15 +703,133 @@
   window.addEventListener('scroll', whereSoon, { capture: true, passive: true });
   window.addEventListener('resize', whereSoon);
 
-  /** Where a spot is in the frame's viewport, or null. */
+  /** Where a spot is in the frame's viewport, with the boxes it covers, or null. */
   function locate(spots) {
-    var map = spots.some(function (spot) { return validPin(spot) && spot.type === 'passage'; }) ? readText() : null;
+    var map = spots.some(function (spot) { return validPin(spot) && spot.type === 'passage'; }) ? textMap() : null;
+    var round1 = function (value) { return Math.round(value * 10) / 10; };
     return spots.map(function (spot) {
       if (!validPin(spot)) return null;
       var found = where({ pin: spot }, map);
-      return found ? { x: Math.round((found.x - window.scrollX) * 10) / 10, y: Math.round((found.y - window.scrollY) * 10) / 10 } : null;
+      if (!found) return null;
+      // An element's own box; a passage's lines, as its marks are drawn.
+      var rect = spot.type === 'element' ? elementAt(spot.path).getBoundingClientRect() : null;
+      var boxes = rect ? [{ x: round1(rect.left), y: round1(rect.top), w: round1(rect.width), h: round1(rect.height) }]
+        : found.marks.map(function (box) {
+          return { x: round1(box.x - window.scrollX), y: round1(box.y - window.scrollY), w: round1(box.w), h: round1(box.h) };
+        });
+      return { x: round1(found.x - window.scrollX), y: round1(found.y - window.scrollY), boxes: boxes };
     });
   }
+
+  // -- Following (ADR 0426): the person's place kept at the top of the view --
+
+  var keeping = null;
+  var keepQueued = false;
+
+  function scrolls(box) {
+    var style = getComputedStyle(box);
+    return /(auto|scroll|overlay)/.test(style.overflowY) && box.scrollHeight > box.clientHeight + 1;
+  }
+
+  /** The body when it scrolls itself rather than the window: the root's overflow is not visible, so the body's is
+   * its own (`html, body {height: 100%; overflow-x: hidden}`), and its content overflows it. Null otherwise. */
+  function bodyScroller() {
+    var body = document.body;
+    if (!body || body === document.scrollingElement) return null;
+    var root = getComputedStyle(document.documentElement);
+    if (root.overflowX === 'visible' && root.overflowY === 'visible') return null;
+    return scrolls(body) ? body : null;
+  }
+
+  // The view's scroller: the body that scrolls itself, else the window (null).
+  function scrollTopOf(box) { return box ? box.scrollTop : window.scrollY; }
+
+  function scrollView(box, top, smooth) {
+    var target = box || window;
+    try {
+      target.scrollTo({ left: box ? box.scrollLeft : window.scrollX, top: top, behavior: smooth ? 'smooth' : 'instant' });
+    } catch (error) {
+      if (box) box.scrollTop = top;
+      else window.scrollTo(window.scrollX, top);
+    }
+  }
+
+  /** Scrolls every box around `element` that scrolls, the innermost first, then the view (the body that scrolls
+   * itself, else the window), so the point `find()` gives is `ahead` of the way down each (0: at the top, 0.5: in
+   * the middle). Gives the view's scroll it made, {box, from, to}, or null. */
+  function scrollAround(element, find, ahead, smooth) {
+    var inner = false;
+    for (var box = element.parentElement; box && box !== document.body && box !== document.documentElement; box = box.parentElement) {
+      if (!scrolls(box)) continue;
+      var at = find();
+      if (!at) return null;
+      box.scrollTop += at.y - window.scrollY - (box.getBoundingClientRect().top + box.clientTop) - box.clientHeight * ahead;
+      inner = true;
+    }
+    var spot = find();
+    if (!spot) return null;
+    var view = bodyScroller();
+    var from = scrollTopOf(view);
+    var height = view ? view.clientHeight : window.innerHeight;
+    var offset = view ? view.getBoundingClientRect().top + view.clientTop : 0;
+    var most = view ? view.scrollHeight - view.clientHeight : document.documentElement.scrollHeight - window.innerHeight;
+    var top = Math.min(Math.max(0, most), Math.max(0, from + spot.y - window.scrollY - offset - height * ahead));
+    if (Math.abs(top - from) < 1) return { box: view, from: from, to: from };
+    var glide = smooth && !inner && Math.abs(top - from) <= height * 1.5;
+    scrollView(view, top, glide);
+    return { box: view, from: from, to: glide ? top : scrollTopOf(view) };
+  }
+
+  // The view's last scroll this script made to keep the spot, to tell the visitor's own scrolls from it.
+  var kept = null;
+
+  /** Brings the spot to the top of the view, through every box that scrolls around it, the innermost first. */
+  function toTop(pin, smooth) {
+    var element = pin.type === 'element' ? elementAt(pin.path) : picture();
+    if (!element || !where({ pin: pin }, null)) return;
+    kept = scrollAround(element, function () { return where({ pin: pin }, null); }, 0, smooth);
+    if (kept) kept.since = Date.now();
+  }
+
+  /** The kept spot is at the top of the view, or below it with the view scrolled as far as it goes. */
+  function stillOnTop(view) {
+    var spot = where({ pin: keeping }, null);
+    if (!spot) return false;
+    var off = spot.y - window.scrollY - (view ? view.getBoundingClientRect().top + view.clientTop : 0);
+    var most = view ? view.scrollHeight - view.clientHeight : document.documentElement.scrollHeight - window.innerHeight;
+    return Math.abs(off) <= 4 || (off > 0 && scrollTopOf(view) >= most - 2);
+  }
+
+  // A scroll of the view this script did not make (a scrollbar dragged, which may come without a pointerdown, or
+  // the page's own script) ends the hold once it takes the spot from the top; one on the way to where this script
+  // scrolls, or the browser keeping the content in place as the page above it changes, does not.
+  document.addEventListener('scroll', function (event) {
+    if (!keeping || !kept) return;
+    var view = event.target === document ? null : event.target;
+    if (view !== kept.box) return;
+    var now = scrollTopOf(view);
+    if (Math.abs(now - kept.to) <= 2) {
+      kept.from = kept.to;
+      return;
+    }
+    var gliding = Date.now() - kept.since < 1500;
+    if (gliding && now >= Math.min(kept.from, kept.to) - 2 && now <= Math.max(kept.from, kept.to) + 2) return;
+    if (stillOnTop(view)) kept = { box: view, from: now, to: now, since: 0 };
+    else keeping = null;
+  }, { capture: true, passive: true });
+
+  function keepSoon() {
+    if (!keeping || keepQueued) return;
+    keepQueued = true;
+    var run = function () { keepQueued = false; if (keeping) toTop(keeping, false); };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+
+  // The visitor's own wheel, touch, key or click: the view is theirs until the next "top".
+  ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(function (type) {
+    document.addEventListener(type, function (event) { if (event.isTrusted) keeping = null; }, { capture: true, passive: true });
+  });
 
   window.addEventListener('message', function (event) {
     if (event.source !== window.parent || event.source === window) return;
@@ -687,6 +842,12 @@
     else if (data.type === 'track' && typeof data.on === 'boolean') {
       setTracking(data.on, typeof data.limit === 'number' && data.limit >= 0 && data.limit % 1 === 0 ? data.limit : 0);
     } else if (data.type === 'arm' && typeof data.on === 'boolean') setArmed(data.on);
+    else if (data.type === 'top' && (data.pin === null || (validPin(data.pin) && data.pin.type !== 'passage'))) {
+      keeping = data.pin && (data.pin.type === 'element' ? { type: 'element', path: data.pin.path, x: data.pin.x, y: data.pin.y }
+        : { type: 'point', x: data.pin.x, y: data.pin.y });
+      kept = null;
+      if (keeping) toTop(keeping, data.smooth === true);
+    }
     else if (data.type === 'locate' && typeof data.seq === 'number' && data.seq % 1 === 0 && Array.isArray(data.spots) &&
       data.spots.length <= 500) send('located', { seq: data.seq, at: locate(data.spots) });
     else if (data.type === 'pins' && Array.isArray(data.pins) && data.pins.length <= 500 && COMMENTS) {
@@ -701,16 +862,17 @@
     } else if (data.type === 'focus' && typeof data.id === 'string' && COMMENTS) focus(data.id);
   });
 
-  window.addEventListener('resize', redraw);
+  window.addEventListener('resize', function () { redraw(); keepSoon(); });
   document.addEventListener('scroll', redraw, true);
-  window.addEventListener('load', redraw);
-  if (window.ResizeObserver) new ResizeObserver(redraw).observe(document.documentElement);
+  window.addEventListener('load', function () { redraw(); keepSoon(); });
+  if (window.ResizeObserver) new ResizeObserver(function () { redraw(); keepSoon(); }).observe(document.documentElement);
   // Scripts that draw the page late (a Mermaid diagram, a chart) move the spots.
   if (window.MutationObserver) {
-    new MutationObserver(function () { if (shown.length) redraw(); })
+    new MutationObserver(function () { textRead = null; if (shown.length) redraw(); keepSoon(); })
       .observe(document.body, { childList: true, subtree: true, characterData: true });
+    watched = document.body;
   }
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(redraw);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { redraw(); keepSoon(); });
 
   // Exposed for tests of the matching only; the page reaches nothing else of the tool.
   window.__imprintPinMatch = findPassage;

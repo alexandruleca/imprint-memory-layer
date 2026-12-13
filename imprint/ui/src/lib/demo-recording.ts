@@ -11,7 +11,13 @@
  * kept, nor any after it, so what is saved always fits one request; the
  * presentation itself goes on. `tests/test_artifacts_demos.py` checks that
  * these numbers are the server's.
+ *
+ * The person's place and pointer (`place` and `pointer`, ADR 0426) are not
+ * kept: a Demo replays the person's own view, whose rrweb events carry the
+ * scroll and the pointer, so they would only take its room.
  */
+
+import { LIVE_ONLY_KINDS } from "./present-protocol";
 
 /** A Version holds 50 MB; 1 MB of it is kept for `demo.json`. */
 export const DEMO_LIMIT = 50 * 1024 * 1024 - 1024 * 1024;
@@ -68,9 +74,10 @@ export class DemoRecording {
     this.presented = presented;
   }
 
-  /** Keep a batch the dashboard posted, unless it would cross the limit; the usage after it. A batch
-   * without events (the Presentation's keepalive) holds nothing to keep. */
-  add(batch: DemoBatch): DemoUsage {
+  /** Keep a batch the dashboard posted, without its place and pointer, unless it would cross the limit; the usage
+   * after it. A batch without events (the Presentation's keepalive), or with only those, holds nothing to keep. */
+  add(posted: DemoBatch): DemoUsage {
+    const batch = { key: posted.key, events: posted.events.filter((event) => !LIVE_ONLY_KINDS.has((event as Timed).k as never)) };
     if (!batch.events.length) return this.usage();
     if (this.skipped) {
       this.skipped += 1;

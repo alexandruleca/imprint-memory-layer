@@ -14,7 +14,7 @@ import {createHash} from 'node:crypto';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {findNode, readReplica} from './present-checks.mjs';
+import {exactView, findNode, readReplica} from './present-checks.mjs';
 import {Device} from './present-device.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -95,6 +95,8 @@ export async function checkPresence({browser, port, host, check, waitFor, out, s
   const visitors = [];
   async function visit(label, viewport, {kept, touch, throttle} = {}) {
     const context = await browser.newContext({viewport, hasTouch: !!touch});
+    // These checks follow in the replica (the Exact view); follow-checks.mjs follows in the visitor's copy.
+    await exactView(context);
     // As a browser runs a long-hidden tab's timers about once a minute: the
     // viewer's 10-second hello timer never fires.
     if (throttle) {

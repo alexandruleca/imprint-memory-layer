@@ -22,6 +22,11 @@ const PLANS = `<!DOCTYPE html><html><head><title>Plans</title></head><body>
 <section><p>Basic</p><p>Pro</p></section>
 <a href="https://example.com/">Elsewhere</a>
 </body></html>`;
+// A page whose body scrolls rather than its window, as many pages make theirs.
+const LONG = `<!DOCTYPE html><html><head><title>Long</title>
+<style>html, body {height: 100%; overflow-x: hidden} body {margin: 0}</style></head><body>
+<h1>Long</h1><div style="height: 2400px"></div><p id="far">Down here</p><div style="height: 600px"></div>
+</body></html>`;
 const NOTES = `<!DOCTYPE html><html><head><title>Launch notes</title></head><body><main>
 <h1>Launch notes</h1>
 <p>We launch on <strong>Monday</strong> with the <em>new pricing</em> for teams.</p>
@@ -64,7 +69,7 @@ const NOTES_V1 = { id: 'n1', number: 1, kind: 'document', entry: 'notes.md' };
 
 /** One Artifact with its Comments, kept as the server would, and the origin
  * serving its Version with the pin tool when asked. */
-async function mockCommented(page: Page, artifact: ReturnType<typeof detail>, comments: Comment[]) {
+async function mockCommented(page: Page, artifact: ReturnType<typeof detail>, comments: Comment[], served?: string) {
   const state = { comments, posts: [] as { path: string; body: Record<string, unknown>; secret?: string }[], served: [] as string[], made: 0 };
   const versions = artifact.versions;
   const answer = (shown: string) => {
@@ -99,7 +104,7 @@ async function mockCommented(page: Page, artifact: ReturnType<typeof detail>, co
     const url = new URL(route.request().url());
     state.served.push(url.pathname + url.search);
     const version = versions.find(v => url.pathname.includes(`/${v.id}/`))!;
-    let html = version.kind === 'page' ? PLANS : NOTES;
+    let html = served ?? (version.kind === 'page' ? PLANS : NOTES);
     // As imprint/artifacts/origin.py adds it: inline, before the last </body>, only when asked.
     if (url.searchParams.has('pin')) {
       const at = html.toLowerCase().lastIndexOf('</body');
@@ -195,6 +200,24 @@ test('the person pins a Comment to an element of a page, sees its pin, resolves,
   await expect.poll(() => state.posts.at(-1)?.path).toBe('/C-mde1x/delete');
   await expect(panel(page).getByRole('listitem')).toHaveCount(0);
   await expect(drawn).toHaveCount(0);
+});
+
+test('showing a Comment brings its pin into view on a page whose body scrolls rather than its window', async ({ page }) => {
+  const far = { type: 'element' as const, path: 'p:nth-of-type(1)', x: 0.5, y: 0.5 };
+  await mockCommented(page, detail('A-plans', 'Pricing page', 'page', [PLANS_V3]),
+    [comment('C-far01', PLANS_V3, 'Down here', { pin: far, here: far, where: 'own' })], LONG);
+  await page.goto('/artifacts/?id=A-plans');
+  const frame = await framed(page);
+  await expect(frameOf(page).getByRole('button', { name: 'Comment 1' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Show Comment 1 on the page' }).click();
+  await expect.poll(() => frame.evaluate(() => document.body.scrollTop)).toBeGreaterThan(1000);
+  const seen = await frame.evaluate(() => {
+    const box = document.querySelector('#far')!.getBoundingClientRect();
+    return { top: box.top, bottom: box.bottom, view: innerHeight, window: scrollY };
+  });
+  expect(seen.window).toBe(0);
+  expect(seen.top).toBeGreaterThan(0);
+  expect(seen.bottom).toBeLessThan(seen.view);
 });
 
 test('on a document the person pins a passage they select or the word they click, and a Comment from v1 is carried to v2', async ({ page }) => {
