@@ -335,10 +335,25 @@
   const UNANSWERED = 6;
   // Batches kept for a replica still loading, after the key batch.
   const WAITING = 500;
+  // Broken channels in a row, with no batch handled between them, after
+  // which the visitor stays on their own copy: what breaks every time would
+  // otherwise ask the device for a key batch every few seconds.
+  const LOSSES = 3;
+
+  // inflates says whether this browser opens raw deflate, as every batch
+  // is: Chromium before 103 has DecompressionStream without 'deflate-raw'.
+  function inflates() {
+    try {
+      new DecompressionStream('deflate-raw');
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   function present(origin, linkId, linkKey, page) {
     const P = window.ImprintPresent;
-    if (!P || typeof WebSocket !== 'function' || typeof DecompressionStream !== 'function') return;
+    if (!P || typeof WebSocket !== 'function' || typeof DecompressionStream !== 'function' || !inflates()) return;
     const bar = document.getElementById('present');
     const whoText = document.getElementById('present-who');
     const chapterText = document.getElementById('present-chapter');
@@ -354,6 +369,7 @@
     let socket = null;
     let retry = null;
     let failures = 0;
+    let losses = 0;
     let answered = false;
     let over = false;
     let chain = Promise.resolve();
@@ -383,7 +399,9 @@
       page.inert = showReplica;
       bar.hidden = !presenting;
       if (!presenting) return;
-      whoText.textContent = catching ? `Catching up with ${someone()}…` : known ? `${someone()} is presenting` : 'Joining the presentation…';
+      // Without a replica the visitor is on their own copy, not joining.
+      const joining = !known && replica !== null;
+      whoText.textContent = catching ? `Catching up with ${someone()}…` : joining ? 'Joining the presentation…' : `${someone()} is presenting`;
       chapterText.textContent = chapter ? `Chapter: ${chapter}` : '';
       whereChip.hidden = following || !where;
       whereChip.textContent = where ? `${someone()} is at ${where}` : '';
@@ -404,6 +422,7 @@
       replica.title = 'What the person presenting sees';
       ready = false;
       reloaded = false;
+      losses = 0;
       replica.src = origin + '/.imprint/replica';
       stage.append(replica);
       // A visitor whose page origin still runs an older service worker gets
@@ -425,10 +444,21 @@
       waiting = [];
     }
 
+    // leave closes a replica that cannot follow here: the visitor keeps
+    // their own copy, and Follow tries again.
+    function leave() {
+      closeReplica();
+      following = false;
+      catching = false;
+      render();
+    }
+
     // forward gives the replica what it draws: the page, the person's name
     // and the Annotations, and the Comments' pins without their text or
     // names, which the viewer shows when a pin is opened.
     function forward(batch) {
+      // A replica that failed or was left takes nothing, and asks for nothing.
+      if (!replica) return;
       const events = [];
       for (const event of batch.events) {
         if (event.k === 'meta' || event.k === 'rr' || event.k === 'annotation') events.push(event);
@@ -454,8 +484,15 @@
     function handle(result) {
       if (!result) return;
       if (result.lost) {
-        catching = true;
         waiting = [];
+        // Without a replica there is nothing to catch up with.
+        if (!replica) return;
+        losses += 1;
+        if (losses >= LOSSES) {
+          leave();
+          return;
+        }
+        catching = true;
         post({type: 'drop', text: `Catching up with ${someone()}…`});
         render();
         reconnect();
@@ -463,6 +500,7 @@
       }
       if (!presenting) begin();
       failures = 0;
+      losses = 0;
       catching = false;
       if (result.key) comments.clear();
       for (const event of result.events) {
@@ -539,8 +577,11 @@
       if (!message || typeof message !== 'object') return;
       answered = true;
       if (message.type === 'state') {
-        if (message.presenting === true) begin();
-        else if (message.presenting === false) finish(null);
+        // In order with the frames and the end before it: the relay sends
+        // end, then state false, while a batch may still be being opened.
+        if (typeof message.presenting === 'boolean') {
+          chain = chain.then(() => (message.presenting ? begin() : finish(null)));
+        }
       } else if (message.type === 'frame') {
         chain = chain.then(() => opener.take(message)).then(handle, () => {});
       } else if (message.type === 'end') {
@@ -603,9 +644,7 @@
         queued.forEach(post);
       } else if (message.type === 'failed') {
         // The replica cannot run here: the visitor keeps their own copy.
-        closeReplica();
-        following = false;
-        render();
+        leave();
       } else if (message.type === 'open' && typeof message.id === 'string') {
         const comment = comments.get(message.id);
         if (!comment) return;
@@ -684,7 +723,8 @@
     let waited = false;
     while (response === null || response.status === 503) {
       if (response) {
-        show('offline');
+        // Once: a screen reader reads a new alert out again.
+        if (!waited) show('offline');
         waited = true;
         if (response.body) response.body.cancel().catch(() => {});
       }

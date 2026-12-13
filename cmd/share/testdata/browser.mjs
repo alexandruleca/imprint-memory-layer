@@ -374,6 +374,15 @@ try {
     const patient = await browser.newContext();
     await patient.addInitScript(() => {
       self.__imprintShareRetry = 500;
+      // Each alert a screen reader would read out again.
+      self.__imprintAlerts = 0;
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType === 1 && node.getAttribute('role') === 'alert') self.__imprintAlerts += 1;
+          }
+        }
+      }).observe(document, {childList: true, subtree: true});
     });
     const page = await patient.newPage();
     await page.goto(`http://${late.id}.${host}/#${secret('late key').toString('base64url')}`);
@@ -383,6 +392,8 @@ try {
     }, null, {timeout: 15000}).then((handle) => handle.jsonValue());
     await page.screenshot({path: join(out, 'state-offline-waiting.png')});
     await page.waitForTimeout(1500);
+    const alerts = await page.evaluate(() => self.__imprintAlerts);
+    check('the offline screen is shown once, not again at every ask', alerts === 1, `${alerts} alerts`);
     await late.announce(`ws://127.0.0.1:${port}/_share`);
     const opened = await waitFor('the page once its device is back', async () =>
       page.frames().find((f) => f.url() === `http://${late.id}-p.${host}/index.html`), 15000).catch(() => null);

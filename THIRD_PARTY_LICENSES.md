@@ -2,7 +2,7 @@
 
 Imprint is licensed under [Apache 2.0](LICENSE). This document lists third-party dependencies and their licenses.
 
-Most dependencies are installed by `uv`/`go mod` at user install time or downloaded at runtime (Qdrant binary, Python interpreter, embedding model weights). The **one component redistributed in binary form** inside every release archive is Astral's `uv` — see [Bundled Binaries](#bundled-binaries) below. This file is provided as a courtesy reference for license audits.
+Most dependencies are installed by `uv`/`go mod` at user install time or downloaded at runtime (Qdrant binary, Python interpreter, embedding model weights). Two third-party components are **redistributed in binary form**: rrweb's replayer, embedded in the `imprint` binary of every release and Docker image, the relay's included, and Astral's `uv`, inside every release archive — see [Bundled Binaries](#bundled-binaries) below. This file is provided as a courtesy reference for license audits.
 
 ## Go Dependencies
 
@@ -40,6 +40,38 @@ Split across [requirements/base.txt](requirements/base.txt), the CPU build of ON
 Document extractors (`pypdf`, `python-docx`, `python-pptx`, `openpyxl`, `ebooklib`, `striprtf`, `beautifulsoup4`, `httpx`, `trafilatura`), the FastAPI stack (`fastapi`, `uvicorn`), and OCR dependencies carry permissive licenses (MIT / BSD / Apache 2.0) — see each project's manifest for the exact terms. Transitive dependencies inherit their upstream licenses.
 
 ## Bundled Binaries
+
+Embedded in the `imprint` binary, and so in every release archive and installer and in both Docker images ([`Dockerfile`](Dockerfile), the relay's, and [`Dockerfile.imprint`](Dockerfile.imprint)); `imprint relay` serves it to a Public link's visitors who follow a Presentation ([ADR 0418](docs/adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md)):
+
+| Component | License | Source | Pinned via |
+|---|---|---|---|
+| rrweb's replayer, `@rrweb/replay` 2.4.0: its `dist/replay.umd.min.cjs` and `dist/style.min.css`, unchanged | MIT | https://github.com/rrweb-io/rrweb (npm `@rrweb/replay@2.4.0`) | [`cmd/share/vendor/rrweb/`](cmd/share/vendor/rrweb/), embedded by [`cmd/relay_share_replica.go`](cmd/relay_share_replica.go), which records the npm tarball's integrity; `cmd/relay_share_replica_test.go` checks the files' SHA-256 |
+
+Its licence is kept beside the files at [`cmd/share/vendor/rrweb/LICENSE`](cmd/share/vendor/rrweb/LICENSE) and reads:
+
+```text
+MIT License
+
+Copyright (c) 2018 Contributors (https://github.com/rrweb-io/rrweb/graphs/contributors)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 Shipped inside every `imprint-<os>-<arch>.{tar.gz,zip}` release archive at `bin/uv[.exe]`:
 
