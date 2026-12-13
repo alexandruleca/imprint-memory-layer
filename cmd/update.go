@@ -129,7 +129,7 @@ func Update(args []string, currentVersion string) {
 	case installWindowsSetup:
 		updateWithWindowsSetup(inst, target, currentVersion, flags.Yes)
 	case installMacPkg:
-		updateWithMacPkg(inst, target, currentVersion, flags.Yes)
+		updateWithMacPkg(inst, target, currentVersion, flags.Yes, lock)
 	default:
 		updateArchive(inst, target, currentVersion, flags.Yes, lock)
 	}
@@ -285,7 +285,7 @@ func updateArchive(inst installation, target *release.Release, currentVersion st
 	if err := runner.Run(binPath, "setup"); err != nil {
 		output.Warn("Setup returned error: " + err.Error())
 	}
-	restartUI(binPath)
+	restartUI(systemCommands, binPath)
 }
 
 // updateWithWindowsSetup hands over to the release's Inno Setup installer.
@@ -323,9 +323,9 @@ func updateWithWindowsSetup(inst installation, target *release.Release, currentV
 }
 
 // updateWithMacPkg opens the release's .pkg in Installer, which asks for
-// permission to replace the root-owned app bundle, then restarts a running
-// dashboard server with the installed binary.
-func updateWithMacPkg(inst installation, target *release.Release, currentVersion string, yes bool) {
+// permission to replace the root-owned app bundle, then finishes the update
+// as finishMacPkgUpdate describes. It holds lock until setup takes it.
+func updateWithMacPkg(inst installation, target *release.Release, currentVersion string, yes bool, lock *queuelock.Handle) {
 	asset, err := release.FindAsset(target, fmt.Sprintf("imprint-darwin-%s.pkg", runtime.GOARCH))
 	if err != nil {
 		output.Fail(err.Error())
@@ -352,12 +352,40 @@ func updateWithMacPkg(inst installation, target *release.Release, currentVersion
 	}
 
 	binPath := filepath.Join(inst.dir, "bin", "imprint")
-	installed, err := runner.RunCapture(binPath, "version")
-	if err != nil || strings.TrimSpace(strings.TrimPrefix(installed, "imprint ")) != target.TagName {
-		output.Fail("Installer closed without installing " + target.TagName)
+	if err := finishMacPkgUpdate(systemCommands, binPath, target.TagName, lock.Release); err != nil {
+		output.Fail(err.Error())
 	}
-	output.Success("Updated to " + target.TagName)
-	restartUI(binPath)
+}
+
+// commands runs programs for the update steps that tests replace.
+type commands struct {
+	run     func(name string, args ...string) error
+	capture func(name string, args ...string) (string, error)
+}
+
+var systemCommands = commands{run: runner.Run, capture: runner.RunCapture}
+
+// finishMacPkgUpdate checks that Installer put tag in place, then runs the new
+// binary's setup and restarts a running dashboard server. The .pkg replaces
+// only the app bundle: the venv in ~/.local/share/imprint keeps the previous
+// release's packages until setup installs this one's (MLX on Apple silicon),
+// as the install.sh route does. Setup takes the queue lock itself, so
+// releaseLock runs first. A failed setup stops before the restart, since the
+// new code would start without its packages.
+func finishMacPkgUpdate(cmds commands, binPath, tag string, releaseLock func()) error {
+	installed, err := cmds.capture(binPath, "version")
+	if err != nil || strings.TrimSpace(strings.TrimPrefix(installed, "imprint ")) != tag {
+		return fmt.Errorf("installer closed without installing %s", tag)
+	}
+	output.Success("Installed " + tag)
+	releaseLock()
+	output.Info("Running setup with the new binary...")
+	if err := cmds.run(binPath, "setup", "--non-interactive"); err != nil {
+		return fmt.Errorf("setup of %s failed: %v — run `imprint setup`, or quit and reopen Imprint, which runs it", tag, err)
+	}
+	output.Success("Updated to " + tag)
+	restartUI(cmds, binPath)
+	return nil
 }
 
 // downloadVerified downloads a release asset into dir and checks it against
@@ -376,9 +404,9 @@ func downloadVerified(target *release.Release, asset *release.ReleaseAsset, dir 
 
 // restartUI restarts the running dashboard server, whoever started it, so it
 // serves the installed code (ADR 0050). The installed binary does it.
-func restartUI(binPath string) {
+func restartUI(cmds commands, binPath string) {
 	output.Info("Restarting the dashboard server...")
-	if err := runner.Run(binPath, "ui", "restart"); err != nil {
+	if err := cmds.run(binPath, "ui", "restart"); err != nil {
 		output.Warn("Dashboard restart failed: " + err.Error() + " — close and reopen Imprint")
 	}
 }

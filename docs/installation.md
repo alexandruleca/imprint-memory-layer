@@ -278,7 +278,7 @@ Every download is verified against the release's `SHA256SUMS` before anything is
 | --- | --- |
 | `install.sh` / `install.ps1` | Replaces the install tree in place, re-runs `imprint setup` and restarts the running dashboard server. The previous files in `bin/` are kept as `bin/<name>.prev` for a manual rollback. |
 | Windows installer | Runs the new `setup.exe` silently while Imprint keeps running. After provisioning, it restarts the running dashboard server and reopens Imprint; your install profile (llama.cpp's build) and settings are kept. When the release replaces installed packages, setup first stops Imprint's MCP servers, so AI clients reconnect Imprint ([ADR 0084](adr/0084-setup-frees-the-runtime-before-replacing-its-files.md)). The installer log is `data/update-setup.log`; the dashboard follows it, shows it if the installer fails, and restarts its server itself if the installer's restart did not reach it ([ADR 0128](adr/0128-the-dashboard-follows-the-windows-installer-to-the-end.md)). |
-| macOS `.pkg` | Opens the new `.pkg` in Installer, which asks for your password, then restarts the running dashboard server. |
+| macOS `.pkg` | Opens the new `.pkg` in Installer, which asks for your password, then runs the new binary's `imprint setup --non-interactive`, which brings the environment in `~/.local/share/imprint` to the release's packages (MLX on Apple silicon), and restarts the running dashboard server. When setup fails, the update stops before the restart and says so; run `imprint setup`, or quit and reopen Imprint, which runs it. |
 | Docker | Pull the new image and recreate the container; the `/data` volume is kept. |
 | Source checkout | `git pull` and rebuild. |
 
