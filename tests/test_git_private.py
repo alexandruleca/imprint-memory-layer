@@ -138,6 +138,14 @@ class FolderTests(Repository):
         self.assertTrue(sh(self.repo, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'))
         self.assertEqual(self.folders(), [])
 
+    def test_each_module_imports_on_its_own(self):
+        """The symptom's kind is read by mending, which symptoms imports
+        through the loop: either may be imported first."""
+        for module in ('imprint.dispatch.symptoms', 'imprint.dispatch.mending', 'imprint.git_private'):
+            proc = subprocess.run([sys.executable, '-c', f'import {module}'], capture_output=True, text=True,
+                                  cwd=Path(__file__).resolve().parents[1])
+            self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+
     def test_the_check_runs_once_for_a_git_and_its_pass_is_kept(self):
         with patch.object(git_private, 'self_check', wraps=git_private.self_check) as check:
             git.result(str(self.repo), 'status', '--porcelain')
