@@ -664,13 +664,26 @@
 
   // The relay closes a socket past 20 frames in a second: a visitor sends at
   // most BUDGET in any WINDOW. Each kind keeps only its latest message
-  // waiting, and goes out at most every GAP ms; pings come at most every
-  // 2 seconds and are dropped, not delayed.
+  // waiting, which goes out once GAP ms have passed since the last of its
+  // kind, so the final state always arrives. The device keeps per visitor 10
+  // pointers in any second, 1 ping in any 2 seconds, 1 where in any 300 ms
+  // and 2 hellos in any second, dropping what comes faster: the gaps stay a
+  // margin above those, so jitter on the way does not bunch messages sent at
+  // the limit into a drop. Pings too soon are dropped here, not delayed.
+  //
+  // The relay also counts frames as they arrive, so frames bunched behind a
+  // stalled network count together: while more than HELD bytes wait in the
+  // socket, the pointer and where are held back (their latest kept) and
+  // checked again every RECHECK ms. Hellos, pings and a pointer's end (at
+  // null) still go.
   const BUDGET = 15;
   const WINDOW = 1000;
-  const GAP = {hello: 0, ping: 0, where: 300, pointer: 100};
-  const PING_GAP = 2000;
+  const PING_GAP = 2250;
+  const GAP = {hello: 550, ping: PING_GAP, where: 350, pointer: 125};
   const ORDER = ['hello', 'ping', 'where', 'pointer'];
+  const HELD = 2048;
+  const RECHECK = 100;
+  const holds = (message) => message.k === 'where' || (message.k === 'pointer' && message.at !== null);
 
   class Outbox {
     constructor(now = () => Date.now()) {
@@ -701,16 +714,22 @@
     }
 
     // next is {message} to send now, {wait} ms until one may go, or null
-    // when nothing waits.
-    next() {
+    // when nothing waits. socket, when given, is the WebSocket it goes on:
+    // its bufferedAmount says whether the network keeps up.
+    next(socket) {
       if (!this.pending.size) return null;
       const t = this.now();
       this.sent = this.sent.filter((at) => t - at < WINDOW);
       if (this.sent.length >= BUDGET) return {wait: WINDOW - (t - this.sent[0])};
+      const stalled = !!socket && socket.bufferedAmount > HELD;
       let wait = Infinity;
       for (const kind of ORDER) {
         const message = this.pending.get(kind);
         if (!message) continue;
+        if (stalled && holds(message)) {
+          wait = Math.min(wait, RECHECK);
+          continue;
+        }
         const due = (this.last.has(kind) ? this.last.get(kind) : -Infinity) + GAP[kind];
         if (due <= t) {
           this.pending.delete(kind);

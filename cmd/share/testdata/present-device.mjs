@@ -41,12 +41,12 @@ export function linkIdOf(proof) {
 }
 
 // sealBundle packs and seals files ({path: {type, text}}) as ADR 0412's
-// bundle.
-export async function sealBundle(key, title, files, expiresAt) {
+// bundle; a version turns the viewer's Comment tool on.
+export async function sealBundle(key, title, files, expiresAt, version) {
   const paths = Object.keys(files);
   const bodies = paths.map((path) => Buffer.from(files[path].text));
   const header = Buffer.from(JSON.stringify({
-    format: 1, title, kind: 'page', number: 1, entry: 'index.html', expires_at: expiresAt,
+    format: 1, title, kind: 'page', number: 1, entry: 'index.html', expires_at: expiresAt, ...(version ? {version} : {}),
     files: paths.map((path, i) => ({path, type: files[path].type, size: bodies[i].length,
       sha256: createHash('sha256').update(bodies[i]).digest('hex')})),
   }));
@@ -111,8 +111,9 @@ export const deflate = (batch) => deflateRawSync(Buffer.from(JSON.stringify(batc
 // A Device holds one presentation link. sink sends a frame object as the
 // device's /_share connection does; announce() connects it to a relay.
 export class Device {
-  constructor({linkKey, proof, files, title, expiresAt}) {
+  constructor({linkKey, proof, files, title, expiresAt, version}) {
     this.linkKey = linkKey;
+    this.version = version;
     this.proof = proof;
     this.id = linkIdOf(proof);
     this.files = files;
@@ -139,7 +140,7 @@ export class Device {
   }
 
   async announce(url) {
-    this.bundle = await sealBundle(this.linkKey, this.title, this.files, this.expiresAt);
+    this.bundle = await sealBundle(this.linkKey, this.title, this.files, this.expiresAt, this.version);
     this.key = await presentKey(this.linkKey);
     const socket = new WebSocket(url);
     socket.binaryType = 'arraybuffer';
@@ -241,7 +242,7 @@ export class Device {
       this.heard.push({from, error: String(error), length: String(data).length});
       return;
     }
-    this.heard.push({from, message, length: String(data).length});
+    this.heard.push({from, message, length: String(data).length, at: Date.now()});
     if (!this.presenting) return;
     const who = this.roster.get(from);
     if (message.k === 'hello') {

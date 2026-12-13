@@ -298,7 +298,8 @@
       if (message.type === 'ready') {
         if (waiting) {
           const transfer = waiting.map((file) => file.data);
-          // kind: the bootstrap adds the pin tool to the entry for it (ADR 0417).
+          // kind: the bootstrap adds the pin tool to the entry for it (ADR 0417),
+          // and to the other HTML pages for presence (ADR 0425).
           frame.contentWindow.postMessage({type: 'files', entry, files: waiting, expires, kind}, origin, transfer);
           waiting = null;
         } else {
@@ -465,6 +466,10 @@
     const outbox = new P.Outbox();
     let sealKey = null;
     let me = null;
+    // This tab's earlier numbers, from sockets since closed: the device may
+    // list them, and echo their pointer, until its next key batch, and they
+    // are never drawn or listed as someone else.
+    const former = new Set();
     let pumpTimer = null;
     let sealing = Promise.resolve();
     let helloTimer = null;
@@ -483,6 +488,17 @@
     const pings = new Map();
 
     const someone = () => name || 'The person who shared this';
+
+    // forgetMe ends this tab's number with its socket: from now on it is a
+    // former self, neither drawn nor listed.
+    function forgetMe() {
+      if (me === null) return;
+      former.add(me);
+      pointers.delete(me);
+      me = null;
+      render();
+      redraw();
+    }
 
     function render() {
       const showReplica = presenting && following && replica !== null;
@@ -535,12 +551,18 @@
       renameButton.hidden = !choices.asked;
       hideBox.checked = choices.hidden;
       othersBox.checked = choices.others;
-      peopleButton.textContent = roster.size ? `People (${roster.size})` : 'People';
+      const count = inRoster().length;
+      peopleButton.textContent = count ? `People (${count})` : 'People';
       renderList();
     }
 
+    // inRoster is who the device lists, without this tab's former numbers.
+    function inRoster() {
+      return [...roster.entries()].filter(([id]) => !former.has(id));
+    }
+
     function renderList() {
-      const items = [...roster.entries()].map(([id, who]) => {
+      const items = inRoster().map(([id, who]) => {
         const item = document.createElement('li');
         item.dataset.visitor = String(id);
         item.style.setProperty('--c', P.colourOf(id));
@@ -581,7 +603,7 @@
       pumpTimer = null;
       for (;;) {
         if (!canSend()) return;
-        const step = outbox.next();
+        const step = outbox.next(socket);
         if (!step) return;
         if (step.message === undefined) {
           pumpTimer = setTimeout(pump, Math.max(10, step.wait));
@@ -595,9 +617,20 @@
       }
     }
 
+    let helloAt = 0;
     function hello() {
-      share({k: 'hello', name: choices.name, following, hidden: choices.hidden, touch});
+      if (share({k: 'hello', name: choices.name, following, hidden: choices.hidden, touch})) helloAt = Date.now();
     }
+
+    // A tab hidden for minutes gets its timers run about once a minute,
+    // which would miss the device's 30 seconds: what the socket brings
+    // still wakes it, and so does being shown again.
+    function helloIfDue() {
+      if (helloTimer !== null && Date.now() - helloAt >= HELLO_EVERY) hello();
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && helloTimer !== null) hello();
+    });
 
     // sayWhere tells where the visitor is in their own copy, when it changed.
     let whereShared = '';
@@ -781,7 +814,7 @@
       const items = [];
       if (choices.others) {
         for (const [id, at] of pointers) {
-          if (id !== me && at) items.push({key: 'p' + id, id, at, ping: false});
+          if (id !== me && !former.has(id) && at) items.push({key: 'p' + id, id, at, ping: false});
         }
       }
       for (const [key, item] of pings) {
@@ -932,7 +965,7 @@
           }
           break;
         case 'ping':
-          if (event.id !== me) showPing(event.id, event.at);
+          if (event.id !== me && !former.has(event.id)) showPing(event.id, event.at);
           break;
         case 'follow':
           // Never followed by itself: the visitor chooses.
@@ -1097,6 +1130,7 @@
       roster.clear();
       pointers.clear();
       pings.clear();
+      former.clear();
       notice.hidden = true;
       card.hidden = true;
       askFollow.hidden = true;
@@ -1116,7 +1150,7 @@
         clearTimeout(retry);
         const ws = socket;
         socket = null;
-        me = null;
+        forgetMe();
         if (ws) ws.close(1000);
       }
       if (!presenting) return;
@@ -1152,7 +1186,9 @@
         // events name this visitor. Only a relay with presence sends it.
         if (Number.isInteger(message.id) && message.id >= 1 && message.id <= 2147483647) {
           me = message.id;
+          former.delete(me);
           joined();
+          render();
         }
       } else if (message.type === 'state') {
         // In order with the frames and the end before it: the relay sends
@@ -1178,15 +1214,17 @@
         return;
       }
       socket = ws;
-      me = null;
+      forgetMe();
       opener.reset();
       ws.addEventListener('message', (event) => {
-        if (socket === ws && typeof event.data === 'string') receive(event.data);
+        if (socket !== ws || typeof event.data !== 'string') return;
+        receive(event.data);
+        helloIfDue();
       });
       ws.addEventListener('close', (event) => {
         if (socket !== ws) return;
         socket = null;
-        me = null;
+        forgetMe();
         opener.reset();
         // 1012: the relay restarts; 1013: this visitor fell a queue behind.
         // Both come back to a fresh key batch.
@@ -1208,7 +1246,7 @@
     function reconnect() {
       const ws = socket;
       socket = null;
-      me = null;
+      forgetMe();
       if (ws) ws.close(1000);
       later(true);
     }

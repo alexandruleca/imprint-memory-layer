@@ -4,9 +4,11 @@
 // lets the visitor pin a Comment to a spot of the page, or to the whole page,
 // and send it to the person who shared it. The pin tool (pin.js, which the
 // bootstrap adds to the page's entry) takes the spot in the frame and draws
-// the pins; this script runs on the viewer's origin, holds the link's key,
-// and takes the pin tool's messages from the page's frame alone. The frame is
-// never given a Comment's text.
+// the pins. The other HTML pages carry it for presence only, and say so
+// (`comments: false`): a Comment written there is on the whole page, and no
+// pin is drawn there. This script runs on the viewer's origin, holds the
+// link's key, and takes the pin tool's messages from the page's frame alone.
+// The frame is never given a Comment's text.
 //
 // A Comment is sealed here under HKDF-SHA256(link key, info
 // 'imprint-comment-v1') with AES-256-GCM, a 12-byte random nonce and the
@@ -272,7 +274,7 @@
     function begin() {
       rememberText();
       if (typeof kept.name !== 'string' || !kept.name.trim()) return askName(begin);
-      if (!pinReady) return write(null); // the pin tool does not run in this page: the whole page
+      if (!pinReady) return write(null); // no pin tool for Comments in this page: the whole page
       return pick();
     }
 
@@ -420,7 +422,9 @@
       if (!data || typeof data !== 'object' || data.imprint !== 'pin' || data.v !== 1) return;
       if (data.type === 'ready') {
         // Each time the entry loads, it starts without pins or Comment mode.
-        pinReady = true;
+        // Another page takes no Comments: one written there is on the whole page.
+        pinReady = data.comments !== false;
+        if (!pinReady) return;
         if (picking) tell({type: 'mode', on: true});
         drawPins();
       } else if (data.type === 'spot' && picking && validSpot(data.pin)) {

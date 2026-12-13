@@ -272,7 +272,26 @@ test('presence events are kept only in the contract\'s shapes', () => {
     {k: 'meta', name: 'Alex', version: 'v', base: 'https://version.imprint.invalid/', page: 'docs/a.html'});
 });
 
-test('the Outbox keeps the relay\'s pace: pointers at most 10 a second and only on movement, pings every 2 seconds', () => {
+// The device's windows per visitor (imprint/artifacts/presence.py LIMITS):
+// 10 pointers in any second, 1 ping in any 2 seconds, 1 where in any 300 ms,
+// 2 hellos in any second. The viewer keeps a margin above each.
+const GAPS = {pointer: 125, where: 350, ping: 2250, hello: 550};
+const DEVICE = {pointer: [10, 1000], where: [1, 300], ping: [1, 2000], hello: [2, 1000]};
+
+// keepsApart says whether the times of one kind keep its gap and fit the
+// device's window.
+function keepsApart(kind, times) {
+  for (let i = 1; i < times.length; i++) {
+    if (times[i] - times[i - 1] < GAPS[kind]) return `${kind} ${times[i - 1]} then ${times[i]}`;
+  }
+  const [count, window] = DEVICE[kind];
+  for (const t of times) {
+    if (times.filter((u) => u >= t && u < t + window).length > count) return `${kind}: more than ${count} in ${window} ms at ${t}`;
+  }
+  return '';
+}
+
+test('the Outbox paces each kind a margin above the device\'s windows, pointers only on movement', () => {
   let now = 0;
   const box = new P.Outbox(() => now);
   const sent = [];
@@ -284,45 +303,127 @@ test('the Outbox keeps the relay\'s pace: pointers at most 10 a second and only 
     }
   };
   const at = (x) => ({page: 'index.html', spot: {type: 'point', x, y: 0.5}});
-  // 100 moves in a second go out as at most 10 pointers in any second.
+  // 100 moves in a second go out at least 125 ms apart.
   for (let i = 0; i < 100; i++) {
     box.put({k: 'pointer', at: at(i / 100)});
     drain();
     now += 10;
   }
   drain();
-  assert.ok(when.length >= 9 && when.every((t) => when.filter((u) => u >= t && u < t + 1000).length <= 10), when.join(' '));
+  assert.equal(keepsApart('pointer', when), '');
+  assert.ok(when.length >= 7, when.join(' '));
   now += 200;
   drain();
   assert.deepEqual(sent.at(-1), {k: 'pointer', at: at(0.99)}, 'the latest position is kept and sent');
   // A pointer that did not move is not sent again.
   now += 1000;
   assert.equal(box.put({k: 'pointer', at: at(0.99)}), false);
-  // Pings: one every 2 seconds, the rest dropped.
+  // Pings: one every 2.25 seconds, the rest dropped.
   assert.equal(box.put({k: 'ping', at: at(0.1)}), true);
   assert.equal(box.put({k: 'ping', at: at(0.2)}), false);
-  now += 1999;
+  now += 2249;
   assert.equal(box.put({k: 'ping', at: at(0.3)}), false);
   now += 1;
   assert.equal(box.put({k: 'ping', at: at(0.4)}), true);
-  // Never more than 15 frames in any second, whatever is asked.
+  // Never more than 15 frames in any second, whatever is asked, and each
+  // kind apart by its gap.
   const times = [];
+  const kinds = {hello: [], where: [], pointer: [], ping: []};
   const busy = new P.Outbox(() => now);
   for (let i = 0; i < 3000; i++) {
     busy.put({k: 'hello', name: String(i), following: true, hidden: false, touch: false});
     busy.put({k: 'where', page: 'index.html', heading: String(i)});
     busy.put({k: 'pointer', at: at((i % 1000) / 1000)});
     if (i % 7 === 0) busy.put({k: 'ping', at: at(0.5)});
-    for (let step = busy.next(); step && step.message; step = busy.next()) times.push(now);
+    for (let step = busy.next(); step && step.message; step = busy.next()) {
+      times.push(now);
+      kinds[step.message.k].push(now);
+    }
     now += 1;
   }
   for (let i = 0; i < times.length; i++) {
     assert.ok(times.filter((t) => t >= times[i] && t < times[i] + 1000).length <= 15, `at ${times[i]}`);
   }
+  for (const [kind, list] of Object.entries(kinds)) {
+    assert.equal(keepsApart(kind, list), '');
+    assert.ok(list.length >= 1, kind);
+  }
   assert.ok(times.length >= 40, String(times.length));
+  // The latest of each kind still goes once its gap has passed: the device
+  // ends with the visitor's final state.
+  const last = new P.Outbox(() => now);
+  const went = [];
+  const flush = () => {
+    for (let step = last.next(); step && step.message; step = last.next()) went.push({t: now, message: step.message});
+  };
+  const start = now;
+  for (const heading of ['A', 'B', 'C']) {
+    last.put({k: 'hello', name: heading, following: true, hidden: false, touch: false});
+    last.put({k: 'where', page: 'index.html', heading});
+    flush();
+    now += 20;
+  }
+  for (let i = 0; i < 100; i++) {
+    flush();
+    now += 10;
+  }
+  const hellos = went.filter((w) => w.message.k === 'hello');
+  const wheres = went.filter((w) => w.message.k === 'where');
+  assert.deepEqual(hellos.map((w) => [w.t - start, w.message.name]), [[0, 'A'], [550, 'C']]);
+  assert.deepEqual(wheres.map((w) => [w.t - start, w.message.heading]), [[0, 'A'], [350, 'C']]);
   // A new connection starts afresh: the same pointer goes again.
   box.clear();
   assert.equal(box.put({k: 'pointer', at: at(0.99)}), true);
+});
+
+test('while the socket is stalled the Outbox holds the pointer and where, keeping their latest; hellos, pings and a pointer\'s end go', () => {
+  let now = 0;
+  const box = new P.Outbox(() => now);
+  const socket = {bufferedAmount: 0};
+  const at = (x) => ({page: 'index.html', spot: {type: 'point', x, y: 0.5}});
+  const drain = () => {
+    const out = [];
+    for (let step = box.next(socket); step && step.message; step = box.next(socket)) out.push(step.message);
+    return out;
+  };
+  box.put({k: 'pointer', at: at(0.1)});
+  assert.deepEqual(drain(), [{k: 'pointer', at: at(0.1)}]);
+  // A small backlog is the network keeping up: nothing is held.
+  socket.bufferedAmount = 2048;
+  now += 200;
+  box.put({k: 'pointer', at: at(0.2)});
+  assert.deepEqual(drain(), [{k: 'pointer', at: at(0.2)}]);
+  // Stalled: pointers and where wait, the latest of each kept, and the
+  // Outbox says when to look again.
+  socket.bufferedAmount = 2049;
+  for (let i = 3; i <= 9; i++) {
+    now += 200;
+    box.put({k: 'pointer', at: at(i / 10)});
+    box.put({k: 'where', page: 'index.html', heading: `H${i}`});
+    assert.deepEqual(drain(), []);
+  }
+  const step = box.next(socket);
+  assert.ok(step && step.message === undefined && step.wait > 0 && step.wait <= 100, JSON.stringify(step));
+  // Hellos and pings still go.
+  box.put({k: 'hello', name: 'Ana', following: true, hidden: false, touch: false});
+  box.put({k: 'ping', at: at(0.5)});
+  assert.deepEqual(drain().map((m) => m.k), ['hello', 'ping']);
+  // Drained: the latest pointer and where go, once each.
+  socket.bufferedAmount = 0;
+  now += 10;
+  assert.deepEqual(drain(), [{k: 'where', page: 'index.html', heading: 'H9'}, {k: 'pointer', at: at(0.9)}]);
+  assert.equal(box.next(socket), null);
+  // A pointer's end goes even while stalled, and replaces a held pointer.
+  socket.bufferedAmount = 100000;
+  now += 200;
+  box.put({k: 'pointer', at: at(0.4)});
+  assert.deepEqual(drain(), []);
+  box.put({k: 'pointer', at: null});
+  assert.deepEqual(drain(), [{k: 'pointer', at: null}]);
+  // Without a socket nothing is held.
+  now += 200;
+  box.put({k: 'pointer', at: at(0.7)});
+  assert.deepEqual(box.next().message, {k: 'pointer', at: at(0.7)});
 });
 
 test('a spot out of view is a tag at the edge nearest it, and colours follow the id', () => {

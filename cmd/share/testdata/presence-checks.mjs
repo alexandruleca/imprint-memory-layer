@@ -5,7 +5,9 @@
 // follow events. Visitors in Chromium give their names, point and ping while
 // following and on their own copy, hide their pointer, switch others' off, on
 // a touch screen too, and see each other drawn in the viewer's own layer,
-// never inside the page's frames.
+// never inside the page's frames. A second page of the Version shows the pin
+// tool reporting presence there without taking Comments; a reconnect and a
+// tab whose timers are held back show the viewer's own number and hellos.
 
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -22,6 +24,19 @@ const secret = (label) => createHash('sha256').update(`imprint share browser tes
 const COLOURS = ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#65a30d'];
 const ENVELOPE = '{"type":"presence","data":""}'.length;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const VERSION = 'v-demo0';
+// A second page of the Version, whose title has the entry's title's path, so
+// a Comment pinned on the entry's title would land on it too if drawn there.
+const ABOUT = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>About</title><link rel="stylesheet" href="../style.css"></head>
+<body>
+<header class="top"><h1>About the launch</h1></header>
+<section id="team"><h2>Team</h2><p id="who">Three people run the launch, one week at a time.</p></section>
+<div style="height: 1200px"></div>
+</body>
+</html>
+`;
 
 // What the viewer's layer draws: each pointer or ping, whose, how it was
 // placed and where it is going, in the viewer's pixels.
@@ -41,9 +56,9 @@ function readLayer() {
 }
 
 export async function checkPresence({browser, port, host, check, waitFor, out, status}) {
-  const files = recording.files;
+  const files = {...recording.files, 'docs/about.html': {type: 'text/html', text: ABOUT}};
   const hub = new Device({linkKey: secret('presence key'), proof: secret('presence proof'), files,
-    title: 'Presence', expiresAt: Math.floor(Date.now() / 1000) + 86400});
+    title: 'Presence', expiresAt: Math.floor(Date.now() / 1000) + 86400, version: VERSION});
   await hub.announce(`ws://127.0.0.1:${port}/_share`);
   await waitFor('the presence link', async () => (await status(`${hub.id}.${host}`, '/bundle')) === 200);
   const viewerURL = `http://${hub.id}.${host}/#${Buffer.from(secret('presence key')).toString('base64url')}`;
@@ -64,15 +79,31 @@ export async function checkPresence({browser, port, host, check, waitFor, out, s
     await hub.send([{k: 'rr', e: {type: 3, data: {source: 1, positions: [{x: last.x, y: last.y, id: total.id, timeOffset: 0}]},
       timestamp: now() + 50}}]);
   };
+  // holdKey holds back the key batches a joining visitor asks for; keysSent
+  // counts those sent.
+  let holdKey = 0;
+  let keysSent = 0;
   hub.onSnapshot = () => {
-    sendKey().catch((error) => console.log('hub:', error));
+    setTimeout(() => {
+      keysSent += 1;
+      sendKey().catch((error) => console.log('hub:', error));
+    }, holdKey);
   };
   hub.present();
   await sendKey();
 
   const visitors = [];
-  async function visit(label, viewport, {kept, touch} = {}) {
+  async function visit(label, viewport, {kept, touch, throttle} = {}) {
     const context = await browser.newContext({viewport, hasTouch: !!touch});
+    // As a browser runs a long-hidden tab's timers about once a minute: the
+    // viewer's 10-second hello timer never fires.
+    if (throttle) {
+      await context.addInitScript(() => {
+        if (/-p\./.test(location.hostname)) return;
+        const every = window.setInterval;
+        window.setInterval = (fn, ms, ...rest) => (ms >= 10000 ? every(() => {}, 2 ** 31 - 1) : every(fn, ms, ...rest));
+      });
+    }
     // The Comment tool's store on the viewer's origin, as an earlier Comment left it.
     if (kept) {
       await context.addInitScript((kept) => {
@@ -129,6 +160,22 @@ export async function checkPresence({browser, port, host, check, waitFor, out, s
     const box = await (await own(visitor).$(selector)).boundingBox();
     return {x: box.x + box.width / 2, y: box.y + box.height / 2};
   }
+  // The labels of the Comment pins the pin tool draws in a frame.
+  const pinsIn = (frame) => frame.evaluate(() => {
+    const host = document.querySelector('[data-imprint-pins]');
+    return host ? [...host.shadowRoot.querySelectorAll('.pin')].map((pin) => pin.textContent) : [];
+  });
+  // The heading nearest the top of a frame's view, as the bridge finds the person's.
+  const nearestHeading = (frame) => frame.evaluate(() => {
+    let above = null;
+    let below = null;
+    for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+      const rect = heading.getBoundingClientRect();
+      if (rect.top <= window.innerHeight / 3) above = heading;
+      else if (!below) below = heading;
+    }
+    return (above || below).textContent.trim();
+  });
   const heardFrom = (id, k) => hub.heard.filter((h) => h.from === id && h.message && (!k || h.message.k === k));
   const idOf = (shown) => [...hub.roster.entries()].find(([, who]) => who.shown === shown)?.[0];
   const listOf = (visitor) => visitor.page.$$eval('#present-list li', (items) => items.map((item) => ({
@@ -137,7 +184,10 @@ export async function checkPresence({browser, port, host, check, waitFor, out, s
   try {
     // 1. Joining: the name is asked, offering the one kept for Comments;
     // the hello on joining makes the visitor Visitor 1 until they answer.
-    const ana = await visit('Ana', {width: 1280, height: 800}, {kept: {name: 'Ana Quill', visitor: 'abcdefghij'}});
+    // Ana has a Comment of her own pinned to the entry's title.
+    const titlePin = {type: 'element', path: 'header:nth-of-type(1) > h1:nth-of-type(1)', x: 0.5, y: 0.5};
+    const ana = await visit('Ana', {width: 1280, height: 800}, {kept: {name: 'Ana Quill', visitor: 'abcdefghij',
+      comments: [{version: VERSION, text: 'A clearer title?', pin: titlePin, at: new Date().toISOString()}]}});
     const prompt = await waitFor('the name prompt', async () => ana.page.evaluate(() => {
       const input = document.getElementById('presence-name');
       return input && input.offsetParent !== null && !document.getElementById('presence').hidden
@@ -301,17 +351,8 @@ export async function checkPresence({browser, port, host, check, waitFor, out, s
 
     // Where they are follows their scroll, at most every 300 ms: the heading
     // nearest the top of their view, as the bridge finds the person's.
-    const nearest = await own(bob).evaluate(() => {
-      window.scrollTo(0, document.documentElement.scrollHeight);
-      let above = null;
-      let below = null;
-      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-        const rect = heading.getBoundingClientRect();
-        if (rect.top <= window.innerHeight / 3) above = heading;
-        else if (!below) below = heading;
-      }
-      return (above || below).textContent.trim();
-    });
+    await own(bob).evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const nearest = await nearestHeading(own(bob));
     const moved = await waitFor('Bob\'s new heading', async () => hub.roster.get(bobId)?.where?.heading === nearest, 10000)
       .catch(() => false);
     check('where the visitor is goes again when their heading changes', moved && nearest !== bobWhere.heading,
@@ -415,8 +456,57 @@ export async function checkPresence({browser, port, host, check, waitFor, out, s
     check('on a touch screen a long press pings, the hello says touch, and no pointer goes',
       taraId !== null && longPress && /^section:nth-of-type\(2\) > div:nth-of-type\(1\)/.test(longPress.message.at.spot.path) &&
       touched !== -1 && taraHeard.slice(touched).every((m) => m.k !== 'pointer' || m.at === null) &&
-      taraHeard.slice(touched).filter((m) => m.k === 'ping').length === 1,
+      taraHeard.filter((m) => m.k === 'ping').length === 1,
       JSON.stringify({ping: longPress?.message, heard: taraHeard}));
+
+    // 8b. Another page of the Version: with Follow off, the pin tool there
+    // reports the pointer and where the visitor is, but takes no Comments:
+    // the visitor's pin is not drawn there, and a Comment written there is
+    // on the whole page.
+    await ana.page.click('#present-follow');
+    const anaOff = await waitFor('Ana not following', async () => {
+      const who = hub.roster.get(anaId);
+      return who && !who.following && who.where && who.where.page === 'index.html' ? who : null;
+    }, 10000).catch(() => null);
+    const entryPins = await waitFor('Ana\'s pin on the entry', async () => {
+      const found = await pinsIn(own(ana));
+      return found.length ? found : null;
+    }, 10000).catch(() => []);
+    await own(ana).evaluate(() => location.assign('/docs/about.html'));
+    const about = await waitFor('Ana\'s second page', async () =>
+      ana.page.frames().find((f) => f.url() === `${pageOrigin}/docs/about.html`), 15000);
+    await about.waitForFunction(() => window.__imprintPin === true, null, {timeout: 15000}).catch(() => null);
+    const aboutHeading = await nearestHeading(about);
+    const anaAbout = await waitFor('where Ana is on the second page', async () => {
+      const where = hub.roster.get(anaId)?.where;
+      return where && where.page === 'docs/about.html' ? where : null;
+    }, 10000).catch(() => hub.roster.get(anaId)?.where);
+    const whoBox = await (await about.$('#who')).boundingBox();
+    const aboutBefore = heardFrom(anaId, 'pointer').length;
+    await ana.page.mouse.move(whoBox.x + 5, whoBox.y + whoBox.height / 2);
+    await ana.page.mouse.move(whoBox.x + whoBox.width / 2, whoBox.y + whoBox.height / 2, {steps: 4});
+    const aboutAt = await waitFor('Ana\'s pointer on the second page', async () => {
+      const at = heardFrom(anaId, 'pointer').slice(aboutBefore).at(-1)?.message.at;
+      return at && at.page === 'docs/about.html' && /p:nth-of-type\(1\)$/.test(at.spot.path) &&
+        Math.abs(at.spot.x - 0.5) < 0.05 ? at : null;
+    }, 10000).catch(() => heardFrom(anaId, 'pointer').slice(aboutBefore).at(-1)?.message.at);
+    await wait(500);
+    const bobSeesAna = (await drawn(bob)).filter((d) => d.visitor === anaId && d.kind === 'pointer');
+    check('on another page of their copy a visitor who does not follow sends their pointer and where they are',
+      anaOff && anaAbout && anaAbout.heading === aboutHeading && aboutAt && aboutAt.page === 'docs/about.html' &&
+      aboutAt.spot.path === 'section:nth-of-type(1) > p:nth-of-type(1)' && aboutAt.view === undefined && !bobSeesAna.length,
+      JSON.stringify({where: anaAbout, want: aboutHeading, at: aboutAt, bobSeesAna}));
+    const aboutPins = await pinsIn(about);
+    await ana.page.click('#ic-comment');
+    const whole = await waitFor('a Comment on the second page', async () => (await ana.page.isVisible('#ic-text')) || null, 5000)
+      .catch(() => false);
+    const picking = await ana.page.isVisible('#ic-whole');
+    const panel = await ana.page.textContent('#ic-panel');
+    await ana.page.screenshot({path: join(out, 'presence-other-page.png')});
+    check('there the visitor\'s Comment pin is not drawn, and a Comment written there is on the whole page',
+      entryPins.join() === '1' && aboutPins.length === 0 && whole === true && !picking && /On the whole page\./.test(panel),
+      JSON.stringify({entryPins, aboutPins, whole, picking}));
+    await ana.page.click('#ic-panel .ic-close');
 
     // 9. Nothing of presence reaches the page's frames: no name was posted
     // into them, the spots to find came without whose they are, and no
@@ -453,6 +543,87 @@ export async function checkPresence({browser, port, host, check, waitFor, out, s
       return items.some((i) => i.visitor === bobId) ? null : items;
     }, 10000).catch(() => null);
     check('a visitor who leaves goes from everyone\'s list', left && left.some((i) => i.visitor === taraId), JSON.stringify(left));
+
+    // 11. A reconnect: until its next key batch, what the visitor last heard
+    // still lists their former number, with their own pointer under it, and
+    // a device that has not yet heard that the old connection closed (as
+    // over several relay instances) lists it in that key batch too. The
+    // visitor never sees that former self, drawn or listed.
+    await ana.page.click('#present-follow');
+    await waitFor('Ana following again', async () => hub.roster.get(anaId)?.following === true, 10000).catch(() => null);
+    const anaCardAgain = await replicaPoint(ana, 'card');
+    await ana.page.mouse.move(anaCardAgain.x - 30, anaCardAgain.y, {steps: 2});
+    await ana.page.mouse.move(anaCardAgain.x, anaCardAgain.y, {steps: 3});
+    const echoed = await waitFor('Ana\'s pointer on the replica at the device', async () => {
+      const at = hub.pointers.get(anaId);
+      return at && at.view ? at : null;
+    }, 10000).catch(() => null);
+    await wait(500); // the device's pointers, hers among them, reach her
+    holdKey = 4000;
+    const keysBefore = keysSent;
+    const gone = hub.gone;
+    hub.gone = () => {};
+    // A gap in the counters: every visitor drops the channel and reconnects.
+    hub.sending = hub.sending.then(() => {
+      hub.state.counter += 1;
+    });
+    await hub.send(hub.presenceEvents());
+    const anaAgainId = await waitFor('Ana back under a new number', async () => [...hub.roster.entries()]
+      .find(([id, who]) => who.shown === 'Ana Quill' && id !== anaId)?.[0], 15000).catch(() => null);
+    await wait(400);
+    const ghostLayer = await drawn(ana);
+    const ghostList = await listOf(ana);
+    const held = keysSent === keysBefore;
+    holdKey = 0;
+    check('after a reconnect, before the next key batch, a visitor never sees their former self drawn or listed',
+      echoed && anaAgainId !== null && held && !ghostLayer.some((d) => d.visitor === anaId) &&
+      !ghostList.some((i) => i.visitor === anaId), JSON.stringify({anaAgainId, held, ghostLayer, ghostList}));
+    const back = await waitFor('Ana listed under her new number', async () => {
+      const items = await listOf(ana);
+      return items.some((i) => i.visitor === anaAgainId && i.text === 'Ana Quill (you) following') ? items : null;
+    }, 15000).catch(async () => listOf(ana));
+    // Once the replica shows the person's view again, pointers are drawn by it.
+    await waitFor('Ana\'s replica back', async () => {
+      const seen = await ana.replica.evaluate(readReplica);
+      return seen && seen.under === 'total';
+    }, 15000).catch(() => null);
+    await wait(800);
+    const backLayer = await drawn(ana);
+    const stillListed = hub.roster.has(anaId) && hub.pointers.has(anaId);
+    check('the next key batch, still listing the former number and its pointer, shows them once, as themselves',
+      stillListed && back.some((i) => i.visitor === anaAgainId && i.text === 'Ana Quill (you) following') &&
+      !back.some((i) => i.visitor === anaId) && !backLayer.some((d) => d.visitor === anaId || d.visitor === anaAgainId),
+      JSON.stringify({stillListed, back, backLayer}));
+    hub.gone = gone;
+    hub.gone(anaId);
+    hub.gone(taraId);
+
+    // 12. A tab whose timers are held back, as a long-hidden tab's are, is
+    // still listed: it says hello when the socket brings something 10
+    // seconds after its last hello, and when it is shown again.
+    const known = new Set(hub.roster.keys());
+    const hal = await visit('Hal', {width: 1024, height: 700}, {throttle: true});
+    await hal.page.waitForSelector('#presence-skip', {state: 'visible', timeout: 15000});
+    await hal.page.click('#presence-skip');
+    const halId = await waitFor('Hal at the device', async () => [...hub.roster.keys()].find((id) => !known.has(id)), 10000)
+      .catch(() => null);
+    await wait(1000);
+    const hellos = () => heardFrom(halId, 'hello');
+    const first = hellos().length;
+    const lastAt = first ? hellos().at(-1).at : Date.now();
+    await wait(Math.max(0, lastAt + 10500 - Date.now()));
+    await hub.send(hub.presenceEvents());
+    await waitFor('Hal\'s hello after a batch', async () => hellos().length > first || null, 5000).catch(() => null);
+    const woke = hellos().slice(first);
+    check('a tab whose timers are held back says hello when a batch comes 10 seconds after its last',
+      halId !== null && woke.length >= 1 && woke[0].at >= lastAt + 10000,
+      JSON.stringify({halId, lastAt, woke: woke.map((h) => h.at - lastAt)}));
+    await wait(800);
+    const beforeShown = hellos().length;
+    await hal.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const shown = await waitFor('Hal\'s hello on being shown', async () => hellos().length > beforeShown || null, 3000)
+      .catch(() => false);
+    check('and when it is shown again', shown === true, `${hellos().length - beforeShown} hellos`);
   } finally {
     for (const visitor of visitors) await visitor.context.close().catch(() => {});
     hub.stop();
