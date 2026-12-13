@@ -450,6 +450,9 @@ func (s *shareRelay) serveName(w http.ResponseWriter, r *http.Request, name shar
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if name.page {
 		h.Set("Content-Security-Policy", s.bootstrapPolicy(name.id))
+		if read && s.serveReplica(w, r.URL.Path, name.id) {
+			return
+		}
 		switch {
 		case read && r.URL.Path == "/":
 			serveShareFile(w, "text/html; charset=utf-8", shareBootstrapPage)
@@ -471,6 +474,8 @@ func (s *shareRelay) serveName(w http.ResponseWriter, r *http.Request, name shar
 		serveShareFile(w, "text/html; charset=utf-8", shareViewerPage)
 	case read && r.URL.Path == "/viewer.js":
 		serveShareFile(w, "text/javascript; charset=utf-8", shareViewerScript)
+	case read && r.URL.Path == shareViewerPresentScript:
+		serveShareFile(w, "text/javascript; charset=utf-8", sharePresentScript)
 	case r.Method == http.MethodGet && r.URL.Path == "/bundle":
 		s.serveBundle(w, r, name.id)
 	case r.URL.Path == presentPath:

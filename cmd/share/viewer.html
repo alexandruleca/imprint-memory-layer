@@ -48,8 +48,30 @@ body {
 }
 .banner strong { font-weight: 600; }
 .banner .expiry:empty { display: none; }
-main { flex: 1; min-height: 0; overflow: auto; }
+main { flex: 1; min-height: 0; overflow: auto; position: relative; }
 iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+/* A Presentation (ADR 0418): the replica lies over the visitor's own copy,
+   which stays live and laid out behind it for when they stop following. */
+iframe.replica { position: absolute; inset: 0; background: #e5e5e5; }
+iframe.behind { visibility: hidden; }
+.present, .notice, .comment {
+  flex: none; padding: 0.375rem 1rem;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem;
+  background: var(--surface); border-bottom: 1px solid var(--border); font-size: 0.875rem;
+}
+.present[hidden], .notice[hidden], .comment[hidden], .chip[hidden], .chapter:empty { display: none; }
+.present .live { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: #dc2626; }
+.present .who { font-weight: 600; }
+.present .chapter { color: var(--muted); }
+.chip { padding: 0.125rem 0.625rem; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
+.present button, .notice button, .comment button {
+  font: inherit; color: inherit; cursor: pointer; padding: 0.125rem 0.75rem;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--bg);
+}
+.present .follow { margin-left: auto; }
+.present .follow[aria-pressed="true"] { background: #2563eb; border-color: #2563eb; color: #fff; }
+.comment .by { font-weight: 600; }
+.comment .text { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .state { max-width: 34rem; margin: 4rem auto; padding: 0 1.25rem; }
 .state h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }
 .state p { margin: 0; color: var(--muted); }
@@ -61,12 +83,29 @@ progress { width: 100%; margin-top: 1rem; }
   <span><strong>Shared by an Imprint user</strong> · Don't enter passwords or personal details here</span>
   <span class="expiry" id="expiry"></span>
 </header>
+<div class="present" id="present" role="status" hidden>
+  <span class="live" aria-hidden="true"></span>
+  <span class="who" id="present-who"></span>
+  <span class="chapter" id="present-chapter"></span>
+  <span class="chip" id="present-where" hidden></span>
+  <button type="button" class="follow" id="present-follow" aria-pressed="true">Follow</button>
+</div>
+<div class="notice" id="present-notice" role="status" hidden>
+  <span id="present-notice-text"></span>
+  <button type="button" id="present-notice-close">Dismiss</button>
+</div>
+<div class="comment" id="present-comment" role="region" aria-label="Comment" hidden>
+  <span class="by" id="present-comment-by"></span>
+  <button type="button" id="present-comment-close">Close</button>
+  <span class="text" id="present-comment-text"></span>
+</div>
 <main id="stage">
   <div class="state" role="status">
     <h1>Opening the shared page…</h1>
     <p>It is decrypted here, in your browser.</p>
   </div>
 </main>
+<script src="/present.js"></script>
 <script src="/viewer.js"></script>
 </body>
 </html>

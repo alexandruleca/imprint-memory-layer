@@ -114,7 +114,7 @@ How a visitor's page reaches them:
 4. The viewer decrypts it in the visitor's browser and shows the page in a sandboxed frame on an origin of the link's own, where it runs as it does on the Artifacts page, without forms, popups or navigating the visitor's tab.
 
 A document, diagram, code or picture Version travels with the view the dashboard shows of it.
-A link works only while one of your devices holding its Version is online; when none is, the visitor reads that the person who shared it is offline.
+A link works only while one of your devices holding its Version is online; when none is, the visitor reads that the person who shared it is offline, and their viewer asks again about every 30 seconds, opening the page as soon as a device is back.
 When the relay restarts and closes your devices' connections with 1012, they connect again within 0 to 5 seconds ([ADR 0416](adr/0416-relay-instances-drain-on-shutdown-and-free-dead-roles.md)).
 A revoked or expired link tells its visitors so for a day, then no device answers it.
 The relay's operator can also take a link down, after a report ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)): its visitors read that the operator took it down, while your Public links list still shows it as live until it expires.
