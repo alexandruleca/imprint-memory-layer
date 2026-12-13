@@ -96,9 +96,11 @@ _HTTP_LEFT_OUT = frozenset({'cookiefile', 'savecookies'})
 LAZY_FILTER = 'blob:none'
 # Imprint's own: nothing runs after a command (gc, maintenance), no
 # recorded resolution replays into a merge, and no branch a command makes
-# gains an upstream, which would be a settings write into the folder.
+# gains an upstream, which would be a settings write into the folder, and
+# no worktree is added with relative paths, which writes the repository's
+# format into the folder's settings (git 2.48 on).
 OWN = (('gc', None, 'auto', '0'), ('maintenance', None, 'auto', 'false'), ('rerere', None, 'enabled', 'false'),
-       ('branch', None, 'autosetupmerge', 'false'))
+       ('branch', None, 'autosetupmerge', 'false'), ('worktree', None, 'userelativepaths', 'false'))
 
 # The marker the shell script's own last line of standard error starts with.
 MARK = 'imprint-git-settings:'
@@ -108,7 +110,7 @@ OTHER_GIT, KEPT, NOT_MADE = 197, 198, 199
 # A failed check is tried again after this many seconds.
 RECHECK_SECONDS = 300.0
 CHECK_TIMEOUT = 60.0
-LINKS = ('worktrees', 'lfs', 'shallow')
+LINKS = ('worktrees', 'reftable', 'lfs', 'shallow')
 
 
 class Refused(RuntimeError):
@@ -280,7 +282,11 @@ def _make(private: Private) -> str:
         with open(os.path.join(folder, 'commondir'), 'xb') as handle:
             handle.write(os.fsencode(private.common) + b'\n')
         # git fails on a link to nothing, so the folders are made first.
+        # A reftable repository's main checkout keeps its HEAD in the stack,
+        # which git looks for in the folder, as a linked worktree's own.
         targets = ['worktrees']
+        if os.path.isdir(os.path.join(private.common, 'reftable')):
+            targets.append('reftable')
         if private.lfs or os.path.isdir(os.path.join(private.common, 'lfs')):
             targets.append('lfs')
         for name in targets:
@@ -299,6 +305,33 @@ def _make(private: Private) -> str:
         _remove(folder)
         raise Refused(f"Imprint could not fill a private settings folder in {private.root}: {error}") from None
     return folder
+
+
+def _relink_worktrees(private: Private, folder: str) -> None:
+    """Before 2.48, ``git worktree add`` names the new worktree's admin
+    folder through the private folder's ``worktrees`` link, which is gone once
+    the command ends: each ``.git`` file that names the folder is pointed at
+    the repository's own admin folder."""
+    admin = os.path.join(private.common, 'worktrees')
+    try:
+        names = os.listdir(admin)
+    except OSError:
+        return
+    def same(path: str) -> str:
+        return os.path.normcase(os.path.normpath(path))
+    through = {same(os.path.join(at, 'worktrees')) for at in (folder, os.path.realpath(folder))}
+    for name in names:
+        try:
+            with open(os.path.join(admin, name, 'gitdir'), encoding='utf-8') as handle:
+                dotgit = handle.read().strip()
+            with open(dotgit, encoding='utf-8') as handle:
+                line = handle.read().strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if line.startswith('gitdir: ') and same(os.path.dirname(line[len('gitdir: '):])) in through:
+            target = os.path.join(admin, name).replace(os.sep, '/')
+            with open(dotgit, 'w', encoding='utf-8', newline='\n') as handle:
+                handle.write(f'gitdir: {target}\n')
 
 
 def _manifest(folder: str) -> dict[str, tuple]:
@@ -424,6 +457,8 @@ def run(argv: list[str], options: dict, private: Private | None, *, timeout: flo
                               **{**options, 'env': env})
     except BaseException as failure:  # a timeout too: the folder is checked first
         error = failure
+    if 'worktree' in argv:
+        _relink_worktrees(private, folder)
     after = _manifest(folder)
     try:
         _unseal(folder)
@@ -460,6 +495,7 @@ for name in info/attributes info/exclude HEAD; do
 done
 printf '%s\n' "$common" > "$d/commondir" || fail "could not write $d/commondir"
 mkdir -p "$common/worktrees" && ln -s "$common/worktrees" "$d/worktrees" || fail "could not link worktrees"
+if [ -d "$common/reftable" ]; then ln -s "$common/reftable" "$d/reftable" || fail "could not link reftable"; fi
 if [ "$lfs" = 1 ] || [ -d "$common/lfs" ]; then
   mkdir -p "$common/lfs" && ln -s "$common/lfs" "$d/lfs" || fail "could not link lfs"
 fi
@@ -468,13 +504,24 @@ if [ -e "$common/shallow" ] || [ -L "$common/shallow" ]; then
 fi
 state() {
   (cd "$d" && find . ! -name . -print | LC_ALL=C sort && find . -type f -exec cksum {} + | LC_ALL=C sort &&
-   for name in worktrees lfs shallow; do if [ -L "$name" ]; then printf '%s -> %s\n' "$name" "$(readlink "$name")"; fi; done) 2>&1
+   for name in worktrees reftable lfs shallow; do if [ -L "$name" ]; then printf '%s -> %s\n' "$name" "$(readlink "$name")"; fi; done) 2>&1
 }
 before=$(state)
 chmod a-w "$d/config" "$d/commondir" "$d/HEAD" "$d/info/attributes" "$d/info/exclude" 2>/dev/null
 chmod a-w "$d/refs" "$d/info" "$d" || fail "could not make $d read-only"
 GIT_COMMON_DIR=$d GIT_OBJECT_DIRECTORY=$common/objects "$@"
 code=$?
+case " $* " in *" worktree "*)
+  real=$(cd "$d" && pwd -P)
+  for g in "$common"/worktrees/*/gitdir; do
+    [ -f "$g" ] || continue
+    w=$(cat "$g") n=${g%/gitdir}
+    n=${n##*/}
+    case $(cat "$w" 2>/dev/null) in
+      "gitdir: $d/worktrees/$n"|"gitdir: $real/worktrees/$n") printf 'gitdir: %s\n' "$common/worktrees/$n" > "$w" ;;
+    esac
+  done ;;
+esac
 after=$(state)
 chmod u+w "$d" "$d/refs" "$d/info" 2>/dev/null
 if [ "$before" != "$after" ]; then printf '%s kept %s\n' "$mark" "$d" >&2; exit 198; fi
@@ -610,7 +657,9 @@ def self_check(*, root: str, distro: str | None, key: str, command, runtime: Cal
     branch the main checkout has checked out, and fetches from a path remote,
     every change showing in the repository and none in the folder, and that
     a filter the repository's settings define after the copy was made does
-    not run on a checkout. CheckFailed names the step that showed otherwise.
+    not run on a checkout. Where git makes reftable repositories, it checks
+    in one too that a linked worktree is added and that the main checkout's
+    branch stays guarded. CheckFailed names the step that showed otherwise.
 
     ``command(path, *args, env=None, private=None) -> (argv, options)``
     builds Imprint's git for a folder as this runtime opens it
@@ -636,9 +685,9 @@ def self_check(*, root: str, distro: str | None, key: str, command, runtime: Cal
             raise CheckFailed(f'preparing it: git {args[0]} said {err or out or code}')
         return out
 
-    def step(name: str, at: str, *args: str) -> None:
+    def step(name: str, at: str, *args: str, using: Private | None = None) -> None:
         try:
-            code, out, err = git(at, *args, private=private)
+            code, out, err = git(at, *args, private=using or private)
         except Kept as found:
             raise CheckFailed(f'{name}: the private folder changed ({found})') from None
         if code:
@@ -654,14 +703,34 @@ def self_check(*, root: str, distro: str | None, key: str, command, runtime: Cal
         except FileNotFoundError:
             return ''
 
-    runtime(base).mkdir(parents=True)
-    try:
-        plain(base, 'init', '-q', project)
-        plain(base, 'init', '-q', source)
+    def configure(at: str) -> None:
         for setting in (('core.autocrlf', 'false'), ('commit.gpgsign', 'false'), ('user.name', 'Imprint'),
                         ('user.email', 'imprint@localhost')):
-            plain(project, 'config', *setting)
-            plain(source, 'config', *setting)
+            plain(at, 'config', *setting)
+
+    def private_for(at: str) -> Private:
+        argv, options = command(str(runtime(at)), *isolation.DRIVERS_QUERY, env=who)
+        done = subprocess.run(argv, capture_output=True, timeout=CHECK_TIMEOUT, check=False, **options)
+        if done.returncode not in (0, 1):
+            raise CheckFailed('preparing it: its settings could not be read')
+        return Private(common=join(at, '.git'), copy=settings_copy(done.stdout), root=join(base, 'folders'),
+                       distro=distro, key=key, throwaway=True)
+
+    def guarded(name: str, at: str, *args: str, private: Private) -> None:
+        try:
+            code, _, _ = git(at, *args, private=private)
+        except Kept as found:
+            raise CheckFailed(f'{name}: the private folder changed ({found})') from None
+        if code == 0:
+            raise CheckFailed(f"{name}: git did not see the main checkout's branch checked out there")
+
+    runtime(base).mkdir(parents=True)
+    try:
+        # The files format whatever the person's default: packed refs are a step.
+        plain(base, '-c', 'init.defaultRefFormat=files', 'init', '-q', project)
+        plain(base, '-c', 'init.defaultRefFormat=files', 'init', '-q', source)
+        configure(project)
+        configure(source)
         runtime(join(project, 'data.txt')).write_bytes(b'imprint\n')
         runtime(join(project, '.gitattributes')).write_bytes(b'data.txt filter=imprintcheck\n')
         plain(project, 'add', '-A')
@@ -669,12 +738,7 @@ def self_check(*, root: str, distro: str | None, key: str, command, runtime: Cal
         plain(source, 'commit', '-q', '--allow-empty', '-m', 'source')
         first, fetched = plain(project, 'rev-parse', 'HEAD'), plain(source, 'rev-parse', 'HEAD')
         branch = plain(source, 'symbolic-ref', '--short', 'HEAD')
-        argv, options = command(str(runtime(project)), *isolation.DRIVERS_QUERY, env=who)
-        done = subprocess.run(argv, capture_output=True, timeout=CHECK_TIMEOUT, check=False, **options)
-        if done.returncode not in (0, 1):
-            raise CheckFailed('preparing it: its settings could not be read')
-        private = Private(common=join(project, '.git'), copy=settings_copy(done.stdout), root=join(base, 'folders'),
-                          distro=distro, key=key, throwaway=True)
+        private = private_for(project)
         # Gained after the copy was made, as a session could write it while a command runs.
         plain(project, 'config', 'filter.imprintcheck.smudge', 'echo FILTERED')
 
@@ -703,17 +767,31 @@ def self_check(*, root: str, distro: str | None, key: str, command, runtime: Cal
         if made in (None, first) or ref(project, 'refs/heads/imprint-check') != made:
             raise CheckFailed('a commit in a linked worktree: the branch did not move in the repository')
         own = plain(project, 'symbolic-ref', '--short', 'HEAD')
-        try:
-            code, _, _ = git(worktree, 'branch', '-f', own, made, private=private)
-        except Kept as found:
-            raise CheckFailed(f'moving the main checkout\'s branch: the private folder changed ({found})') from None
-        if code == 0 or ref(project, f'refs/heads/{own}') != first:
-            raise CheckFailed("moving the main checkout's branch from a linked worktree: git did not see it "
-                              'checked out there')
+        guarded("moving the main checkout's branch from a linked worktree", worktree, 'branch', '-f', own, made,
+                private=private)
+        if ref(project, f'refs/heads/{own}') != first:
+            raise CheckFailed("moving the main checkout's branch from a linked worktree: the branch moved")
         step('a fetch from a path remote', project, 'fetch', '-q', '--no-tags', source,
              f'+refs/heads/{branch}:refs/remotes/imprint-check/{branch}')
         if ref(project, f'refs/remotes/imprint-check/{branch}') != fetched:
             raise CheckFailed('a fetch from a path remote: the fetched ref is not in the repository')
+
+        stacked, stacked_tree = join(base, 'reftable'), join(base, 'reftable-worktree')
+        code, _, _ = git(base, 'init', '-q', '--ref-format=reftable', stacked)
+        if code == 0:
+            configure(stacked)
+            plain(stacked, 'commit', '-q', '--allow-empty', '-m', 'check')
+            top, mine = plain(stacked, 'rev-parse', 'HEAD'), plain(stacked, 'symbolic-ref', '--short', 'HEAD')
+            stacked_private = private_for(stacked)
+            step('adding a linked worktree to a reftable repository', stacked, 'worktree', 'add', '-q', '-b',
+                 'imprint-check', stacked_tree, top, using=stacked_private)
+            if ref(stacked_tree, 'HEAD') != top or ref(stacked, 'refs/heads/imprint-check') != top:
+                raise CheckFailed('adding a linked worktree to a reftable repository: the worktree or its branch '
+                                  'is not in the repository')
+            guarded("a second worktree on a reftable repository's checked-out branch", stacked, 'worktree', 'add',
+                    '--no-checkout', join(base, 'reftable-second'), mine, private=stacked_private)
+            guarded("moving a reftable repository's checked-out branch from a linked worktree", stacked_tree,
+                    'branch', '-f', mine, top, private=stacked_private)
     finally:
         remove(base)
 

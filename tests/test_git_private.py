@@ -18,6 +18,11 @@ from imprint.dispatch import git, mending, symptoms, worktrees
 
 WHO = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
 POSIX = sys.platform != 'win32'
+# A git before 2.48: its worktree add names the new worktree's admin folder
+# through the private folder's link (here written so after a real add).
+# Run as ``sh -c OLD_ADD sh <repository> <worktree> worktree``.
+OLD_ADD = ('git -C "$1" worktree add -q -b side "$2" dev && '
+           'printf "gitdir: %s/worktrees/%s\\n" "$GIT_COMMON_DIR" "${2##*/}" > "$2/.git"')
 
 
 def sh(folder, *args, check=True):
@@ -102,7 +107,7 @@ class CopyTests(unittest.TestCase):
             'remote.origin.url=https://example.com/r.git', 'remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*',
             'gpg.format=ssh', 'lfs.url=https://lfs.example.com', 'http.https://example.com.proxy=http://proxy',
             'user.email=w@example.com', 'gc.auto=0', 'maintenance.auto=false', 'rerere.enabled=false',
-            'branch.autosetupmerge=false'])
+            'branch.autosetupmerge=false', 'worktree.userelativepaths=false'])
 
     def test_a_promisor_remote_without_a_filter_gets_the_one_gits_lazy_fetch_records(self):
         listing = self.listing(
@@ -233,6 +238,60 @@ class FolderTests(Repository):
         self.assertIn('checked out', err)
         self.assertEqual(sh(self.repo, 'rev-parse', 'dev'), dev)
         self.assertEqual(self.folders(), [])
+
+    @unittest.skipUnless(POSIX, 'a shell as git')
+    def test_a_worktree_an_older_git_names_through_the_folder_is_pointed_at_the_repository(self):
+        listing = subprocess.run(['git', '-C', str(self.repo), *git_isolation.DRIVERS_QUERY],
+                                 capture_output=True, check=True).stdout
+        private = git_private.Private(common=str(self.repo / '.git'), copy=git_private.settings_copy(listing),
+                                      root=str(self.root / 'folders'), throwaway=True)
+        linked = self.root / 'linked'
+        proc = git_private.run(['sh', '-c', OLD_ADD, 'sh', str(self.repo), str(linked), 'worktree'], {}, private,
+                               timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((linked / '.git').read_text(), f'gitdir: {(self.repo / ".git").as_posix()}/worktrees/linked\n')
+        self.assertEqual(sh(linked, 'rev-parse', 'HEAD'), sh(self.repo, 'rev-parse', 'dev'))
+        self.assertEqual(os.listdir(self.root / 'folders'), [])
+
+    def test_a_persons_relative_worktree_paths_leave_the_folder_alone(self):
+        (self.root / 'global').write_text('[worktree]\n\tuseRelativePaths = true\n')
+        linked = self.root / 'linked'
+        git.run(str(self.repo), 'worktree', 'add', '-q', '-b', 'side', str(linked), 'task')
+        self.assertEqual(sh(linked, 'rev-parse', 'HEAD'), sh(self.repo, 'rev-parse', 'task'))
+        self.assertEqual(git_private.problems()['failures'], {})
+        self.assertEqual(self.folders(), [])
+
+    def reftable(self) -> Path:
+        stacked = self.root / 'stacked'
+        made = subprocess.run(['git', 'init', '-q', '-b', 'dev', '--ref-format=reftable', str(stacked)],
+                              capture_output=True)
+        if made.returncode:
+            self.skipTest('this git makes no reftable repositories')
+        sh(stacked, 'commit', '-q', '--allow-empty', '-m', 'base')
+        return stacked
+
+    def test_a_reftable_repositorys_checked_out_branch_stays_guarded(self):
+        """git reads a reftable main checkout's HEAD from the stack, which
+        the folder links to as it links the worktrees."""
+        stacked = self.reftable()
+        linked = self.root / 'linked'
+        git.run(str(stacked), 'worktree', 'add', '-q', '-b', 'side', str(linked), 'dev')
+        self.assertEqual(sh(linked, 'rev-parse', 'HEAD'), sh(stacked, 'rev-parse', 'dev'))
+        code, out, err = git.result(str(stacked), 'worktree', 'add', '--no-checkout', str(self.root / 'twice'), 'dev')
+        self.assertNotEqual(code, 0, out + err)
+        sh(linked, 'commit', '-q', '--allow-empty', '-m', 'side')
+        dev = sh(stacked, 'rev-parse', 'dev')
+        code, out, err = git.result(str(linked), 'branch', '-f', 'dev', 'side')
+        self.assertNotEqual(code, 0, out + err)
+        self.assertEqual(sh(stacked, 'rev-parse', 'dev'), dev)
+        self.assertEqual(self.folders(), [])
+
+    def test_a_persons_reftable_default_passes_the_check(self):
+        self.reftable()
+        (self.root / 'global').write_text('[init]\n\tdefaultRefFormat = reftable\n')
+        code, out, err = git.result(str(self.repo), 'status', '--porcelain')
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(git_private.problems()['failures'], {})
 
     def test_git_removing_the_link_to_the_worktrees_folder_is_no_change(self):
         """git removes the worktrees folder when a worktree command may have
@@ -391,6 +450,16 @@ class ScriptTests(Repository):
         self.assertTrue(os.path.exists(os.path.join(kept.exception.folder, 'refs', 'stray')))
         self.assertIn(kept.exception.folder, str(kept.exception))
         self.assertIn('git checkout', str(kept.exception))
+
+    def test_the_script_points_a_worktree_an_older_git_names_through_the_folder_at_the_repository(self):
+        private = self.private()
+        linked = self.root / 'linked'
+        argv = git_private.script_argv(private, ['sh', '-c', OLD_ADD, 'sh', str(self.repo), str(linked), 'worktree'])
+        proc = git_private.run(argv, {'env': {**os.environ, **git_private.script_env(private)}}, private, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((linked / '.git').read_text(), f'gitdir: {self.repo / ".git"}/worktrees/linked\n')
+        self.assertEqual(sh(linked, 'rev-parse', 'HEAD'), sh(self.repo, 'rev-parse', 'dev'))
+        self.assertEqual(os.listdir(self.root / 'folders'), [])
 
     def test_the_script_runs_nothing_with_a_git_that_was_not_checked(self):
         private = git_private.Private(**{**self.private().__dict__, 'key': '/usr/bin/git|git version 0'})
