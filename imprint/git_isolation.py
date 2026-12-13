@@ -292,9 +292,19 @@ def lazy_fetch_env(listing: bytes | None) -> dict[str, str]:
     """``GIT_NO_LAZY_FETCH`` for a command: always for one that reads no
     settings first (``listing`` None), and whenever the repository's own
     settings name the program at the other end of a fetch, which git's own
-    fetch of a missing object would run with no option to replace it."""
-    if listing is None or any(scope in _REPOSITORYS_OWN and key.startswith('remote.') and key.endswith('.uploadpack')
-                              for scope, key, _ in _entries(listing)):
+    fetch of a missing object would run with no option to replace it.
+
+    A command that reads no settings first reaches no remote, so it also
+    gets no transport (``GIT_ALLOW_PROTOCOL`` empty): a git that ignores
+    ``GIT_NO_LAZY_FETCH`` would fetch a missing object with the
+    repository's own ssh, askpass and credential programs. git honours it
+    from 2.45.0 and in the May 2024 security releases 2.39.4, 2.40.2,
+    2.41.1, 2.42.2, 2.43.4 and 2.44.1 (Ubuntu's 2.43.0-1ubuntu7.1 and
+    later); 2.43.0 to 2.43.3 and 2.44.0 ignore it."""
+    if listing is None:
+        return {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
+    if any(scope in _REPOSITORYS_OWN and key.startswith('remote.') and key.endswith('.uploadpack')
+           for scope, key, _ in _entries(listing)):
         return {'GIT_NO_LAZY_FETCH': '1'}
     return {}
 

@@ -177,11 +177,59 @@ class ProgramTests(unittest.TestCase):
     def test_wsl_inherited_programs_are_read_from_that_distribution(self):
         from imprint.dispatch import wsl
         reply = 'GIT_SSH=/home/person/key helper\0SSH_ASKPASS=prompt=one\0GIT_ASKPASS=\0'
-        with patch.object(wsl, 'call', return_value=(0, reply, '')) as query:
+        with patch.dict(git._wsl_programs, clear=True), \
+                patch.object(wsl, 'call', return_value=(0, reply, '')) as query:
             self.assertEqual(git._wsl_network_programs('Fixture', 5), {
                 'GIT_SSH': '/home/person/key helper', 'SSH_ASKPASS': 'prompt=one', 'GIT_ASKPASS': '',
             })
         self.assertEqual(query.call_args.args[0], 'Fixture')
+
+    def test_a_distributions_programs_are_read_once_while_the_server_runs(self):
+        """Its ``--exec`` environment is WSL's own plus what WSLENV carries
+        from the server's, which no command changes: one wsl.exe per
+        distribution, not per command. A failed read is not kept."""
+        from imprint.dispatch import wsl
+        replies = [(1, '', 'no distribution'), (0, 'GIT_SSH_COMMAND=ssh -i /home/me/key\0', ''), (0, '', '')]
+        with patch.dict(git._wsl_programs, clear=True), \
+                patch.object(wsl, 'call', side_effect=replies) as query:
+            with self.assertRaises(git.GitError):
+                git._wsl_network_programs('Fixture', 5)
+            for _ in range(3):
+                self.assertEqual(git._wsl_network_programs('Fixture', 5), {'GIT_SSH_COMMAND': 'ssh -i /home/me/key'})
+            self.assertEqual(git._wsl_network_programs('Other', 5), {})
+            self.assertEqual(git._wsl_network_programs('Other', 0), {})  # kept: no time needed
+        self.assertEqual([call.args[0] for call in query.call_args_list], ['Fixture', 'Fixture', 'Other'])
+
+    def test_git_inside_a_distribution_gets_that_distributions_programs_never_windows(self):
+        """``_drivers_off`` on a WSL path passes the programs read in the
+        distribution into the ``wsl.exe … env`` argv: Windows' own GIT_SSH
+        (plink.exe) and askpass never reach git in Linux."""
+        from imprint.dispatch import wsl
+        windows = {'GIT_SSH': 'C:\\Program Files\\PuTTY\\plink.exe', 'GIT_SSH_COMMAND': 'plink.exe -batch',
+                   'GIT_ASKPASS': 'C:\\Git\\askpass.exe', 'SSH_ASKPASS': 'C:\\Git\\ssh-askpass.exe'}
+        ran = []
+
+        def run(argv, **options):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, b'', b'')  # the settings read finds none
+
+        for inside, ssh, askpass in (('GIT_SSH=/usr/bin/ssh\0SSH_ASKPASS=/usr/bin/ksshaskpass\0',
+                                      '/usr/bin/ssh', '/usr/bin/ksshaskpass'),
+                                     ('', 'ssh', '')):
+            ran.clear()
+            with self.subTest(inside=inside), patch.dict(os.environ, windows), \
+                    patch.dict(git._wsl_programs, clear=True), \
+                    patch.object(git, 'location', return_value=('Fixture', '/home/me/repo')), \
+                    patch.object(git, '_linked_worktree', return_value=None), \
+                    patch.object(wsl, 'call', return_value=(0, inside, '')) as query, \
+                    patch.object(git.subprocess, 'run', side_effect=run):
+                git.result('//wsl.localhost/Fixture/home/me/repo', 'fetch', 'origin', network=True)
+                fetch = ran[-1]
+                self.assertEqual(fetch[:5], ['wsl.exe', '-d', 'Fixture', '--exec', 'env'])
+                self.assertEqual([arg for arg in fetch if 'plink' in arg or 'C:\\' in arg], [])
+                self.assertIn(f'GIT_SSH_COMMAND={ssh}', fetch)
+                self.assertIn(f'GIT_ASKPASS={askpass}', fetch)
+                self.assertEqual([call.args[0] for call in query.call_args_list], ['Fixture'])
 
     def test_a_signing_program_the_repository_names_never_runs(self):
         evil = self.program('evil.sh', 'exit 1')
@@ -327,6 +375,34 @@ class ProgramTests(unittest.TestCase):
         code, out, err = git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'task')
         self.assertEqual(code, 0, out + err)  # everything is here: nothing to fetch
         self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'cat-file', '-e', absent, check=False)  # git's own read fetches it: the setup is live
+        self.assertIn('lazy.sh', self.programs_run())
+
+    def test_a_read_fetches_nothing_on_a_git_that_ignores_no_lazy_fetch(self):
+        """Commands that read no settings first allow no transport either: git
+        2.43.0 to 2.43.3 and 2.44.0 ignore ``GIT_NO_LAZY_FETCH`` (ADR 0394)."""
+        other = self.root / 'other'
+        sh(self.root, 'init', '-q', str(other))
+        sh(other, 'commit', '-q', '--allow-empty', '-m', 'x')
+        sh(self.repo, 'config', 'extensions.partialClone', 'evil')
+        sh(self.repo, 'config', 'remote.evil.url', str(other))
+        sh(self.repo, 'config', 'remote.evil.uploadpack', str(self.program('lazy.sh', 'exec git-upload-pack "$@"')))
+        absent = '1' * 40
+
+        def ignoring(build):
+            def without(*args, **kwargs):
+                argv, options = build(*args, **kwargs)
+                options['env'].pop('GIT_NO_LAZY_FETCH', None)  # as such a git does
+                return argv, options
+            return without
+
+        with patch.object(git, 'command', side_effect=ignoring(git.command)), \
+                patch.object(adr_landing, '_command', side_effect=ignoring(adr_landing._command)):
+            for args in (('cat-file', '-e', absent), ('rev-list', '-1', absent), ('merge-base', 'dev', absent)):
+                with self.subTest(args=args):
+                    git.result(str(self.repo), *args)
+                    adr_landing._git(str(self.repo), *args, ok=range(256))
+                    self.assertEqual(self.programs_run(), [])
         sh(self.repo, 'cat-file', '-e', absent, check=False)  # git's own read fetches it: the setup is live
         self.assertIn('lazy.sh', self.programs_run())
 
