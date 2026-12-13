@@ -13,6 +13,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -983,6 +985,59 @@ func TestRelayCountsClientsBehindATrustedProxy(t *testing.T) {
 		relayHandler(relayPage).ServeHTTP(response, r)
 		if refused := response.Code == http.StatusTooManyRequests; refused != want {
 			t.Errorf("client %s: HTTP %d, refused %v, want %v", forwarded, response.Code, refused, want)
+		}
+	}
+}
+
+func TestRelayCountsCloudflaresVisitorsByTheAddressCloudflareNames(t *testing.T) {
+	request := func(remote, forwarded string, connecting ...string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/room?role=consumer", nil)
+		r.RemoteAddr = remote
+		if forwarded != "" {
+			r.Header.Set("X-Forwarded-For", forwarded)
+		}
+		for _, value := range connecting {
+			r.Header.Add("CF-Connecting-IP", value)
+		}
+		return r
+	}
+	savedProxies, savedCloudflare := relayTrustedProxies, relayCloudflare
+	t.Cleanup(func() { relayTrustedProxies, relayCloudflare = savedProxies, savedCloudflare })
+	relayTrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.1.0/24")}
+	relayCloudflare = nil
+	// Without --cloudflare the header names nobody.
+	if got := relayClientAddress(request("10.0.1.5:1", "173.245.48.10", "203.0.113.7")); got.String() != "173.245.48.10" {
+		t.Fatalf("without --cloudflare: counted as %s", got)
+	}
+	ranges := filepath.Join(t.TempDir(), "cloudflare-ips")
+	if err := os.WriteFile(ranges, []byte("# Cloudflare's ranges\n173.245.48.0/20\n\n2400:cb00::/32  # IPv6\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if relayCloudflare, err = parseCloudflareRanges("@" + ranges); err != nil || len(relayCloudflare) != 2 {
+		t.Fatalf("@FILE read %v, %v", relayCloudflare, err)
+	}
+	for _, c := range []struct {
+		name, remote, forwarded string
+		connecting              []string
+		want                    string
+	}{
+		{"Traefik names Cloudflare's edge", "10.0.1.5:1", "173.245.48.10", []string{"203.0.113.7"}, "203.0.113.7"},
+		{"an IPv6 edge and visitor", "10.0.1.5:1", "2400:cb00::9", []string{"2001:db8::7"}, "2001:db8::7"},
+		{"Cloudflare connects without a proxy between", "173.245.48.10:1", "", []string{"203.0.113.7"}, "203.0.113.7"},
+		{"a visitor who reached the server directly forges it", "10.0.1.5:1", "198.51.100.9", []string{"203.0.113.7"}, "198.51.100.9"},
+		{"a direct socket forges it", "198.51.100.9:1", "", []string{"203.0.113.7"}, "198.51.100.9"},
+		{"the edge sends none", "10.0.1.5:1", "173.245.48.10", nil, "173.245.48.10"},
+		{"the edge sends nonsense", "10.0.1.5:1", "173.245.48.10", []string{"not an address"}, "173.245.48.10"},
+		{"two headers are not Cloudflare's one", "10.0.1.5:1", "173.245.48.10", []string{"203.0.113.7", "203.0.113.8"}, "173.245.48.10"},
+	} {
+		if got := relayClientAddress(request(c.remote, c.forwarded, c.connecting...)); got.String() != c.want {
+			t.Errorf("%s: counted as %s, want %s", c.name, got, c.want)
+		}
+	}
+	for _, bad := range []string{"", "@" + filepath.Join(t.TempDir(), "missing"), "173.245.48.0/20,nope"} {
+		if _, err := parseCloudflareRanges(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
 		}
 	}
 }

@@ -133,7 +133,8 @@ The records in force, by area. An amended record is listed with the records that
 ### Sync and device provenance
 
 - [ADR 0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) **Relay work is bounded by connection and message limits.** The relay caps admitted sockets, waiting data and message I/O time; paired rooms forward without a process-wide slot pool and without a between-message idle timer. Amended by [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) (streamed paired messages, trusted proxies).
-- [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) **The relay streams paired messages and counts clients behind a trusted proxy.** A paired room passes each message on in 64 KiB pieces, so a connection holds one piece; `--trusted-proxy` counts a trusted proxy's connections under the client its X-Forwarded-For names, and the Swarm compose file trusts its overlay network.
+- [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) **The relay streams paired messages and counts clients behind a trusted proxy.** A paired room passes each message on in 64 KiB pieces, so a connection holds one piece; `--trusted-proxy` counts a trusted proxy's connections under the client its X-Forwarded-For names, and the Swarm compose file trusts its overlay network. Amended by [ADR 0421](0421-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md) (Cloudflare's visitors).
+- [ADR 0421](0421-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md) **The relay counts Cloudflare's visitors by the address Cloudflare names.** With `--cloudflare` and Cloudflare's ranges, a client counted at one of Cloudflare's edges is counted under its `CF-Connecting-IP`, which is ignored from any other address, so a shared proxy need not trust Cloudflare.
 
 - [ADR 0016](0016-sync-direction-and-workspace-sharing.md) **Sync direction and workspace sharing.** Per-machine sync direction policies, per-session workspace selection and copy migration for sharing curated workspaces. Amended by [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (implementation details).
 - [ADR 0017](0017-device-provenance-and-local-project-paths.md) **Device provenance and local project paths.** Portable memory origin, current-device context and approved local project-path mappings.
@@ -881,7 +882,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0385](0385-a-refused-recording-lasts-while-its-pairing-does-and-a-removed-pairings-refusals-are-swept.md) | 2026-12-05 | Accepted | A refused recording lasts while its pairing does, and a removed pairing's refusals are swept |
 | [0386](0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md) | 2026-12-05 | Accepted | An agent's use_workspace for an unapproved folder waits for the person |
 | [0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md) | 2026-12-05 | Amended by [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) | Imprint's git runs no merge driver, filter or diff program a repository's own settings define |
-| [0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) | 2026-12-05 | Accepted | The relay streams paired messages and counts clients behind a trusted proxy |
+| [0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) | 2026-12-05 | Amended by [ADR 0421](0421-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md) | The relay streams paired messages and counts clients behind a trusted proxy |
 | [0389](0389-setup-prunes-explicitly-retired-lock-packages.md) | 2026-12-05 | Accepted | Setup prunes explicitly retired lock packages |
 | [0390](0390-the-person-can-repoint-a-ported-task-to-the-project-base.md) | 2026-12-05 | Accepted | The person can re-point a ported Task to the project base |
 | [0391](0391-imprint-pushes-with-hooks-off-and-uploads-lfs-itself.md) | 2026-12-05 | Accepted | Imprint pushes with hooks off and uploads LFS itself |
@@ -913,6 +914,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) | 2026-12-13 | Proposed | The person and Public link visitors comment on Artifact Versions |
 | [0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) | 2026-12-13 | Proposed | Presentations let a Public link's visitors follow the person live |
 | [0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) | 2026-12-13 | Proposed | A Demo is a saved Presentation kept as an Artifact |
+| [0421](0421-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md) | 2026-12-13 | Accepted | The relay counts Cloudflare's visitors by the address Cloudflare names |
 
 ## How to write and maintain ADRs
 

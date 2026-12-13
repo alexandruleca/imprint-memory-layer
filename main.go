@@ -156,12 +156,13 @@ Usage:
   imprint sync import <dir>   Import snapshot bundle from another device
   imprint sync peers          List paired devices; enable|disable <id> resumes|pauses one,
                              forget <id> unpairs on both devices, remove <id> on this one now
-  imprint relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…]
+  imprint relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…] [--cloudflare CIDR,…|@FILE]
                 [--public-links HOST (--public-links-tokens FILE | --public-links-open) [--public-links-block FILE]]
                 [--peers DNS-NAME --peer-secret FILE [--peer-port N]]
                              Run the sync relay server; --ga4-id adds Google Analytics, behind a consent
                              banner, to its browser page; --privacy-url is the policy the banner links;
                              --trusted-proxy counts the clients behind those proxies by X-Forwarded-For;
+                             --cloudflare counts a client at one of Cloudflare's ranges by CF-Connecting-IP;
                              --public-links serves Public links at https://<id>.HOST/ (wildcard DNS + TLS);
                              HOST is a domain of its own, such as examplelinks.net, on the Public Suffix List;
                              --public-links-tokens lets only devices with a token from FILE ("<label> <token>"
