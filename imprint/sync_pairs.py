@@ -470,6 +470,7 @@ async def watch(*, interval=60, tick=2):
     directory from occupying the same relay roles. Other processes still expose
     controls, and the owner picks them up from SQLite every management tick.
     """
+    from . import sync_ws
     from .sync_pair_lock import owner
     with owner() as acquired:
         if not acquired:
@@ -479,6 +480,7 @@ async def watch(*, interval=60, tick=2):
                 with contextlib.suppress(ValueError):
                     update(stale['id'], activity=None)
         due, versions = {}, {}
+        restarted = set()  # pairs whose last attempt the relay closed for a restart
         try:
             while True:
                 records = {p['id']: p for p in pairs()}
@@ -491,7 +493,11 @@ async def watch(*, interval=60, tick=2):
                         with contextlib.suppress(asyncio.CancelledError, Exception):
                             task.result()
                         _running.pop(pair_id, None)
-                        due[pair_id] = time.monotonic() + interval
+                        # A relay that closed it for a restart (ADR 0416) takes the
+                        # next attempt within seconds; any other end waits the interval.
+                        wait = sync_ws.restart_delay() if pair_id in restarted else interval
+                        restarted.discard(pair_id)
+                        due[pair_id] = time.monotonic() + wait
                         if version != versions.get(pair_id) or (record and _asked_now(record)):
                             due[pair_id] = 0
                 for pair_id, record in records.items():
@@ -506,6 +512,7 @@ async def watch(*, interval=60, tick=2):
                     async def run(record=record):
                         # A cancellation (pause, forget, remove, shutdown) ends
                         # the attempt quietly; a failure is kept for the user.
+                        closed = sync_ws.watch_restarts()
                         try:
                             await _attempt(record)
                         except asyncio.CancelledError:
@@ -514,6 +521,9 @@ async def watch(*, interval=60, tick=2):
                             problem = str(exc) if isinstance(exc, AttemptFailed) else f'{type(exc).__name__}: {exc}'
                             with contextlib.suppress(ValueError):
                                 update(record['id'], last_error=problem[:240])
+                        finally:
+                            if closed:
+                                restarted.add(record['id'])
 
                     task = asyncio.create_task(run())
                     _running[pair_id] = (task, record['peer']['fingerprint'])

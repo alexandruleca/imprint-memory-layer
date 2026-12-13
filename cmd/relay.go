@@ -8,15 +8,19 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"os/signal"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/hunter/imprint/internal/output"
@@ -43,8 +47,11 @@ type relayRoom struct {
 	heldBytes  int // includes frames being written to a newly joined peer
 	heldFrames int
 	closed     bool
-	created    time.Time
-	mu         sync.Mutex
+	// A member was closed for a restart (a drain, here or on the instance
+	// it came through): the other member gets 1012 as well.
+	restart bool
+	created time.Time
+	mu      sync.Mutex
 }
 
 var (
@@ -122,6 +129,7 @@ var (
 	relayValueFlags = map[string]bool{
 		"--port": true, "--ga4-id": true, "--privacy-url": true, "--trusted-proxy": true,
 		"--public-links": true, "--public-links-tokens": true, "--public-links-block": true,
+		"--peers": true, "--peer-port": true, "--peer-secret": true,
 	}
 	relayShareFlags = map[string]bool{
 		"--public-links": true, "--public-links-tokens": true, "--public-links-open": true, "--public-links-block": true,
@@ -164,6 +172,7 @@ func Relay(args []string, version string) {
 	tokensFile := ""
 	openLinks := false
 	blockFile := ""
+	peersName, peerSecretFile, peerPort, peerPortSet := "", "", relayPeerPortDefault, false
 	for i, arg := range args {
 		if arg == "--port" && i+1 < len(args) {
 			p, err := strconv.Atoi(args[i+1])
@@ -209,6 +218,37 @@ func Relay(args []string, version string) {
 			}
 			blockFile = args[i+1]
 		}
+		if arg == "--peers" {
+			if i+1 >= len(args) || args[i+1] == "" {
+				output.Fail("--peers takes the DNS name that lists every relay instance, such as tasks.imprint-relay")
+			}
+			peersName = args[i+1]
+		}
+		if arg == "--peer-secret" {
+			if i+1 >= len(args) || args[i+1] == "" {
+				output.Fail("--peer-secret takes the file holding the secret every relay instance shares")
+			}
+			peerSecretFile = args[i+1]
+		}
+		if arg == "--peer-port" {
+			p := 0
+			if i+1 < len(args) {
+				p, _ = strconv.Atoi(args[i+1])
+			}
+			if p < 1 || p > 65535 {
+				output.Fail("--peer-port takes a port number from 1 to 65535")
+			}
+			peerPort, peerPortSet = p, true
+		}
+	}
+	if peersName == "" && (peerSecretFile != "" || peerPortSet) {
+		output.Fail("--peer-port and --peer-secret apply only with --peers <dns name>")
+	}
+	if peersName != "" && peerSecretFile == "" {
+		output.Fail("--peers takes --peer-secret <file>: instances prove themselves to each other with it")
+	}
+	if peersName != "" && peerPort == port {
+		output.Fail("--peer-port must differ from --port: no proxy may reach the peer port")
 	}
 	if err := checkPublicLinksAccess(publicLinks, tokensFile, openLinks); err != nil {
 		output.Fail(err.Error())
@@ -250,7 +290,18 @@ func Relay(args []string, version string) {
 		}
 		share.blocks = blocks
 	}
-	handler := relayServer(version, relayPageFor(ga4ID, privacyURL), share)
+	var cluster *relayCluster
+	if peersName != "" {
+		secret, err := loadPeerSecret(peerSecretFile)
+		if err != nil {
+			output.Fail("--peer-secret: " + err.Error())
+		}
+		cluster = newRelayCluster(peersName, peerPort, secret, relayProcess{share: share})
+		if share != nil {
+			share.cluster = cluster
+		}
+	}
+	handler := relayGate(relayServer(version, relayPageFor(ga4ID, privacyURL), share))
 
 	addr := fmt.Sprintf("0.0.0.0:%d", port)
 	fmt.Println()
@@ -276,16 +327,58 @@ func Relay(args []string, version string) {
 		}
 		go share.watchLists(shareListsCheck, nil)
 	}
+
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		output.Fail("Relay error: " + err.Error())
+	}
+	var peerServer *http.Server
+	if cluster != nil {
+		peerServer, err = cluster.listen(fmt.Sprintf("0.0.0.0:%d", peerPort), handler)
+		if err != nil {
+			output.Fail("Relay error on the peer port: " + err.Error())
+		}
+		relayClusterNow.Store(cluster)
+		go cluster.run(nil)
+		fmt.Printf("  Acts as one with the relay instances %s lists, over port %d\n", peersName, peerPort)
+	}
+	fmt.Printf("  Drains on SIGTERM: closes every connection with 1012 and ends within %s\n", relayDrainLimit)
 	fmt.Println()
 
 	server := &http.Server{
-		Addr: addr, Handler: handler,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
-	if err := server.ListenAndServe(); err != nil {
-		output.Fail("Relay error: " + err.Error())
+	go func() {
+		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+			output.Fail("Relay error: " + err.Error())
+		}
+	}()
+	relayUntilStopped(cluster)
+	server.Close()
+	if peerServer != nil {
+		peerServer.Close()
 	}
+}
+
+// relayUntilStopped returns once SIGTERM or an interrupt drained the relay,
+// or at a second one.
+func relayUntilStopped(cluster *relayCluster) {
+	stop := make(chan os.Signal, 2)
+	signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
+	<-stop
+	log.Printf("Draining: closing every connection with 1012 (service restart)")
+	drained := make(chan struct{})
+	go func() {
+		relayDrain(cluster, relayDrainLimit)
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-stop:
+	}
+	log.Printf("Drained: %d connection(s) still open", relayActive())
 }
 
 // relayServer is the relay's whole HTTP side. Without share it serves
@@ -380,17 +473,32 @@ func relayHealthFor(version string, share *shareRelay) http.HandlerFunc {
 		roomsMu.Lock()
 		count := len(rooms)
 		roomsMu.Unlock()
+		// Among several instances (ADR 0415), which one answered and how many
+		// others it sees; alone, the answer is as it always was.
+		instance, peers := "", (*int)(nil)
+		if c := relayClusterNow.Load(); c != nil {
+			n := c.peerCount()
+			instance, peers = relayInstance, &n
+		}
+		// A draining relay answers 503, so the proxy stops sending it clients.
+		status, code := "ok", http.StatusOK
+		if relayDraining.Load() {
+			status, code = "draining", http.StatusServiceUnavailable
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(struct {
 			Status      string    `json:"status"`
 			Version     string    `json:"version"`
 			Rooms       int       `json:"rooms"`
 			Sessions    int64     `json:"sessions"`
 			Since       time.Time `json:"since"`
+			Instance    string    `json:"instance,omitempty"`
+			Peers       *int      `json:"peers,omitempty"`
 			PublicLinks string    `json:"public_links,omitempty"`
 			Access      string    `json:"public_links_access,omitempty"`
-		}{"ok", version, count, relayedSessions.Load(), relayStarted, publicLinks, access})
+		}{status, version, count, relayedSessions.Load(), relayStarted, instance, peers, publicLinks, access})
 	}
 }
 
@@ -460,6 +568,18 @@ const relayForwardedHops = 16
 // read from the right one entry at a time, never split whole.
 func relayClientAddress(r *http.Request) netip.Addr {
 	peer := relayAddress(r.RemoteAddr)
+	if relayFromPeer(r) {
+		// Another instance forwarded it, naming the client as it counted it
+		// (ADR 0415): the last X-Forwarded-For entry.
+		values := r.Header.Values("X-Forwarded-For")
+		if len(values) > 0 {
+			last := values[len(values)-1]
+			if hop, err := netip.ParseAddr(strings.TrimSpace(last[strings.LastIndexByte(last, ',')+1:])); err == nil {
+				return hop.Unmap().WithZone("")
+			}
+		}
+		return peer
+	}
 	if !relayTrusted(peer) {
 		return peer
 	}
@@ -574,6 +694,9 @@ func expireRelayRooms(now time.Time) {
 	for _, conn := range expired {
 		conn.CloseNow()
 	}
+	if len(expired) > 0 {
+		relayClusterChanged()
+	}
 }
 
 func relayPeer(w http.ResponseWriter, r *http.Request) {
@@ -594,6 +717,20 @@ func relayPeer(w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseRelayConnection(ip)
 
+	// Among several instances, the room may live on another (ADR 0415): the
+	// connection goes there, byte for byte, unless it came forwarded.
+	if c := relayClusterNow.Load(); c != nil && relayRouteOf(r) == "" {
+		if target := c.roomTarget(r.Context(), id); target != "" {
+			c.forward(w, r, &relayForwarding{addr: target, route: relayRouteHolder, client: ip,
+				fallback: func(w http.ResponseWriter, r *http.Request, _ bool) { relayJoin(w, r, id, role, ip) }})
+			return
+		}
+	}
+	relayJoin(w, r, id, role, ip)
+}
+
+// relayJoin serves a room's client on this instance.
+func relayJoin(w http.ResponseWriter, r *http.Request, id, role string, ip netip.Addr) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
 	})
@@ -602,6 +739,8 @@ func relayPeer(w http.ResponseWriter, r *http.Request) {
 	}
 	// Above the 32 KiB default — sync batches are MBs — but bounded.
 	conn.SetReadLimit(relayMaxMessage)
+	cl := relayTrack(conn, relayPathOf(r))
+	defer relayUntrack(cl)
 
 	roomsMu.Lock()
 	room, exists := rooms[id]
@@ -620,25 +759,33 @@ func relayPeer(w http.ResponseWriter, r *http.Request) {
 		slot, ready = &room.provider, &room.providerReady
 	}
 	// A taken role is refused: a later connection must not replace the
-	// peer a session is already talking to.
+	// peer a session is already talking to. A holder that stops answering
+	// pings is closed, which frees its role (ADR 0416).
 	taken := *slot != nil
 	if !taken {
 		*slot = conn
+		cl.room.Store(room)
 		if room.provider != nil && room.consumer != nil {
 			relayedSessions.Add(1)
 		}
 	}
 	room.mu.Unlock()
 	roomsMu.Unlock()
+	if !exists {
+		relayClusterChanged()
+	}
 	if taken {
 		conn.Close(websocket.StatusPolicyViolation, "role already taken in this room")
 		return
 	}
+	alive, stop := context.WithCancel(context.Background())
+	defer stop()
+	go cl.keepAlive(alive)
 
 	// Deliver what the other peer sent before this one joined, including
 	// frames it sends while that is under way, then receive directly.
-	if room.flushHeld(conn, ready) {
-		for room.relayFrame(conn, role, ip) {
+	if room.flushHeld(cl, ready) {
+		for room.relayFrame(cl, role, ip) {
 		}
 	}
 
@@ -647,6 +794,8 @@ func relayPeer(w http.ResponseWriter, r *http.Request) {
 	roomsMu.Lock()
 	room.mu.Lock()
 	var peer *websocket.Conn
+	deleted := false
+	restart := room.restart || relayDraining.Load()
 	if !room.closed {
 		peer = room.provider
 		if peer == conn {
@@ -654,16 +803,25 @@ func relayPeer(w http.ResponseWriter, r *http.Request) {
 		}
 		room.close()
 		delete(rooms, id)
+		deleted = true
 	}
 	room.mu.Unlock()
 	roomsMu.Unlock()
+	if deleted {
+		relayClusterChanged()
+	}
 	conn.Close(websocket.StatusNormalClosure, "done")
 	if peer != nil {
-		peer.Close(websocket.StatusGoingAway, "peer disconnected")
+		if restart {
+			peer.Close(websocket.StatusServiceRestart, relayRestartReason)
+		} else {
+			peer.Close(websocket.StatusGoingAway, "peer disconnected")
+		}
 	}
 }
 
-func (room *relayRoom) flushHeld(conn *websocket.Conn, ready *bool) bool {
+func (room *relayRoom) flushHeld(cl *relayClient, ready *bool) bool {
+	conn := cl.conn
 	for {
 		room.mu.Lock()
 		if room.closed {
@@ -679,12 +837,14 @@ func (room *relayRoom) flushHeld(conn *websocket.Conn, ready *bool) bool {
 		}
 		room.mu.Unlock()
 		var err error
+		done := cl.waiting()
 		for _, frame := range frames {
 			err = writeRelayFrame(conn, frame)
 			if err != nil {
 				break
 			}
 		}
+		done()
 		room.mu.Lock()
 		room.releaseFrames(frames)
 		room.mu.Unlock()
@@ -704,7 +864,8 @@ func (room *relayRoom) readyPeer(role string) *websocket.Conn {
 	return nil
 }
 
-func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Addr) bool {
+func (room *relayRoom) relayFrame(cl *relayClient, role string, ip netip.Addr) bool {
+	conn := cl.conn
 	room.mu.Lock()
 	paired := room.provider != nil && room.consumer != nil
 	var wait time.Duration
@@ -732,6 +893,8 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Ad
 	if err != nil {
 		return false
 	}
+	cl.hear()
+	reader = relayHeard{reader, cl}
 
 	timer := time.AfterFunc(relayFrameTimeout(), func() {
 		_ = conn.Close(websocket.StatusPolicyViolation, "message transfer timed out")
@@ -747,7 +910,7 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Ad
 		// No process-wide forward slots: each room forwards on its own, so a
 		// stalled peer only delays its room. The message streams through in
 		// pieces, so this connection holds one piece, not the message.
-		return forwardRelayMessage(peer, kind, reader, progress)
+		return forwardRelayMessage(peer, kind, reader, progress, cl, relayClientOf(peer))
 	}
 	data, fits, err := readRelayHeld(reader, limit, progress)
 	if err != nil {
@@ -764,6 +927,9 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Ad
 		peer = room.readyPeer(role)
 		if peer != nil {
 			room.mu.Unlock()
+			done, doneTo := cl.waiting(), relayClientOf(peer).waiting()
+			defer doneTo()
+			defer done()
 			return writeRelayFrame(peer, frame) == nil
 		}
 		fits = room.hold(frame)
@@ -784,7 +950,10 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Ad
 // reads as an error. A sender whose connection ends cleanly between frames
 // reads to the websocket library as the end of its message, so that message
 // is finished as sent; sync's end-to-end seal rejects it.
-func forwardRelayMessage(peer *websocket.Conn, kind websocket.MessageType, reader io.Reader, progress func()) bool {
+//
+// While a piece waits to be written, from and to are marked busy: neither
+// one's pong can be read meanwhile.
+func forwardRelayMessage(peer *websocket.Conn, kind websocket.MessageType, reader io.Reader, progress func(), from, to *relayClient) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	timer := time.AfterFunc(relayFrameTimeout(), cancel)
@@ -802,7 +971,11 @@ func forwardRelayMessage(peer *websocket.Conn, kind websocket.MessageType, reade
 		n, err := reader.Read(chunk)
 		if n > 0 {
 			moved()
-			if _, werr := w.Write(chunk[:n]); werr != nil {
+			done, doneTo := from.waiting(), to.waiting()
+			_, werr := w.Write(chunk[:n])
+			doneTo()
+			done()
+			if werr != nil {
 				peer.CloseNow()
 				return false
 			}
@@ -815,6 +988,21 @@ func forwardRelayMessage(peer *websocket.Conn, kind websocket.MessageType, reade
 			return false
 		}
 	}
+}
+
+// relayHeard notes every part of a message read from a client: a client
+// that sends is alive, though its pong waits behind what it sends.
+type relayHeard struct {
+	io.Reader
+	cl *relayClient
+}
+
+func (h relayHeard) Read(p []byte) (int, error) {
+	n, err := h.Reader.Read(p)
+	if n > 0 {
+		h.cl.hear()
+	}
+	return n, err
 }
 
 // readRelayBody copies a complete websocket message in fixed-size pieces and
