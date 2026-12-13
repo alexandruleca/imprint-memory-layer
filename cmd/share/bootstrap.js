@@ -76,7 +76,8 @@
 
   // The pin tool (ADR 0417): the entry page carries it, as the Artifact
   // origin adds it on the dashboard, so the viewer's Comment tool can take
-  // spots on the page. It loads from the relay, under the reserved /.imprint/.
+  // spots on the page; the other HTML pages carry it for presence alone
+  // (ADR 0425). It loads from the relay, under the reserved /.imprint/.
   const KINDS = ['page', 'document', 'diagram', 'svg', 'image', 'code'];
   const BODY_END = Array.from('</body', (c) => c.charCodeAt(0));
 
@@ -89,15 +90,18 @@
     return -1;
   }
 
-  // withPinTool is an HTML entry with the pin tool's script before its last
-  // </body>, or at its end; a page in UTF-16 is left as it is.
-  function withPinTool(file, kind) {
+  // withPinTool is an HTML page with the pin tool's script before its last
+  // </body>, or at its end; a page in UTF-16 is left as it is. The entry
+  // takes Comments; every other page is a page that reports presence alone
+  // (ADR 0425), since Comments are pinned on the entry.
+  function withPinTool(file, kind, entry) {
     const page = new Uint8Array(file.data);
     if (file.type !== 'text/html' || (page[0] === 0xff && page[1] === 0xfe) || (page[0] === 0xfe && page[1] === 0xff)) {
       return file;
     }
-    const tag = new TextEncoder().encode(
-      `<script src="/.imprint/pin.js" data-kind="${KINDS.includes(kind) ? kind : 'page'}"></script>`);
+    const tag = new TextEncoder().encode(entry
+      ? `<script src="/.imprint/pin.js" data-kind="${KINDS.includes(kind) ? kind : 'page'}"></script>`
+      : '<script src="/.imprint/pin.js" data-kind="page" data-comments="off"></script>');
     const found = lastBodyEnd(page);
     const at = found === -1 ? page.length : found;
     const out = new Uint8Array(page.length + tag.length);
@@ -112,8 +116,9 @@
     const items = files.map((file) => {
       if (!file || !validPath(file.path) || !(file.data instanceof ArrayBuffer)) throw new Refusal('files');
       const item = {path: file.path, type: mediaOf(file.type), data: file.data};
-      // A Demo's entry is Imprint's player (ADR 0419): Comments on it are on the whole Demo.
-      return item.path === entry && kind !== 'demo' ? withPinTool(item, kind) : item;
+      // A Demo's entry is Imprint's player (ADR 0419): Comments on it are on
+      // the whole Demo, and the presented pages it holds are not shown as pages.
+      return kind !== 'demo' ? withPinTool(item, kind, item.path === entry) : item;
     });
     if (!items.some((file) => file.path === entry)) throw new Refusal('files');
     await caches.delete(CACHE);

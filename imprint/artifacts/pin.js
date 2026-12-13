@@ -4,6 +4,11 @@
  * draws the Comments' pins there. Plain JavaScript without dependencies: the
  * Artifact origin adds it to a Version's entry page when the dashboard asks
  * (`?pin`), and a Public link's viewer can add the same file to its frame.
+ * A Public link adds it to every HTML page of the visitor's copy, the pages
+ * other than the entry with `data-comments="off"` on its script element:
+ * there it only reports presence (below), since Comments are pinned on the
+ * entry alone. It ignores "mode", "pins" and "focus" and answers "ready"
+ * with `comments: false`, so a Comment written there is on the whole page.
  *
  * The frame runs at an opaque origin, so its messages arrive with the origin
  * "null": the page that holds the frame (the parent) must take a message only
@@ -45,8 +50,11 @@
  *     page (the viewer's Ping button).
  *
  * To the parent:
- *   {type: "ready", kind, seq}       the script runs; `kind` is the Version's Kind,
- *                                    `seq` only when it answers a "hello"
+ *   {type: "ready", kind, seq, comments}
+ *                                    the script runs; `kind` is the Version's Kind,
+ *                                    `seq` only when it answers a "hello",
+ *                                    `comments` false only where it takes no
+ *                                    Comments (`data-comments="off"`)
  *   {type: "spot", pin, at: {x, y}}  the person took a spot; `at` is where, in
  *                                    the frame's viewport (CSS pixels)
  *   {type: "placed", placed: [id], missing: [id]}
@@ -89,6 +97,8 @@
   'use strict';
   var script = document.currentScript;
   var KIND = (script && script.getAttribute('data-kind')) || 'page';
+  // Off on a Public link's pages other than the entry: presence alone.
+  var COMMENTS = !(script && script.getAttribute('data-comments') === 'off');
   if (script && script.parentNode) script.parentNode.removeChild(script);
   // Only in the dashboard's frame: not in a page opened alone, nor in a frame a Version's page holds.
   if (window.__imprintPin || window.parent === window || window.parent !== window.top) return;
@@ -116,6 +126,13 @@
     var message = { imprint: 'pin', v: 1, type: type };
     for (var key in fields) message[key] = fields[key];
     window.parent.postMessage(message, '*');
+  }
+
+  function ready(seq) {
+    var fields = { kind: KIND };
+    if (seq) fields.seq = seq;
+    if (!COMMENTS) fields.comments = false;
+    send('ready', fields);
   }
 
   // -- The text of the body, whitespace collapsed, with where each character came from --
@@ -663,14 +680,16 @@
     if (event.source !== window.parent || event.source === window) return;
     var data = event.data;
     if (!data || typeof data !== 'object' || data.imprint !== 'pin' || data.v !== 1) return;
-    if (data.type === 'hello' && typeof data.seq === 'number' && data.seq > 0 && data.seq % 1 === 0) send('ready', { kind: KIND, seq: data.seq });
-    else if (data.type === 'mode' && typeof data.on === 'boolean') setMode(data.on);
+    if (data.type === 'hello' && typeof data.seq === 'number' && data.seq > 0 && data.seq % 1 === 0) ready(data.seq);
+    else if (data.type === 'mode' && typeof data.on === 'boolean') {
+      if (COMMENTS) setMode(data.on);
+    }
     else if (data.type === 'track' && typeof data.on === 'boolean') {
       setTracking(data.on, typeof data.limit === 'number' && data.limit >= 0 && data.limit % 1 === 0 ? data.limit : 0);
     } else if (data.type === 'arm' && typeof data.on === 'boolean') setArmed(data.on);
     else if (data.type === 'locate' && typeof data.seq === 'number' && data.seq % 1 === 0 && Array.isArray(data.spots) &&
       data.spots.length <= 500) send('located', { seq: data.seq, at: locate(data.spots) });
-    else if (data.type === 'pins' && Array.isArray(data.pins) && data.pins.length <= 500) {
+    else if (data.type === 'pins' && Array.isArray(data.pins) && data.pins.length <= 500 && COMMENTS) {
       shown = data.pins.filter(function (item) {
         return item && typeof item.id === 'string' && item.id.length <= 16 && typeof item.label === 'string' &&
           item.label.length <= 4 && validPin(item.pin);
@@ -679,7 +698,7 @@
       });
       reported = '';
       draw();
-    } else if (data.type === 'focus' && typeof data.id === 'string') focus(data.id);
+    } else if (data.type === 'focus' && typeof data.id === 'string' && COMMENTS) focus(data.id);
   });
 
   window.addEventListener('resize', redraw);
@@ -695,5 +714,5 @@
 
   // Exposed for tests of the matching only; the page reaches nothing else of the tool.
   window.__imprintPinMatch = findPassage;
-  send('ready', { kind: KIND });
+  ready(0);
 })();

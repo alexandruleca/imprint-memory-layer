@@ -148,8 +148,16 @@ Proposed with *Presence* below (ADR 0425, Feature T-754j8).
 - **Follow off uses the pin tool in the visitor's own copy.**
   The viewer asks it to `track` and, for the Ping button, to `arm`, and finds spots with its `locate`; it answers `pointer`, `ping`, `touch`, `where` and `located`, as the header of `imprint/artifacts/pin.js` documents.
   An Alt-click there pings instead of reaching the page.
-  The bootstrap adds the pin tool to the entry page alone, so on another page of their own copy a visitor sends no pointer and no `where`.
-- **What the viewer sends** is paced as *What a visitor sends* says, at most 15 messages a second in all, each cut to fit the relay's 1 KiB; it starts once the relay's `welcome` has come while the person presents.
+  The bootstrap adds the pin tool to every HTML page of the visitor's copy (a Demo's pages excepted), so presence works on any page they open.
+  Comments stay on the entry: the other pages carry it with `data-comments="off"`, it answers `ready` there with `comments: false` and takes no Comment mode or pins, and a Comment written on such a page is on the whole page.
+- **What the viewer sends** goes a margin above the device's windows, so that jitter on the way does not bunch messages into a drop: pointers at least 125 ms apart, `where` 350 ms, pings 2.25 seconds (one sooner is dropped), hellos 550 ms, and at most 15 messages a second in all.
+  The latest waiting message of each kind still goes once its gap has passed, so the device ends with the visitor's final state.
+  While more than 2 KiB wait unsent in the socket (its `bufferedAmount`), the pointer and `where` are held back, their latest kept, and go once it drains, so frames do not bunch up behind a stalled network and arrive at the relay together; hellos, pings and a pointer's end (`null`) still go.
+  Each is cut to fit the relay's 1 KiB, and sending starts once the relay's `welcome` has come while the person presents.
+- **Hellos keep a hidden tab listed.**
+  Besides every 10 seconds, a hello goes when the tab is shown again, and when a message comes on the socket 10 seconds or more after the last hello: a browser runs a long-hidden tab's timers about once a minute, which would miss the device's 30 seconds.
+- **A reconnect leaves no former self.**
+  Each socket brings a new `welcome` number; the numbers of this tab's earlier sockets are never drawn or listed and their pings never shown, though the device's roster may hold them until its next key batch.
 
 ## Presentation events
 
