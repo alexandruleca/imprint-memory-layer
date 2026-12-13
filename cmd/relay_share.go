@@ -178,10 +178,12 @@ type shareRelay struct {
 	presentQueue    int64         // bytes one visitor may fall behind
 	presentUpstream int64         // bytes held for a link's home on another instance
 	presentPlace    time.Duration // how often a presented link's home is checked
+	presentPool     *presentPool  // what every Presentation queue here holds
 	pmu             sync.Mutex
 	channels        map[string]*presentChannel
 	presentAll      int
 	presentAddrs    map[netip.Addr]int
+	homesWatched    bool // watchHomes runs: its waiting visitors' links' homes are checked
 
 	mu        sync.Mutex
 	providers map[*shareProvider]struct{}
@@ -277,6 +279,7 @@ func newShareRelay(host string) *shareRelay {
 		presentQueue:    presentQueueDefault,
 		presentUpstream: presentUpstreamDefault,
 		presentPlace:    2 * time.Second,
+		presentPool:     newPresentPool(presentPoolDefault),
 		channels:        make(map[string]*presentChannel),
 		presentAddrs:    make(map[netip.Addr]int),
 	}
@@ -287,7 +290,7 @@ func newShareRelay(host string) *shareRelay {
 // --public-links.
 func (s *shareRelay) handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == presentPeerPath && relayFromPeer(r) {
+		if s.presentPeer(r) {
 			s.servePresentPeer(w, r) // a link's home takes a device's stream from another instance
 			return
 		}
@@ -328,7 +331,20 @@ func (s *shareRelay) routeElsewhere(w http.ResponseWriter, r *http.Request, c *r
 		// device presenting it is connected.
 		if home := c.linkHome(name.id); route == "" && home != "" {
 			c.forward(w, r, &relayForwarding{addr: home, route: relayRouteHome, client: relayClientAddress(r),
-				fallback: func(w http.ResponseWriter, r *http.Request, _ bool) { s.serveName(w, r, name, true) }})
+				fallback: func(w http.ResponseWriter, r *http.Request, unreachable bool) {
+					// A home that cannot be reached is left out: the next
+					// in line, maybe this one, takes the visitor. A visitor
+					// is never served where its link is not at home, where
+					// no Presentation would reach it.
+					if unreachable && s.routeElsewhere(w, r, c, name) {
+						return
+					}
+					if c.linkHome(name.id) != "" {
+						http.Error(w, "this link's relay instance cannot be reached now", http.StatusServiceUnavailable)
+						return
+					}
+					s.serveName(w, r, name, true)
+				}})
 			return true
 		}
 		return false
