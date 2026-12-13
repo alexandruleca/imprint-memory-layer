@@ -85,7 +85,7 @@ Each element of a batch's `events` is an object whose `k` names it.
 
 | `k` | Fields | Meaning |
 | --- | --- | --- |
-| `meta` | `name`, `version`, `base` | First in every key batch: the person's display name, the presented Version's id, and the URL prefix of the Version's files in the person's frame, which the viewer replaces with its own copy's |
+| `meta` | `name`, `version`, `base` | First in every key batch: the person's display name, the presented Version's id, and the URL prefix that stands for the Version's files in the events, which the viewer replaces with its own copy's. The dashboard writes `https://version.imprint.invalid/` in place of its frame's own prefix, which holds the Artifact origin's token, so the token never leaves the device |
 | `rr` | `e` | One rrweb event, as rrweb 2.4.0's recorder emits it |
 | `where` | `heading`, `t` | The heading nearest the top of the person's view, for visitors who do not follow |
 | `annotation` | `id`, `op` (`add`, `remove`), `shape` (`callout`, `highlight`, `arrow`), `pin`, `to`, `text`, `t` | An Annotation; `pin` and the arrow's `to` are spots in the pin protocol's shape |
@@ -93,7 +93,7 @@ Each element of a batch's `events` is an object whose `k` names it.
 | `comment` | `id`, `op` (`add`, `hide`), `pin`, `label`, `author` (`person`, `visitor`), `name`, `text`, `t` | A Comment shown as a pin for everyone |
 | `end` | `reason` | The person stopped |
 
-A key batch carries `meta`, then rrweb's full snapshot, then every Annotation and Comment still shown and the current Chapter, so a visitor who joins needs nothing earlier.
+A key batch carries `meta`, then rrweb's full snapshot, then every Annotation and Comment still shown, the current Chapter and the latest `where`, so a visitor who joins needs nothing earlier.
 Times `t` are Unix milliseconds on the person's clock, as rrweb's own timestamps are.
 
 ## The dashboard's local API
@@ -104,7 +104,7 @@ The person's server offers these to its own dashboard only, behind the dashboard
 | --- | --- |
 | `POST /api/artifacts/{artifact}/links/{link}/present` | `{"presentation": "<session in hex>"}`; 409 when the link is not live or no relay connection announced it |
 | `POST /api/artifacts/{artifact}/links/{link}/present/frames` with `{"key": bool, "events": [...]}` | 204; 409 when the link is not being presented; an empty `events` only keeps the Presentation alive |
-| `GET /api/artifacts/{artifact}/links/{link}/present/events` | A `text/event-stream` of `{"type":"snapshot"}`, `{"type":"visitors","count":N}`, `{"type":"comment",…}` and `{"type":"end","reason":…}` |
+| `GET /api/artifacts/{artifact}/links/{link}/present/events` | A `text/event-stream` of `{"type":"snapshot"}`, `{"type":"visitors","count":N}`, `{"type":"comment","id":"C-…"}` (a visitor Comment the device stored, which the dashboard reads with the Version's Comments) and `{"type":"end","reason":…}` |
 | `POST /api/artifacts/{artifact}/links/{link}/present/stop` | 204 |
 
 The dashboard posts a batch at least every 10 seconds, an empty one when nothing changed.
