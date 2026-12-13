@@ -62,6 +62,8 @@
   var INCREMENTAL = 3;
   var META = 4;
   var MUTATION = 0;
+  // rrweb's incremental sources that carry the pointer: MouseMove, MouseInteraction, TouchMove, Drag.
+  var POINTER = { 1: 1, 2: 1, 6: 1, 12: 1 };
   var FLUSH_MS = 50;
   var WHERE_MS = 300;
   var HEADING_CHARS = 200;
@@ -92,6 +94,24 @@
     if (queue.length) send('events', { events: queue.splice(0) });
   }
 
+  // rrweb blocks the hosts of Imprint's layers, but still watches what changes in their shadow
+  // roots and names their nodes as the pointer's targets: none of that is the page's.
+  function ours(node) {
+    for (var at = node; at; at = at.parentNode || at.host) {
+      if (at.nodeType === 1 && (at.hasAttribute('data-imprint-pins') || at.hasAttribute('data-imprint-present'))) return true;
+    }
+    return false;
+  }
+
+  function oursId(id) {
+    var node = typeof id === 'number' ? recorder.mirror.getNode(id) : null;
+    return !!node && ours(node);
+  }
+
+  function pageId() {
+    return recorder.mirror.getId(document.body || document.documentElement);
+  }
+
   // The pin tool's Comment mode sets the cursor of <html>, which is not the page's own.
   function withoutCursor(style) {
     if (typeof style === 'string') {
@@ -101,27 +121,47 @@
     return style;
   }
 
+  /** The event without anything of Imprint's layers; false when nothing of it is the page's. */
   function scrub(event) {
     var data = event.data;
-    if (!data || typeof data !== 'object') return;
+    if (!data || typeof data !== 'object') return true;
     if (event.type === FULL_SNAPSHOT && data.node && data.node.childNodes) {
       data.node.childNodes.forEach(function (node) {
         if (node.tagName === 'html' && node.attributes && typeof node.attributes.style === 'string') {
           node.attributes.style = withoutCursor(node.attributes.style);
         }
       });
-    } else if (event.type === INCREMENTAL && data.source === MUTATION && Array.isArray(data.attributes)) {
+      return true;
+    }
+    if (event.type !== INCREMENTAL) return true;
+    if (data.source === MUTATION) {
       var html = recorder.mirror.getId(document.documentElement);
+      var list = function (name, keep) { data[name] = Array.isArray(data[name]) ? data[name].filter(keep) : []; return data[name].length; };
+      var changed = list('adds', function (add) { return !oursId(add.parentId) && !(add.node && oursId(add.node.id)); }) +
+        list('removes', function (remove) { return !oursId(remove.parentId) && !oursId(remove.id); }) +
+        list('texts', function (text) { return !oursId(text.id); }) +
+        list('attributes', function (change) { return !oursId(change.id); });
       data.attributes.forEach(function (change) {
         if (change.id === html && change.attributes && 'style' in change.attributes) {
           change.attributes.style = withoutCursor(change.attributes.style);
         }
       });
+      return changed > 0;
     }
+    if (Array.isArray(data.positions)) {
+      data.positions.forEach(function (position) { if (oursId(position.id)) position.id = pageId(); });
+    }
+    if (Array.isArray(data.ranges) && data.ranges.some(function (range) { return oursId(range.start) || oursId(range.end); })) return false;
+    if (typeof data.id === 'number' && oursId(data.id)) {
+      // The pointer over a pin or the Comment mode's cover is still the pointer over the page.
+      if (!POINTER[data.source]) return false;
+      data.id = pageId();
+    }
+    return true;
   }
 
   function emit(event) {
-    if (recorder) scrub(event);
+    if (recorder && !scrub(event)) return;
     if (event.type === META) {
       // A snapshot starts: what came before it goes first.
       flush();
@@ -140,7 +180,7 @@
 
   function start() {
     if (!recorder || stopRecording) return;
-    stopRecording = recorder({
+    var options = {
       emit: emit,
       maskInputOptions: { password: true },
       recordCanvas: true,
@@ -148,7 +188,15 @@
       dataURLOptions: { type: 'image/webp', quality: 0.7 },
       blockSelector: BLOCKED,
       recordAfter: 'DOMContentLoaded',
-    }) || null;
+    };
+    // rrweb catches its own errors and then records nothing: a browser that refuses the canvas
+    // sampler's worker here gets the page recorded without its canvases rather than not at all.
+    stopRecording = recorder(options) || null;
+    if (!stopRecording) {
+      options.recordCanvas = false;
+      delete options.sampling;
+      stopRecording = recorder(options) || null;
+    }
   }
 
   function takeSnapshot() {
