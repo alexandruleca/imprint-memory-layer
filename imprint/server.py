@@ -1189,7 +1189,7 @@ def artifacts(
         version: For read, a Version id or "v3"; default the latest
         path: For read, the file; default the entry file
         project: Only this project's Artifacts
-        kind: Only this Kind: page, document, diagram, svg, image or code
+        kind: Only this Kind: page, document, diagram, svg, image, code or demo
         tag: Only Artifacts with this tag
         text: Only Artifacts whose id, title, description, project or tags contain this
         start: For read, the character to start from

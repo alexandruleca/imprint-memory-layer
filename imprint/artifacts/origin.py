@@ -17,6 +17,14 @@ A Version that is not a page is shown through a viewer page Imprint renders
 entry page, a Version's own or its viewer page, also carries the pin tool
 (``pin.js``, ADR 0417), which the dashboard asks for when it shows the
 Version; no other response changes.
+
+A Demo (ADR 0419) is shown through Imprint's player, its viewer page, which
+replays the recording in a frame of its own that runs no script. That frame
+must be of the player's own origin, so the player's page alone is sandboxed
+with ``allow-same-origin``: it runs at this origin, and its policy still
+keeps every load and fetch to its own Version's folder. Under that folder,
+``.presented/<path>`` serves the files of the Version the Demo presents,
+which the recording names.
 """
 
 from __future__ import annotations
@@ -31,7 +39,7 @@ from urllib.parse import parse_qs, unquote
 
 from .. import config
 from ..http_security import local_host, loopback_address
-from . import files as F, render
+from . import demos, files as F, render
 from .state import version_of
 from .store import ARTIFACT_ID, VERSION_ID, get_file, reading, state_of, uid_of
 
@@ -42,6 +50,9 @@ HOST = '127.0.0.1'
 # The sandbox the policy puts every response in; the dashboard's frame has
 # the same flags (ADR 0407): scripts run, links open outside the sandbox.
 SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox'
+# The Demo player's page (ADR 0419): Imprint's own, at this origin, so the
+# replay's frame, which runs no script, is of its origin.
+DEMO_SANDBOX = SANDBOX + ' allow-same-origin'
 
 _state: dict = {'port': None, 'error': None, 'server': None, 'thread': None, 'ancestors': (), 'container': False}
 
@@ -71,7 +82,7 @@ def version_url(workspace: str, artifact: str, version: str, path: str, *, view:
     return f'{base}{workspace}/{artifact}/{version}/{path}' + ('?view' if view else '')
 
 
-def policy(own: str, ancestors: tuple[str, ...]) -> str:
+def policy(own: str, ancestors: tuple[str, ...], sandbox: str = SANDBOX) -> str:
     """The content security policy of a Version's files under ``own``, its
     folder's address."""
     cdns = ' '.join(F.CDNS)
@@ -88,7 +99,7 @@ def policy(own: str, ancestors: tuple[str, ...]) -> str:
         "form-action 'none'",
         "base-uri 'none'",
         f"frame-ancestors {frames}",
-        f'sandbox {SANDBOX}',
+        f'sandbox {sandbox}',
     ))
 
 
@@ -125,37 +136,47 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
         if (config.validate_workspace_name(workspace) or not ARTIFACT_ID.fullmatch(artifact)
                 or not VERSION_ID.fullmatch(version)):
             raise LookupError('No such Version')
-        file_path = F.clean_path(rest)
+        presented = rest.startswith(demos.PRESENTED)
+        file_path = F.clean_path(rest[len(demos.PRESENTED):] if presented else rest)
         with reading(workspace) as conn:
             state = state_of(conn, uid_of(conn, artifact))
         found = version_of(state, version)
-        if found['id'] != version:
+        if found['id'] != version or (presented and found['kind'] != demos.KIND):
             raise LookupError('Versions are addressed by their id')
     except (LookupError, ValueError):
         return _refusal(404, 'Not found')
     if found['pruned']:
         return _refusal(410, f'v{found["number"]} was pruned: only its line in the history is left')
-    item = next((f for f in found['files'] if f['path'] == file_path), None)
-    if item is None:
-        return _refusal(404, 'Not found')
-    try:
-        data = get_file(workspace, item['sha256'])
-    except LookupError:
-        return _refusal(503, 'This file is still on its way from a paired device')
+    if presented:
+        try:
+            item, data = demos.presented_file(workspace, found, file_path)
+        except LookupError:
+            return _refusal(404, 'Not found')
+    else:
+        item = next((f for f in found['files'] if f['path'] == file_path), None)
+        if item is None:
+            return _refusal(404, 'Not found')
+        try:
+            data = get_file(workspace, item['sha256'])
+        except LookupError:
+            return _refusal(503, 'This file is still on its way from a paired device')
     own = f'http://{host}/{TOKEN}/{workspace}/{artifact}/{version}/'
     media = item.get('type') or ''
     if not F.MEDIA_TYPE.fullmatch(media):
         media = F.media_type(file_path)
     asked = parse_qs(query, keep_blank_values=True)
-    if 'view' in asked and file_path == found['entry']:
+    sandbox = SANDBOX
+    if 'view' in asked and file_path == found['entry'] and not presented:
         page = render.view(found['kind'], file_path, data, state['title'])
         if page is not None:
             data, media = page.encode('utf-8'), 'text/html'
+            if found['kind'] == demos.KIND:
+                sandbox = DEMO_SANDBOX
     if 'pin' in asked and file_path == found['entry'] and media == 'text/html':
         data = with_pin_tool(data, found['kind'])
     if media.startswith('text/') or media in ('application/javascript', 'application/json', 'image/svg+xml'):
         media += '; charset=utf-8'
-    headers = [('Content-Type', media), ('Content-Security-Policy', policy(own, _state['ancestors'])),
+    headers = [('Content-Type', media), ('Content-Security-Policy', policy(own, _state['ancestors'], sandbox)),
                ('X-Content-Type-Options', 'nosniff'), ('Referrer-Policy', 'no-referrer'),
                ('Access-Control-Allow-Origin', '*'), ('Cross-Origin-Resource-Policy', 'cross-origin'),
                ('Cache-Control', 'private, max-age=86400')]

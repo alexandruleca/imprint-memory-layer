@@ -10,6 +10,7 @@ the person's, and needs the dashboard's secret (``dashboard_auth``)."""
 from __future__ import annotations
 
 import io
+import json
 import logging
 import threading
 import time
@@ -22,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from . import artifacts, config
-from .artifacts import comments as C, files as F, links as L, origin, search, thumbnails
+from .artifacts import comments as C, demos, files as F, links as L, origin, search, thumbnails
 from .artifacts.store import get_file
 from .tasks import USER
 
@@ -89,10 +90,24 @@ def _version(state: dict, version: dict, workspace: str, names: dict[str, str]) 
         'shared': sum(1 for link in L.live(state) if link['version'] == version['id']),
         'files': [{'path': f['path'], 'size': f['size'], 'type': f['type']} for f in version['files']],
         'size': sum(f['size'] for f in version['files']), 'concurrent': twins > 1,
+        'presents': _presents(version, workspace),
         'link': artifacts.link(state, version, workspace),
         'view': None if version['pruned'] else origin.version_url(workspace, state['id'], version['id'],
                                                                   version['entry'], view=version['kind'] != 'page'),
     }
+
+
+def _presents(version: dict, workspace: str) -> dict | None:
+    """What a Demo's Version presents (ADR 0419): the Artifact's id, title
+    and the Version, while that Artifact is on this device."""
+    if version['kind'] != demos.KIND:
+        return None
+    found = demos.presented_of(workspace, version)
+    if found is None:
+        return None
+    state, shown = found
+    return {'artifact': state['id'], 'title': state['title'], 'version': shown['id'], 'number': shown['number'],
+            'pruned': shown['pruned']}
 
 
 def _card(state: dict, workspace: str, names: dict[str, str]) -> dict:
@@ -235,6 +250,64 @@ async def thumbnail_failed(lease: str, request: Request):
     except (LookupError, ValueError) as error:
         return _refused(error)
     return {"ok": True}
+
+
+# ── Demos (ADR 0419): saved by the person alone, from the dashboard, with
+# the batches it posted while presenting ──
+
+@router.get("/demos/usage")
+def demo_usage(bytes: int = 0):
+    """How much of a Demo's limit ``bytes`` of recorded events use: the
+    presenter bar warns from ``warn_at`` and stops keeping batches when
+    ``full``. Each event counts as its compact JSON line and the line's end
+    in UTF-8."""
+    try:
+        return demos.usage(bytes)
+    except ValueError as error:
+        return _refused(error)
+
+
+@router.get("/{artifact}/demos")
+def demos_of(artifact: str, workspace: str = ""):
+    """The Demos that replay a Version of this Artifact, newest first, so
+    the person can save a later Presentation into one of them."""
+    try:
+        ws = _workspace(workspace)
+        return {'demos': demos.demos_of(artifacts.get(artifact, ws), ws)}
+    except (LookupError, ValueError) as error:
+        return _refused(error)
+
+
+@router.post("/{artifact}/demos")
+async def save_demo(artifact: str, request: Request, workspace: str = ""):
+    """Save a Presentation of this Artifact as a Demo: ``batches`` as the
+    dashboard posted them to ``present/frames`` (``{"key", "events"}``),
+    with ``link`` (the Public link presented), and optionally ``version``
+    (default: the first ``meta`` event's), ``title`` and ``demo`` (an
+    existing Demo to add a Version to; a new Demo without it). Answers with
+    the Demo and ``saved``: events kept, ``cut`` at the limit, ``dropped``
+    as not in the contract's shape, ``redacted`` by kind and ``usage``."""
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > demos.MAX_REQUEST:
+            return JSONResponse({"error": f"A Demo holds at most {demos.LIMIT:,} bytes of events"}, status_code=413)
+    try:
+        body = json.loads(bytes(data) or b'null')
+        if not isinstance(body, dict):
+            raise ValueError("A JSON object is required.")
+        ws = _workspace(workspace or str(body.get('workspace') or ''))
+        for key in ('link', 'version', 'title', 'demo'):
+            if body.get(key) is not None and not isinstance(body[key], str):
+                raise ValueError(f'{key} is text')
+        saved = await run_in_threadpool(lambda: demos.save(
+            artifact, body.get('batches'), link=body.get('link') or None, version=body.get('version') or None,
+            title=body.get('title') or '', demo=body.get('demo') or None, actor=USER, workspace=ws))
+    except (LookupError, ValueError, PermissionError, RuntimeError) as error:
+        return _refused(error)  # a RuntimeError: the Privacy Filter could not run, so nothing was stored
+    state = saved.pop('state')
+    _follow_in_search(ws, state)
+    return {**_detail(state, ws, _device_names()), 'saved': saved}
 
 
 @router.get("/{artifact}")

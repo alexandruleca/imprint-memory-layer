@@ -3,11 +3,13 @@
 The source ``artifact/<id>`` holds an Artifact's title, description and
 Kind, and its latest Version's change note and readable text: an HTML or
 SVG file's text without its markup, Markdown, Mermaid, and a code
-Artifact's code; an image adds nothing. It lives in the Artifact's
-Workspace and Project (``artifacts`` when it has none), stored with the
-origin ``artifact``, so ``search`` and ``recall`` find Artifacts and the
-library ranks them (``rank``) with the same hybrid search. Indexing again
-replaces the source; a deleted Artifact's source is purged.
+Artifact's code; an image adds nothing. A Demo (ADR 0419) adds what it
+presents, its length, its Chapters and the Comments made during it. It
+lives in the Artifact's Workspace and Project (``artifacts`` when it has
+none), stored with the origin ``artifact``, so ``search`` and ``recall``
+find Artifacts and the library ranks them (``rank``) with the same hybrid
+search. Indexing again replaces the source; a deleted Artifact's source is
+purged.
 
 Each device indexes its own store. The store's ``search_index`` table keeps
 which state of each Artifact search holds (its latest Version, title,
@@ -36,7 +38,7 @@ import time
 from contextlib import contextmanager
 from pathlib import PurePosixPath
 
-from . import files as F
+from . import demos, files as F
 from .state import version_of
 from .store import artifact_ref, get_file, has_file, reading, states, workspace_name, writing
 from .view import get, link, listing
@@ -125,7 +127,10 @@ def readable(path: str, data: bytes, kind: str) -> str:
 
 
 def _indexed_files(version: dict) -> list[dict]:
-    """The files of a Version that give text, its entry first."""
+    """The files of a Version that give text, its entry first: all of a
+    Demo's, which ``demos.search_text`` reads."""
+    if version['kind'] == demos.KIND:
+        return list(version['files'])
     ordered = sorted(version['files'], key=lambda item: (item['path'] != version['entry'], item['path']))
     return [item for item in ordered if _contributes(item['path'], version['kind'])]
 
@@ -139,6 +144,9 @@ def text(state: dict, workspace: str | None = None) -> str:
     if version.get('note'):
         lines += ['', f'Latest change: {version["note"]}']
     chosen = _indexed_files(version)
+    if version['kind'] == demos.KIND:
+        lines += ['', demos.search_text(ws, version)[:TEXT_CHARS]]
+        return '\n'.join(lines) + '\n'
     parts, room = [], TEXT_CHARS
     for item in chosen:
         if room <= 0:

@@ -7,7 +7,8 @@ import json
 import time
 
 from . import artifacts
-from .artifacts import anchors, comments as artifact_comments, links as artifact_links, search as artifact_search
+from .artifacts import anchors, comments as artifact_comments, demos, links as artifact_links, \
+    search as artifact_search
 
 
 READ_CHARS = 40_000
@@ -67,6 +68,27 @@ def _links(state: dict, version: dict, workspace: str) -> str:
             f'This Version: {artifacts.link(state, version, workspace=workspace)}')
 
 
+def _demo(version: dict, workspace: str) -> str:
+    """What a Demo's Version replays (ADR 0419): the presented Artifact and
+    Version, its length and its Chapters; '' for any other Kind."""
+    if version['kind'] != demos.KIND:
+        return ''
+    try:
+        manifest = demos.manifest_of(workspace, version)
+    except LookupError as error:
+        return f'Demo: {error}'
+    found = demos.presented_of(workspace, version)
+    what = (f'{found[0]["id"]} v{found[1]["number"]} ({found[0]["title"]})' if found
+            else 'an Artifact that is not on this device')
+    chapters = [chapter for chapter in manifest.get('chapters') or [] if isinstance(chapter, dict)]
+    line = (f'Demo: a saved Presentation of {what}, {demos.clock(float(manifest.get("length") or 0))} long. '
+            'Only the person saves a Demo\'s Versions, from the dashboard.')
+    if chapters:
+        line += ' Chapters: ' + '; '.join(f'{demos.clock(float(c.get("at") or 0))} {c.get("title") or ""}'
+                                          for c in chapters[:30])
+    return line
+
+
 def _details(state: dict, workspace: str) -> str:
     latest = artifacts.version_of(state, None)
     head = [f'{state["id"]} · {state["title"]}',
@@ -79,6 +101,9 @@ def _details(state: dict, workspace: str) -> str:
                                                              for f in latest['files'][:40])
             + (f' and {len(latest["files"]) - 40} more' if len(latest['files']) > 40 else ''),
             _links(state, latest, workspace)]
+    demo = _demo(latest, workspace)
+    if demo:
+        head.insert(4, demo)
     if len(state['versions']) > 1:
         head.append(f'{len(state["versions"])} Versions: artifacts(action="versions", artifact="{state["id"]}") '
                     'lists them.')
