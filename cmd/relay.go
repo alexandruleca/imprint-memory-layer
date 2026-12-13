@@ -73,7 +73,7 @@ var (
 	relayTrustedProxies []netip.Prefix
 
 	// Cloudflare's edge ranges (--cloudflare): a client counted at one of
-	// them is counted under the CF-Connecting-IP Cloudflare set (ADR 0421).
+	// them is counted under the CF-Connecting-IP Cloudflare set (ADR 0420).
 	relayCloudflare []netip.Prefix
 
 	// A peer that stops reading or writing must not hold a transfer forever.

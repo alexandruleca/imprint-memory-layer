@@ -1,5 +1,5 @@
 ---
-title: ADR 0421 — The relay counts Cloudflare's visitors by the address Cloudflare names
+title: ADR 0420 — The relay counts Cloudflare's visitors by the address Cloudflare names
 description: Behind Cloudflare and a shared proxy that does not trust it, a relay given Cloudflare's ranges counts a client at one of Cloudflare's edges under the CF-Connecting-IP Cloudflare set, and ignores that header from any other address.
 ---
 

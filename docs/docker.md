@@ -221,7 +221,7 @@ must list the CDN's ranges too ([sync.md](./sync.md)). Behind Cloudflare and a
 Traefik that other stacks share, leave Traefik as it is and give the relay
 Cloudflare's ranges instead (`--cloudflare @/path/to/cloudflare-ips`): it then
 counts each visitor under the `CF-Connecting-IP` Cloudflare sets, and ignores
-that header from anywhere else ([ADR 0421](./adr/0421-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md)).
+that header from anywhere else ([ADR 0420](./adr/0420-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md)).
 
 Edit the `Host(...)` rule to match your domain before deploying. Updates start
 the new relay before stopping the old one and roll back if it never turns

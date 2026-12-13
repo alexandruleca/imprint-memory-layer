@@ -6,7 +6,7 @@ description: A paired room passes each message on in 64 KiB pieces instead of ho
 - Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) — paired forwarding holds a piece, not a message; admission behind a proxy the operator trusts
-- Amended by: [ADR 0421](0421-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md) — behind Cloudflare and a proxy that does not trust it, visitors are counted by the address Cloudflare names
+- Amended by: [ADR 0420](0420-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md) — behind Cloudflare and a proxy that does not trust it, visitors are counted by the address Cloudflare names
 - Related: [sync](../sync.md), [Docker deployment](../docker.md), [threat model](../threat-model.md)
 
 ## Context
