@@ -92,7 +92,9 @@ def visitor_of(value) -> dict:
     name = ' '.join(plain(str(value.get('name') or '')).split())
     if not name:
         raise ValueError('A visitor names themselves')
-    name = _redacted([name[:NAME_CHARS]])[0][:NAME_CHARS]
+    # Cut and redacted, then collapsed again: a cut can end on a space, and
+    # sync takes only the collapsed form (valid_author).
+    name = ' '.join(_redacted([name[:NAME_CHARS]])[0][:NAME_CHARS].split())
     link = value.get('link')
     if not (isinstance(link, str) and LINK_ID.fullmatch(link)):
         raise ValueError('A visitor comes through a Public link')

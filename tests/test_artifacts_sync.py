@@ -348,6 +348,20 @@ class ArtifactsSyncTests(unittest.TestCase):
         self.assertEqual(artifacts.get(state['id'], 'default'), artifacts.get(state['id'], 'peer'))
         self.assertEqual(artifact_sync.manifest('default'), artifact_sync.manifest('peer'))
 
+    def test_a_visitors_long_name_is_stored_in_the_form_sync_takes(self):
+        from imprint.artifacts import links
+        state = self.make()
+        shared = links.create(state['id'], None, 24, host='share.example', workspace='default')
+        self.exchanged()
+        # Cut at 60 characters, the name would end on the space before "Bob".
+        _, made = comments.add(state['id'], None, 'Nice page', visitor={
+            'name': 'A' * 59 + ' Bob the reviewer', 'link': shared['link']}, actor={'kind': 'system'})
+        self.assertEqual(made['author']['name'], 'A' * 59)
+        self.assertTrue(comments.valid_author(made['author'], 'system'))
+        self.exchanged()
+        self.assertEqual([(c['id'], c['author']) for c in artifacts.get(state['id'], 'peer')['comments']],
+                         [(made['id'], made['author'])])
+
     def test_comment_events_are_taken_only_in_their_valid_forms(self):
         from imprint.artifacts import links
         state = self.make()
