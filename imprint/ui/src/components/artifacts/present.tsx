@@ -85,14 +85,19 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
   const [away, setAway] = useState(false);
   const session = useRef<PresentSession | null>(null);
   const running = useRef<Running | null>(null);
+  const alive = useRef(true);
   const keyed = useRef<string | null>(null);
   const bridged = useRef(false);
   const requested = link?.link ?? null;
 
   // What callbacks started earlier (the stream, the frame's messages, the
   // session's) reach: always this render's.
-  const latest = useRef({ onEnd, refreshComments, artifact: artifact.id, workspace });
-  useEffect(() => { latest.current = { onEnd, refreshComments, artifact: artifact.id, workspace }; });
+  const latest = useRef({ onEnd, refreshComments, artifact: artifact.id, workspace, requested: link?.link ?? null });
+  useEffect(() => { latest.current = { onEnd, refreshComments, artifact: artifact.id, workspace, requested: link?.link ?? null }; });
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
 
   function toFrame(payload: Parameters<typeof toBridge>[0]) {
     // The frame's origin is opaque, so no target origin names it.
@@ -173,9 +178,16 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     try {
       await startPresentation(artifact.id, asked.link, workspace);
     } catch (error) {
+      if (!alive.current) return;
       toast.error("Could not present the link", { description: message(error) });
       setPhase("idle");
       latest.current.onEnd();
+      return;
+    }
+    if (!alive.current || latest.current.requested !== asked.link) {
+      // The person left, or dropped the request, while the server started it: it ends there at once.
+      void stopPresentation(artifact.id, asked.link, workspace).catch(() => {});
+      if (alive.current) setPhase("idle");
       return;
     }
     const created = new PresentSession({

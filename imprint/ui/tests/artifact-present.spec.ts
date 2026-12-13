@@ -90,7 +90,11 @@ type Present = {
 
 /** The Artifact with a live link, its Comments, the origin serving the
  * Version with the tools asked for, and the local Presentation API. */
-async function mockPresent(page: Page, options: { name?: string; comments?: ReturnType<typeof comment>[]; refuse?: boolean } = {}) {
+async function mockPresent(page: Page, options: {
+  name?: string; comments?: ReturnType<typeof comment>[]; refuse?: boolean;
+  /** Holds the server's answer to the start until it settles. */
+  hold?: Promise<void>;
+} = {}) {
   const queue: Record<string, unknown>[] = [];
   let wake: (() => void) | null = null;
   const state: Present = {
@@ -122,6 +126,7 @@ async function mockPresent(page: Page, options: { name?: string; comments?: Retu
     if (rest === '' && request.method() === 'POST') {
       state.starts += 1;
       state.log.push('present');
+      if (options.hold) await options.hold;
       if (state.refuse) return route.fulfill({ status: 409, json: { error: 'No relay connection announced the link' } });
       return route.fulfill({ json: { presentation: '0011223344556677' } });
     }
@@ -440,6 +445,21 @@ test('the pointer over a pin or an Annotation is the pointer over the page\'s bo
     if (data.source === 2) expect(known.has(data.id as number), `click on ${data.id}`).toBe(true);
     if (data.source === 1) for (const position of data.positions as { id: number }[]) expect(known.has(position.id), `move over ${position.id}`).toBe(true);
   }
+});
+
+test('leaving the Artifact while the server starts the Presentation stops it there and posts nothing', async ({ page }) => {
+  let release = () => {};
+  const state = await mockPresent(page, { name: 'Alex', hold: new Promise<void>(resolve => { release = resolve; }) });
+  await page.goto('/artifacts/?id=A-plans');
+  await page.getByRole('button', { name: 'Present', exact: true }).click();
+  await expect(bar(page)).toContainText('Starting');
+  await expect.poll(() => state.starts).toBe(1);
+  await page.getByRole('button', { name: 'All Artifacts' }).click();
+  await expect(bar(page)).toHaveCount(0);
+  release();
+  await expect.poll(() => state.stops).toBe(1);
+  await page.waitForTimeout(KEEPALIVE_MS + 1_000);
+  expect(state.batches).toEqual([]);
 });
 
 test('the person hides a Comment from visitors and shows it again, and a visitor\'s Comment arriving live shows as a pin', async ({ page }) => {
