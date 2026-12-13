@@ -1,5 +1,5 @@
 ---
-title: ADR 0426 — An Artifact's full screen is the dashboard's to ask for, and falls back to the window
+title: ADR 0427 — An Artifact's full screen is the dashboard's to ask for, and falls back to the window
 description: The dashboard asks for full screen on the box that holds an Artifact's frame, which the desktop app grants to the dashboard and Agents windows' own page and never to a frame inside it; when the browser refuses, has no full screen or leaves the request unanswered for 0.7 seconds, the box fills the window instead, and the frame, its overlay and the presenter's bar stay together in either.
 ---
 

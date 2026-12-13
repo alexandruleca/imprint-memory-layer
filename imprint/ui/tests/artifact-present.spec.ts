@@ -73,6 +73,46 @@ test('presenting asks for the name once, posts a key batch with meta and a full 
   expect(all).not.toContain('.present-');
 });
 
+test('the bridge tells the person\'s place and pointer as spots of content, which the dashboard posts for visitors who follow in their own copy', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex' });
+  const frame = await startPresenting(page, state);
+  const places = () => events(state).flatMap(e => (e.k === 'place' ? [e] : []));
+  const pointers = () => events(state).flatMap(e => (e.k === 'pointer' ? [e] : []));
+  // Before anything moves, the place is at the top of the page.
+  await expect.poll(() => places().length).toBeGreaterThan(0);
+  expect(places()[0]).toMatchObject({ page: 'index.html', spot: { type: 'element', path: 'h1:nth-of-type(1)' } });
+  // Scrolled to the Pricing heading: the content at the top of the view is the heading's top.
+  await frame.evaluate(() => document.querySelector('h2')!.scrollIntoView());
+  await expect.poll(() => places().at(-1)!.spot).toMatchObject({ type: 'element', path: 'h2:nth-of-type(1)' });
+  const place = places().at(-1)!;
+  expect(place.page).toBe('index.html');
+  expect(place.spot.y).toBeLessThan(0.05);
+  expect(Math.abs(place.spot.x - 0.5)).toBeLessThan(0.05);
+  // The pointer over the paragraph below, as its element and the point in it; null once it leaves the page.
+  await frameOf(page).getByText('Ten a month.').hover();
+  await expect.poll(() => pointers().at(-1)?.at?.spot.type === 'element' && pointers().at(-1)!.at!.spot).toMatchObject({
+    type: 'element', path: 'p:nth-of-type(1)' });
+  expect(pointers().at(-1)!.at!.page).toBe('index.html');
+  await page.mouse.move(2, 2);
+  await expect.poll(() => pointers().at(-1)?.at).toBeNull();
+  // Moves come together: twenty scrolls at once are one place, the last.
+  const before = places().length;
+  await frame.evaluate(() => {
+    for (let i = 1; i <= 20; i++) {
+      window.scrollTo(0, i * 20);
+      document.dispatchEvent(new Event('scroll'));
+    }
+  });
+  await page.waitForTimeout(600);
+  expect(places().length - before).toBe(1);
+  expect(places().at(-1)!.spot).not.toEqual(place.spot);
+  // A visitor joining gets the latest place.
+  const keys = keyBatches(state).length;
+  state.push({ type: 'snapshot' });
+  await expect.poll(() => keyBatches(state).length).toBeGreaterThan(keys);
+  expect(keyBatches(state).at(-1)!.events.filter(e => e.k === 'place')).toEqual([places().at(-1)]);
+});
+
 test('a visitor joining asks for a key batch that carries every Annotation, Comment and the Chapter, and nothing of Imprint\'s is recorded', async ({ page }) => {
   const state = await mockPresent(page, { name: 'Alex', comments: [
     comment('C-abc12', 'Make the header darker'),
@@ -130,8 +170,10 @@ test('a visitor joining asks for a key batch that carries every Annotation, Comm
   state.push({ type: 'snapshot' });
   await expect.poll(() => keyBatches(state).length).toBe(2);
   const key = keyBatches(state)[1].events;
-  expect(key.map(e => (e.k === 'rr' ? `rr${e.e.type}` : e.k === 'annotation' && e.op === 'add' ? e.shape : e.k))).toEqual(
-    ['meta', 'rr4', 'rr2', 'callout', 'arrow', 'comment', 'chapter', 'where']);
+  // Then the person's place, and their pointer while it is over the page (ADR 0426).
+  const kinds = key.map(e => (e.k === 'rr' ? `rr${e.e.type}` : e.k === 'annotation' && e.op === 'add' ? e.shape : e.k));
+  expect(kinds.slice(0, 9)).toEqual(['meta', 'rr4', 'rr2', 'callout', 'arrow', 'comment', 'chapter', 'where', 'place']);
+  expect(kinds.slice(9)).toEqual(kinds.length > 9 ? ['pointer'] : []);
   expect(key[0]).toEqual({ k: 'meta', name: 'Alex', version: 'p3', base: STAND_IN_BASE, page: 'index.html' });
   // Events before the snapshot went first, in their own batch.
   const keyAt = state.batches.indexOf(keyBatches(state)[1]);
@@ -609,6 +651,19 @@ test('the Presentation protocol reads only its documented shapes', () => {
   expect(read({ type: 'events', events: [{ ...meta, timestamp: Number.NaN }] })).toBeNull();
   expect(read({ type: 'where', heading: 'Pricing' })).toEqual({ type: 'where', heading: 'Pricing' });
   expect(read({ type: 'where', heading: 'x'.repeat(201) })).toBeNull();
+  // The person's place and pointer (ADR 0426): an element or a point, rebuilt; never a passage, nor a path past 2048.
+  const spot = { type: 'element', path: 'section:nth-of-type(2) > h2:nth-of-type(1)', x: 0.5, y: 0.25 };
+  expect(read({ type: 'place', spot: { ...spot, extra: 1 }, view: { x: 1, y: 2 } })).toStrictEqual({ type: 'place', spot });
+  expect(read({ type: 'place', spot: { type: 'point', x: 0.1, y: 0.2 } })).toStrictEqual({ type: 'place', spot: { type: 'point', x: 0.1, y: 0.2 } });
+  expect(read({ type: 'pointer', spot })).toStrictEqual({ type: 'pointer', spot });
+  expect(read({ type: 'pointer', spot: null })).toStrictEqual({ type: 'pointer', spot: null });
+  const long = Array.from({ length: 30 }, () => `${'a'.repeat(60)}:nth-of-type(1)`).join(' > ');
+  expect(long.length).toBeGreaterThan(2048);
+  for (const bad of [undefined, { type: 'passage', quote: 'Ten', prefix: '', suffix: '' }, { ...spot, x: 1.5 }, { ...spot, path: long },
+    { ...spot, path: 'div > script' }]) {
+    expect(read({ type: 'place', spot: bad })).toBeNull();
+    expect(read({ type: 'pointer', spot: bad })).toBeNull();
+  }
   expect(read({ type: 'eval', code: '1' })).toBeNull();
   expect(readStreamEvent({ type: 'visitors', count: 2 })).toEqual({ type: 'visitors', count: 2 });
   expect(readStreamEvent({ type: 'visitors', count: -1 })).toBeNull();
@@ -723,6 +778,53 @@ test('a session posts nothing before its first key batch, keeps the Presentation
   expect(RETRY_MS).toBeGreaterThan(0);
 });
 
+test('a session posts the person\'s place and pointer as they come, and every key batch carries the latest on the page shown', async () => {
+  let clock = 1_000;
+  const sent: Batch[] = [];
+  const session = new PresentSession({
+    name: 'Alex', version: 'p3', entry: 'index.html', origin: frameOrigin(`${ORIGIN}/default/A-plans/p3/index.html`)!,
+    send: async (batch) => { sent.push(batch); return 'ok'; }, askSnapshot: () => {}, onEnded: () => {}, now: () => clock,
+  });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  const meta = { type: 4, timestamp: 1, data: { href: `${ORIGIN}/default/A-plans/p3/index.html`, width: 1, height: 1 } };
+  const full = { type: 2, timestamp: 2, data: { node: {} } };
+  const top = { type: 'element' as const, path: 'h1:nth-of-type(1)', x: 0.5, y: 0.1 };
+  const over = { type: 'element' as const, path: 'section:nth-of-type(1) > p:nth-of-type(2)', x: 0.25, y: 0.5 };
+  session.takeSnapshot([meta, full]);
+  await settle();
+  // A pointer already gone sends nothing; one that leaves sends null once.
+  session.setPointer(null);
+  session.setPlace(top);
+  clock += 50;
+  session.setPointer(over);
+  session.tick();
+  await settle();
+  expect(sent[1].events).toEqual([{ k: 'place', page: 'index.html', spot: top, t: 1_000 },
+    { k: 'pointer', at: { page: 'index.html', spot: over }, t: 1_050 }]);
+  session.takeSnapshot([meta, full]);
+  await settle();
+  expect(sent[2].events.slice(-2)).toEqual([{ k: 'place', page: 'index.html', spot: top, t: 1_000 },
+    { k: 'pointer', at: { page: 'index.html', spot: over }, t: 1_050 }]);
+  clock += 50;
+  session.setPointer(null);
+  session.setPointer(null);
+  session.tick();
+  await settle();
+  expect(sent[3].events).toEqual([{ k: 'pointer', at: null, t: 1_100 }]);
+  session.takeSnapshot([meta, full]);
+  await settle();
+  expect(sent[4].events.map(e => e.k)).toEqual(['meta', 'rr', 'rr', 'place']);
+  // Another page: its key batch carries neither until its bridge says them.
+  session.setPage('docs/about.html');
+  session.takeSnapshot([{ ...meta, data: { ...meta.data, href: `${ORIGIN}/default/A-plans/p3/docs/about.html` } }, full]);
+  await settle();
+  expect(sent[5].events.map(e => e.k)).toEqual(['meta', 'rr', 'rr']);
+  session.setPlace(over);
+  session.tick();
+  await settle();
+  expect(sent[6].events).toEqual([{ k: 'place', page: 'docs/about.html', spot: over, t: 1_100 }]);
+});
+
 test('a session takes the origin\'s address and token out of every kind of event it posts', async () => {
   const sent: Batch[] = [];
   const key = 'k'.repeat(22);
@@ -743,10 +845,17 @@ test('a session takes the origin\'s address and token out of every kind of event
   session.addAnnotation({ id: 'a2', shape: 'arrow', pin: leak, to: leak, text: '', t: 2, page: 'index.html' });
   session.showComments([{ id: 'C-abc12', pin: leak, label: '1', author: 'person', name: 'Alex', text: `Moved to ${address}` }]);
   session.startChapter(`Then ${address}`);
+  // A spot names no address, but whatever a page's own script put in one goes the same way.
+  const named = { type: 'element' as const, path: `div:nth-of-type(1) ${address} ${TOKEN}`, x: 0.5, y: 0 };
+  session.setPlace(named);
+  session.setPointer(named);
   session.tick();
   await settle();
+  session.takeSnapshot([{ type: 4, timestamp: 1, data: { href: address, width: 1, height: 1 } }, { type: 2, timestamp: 2, data: { node: {} } }]);
+  await settle();
   expect(sent.map(batch => batch.events.map(e => e.k))).toEqual([
-    ['meta', 'rr', 'rr', 'annotation', 'comment', 'chapter', 'where'], ['where', 'annotation', 'comment', 'chapter']]);
+    ['meta', 'rr', 'rr', 'annotation', 'comment', 'chapter', 'where'], ['where', 'annotation', 'comment', 'chapter', 'place', 'pointer'],
+    ['meta', 'rr', 'rr', 'annotation', 'annotation', 'comment', 'chapter', 'where', 'place', 'pointer']]);
   const all = JSON.stringify(sent);
   expect(all).not.toContain(TOKEN);
   expect(all).not.toContain('127.0.0.1:8421');

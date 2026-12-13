@@ -437,3 +437,49 @@ test('a spot out of view is a tag at the edge nearest it, and colours follow the
   assert.equal(P.colourOf(1804289383), P.COLOURS[1804289383 % 8]);
   assert.equal(P.colourOf(8), '#e11d48');
 });
+
+test('the person\'s place and pointer are kept only in the contract\'s shapes (ADR 0426)', () => {
+  const spot = {type: 'element', path: 'main:nth-of-type(1) > p:nth-of-type(2)', x: 0.5, y: 0.25};
+  assert.deepEqual(P.eventOf({k: 'place', page: 'index.html', spot: {...spot, extra: 1}, view: {x: 1, y: 2}, t: 5}),
+    {k: 'place', page: 'index.html', spot, t: 5});
+  assert.deepEqual(P.eventOf({k: 'place', page: 'index.html', spot: {type: 'point', x: 0.1, y: 0.9}, t: 5}),
+    {k: 'place', page: 'index.html', spot: {type: 'point', x: 0.1, y: 0.9}, t: 5});
+  assert.equal(P.eventOf({k: 'place', page: 'index.html', spot: {type: 'passage', quote: 'x', prefix: '', suffix: ''}}), null,
+    'never a passage');
+  assert.equal(P.eventOf({k: 'place', page: 'index.html', spot: {...spot, x: 2}}), null, 'fractions from 0 to 1');
+  assert.equal(P.eventOf({k: 'place', page: 'p'.repeat(513), spot}), null, 'a page to 512');
+  assert.equal(P.eventOf({k: 'place', spot}), null, 'a page');
+  assert.deepEqual(P.eventOf({k: 'pointer', at: {page: 'docs/a.html', spot, view: {x: 3, y: 4}}, t: 6}),
+    {k: 'pointer', at: {page: 'docs/a.html', spot}, t: 6});
+  assert.deepEqual(P.eventOf({k: 'pointer', at: null, t: 7}), {k: 'pointer', at: null, t: 7});
+  assert.equal(P.eventOf({k: 'pointer', t: 7}), null, 'at is a spot or null');
+  assert.equal(P.eventOf({k: 'pointer', at: {page: 'a.html', spot: {...spot, path: 'p'.repeat(2049)}}}), null, 'a path to 2048');
+});
+
+test('the copy follows the person on the page that shows theirs, and on no other Version', () => {
+  const site = {entry: 'index.html', version: 'v1', pages: new Set(['index.html', 'docs/about.html']),
+    files: new Set(['index.html', 'docs/about.html', 'style.css'])};
+  assert.equal(P.copyPage('docs/about.html', 'v1', site), 'docs/about.html');
+  assert.equal(P.copyPage('index.html', null, site), 'index.html', 'a meta without a Version is taken as this one');
+  assert.equal(P.copyPage('docs/about.html', 'v2', site), null, 'another Version');
+  assert.equal(P.copyPage('missing.html', 'v1', site), null, 'a page the copy lacks');
+  assert.equal(P.copyPage('style.css', 'v1', site), null, 'a file that is no page, without a view');
+  assert.equal(P.copyPage('index.html', 'v1', null), null, 'a Demo has no copy to follow in');
+  // A document's link carries its view in place of the entry (bundle.py VIEW_NAME); the person shows the entry.
+  const doc = {entry: 'notes/' + P.VIEW_NAME, version: 'v3', pages: new Set(['notes/' + P.VIEW_NAME]),
+    files: new Set(['notes/' + P.VIEW_NAME, 'notes/README.md', 'other/x.md'])};
+  assert.equal(P.copyPage('notes/README.md', 'v3', doc), 'notes/' + P.VIEW_NAME);
+  assert.equal(P.copyPage('other/x.md', 'v3', doc), null, 'only a file beside the view');
+  assert.equal(P.copyPage('notes/gone.md', 'v3', doc), null, 'only a file of the Version');
+  assert.equal(P.copyPage('README.md', 'v', {entry: P.VIEW_NAME, version: 'v', pages: new Set([P.VIEW_NAME]),
+    files: new Set([P.VIEW_NAME, 'README.md'])}), P.VIEW_NAME);
+});
+
+test('a batch\'s moves show at the pace they were made, a batch behind', () => {
+  assert.deepEqual(P.paced([1000, 1100, 1250]), [0, 100, 250]);
+  assert.deepEqual(P.paced([1000, 1240], 250), [10, 250]);
+  assert.deepEqual(P.paced([0, 5000]), [0, 250], 'none before the batch came');
+  assert.deepEqual(P.paced([null, 30]), [250, 250], 'a move without a time with the newest');
+  assert.deepEqual(P.paced([undefined]), [250]);
+  assert.deepEqual(P.paced([]), []);
+});

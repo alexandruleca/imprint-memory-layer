@@ -57,7 +57,7 @@ function dashboardDocument(contents, details, origin, windows) {
 function clipboardWritePermission(contents, permission, details, origin, windows) {
   return permission === 'clipboard-sanitized-write' && dashboardDocument(contents, details, origin, windows);
 }
-// An Artifact's full screen (ADR 0426): the dashboard asks for it on the box
+// An Artifact's full screen (ADR 0427): the dashboard asks for it on the box
 // around the Artifact's frame. Chromium asks the session first, and a refusal
 // left the page's request unanswered, so full screen never came. An Artifact
 // page asking from inside its frame, on the Artifact origin, is still refused.

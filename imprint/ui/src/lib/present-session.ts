@@ -5,13 +5,16 @@
  * they are), kept so every key batch carries it again. Annotations belong to
  * the page they were made on and Comments to the Version's entry page, so a
  * key batch carries those of the page shown, and the stream only theirs.
- * Every batch leaves through `withoutOrigin`, so nothing of it names the
- * frame's addresses or the Artifact origin's token. It holds no React
- * state and reaches the server only through `send`, so tests drive it with
- * a clock of their own. */
+ * The person's place and pointer on the page shown (ADR 0426) go as they
+ * come, and every key batch carries the latest of each, so a visitor who
+ * joins lands at the person's place. Every batch leaves through
+ * `withoutOrigin`, so nothing of it names the frame's addresses or the
+ * Artifact origin's token. It holds no React state and reaches the server
+ * only through `send`, so tests drive it with a clock of their own. */
 
 import {
-  STAND_IN_BASE, withoutOrigin, type Annotation, type Batch, type FrameOrigin, type PresentEvent, type RrEvent, type ShownComment,
+  STAND_IN_BASE, withoutOrigin, type Annotation, type Batch, type FrameOrigin, type PresenceSpot, type PresentEvent, type RrEvent,
+  type ShownComment,
 } from "./present-protocol";
 
 /** How often the dashboard posts at least: an empty batch when nothing changed. */
@@ -50,6 +53,9 @@ export class PresentSession {
   private comments = new Map<string, ShownComment>();
   private chapter: { title: string; t: number } | null = null;
   private where: { heading: string; t: number } | null = null;
+  /** The person's place and pointer on the page shown, for each key batch. */
+  private place: { spot: PresenceSpot; t: number } | null = null;
+  private pointer: { spot: PresenceSpot; t: number } | null = null;
   private page: string;
 
   constructor(options: SessionOptions) {
@@ -65,8 +71,10 @@ export class PresentSession {
   setPage(page: string) {
     if (page === this.page) return;
     this.page = page;
-    // The heading was the last page's; the new page's bridge says its own.
+    // The heading, the place and the pointer were the last page's; the new page's bridge says its own.
     this.where = null;
+    this.place = null;
+    this.pointer = null;
   }
 
   /** rrweb events the page emitted: passed on once a key batch went out. */
@@ -87,6 +95,19 @@ export class PresentSession {
   setWhere(heading: string) {
     this.where = { heading, t: this.now() };
     this.queue({ k: "where", ...this.where });
+  }
+
+  /** The spot of content at the top of the person's view, on the page shown. */
+  setPlace(spot: PresenceSpot) {
+    this.place = { spot, t: this.now() };
+    this.queue({ k: "place", page: this.page, ...this.place });
+  }
+
+  /** The spot under the person's pointer on the page shown, or null once it left the window. */
+  setPointer(spot: PresenceSpot | null) {
+    if (!spot && !this.pointer) return;
+    this.pointer = spot ? { spot, t: this.now() } : null;
+    this.queue({ k: "pointer", at: spot ? { page: this.page, spot } : null, t: this.now() });
   }
 
   addAnnotation(annotation: Annotation) {
@@ -160,6 +181,8 @@ export class PresentSession {
       ...comments.map((comment): PresentEvent => ({ k: "comment", op: "add", ...comment, t })),
       ...(this.chapter ? [{ k: "chapter" as const, ...this.chapter }] : []),
       ...(this.where ? [{ k: "where" as const, ...this.where }] : []),
+      ...(this.place ? [{ k: "place" as const, page: this.page, ...this.place }] : []),
+      ...(this.pointer ? [{ k: "pointer" as const, at: { page: this.page, spot: this.pointer.spot }, t: this.pointer.t }] : []),
     ];
   }
 

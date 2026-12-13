@@ -6,7 +6,7 @@
 //
 //   go build -o /tmp/imprint . &&
 //   node cmd/share/testdata/browser.mjs --relay /tmp/imprint --python .venv/bin/python \
-//     --playwright imprint/ui/node_modules/playwright-core [--chromium PATH] [--out DIR] [--only presentations]
+//     --playwright imprint/ui/node_modules/playwright-core [--chromium PATH] [--out DIR] [--only presentations|demos|presence|follow]
 //
 // It exits non-zero when a check fails and writes screenshots to --out.
 // Presentations (ADR 0418) are checked in present-checks.mjs, with its own
@@ -14,7 +14,8 @@
 // the Demo (ADR 0419) alone. Presence (ADR 0425) is checked in
 // presence-checks.mjs, with the stand-in device as its hub, after the
 // Presentations, or alone with --only presence; it needs a relay that
-// forwards presence.
+// forwards presence. Following in the visitor's own copy (ADR 0426) is
+// checked in follow-checks.mjs, after presence, or alone with --only follow.
 
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -28,6 +29,7 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
 import {checkPresentations} from './present-checks.mjs';
+import {checkFollowing} from './follow-checks.mjs';
 import {checkPresence} from './presence-checks.mjs';
 import {Device} from './present-device.mjs';
 
@@ -413,7 +415,7 @@ try {
 
   // 13. Visitor Comments (ADR 0417): the Comment tool over the page frame,
   // sealed in the viewer, taken by the device, for every Kind.
-  if (options.only !== 'presence') {
+  if (options.only !== 'presence' && options.only !== 'follow') {
     const vectors = JSON.parse(readFileSync(join(here, 'channel-seal-vectors.json'), 'utf8'));
     const fromB64 = (text) => [...Buffer.from(text, 'base64url')];
 
@@ -672,6 +674,11 @@ try {
   // and pings through the stand-in device as the hub.
   if (!options.only || options.only === 'presentations' || options.only === 'presence') {
     await checkPresence({browser, port, host, check, waitFor, out, status});
+  }
+  // 17. Following in the visitor's own copy (ADR 0426), at a phone's size
+  // while the person presents at a desktop's.
+  if (!options.only || options.only === 'presentations' || options.only === 'follow') {
+    await checkFollowing({browser, port, host, check, waitFor, out, status});
   }
 } catch (error) {
   check('the run', false, error.stack || String(error));

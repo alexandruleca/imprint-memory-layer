@@ -16,6 +16,11 @@
 // back (presence, pointers, ping and follow events) in its own layer; the
 // replica finds the visitor's pointer as a spot of the replayed page (spotAt).
 //
+// Following in the visitor's own copy (ADR 0426): the device's place and
+// pointer events name spots of content, which the viewer keeps at the top of
+// the copy and draws over it; copyPage says which page of the copy shows the
+// person's, and paced spreads a batch's moves over the time they took.
+//
 // Loaded as a classic script it sets self.ImprintPresent; under node it is a
 // CommonJS module, for the checks in cmd/share/testdata.
 (function (root) {
@@ -31,7 +36,7 @@
   const BATCH_SEALED = 64 * 1024 * 1024;
   const BATCH_PLAIN = 256 * 1024 * 1024;
   const KINDS = new Set(['meta', 'rr', 'where', 'annotation', 'chapter', 'comment', 'end',
-    'presence', 'pointers', 'ping', 'follow']);
+    'presence', 'pointers', 'ping', 'follow', 'place', 'pointer']);
 
   const utf8 = new TextEncoder();
 
@@ -299,6 +304,15 @@
       }
       case 'follow':
         return {k: 'follow', t: time(event.t)};
+      case 'place': {
+        const at = atOf({page: event.page, spot: event.spot});
+        return at ? {k: 'place', page: at.page, spot: at.spot, t: time(event.t)} : null;
+      }
+      case 'pointer': {
+        if (event.at === null) return {k: 'pointer', at: null, t: time(event.t)};
+        const at = event.at && typeof event.at === 'object' ? atOf({page: event.at.page, spot: event.at.spot}) : null;
+        return at ? {k: 'pointer', at, t: time(event.t)} : null;
+      }
       default:
         return null;
     }
@@ -630,6 +644,42 @@
     return null;
   }
 
+  // ── Following in the visitor's own copy (ADR 0426) ──
+
+  // The view a Public link carries in place of a Version that is not a page
+  // (imprint/artifacts/bundle.py VIEW_NAME), beside its entry.
+  const VIEW_NAME = '.imprint-view.html';
+  const folderOf = (path) => path.slice(0, path.lastIndexOf('/') + 1);
+
+  // copyPage is the page of the visitor's own copy that shows the person's
+  // page: the same file when it is one of the copy's HTML pages; the copy's
+  // view when the bundle carries one beside the Version's entry and the
+  // person shows a file of its folder that is no page (the entry, which the
+  // dashboard shows by its view too); null when the copy cannot show it, or
+  // holds another Version than the one presented. copy is {entry, version,
+  // pages: Set of the HTML pages' paths, files: Set of every path}; version
+  // is the presented Version's id, from meta.
+  function copyPage(page, version, copy) {
+    if (typeof page !== 'string' || !copy) return null;
+    if (typeof version === 'string' && typeof copy.version === 'string' && version !== copy.version) return null;
+    if (copy.pages.has(page)) return page;
+    const viewed = copy.entry === VIEW_NAME || copy.entry.endsWith('/' + VIEW_NAME);
+    return viewed && copy.files.has(page) && folderOf(page) === folderOf(copy.entry) ? copy.entry : null;
+  }
+
+  // paced is how long after a batch arrives each of its moves shows, given
+  // their times on the person's clock: the newest after spread ms, each
+  // other as much sooner as it was made, none before the batch came. The
+  // dashboard posts every 250 ms, so the person's place and pointer move at
+  // the pace they did, a batch's time behind. A move without a time shows
+  // with the newest.
+  function paced(times, spread = 250) {
+    const known = times.filter((t) => typeof t === 'number' && Number.isFinite(t));
+    if (!known.length) return times.map(() => spread);
+    const newest = Math.max(...known);
+    return times.map((t) => (typeof t === 'number' && Number.isFinite(t) ? Math.max(0, spread - Math.min(spread, newest - t)) : spread));
+  }
+
   // ── Showing presence ──
 
   // A visitor's colour, the same for the person and every visitor.
@@ -754,7 +804,7 @@
     INFO, PRESENCE_INFO, fromBase64url, toBase64url, presentKeyBytes, presentKey, presenceKeyBytes, presenceKey,
     sealPresence, openPiece, inflate, parseBatch, eventOf, validPin, Opener, rewriter, fit, readText, findPassage,
     elementAt, place, pathOf, spotAt, frameLength, PLAIN_MAX, pathLimit, fitPresence, COLOURS, colourOf, edgeOf,
-    Outbox,
+    Outbox, VIEW_NAME, copyPage, paced,
   };
   root.ImprintPresent = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

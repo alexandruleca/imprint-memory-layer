@@ -7,6 +7,7 @@ description: The person presents any live Public link from their dashboard; Impr
 - Date: 2026-12-13
 - Amended by:
   - [ADR 0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) — what a visitor sends on its presentation socket: their sealed name, pointer and pings, which the relay forwards to the presenting device alone
+  - [ADR 0426](0426-presentation-followers-see-their-own-copy-at-the-persons-place.md) — what a following visitor sees: their own copy kept at the person's place by default, the scaled replica only in the Exact view
 - Related: [ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md) (the Artifact origin), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (Public links), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) (relay instances), [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) (Comments), [ADR 0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) (Demos)
 
 ## Context
