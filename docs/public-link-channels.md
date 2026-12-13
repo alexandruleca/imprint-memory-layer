@@ -56,9 +56,10 @@ These extend the `/_share` protocol described at the top of `cmd/relay_share.go`
 | --- | --- | --- |
 | device → relay | `{"type":"present","link":"<id>"}` | The device presents the link; it must have announced it on this connection |
 | device → relay | `{"type":"frame","link":"<id>","key":true,"more":false,"data":"<sealed piece>"}` | One piece; `key` marks the first piece of a key batch, `more` all pieces of a batch but its last |
-| device → relay | `{"type":"stop","link":"<id>"}` | The Presentation ended |
+| device → relay | `{"type":"stop","link":"<id>","reason":"stopped"\|"presenter-gone"\|"link-ended"}` | The Presentation ended; `reason`, `stopped` when left out, is what visitors are told |
 | relay → device | `{"type":"snapshot","link":"<id>"}` | A visitor joined: send a key batch |
 | relay → device | `{"type":"visitors","link":"<id>","count":N}` | How many visitors follow, on each change |
+| relay → device | `{"type":"ended","link":"<id>","reason":"link-ended"}` | The relay ended the Presentation itself: its operator took the link down |
 | relay → device | `{"type":"comment","req":N,"link":"<id>","data":"<sealed Comment>"}` | A visitor Comment |
 | device → relay | `{"type":"commented","req":N,"status":"accepted"\|"refused","reason":"…"}` | The device's answer, passed to the visitor |
 
