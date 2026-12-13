@@ -17,6 +17,10 @@
  * `base` (`https://version.imprint.invalid/`) on every page the person
  * showed; the player replaces it with `presented/` beside its own page (its
  * script's `data-presented`), where the Demo Version carries those files.
+ * In a Public link's bundle a service worker answers this page's requests
+ * from the visitor's copy, but Chromium does not send the replay frame's
+ * (an about:blank document) through it; there the replay is given copies
+ * the player reads itself (ownCopies).
  *
  * Each `meta` starts a key batch: the page shown from then on, whose own
  * Annotations and Comments the batch carries again. The marks shown before
@@ -37,6 +41,13 @@
   var PRESENTED = (script && script.getAttribute('data-presented')) || 'presented/';
   if (script && script.parentNode) script.parentNode.removeChild(script);
   var STAND_IN = 'https://version.imprint.invalid/';
+  // A presented file's path after the base, and a query, dropped with a copy
+  // (cmd/share/present.js rewriter reads them alike).
+  var ADDRESS = '([A-Za-z0-9._~%/-]*)(\\?[^\\s"\'()#,\\\\]*)?';
+  // The most files ownCopies reads: a Version holds at most 200.
+  var MAX_COPIES = 256;
+  var FONT_TYPE = /^(font\/|application\/(x-)?font)/i;
+  var FONT_FILE = /\.(woff2?|ttf|otf|eot)$/i;
   var EVENT_FILE = /^events(-[1-9][0-9]{0,3})?\.jsonl$/;
   var STEP = /^[A-Za-z][A-Za-z0-9-]{0,63}:nth-of-type\([1-9][0-9]{0,4}\)$/;
   var SPACE = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
@@ -126,12 +137,22 @@
     return JSON.stringify(value).slice(1, -1);
   }
 
+  function addresses(start) {
+    return new RegExp(start.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ADDRESS, 'g');
+  }
+
   /** The Demo's events: rrweb's for the replayer, the person's marks with
    * their times, and the name on the cursor. A mark counts from its time,
    * or from its key batch's full snapshot when it came again in one. */
   function read(manifest, texts) {
-    var here = new URL(PRESENTED, location.href).href;
+    var here = jsonText(new URL(PRESENTED, location.href).href);
     var base = STAND_IN;
+    var pattern = null;
+    var paths = {};
+    var swap = function (match, path, query) {
+      paths[path] = true;
+      return here + path + (query || '');
+    };
     var rr = [];
     var found = [];
     var name = typeof manifest.presenter === 'string' ? manifest.presenter : '';
@@ -145,7 +166,10 @@
         try { event = JSON.parse(line); } catch (e) { return; }
         if (!event || typeof event !== 'object') return;
         if (event.k === 'meta') {
-          if (typeof event.base === 'string' && /^https?:\/\/[^\s"\\]+$/.test(event.base)) base = event.base;
+          if (typeof event.base === 'string' && /^https?:\/\/[^\s"\\]+$/.test(event.base) && event.base !== base) {
+            base = event.base;
+            pattern = null;
+          }
           if (typeof event.name === 'string' && event.name) name = event.name;
           keyed = true;
           return;
@@ -153,7 +177,8 @@
         if (event.k === 'rr') {
           var from = jsonText(base);
           if (line.indexOf(from) !== -1) {
-            try { event = JSON.parse(line.split(from).join(jsonText(here))); } catch (e) { return; }
+            pattern = pattern || addresses(from);
+            try { event = JSON.parse(line.replace(pattern, swap)); } catch (e) { return; }
           }
           var inner = event.e;
           if (inner && typeof inner.type === 'number' && typeof inner.timestamp === 'number' && isFinite(inner.timestamp)) {
@@ -176,7 +201,45 @@
     });
     rr.sort(function (a, b) { return a.timestamp - b.timestamp; });
     found.sort(function (a, b) { return a.t - b.t || a.order - b.order; });
-    return { rr: rr, marks: found, name: name.slice(0, 80) };
+    return { rr: rr, marks: found, name: name.slice(0, 80), here: here, paths: Object.keys(paths) };
+  }
+
+  function readCopy(path) {
+    return fetch(PRESENTED + path, { credentials: 'omit' }).then(function (response) {
+      if (!response.ok) return null;
+      return response.blob().then(function (blob) {
+        if (!FONT_TYPE.test(blob.type) && !FONT_FILE.test(path)) return URL.createObjectURL(blob);
+        return new Promise(function (done) {
+          var reader = new FileReader();
+          reader.onload = function () { done(typeof reader.result === 'string' ? reader.result : null); };
+          reader.onerror = function () { done(null); };
+          reader.readAsDataURL(blob);
+        });
+      });
+    }).catch(function () { return null; });
+  }
+
+  /** Under a service worker (a Public link's bundle, ADR 0412) the replay is
+   * given the presented files by addresses of copies read here, as the
+   * replica of a Presentation is: blob: ones, and data: ones for fonts, which
+   * the Artifact policy's font-src allows rather than blob:. Styles need
+   * none, as rrweb keeps a page's own stylesheets in its events. A file that
+   * cannot be read keeps its address. */
+  function ownCopies(demo) {
+    var controlled = navigator.serviceWorker && navigator.serviceWorker.controller;
+    var paths = demo.paths.filter(function (path) { return path && path.slice(-1) !== '/'; }).slice(0, MAX_COPIES);
+    if (!controlled || !paths.length) return Promise.resolve(demo);
+    return Promise.all(paths.map(readCopy)).then(function (found) {
+      var copies = {};
+      paths.forEach(function (path, i) { if (found[i]) copies[path] = jsonText(found[i]); });
+      var pattern = addresses(demo.here);
+      var swap = function (match, path) { return copies[path] || match; };
+      demo.rr = demo.rr.map(function (event) {
+        var json = JSON.stringify(event);
+        return json.indexOf(demo.here) === -1 ? event : JSON.parse(json.replace(pattern, swap));
+      });
+      return demo;
+    });
   }
 
   // -- Where a spot is in the replay (pin.js's spots) --
@@ -710,7 +773,7 @@
   }).then(function (loaded) {
     var demo = read(loaded[0], loaded[1]);
     if (!demo.rr.length) throw new Error('it holds no recording of the page');
-    start(demo, loaded[0]);
+    return ownCopies(demo).then(function () { start(demo, loaded[0]); });
   }).catch(function (error) {
     say('This Demo could not be loaded: ' + (error && error.message ? error.message : String(error)));
   });

@@ -10,7 +10,8 @@
 //
 // It exits non-zero when a check fails and writes screenshots to --out.
 // Presentations (ADR 0418) are checked in present-checks.mjs, with its own
-// stand-in device; --only presentations runs those alone.
+// stand-in device; --only presentations runs those alone, and --only demos
+// the Demo (ADR 0419) alone.
 
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -622,6 +623,40 @@ try {
         got.plain.text === 'Is anyone there?', `${sent}; ${JSON.stringify(got)}`);
       await page.close();
     }
+  }
+  // 15. A Demo (ADR 0419): the device's bundle holds the player as its
+  // entry, the recorded events and the presented Version's files under
+  // presented/. The player replays the page from those files, at its own
+  // origin, with nothing of the page running, and moves through it.
+  if (classic || options.only === 'demos') {
+    const {page, frame} = await framed(context, 'demo', '.imprint-view.html');
+    await frame.waitForFunction(() => document.documentElement.hasAttribute('data-ready'), null, {timeout: 30000})
+      .catch((error) => { throw new Error(`${error.message}; console:\n${consoleLog.join('\n')}`); });
+    const replay = await waitFor('the replay\'s frame', async () => frame.childFrames()[0]);
+    await replay.waitForSelector('#total', {timeout: 15000});
+    check('the Demo replays the presented page in the Public link',
+      (await replay.textContent('#total')) === '27,500 EUR' && (await frame.title()) === 'Launch walkthrough', await frame.title());
+    let looks = null;
+    const styled = await waitFor('the presented files', async () => {
+      looks = await replay.evaluate(() => [getComputedStyle(document.querySelector('h1')).color,
+        document.getElementById('logo').naturalWidth, document.getElementById('logo').currentSrc,
+        [...document.querySelectorAll('link')].map((link) => link.href)]);
+      return looks[0] === 'rgb(119, 170, 51)' && looks[1] === 48;
+    }).catch(() => false);
+    check('its style and picture come from the presented files the Demo carries', styled, JSON.stringify(looks));
+    check('nothing of the recorded page runs in the replay', (await replay.textContent('#runs')) === '1' &&
+      (await replay.evaluate(() => document.querySelectorAll('script').length)) === 0);
+    check('the player\'s page has no pin tool, so Comments are on the whole Demo',
+      !(await frame.evaluate(() => !!document.querySelector('script[src="/.imprint/pin.js"]'))));
+    const chapters = await frame.$$eval('nav[aria-label="Chapters"] button', (buttons) => buttons.map((b) => b.textContent));
+    check('its Chapters are listed', chapters.join('|') === '0:00Overview|0:01Pricing', chapters.join('|'));
+    await frame.getByRole('slider', {name: 'Timeline'}).fill('4000');
+    const stepped = await waitFor('the last step', async () => (await replay.textContent('#step')) === 'Step 3 of 3').catch(() => false);
+    const marks = await frame.$$eval('[data-annotation]', (found) => found.map((node) => node.textContent));
+    check('scrubbing to its end shows the page as it ended, with the callout', stepped && marks.join('|') === 'Our launch',
+      `${await replay.textContent('#step')}; ${marks.join('|')}`);
+    await page.screenshot({path: join(out, 'demo.png')});
+    await page.close();
   }
   await context.close();
 

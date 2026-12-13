@@ -112,7 +112,8 @@
     const items = files.map((file) => {
       if (!file || !validPath(file.path) || !(file.data instanceof ArrayBuffer)) throw new Refusal('files');
       const item = {path: file.path, type: mediaOf(file.type), data: file.data};
-      return item.path === entry ? withPinTool(item, kind) : item;
+      // A Demo's entry is Imprint's player (ADR 0419): Comments on it are on the whole Demo.
+      return item.path === entry && kind !== 'demo' ? withPinTool(item, kind) : item;
     });
     if (!items.some((file) => file.path === entry)) throw new Refusal('files');
     await caches.delete(CACHE);
