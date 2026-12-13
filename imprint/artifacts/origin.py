@@ -16,17 +16,22 @@ A Version that is not a page is shown through a viewer page Imprint renders
 (``render.view``) at its entry's address with ``?view``. With ``?pin`` the
 entry page, a Version's own or its viewer page, also carries the pin tool
 (``pin.js``, ADR 0417), which the dashboard asks for when it shows the
-Version; no other response changes.
+Version. With ``?present`` it carries rrweb's recorder and the Presentation
+bridge (``present.js``, ADR 0418), which the dashboard asks for while the
+person presents the Version through a Public link. No other response
+changes, and the policy stays the same.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import secrets
 import socket
 import threading
 import time
+from pathlib import Path
 from urllib.parse import parse_qs, unquote
 
 from .. import config
@@ -151,8 +156,11 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
         page = render.view(found['kind'], file_path, data, state['title'])
         if page is not None:
             data, media = page.encode('utf-8'), 'text/html'
-    if 'pin' in asked and file_path == found['entry'] and media == 'text/html':
-        data = with_pin_tool(data, found['kind'])
+    if file_path == found['entry'] and media == 'text/html':
+        if 'pin' in asked:
+            data = with_pin_tool(data, found['kind'])
+        if 'present' in asked:
+            data = with_present_tool(data)
     if media.startswith('text/') or media in ('application/javascript', 'application/json', 'image/svg+xml'):
         media += '; charset=utf-8'
     headers = [('Content-Type', media), ('Content-Security-Policy', policy(own, _state['ancestors'])),
@@ -165,25 +173,59 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
 def pin_script() -> bytes:
     """The pin tool's source (``pin.js``), read once."""
     if _pin['script'] is None:
-        from pathlib import Path
         _pin['script'] = (Path(__file__).with_name('pin.js')).read_bytes()
     return _pin['script']
 
 
-_pin: dict = {'script': None}
+_pin: dict = {'script': None, 'present': None}
+
+# rrweb's recorder, pinned (ADR 0418): @rrweb/record 2.4.0's
+# dist/record.umd.min.cjs, unchanged, from the npm tarball whose integrity is
+# sha512-YGBnyTvbqstR/3kiKpiHWGlq1qMVrXav2Fj6MUBfabhXpx7kJrCv0aAdbucHmcDjA4RY6gJglmbb0D9nnkNQJA==.
+# Its licence is in THIRD_PARTY_LICENSES.md. Imprint serves it from its own
+# files, never from a CDN.
+RRWEB_VERSION = '2.4.0'
+RRWEB_RECORDER = Path(__file__).with_name('vendor') / f'rrweb-record-{RRWEB_VERSION}.umd.min.cjs'
+RRWEB_SHA256 = 'd82a39c5dbf52ae9467c5251157994167d1dd204250d3ff62b36c937abe5c92a'
+
+
+def present_script() -> bytes:
+    """The recorder and the Presentation bridge (``present.js``) as one
+    script, read once: the recorder runs inside a function that hides the
+    page's module loaders from its UMD wrapper and keeps it off the page's
+    globals, and the bridge, after it in the same function, finds it as
+    ``vendor.rrwebRecord``."""
+    if _pin['present'] is None:
+        recorder = RRWEB_RECORDER.read_bytes()
+        if hashlib.sha256(recorder).hexdigest() != RRWEB_SHA256:
+            raise RuntimeError(f'{RRWEB_RECORDER.name} is not the pinned rrweb {RRWEB_VERSION} recorder')
+        _pin['present'] = (b'(function(){var vendor={};(function(define,module,exports){\n' + recorder
+                           + b'\n}).call(vendor);\n' + Path(__file__).with_name('present.js').read_bytes()
+                           + b'\n})();')
+    return _pin['present']
+
+
+def _before_body(page: bytes, tag: bytes) -> bytes:
+    """``tag`` before the page's last ``</body>``, at its end when it has
+    none. Imprint's scripts are ASCII, so they read alike in any charset a
+    page declares; a page in UTF-16 is left as it is."""
+    if page[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        return page
+    at = page.lower().rfind(b'</body')
+    return page + tag if at == -1 else page[:at] + tag + page[at:]
 
 
 def with_pin_tool(page: bytes, kind: str) -> bytes:
-    """An entry page with the pin tool as an inline script before its last
-    ``</body>`` (at its end when it has none), which the policy's
-    ``'unsafe-inline'`` already lets run. The script is ASCII, so it reads
-    alike in any charset a page declares; a page in UTF-16 is left as it is."""
-    if page[:2] in (b'\xff\xfe', b'\xfe\xff'):
-        return page
-    tag = (f'<script data-kind="{kind if kind in F.KINDS else "page"}">'.encode('ascii') + pin_script()
-           + b'</script>')
-    at = page.lower().rfind(b'</body')
-    return page + tag if at == -1 else page[:at] + tag + page[at:]
+    """An entry page with the pin tool as an inline script, which the
+    policy's ``'unsafe-inline'`` already lets run."""
+    return _before_body(page, f'<script data-kind="{kind if kind in F.KINDS else "page"}">'.encode('ascii')
+                        + pin_script() + b'</script>')
+
+
+def with_present_tool(page: bytes) -> bytes:
+    """An entry page with rrweb's recorder and the Presentation bridge as
+    one inline script, after the pin tool when the page has it."""
+    return _before_body(page, b'<script data-imprint-present>' + present_script() + b'</script>')
 
 
 async def app(scope, receive, send) -> None:
