@@ -79,7 +79,7 @@ git does not document this, so three things make a change in it fail closed:
   The failure is a symptom on the Dispatcher's strip and status and in Needs you ([ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)) until a git passes there; no Mend session takes it, since none can change git.
 - **A read-only folder.** On Linux, macOS and inside WSL the folder and its files are read-only while git runs: a write git would make there (a ref, `packed-refs`, a settings write) fails rather than diverges.
 - **A check after every command.** After each command the folder must hold exactly what Imprint put there: the same names, the same file contents and the same link targets, with `refs/` empty and no `packed-refs`.
-  When it does, the folder is removed; so it is when only the link to the `worktrees` folder is gone and that folder is empty, since git removes that folder once it empties it, and Git for Windows removes the link there instead.
+  When it does, the folder is removed; so it is when only the link to the `worktrees` folder is gone: git removes that folder when a worktree command may have emptied it, and on Windows that removes the link, whatever the folder holds, and leaves the folder as it was.
   When it does not, the folder is kept where it is, the command fails even when git succeeded, its error names the folder and what changed, and the kept folder is a symptom until the person deletes it.
   On Windows, where a folder cannot be made read-only, this check is what stops a divergence.
 
@@ -179,7 +179,7 @@ On 2026-12-13, in WSL on Linux x64 with git 2.53.0, and with Git for Windows 2.5
   - a partial clone whose settings name an upload program merges, fetching what it lacks with git's own, and one whose promisor remote has no filter recorded checks out what it lacks and leaves its folder as it was made;
   - the shell script a WSL distribution runs, run here, reads only the copy, leaves nothing, keeps a changed folder and says where, and runs nothing with a git other than the one checked; a WSL command line carries the copy through `WSLENV`, not in its arguments.
 - On Windows with Git for Windows 2.56.0, natively, those tests but the ones that need a POSIX shell, the race tests and the suites below pass (172 tests).
-  Two findings came from that run: there git wrote a missing promisor filter into the folder rather than failing, now named in the copy, and removed the link to an emptied `worktrees` folder, now accepted; both are tested on every platform.
+  Two findings came from that run: there git wrote a missing promisor filter into the folder rather than failing, now named in the copy, and removed the link to the `worktrees` folder after removing or pruning a worktree, now accepted; both are tested on every platform.
 - Through WSL from Windows (Windows Python driving git 2.53.0 in a distribution): a filter written into the repository's settings right after Imprint's read ran in 3 of 3 checkouts through each of the Dispatcher's and landing's git before this record and in none with it; a linked worktree, a commit in it, a conflicting merge left for the session, a fetch from a path remote and a landing read worked and left no folder; a folder a person's filter wrote into was kept, named in the error, and shown as a symptom.
   Medians of 21 commands, before and after: `cat-file blob` 275–280 and 336–347 ms, `status` 280–287 and 314–349 ms, a file's checkout 663–719 and 826–867 ms.
   One landing read in one run failed with an error of `wsl.exe` itself and passed when run again.
