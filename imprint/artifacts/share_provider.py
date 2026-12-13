@@ -246,7 +246,7 @@ class Provider:
         except ValueError:
             return
         if isinstance(frame, dict) and presentations.relay_said(self, frame):
-            return
+            return  # a Presentation's: snapshot, visitors, ended, and visitors' presence and gone (ADR 0425)
         if not isinstance(frame, dict) or type(frame.get('req')) is not int or not 0 <= frame['req'] < 2 ** 32:
             return
         req = frame['req']

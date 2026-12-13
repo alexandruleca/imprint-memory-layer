@@ -27,6 +27,12 @@ from test_artifacts_share_provider import HOST, FakeRelay, ProviderTestCase
 VECTORS = Path(__file__).resolve().parents[1] / 'cmd' / 'share' / 'testdata' / 'channel-seal-vectors.json'
 
 
+def without_times(batch: dict) -> dict:
+    """A batch with the device's presence events' ``t`` left out."""
+    return {'events': [{key: value for key, value in event.items() if key != 't'}
+                       if event.get('k') in ('presence', 'pointers') else event for event in batch['events']]}
+
+
 class SealVectorTests(unittest.TestCase):
     def setUp(self):
         self.vectors = json.loads(VECTORS.read_text())
@@ -167,7 +173,11 @@ class PresentationTests(PresentationTestCase):
                 frames = await self.pieces(relay)
                 self.assertEqual([(f['key'], f['more']) for f in frames], [(True, False)])
                 got_session, counter, batch = P.open_batch(self.key, self.link, [f['data'] for f in frames])
-                self.assertEqual((got_session.hex(), counter, batch), (session, 0, {'events': key_batch}))
+                self.assertEqual((got_session.hex(), counter), (session, 0))
+                # A key batch carries the roster and pointers after the
+                # dashboard's events (ADR 0425): nobody is present yet.
+                self.assertEqual(without_times(batch), {'events': key_batch + [
+                    {'k': 'presence', 'visitors': []}, {'k': 'pointers', 'p': []}]})
 
                 # An empty batch only keeps it alive: nothing goes to the relay.
                 await presentations.post(self.state['id'], self.link, False, [])
@@ -177,7 +187,7 @@ class PresentationTests(PresentationTestCase):
                 frames = await self.pieces(relay)
                 self.assertEqual([(f['key'], f['more']) for f in frames], [(True, True), (False, False)])
                 _, counter, batch = P.open_batch(self.key, self.link, [f['data'] for f in frames])
-                self.assertEqual((counter, batch), (1, {'events': large}))
+                self.assertEqual((counter, batch['events'][:-2]), (1, large))
                 await presentations.post(self.state['id'], self.link, False, [{'k': 'chapter', 'title': 'Pricing'}])
                 _, counter, _ = P.open_batch(self.key, self.link, [f['data'] for f in await self.pieces(relay)])
                 self.assertEqual(counter, 3)
