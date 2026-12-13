@@ -538,7 +538,9 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
 }
 
 /** The box that holds the frame and goes full screen: the presenter's bar
- * over the frame, Comment mode's hint, and while full, the bar to leave it. */
+ * above the frame, Comment mode's hint, and while full, the bar to leave it.
+ * That bar sits over the frame's top, below the presenter's bar so it covers
+ * none of its tools, with the hint below it. */
 function StageBox({ mode, boxRef, presenter, hint, bar, children }: {
   mode: FullscreenMode; boxRef: RefObject<HTMLDivElement | null>; presenter: ReactNode; hint: string | null; bar: ReactNode; children: ReactNode;
 }) {
@@ -551,12 +553,13 @@ function StageBox({ mode, boxRef, presenter, hint, bar, children }: {
         {children}
         {hint && (
           <p role="status"
-            className="pointer-events-none absolute top-3 left-1/2 z-10 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-full bg-sky-600 px-3 py-1 text-center text-xs font-medium text-white shadow-lg">
+            className={cn("pointer-events-none absolute left-1/2 z-10 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-full bg-sky-600 px-3 py-1 text-center text-xs font-medium text-white shadow-lg",
+              bar ? "top-16" : "top-3")}>
             {hint}
           </p>
         )}
+        {bar}
       </div>
-      {bar}
     </div>
   );
 }

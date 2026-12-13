@@ -168,7 +168,9 @@ async function present(page: Page, state: Saving) {
   await page.goto('/artifacts/?id=A-plans');
   await page.getByRole('button', { name: 'Present', exact: true }).click();
   await expect(bar(page)).toBeVisible();
-  await expect.poll(() => state.batches.filter((posted) => posted.key).length).toBeGreaterThan(0);
+  // The first key batch snapshots the whole page: the meter's test page is most of a Demo's room, which under a
+  // full parallel run takes longer than the default 5 seconds, as its second snapshot below does.
+  await expect.poll(() => state.batches.filter((posted) => posted.key).length, { timeout: 30_000 }).toBeGreaterThan(0);
 }
 
 test.describe('the presenter bar', () => {

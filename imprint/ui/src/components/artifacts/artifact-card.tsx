@@ -112,6 +112,13 @@ export function Signals({ card, className }: { card: Card; className?: string })
   );
 }
 
+/** A card link's name: its title, then whether it is pinned and what waits on
+ * it, since a link's label is all assistive technology says of it. */
+function cardName(card: Card) {
+  return [card.title, card.pinned ? "Pinned" : null, ...signalsOf(card).map((signal) => signal.label)]
+    .filter(Boolean).join(", ");
+}
+
 /** "v3 · Darker header": the latest Version and its note, or the Version alone. */
 function latestLine(card: Card) {
   return card.latest_note ? `v${card.number} · ${card.latest_note}` : `v${card.number}`;
@@ -122,7 +129,7 @@ function latestLine(card: Card) {
 export function ArtifactCardLink({ card, now, workspace, className }: { card: Card; now: Date; workspace?: string; className?: string }) {
   const overlay = "border-black/5 bg-white/90 text-zinc-700 shadow-xs backdrop-blur dark:border-white/10 dark:bg-zinc-900/85 dark:text-zinc-200";
   return (
-    <Link href={artifactHref(card.id, undefined, workspace)} aria-label={card.title}
+    <Link href={artifactHref(card.id, undefined, workspace)} aria-label={cardName(card)}
       className={cn("group flex min-w-0 flex-col gap-3 rounded-2xl p-1.5 outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50", className)}>
       <div className="relative aspect-[16/10] overflow-hidden rounded-xl border border-border bg-muted/40 shadow-xs transition-[box-shadow,translate] duration-200 group-hover:-translate-y-0.5 group-hover:shadow-md">
         <ArtifactThumb id={card.id} version={card.latest} kind={card.kind} has={card.thumbnail} description={card.description} workspace={workspace} />
@@ -150,7 +157,7 @@ export function ArtifactCardLink({ card, now, workspace, className }: { card: Ca
 export function ArtifactRowLink({ card, now, workspace }: { card: Card; now: Date; workspace?: string }) {
   const { icon: Icon, label } = kindOf(card.kind);
   return (
-    <Link href={artifactHref(card.id, undefined, workspace)} aria-label={card.title}
+    <Link href={artifactHref(card.id, undefined, workspace)} aria-label={cardName(card)}
       className="group grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-xl px-2 py-2 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 sm:grid-cols-[5.5rem_minmax(0,1fr)_auto_10rem] sm:gap-x-4">
       <span className="relative row-span-2 aspect-[16/10] overflow-hidden rounded-md border border-border bg-muted/40 sm:row-span-1">
         <ArtifactThumb id={card.id} version={card.latest} kind={card.kind} has={card.thumbnail} workspace={workspace} compact />

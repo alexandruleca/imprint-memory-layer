@@ -184,7 +184,7 @@ test('the library shows each Artifact as a card, pinned first, and narrows by se
   await expect(page.getByRole('heading', { name: /Artifacts/, level: 1 })).toContainText('5');
   const cards = page.getByRole('list', { name: 'Artifacts' }).getByRole('link');
   await expect(cards).toHaveCount(5);
-  await expect(cards.first()).toHaveAccessibleName('Pricing page');
+  await expect(cards.first()).toHaveAccessibleName(/^Pricing page, Pinned,/);
   await expect(cards.first().getByLabel('Pinned')).toBeVisible();
   // A thumbnail when there is one, else its Kind and description.
   await expect(cards.first().locator('img')).toHaveAttribute('src', /\/api\/artifacts\/A-plans\/versions\/v3a\/thumbnail/);
@@ -695,13 +695,17 @@ test('the library is a gallery or a list, as the person last chose in this brows
   await expect(pricing.getByText('2 open Comments')).toBeAttached();
   await expect(pricing.getByText('1 live Public link')).toBeAttached();
   await expect(pricing.getByText('1 Demo', { exact: true })).toBeAttached();
+  // What a screen reader says of the link: its title, its pin and what waits on it.
+  await expect(pricing).toHaveAccessibleName('Pricing page, Pinned, 2 open Comments, 1 live Public link, 1 Demo');
   await expect(list.getByRole('link', { name: 'Launch notes' }).locator('[data-signal]')).toHaveCount(0);
+  await expect(list.getByRole('link', { name: 'Launch notes' })).toHaveAccessibleName('Launch notes');
 
   await rows.click();
   await expect(list).toHaveAttribute('data-density', 'list');
   await expect(rows).toHaveAttribute('aria-pressed', 'true');
   await expect(list.getByRole('link')).toHaveCount(5);
   await expect(pricing.locator('[data-signal]')).toHaveCount(3);
+  await expect(pricing).toHaveAccessibleName('Pricing page, Pinned, 2 open Comments, 1 live Public link, 1 Demo');
   await page.reload();
   await expect(page.getByRole('list', { name: 'Artifacts' })).toHaveAttribute('data-density', 'list');
   await page.getByRole('button', { name: 'Gallery' }).click();
@@ -927,6 +931,10 @@ test('Escape in the window-filling view leaves Comment mode first, and a dialog 
   await expect(comment).toHaveAttribute('aria-pressed', 'true');
   await toolbar(page).getByRole('button', { name: 'Full screen' }).click();
   await expect(fullBox(page)).toHaveAttribute('data-fullscreen', 'overlay');
+  // Comment mode's hint shows below the bar to leave full screen, not behind it.
+  const hint = await fullBox(page).getByRole('status').filter({ hasText: /click|tap/i }).boundingBox();
+  const exitBar = await page.locator('[data-fullscreen-bar]').boundingBox();
+  expect(hint && exitBar && hint.y >= exitBar.y + exitBar.height).toBe(true);
   await page.keyboard.press('Escape');
   await expect(comment).toHaveAttribute('aria-pressed', 'false');
   await expect(fullBox(page)).toHaveAttribute('data-fullscreen', 'overlay');

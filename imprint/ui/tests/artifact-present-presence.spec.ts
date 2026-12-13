@@ -149,6 +149,17 @@ test('in full screen the visitors\' pointers stay over the frame, beside the pre
     expect(await bar(page).evaluate((drawn) => !!drawn.closest('[data-fullscreen]'))).toBe(true);
     await expect(bar(page)).toBeVisible();
     await expect(layer(page)).toBeVisible();
+    // The bar to leave full screen covers none of the presenter's tools: each is what is under its own middle.
+    await expect(page.locator('[data-fullscreen-bar]')).toBeVisible();
+    for (const tool of await bar(page).getByRole('button').all()) {
+      if (!(await tool.isVisible())) continue;
+      const reached = await tool.evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        const under = document.elementFromPoint(x + width / 2, y + height / 2);
+        return !!under && button.contains(under);
+      });
+      expect(reached, `${refuse ? 'overlay' : 'native'}: ${await tool.getAttribute('aria-label') ?? await tool.textContent()}`).toBe(true);
+    }
     await expect(pointer(page, ANA.id)).toHaveCount(1);
     await expect.poll(() => distance(page, `[data-presence-pointer="${ANA.id}"]`, { x: 200, y: 120 })).toBeLessThan(1);
     const drawn = (await drawnAt(page, '[data-presence-layer]'))!;

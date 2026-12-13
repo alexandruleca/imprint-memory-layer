@@ -24,7 +24,7 @@ The dashboard asks for full screen on the box that holds an Artifact's frame, wi
 - The desktop app grants `fullscreen`, at request and at check, only to the dashboard's own document in the dashboard and Agents windows: their main frame, on the dashboard's origin, asking for the dashboard's origin.
   A frame inside the dashboard, such as an Artifact on the Artifact origin, is still refused, and so is Echo's window and a page the window navigated to elsewhere.
 - When the request is refused, `requestFullscreen` is missing, or the request has not settled after 0.7 seconds (`FULLSCREEN_SETTLE_MS`), the box becomes a fixed overlay that fills the window above the dashboard's frame and below dialogs.
-- Either way a bar over the Artifact names it and has **Exit full screen**; Escape leaves the overlay unless Comment mode, a Presentation's tool, a menu or a dialog takes it first (in the browser's own full screen the browser takes Escape), and the focus goes back to the control that asked once the browser has left full screen.
+- Either way a bar over the Artifact's top, below the presenter's bar so it covers none of its tools, names it and has **Exit full screen**; Escape leaves the overlay unless Comment mode, a Presentation's tool, a menu or a dialog takes it first (in the browser's own full screen the browser takes Escape), and the focus goes back to the control that asked once the browser has left full screen.
 
 ## Rejected alternatives
 
@@ -51,5 +51,5 @@ The dashboard asks for full screen on the box that holds an Artifact's frame, wi
 On 2026-12-13, in the T-dvyaw worktree:
 
 - `node --test ui-electron/*.test.js` passes, with a test that the dashboard and Agents windows are granted full screen at request and check, and that a subframe on the Artifact origin, Echo's window and a navigated-away page are refused; removing the request grant makes it fail.
-- Playwright (Chromium, headless) covers the browser's full screen (Exit full screen, the browser leaving it, the focus going back), a refused request and a missing API (the overlay, Escape, the bar), a request left unanswered for page, document, image, diagram and demo Kinds, Escape leaving Comment mode first, and visitors' pointers and the presenter's bar inside the box in both modes; making the fallback a no-op makes the refused and unanswered tests fail.
+- Playwright (Chromium, headless) covers the browser's full screen (Exit full screen, the browser leaving it, the focus going back), a refused request and a missing API (the overlay, Escape, the bar), a request left unanswered for page, document, image, diagram and demo Kinds, Escape leaving Comment mode first, and visitors' pointers and the presenter's bar inside the box in both modes, with each of the presenter's tools the element under its own middle (the review found the bar to leave full screen over three of them); making the fallback a no-op makes the refused and unanswered tests fail.
 - Not verified: the packaged desktop app on Windows, macOS and Linux, and a real iPhone.
