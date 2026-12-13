@@ -1,12 +1,12 @@
 ---
-title: ADR 0424 — Imprint's git takes the SSH and askpass programs in git's own order
+title: ADR 0423 — Imprint's git takes the SSH and askpass programs in git's own order
 description: An inherited GIT_SSH_COMMAND or GIT_ASKPASS outranks the person's own core.sshCommand or core.askPass, which outrank GIT_SSH and SSH_ASKPASS, as git itself takes them.
 ---
 
 - Status: Accepted
 - Date: 2026-12-13
 - Amends: [ADR 0398](0398-imprints-git-uses-the-persons-network-credential-programs.md) — the order of the person's settings and the inherited variables for the SSH command and askpass program
-- Related: [ADR 0423](0423-imprint-reads-a-wsl-distributions-network-program-variables-once-per-server.md), [worktrees](../dispatcher/worktrees.md)
+- Related: [ADR 0422](0422-imprint-reads-a-wsl-distributions-network-program-variables-once-per-server.md), [worktrees](../dispatcher/worktrees.md)
 
 ## Context
 
@@ -26,7 +26,7 @@ Imprint's git takes the SSH command as git does: an inherited `GIT_SSH_COMMAND`,
 It takes the askpass program as git does: an inherited `GIT_ASKPASS`, else the person's `core.askPass`, else the inherited `SSH_ASKPASS`, else none.
 An empty `GIT_ASKPASS` means no askpass program, as it does to git.
 The inherited variables are those of the process that runs Imprint's git: the dashboard server, or for the fetches that attaching a Task's landing starts in the background, the agent client's Imprint MCP server or the `imprint` CLI.
-For a WSL project they are the distribution's ([ADR 0423](0423-imprint-reads-a-wsl-distributions-network-program-variables-once-per-server.md)), in landing's git too, to which Deploy hands them (`adr_landing.configure`).
+For a WSL project they are the distribution's ([ADR 0422](0422-imprint-reads-a-wsl-distributions-network-program-variables-once-per-server.md)), in landing's git too, to which Deploy hands them (`adr_landing.configure`).
 The person's settings are still the system and global ones, read in the checkout with their includes; the repository's own local and worktree settings never count.
 Imprint still passes its choice as `GIT_SSH_COMMAND` and `GIT_ASKPASS` on every invocation, so no setting git reads later can replace it.
 This holds for the Dispatcher's git and landing's git (`_network_programs` in [`git_isolation.py`](../../imprint/git_isolation.py)).

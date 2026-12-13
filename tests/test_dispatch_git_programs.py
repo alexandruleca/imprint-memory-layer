@@ -119,7 +119,7 @@ class ProgramTests(unittest.TestCase):
         sh(worktree, 'config', '--local', 'credential.helper', 'repository-helper')
         sh(worktree, 'config', '--worktree', 'credential.https://example.invalid/team.helper', 'worktree-helper')
         with patch.dict(os.environ, {'GIT_CONFIG_SYSTEM': str(system), 'GIT_CONFIG_NOSYSTEM': '0'}):
-            for name in git_isolation.NETWORK_PROGRAM_VARS:  # which outrank the settings (ADR 0424)
+            for name in git_isolation.NETWORK_PROGRAM_VARS:  # which outrank the settings (ADR 0423)
                 os.environ.pop(name, None)
             for args in (('fetch', 'origin'), ('push', 'origin', 'dev'), ('ls-remote', 'origin'),
                          ('checkout', 'dev'), ('lfs', 'pull')):
@@ -215,7 +215,7 @@ class ProgramTests(unittest.TestCase):
             with self.subTest(where=where, inherited=inherited, persons=persons):
                 self.assertEqual(read(inherited, persons), expected)
 
-    # git's own order (connect.c get_ssh_command, prompt.c git_prompt; ADR 0424):
+    # git's own order (connect.c get_ssh_command, prompt.c git_prompt; ADR 0423):
     # GIT_SSH_COMMAND, core.sshCommand, GIT_SSH, ssh; GIT_ASKPASS, core.askPass, SSH_ASKPASS.
 
     def test_an_inherited_git_ssh_command_outranks_the_persons_ssh_command(self):

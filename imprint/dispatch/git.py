@@ -195,7 +195,7 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
 
 # The network program variables each WSL distribution's ``wsl.exe --exec``
 # environment holds, read once per distribution for this process's lifetime,
-# as ``wsl.home`` is (ADR 0423). That environment is WSL's own defaults plus
+# as ``wsl.home`` is (ADR 0422). That environment is WSL's own defaults plus
 # the variables WSLENV carries from this process's environment; it reads no
 # profile or /etc/environment, and nothing in this process changes WSLENV or
 # those variables. A change to them on Windows reaches git after this

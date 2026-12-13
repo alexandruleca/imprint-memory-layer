@@ -1,5 +1,5 @@
 ---
-title: ADR 0423 — Imprint reads a WSL distribution's network program variables once per server
+title: ADR 0422 — Imprint reads a WSL distribution's network program variables once per server
 description: The SSH and askpass variables of the WSL distribution that runs Imprint's git are read once per distribution and kept for the life of the process that runs Imprint's git, as that environment cannot change while it runs.
 ---
 
