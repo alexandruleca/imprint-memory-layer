@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -177,25 +178,16 @@ func TestPresenceNumbersAreRandomFromOneToMaxInt32(t *testing.T) {
 	}
 }
 
-// presented is presenting, once the relay took the present: a visitor who
-// follows now finds the link presented.
-func (st *shareTest) presented(seed string) (*testDevice, string) {
-	st.t.Helper()
-	d, id := st.presenting(seed)
-	d.expectVisitors(id, 0)
-	return d, id
-}
-
-// talkAndLeave has a new visitor of link id say data and leave, and waits
-// until the relay saw it leave, after reading what it said; stay is how
-// many visitors are left.
-func (st *shareTest) talkAndLeave(id string, stay int, data string) {
+// talkAndLeave has a new visitor of link id at st say data and leave, and
+// waits until home, where the link's visitors meet, saw it leave, after
+// reading what it said; stay is how many visitors are left there.
+func (st *shareTest) talkAndLeave(home *shareTest, id string, stay int, data string) {
 	st.t.Helper()
 	v := st.follow(id)
 	v.number()
 	v.say(data)
 	v.conn.Close(websocket.StatusNormalClosure, "")
-	st.waitFollowers(id, stay)
+	home.waitFollowers(id, stay)
 }
 
 func TestPresenceReachesOnlyThePresentingConnection(t *testing.T) {
@@ -211,7 +203,7 @@ func TestPresenceReachesOnlyThePresentingConnection(t *testing.T) {
 
 	// While nobody presents, presence goes nowhere: the relay read what
 	// one visitor said before it saw that visitor leave.
-	st.talkAndLeave(id, 1, piece("unheard", 40))
+	st.talkAndLeave(st, id, 1, piece("unheard", 40))
 	first.present(id)
 	v.expectState(true)
 	heard := piece("heard by the presenter", 60)
@@ -230,7 +222,7 @@ func TestPresenceReachesOnlyThePresentingConnection(t *testing.T) {
 	// Once it stops, presence goes nowhere again.
 	second.send(map[string]any{"type": "stop", "link": id})
 	v.expectEnd(presentStopped)
-	st.talkAndLeave(id, 1, piece("after the stop", 40))
+	st.talkAndLeave(st, id, 1, piece("after the stop", 40))
 	second.present(id)
 	v.expectState(true)
 	again := piece("presented again", 60)
@@ -241,7 +233,7 @@ func TestPresenceReachesOnlyThePresentingConnection(t *testing.T) {
 
 func TestPresenceTellsThePresenterWhoLeft(t *testing.T) {
 	st := newShareTest(t, shareTestHost)
-	d, id := st.presented("gone")
+	d, id := st.presenting("gone")
 	a, b, c := st.follow(id), st.follow(id), st.follow(id)
 	na, nb := a.number(), b.number()
 	for _, v := range []*testVisitor{a, b, c} {
@@ -337,7 +329,7 @@ func TestPresenceClosesVisitorsWhoBreakTheRules(t *testing.T) {
 		"escaped into shape": {websocket.MessageText, `{"type":"presence","data":"ab+"}`, websocket.StatusPolicyViolation},
 	} {
 		t.Run(name, func(t *testing.T) {
-			d, id := st.presented("rules " + name)
+			d, id := st.presenting("rules " + name)
 			v := st.follow(id)
 			n := v.number()
 			v.expectState(true)
@@ -352,7 +344,7 @@ func TestPresenceClosesVisitorsWhoBreakTheRules(t *testing.T) {
 	}
 	// A frame of exactly 1 KiB passes whole, and so do JSON escapes that
 	// spell base64url.
-	d, id := st.presented("exactly 1 KiB")
+	d, id := st.presenting("exactly 1 KiB")
 	v := st.follow(id)
 	n := v.number()
 	v.expectState(true)
@@ -363,32 +355,102 @@ func TestPresenceClosesVisitorsWhoBreakTheRules(t *testing.T) {
 	d.expectPresence(id, n, "abc")
 }
 
-func TestPresenceTakesTwentyFramesASecond(t *testing.T) {
+// testClock is the clock of the visitors' token buckets, which a test moves.
+type testClock struct{ ns atomic.Int64 }
+
+func newTestClock() *testClock {
+	c := &testClock{}
+	c.ns.Store(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC).UnixNano())
+	return c
+}
+
+func (c *testClock) now() time.Time          { return time.Unix(0, c.ns.Load()) }
+func (c *testClock) add(d time.Duration)     { c.ns.Add(int64(d)) }
+func bucketFrame(round string, i int) string { return piece(fmt.Sprintf("%s %03d ", round, i), 30) }
+
+// Each visitor has a token bucket of 60 frames, refilled 20 a second; a
+// frame that finds it empty closes the socket. The clock stands still
+// unless the test moves it, so each frame comes exactly when it says.
+func TestPresenceRateIsABucketOfSixtyRefilledTwentyASecond(t *testing.T) {
+	following := func(t *testing.T) (*testClock, *testDevice, *testVisitor, string, int) {
+		clock := newTestClock()
+		st := newShareTestWith(t, shareTestHost, func(s *shareRelay) { s.presence.clock = clock.now })
+		d, id := st.presenting("bucket")
+		v := st.follow(id)
+		n := v.number()
+		v.expectState(true)
+		d.expectVisitors(id, 1)
+		return clock, d, v, id, n
+	}
+	// burst sends count frames at once, and checks the device got them.
+	burst := func(t *testing.T, d *testDevice, v *testVisitor, id string, n int, round string, count int) {
+		t.Helper()
+		for i := range count {
+			v.say(bucketFrame(round, i))
+		}
+		for i := range count {
+			d.expectPresence(id, n, bucketFrame(round, i))
+		}
+	}
+	oneTooMany := func(t *testing.T, d *testDevice, v *testVisitor, id string, n int) {
+		t.Helper()
+		v.say(bucketFrame("one too many", 0))
+		if code := v.closedWith(); code != websocket.StatusPolicyViolation {
+			t.Fatalf("a frame that found the bucket empty closed the visitor with %v, want 1008", code)
+		}
+		d.expectGone(id, n)
+	}
+	t.Run("sixty at once, then one too many", func(t *testing.T) {
+		_, d, v, id, n := following(t)
+		burst(t, d, v, id, n, "at once", presentPresenceBurst)
+		oneTooMany(t, d, v, id, n)
+	})
+	t.Run("twenty a second from an empty bucket", func(t *testing.T) {
+		clock, d, v, id, n := following(t)
+		burst(t, d, v, id, n, "emptying", presentPresenceBurst)
+		// Five seconds, each frame as its token comes: the device got
+		// each before the clock moves on, so the relay read it then.
+		for i := range 5 * presentPresenceRate {
+			clock.add(time.Second / presentPresenceRate)
+			v.say(bucketFrame("steady", i))
+			d.expectPresence(id, n, bucketFrame("steady", i))
+		}
+		oneTooMany(t, d, v, id, n) // the bucket was at its last token
+	})
+	t.Run("twenty after a quiet second", func(t *testing.T) {
+		clock, d, v, id, n := following(t)
+		burst(t, d, v, id, n, "emptying", presentPresenceBurst)
+		clock.add(time.Second)
+		burst(t, d, v, id, n, "after a second", presentPresenceRate)
+		oneTooMany(t, d, v, id, n)
+	})
+}
+
+// On the real clock, a visitor sending at the refill rate for seconds, and
+// then a stall's worth of frames at once, stays.
+func TestPresenceTakesASteadyRateAndThenABurst(t *testing.T) {
 	st := newShareTest(t, shareTestHost)
-	d, id := st.presented("rate")
+	d, id := st.presenting("steady then a burst")
 	v := st.follow(id)
 	n := v.number()
 	v.expectState(true)
 	d.expectVisitors(id, 1)
-	burst := func(round string) {
-		t.Helper()
-		for i := range presentPresenceRate {
-			v.say(piece(fmt.Sprintf("%s %02d ", round, i), 30))
-		}
-		for i := range presentPresenceRate {
-			d.expectPresence(id, n, piece(fmt.Sprintf("%s %02d ", round, i), 30))
-		}
+	steady := 3 * presentPresenceRate
+	for i := range steady {
+		v.say(bucketFrame("steady", i))
+		time.Sleep(time.Second / presentPresenceRate)
 	}
-	burst("first")
-	// The relay read all of them by now: a second later it takes 20 more.
-	time.Sleep(1100 * time.Millisecond)
-	burst("second")
-	// One more within that second is too many.
-	v.say(piece("one too many", 30))
-	if code := v.closedWith(); code != websocket.StatusPolicyViolation {
-		t.Fatalf("the 21st frame within a second closed the visitor with %v, want 1008", code)
+	const bunched = 50
+	for i := range bunched {
+		v.say(bucketFrame("bunched", i))
 	}
-	d.expectGone(id, n)
+	for i := range steady {
+		d.expectPresence(id, n, bucketFrame("steady", i))
+	}
+	for i := range bunched {
+		d.expectPresence(id, n, bucketFrame("bunched", i))
+	}
+	d.hearsNoPresence(300 * time.Millisecond) // nor its gone: it stays
 }
 
 // writeGate holds up the relay's writes to the first connection it
@@ -594,9 +656,14 @@ func TestPresenceOutboxDropsWhatDoesNotFit(t *testing.T) {
 	}
 	// Two more outboxes take the rest of the instance's allowance; a third
 	// gets nothing, a gone included.
-	other := newPresentOutbox(&presence, func([]byte) error { <-release; return nil })
-	another := newPresentOutbox(&presence, func([]byte) error { <-release; return nil })
-	for i := range 4 {
+	popped := make(chan struct{}, 16)
+	other := newPresentOutbox(&presence, func([]byte) error { popped <- struct{}{}; <-release; return nil })
+	another := newPresentOutbox(&presence, func([]byte) error { popped <- struct{}{}; <-release; return nil })
+	other.put(message(10), false)
+	another.put(message(20), false)
+	<-popped
+	<-popped // each writer took its first: no longer queued
+	for i := 1; i < 4; i++ {
 		other.put(message(10+i), false)
 		another.put(message(20+i), false)
 	}
@@ -662,7 +729,9 @@ func TestPresenceCrossesInstancesToThePresentingDevice(t *testing.T) {
 	v := c.st.follow(farID) // forwarded to the home, b
 	n := v.number()
 	v.expectState(false)
-	v.say(piece("before", 40)) // nobody presents yet
+	b.st.waitFollowers(farID, 1)
+	// Nobody presents yet: what a visitor says goes nowhere.
+	c.st.talkAndLeave(b.st, farID, 1, piece("before", 40))
 	d.present(farID)
 	v.expectState(true)
 	d.expectVisitors(farID, 1)
@@ -677,4 +746,96 @@ func TestPresenceCrossesInstancesToThePresentingDevice(t *testing.T) {
 	v.conn.Close(websocket.StatusNormalClosure, "")
 	d.expectGone(farID, n)
 	atHome.hearsNoPresence(300 * time.Millisecond)
+}
+
+// When the link's home moves, the old home closes its visitors with 1012,
+// and they come back to the new one under new numbers. The device is told
+// each old number's gone, as for visitors who left, or it would show them
+// twice until it forgot them after 30 seconds without a message.
+func TestPresenceTellsTheDeviceWhomAMoveOfTheHomeClosed(t *testing.T) {
+	instances := func(t *testing.T) (a, b, c *shareInstance) {
+		a, b, c = newShareInstance(t), newShareInstance(t), newShareInstance(t)
+		for _, in := range []*shareInstance{a, b, c} {
+			in.st.share.presentPlace = 20 * time.Millisecond
+		}
+		return a, b, c
+	}
+	// presentedTo has the device at a present the link at its home,
+	// followed by visitors that each said something the device heard, and
+	// returns their numbers.
+	presentedTo := func(t *testing.T, a, home *shareInstance, proof, id string, at ...*shareInstance) (*testDevice, []*testVisitor, []int) {
+		d := a.st.device()
+		d.announce(proof)
+		a.st.waitAnnounced(id, 1)
+		if !a.registerAll() {
+			t.Fatal("registering the link failed")
+		}
+		d.present(id)
+		home.st.waitPresented(id)
+		var vs []*testVisitor
+		var ns []int
+		for i, in := range at {
+			v := in.st.follow(id)
+			n := v.number()
+			v.expectState(true)
+			d.expectVisitors(id, i+1)
+			v.say("aGVsbG8")
+			d.expectPresence(id, n, "aGVsbG8")
+			vs, ns = append(vs, v), append(ns, n)
+		}
+		return d, vs, ns
+	}
+	closedAndGone := func(t *testing.T, d *testDevice, id string, vs []*testVisitor, ns []int) {
+		t.Helper()
+		for _, v := range vs {
+			if code := v.closedWith(); code != websocket.StatusServiceRestart {
+				t.Fatalf("a visitor of the old home was closed with %v, want 1012", code)
+			}
+		}
+		want := map[int]bool{}
+		for _, n := range ns {
+			want[n] = true
+		}
+		for range ns {
+			m := d.heard(id)
+			if m.Type != "gone" || m.From == nil || !want[*m.From] {
+				t.Fatalf("the device heard %v, want the gone of one of %v", m, ns)
+			}
+			delete(want, *m.From)
+		}
+		d.hearsNoPresence(300 * time.Millisecond) // and no gone twice
+	}
+
+	t.Run("home at another instance", func(t *testing.T) {
+		a, b, c := instances(t)
+		listAll(a.testInstance, b.testInstance, c.testInstance)
+		proof, id := linkHomedAcross(t, "gone far", []string{a.addr, b.addr, c.addr}, b.addr,
+			[]string{a.addr, c.addr}, c.addr)
+		// Forwarded to b, from the device's instance and from a third.
+		d, vs, ns := presentedTo(t, a, b, proof, id, a, c)
+		if b.st.followers(id) != 2 {
+			t.Fatal("the visitors are not at the link's home")
+		}
+		// b leaves the members a and c know: the device's instance stops
+		// its stream at b with "moved", and b closes the visitors. Their
+		// gones come over that stream, which b writes out before closing.
+		*a.listed, *c.listed = []string{a.addr, c.addr}, []string{a.addr, c.addr}
+		a.refresh()
+		c.refresh()
+		closedAndGone(t, d, id, vs, ns)
+	})
+	t.Run("home at the device's instance", func(t *testing.T) {
+		a, b, c := instances(t)
+		listAll(a.testInstance, b.testInstance)
+		proof, id := linkHomedAcross(t, "gone near", []string{a.addr, b.addr}, a.addr,
+			[]string{a.addr, b.addr, c.addr}, c.addr)
+		d, vs, ns := presentedTo(t, a, a, proof, id, a, b)
+		if a.st.followers(id) != 2 {
+			t.Fatal("the visitors are not at the link's home")
+		}
+		// c joins and becomes the home: the route at a moves its
+		// channel's visitors away.
+		listAll(a.testInstance, b.testInstance, c.testInstance)
+		closedAndGone(t, d, id, vs, ns)
+	})
 }

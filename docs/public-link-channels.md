@@ -231,16 +231,18 @@ On a visitor's `/.imprint/present` WebSocket:
 | visitor → relay | `{"type":"presence","data":"<sealed>"}` | One sealed presence message |
 
 - `id` is a random integer from 1 to 2147483647, unique among the link's visitor connections on that instance for as long as the connection lasts.
-- The relay closes a visitor's socket with 1009 for a text frame over 1024 bytes, and with 1008 for a binary frame, a frame that is not a JSON object of exactly `type` and `data`, another `type`, a `data` that is not non-empty base64url text, or more than 20 frames within one second.
+- The relay closes a visitor's socket with 1009 for a text frame over 1024 bytes, and with 1008 for a binary frame, a frame that is not a JSON object of exactly `type` and `data`, another `type`, a `data` that is not non-empty base64url text, or a frame that finds the visitor's token bucket empty.
+  The bucket holds 60 frames and refills 20 a second: a visitor may send up to 60 frames at once, such as after a stall, and 20 a second for as long as it stays.
 - While the link is presented, the relay forwards each `presence` to the connection that presents it; while it is not, it drops them.
   Presence is lossy: when 64 KiB of it already wait for the presenting connection, the relay drops a new `presence` rather than wait for a slow device, which would hold up visitors and the Presentation; it keeps a `gone`.
+  Both count toward the 16 MiB an instance holds for all presenting connections together, and past that bound a `gone` is dropped too.
 
 On `/_share`:
 
 | Direction | Frame | Meaning |
 | --- | --- | --- |
 | relay → device | `{"type":"presence","link":"<id>","from":N,"data":"<sealed>"}` | A visitor's sealed presence message, with their connection's `id` |
-| relay → device | `{"type":"gone","link":"<id>","from":N}` | A visitor's connection closed while the link was presented; the device drops a `from` it does not know |
+| relay → device | `{"type":"gone","link":"<id>","from":N}` | A visitor's connection closed while the link was presented, also when a move of the link's home closed it with 1012 and it reconnects under a new `id`; the device drops a `from` it does not know |
 
 - Over several instances, both travel from the link's home to the device's instance as `snapshot` and `visitors` do.
 - The device sends the relay nothing new: what it shares goes in its pieces.

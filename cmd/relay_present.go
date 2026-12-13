@@ -58,13 +58,15 @@ package cmd
 // N is random, from 1 to 2147483647, and no other visitor connection of the
 // link here has it while this one lasts. A visitor's text frame is at most
 // 1 KiB (1009 past it); a binary frame, anything but a presence, data that
-// is not base64url text, or more than 20 frames within a second closes the
-// socket with 1008. Presence while nobody presents the link is dropped, and
-// gone is sent for a visitor who leaves while it is presented. Presence is
-// lossy: what a presenter has not taken yet is bounded, and past that new
-// presence is dropped, so a slow device never holds up visitors or the
-// channel (presentOutbox). Among several instances both travel from the
-// link's home to the device's instance like snapshot and visitors.
+// is not base64url text, or a frame that finds the visitor's token bucket
+// (60, refilled 20 a second) empty closes the socket with 1008. Presence
+// while nobody presents the link is dropped, and gone is sent for a
+// visitor who leaves while it is presented, or whom a move of the link's
+// home closes with 1012. Presence is lossy: what a presenter has not taken
+// yet is bounded, and past that new presence is dropped, so a slow device
+// never holds up visitors or the channel (presentOutbox). Among several
+// instances both travel from the link's home to the device's instance like
+// snapshot and visitors.
 
 import (
 	"context"
@@ -122,9 +124,15 @@ const (
 	// A visitor's presence frame (ADR 0425): a sealed pointer, ping or
 	// hello fits in it, and the viewer cuts a spot's path until it does.
 	presentPresenceLimit = 1024
-	// Frames a visitor may send within any one second: pointers come at
-	// most 10 a second, and the rest far less often.
-	presentPresenceRate = 20
+	// Each visitor's token bucket: it holds presentPresenceBurst frames
+	// and refills presentPresenceRate a second, and a frame that finds it
+	// empty closes the socket. A visitor sends about 14 a second at most
+	// (pointers, where, pings, hellos); the burst takes the frames a
+	// network stall of a second or two bunched up, which would otherwise
+	// cut the Presentation the visitor follows on the same socket.
+	presentPresenceBurst  = 60
+	presentPresenceRate   = 20
+	presentPresenceRefill = time.Second / presentPresenceRate // one token
 	// What one presenter's presence may hold before newer presence is
 	// dropped, and what every presenter's presence of an instance holds
 	// together. About 60 of the largest messages, a burst of a full link's
@@ -578,7 +586,9 @@ func (s *shareRelay) endLocked(ch *presentChannel, reason string) {
 }
 
 // moveChannel closes, with 1012, the visitors of src's channel of link id,
-// which moved to another instance: they reconnect and are forwarded there.
+// which moved to another instance: they reconnect and are forwarded there,
+// with new numbers. src is told each one's gone as for a visitor who left,
+// or the device would show them twice until it forgot the old numbers.
 func (s *shareRelay) moveChannel(src presentSource, id string) {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
@@ -586,8 +596,9 @@ func (s *shareRelay) moveChannel(src presentSource, id string) {
 	if ch == nil || ch.source == nil || ch.source != src {
 		return
 	}
-	ch.source = nil
+	ch.source = nil // leaveVisitor sends no second gone
 	for v := range ch.visitors {
+		src.pass(presentGoneMessage(id, v.id), true)
 		v.closeNow(websocket.StatusServiceRestart, presentMovedReason)
 	}
 	s.forgetLocked(ch)
@@ -897,10 +908,11 @@ func (s *shareRelay) visitorIDLocked(ch *presentChannel) int {
 // no more, and the close handshake reads what is left. It never waits for
 // the device: passPresence only queues.
 func (s *shareRelay) readVisitor(v *presentVisitor) bool {
-	// When each of the last presentPresenceRate frames came: one more
-	// within a second of the oldest is one too many.
-	var came [presentPresenceRate]time.Time
-	for n := 0; ; n++ {
+	// The visitor's token bucket, kept as the time it is full again: a
+	// frame takes a token, presentPresenceRefill of refilling, and one that
+	// would leave it more than a full bucket's refill short finds it empty.
+	var full time.Time
+	for {
 		kind, r, err := v.conn.Reader(context.Background())
 		if err != nil {
 			return true
@@ -913,12 +925,14 @@ func (s *shareRelay) readVisitor(v *presentVisitor) bool {
 		if err != nil {
 			return true // past the read limit, closed with 1009
 		}
-		now := time.Now()
-		if oldest := came[n%presentPresenceRate]; !oldest.IsZero() && now.Sub(oldest) < time.Second {
-			v.closeNow(websocket.StatusPolicyViolation, "a visitor sends at most 20 frames a second")
+		now := s.presence.now()
+		if full.Before(now) {
+			full = now
+		}
+		if full = full.Add(presentPresenceRefill); full.Sub(now) > presentPresenceBurst*presentPresenceRefill {
+			v.closeNow(websocket.StatusPolicyViolation, "a visitor sends at most 60 frames at once, and 20 a second")
 			return false
 		}
-		came[n%presentPresenceRate] = now
 		data, problem := presentPresenceData(frame)
 		if problem != "" {
 			v.closeNow(websocket.StatusPolicyViolation, problem)
@@ -1287,7 +1301,15 @@ func (up *presentUpstream) stream(conn *websocket.Conn) bool {
 			ctx, cancel := context.WithTimeout(context.Background(), shareWriteTimeout())
 			_ = conn.Write(ctx, websocket.MessageText, stop)
 			cancel()
-			conn.Close(websocket.StatusNormalClosure, "")
+			// The home closes the stream once it has sent what it still
+			// had: after a move, its visitors' gones, which the reader
+			// passes to the device meanwhile.
+			wait := time.NewTimer(2 * presentFlushWait())
+			defer wait.Stop()
+			select {
+			case <-broken:
+			case <-wait.C:
+			}
 			return true
 		}
 		if message == nil {
@@ -1377,12 +1399,20 @@ func (s *shareRelay) servePresentPeer(w http.ResponseWriter, r *http.Request) {
 	reason := s.readPresentPeer(src, id)
 	if reason == presentMoved {
 		s.moveChannel(src, id)
+		// The device's instance reads until this side closes, so the
+		// visitors' gones reach the device.
+		src.out.flush(presentFlushWait())
 	} else {
 		s.endChannel(src, id, reason)
 	}
 	src.out.close()
 	conn.Close(websocket.StatusNormalClosure, "")
 }
+
+// presentFlushWait is how long the home of a link that moved away takes to
+// write its visitors' gones to the device's instance before it closes the
+// stream: one write's time.
+func presentFlushWait() time.Duration { return shareWriteTimeout() }
 
 // readPresentPeer reads the stream until it stops or breaks, and returns
 // how the Presentation ends.
@@ -1534,13 +1564,14 @@ func (p *presentPool) furthest() (presentHolder, int64) {
 
 // presentPresence is what an instance keeps for visitors' presence (ADR
 // 0425): the bytes every presenter's outbox holds together. Its zero value
-// is ready; tests lower the bounds, zero meaning the default, and choose
-// the visitors' numbers.
+// is ready; tests lower the bounds, zero meaning the default, choose the
+// visitors' numbers and set the clock of their token buckets.
 type presentPresence struct {
 	held atomic.Int64
 
 	queue, all int64
 	draw       func() int
+	clock      func() time.Time // the visitors' token buckets'
 }
 
 func (p *presentPresence) limits() (queue, all int64) {
@@ -1561,6 +1592,13 @@ func (p *presentPresence) drawID() int {
 		return p.draw()
 	}
 	return int(rand.Int32N(math.MaxInt32)) + 1
+}
+
+func (p *presentPresence) now() time.Time {
+	if p.clock != nil {
+		return p.clock()
+	}
+	return time.Now()
 }
 
 // charge takes n bytes from the instance's allowance, if it has them.
@@ -1601,7 +1639,8 @@ type presentOutbox struct {
 	mu      sync.Mutex
 	queue   [][]byte
 	held    int64
-	writing bool // a goroutine writes the queue out
+	writing bool          // a goroutine writes the queue out
+	idle    chan struct{} // closed when that goroutine found the queue empty
 	closed  bool
 }
 
@@ -1623,6 +1662,7 @@ func (o *presentOutbox) put(message []byte, gone bool) {
 	o.held += cost
 	if !o.writing {
 		o.writing = true
+		o.idle = make(chan struct{})
 		go o.writeOut()
 	}
 }
@@ -1634,6 +1674,7 @@ func (o *presentOutbox) writeOut() {
 		o.mu.Lock()
 		if len(o.queue) == 0 {
 			o.writing = false
+			close(o.idle)
 			o.mu.Unlock()
 			return
 		}
@@ -1645,6 +1686,23 @@ func (o *presentOutbox) writeOut() {
 		o.presence.release(cost)
 		o.mu.Unlock()
 		_ = o.write(message)
+	}
+}
+
+// flush waits, at most wait, until what the outbox holds is written out.
+func (o *presentOutbox) flush(wait time.Duration) {
+	o.mu.Lock()
+	idle := o.idle
+	writing := o.writing
+	o.mu.Unlock()
+	if !writing {
+		return
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-idle:
+	case <-timer.C:
 	}
 }
 
