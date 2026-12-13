@@ -158,6 +158,7 @@ They see the page itself, crisp at any size, with your pointer labelled with you
 - The bar above the page shows how many visitors follow, and holds the Annotation tools:
   **Callout** pins a short note to a spot, **Highlight** marks an element or a passage you select, and **Arrow** points from one spot to another.
   Each tool takes its spot as Comment mode does, and Escape cancels it; the Annotations you made are listed under the bar, where you remove one or all.
+  An Annotation stays on the page you made it on.
 - **Chapter** starts a titled moment, such as "Pricing", so visitors know where you are.
 - The Version's open Comments with a spot show as pins to everyone following, with their text and your name, and so do the Comments visitors leave during the Presentation.
   **Hide from visitors** on a Comment in the panel takes its pin away for this Presentation, and **Show to visitors** brings it back.
@@ -166,7 +167,9 @@ They see the page itself, crisp at any size, with your pointer labelled with you
 
 Visitors who join later get the page as it is now, not from the start.
 A visitor can switch **Follow** off to look around their own copy, and sees which heading you are at.
-Only the page the Version opens on is presented: if you follow a link to another page of the Version, visitors keep seeing the last state of the first.
+When you follow a link to another page of the Version, visitors follow you there, with that page's Annotations; the bar names the page.
+Comments are pinned to the page the Version opens on, so they show, and Comment mode works, only there.
+A site outside the Version that you open in the frame is not presented: the bar says so, and visitors keep seeing the last page of the Version you showed until you come back.
 
 Nothing Imprint adds to the page, such as Comment pins and Annotation markers, is recorded: visitors see the Annotations and pins drawn by their own viewer.
 The stream is sealed with the link's key before it leaves your device, so the relay passes on what it cannot read ([public link channels](public-link-channels.md)).
