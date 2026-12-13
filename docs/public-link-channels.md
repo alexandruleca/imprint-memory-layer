@@ -133,8 +133,12 @@ A visitor who follows sees their own live copy of the Version, laid out at their
   When `meta` names another page, the viewer opens it in the copy's frame; a view the link carries in place of a Version that is not a page (`.imprint-view.html`, beside the entry) stands for any file of its folder.
 - **It is kept at the person's place.**
   The viewer asks the pin tool in the copy to bring the spot of the latest `place` to the top of the view (`top` below): the content at the top of the person's view is at the top of the visitor's, wherever the two layouts wrap it.
+  It scrolls every box around the spot that scrolls, and the body when the body scrolls rather than the window (`html, body {height: 100%; overflow-x: hidden}`).
   Each batch's moves show at the pace they were made, a batch (250 ms) behind; a key batch's at once.
-  The pin tool keeps the spot there as the page's layout changes, until the visitor's own wheel, touch, key or click; the visitor may look around until the person's next `place`.
+  The pin tool keeps the spot there as the page's layout changes, until the visitor's own wheel, touch, key or click, or a scroll of the view it did not make that takes the spot from the top, such as a scrollbar dragged.
+  The visitor may look around until the person's next `place`.
+  A key batch moves the copy only on a new page, on the first batch since the Presentation began or since the viewer asked for one itself, or when its `place` is not the one the copy was last brought to: the device sends everyone a key batch whenever anyone joins, which is not the person moving.
+  Follow off, the Exact view and the end of the Presentation send `top` with `pin` null, so the pin tool lets the view go.
 - **What the person shows is drawn over it** in the viewer's layer, never in the page: their pointer at the spot of the latest `pointer`, labelled with their name and the **presenting** badge, or a tag at the edge nearest it when it is out of the visitor's view; the Annotations; and the Comments' pins, which open their Comment in the viewer.
   The viewer finds each spot with the pin tool's `locate`, given the spots alone.
 - **Nothing of the page's input is replayed** in the copy: only the place and the pointer, as spots of content.
@@ -143,6 +147,7 @@ A visitor who follows sees their own live copy of the Version, laid out at their
   Its button shows the replica and keeps Follow on; the choice is kept for the tab in `sessionStorage` `imprint-presence` as `exact`.
 - **A page the copy cannot show is followed in the Exact view, with a note.**
   That is a page of another Version than the copy's, a page the copy lacks, a page where no pin tool answers within 1.5 seconds of its load, and a `meta` that names no page.
+  A page whose pin tool answers later, before another page opens, is followed in the copy again.
 - **A late visitor lands at the person's place**: the key batch it joins with carries the latest `place` and `pointer`.
 
 ### Presence in the viewer
