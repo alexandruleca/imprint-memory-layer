@@ -178,6 +178,18 @@ A page is presented when its answer names the presented Version and one of the f
 A page that names anything else (another Artifact's page under the key, a file the Version does not list), or that no bridge answers for within a second of its load (a site outside the Version, a file that is no page), is not: the presenter bar says so, and the dashboard drops what the frame's bridge sends until a page of the Version answers.
 A page of the Version that answers late is presented again from a new full snapshot.
 
+The dashboard draws visitors ([Presence](#presence)) in its own layer above the frame, and asks the bridge only where their spots are, never whose they are:
+
+- `{type: "locate", key, seq, spots: [{id, page, pin}]}` asks where these spots are: `seq` a positive integer, `id` the dashboard's own number for the spot in this ask (0 to 499), `page` the page of the Version the spot is on, `pin` an `element` or `point` spot.
+  The bridge answers `{type: "located", seq, at: [{id, x, y, where}]}` with the same `seq`, for the spots on its own page that it finds: `x` and `y` in CSS pixels from the top left corner of the frame's view, and `where` `in` the view, or `above`, `below`, `left` or `right` of it.
+  It answers again with the same `seq` whenever the view scrolls or the page's layout changes, until the next `locate`; an empty list stops that.
+- `{type: "goto", key, page, pin}` scrolls that spot of the bridge's page into view, with the point in the middle where the page allows: **Go to**, once the dashboard opened the visitor's page under the presented folder, as the person's own moves are.
+
+The bridge takes both only from its parent window and with the Presentation's key, and draws nothing for them.
+The dashboard sends them only to a page that answered its latest `hello` for the page shown, and takes `located` only from the frame's window with the key, for its latest `locate`, rebuilt field by field.
+Nothing of presence is in what it posts, so neither the recording nor a Demo holds it.
+The page's own scripts see the spots and could answer in the bridge's place, which can misplace a visitor's pointer in the person's layer, never name anyone.
+
 ## Presence
 
 > Proposed in [ADR 0425](adr/0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) and being built under Feature T-754j8: none of this section is current behavior yet.

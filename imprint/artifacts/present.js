@@ -49,6 +49,22 @@
  *     null, `text` at most 500 characters.
  *   {type: "stop"}
  *     Stop recording.
+ *   {type: "locate", key, seq, spots: [{id, page, pin}]}
+ *     Where are these spots of visitors' pointers and pings (ADR 0425)?
+ *     `seq` a positive integer, each spot's `id` the dashboard's own number
+ *     for it in this ask (an integer from 0 to 499), `page` the page of the
+ *     Version it is on, `pin` an "element" or "point" spot (pin.js). Answer
+ *     with "located" and the same `seq`, then again whenever the view
+ *     scrolls or the page's layout changes, until the next "locate"; an
+ *     empty list stops that. Spots of another page than this one are left
+ *     out of every answer.
+ *   {type: "goto", key, page, pin}
+ *     Scroll that spot of this page into view, in the middle of the view
+ *     where the page allows; a spot of another page is ignored.
+ *
+ * "locate" and "goto" are taken only with this page's `key`, and carry spots
+ * and numbers alone: never whose they are. Nothing is drawn in the page for
+ * them; the dashboard draws visitors in its own layer above the frame.
  *
  * To the parent:
  *   {type: "ready", page, version, seq}     the bridge runs, in the page at
@@ -67,6 +83,14 @@
  *                                           emitted before it came first
  *   {type: "where", heading}                the heading nearest the top of
  *                                           the view changed ("" for none)
+ *   {type: "located", seq, at: [{id, x, y, where}]}
+ *                                           the spots of the "locate"
+ *                                           numbered `seq` found on this
+ *                                           page, by their `id`: `x` and `y`
+ *                                           in CSS pixels from the view's top
+ *                                           left corner, `where` "in" inside
+ *                                           the view, else "above", "below",
+ *                                           "left" or "right" of it
  */
 (function () {
   'use strict';
@@ -93,6 +117,7 @@
   var QUOTE_CHARS = 500;
   var MAX_STEPS = 64;
   var STEP = /^[A-Za-z][A-Za-z0-9-]{0,63}:nth-of-type\([1-9][0-9]{0,4}\)$/;
+  var MAX_SPOTS = 500;
   var SPACE = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
   var UNREAD = { script: 1, style: 1, noscript: 1, template: 1 };
   // From this page's address (`/<token>/<workspace>/<artifact>/<version>/.present-<key>/<path>`): the
@@ -415,6 +440,59 @@
     return { x: last.right + scrollX, y: last.top + scrollY, boxes: rects.map(box) };
   }
 
+  // -- Visitors' spots (ADR 0425): found and scrolled to, never drawn here --
+
+  var locating = null;
+  var locateQueued = false;
+
+  function readSpots(list) {
+    if (!Array.isArray(list) || list.length > MAX_SPOTS) return null;
+    var spots = [];
+    for (var i = 0; i < list.length; i++) {
+      var spot = list[i];
+      if (!spot || typeof spot.id !== 'number' || spot.id % 1 !== 0 || spot.id < 0 || spot.id >= MAX_SPOTS) return null;
+      if (typeof spot.page !== 'string' || !validPin(spot.pin) || spot.pin.type === 'passage') return null;
+      var pin = spot.pin.type === 'element' ? { type: 'element', path: spot.pin.path, x: spot.pin.x, y: spot.pin.y }
+        : { type: 'point', x: spot.pin.x, y: spot.pin.y };
+      if (spot.page === PAGE) spots.push({ id: spot.id, pin: pin });
+    }
+    return spots;
+  }
+
+  /** Where each spot asked for is in the view now, those on this page. */
+  function locate() {
+    if (!locating || !recorder) return;
+    var width = window.innerWidth;
+    var height = window.innerHeight;
+    var at = [];
+    locating.spots.forEach(function (spot) {
+      var place = geometry(spot.pin, null);
+      if (!place) return;
+      var x = Math.round((place.x - window.scrollX) * 10) / 10;
+      var y = Math.round((place.y - window.scrollY) * 10) / 10;
+      var where = y < 0 ? 'above' : y > height ? 'below' : x < 0 ? 'left' : x > width ? 'right' : 'in';
+      at.push({ id: spot.id, x: x, y: y, where: where });
+    });
+    send('located', { seq: locating.seq, at: at });
+  }
+
+  function locateSoon() {
+    if (!locating || locateQueued) return;
+    locateQueued = true;
+    var run = function () { locateQueued = false; locate(); };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+
+  /** Brings a spot into view, in nested scrolling boxes too, with the point itself in the middle where it can. */
+  function goTo(pin) {
+    if (!recorder) return;
+    var element = pin.type === 'element' ? elementAt(pin.path) : picture();
+    if (element && element.scrollIntoView) element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    var place = geometry(pin, null);
+    if (place) window.scrollTo(place.x - window.innerWidth / 2, place.y - window.innerHeight / 2);
+  }
+
   // -- Annotations --
 
   var shown = [];
@@ -540,17 +618,28 @@
     else if (data.type === 'annotations') {
       var list = readAnnotations(data.annotations);
       if (list) { shown = list; draw(); }
+    } else if (data.key !== KEY || !KEY) {
+      // Visitors' spots come only with this page's key.
+    } else if (data.type === 'locate' && typeof data.seq === 'number' && data.seq > 0 && data.seq % 1 === 0) {
+      var spots = readSpots(data.spots);
+      if (spots) {
+        locating = spots.length ? { seq: data.seq, spots: spots } : null;
+        if (spots.length) locate();
+        else send('located', { seq: data.seq, at: [] });
+      }
+    } else if (data.type === 'goto' && data.page === PAGE && validPin(data.pin) && data.pin.type !== 'passage') {
+      goTo(data.pin);
     }
   });
 
-  window.addEventListener('resize', function () { redraw(); whereSoon(); });
-  document.addEventListener('scroll', function () { redraw(); whereSoon(); }, { capture: true, passive: true });
-  window.addEventListener('load', function () { redraw(); whereSoon(); });
-  if (window.ResizeObserver) new ResizeObserver(redraw).observe(document.documentElement);
+  window.addEventListener('resize', function () { redraw(); whereSoon(); locateSoon(); });
+  document.addEventListener('scroll', function () { redraw(); whereSoon(); locateSoon(); }, { capture: true, passive: true });
+  window.addEventListener('load', function () { redraw(); whereSoon(); locateSoon(); });
+  if (window.ResizeObserver) new ResizeObserver(function () { redraw(); locateSoon(); }).observe(document.documentElement);
   // Scripts that draw the page late (a Mermaid diagram, a chart) move the spots, and may change
   // the headings. The layer hangs from <html>, outside the body, so its own drawing is not seen here.
   if (window.MutationObserver && document.body) {
-    new MutationObserver(function () { if (shown.length) redraw(); whereSoon(); })
+    new MutationObserver(function () { if (shown.length) redraw(); whereSoon(); locateSoon(); })
       .observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
