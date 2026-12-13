@@ -166,6 +166,7 @@ async def answer(ws, req: int, link: dict | None) -> None:
 async def main(url: str) -> None:
     found = links()
     found.update(comment_links())  # Visitor Comments (ADR 0417), below
+    found.update(demo_links())  # Demos (ADR 0419), below
     by_id = {link['id']: link for link in found.values()}
     async with connect(url, max_size=None) as ws:
         await ws.send(json.dumps({'type': 'announce', 'proofs': [link['proof'] for link in found.values()]}))
@@ -294,6 +295,47 @@ async def answer_comment(ws, command: dict, by_id: dict[str, dict]) -> None:
         answer['reason'] = reason
     await ws.send(json.dumps(answer))
 
+
+
+# ── Demos (ADR 0419) ──
+#
+# A Demo saved by the device's own code from a Presentation of the Version in
+# presentation.json, in comment_links' data folder: the page presented, then a
+# second key batch for the visitor who joined, as the dashboard posts them,
+# with a Chapter, a callout and the end. Its bundle is packed and sealed by the
+# device: the player as its entry, demo.json, the events and the presented
+# files under presented/.
+
+def demo_links() -> dict[str, dict]:
+    from imprint import artifacts
+    from imprint.artifacts import demos, links as L, share_provider as P
+    from imprint.tasks.actors import USER, agent
+    recorded = json.loads((Path(__file__).with_name('presentation.json')).read_text())
+    actor = agent('conversation:share-browser-test', name='artificer', client='claude-code')
+    page = artifacts.create(title='Launch plan', description='The page a Demo replays in the share browser test.',
+                            files={path: file['text'] for path, file in recorded['files'].items()}, actor=actor)
+    events, joined = recorded['events'], recorded['joined']
+    t0 = events[0]['timestamp']
+    meta = {'k': 'meta', 'name': 'Alex', 'version': page['latest'], 'base': recorded['base'], 'page': 'index.html'}
+    callout = {'k': 'annotation', 'id': 'a1', 'op': 'add', 'shape': 'callout', 'text': 'Our launch', 't': t0 + 500, 'to': None,
+               'pin': {'type': 'element', 'path': 'section:nth-of-type(2) > h2:nth-of-type(1)', 'x': 0.5, 'y': 0.5}}
+    pricing = {'k': 'chapter', 'title': 'Pricing', 't': t0 + 1500}
+    rr = [{'k': 'rr', 'e': event} for event in events]
+    batches = [
+        {'key': True, 'events': [meta, *rr[:2], {'k': 'chapter', 'title': 'Overview', 't': t0}]},
+        {'key': False, 'events': [*[e for e in rr[2:joined] if e['e']['timestamp'] < t0 + 500], callout]},
+        {'key': False, 'events': [*[e for e in rr[2:joined] if t0 + 500 <= e['e']['timestamp'] < t0 + 1500], pricing]},
+        {'key': False, 'events': [e for e in rr[2:joined] if e['e']['timestamp'] >= t0 + 1500]},
+        {'key': True, 'events': [meta, *rr[joined:], callout, pricing]},
+        {'key': False, 'events': [{'k': 'end', 'reason': 'stopped'}]},
+    ]
+    demo = demos.save(page['id'], batches, title='Launch walkthrough', actor=USER)['state']
+    created = L.create(demo['id'], host='share.localhost')
+    item = next(item for item in L.answerable('default') if item['link'] == created['link'])
+    status, plain = P.answer(item)
+    assert status == 200, status
+    return {'demo': {'key': item['key'], 'proof': item['proof'], 'id': created['link'], 'mode': 'serve',
+                     'bundle': B.seal(plain, B.unb64(item['key'])), 'item': item, 'kind': 'demo', 'name': 'demo'}}
 
 
 if __name__ == '__main__':

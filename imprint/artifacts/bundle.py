@@ -15,6 +15,11 @@ big-endian number, its additional data ``0x01`` for the last chunk and
 ``0x00`` for every other, so a cut, reordered or extended bundle fails.
 The visitor's browser decrypts it; this module seals it, and opens it for
 tests and checks.
+
+A Version that is not a page travels with its view (``VIEW_NAME``) beside
+its entry when the two fit. A Demo's view (ADR 0419) is its player, which
+replays the presented Version's files from ``presented/`` beside it: they
+are the Demo Version's own files, so the bundle carries them as any other.
 """
 
 from __future__ import annotations

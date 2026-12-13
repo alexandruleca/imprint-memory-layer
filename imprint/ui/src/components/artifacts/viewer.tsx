@@ -30,7 +30,7 @@ import { presentedView } from "@/lib/present-protocol";
 import { useCached } from "@/lib/use-cached";
 import { useProjectNames } from "@/lib/use-projects";
 import { cn } from "@/lib/utils";
-import { authorName, kindOf } from "./artifact-card";
+import { artifactHref, authorName, kindOf } from "./artifact-card";
 import { CommentedArtifact } from "./comments";
 import { CompareDialog } from "./compare";
 import { LinksDialog, ShareDialog } from "./share";
@@ -38,6 +38,12 @@ import { LinksDialog, ShareDialog } from "./share";
 /** What an Artifact's frame may do (ADR 0407): run its scripts and open
  * links in a new window, never reach the dashboard. */
 export const FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
+/** A Demo's frame (ADR 0419) also keeps the Artifact origin's own origin:
+ * its player builds the recorded page in an iframe it must reach, and a frame
+ * without one gives that iframe an opaque origin. The Artifact origin is
+ * another port than the dashboard's, so the dashboard stays out of reach, and
+ * the origin's policy confines the page to its own Version. */
+export const DEMO_FRAME_SANDBOX = `${FRAME_SANDBOX} allow-same-origin`;
 
 async function attempt<T>(action: () => Promise<T>, failure: string) {
   try { return await action(); }
@@ -143,12 +149,14 @@ function History(props: Omit<Parameters<typeof VersionRow>[0], "version" | "show
 
 /** The Artifact's Version in its sandboxed frame, from the Artifact origin,
  * with the pin tool asked for (ADR 0417); while the person presents it (ADR
- * 0418), under the folder whose every page carries the Presentation bridge. */
+ * 0418), under the folder whose every page carries the Presentation bridge.
+ * A Demo's player is shown without either (ADR 0419). */
 function Frame({ artifact, version, origin, frame, onLoad, marker }: {
   artifact: ArtifactDetail; version: ArtifactVersion; origin?: ArtifactDetail["origin"];
   frame: RefObject<HTMLIFrameElement | null>; onLoad: () => void; marker: string | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const demo = version.kind === "demo";
   if (!version.view) {
     return (
       <div className="flex aspect-[16/10] items-center justify-center rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
@@ -160,9 +168,10 @@ function Frame({ artifact, version, origin, frame, onLoad, marker }: {
   }
   return (
     <div ref={box} className="group relative overflow-hidden rounded-xl border border-border bg-white" data-tour="artifacts-frame">
-      <iframe key={version.id} ref={frame} src={(marker && presentedView(withPinTool(version.view), marker)) || withPinTool(version.view)}
-        title={`${artifact.title}, v${version.number}`}
-        sandbox={FRAME_SANDBOX} referrerPolicy="no-referrer" className="block h-[min(70dvh,56rem)] w-full" onLoad={onLoad} />
+      <iframe key={version.id} ref={frame}
+        src={demo ? version.view : (marker && presentedView(withPinTool(version.view), marker)) || withPinTool(version.view)}
+        title={`${artifact.title}, v${version.number}`} sandbox={demo ? DEMO_FRAME_SANDBOX : FRAME_SANDBOX} referrerPolicy="no-referrer"
+        allow={demo ? "fullscreen" : undefined} className="block h-[min(70dvh,56rem)] w-full" onLoad={onLoad} />
       <Button size="icon-sm" variant="secondary" className="absolute top-2 right-2 opacity-80 hover:opacity-100" aria-label="Full screen"
         onClick={() => void box.current?.requestFullscreen?.().catch(() => toast.error("Full screen is not available here"))}>
         <Maximize />
@@ -295,11 +304,13 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   const latest = shown.id === artifact.latest;
   const kind = kindOf(shown.kind);
   const texts = artifact.versions.filter((v) => !v.pruned);
-  const canCompare = shown.kind !== "image" && texts.length > 1;
+  const canCompare = shown.kind !== "image" && shown.kind !== "demo" && texts.length > 1;
   const links = artifact.links ?? [];
   const live = links.filter((l) => !l.ended && l.live && l.expires_at > now.getTime() / 1000);
   const newest = artifact.latest;
   const liveLinks = live.length;
+  // A Demo replays a Presentation; it is not presented itself (ADR 0419).
+  const presentsLinks = shown.kind !== "demo";
 
   /** Presents a live link: its Version opens first when another is shown. */
   function present(link: ArtifactLink) {
@@ -336,6 +347,16 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
             {artifact.tags.map((tag) => <Badge key={tag} variant="outline">{tag}</Badge>)}
           </div>
           <p className="max-w-3xl text-sm text-muted-foreground">{artifact.description}</p>
+          {shown.presents && (
+            <p className="text-sm text-muted-foreground">
+              A saved Presentation of{" "}
+              <Link className="font-medium text-foreground underline-offset-2 hover:underline"
+                href={artifactHref(shown.presents.artifact, shown.presents.version, workspace)}>
+                {shown.presents.title}, v{shown.presents.number}
+              </Link>
+              {shown.presents.pruned && " (that Version was pruned)"}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-1" data-tour="artifacts-actions">
           <Button size="sm" variant="outline" disabled={busy} aria-pressed={artifact.pinned}
@@ -349,7 +370,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
             </a>
           )}
           {!shown.pruned && <Button size="sm" variant="outline" onClick={() => setSharing(shown)}><Share2 /> Share</Button>}
-          {liveLinks > 0 && !presenting && (
+          {presentsLinks && liveLinks > 0 && !presenting && (
             <Button size="sm" variant="outline" data-tour="artifacts-present"
               title="Visitors of a live Public link follow you in the page"
               onClick={() => {
@@ -403,7 +424,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
       )}
 
       <CommentedArtifact key={shown.id} artifact={artifact} shown={shown} workspace={workspace} now={now}
-        presentable={live.some((l) => l.version === shown.id)}
+        presentable={presentsLinks && live.some((l) => l.version === shown.id)}
         presenting={presenting?.version === shown.id ? presenting : null} onPresentEnd={() => setPresenting(null)}>
         {(frame, onLoad, marker) => (
           <Frame artifact={artifact} version={shown} origin={detail.data?.origin} frame={frame} onLoad={onLoad} marker={marker} />
@@ -429,7 +450,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
       )}
       {listing && (
         <LinksDialog artifact={artifact} urls={urls} workspace={workspace} now={now} onAnswer={tookLinks} onClose={() => setListing(false)}
-          onPresent={presenting ? undefined : present} />
+          onPresent={presenting || !presentsLinks ? undefined : present} />
       )}
     </div>
   );

@@ -165,6 +165,8 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<ArtifactComment | null>(null);
   const viewable = !!shown.view;
+  // A Demo's player has no pin tool: its Comments are on the whole Artifact (ADR 0419).
+  const pinnable = shown.kind !== "demo";
 
   // Numbered in the order they were made, as their pins show.
   const labels = useMemo(() => new Map(comments.map((comment, index) => [comment.id, index + 1])), [comments]);
@@ -290,11 +292,13 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
         <PresenterBar version={shown.number}
           presentation={{ ...presentation, pick: (shape) => { setCommenting(false); presentation.pick(shape); } }} />
         <div className="flex min-h-8 flex-wrap items-center gap-2">
-          <Button size="sm" variant={commenting ? "default" : "outline"} aria-pressed={commenting} disabled={!viewable || !onEntry}
-            title={onEntry ? undefined : "Comments are pinned to the Version's first page"}
-            onClick={() => { presentation.pick(null); setCommenting((on) => !on); }} data-tour="artifacts-comment">
-            <MessageSquarePlus /> Comment
-          </Button>
+          {pinnable && (
+            <Button size="sm" variant={commenting ? "default" : "outline"} aria-pressed={commenting} disabled={!viewable || !onEntry}
+              title={onEntry ? undefined : "Comments are pinned to the Version's first page"}
+              onClick={() => { presentation.pick(null); setCommenting((on) => !on); }} data-tour="artifacts-comment">
+              <MessageSquarePlus /> Comment
+            </Button>
+          )}
           {commenting && (
             <span role="status" className="text-sm text-muted-foreground">
               {shown.kind === "document" || shown.kind === "code"

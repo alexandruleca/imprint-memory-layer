@@ -91,7 +91,10 @@ def workspace_name(workspace: str | None) -> str:
 # ``user_version`` that release brings. An older release kept such events
 # from paired devices as they came, unread; once a store's version is
 # behind, the Artifacts that hold them are projected again, once.
-_FOLD_READS = {1: frozenset(COMMENT_ACTORS)}
+_FOLD_READS = {1: frozenset(COMMENT_ACTORS),
+               # Demos (ADR 0419): a Demo's Version names what it presents in
+               # its ``published`` event, and the presented Artifact keeps it.
+               2: frozenset({'demo_ref', 'published'})}
 FOLD_VERSION = max(_FOLD_READS)
 
 

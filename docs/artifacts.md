@@ -13,8 +13,9 @@ Every change is a new **Version**, so you can open, compare, keep, restore or li
 [ADR 0410](adr/0410-agents-publish-artifacts-through-two-core-mcp-tools.md) the MCP tools,
 [ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Imprint Artifacts first,
 [ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md) Public links,
-[ADR 0417](adr/0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) Comments and
-[ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) Presentations.
+[ADR 0417](adr/0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) Comments,
+[ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) Presentations and
+[ADR 0419](adr/0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) Demos.
 
 ## Kinds
 
@@ -28,8 +29,10 @@ Each Artifact has one **Kind**, which says how it is shown:
 | `svg` | An SVG drawing | As an image, so it runs no script |
 | `image` | PNG, JPEG, GIF, WebP or AVIF | As an image |
 | `code` | Source code in any language | Highlighted by Imprint |
+| `demo` | A saved Presentation: `demo.json` and the recorded events | Replayed by Imprint's player, with a timeline and Chapters ([Demos](#demos)) |
 
 The Kind follows from the entry file's name unless the agent names one.
+Only you make a `demo`, by saving a Presentation; agents never publish one.
 `canvas` and `deck` are reserved for design canvases and slide decks.
 Every Artifact has a title and a description of two to four sentences, and may belong to a Project, carry tags and be pinned.
 
@@ -194,11 +197,47 @@ Nothing Imprint adds to the page, such as Comment pins and Annotation markers, i
 The stream is sealed with the link's key before it leaves your device, so the relay passes on what it cannot read ([public link channels](public-link-channels.md)).
 The address your dashboard shows the Version at, which holds the Artifact origin's token, is replaced before anything is sent.
 
+## Demos
+
+A **Demo** is a Presentation you saved, kept as an Artifact of its own of Kind `demo`, to show again without presenting.
+It holds `demo.json`, its entry, `events.jsonl`: every Presentation event the dashboard posted, one per line, each at its moment (the recorded page, your Annotations, the Chapters and the Comments shown, as [Public link channels](public-link-channels.md#presentation-events) defines them), and the presented Version's files under `presented/`.
+`demo.json` names the presented Artifact and Version, the title, the length in milliseconds, the Chapters with their moments and the files of events in order.
+Past 25 MB the events go on in `events-2.jsonl`, `events-3.jsonl` and onward, cut between lines.
+
+- **Saving.** While you present, the dashboard keeps every batch it posts to the link, and the bar shows how full the Demo is.
+  When you stop, the bar asks whether to **Save Demo**: as a new Demo with the title you give it or, when the Artifact has Demos already, as a new Version of one of them. **Discard** drops it.
+  Until you choose, the Presentation waits under the bar; the next one you stop replaces it.
+  Saving sends every batch at once with `POST /api/artifacts/<presented>/demos` and `{batches, link, version?, title?, demo?}`: without `demo` that makes a new Demo, with a Demo's id a new Version of it.
+  Only you save one: the request needs the dashboard's secret, and agents and their tools cannot.
+  Imprint keeps the events in the shape the channel defines and leaves out the rest, and redacts what it takes for a credential in their text, as every write does; pictures and canvases are kept as recorded.
+- **Its size.** A Demo's events and the presented files it carries may hold 49 MB together, so a Version with `demo.json` stays under the 50 MB every Version may hold; the presented files take at most half of it.
+  The presenter bar shows how much of the events' room the recording uses (`GET /api/artifacts/demos/usage?bytes=<n>&presented=<bytes of the presented Version>`, or the same measure in the dashboard's `demo-recording.ts`) and warns from 80%. The first batch that would cross the limit is not kept, nor any after it, while the Presentation goes on; the bar says the Demo is full, and saving keeps what came before.
+  Each event counts as its line of compact JSON in UTF-8 and the line's end.
+- **Playing.** The dashboard shows a Demo through Imprint's player: **Play** and **Pause** (or Space), a timeline to scrub (or the arrow keys, five seconds a press) and the Chapters to jump to.
+  Your Annotations and the Comments appear at their moments, at their spots on the replayed page, and your cursor carries your name.
+  The player is rrweb's replayer 2.4.0, shipped with Imprint and pinned by its hash, so a Demo plays offline.
+  A Demo is not presented itself: its page has no **Present**.
+- **What it presents.** A Demo carries the presented Version's files under `presented/`, where its player loads them beside its own page, for every page you showed.
+  They are the same stored files, kept once by their hash, so they take no second copy; a Demo plays on after the presented Artifact is deleted.
+  When they do not all fit beside the events, it carries the files the recording names with every style and font, and saving names any left out.
+  The presented Version is not pruned while a Demo refers to it, and deleting the Demo lets it be pruned again.
+- **Its frame.** The recorded page replays in a frame that runs no script, so nothing recorded runs.
+  The player reaches into that frame to place the marks, which needs it to be at the Artifact origin's own origin rather than an opaque one, so a Demo's player page alone is served with `allow-same-origin`.
+  The Artifact origin is another port than the dashboard's, so the player still cannot reach the dashboard, and its policy still confines it to its own Version's folder.
+- **Sharing.** A Demo is shared through a Public link like any Version: the bundle carries the player beside the Demo's files, the presented ones under `presented/` included.
+  Visitors play it on their own, with no Presentation running, and their Comments are on the whole Demo.
+  The browser does not send the replayed page's requests through the link's service worker, so there the player reads the presented files itself and gives the page `blob:` addresses of them (`data:` for fonts), as a Presentation's replica does.
+- **Search and thumbnails.** Memory search holds what a Demo presents, its length, its Chapters and the Comments made during it, a visitor's marked as unverified.
+  Its thumbnail is the player's first frame without the controls.
+
+A Demo is silent: it carries no sound.
+You rename, describe, tag, pin, move, restore and delete a Demo like any Artifact; Comments on a Demo are on the whole Demo.
+
 ## For agents
 
 Two MCP tools in the core profile publish and read Artifacts:
 
-- `artifacts` lists them (by Project, Kind, tag and text), gets one with its Versions and open [Comments](#comments), reads a Version's file and gives the links;
+- `artifacts` lists them (by Project, Kind, tag and text), gets one with its Versions and open [Comments](#comments), reads a Version's file and gives the links; for a [Demo](#demos) it says what the Demo replays, its length and its Chapters;
 - `artifact_edit` creates one, publishes a Version (whole files), edits one file by find-and-replace, and renames, describes, tags, pins or moves one.
   A publish or edit names the Comments its Version addresses with `resolves=["C-7k2pq"]`.
 
