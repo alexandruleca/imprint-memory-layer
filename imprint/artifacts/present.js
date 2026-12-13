@@ -5,10 +5,13 @@
  * vendor/), hands its events to the dashboard, takes a full snapshot when
  * the dashboard asks, tells it the heading nearest the top of the view, and
  * draws the person's Annotations. Plain JavaScript without a build step: the
- * Artifact origin adds it to a Version's entry page when the dashboard asks
- * (`?present`), in one inline script after the recorder, inside a function
- * where `vendor.rrwebRecord` is the recorder, so nothing of it is a global
- * of the page (imprint/artifacts/origin.py, `with_present_tool`).
+ * Artifact origin adds it to every HTML page of a Version it serves under the
+ * presented folder `<version>/.present-<key>/` the dashboard opens while the
+ * person presents, in one inline script after the recorder, inside a
+ * function where `vendor.rrwebRecord` is the recorder, so nothing of it is a
+ * global of the page (imprint/artifacts/origin.py, `with_present_tool`).
+ * Each page the person opens there runs its own bridge, which says which
+ * page it is.
  *
  * The frame runs at an opaque origin, so its messages arrive with the origin
  * "null": the dashboard takes a message only when `event.source` is the
@@ -26,7 +29,10 @@
  * the target of a pointer over them. Password fields are masked, and
  * canvases are sampled twice a second.
  *
- * Every message is an object `{imprint: "present", v: 1, type, ...}`.
+ * Every message is an object `{imprint: "present", v: 1, type, ...}`; those
+ * to the parent also carry `key`, the presented folder's key from this
+ * page's address, which a site outside the Version opened in the frame does
+ * not know.
  *
  * From the parent:
  *   {type: "snapshot"}
@@ -41,7 +47,10 @@
  *     Stop recording.
  *
  * To the parent:
- *   {type: "ready"}                         the bridge runs
+ *   {type: "ready", page}                   the bridge runs, in the page at
+ *                                           `page`, its path inside the
+ *                                           Version ("" when its address
+ *                                           has none)
  *   {type: "events", events: [event]}       rrweb events, in the order the
  *                                           recorder emitted them
  *   {type: "snapshot", events: [meta, full]}
@@ -77,9 +86,15 @@
   var STEP = /^[A-Za-z][A-Za-z0-9-]{0,63}:nth-of-type\([1-9][0-9]{0,4}\)$/;
   var SPACE = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
   var UNREAD = { script: 1, style: 1, noscript: 1, template: 1 };
+  // The presented folder's key and this page's path inside the Version, from its address.
+  var PRESENTED = /\/\.present-([A-Za-z0-9_-]{16,64})\/([^?#]*)$/.exec(location.pathname) || ['', '', ''];
+  var KEY = PRESENTED[1];
+  var PAGE = (function () {
+    try { return decodeURIComponent(PRESENTED[2]); } catch (error) { return ''; }
+  })();
 
   function send(type, fields) {
-    var message = { imprint: 'present', v: 1, type: type };
+    var message = { imprint: 'present', v: 1, type: type, key: KEY };
     for (var key in fields) message[key] = fields[key];
     window.parent.postMessage(message, '*');
   }
@@ -501,7 +516,7 @@
       .observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
-  send('ready', {});
+  send('ready', { page: PAGE });
   start();
   whereSoon();
 })();

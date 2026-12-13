@@ -16,10 +16,16 @@ A Version that is not a page is shown through a viewer page Imprint renders
 (``render.view``) at its entry's address with ``?view``. With ``?pin`` the
 entry page, a Version's own or its viewer page, also carries the pin tool
 (``pin.js``, ADR 0417), which the dashboard asks for when it shows the
-Version. With ``?present`` it carries rrweb's recorder and the Presentation
-bridge (``present.js``, ADR 0418), which the dashboard asks for while the
-person presents the Version through a Public link. No other response
-changes, and the policy stays the same.
+Version. While the person presents the Version through a Public link (ADR
+0418), the dashboard's frame opens it under a folder of its own inside the
+Version's, ``<version>/.present-<key>/<path>``, which no file of a Version
+can be named: every file is served there as at its own path, and every HTML
+page also carries the pin tool, rrweb's recorder and the Presentation bridge
+(``present.js``). Relative links keep the person's moves between the
+Version's pages under that folder, so each page the person opens is
+presented; the bridge tells the dashboard the key, which an outside site
+opened in the frame does not know. No other response changes, and the
+policy stays the same.
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import secrets
 import socket
 import threading
@@ -47,6 +54,9 @@ HOST = '127.0.0.1'
 # The sandbox the policy puts every response in; the dashboard's frame has
 # the same flags (ADR 0407): scripts run, links open outside the sandbox.
 SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox'
+# The folder a presented Version's files are served under (ADR 0418): a dot
+# and the dashboard's random key, so it is never a file's path (files.clean_path).
+PRESENTED = re.compile(r'\.present-[A-Za-z0-9_-]{16,64}')
 
 _state: dict = {'port': None, 'error': None, 'server': None, 'thread': None, 'ancestors': (), 'container': False}
 
@@ -124,6 +134,10 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
     if len(parts) < 5 or not secrets.compare_digest(parts[0], TOKEN):
         return _refusal(404, 'Not found')
     _, workspace, artifact, version, rest = (unquote(part) for part in parts)
+    folder, _, inside = rest.partition('/')
+    presented = PRESENTED.fullmatch(folder) is not None
+    if presented:
+        rest = inside
     try:
         # Each part of the folder goes into the policy as it is: only the
         # forms this device draws (a paired device's ids are checked alike).
@@ -156,11 +170,12 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
         page = render.view(found['kind'], file_path, data, state['title'])
         if page is not None:
             data, media = page.encode('utf-8'), 'text/html'
-    if file_path == found['entry'] and media == 'text/html':
-        if 'pin' in asked:
-            data = with_pin_tool(data, found['kind'])
-        if 'present' in asked:
-            data = with_present_tool(data)
+    entry = file_path == found['entry']
+    if media == 'text/html' and presented:
+        # Every page the person opens while presenting: Annotations take their spots from the pin tool.
+        data = with_present_tool(with_pin_tool(data, found['kind'] if entry else 'page'))
+    elif media == 'text/html' and entry and 'pin' in asked:
+        data = with_pin_tool(data, found['kind'])
     if media.startswith('text/') or media in ('application/javascript', 'application/json', 'image/svg+xml'):
         media += '; charset=utf-8'
     headers = [('Content-Type', media), ('Content-Security-Policy', policy(own, _state['ancestors'])),
@@ -216,15 +231,15 @@ def _before_body(page: bytes, tag: bytes) -> bytes:
 
 
 def with_pin_tool(page: bytes, kind: str) -> bytes:
-    """An entry page with the pin tool as an inline script, which the
-    policy's ``'unsafe-inline'`` already lets run."""
+    """A page with the pin tool as an inline script, which the policy's
+    ``'unsafe-inline'`` already lets run."""
     return _before_body(page, f'<script data-kind="{kind if kind in F.KINDS else "page"}">'.encode('ascii')
                         + pin_script() + b'</script>')
 
 
 def with_present_tool(page: bytes) -> bytes:
-    """An entry page with rrweb's recorder and the Presentation bridge as
-    one inline script, after the pin tool when the page has it."""
+    """A presented page with rrweb's recorder and the Presentation bridge as
+    one inline script, after the pin tool."""
     return _before_body(page, b'<script data-imprint-present>' + present_script() + b'</script>')
 
 
