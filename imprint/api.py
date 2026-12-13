@@ -177,6 +177,8 @@ from .tasks_api import router as tasks_router
 app.include_router(tasks_router)
 from .artifacts_api import router as artifacts_router
 app.include_router(artifacts_router)
+from .presentations_api import router as presentations_router
+app.include_router(presentations_router)
 from .hosted_api import router as hosted_router
 app.include_router(hosted_router)
 

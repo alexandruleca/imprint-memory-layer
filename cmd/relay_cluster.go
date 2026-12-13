@@ -58,6 +58,12 @@ const (
 	// connections that never answer. An instance needs one at a time.
 	relayPeerHandshakes            = 32
 	relayPeerHandshakesFromAddress = 4
+	// Handshakes this instance runs toward one peer at once: fewer than the
+	// peer takes from one address, since the peer counts one until it reads
+	// the dialer's last bytes, after the dialer is done with it. A burst of
+	// forwards waits its turn rather than being refused, which would look
+	// like the peer being down.
+	relayPeerDialsAtOnce = 2
 	// A registration lists at most every link and room one instance may
 	// hold (256 connections of 1,000 links each).
 	relayPeerBodyLimit   = 32 << 20
@@ -160,6 +166,7 @@ type relayCluster struct {
 
 	transport *http.Transport
 	proxy     *httputil.ReverseProxy
+	dialing   sync.Map // peer address → chan struct{}: its handshakes running
 
 	mu        sync.Mutex
 	self      string   // this instance's listed address, or "" when the name does not list it
@@ -805,6 +812,13 @@ func (e *relayDialError) Error() string { return e.err.Error() }
 func (e *relayDialError) Unwrap() error { return e.err }
 
 func (c *relayCluster) dial(ctx context.Context, _, addr string) (net.Conn, error) {
+	slots, _ := c.dialing.LoadOrStore(addr, make(chan struct{}, relayPeerDialsAtOnce))
+	select {
+	case slots.(chan struct{}) <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-slots.(chan struct{}) }()
 	d := net.Dialer{Timeout: relayPeerDialTimeout, KeepAlive: 30 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
