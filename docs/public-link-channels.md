@@ -118,5 +118,6 @@ While the person presents, the Artifact origin adds the pinned rrweb 2.4.0 recor
 Both go in one inline script after the pin tool, inside a function that keeps the recorder off the page's globals and out of sight of the page's module loaders; the content security policy stays the same.
 The bridge records with password inputs masked and canvases sampled about twice a second, and posts its events to the dashboard as pin-protocol-style messages `{imprint: "present", v: 1, type, ...}`, which `present.js` documents: rrweb events in their order, each full snapshot as its Meta and FullSnapshot events, and the heading nearest the top of the view.
 It takes a full snapshot when the dashboard asks, and draws the person's Annotations in a layer of its own.
-The pin tool's layer and the bridge's are rrweb's blocked elements, recorded as empty boxes without attributes or contents, so no pin, marker or Comment text of Imprint's reaches the recording.
+The pin tool's layer and the bridge's are rrweb's blocked elements, recorded as empty boxes without attributes or contents.
+rrweb still watches the shadow roots inside them, so the bridge drops every change it reports there and gives the page's body as the target of a pointer over them: no pin, marker or Comment text of Imprint's reaches the recording.
 The dashboard takes the bridge's messages only from the Artifact frame's window, as it takes the pin tool's, rebuilds them field by field, and replaces its frame's addresses in every event before it posts them (`meta.base` above).
