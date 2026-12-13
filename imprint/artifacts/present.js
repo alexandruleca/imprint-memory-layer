@@ -533,10 +533,10 @@
   document.addEventListener('scroll', function () { redraw(); whereSoon(); }, { capture: true, passive: true });
   window.addEventListener('load', function () { redraw(); whereSoon(); });
   if (window.ResizeObserver) new ResizeObserver(redraw).observe(document.documentElement);
-  // Scripts that draw the page late (a Mermaid diagram, a chart) move the spots. The layer
-  // hangs from <html>, outside the body, so its own drawing is not seen here.
+  // Scripts that draw the page late (a Mermaid diagram, a chart) move the spots, and may change
+  // the headings. The layer hangs from <html>, outside the body, so its own drawing is not seen here.
   if (window.MutationObserver && document.body) {
-    new MutationObserver(function () { if (shown.length) redraw(); })
+    new MutationObserver(function () { if (shown.length) redraw(); whereSoon(); })
       .observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 

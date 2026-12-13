@@ -403,6 +403,10 @@ test('nothing visitors get holds the origin\'s address or token: not a heading, 
   const passage = { type: 'passage', quote: `${ORIGIN}/default/A-plans/p3/index.html`, prefix: `token ${TOKEN}`, suffix: '' };
   const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-pas12', 'Shorten the address', { pin: passage, here: passage })] });
   const frame = await startPresenting(page, state);
+  // Once the page has loaded and its first heading went out, a script changes the heading's text: that is reported too.
+  await frame.waitForFunction(() => document.readyState === 'complete');
+  await expect.poll(() => events(state).some(e => e.k === 'where')).toBe(true);
+  await page.waitForTimeout(400);
   await frame.evaluate(() => { document.querySelector('h1')!.textContent = `Address ${location.href}`; });
   await expect.poll(() => events(state).some(e => e.k === 'where' && e.heading.startsWith('Address '))).toBe(true);
   expect(events(state).find(e => e.k === 'where' && e.heading.startsWith('Address '))).toMatchObject({
