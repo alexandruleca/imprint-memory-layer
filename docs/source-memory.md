@@ -62,6 +62,8 @@ Snapshots have a 64 MiB readable-text limit and at most 100,000 manifest entries
 Restore reads snapshots and writes outside the data folder, so it runs beside a refresh without the queue lock. See [ADR 0197](adr/0197-restore-writes-indexed-files-back-from-their-snapshots.md).
 
 New stored notes (no `source_format` snapshot) also go into a per-workspace SQLite journal beside the Board.
+Replacing a source removes the journal rows of the notes among its obsolete chunks, as deleting a note does, so `imprint restore --notes` does not bring an old version back.
+A legacy chunk the new version keeps becomes a chunk of its snapshot and leaves the journal too.
 Upkeep backfills pre-upgrade notes in resumable batches using current redaction and purge exclusions ([ADR 0403](adr/0403-upkeep-backfills-the-note-journal.md)).
 Run `imprint upkeep` to back up eligible old notes before the next idle run.
 `imprint restore --notes` re-embeds what the collection lacks; `--apply` takes the ingest lock.

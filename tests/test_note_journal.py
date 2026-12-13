@@ -14,7 +14,7 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 
 import test_indexing_retrieval as indexing
 from imprint import cli_restore, cli_scrub, config, note_journal, projects, purge, vectorstore as vs
-from imprint import source_snapshots as ss
+from imprint import source_memory as sm, source_snapshots as ss
 from imprint import workspace_policy as policy
 
 
@@ -297,6 +297,100 @@ class NoteJournalTests(indexing.StorageTests):
             purge.purge('p/purged.md', kind='source', apply=True)
         self.assertEqual((forgets, deletes), ([([gone], True)], [True]))
         self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
+
+    def test_replacing_a_source_forgets_the_notes_it_deletes_under_the_guard(self):
+        kept = vs.store('A note from another source.', project='p', source='p/kept.md')
+        old = {vs.store(f'Version one, part {i}.', project='p', source='p/f.md', chunk_index=i) for i in range(2)}
+        new = vs._make_id('Version two.', 'p', 'p/f.md', 0)
+        with self.rebuilt_after_each_forget() as (forgets, deletes):
+            vs.replace_source(self.records(['Version two.'], project='p', source='p/f.md'), 'p/f.md', 'p')
+        self.assertEqual([(set(mids), held) for mids, held in forgets], [(old, True)])
+        self.assertEqual(deletes, [True])
+        self.assertEqual({p['_mid'] for p in vs._scroll_all(['_mid'])}, {kept, new})
+        self.assertEqual({row['mid'] for row in note_journal.all_payloads()}, {kept, new})
+
+    def test_replacing_a_source_takes_the_guard_a_batch_at_a_time(self):
+        # A store waits only 10 s for the guard, so a large replacement lets go between batches.
+        old = {vs.store(f'Version one, part {i}.', project='p', source='p/f.md', chunk_index=i) for i in range(3)}
+        real, forgets_per_hold = policy.write_guard, []
+        with patch.object(vs, '_GUARDED_BATCH', 2), self.rebuilt_after_each_forget() as (forgets, deletes):
+            @contextmanager
+            def guard(records, workspace=None):
+                before = len(forgets)
+                with real(records, workspace) as rules:
+                    yield rules
+                forgets_per_hold.append(len(forgets) - before)
+
+            with patch.object(policy, 'write_guard', guard):
+                vs.replace_source(self.records(['Version two.'], project='p', source='p/f.md'), 'p/f.md', 'p')
+        self.assertEqual([(len(mids), held) for mids, held in forgets], [(2, True), (1, True)])
+        self.assertEqual({mid for mids, _ in forgets for mid in mids}, old)
+        self.assertEqual(deletes, [True, True])
+        self.assertEqual([count for count in forgets_per_hold if count], [1, 1])
+        self.assertEqual([row['payload']['content'] for row in note_journal.all_payloads()], ['Version two.'])
+
+    def legacy_chunks(self, contents):
+        """Chunks of p/a.md stored before source snapshots: they have no
+        source_format, so upkeep's backfill journals them as notes (ADR 0403)."""
+        client, coll = vs._ensure_collection()
+        legacy = [vs._make_id(content, 'p', 'p/a.md', i) for i, content in enumerate(contents)]
+        client.upsert(coll, [qm.PointStruct(
+            id=vs._point_uuid(mid), vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'_mid': mid, 'content': content, 'project': 'p', 'source': 'p/a.md', 'chunk_index': i})
+            for i, (mid, content) in enumerate(zip(legacy, contents))])
+        self.assertEqual(note_journal.backfill_page(legacy, 'default'), len(legacy))
+        return legacy
+
+    @staticmethod
+    def file_rows(text):
+        """p/a.md's chunks with its source snapshot, at most 40 characters each."""
+        doc = sm.document(text)
+        with patch.object(config, 'CHUNK_SIZE_PROSE', 40), patch.object(config, 'CHUNK_OVERLAP', 0):
+            rows = [{**row, 'project': 'p', 'source': 'p/a.md', 'source_type': 'file'} for row in sm.records(doc)]
+        return [{**rows[0], '_source_document': doc}, *rows[1:]]
+
+    def index_file(self, text):
+        vs.replace_source(self.file_rows(text), 'p/a.md', 'p')
+
+    def test_a_file_indexed_again_forgets_the_legacy_chunks_upkeep_journaled(self):
+        [legacy] = self.legacy_chunks(['The file as it read before snapshots.'])
+        self.index_file('The file as it reads today.\n')
+        self.assertNotIn(legacy, {p['_mid'] for p in vs._scroll_all(['_mid'])})
+        self.assertEqual(note_journal.all_payloads(), [])
+
+    def test_a_file_indexed_again_forgets_a_legacy_chunk_it_keeps_under_the_guard(self):
+        # An unchanged chunk keeps its ID and point, and gains the snapshot's
+        # span fields: it is no longer a note.
+        [legacy] = self.legacy_chunks(['The file as it reads today.\n'])
+        with self.rebuilt_after_each_forget() as (forgets, deletes):
+            self.index_file('The file as it reads today.\n')
+        [payload] = vs.retrieve_payloads([legacy], ['source_format'], 'default')
+        self.assertEqual(payload['source_format'], sm.FORMAT_VERSION)
+        self.assertEqual((forgets, deletes), ([([legacy], True)], []))
+        self.assertEqual(note_journal.all_payloads(), [])
+
+    def test_a_kept_legacy_chunk_leaves_the_journal_before_it_becomes_a_chunk(self):
+        # When the forget fails, the chunk is still a note, so indexing again
+        # forgets its row. Had it become a chunk first, no later replacement
+        # would forget the row.
+        [legacy] = self.legacy_chunks(['The file as it reads today.\n'])
+        with patch.object(note_journal, 'forget', side_effect=sqlite3.OperationalError('journal unavailable')), \
+             self.assertRaisesRegex(sqlite3.OperationalError, 'journal unavailable'):
+            self.index_file('The file as it reads today.\n')
+        [payload] = vs.retrieve_payloads([legacy], ['_mid', 'source_format'], 'default')
+        self.assertNotIn('source_format', payload)
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [legacy])
+        self.index_file('The file as it reads today.\n')
+        self.assertEqual(note_journal.all_payloads(), [])
+
+    def test_a_file_indexed_again_forgets_kept_legacy_chunks_a_batch_at_a_time(self):
+        rows = self.file_rows('The first paragraph of the file.\n\nThe second paragraph of the file.\n')
+        legacy = self.legacy_chunks([row['content'] for row in rows])
+        self.assertEqual(len(legacy), 2)
+        with patch.object(vs, '_GUARDED_BATCH', 1), self.rebuilt_after_each_forget() as (forgets, deletes):
+            vs.replace_source(rows, 'p/a.md', 'p')
+        self.assertEqual((forgets, deletes), ([([mid], True) for mid in legacy], []))
+        self.assertEqual(note_journal.all_payloads(), [])
 
     def test_a_note_a_received_snapshot_makes_its_chunk_leaves_the_journal(self):
         text = 'A note a peer indexed as part of a file.'
