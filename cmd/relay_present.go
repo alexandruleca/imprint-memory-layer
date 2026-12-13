@@ -26,7 +26,9 @@ package cmd
 //
 // Each visitor has a bounded queue: one who falls a queue behind is closed
 // with 1013 and reconnects to a fresh key batch, so it never stalls the
-// device or the others. A link takes --presentation-visitors visitors (50 by
+// device or the others. Every queue of the instance, visitors' and those
+// held for links' homes, draws on one pool of presentPoolDefault bytes:
+// when it is full, the queue furthest behind is cut the same way. A link takes --presentation-visitors visitors (50 by
 // default); one more is refused with HTTP 503. A Presentation ends when its
 // device stops it, when the link ends (the device withdraws it, or the
 // operator takes it down: its visitors are then closed) or when the device's
@@ -52,6 +54,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"nhooyr.io/websocket"
@@ -85,6 +88,10 @@ const (
 	presentQueueDefault    = 8 << 20
 	presentUpstreamDefault = 16 << 20
 	presentQueueOverhead   = 64 // charged per message besides its bytes
+	// What every Presentation queue of an instance holds at most, apart
+	// from the bundles' pool: thousands of presented links with one slow
+	// visitor each would otherwise hold tens of GiB.
+	presentPoolDefault = 128 << 20
 
 	presentStopped       = "stopped"
 	presentLinkEnded     = "link-ended"
@@ -126,6 +133,7 @@ type presentVisitor struct {
 	addr  netip.Addr
 	conn  *websocket.Conn
 	ready chan struct{}
+	pool  *presentPool
 
 	// Under shareRelay.pmu: follows from the next key batch on.
 	waiting bool
@@ -657,7 +665,7 @@ func (s *shareRelay) reserveVisitor(id string, addr netip.Addr) (*presentVisitor
 	ch.slots++
 	s.presentAll++
 	s.presentAddrs[addr]++
-	return &presentVisitor{link: id, addr: addr, ready: make(chan struct{}, 1)}, 0
+	return &presentVisitor{link: id, addr: addr, ready: make(chan struct{}, 1), pool: s.presentPool}, 0
 }
 
 func (s *shareRelay) releaseVisitor(v *presentVisitor) {
@@ -680,6 +688,7 @@ func (s *shareRelay) joinVisitor(v *presentVisitor) {
 	defer s.pmu.Unlock()
 	ch := s.channelLocked(v.link)
 	ch.visitors[v] = struct{}{}
+	v.pool.add(v)
 	v.waiting = true
 	v.push(presentStateMessage(ch.source != nil), s.presentQueue)
 	if ch.source != nil {
@@ -736,6 +745,14 @@ func (s *shareRelay) watchHomes() {
 }
 
 func (s *shareRelay) leaveVisitor(v *presentVisitor) {
+	v.pool.remove(v)
+	v.qmu.Lock()
+	v.pool.release(v.held) // what a visitor that left did not take
+	v.queue, v.held = nil, 0
+	if v.closeCode == 0 {
+		v.closeCode = websocket.StatusNormalClosure
+	}
+	v.qmu.Unlock()
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	ch := s.channels[v.link]
@@ -753,12 +770,18 @@ func (s *shareRelay) leaveVisitor(v *presentVisitor) {
 // would pass limit is cut: its queue is dropped and it is closed with 1013.
 func (v *presentVisitor) push(message []byte, limit int64) {
 	cost := int64(len(message)) + presentQueueOverhead
+	if !v.pool.charge(v, cost) {
+		v.cut() // the pool is full, and this visitor is the furthest behind
+		return
+	}
 	v.qmu.Lock()
 	if v.closeCode != 0 {
 		v.qmu.Unlock()
+		v.pool.release(cost)
 		return
 	}
 	if v.held+cost > limit {
+		v.pool.release(v.held + cost)
 		v.queue, v.held = nil, 0
 		v.closeCode, v.closeReason = websocket.StatusTryAgainLater, presentBehindReason
 	} else {
@@ -773,6 +796,7 @@ func (v *presentVisitor) push(message []byte, limit int64) {
 func (v *presentVisitor) closeNow(code websocket.StatusCode, reason string) {
 	v.qmu.Lock()
 	if v.closeCode == 0 {
+		v.pool.release(v.held)
 		v.queue, v.held = nil, 0
 		v.closeCode, v.closeReason = code, reason
 	}
@@ -788,6 +812,19 @@ func (v *presentVisitor) closeAfter(code websocket.StatusCode, reason string) {
 	}
 	v.qmu.Unlock()
 	v.signal()
+}
+
+// behind is what the visitor holds, and whether its queue is still open.
+func (v *presentVisitor) behind() (int64, bool) {
+	v.qmu.Lock()
+	defer v.qmu.Unlock()
+	return v.held, v.closeCode == 0
+}
+
+// cut drops the visitor's queue and closes it with 1013, as one that fell
+// behind.
+func (v *presentVisitor) cut() {
+	v.closeNow(websocket.StatusTryAgainLater, presentBehindReason)
 }
 
 func (v *presentVisitor) signal() {
@@ -807,6 +844,7 @@ func (v *presentVisitor) take() (message []byte, code websocket.StatusCode, reas
 		v.queue[0] = nil
 		v.queue = v.queue[1:]
 		v.held -= int64(len(message)) + presentQueueOverhead
+		v.pool.release(int64(len(message)) + presentQueueOverhead)
 		return message, 0, ""
 	}
 	return nil, v.closeCode, v.closeReason
@@ -870,6 +908,7 @@ func (s *shareRelay) pingVisitor(ctx context.Context, conn *websocket.Conn) {
 type presentUpstream struct {
 	route *presentRoute
 	home  string
+	pool  *presentPool
 
 	mu    sync.Mutex
 	queue [][]byte
@@ -884,8 +923,9 @@ type presentUpstream struct {
 }
 
 func newPresentUpstream(route *presentRoute, home string) *presentUpstream {
-	up := &presentUpstream{route: route, home: home, fresh: true,
+	up := &presentUpstream{route: route, home: home, fresh: true, pool: route.s.presentPool,
 		ready: make(chan struct{}, 1), stopped: make(chan struct{})}
+	up.pool.add(up)
 	go up.run()
 	return up
 }
@@ -893,13 +933,19 @@ func newPresentUpstream(route *presentRoute, home string) *presentUpstream {
 // send queues message for the home. A queue past its bound is dropped and
 // the stream starts over.
 func (up *presentUpstream) send(message []byte) {
+	cost := int64(len(message)) + presentQueueOverhead
+	if !up.pool.charge(up, cost) {
+		up.cut() // the pool is full, and this stream is the furthest behind
+		return
+	}
 	up.mu.Lock()
 	defer up.mu.Unlock()
 	if up.ending != "" {
+		up.pool.release(cost)
 		return
 	}
-	cost := int64(len(message)) + presentQueueOverhead
 	if up.held+cost > up.route.s.presentUpstream {
+		up.pool.release(up.held + cost)
 		up.queue, up.held, up.fresh = nil, 0, true
 	} else {
 		up.queue = append(up.queue, message)
@@ -912,8 +958,24 @@ func (up *presentUpstream) send(message []byte) {
 func (up *presentUpstream) restart() {
 	up.mu.Lock()
 	defer up.mu.Unlock()
-	up.queue, up.held, up.fresh = nil, 0, true
+	up.dropLocked()
 	up.signal()
+}
+
+// cut drops what waits for the home; the stream starts over from a key
+// batch.
+func (up *presentUpstream) cut() { up.restart() }
+
+func (up *presentUpstream) dropLocked() {
+	up.pool.release(up.held)
+	up.queue, up.held, up.fresh = nil, 0, true
+}
+
+// behind is what the stream holds for the home, and whether it still runs.
+func (up *presentUpstream) behind() (int64, bool) {
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	return up.held, up.ending == ""
 }
 
 // end sends the home a stop with reason, then leaves.
@@ -923,6 +985,8 @@ func (up *presentUpstream) end(reason string) {
 	if up.ending == "" {
 		up.ending = reason
 		close(up.stopped)
+		up.pool.release(up.held) // only the stop goes out now
+		up.queue, up.held = nil, 0
 	}
 	up.signal()
 }
@@ -949,6 +1013,7 @@ func (up *presentUpstream) take() (message []byte, ending string) {
 		up.queue[0] = nil
 		up.queue = up.queue[1:]
 		up.held -= int64(len(message)) + presentQueueOverhead
+		up.pool.release(int64(len(message)) + presentQueueOverhead)
 		return message, ""
 	}
 	return nil, ""
@@ -958,6 +1023,7 @@ func (up *presentUpstream) take() (message []byte, ending string) {
 // the route lasts when the connection breaks; the route moves it when the
 // link's home changes.
 func (up *presentUpstream) run() {
+	defer up.pool.remove(up)
 	c := up.route.s.cluster
 	wait := 250 * time.Millisecond
 	for {
@@ -978,7 +1044,7 @@ func (up *presentUpstream) run() {
 		}
 		wait = min(wait*2, 5*time.Second)
 		up.mu.Lock()
-		up.queue, up.held, up.fresh = nil, 0, true // the next connection's home knows nothing of this stream
+		up.dropLocked() // the next connection's home knows nothing of this stream
 		up.mu.Unlock()
 	}
 }
@@ -1141,4 +1207,76 @@ func (s *shareRelay) readPresentPeer(src *presentPeer, id string) string {
 			return presentPresenterGone
 		}
 	}
+}
+
+// presentPool bounds what every Presentation queue of an instance holds,
+// visitors' and those held for links' homes alike. When a message does not
+// fit, the queue furthest behind gives way, as with the bundles' pool
+// (charge): a visitor is closed with 1013, a stream to a home starts over.
+type presentPool struct {
+	limit int64
+	held  atomic.Int64
+
+	mu     sync.Mutex
+	queues map[presentHolder]struct{}
+}
+
+// presentHolder is a queue that draws on the pool.
+type presentHolder interface {
+	behind() (held int64, open bool)
+	cut()
+}
+
+func newPresentPool(limit int64) *presentPool {
+	return &presentPool{limit: limit, queues: make(map[presentHolder]struct{})}
+}
+
+func (p *presentPool) add(q presentHolder) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.queues[q] = struct{}{}
+}
+
+func (p *presentPool) remove(q presentHolder) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.queues, q)
+}
+
+func (p *presentPool) release(n int64) {
+	if n != 0 {
+		p.held.Add(-n)
+	}
+}
+
+// charge takes n bytes for q, cutting the queues further behind than q
+// would be while the pool has no room; false when q itself is the furthest
+// behind, which its caller then cuts.
+func (p *presentPool) charge(q presentHolder, n int64) bool {
+	for {
+		if p.held.Add(n) <= p.limit {
+			return true
+		}
+		p.held.Add(-n)
+		mine, _ := q.behind()
+		victim, held := p.furthest()
+		if victim == nil || victim == q || held <= mine+n {
+			return false
+		}
+		victim.cut()
+	}
+}
+
+// furthest is the open queue holding the most, and what it holds.
+func (p *presentPool) furthest() (presentHolder, int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var found presentHolder
+	var most int64
+	for q := range p.queues {
+		if held, open := q.behind(); open && (found == nil || held > most) {
+			found, most = q, held
+		}
+	}
+	return found, most
 }

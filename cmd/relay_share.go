@@ -178,6 +178,7 @@ type shareRelay struct {
 	presentQueue    int64         // bytes one visitor may fall behind
 	presentUpstream int64         // bytes held for a link's home on another instance
 	presentPlace    time.Duration // how often a presented link's home is checked
+	presentPool     *presentPool  // what every Presentation queue here holds
 	pmu             sync.Mutex
 	channels        map[string]*presentChannel
 	presentAll      int
@@ -274,6 +275,7 @@ func newShareRelay(host string) *shareRelay {
 		presentQueue:    presentQueueDefault,
 		presentUpstream: presentUpstreamDefault,
 		presentPlace:    2 * time.Second,
+		presentPool:     newPresentPool(presentPoolDefault),
 		channels:        make(map[string]*presentChannel),
 		presentAddrs:    make(map[netip.Addr]int),
 	}
