@@ -50,6 +50,19 @@ test.describe('what a recording keeps', () => {
     expect(recording.used).toBe(recording.batches.flatMap((b) => b.events).reduce((sum, e) => sum + demoEventBytes(e), 0));
   });
 
+  test('the person\'s place and pointer are not kept: a Demo replays the person\'s own view', () => {
+    const recording = new DemoRecording();
+    const spot = { type: 'element' as const, path: 'h1:nth-of-type(1)', x: 0.5, y: 0 };
+    const chapter = { k: 'chapter' as const, title: 'Pricing', t: 1 };
+    recording.add({ key: false, events: [{ k: 'place', page: 'index.html', spot, t: 1 }, { k: 'pointer', at: null, t: 2 }] });
+    expect(recording.empty).toBe(true);
+    expect(recording.used).toBe(0);
+    recording.add({ key: true, events: [{ k: 'place', page: 'index.html', spot, t: 1 }, chapter,
+      { k: 'pointer', at: { page: 'index.html', spot }, t: 2 }] });
+    expect(recording.batches).toEqual([{ key: true, events: [chapter] }]);
+    expect(recording.used).toBe(demoEventBytes(chapter));
+  });
+
   test('empty batches are not kept and a recording starts empty', () => {
     const recording = new DemoRecording();
     expect(recording.empty).toBe(true);
@@ -146,7 +159,10 @@ async function mockPresenting(page: Page, { size = 200, html = PLANS, demos = []
 
 const bar = (page: Page) => page.getByRole('toolbar', { name: 'Presentation' });
 const saveForm = (page: Page) => page.getByRole('form', { name: 'Save as a Demo' });
-const withEvents = (state: Saving) => state.batches.filter((posted) => posted.events.length > 0);
+/** The posted batches a Demo keeps: without the person's place and pointer (ADR 0426), and none left empty. */
+const withEvents = (state: Saving) => state.batches
+  .map((posted) => ({ ...posted, events: posted.events.filter((e) => e.k !== 'place' && e.k !== 'pointer') }))
+  .filter((posted) => posted.events.length > 0);
 
 async function present(page: Page, state: Saving) {
   await page.goto('/artifacts/?id=A-plans');
@@ -183,7 +199,8 @@ test.describe('the presenter bar', () => {
     await form.getByRole('button', { name: 'Save Demo' }).click();
     await expect.poll(() => state.saves.length).toBe(1);
     const [save] = state.saves;
-    // Exactly what reached the link, the end included, in order.
+    // Exactly what reached the link, the end included, in order, but the person's place and pointer, which reached it too.
+    expect(state.batches.some((posted) => posted.events.some((e) => e.k === 'place'))).toBe(true);
     expect(save).toEqual({ batches: withEvents(state), link: LINK, version: 'p3', title: 'Pricing walkthrough' });
     expect(withEvents(state).at(-1)!.events.at(-1)).toEqual({ k: 'end', reason: 'stopped' });
     await expect(saveForm(page)).toHaveCount(0);

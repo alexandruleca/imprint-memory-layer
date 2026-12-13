@@ -24,7 +24,9 @@ Demo is deleted.
 Only the person saves a Demo, from the dashboard, when a Presentation stops.
 The dashboard keeps the batches it posted and sends them all at once
 (``save``); while it presents, it measures what it keeps against the room
-the presented files leave (``usage``) and keeps no batch past it.
+the presented files leave (``usage``) and keeps no batch past it. Neither
+keeps the person's place and pointer (``LIVE_ONLY``, ADR 0426), which only
+visitors following in their own copy need.
 """
 
 from __future__ import annotations
@@ -52,6 +54,11 @@ STAND_IN = 'https://version.imprint.invalid/'
 PRESENTED = 'presented/'
 # The Presentation events a Demo keeps, by their ``k``.
 EVENT_KINDS = ('meta', 'rr', 'where', 'annotation', 'chapter', 'comment', 'end')
+# The events only a live Presentation needs, which a Demo leaves out without
+# counting them as malformed: the person's place and pointer as spots of
+# content, for visitors who follow in their own copy (ADR 0426). The player
+# replays the person's own view, whose rrweb events carry both.
+LIVE_ONLY = ('place', 'pointer')
 # Room kept for demo.json beside the events, and what the events and the
 # presented files together may hold: the Version limit less that room. The
 # presented files take at most half of it (ADR 0419).
@@ -137,7 +144,8 @@ def _valid(event) -> bool:
 
 def _events(batches) -> tuple[list[dict], int]:
     """The events of the batches in the order they were posted, and how
-    many were left out as not in the contract's shape."""
+    many were left out as not in the contract's shape; the live-only kinds
+    are left out as well, and not counted."""
     if not isinstance(batches, list) or not batches:
         raise ValueError('batches is the list of the Presentation\'s batches, as the dashboard posted them')
     found, dropped = [], 0
@@ -148,7 +156,7 @@ def _events(batches) -> tuple[list[dict], int]:
         for event in events:
             if _valid(event):
                 found.append(event)
-            else:
+            elif not (isinstance(event, dict) and event.get('k') in LIVE_ONLY):
                 dropped += 1
     return found, dropped
 

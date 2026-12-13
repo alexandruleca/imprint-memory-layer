@@ -165,6 +165,31 @@ class SaveTests(DemoTestCase):
         self.assertEqual(held['demos'], [{'demo': demo['uid'], 'versions': [presented['latest']]}])
         self.assertEqual(held['updated_at'], presented['updated_at'])
 
+    def test_the_persons_place_and_pointer_are_left_out_of_a_demo_without_counting_as_malformed(self):
+        # ADR 0426: a Presentation also carries the person's place and pointer as spots of content, for visitors
+        # who follow in their own copy. The player replays the person's own view, whose rrweb events carry both.
+        presented = self.presented()
+        batches = recording(presented['latest'])
+        spot = {'type': 'element', 'path': 'main:nth-of-type(1) > h1:nth-of-type(1)', 'x': .5, 'y': .2}
+        batches[0]['events'] += [{'k': 'place', 'page': 'index.html', 'spot': spot, 't': T0},
+                                 {'k': 'pointer', 'at': {'page': 'index.html', 'spot': spot}, 't': T0}]
+        batches.insert(1, {'key': False, 'events': [{'k': 'pointer', 'at': None, 't': T0 + 50}]})
+        saved = demos.save(presented['id'], batches, link=LINK)
+        lines = self.demo_file(saved['state'], 'events.jsonl').decode('utf-8').splitlines()
+        kinds = {json.loads(line)['k'] for line in lines}
+        self.assertFalse(kinds & {'place', 'pointer'}, kinds)
+        posted = [e for batch in recording(presented['latest']) for e in batch['events'] if demos._valid(e)]
+        self.assertEqual((saved['kept'], saved['dropped']), (len(posted), 2))
+        self.assertEqual([json.loads(line) for line in lines], posted)
+
+    def test_the_dashboard_and_the_server_leave_the_same_kinds_out_of_a_demo(self):
+        source = (ROOT / 'imprint/ui/src/lib/present-protocol.ts').read_text(encoding='utf-8')
+        found = re.search(r'export const LIVE_ONLY_KINDS: ReadonlySet<PresentEvent\["k"\]> = new Set\(\[([^\]]*)\]\);', source)
+        self.assertIsNotNone(found)
+        self.assertEqual(sorted(re.findall(r'"([a-z]+)"', found.group(1))), sorted(demos.LIVE_ONLY))
+        self.assertFalse(set(demos.LIVE_ONLY) & set(demos.EVENT_KINDS))
+        self.assertIn('LIVE_ONLY_KINDS.has(', (ROOT / 'imprint/ui/src/lib/demo-recording.ts').read_text(encoding='utf-8'))
+
     def test_saving_again_into_a_chosen_demo_adds_a_version_and_otherwise_makes_another(self):
         presented, first = self.saved()
         demo = first['state']

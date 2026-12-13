@@ -451,6 +451,9 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
       if (received.type === "events") live.takeEvents(received.events);
       else if (received.type === "snapshot") live.takeSnapshot(received.events);
       else if (received.type === "where") live.setWhere(received.heading);
+      // The person's place and pointer, for visitors who follow in their own copy (ADR 0426).
+      else if (received.type === "place") live.setPlace(received.spot);
+      else if (received.type === "pointer") live.setPointer(received.spot);
       // Where visitors' spots are: drawn by the dashboard, never posted.
       else if (received.type === "located") presence.located(received);
     };

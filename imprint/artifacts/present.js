@@ -3,8 +3,9 @@
  * presented Version's frame while the person presents a Public link. It
  * starts rrweb's recorder (rrweb 2.4.0's @rrweb/record, vendored in
  * vendor/), hands its events to the dashboard, takes a full snapshot when
- * the dashboard asks, tells it the heading nearest the top of the view, and
- * draws the person's Annotations. Plain JavaScript without a build step: the
+ * the dashboard asks, tells it the heading nearest the top of the view and
+ * the person's place and pointer as spots of content, and draws the person's
+ * Annotations. Plain JavaScript without a build step: the
  * Artifact origin adds it to every HTML page of a Version it serves under the
  * presented folder `<version>/.present-<key>/` the dashboard opens while the
  * person presents, in one inline script after the recorder, inside a
@@ -91,6 +92,22 @@
  *                                           left corner, `where` "in" inside
  *                                           the view, else "above", "below",
  *                                           "left" or "right" of it
+ *   {type: "place", spot}                   the person's place (ADR 0426): the
+ *                                           element spot (pin.js) of the
+ *                                           content at the top of the view,
+ *                                           in the middle across, past any
+ *                                           fixed or sticky box; when it
+ *                                           changes, at most every 100 ms
+ *   {type: "pointer", spot}                 the element spot under the
+ *                                           person's mouse or pen, or null
+ *                                           once it left the window; when it
+ *                                           changes, at most every 100 ms
+ *
+ * Both spots name an element by its path from the body, cut to the pin
+ * protocol's 64 steps and 2048 characters (the nearest ancestor that fits),
+ * and the point as fractions of its box, to 4 places. They let a visitor's
+ * own copy, laid out at the visitor's size, show the same content at the top
+ * and the person's pointer on it (docs/public-link-channels.md).
  */
 (function () {
   'use strict';
@@ -118,6 +135,7 @@
   var MAX_STEPS = 64;
   var STEP = /^[A-Za-z][A-Za-z0-9-]{0,63}:nth-of-type\([1-9][0-9]{0,4}\)$/;
   var MAX_SPOTS = 500;
+  var SPOT_MS = 100;
   var SPACE = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
   var UNREAD = { script: 1, style: 1, noscript: 1, template: 1 };
   // From this page's address (`/<token>/<workspace>/<artifact>/<version>/.present-<key>/<path>`): the
@@ -326,6 +344,108 @@
 
   function whereSoon() {
     if (whereTimer === null) whereTimer = setTimeout(reportWhere, WHERE_MS);
+  }
+
+  // -- The person's place and pointer (ADR 0426): spots of content, for visitors who follow in their own copy --
+
+  var placeSent = null;
+  var pointerSent = null;
+  var pointerAt = null;
+  var spotsTimer = null;
+  var spotsLast = 0;
+  var TAG = /^[A-Za-z][A-Za-z0-9-]{0,63}$/;
+  // A spot's path may name at most this many characters, as the pin protocol takes it (pin.js).
+  var PATH_CHARS = 2048;
+  // How far below the top of the view the place is looked for when only the body is there (a margin, a gap).
+  var PROBES = [0, 4, 12, 24, 48];
+
+  function round4(value) { return Math.round(value * 10000) / 10000; }
+
+  function fraction(value, low, size) {
+    return size > 0 ? round4(Math.min(1, Math.max(0, (value - low) / size))) : 0.5;
+  }
+
+  /** As pin.js pathOf, as steps: the element's path from the body, its first MAX_STEPS steps; null outside it. */
+  function stepsOf(element) {
+    var steps = [];
+    var node = element;
+    while (node && node !== document.body && node.parentElement) {
+      var tag = node.localName;
+      if (!TAG.test(tag)) { steps = []; node = node.parentElement; continue; }
+      var at = 1;
+      for (var sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+        if (sibling.localName === tag) at++;
+      }
+      steps.unshift(tag + ':nth-of-type(' + at + ')');
+      node = node.parentElement;
+    }
+    return node === document.body ? steps.slice(0, MAX_STEPS) : null;
+  }
+
+  /** The element spot of `element` at the point (x, y) of the view: its path from the body, or its nearest
+   * ancestor's whose path fits the pin protocol's limit, and the point as fractions of that element's box. */
+  function elementSpot(element, x, y) {
+    var steps = stepsOf(element) || [];
+    while (steps.length && steps.join(' > ').length > PATH_CHARS) steps.pop();
+    var path = steps.join(' > ');
+    var rect = (elementAt(path) || document.body).getBoundingClientRect();
+    return { type: 'element', path: path, x: fraction(x, rect.left, rect.width), y: fraction(y, rect.top, rect.height) };
+  }
+
+  /** Whether the element, or a box holding it, stays put as the page scrolls: a fixed or sticky header is
+   * no place in the content. */
+  function floating(element) {
+    for (var node = element; node && node !== document.body; node = node.parentElement) {
+      var position = getComputedStyle(node).position;
+      if (position === 'fixed' || position === 'sticky') return true;
+    }
+    return false;
+  }
+
+  /** The elements of the page at the point (x, y) of the view, topmost first: none of Imprint's layers, which
+   * hang from <html> outside the body. */
+  function pageElements(x, y) {
+    if (!document.body || !document.elementsFromPoint) return [];
+    return document.elementsFromPoint(x, y).filter(function (element) {
+      return element !== document.body && document.body.contains(element);
+    });
+  }
+
+  /** The person's place: the spot of content at the top of the view, in the middle across. */
+  function placeSpot() {
+    if (!document.body) return null;
+    var x = window.innerWidth / 2;
+    for (var i = 0; i < PROBES.length && PROBES[i] < window.innerHeight; i++) {
+      var found = pageElements(x, PROBES[i]).filter(function (element) { return !floating(element); })[0];
+      if (found) return elementSpot(found, x, 0);
+    }
+    return elementSpot(document.body, x, 0);
+  }
+
+  function pointerSpot(x, y) {
+    if (!document.body) return null;
+    return elementSpot(pageElements(x, y)[0] || document.body, x, y);
+  }
+
+  /** Sends the place and the pointer when they changed, at most every SPOT_MS, the latest of each. */
+  function reportSpots() {
+    spotsTimer = null;
+    spotsLast = Date.now();
+    if (!recorder) return;
+    var now = placeSpot();
+    if (now && JSON.stringify(now) !== JSON.stringify(placeSent)) {
+      placeSent = now;
+      send('place', { spot: now });
+    }
+    var at = pointerAt ? pointerSpot(pointerAt.x, pointerAt.y) : null;
+    if (JSON.stringify(at) !== JSON.stringify(pointerSent)) {
+      pointerSent = at;
+      send('pointer', { spot: at });
+    }
+  }
+
+  function spotsSoon() {
+    if (spotsTimer === null) spotsTimer = setTimeout(reportSpots, Math.max(0, spotsLast + SPOT_MS - Date.now()));
   }
 
   // -- Spots, as the pin tool reads them (pin.js) --
@@ -632,18 +752,30 @@
     }
   });
 
-  window.addEventListener('resize', function () { redraw(); whereSoon(); locateSoon(); });
-  document.addEventListener('scroll', function () { redraw(); whereSoon(); locateSoon(); }, { capture: true, passive: true });
-  window.addEventListener('load', function () { redraw(); whereSoon(); locateSoon(); });
-  if (window.ResizeObserver) new ResizeObserver(function () { redraw(); locateSoon(); }).observe(document.documentElement);
+  window.addEventListener('resize', function () { redraw(); whereSoon(); locateSoon(); spotsSoon(); });
+  document.addEventListener('scroll', function () { redraw(); whereSoon(); locateSoon(); spotsSoon(); }, { capture: true, passive: true });
+  window.addEventListener('load', function () { redraw(); whereSoon(); locateSoon(); spotsSoon(); });
+  if (window.ResizeObserver) new ResizeObserver(function () { redraw(); locateSoon(); spotsSoon(); }).observe(document.documentElement);
   // Scripts that draw the page late (a Mermaid diagram, a chart) move the spots, and may change
   // the headings. The layer hangs from <html>, outside the body, so its own drawing is not seen here.
   if (window.MutationObserver && document.body) {
-    new MutationObserver(function () { if (shown.length) redraw(); whereSoon(); locateSoon(); })
+    new MutationObserver(function () { if (shown.length) redraw(); whereSoon(); locateSoon(); spotsSoon(); })
       .observe(document.body, { childList: true, subtree: true, characterData: true });
   }
+  // The person's pointer: a mouse or pen over the page, gone when it leaves the window. A finger is no pointer.
+  document.addEventListener('pointermove', function (event) {
+    if (event.pointerType === 'touch') return;
+    pointerAt = { x: event.clientX, y: event.clientY };
+    spotsSoon();
+  }, { capture: true, passive: true });
+  document.addEventListener('pointerout', function (event) {
+    if (event.relatedTarget || event.pointerType === 'touch') return;
+    pointerAt = null;
+    spotsSoon();
+  }, true);
 
   send('ready', { page: PAGE, version: VERSION });
   start();
   whereSoon();
+  spotsSoon();
 })();
