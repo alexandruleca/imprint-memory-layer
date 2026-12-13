@@ -267,14 +267,15 @@
   }
 
   // start frames the page origin and answers its bootstrap: the files once,
-  // moved rather than copied, and later only that they were sent.
-  function start(origin, entry, files, title, expires) {
+  // moved rather than copied, and later only that they were sent. opened is
+  // called once the page first opens, with its frame.
+  function start(origin, entry, files, title, expires, opened) {
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.title = title || 'Shared page';
     let waiting = files;
-    let opened = false;
+    let open = false;
     window.addEventListener('message', (event) => {
       if (event.origin !== origin || event.source !== frame.contentWindow) return;
       const message = event.data;
@@ -288,14 +289,308 @@
           frame.contentWindow.postMessage({type: 'again'}, origin);
         }
       } else if (message.type === 'opened') {
-        opened = true;
-      } else if (message.type === 'failed' && !opened) {
+        if (!open) opened(frame);
+        open = true;
+      } else if (message.type === 'failed' && !open) {
         // Before the page opens only the bootstrap runs there.
         show(message.reason === 'service-worker' ? 'browser' : 'frame');
       }
     });
     frame.src = origin + '/';
     stage.replaceChildren(frame);
+  }
+
+  // ── Presentations (ADR 0418, docs/public-link-channels.md) ──
+  //
+  // While the person presents the link, the relay fans their sealed view out
+  // at /.imprint/present. The viewer opens it here, with the key no request
+  // carries, and hands the events to a replica page on the link's page
+  // origin, which replays them with the visitor's own copy of the files.
+  // The visitor's copy stays live in its frame behind the replica: Follow
+  // off shows it, with a chip saying where the person is.
+  const ENDED = {
+    stopped: (who) => `${who} stopped presenting.`,
+    'link-ended': () => 'The presentation ended with the link.',
+    'presenter-gone': (who) => `${who}'s device went offline, so the presentation ended.`,
+  };
+  // A relay that never opens the channel (one without Presentations) is
+  // asked this many times, then left alone.
+  const UNANSWERED = 6;
+  // Batches kept for a replica still loading, after the key batch.
+  const WAITING = 500;
+
+  function present(origin, linkId, linkKey, page) {
+    const P = window.ImprintPresent;
+    if (!P || typeof WebSocket !== 'function' || typeof DecompressionStream !== 'function') return;
+    const bar = document.getElementById('present');
+    const whoText = document.getElementById('present-who');
+    const chapterText = document.getElementById('present-chapter');
+    const whereChip = document.getElementById('present-where');
+    const followButton = document.getElementById('present-follow');
+    const notice = document.getElementById('present-notice');
+    const noticeText = document.getElementById('present-notice-text');
+    const card = document.getElementById('present-comment');
+    const cardBy = document.getElementById('present-comment-by');
+    const cardText = document.getElementById('present-comment-text');
+
+    let opener = null;
+    let socket = null;
+    let retry = null;
+    let failures = 0;
+    let answered = false;
+    let chain = Promise.resolve();
+    let presenting = false;
+    let following = true;
+    let catching = false;
+    let name = '';
+    let chapter = '';
+    let where = '';
+    const comments = new Map();
+    let replica = null;
+    let ready = false;
+    let waiting = [];
+    let readyTimer = null;
+    let reloaded = false;
+
+    const someone = () => name || 'The person who shared this';
+
+    function render() {
+      bar.hidden = !presenting;
+      if (!presenting) return;
+      whoText.textContent = catching ? `Catching up with ${someone()}…` : name ? `${name} is presenting` : 'Joining the presentation…';
+      chapterText.textContent = chapter ? `Chapter: ${chapter}` : '';
+      whereChip.hidden = following || !where;
+      whereChip.textContent = where ? `${someone()} is at ${where}` : '';
+      followButton.setAttribute('aria-pressed', String(following));
+      followButton.textContent = following ? 'Following' : 'Follow';
+      const showReplica = following && replica !== null;
+      if (replica) {
+        replica.classList.toggle('behind', !showReplica);
+        replica.inert = !showReplica;
+      }
+      page.classList.toggle('behind', showReplica);
+      page.inert = showReplica;
+    }
+
+    function post(message) {
+      if (replica && replica.contentWindow) replica.contentWindow.postMessage(message, origin);
+    }
+
+    function openReplica() {
+      if (replica) return;
+      replica = document.createElement('iframe');
+      replica.className = 'replica';
+      replica.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+      replica.setAttribute('referrerpolicy', 'no-referrer');
+      replica.title = 'What the person presenting sees';
+      ready = false;
+      reloaded = false;
+      replica.src = origin + '/.imprint/replica';
+      stage.append(replica);
+      // A visitor whose page origin still runs an older service worker gets
+      // the replica once the new one has taken over: load it once more.
+      clearTimeout(readyTimer);
+      readyTimer = setTimeout(() => {
+        if (replica && !ready && !reloaded) {
+          reloaded = true;
+          replica.src = origin + '/.imprint/replica';
+        }
+      }, 8000);
+    }
+
+    function closeReplica() {
+      clearTimeout(readyTimer);
+      if (replica) replica.remove();
+      replica = null;
+      ready = false;
+      waiting = [];
+    }
+
+    // forward gives the replica what it draws: the page, the person's name
+    // and the Annotations, and the Comments' pins without their text or
+    // names, which the viewer shows when a pin is opened.
+    function forward(batch) {
+      const events = [];
+      for (const event of batch.events) {
+        if (event.k === 'meta' || event.k === 'rr' || event.k === 'annotation') events.push(event);
+        else if (event.k === 'comment') {
+          events.push(event.op === 'add'
+            ? {k: 'comment', id: event.id, op: 'add', pin: event.pin, label: event.label, author: event.author}
+            : {k: 'comment', id: event.id, op: 'hide'});
+        }
+      }
+      const message = {type: 'batch', key: batch.key, events};
+      if (ready) {
+        post(message);
+      } else if (batch.key) {
+        waiting = [message];
+      } else if (waiting.length && waiting.length < WAITING) {
+        waiting.push(message);
+      } else if (waiting.length) {
+        waiting = [];
+        reconnect();
+      }
+    }
+
+    function handle(result) {
+      if (!result) return;
+      if (result.lost) {
+        catching = true;
+        waiting = [];
+        post({type: 'drop', text: `Catching up with ${someone()}…`});
+        render();
+        reconnect();
+        return;
+      }
+      if (!presenting) begin();
+      failures = 0;
+      catching = false;
+      if (result.key) comments.clear();
+      for (const event of result.events) {
+        if (event.k === 'meta') name = event.name;
+        else if (event.k === 'where') where = event.heading;
+        else if (event.k === 'chapter') chapter = event.title;
+        else if (event.k === 'comment' && event.op === 'add') comments.set(event.id, event);
+        else if (event.k === 'comment') comments.delete(event.id);
+        else if (event.k === 'end') return finish(event.reason);
+      }
+      forward(result);
+      render();
+    }
+
+    function begin() {
+      if (presenting) return;
+      presenting = true;
+      following = true;
+      catching = false;
+      name = '';
+      chapter = '';
+      where = '';
+      comments.clear();
+      notice.hidden = true;
+      card.hidden = true;
+      openReplica();
+      render();
+    }
+
+    function finish(reason) {
+      opener.reset();
+      if (!presenting) return;
+      presenting = false;
+      closeReplica();
+      comments.clear();
+      card.hidden = true;
+      const said = (ENDED[reason] || ENDED.stopped)(someone());
+      noticeText.textContent = `${said} You're on your own copy of the page.`;
+      notice.hidden = false;
+      render();
+    }
+
+    function receive(text) {
+      let message;
+      try {
+        message = JSON.parse(text);
+      } catch {
+        return;
+      }
+      if (!message || typeof message !== 'object') return;
+      answered = true;
+      if (message.type === 'state') {
+        if (message.presenting === true) begin();
+        else if (message.presenting === false) finish(null);
+      } else if (message.type === 'frame') {
+        chain = chain.then(() => opener.take(message)).then(handle, () => {});
+      } else if (message.type === 'end') {
+        chain = chain.then(() => finish(typeof message.reason === 'string' ? message.reason : 'stopped'));
+      }
+    }
+
+    function connect() {
+      retry = null;
+      const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      let ws;
+      try {
+        ws = new WebSocket(`${scheme}//${location.host}/.imprint/present`);
+      } catch {
+        later(false);
+        return;
+      }
+      socket = ws;
+      opener.reset();
+      ws.addEventListener('message', (event) => {
+        if (socket === ws && typeof event.data === 'string') receive(event.data);
+      });
+      ws.addEventListener('close', (event) => {
+        if (socket !== ws) return;
+        socket = null;
+        opener.reset();
+        // 1012: the relay restarts; 1013: this visitor fell a queue behind.
+        // Both come back to a fresh key batch.
+        later(event.code === 1012 || event.code === 1013);
+      });
+    }
+
+    function later(soon) {
+      clearTimeout(retry);
+      failures += 1;
+      if (!answered && failures >= UNANSWERED) return;
+      const wait = soon ? 500 * Math.min(failures, 8) : Math.min(60000, 1000 * 2 ** Math.min(failures, 6));
+      retry = setTimeout(connect, wait + Math.random() * wait);
+    }
+
+    // reconnect asks for a fresh key batch: the relay asks the device for
+    // one when a visitor joins.
+    function reconnect() {
+      const ws = socket;
+      socket = null;
+      if (ws) ws.close(1000);
+      later(true);
+    }
+
+    window.addEventListener('message', (event) => {
+      if (!replica || event.origin !== origin || event.source !== replica.contentWindow) return;
+      const message = event.data;
+      if (!message || typeof message !== 'object') return;
+      if (message.type === 'ready') {
+        ready = true;
+        clearTimeout(readyTimer);
+        const queued = waiting;
+        waiting = [];
+        queued.forEach(post);
+      } else if (message.type === 'failed') {
+        // The replica cannot run here: the visitor keeps their own copy.
+        closeReplica();
+        following = false;
+        render();
+      } else if (message.type === 'open' && typeof message.id === 'string') {
+        const comment = comments.get(message.id);
+        if (!comment) return;
+        cardBy.textContent = `${comment.label} · ${comment.author === 'person' ? someone() : comment.name || 'A visitor'}`;
+        cardText.textContent = comment.text;
+        card.hidden = false;
+      }
+    });
+
+    followButton.addEventListener('click', () => {
+      following = !following;
+      // A replica closed since needs a key batch to start from.
+      if (following && !replica) {
+        openReplica();
+        reconnect();
+      }
+      render();
+    });
+    document.getElementById('present-notice-close').addEventListener('click', () => {
+      notice.hidden = true;
+    });
+    document.getElementById('present-comment-close').addEventListener('click', () => {
+      card.hidden = true;
+    });
+
+    P.presentKey(linkKey).then((key) => {
+      opener = new P.Opener(key, linkId);
+      connect();
+    }, () => {});
   }
 
   async function main() {
@@ -337,7 +632,8 @@
       return show('decrypt');
     }
     showHeader(bundle.header);
-    start(origin, bundle.header.entry, bundle.files, bundle.header.title, bundle.header.expires_at * 1000 - skew);
+    start(origin, bundle.header.entry, bundle.files, bundle.header.title, bundle.header.expires_at * 1000 - skew,
+      (frame) => present(origin, label, raw, frame));
   }
 
   main();
