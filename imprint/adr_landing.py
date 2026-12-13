@@ -75,17 +75,19 @@ def _execute(path: str, args, *, env: dict | None, stdin: bytes | None,
         raise _error(str(error)) from None
 
 
-_command, _error, _private = _plain, GitFailed, _native_private
+_command, _error, _network, _private = _plain, GitFailed, None, _native_private
 
 
-def configure(command, error: type[Exception], private=None) -> None:
+def configure(command, error: type[Exception], network=None, private=None) -> None:
     """Run git through ``command(path, *args, env=None, private=None) ->
     (argv, options)`` and raise ``error`` when it fails: the Dispatcher's,
     which runs git where a folder lives (inside its WSL distribution on a
-    Windows runtime), with its ``private(path, args, listing)``, which gives
-    the private settings folder a command runs in there (ADR 0422)."""
-    global _command, _error, _private
-    _command, _error = command, error
+    Windows runtime). ``network(path)`` gives the SSH and askpass variables
+    git inherits there, None for this process's own (ADRs 0423, 0424).
+    ``private(path, args, listing)`` gives the private settings folder a
+    command runs in there (ADR 0422)."""
+    global _command, _error, _network, _private
+    _command, _error, _network = command, error, network
     _private = private or _native_private
 
 
@@ -571,9 +573,11 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
         try:
             submodules = git_isolation.submodules_by_commit_settings(args, listing, read)
             # Counted after this process's own; the Dispatcher's command
-            # numbers them from 0 again for git inside a WSL distribution.
+            # numbers them from 0 again for git inside a WSL distribution,
+            # whose own SSH and askpass variables count there (``_network``).
+            inherited = _network(path) if _network else None
             env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})},
-                                                              submodules)}
+                                                              submodules, inherited_network=inherited)}
             args = git_isolation.pack_programs(args, listing)
         except git_isolation.SettingsRefused as error:
             raise _error(f'{path}: {error}') from None

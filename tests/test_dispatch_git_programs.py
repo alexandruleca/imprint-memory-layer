@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import adr_landing, config, git_isolation
+from imprint.dispatch import deploy  # noqa: F401  runs landing's git as the Dispatcher's, as Deploy does
 from imprint.dispatch import git
 
 WHO = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
@@ -176,11 +177,11 @@ class ProgramTests(unittest.TestCase):
             self.assertEqual((seen[-1]['GIT_SSH_COMMAND'], seen[-1]['GIT_ASKPASS']), (ssh, askpass))
         return ssh, askpass
 
-    def _programs_in_distribution(self, inherited: dict, persons: dict) -> tuple[str, str]:
+    def _programs_in_distribution(self, inherited: dict, persons: dict, landing: bool = False) -> tuple[str, str]:
         """The same for a WSL project: ``inherited`` in the distribution's
         environment, ``persons`` in its git's global settings, and other
         programs in Windows' own environment, as the ``wsl.exe … env``
-        argument list carries them."""
+        argument list carries them; through landing's git when ``landing``."""
         from imprint.dispatch import wsl
         listing = b''.join(f'global\0core.{key.lower()}\n{value}\0'.encode() for key, value in persons.items()) + \
             b'local\0core.sshcommand\nrepository-ssh\0local\0core.askpass\nrepository-prompt\0'
@@ -198,12 +199,19 @@ class ProgramTests(unittest.TestCase):
                 patch.object(git, '_linked_worktree', return_value=None), \
                 patch.object(wsl, 'call', return_value=(0, reply, '')), \
                 patch.object(git.subprocess, 'run', side_effect=run):
-            git.result('//wsl.localhost/Fixture/home/me/repo', 'fetch', 'origin', network=True)
+            if landing:
+                adr_landing._git('//wsl.localhost/Fixture/home/me/repo', 'ls-remote', 'origin')
+            else:
+                git.result('//wsl.localhost/Fixture/home/me/repo', 'fetch', 'origin', network=True)
         found = dict(arg.split('=', 1) for arg in ran[-1] if arg.startswith(('GIT_SSH_COMMAND=', 'GIT_ASKPASS=')))
         return found['GIT_SSH_COMMAND'], found['GIT_ASKPASS']
 
+    def _programs_of_landing_in_distribution(self, inherited: dict, persons: dict) -> tuple[str, str]:
+        return self._programs_in_distribution(inherited, persons, landing=True)
+
     def assert_programs(self, inherited: dict, persons: dict, expected: tuple[str, str]):
-        for where, read in (('here', self._programs_here), ('WSL', self._programs_in_distribution)):
+        for where, read in (('here', self._programs_here), ('WSL', self._programs_in_distribution),
+                            ('WSL landing', self._programs_of_landing_in_distribution)):
             with self.subTest(where=where, inherited=inherited, persons=persons):
                 self.assertEqual(read(inherited, persons), expected)
 
