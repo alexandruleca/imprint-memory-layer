@@ -66,7 +66,7 @@ imprint refresh /path/to/project --force
 
 `--force` bypasses both unchanged-file hashing and logical-ID vector dedup. It also works for single-file ingest and queued ingest/refresh (`force: true`, optional `batch_size`). The CLI batch size controls source flush grouping; `model.batch_size` controls the texts per embedding call. It preserves source replacement's upsert-before-prune behavior. It cannot resize or relabel an incompatible collection. Indexing failures exit nonzero through the Go CLI rather than printing a successful completion.
 
-Snapshot imports and precomputed sync require matching embedding identity, so paired devices must run the same release with the same `model.*` settings. Legacy or mismatched vector transfers fail before vector writes; reindex/export from the source using matching settings. Ordinary profile metadata is an interoperability check, not authentication of an untrusted sync peer.
+Snapshot imports require matching embedding identity; reindex/export from the source using matching settings. Sync does not: a device keeps a received vector only when it was made with its own profile and embeds any other memory it receives from its content ([ADR 0421](adr/0421-paired-devices-on-different-embedding-profiles-re-embed-what-they-receive.md)). An Apple Silicon device on MLX and a llama.cpp device can therefore be paired. Ordinary profile metadata is an interoperability check, not authentication of an untrusted sync peer.
 
 ## Resource controls
 

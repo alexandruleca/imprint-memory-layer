@@ -945,12 +945,17 @@ def first_stored(record: dict, now: float) -> float:
 
 
 def store_batch_precomputed(records: list[dict], workspace: str | None = None) -> tuple[int, int, int]:
-    """Store records that carry their vectors; only redacted ones are embedded.
+    """Store records that carry their vectors; the others are embedded here.
 
-    Each record: {content, vector, project?, type?, tags?, source?,
-                  chunk_index?, source_mtime?, timestamp?, llm_tagged?, tagged_at?}.
+    Each record: {content, vector, embedding_identity, project?, type?, tags?,
+                  source?, chunk_index?, source_mtime?, timestamp?,
+                  llm_tagged?, tagged_at?}.
     A record this workspace already has updates only its classification, and
     only when its ``tagged_at`` is newer (ADR 0051).
+    A received vector is kept only when the record's ``embedding_identity`` is
+    this device's: a record made with another embedding profile (an Apple
+    Silicon device on MLX, another model) or with none is embedded here from
+    its content under the same ID, and its vector may be absent (ADR 0421).
     Content is redacted here as in every write, whatever the sender did: a
     record it changes takes the ID of its redacted content, and its vector,
     computed from the secret, is replaced by an embedding of the redacted
@@ -961,12 +966,16 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
     """
     from . import device
     records = [device.prepare(record, imported=True) for record in records]
-    if any(r.get("embedding_identity") != config.embedding_identity() for r in records):
-        raise ValueError("Precomputed vector profile mismatch or missing identity. Reindex on the source with the same embedding settings, then export/sync again.")
     import math
-    if any(len(r.get("vector", [])) != config.EMBEDDING_DIM or
-           not all(math.isfinite(value) for value in r["vector"]) for r in records):
+    identity = config.embedding_identity()
+
+    def usable(vector) -> bool:
+        return (isinstance(vector, list) and len(vector) == config.EMBEDDING_DIM
+                and all(isinstance(value, (int, float)) and math.isfinite(value) for value in vector))
+
+    if any(r.get("embedding_identity") == identity and not usable(r.get("vector")) for r in records):
         raise ValueError("Precomputed vectors must have the configured dimension and finite values")
+    records = [r if r.get("embedding_identity") == identity else {**r, "vector": None} for r in records]
     def record_id(record):
         content, project, source = record["content"], record.get("project", ""), record.get("source", "")
         positioned = _make_id(content, project, source, record.get("chunk_index"))
@@ -1021,13 +1030,18 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
         _retire_superseded(client, coll, records, workspace)
         return 0, len(retagged), len(records) - len(retagged)
 
-    redacted = [r for r in new_records if r["vector"] is None]
-    if redacted:
-        vectors = embeddings.embed_documents_batch([r["content"] for r in redacted])
-        if len(vectors) != len(redacted):
+    # Redaction changed these, or another embedding profile made their vectors.
+    unembedded = [r for r in new_records if r["vector"] is None]
+    if unembedded:
+        vectors = embeddings.embed_documents_batch([r["content"] for r in unembedded])
+        if len(vectors) != len(unembedded):
             raise ValueError("Embedding batch returned an incomplete result; no new memories were stored")
-        for r, vector in zip(redacted, vectors):
+        for r, vector in zip(unembedded, vectors):
             r["vector"] = vector
+    foreign = sum(r.get("embedding_identity") != identity for r in new_records)
+    if foreign:
+        logging.getLogger(__name__).info(
+            "Embedded %d received memories here: their sender uses another embedding profile", foreign)
 
     points: list[qm.PointStruct] = []
     now = time.time()
