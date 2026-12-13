@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .. import config, event_clock
 from ..sqlite_wal import enable_wal
-from .state import fold
+from .state import COMMENT_ACTORS, fold
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +87,14 @@ def workspace_name(workspace: str | None) -> str:
     return name
 
 
+# Event kinds each release of the fold began to read, by the store's
+# ``user_version`` that release brings. An older release kept such events
+# from paired devices as they came, unread; once a store's version is
+# behind, the Artifacts that hold them are projected again, once.
+_FOLD_READS = {1: frozenset(COMMENT_ACTORS)}
+FOLD_VERSION = max(_FOLD_READS)
+
+
 def _open(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=10, isolation_level=None)
@@ -94,7 +102,32 @@ def _open(path: Path) -> sqlite3.Connection:
     enable_wal(conn, 10)
     conn.execute('PRAGMA busy_timeout=10000')
     conn.executescript(_SCHEMA)
+    if conn.execute('PRAGMA user_version').fetchone()[0] < FOLD_VERSION:
+        try:
+            _fold_again(conn)
+        except sqlite3.OperationalError as error:  # another process held the store too long: the next open does it
+            log.warning('Artifacts store %s: could not project older events again yet: %s', path, error)
     return conn
+
+
+def _fold_again(conn: sqlite3.Connection) -> None:
+    """Project again the Artifacts holding events an older release of the
+    fold did not read (``_FOLD_READS``), then record the fold's version.
+    Another process that got there first leaves nothing to do."""
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        held = conn.execute('PRAGMA user_version').fetchone()[0]
+        kinds = sorted(set().union(*(reads for version, reads in _FOLD_READS.items() if version > held)))
+        if kinds:
+            marks = ', '.join('?' * len(kinds))
+            for row in conn.execute(f'SELECT DISTINCT artifact FROM events WHERE kind IN ({marks}) ORDER BY artifact',
+                                    kinds).fetchall():
+                project(conn, row['artifact'])
+            conn.execute(f'PRAGMA user_version = {FOLD_VERSION}')
+    except BaseException:
+        conn.execute('ROLLBACK')
+        raise
+    conn.execute('COMMIT')
 
 
 @contextmanager

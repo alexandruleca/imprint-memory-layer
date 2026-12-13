@@ -363,6 +363,29 @@ class ArtifactsSyncTests(unittest.TestCase):
         self.assertEqual([(c['id'], c['author']) for c in artifacts.get(state['id'], 'peer')['comments']],
                          [(made['id'], made['author'])])
 
+    def test_comments_an_older_release_kept_unread_show_once_it_upgrades(self):
+        from imprint.artifacts.state import COMMENT_ACTORS, fold
+        state = self.make()
+        _, made = comments.add(state['id'], None, 'The heading is too small')
+        self.exchanged()
+        # The peer ran a release without Comments: it kept their events as sent, and its fold skipped them.
+        with store.writing('peer') as conn:
+            uid = store.uid_of(conn, state['id'])
+            before = fold([e for e in store.events(conn, uid) if e['kind'] not in COMMENT_ACTORS])
+            for key in ('comments', 'comments_deleted'):
+                before.pop(key, None)
+            conn.execute('UPDATE artifacts SET state = ? WHERE uid = ?', (json.dumps(before), uid))
+            conn.execute('DELETE FROM comments')
+            conn.execute('PRAGMA user_version = 0')
+        # Upgraded, it reads them, and takes the person's later change to one.
+        comments.resolve(state['id'], made['id'])
+        self.exchanged()
+        self.assertEqual([(c['id'], c['state']) for c in artifacts.get(state['id'], 'peer').get('comments') or []],
+                         [(made['id'], 'resolved')])
+        with store.reading('peer') as conn:
+            self.assertEqual([tuple(row) for row in conn.execute('SELECT id, state FROM comments')],
+                             [(made['id'], 'resolved')])
+
     def test_comment_events_are_taken_only_in_their_valid_forms(self):
         from imprint.artifacts import links
         state = self.make()

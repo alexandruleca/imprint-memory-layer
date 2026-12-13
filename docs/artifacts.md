@@ -135,6 +135,7 @@ A **Comment** is a remark you pin to a spot in a Version, or to the whole Artifa
 
 A Comment's text is plain, at most 2,000 characters, and redacted like every write.
 Comments are Artifact events, so they sync with the Artifact to your paired devices.
+A device on a release without Comments keeps their events unread, and shows them once it updates.
 
 When you comment on a Version an agent published, that agent's session hears of it while it runs, after its next tool call or with its next Imprint reply, each Comment once.
 Agents read the open Comments with the Artifact, and a new Version can name the Comments it addresses; the panel then shows **Addressed in v4**.
