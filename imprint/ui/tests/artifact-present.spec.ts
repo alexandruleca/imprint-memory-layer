@@ -233,8 +233,11 @@ test('presenting asks for the name once, posts a key batch with meta and a full 
   await expect.poll(() => state.log.includes('events')).toBe(true);
   expect(new Set(state.secrets)).toEqual(new Set([SECRET]));
 
-  // What the person does in the page streams in batches; a password never leaves masked.
+  // What the person does in the page streams in batches; a password never leaves masked, even once the page
+  // shows it as text (a "show password" button), nor what is typed into it then.
   await frameOf(page).locator('#secret').fill('hunter2-secret');
+  await frame.evaluate(() => { (document.querySelector('#secret') as HTMLInputElement).type = 'text'; });
+  await frameOf(page).locator('#secret').pressSequentially('-revealed');
   await frameOf(page).locator('#who').fill('Dana Visitor');
   await frame.evaluate(() => document.querySelector('h2')!.scrollIntoView());
   await expect.poll(() => rrJson(state)).toContain('Dana Visitor');
@@ -244,6 +247,7 @@ test('presenting asks for the name once, posts a key batch with meta and a full 
   await expect.poll(() => events(state).some(e => e.k === 'rr' && e.e.type === 3 && e.e.data.source === 9)).toBe(true);
   const all = JSON.stringify(state.batches);
   expect(all).not.toContain('hunter2-secret');
+  expect(all).not.toContain('revealed');
   // The Artifact origin's address, which holds its token, never leaves the dashboard.
   expect(all).not.toContain(TOKEN);
   expect(all).not.toContain('127.0.0.1:8421');
@@ -407,6 +411,35 @@ test('nothing visitors get holds the origin\'s address or token: not a heading, 
   expect(all).not.toContain(TOKEN);
   expect(all).not.toContain('127.0.0.1:8421');
   expect(all).not.toContain('.present-');
+});
+
+test('the pointer over a pin or an Annotation is the pointer over the page\'s body, never a node of Imprint\'s layers', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-abc12', 'Make the header darker')] });
+  await startPresenting(page, state);
+  // The body's id in the recording, from the first full snapshot.
+  type Node = { id: number; tagName?: string; childNodes?: Node[] };
+  const full = keyBatches(state)[0].events.find(e => e.k === 'rr' && e.e.type === 2) as { k: 'rr'; e: RrEvent };
+  const find = (node: Node, tag: string): Node | undefined => node.tagName === tag ? node
+    : (node.childNodes ?? []).map(child => find(child, tag)).find(Boolean);
+  const body = find(full.e.data.node as Node, 'body')!.id;
+  const pointer = () => events(state).flatMap(e => (e.k === 'rr' && e.e.type === 3 ? [e.e.data] : []));
+  // The Comment's pin takes the pointer in the pin tool's layer; a click on it opens the Comment.
+  const pin = frameOf(page).getByRole('button', { name: 'Comment 1' });
+  await pin.hover();
+  await pin.click();
+  await expect(page.getByRole('region', { name: /Comments/ }).getByRole('listitem', { name: 'Comment 1' })).toHaveAttribute('aria-current', 'true');
+  await expect.poll(() => pointer().some(data => data.source === 2 && data.type === 2 && data.id === body)).toBe(true);
+  await expect.poll(() => pointer().some(data => data.source === 1
+    && (data.positions as { id: number }[]).some(position => position.id === body))).toBe(true);
+  // Every node a pointer event names is one the recording itself holds: the snapshot's, or one a mutation added.
+  const known = new Set<number>();
+  const walk = (node: Node) => { known.add(node.id); (node.childNodes ?? []).forEach(walk); };
+  walk(full.e.data.node as Node);
+  for (const data of pointer()) if (data.source === 0) for (const add of (data.adds as { node: Node }[])) walk(add.node);
+  for (const data of pointer()) {
+    if (data.source === 2) expect(known.has(data.id as number), `click on ${data.id}`).toBe(true);
+    if (data.source === 1) for (const position of data.positions as { id: number }[]) expect(known.has(position.id), `move over ${position.id}`).toBe(true);
+  }
 });
 
 test('the person hides a Comment from visitors and shows it again, and a visitor\'s Comment arriving live shows as a pin', async ({ page }) => {
