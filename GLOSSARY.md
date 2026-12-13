@@ -173,9 +173,33 @@ One immutable state of an Artifact; publishing or editing an Artifact adds a Ver
 _Avoid_: revision, snapshot, draft
 
 **Kind**:
-What an Artifact is and how it is shown: page, document, diagram, svg, image, code, canvas or deck.
+What an Artifact is and how it is shown: page, document, diagram, svg, image, code, demo, canvas or deck.
 _Avoid_: type, format, mime type
 
 **Public link**:
 An address anyone can open, for a limited time, that shows one Version of an Artifact outside the person's devices.
 _Avoid_: share link, share code, permalink
+
+**Visitor**:
+Someone who opens a Public link, with or without Imprint; Imprint knows a Visitor only by the display name they type, if any.
+_Avoid_: viewer (the relay's page that shows a link), guest, user
+
+**Comment**:
+A remark pinned to a spot in a Version, or to the whole Artifact, by the person or by a Visitor through a Public link, kept with the Artifact until it is resolved.
+_Avoid_: note (a Version's note says what changed), feedback item, annotation
+
+**Presentation**:
+A time during which the person drives a Public link's Version from their dashboard and the link's Visitors follow what they do in it, live.
+_Avoid_: demo link, screen share, session, presenter mode
+
+**Demo**:
+A saved Presentation that replays: what the person did in the Version, with its Annotations and Chapters, kept as an Artifact of its own.
+_Avoid_: recording, session, replay
+
+**Annotation**:
+A mark the person adds to the page during a Presentation, such as a callout, highlight or arrow, which its Visitors see and its Demo keeps.
+_Avoid_: note, drawing
+
+**Chapter**:
+A titled moment in a Presentation that its Demo can jump to.
+_Avoid_: bookmark, marker
