@@ -888,3 +888,50 @@ func TestPresentationsMeetAtTheLinksHome(t *testing.T) {
 		t.Fatalf("the channel did not move to the new home %s", newHome)
 	}
 }
+
+// A burst of visitors at another instance than the link's home all reach
+// the home: the forwards' handshakes wait their turn rather than being
+// refused by the home's limit per address, which looked like the home
+// being down and scattered the visitors over instances without the channel.
+func TestPresentationsTakeABurstOfVisitorsAtAnotherInstance(t *testing.T) {
+	a, b, c := newShareInstance(t), newShareInstance(t), newShareInstance(t)
+	listAll(a.testInstance, b.testInstance, c.testInstance)
+	members := membersOf(a.testInstance)
+	far, farID := linkHomedAt(t, "burst far", b.addr, members)
+	d := a.st.device()
+	d.announce(far)
+	a.st.waitAnnounced(farID, 1)
+	if !a.registerAll() {
+		t.Fatal("registering the link failed")
+	}
+	d.present(farID)
+	const visitors = 40
+	var wg sync.WaitGroup
+	failed := make(chan error, visitors)
+	for range visitors {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(10*time.Second))
+			defer cancel()
+			conn, _, err := followDial(ctx, c.st.srv.Listener.Addr().String(), farID, nil, 0)
+			if err != nil {
+				failed <- err
+				return
+			}
+			t.Cleanup(func() { conn.CloseNow() })
+		}()
+	}
+	wg.Wait()
+	close(failed)
+	for err := range failed {
+		t.Fatalf("a visitor could not follow: %v", err)
+	}
+	b.st.waitFollowers(farID, visitors)
+	if got := membersOf(c.testInstance); len(got) != 3 {
+		t.Fatalf("the visitors' instance left an instance out: %v", got)
+	}
+	if a.st.followers(farID) != 0 || c.st.followers(farID) != 0 {
+		t.Fatalf("visitors followed away from the home: a %d, c %d", a.st.followers(farID), c.st.followers(farID))
+	}
+}
