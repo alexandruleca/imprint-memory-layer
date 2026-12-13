@@ -683,6 +683,9 @@ func TestPresentCutsASlowVisitorWithoutStallingOthers(t *testing.T) {
 	p.frame(id, true, false, fresh)
 	again.expectPiece(true, false, fresh)
 	fast.expectPiece(true, false, fresh)
+	// The queue dropped when the slow visitor fell behind went back to the
+	// pool, and so did everything the others took.
+	waitPoolEmpty(t, st.share)
 }
 
 func TestPresentEndsAndTellsVisitorsWhy(t *testing.T) {
@@ -840,6 +843,10 @@ func TestPresentationsMeetAtTheLinksHome(t *testing.T) {
 	d.send(map[string]any{"type": "stop", "link": farID})
 	onC.expectEnd(presentStopped)
 	onA.expectEnd(presentStopped)
+	// What went to the home and to its visitors is back in every pool.
+	for _, in := range []*shareInstance{a, b, c} {
+		waitPoolEmpty(t, in.st.share)
+	}
 
 	// The link homed at the device's own instance is served there.
 	nearC := c.st.follow(nearID)

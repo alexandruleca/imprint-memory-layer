@@ -337,6 +337,9 @@ func TestPresentReplacedPresenterSendsNothing(t *testing.T) {
 	second.expectVisitors(id, 1)
 	stale := piece("first", 100)
 	first.frame(id, true, false, stale)
+	// Once the relay let the replaced device go, it has handled its piece.
+	first.conn.CloseNow()
+	st.waitAnnounced(id, 1)
 	fresh := piece("second", 100)
 	second.frame(id, true, false, fresh)
 	v.expectPiece(true, false, fresh)

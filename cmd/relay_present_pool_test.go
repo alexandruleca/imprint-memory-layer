@@ -125,6 +125,13 @@ func TestPresentPoolBoundsStreamsToALinksHome(t *testing.T) {
 			up.fresh, up.held, p.held.Load())
 	}
 	up.send(make([]byte, 100<<10))
+	st.share.presentUpstream = 150 << 10 // the next piece overflows the stream's queue
+	up.send(make([]byte, 100<<10))
+	if !up.fresh || up.held != 0 || p.held.Load() != 0 {
+		t.Fatalf("stream fresh %v holding %d, pool %d; want an overflowed stream to start over holding nothing",
+			up.fresh, up.held, p.held.Load())
+	}
+	up.send(make([]byte, 100<<10))
 	up.end(presentStopped)
 	if p.held.Load() != 0 {
 		t.Fatalf("an ended stream still holds %d of the pool", p.held.Load())
@@ -152,6 +159,65 @@ func TestPresentPoolGetsBackWhatALeavingVisitorHeld(t *testing.T) {
 	for deadline := time.Now().Add(testtime.Slack(10 * time.Second)); pool.held.Load() != 0; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the pool still holds %d once the visitor left", pool.held.Load())
+		}
+	}
+}
+
+// A piece fanned out to many visitors is held in the pool once: twenty
+// visitors who stall on one link hold it to the pieces' own bytes, so none
+// of them is cut while each stays within its own queue, and what they took
+// goes back to the pool.
+func TestPresentPoolHoldsAPieceSharedByVisitorsOnce(t *testing.T) {
+	st := newShareTest(t, shareTestHost)
+	pool := st.share.presentPool
+	pool.limit = 4 << 20 // 4 pieces of 600 KiB fit once, not once per visitor
+	d, id := st.presenting("pool shared")
+	const visitors = 20
+	var vs []*testVisitor
+	for range visitors {
+		vs = append(vs, st.followWith(id, 16<<10)) // reads nothing until it is asked
+	}
+	st.waitFollowers(id, visitors)
+	big := piece("shared", 600<<10)
+	for i := range 4 {
+		d.frame(id, i == 0, i < 3, big)
+	}
+	// Once the last three pieces wait in every queue, everyone reads:
+	// sockets left stalled for long are slow to wake.
+	for deadline := time.Now().Add(testtime.Slack(10 * time.Second)); pool.held.Load() < 3*600<<10; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the pool holds only %d", pool.held.Load())
+		}
+	}
+	for _, v := range vs {
+		v.reading()
+	}
+	for _, v := range vs {
+		v.expectState(true)
+		for i := range 4 {
+			v.expectPiece(i == 0, i < 3, big)
+		}
+	}
+	waitPoolEmpty(t, st.share)
+}
+
+// A stream whose home cannot be reached drops what it held before it tries
+// again, and gives it back to the pool.
+func TestPresentPoolGetsBackWhatAStreamToAnUnreachableHomeHeld(t *testing.T) {
+	in := newShareInstance(t)
+	route := &presentRoute{s: in.st.share, link: "pool unreachable"}
+	up := newPresentUpstream(route, "127.0.0.1:1")
+	t.Cleanup(func() { up.end(presentStopped) })
+	up.send(make([]byte, 100<<10))
+	waitPoolEmpty(t, in.st.share)
+}
+
+// waitPoolEmpty waits until nothing of s's Presentations holds its pool.
+func waitPoolEmpty(t *testing.T, s *shareRelay) {
+	t.Helper()
+	for deadline := time.Now().Add(testtime.Slack(10 * time.Second)); s.presentPool.held.Load() != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the pool still holds %d", s.presentPool.held.Load())
 		}
 	}
 }
