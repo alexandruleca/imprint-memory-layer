@@ -1,25 +1,29 @@
 ---
 title: ADR 0422 — Imprint's git reads a repository's own settings only from a private copy
-description: Every git command Imprint runs in a project takes the repository's own settings from a copy Imprint makes from one read, holding only settings that describe the repository's data, in a folder of Imprint's own that git uses as the repository's common git folder; no git process of the command opens the repository's settings files, so a program they gain while it runs cannot start, and the person's own settings apply as before.
+description: Every git command Imprint runs in a repository that could start a program takes the repository's own settings from a copy Imprint makes from one read, holding only settings that describe the repository's data, in a folder of Imprint's own that git uses as the repository's common git folder; no git process of the command opens the repository's settings files, so a program they gain while it runs cannot start. Imprint first checks each git it uses this way and refuses these commands with one that fails, and a folder that holds anything else after a command is kept and the command fails.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-13
-- Related: [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md) (merge drivers, filters and diff programs replaced from a read before each command; this record would amend it), [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) (signing, pack and alternate refs programs replaced from that read; this record would amend it), [ADR 0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md) (hooks that settings define), [ADR 0398](0398-imprints-git-uses-the-persons-network-credential-programs.md) (network credential programs, passed whatever the settings hold), [ADR 0395](0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md) (the merge repository, whose settings are Imprint's own), [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) (Codex cannot write the git folder), [threat model](../threat-model.md)
+- Amends:
+  - [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md) — the repository's own settings reach Imprint's commands only through a private copy, so a merge driver, filter or diff program they define never runs, whenever it was written; the replacements by name stay as a second guard
+  - [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) — signing, pack and alternate refs programs the repository's own settings name never reach the command either, and a partial clone fetches what it lacks with git's own upload program instead of not at all
+- Related: [ADR 0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md) (hooks that settings define), [ADR 0398](0398-imprints-git-uses-the-persons-network-credential-programs.md) (network credential programs, passed whatever the settings hold), [ADR 0424](0424-imprints-git-takes-the-ssh-and-askpass-programs-in-gits-own-order.md) (the SSH and askpass programs in git's own order), [ADR 0395](0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md) (the merge repository), [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) (Codex cannot write the git folder), [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md) (symptoms on the strip and in Needs you), [threat model](../threat-model.md), [worktrees](../dispatcher/worktrees.md)
 
 ## Context
 
 Imprint's own git runs outside every client's sandbox: it makes worktrees, takes a base into a Task's branch, fetches, pushes, and merges for Deploy and Land.
 [ADRs 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md), [0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) and [0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md) keep the programs a repository's own settings name out of it.
-For settings whose names the repository chooses freely (merge drivers, filters, diff programs, git-lfs extensions and custom transfers, hooks the settings define), Imprint reads the settings and then runs git with each name it saw replaced or switched off.
-For other settings it replaces only what that read showed: signing programs, the program at the other end of a fetch or push, the alternate refs command, and whether a missing object may be fetched.
+For settings whose names the repository chooses freely (merge drivers, filters, diff programs, git-lfs extensions and custom transfers, hooks the settings define), Imprint read the settings and then ran git with each name it saw replaced or switched off.
+For other settings it replaced only what that read showed: signing programs, the program at the other end of a fetch or push, the alternate refs command, and whether a missing object may be fetched.
 git reads the settings again when it starts, and every git it starts reads them once more.
-A program named in a setting written after Imprint's read and before a git process's own read is not replaced, and runs.
+A program named in a setting written after Imprint's read and before a git process's own read was not replaced, and ran.
 
 The writer is anything that can write the repository's git folder while Imprint's command runs: a session whose client's sandbox lets it, or a process a session left behind.
 Codex cannot ([ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md)); a Claude Code session is dispatched with a per-action check and no OS sandbox.
 An independent review on 2026-12-05 found this window for the ssh command, closed since by passing it whatever the settings hold ([ADR 0398](0398-imprints-git-uses-the-persons-network-credential-programs.md)), and recorded it for drivers, filters and signing programs (T-qevrw).
-On 2026-12-13 a filter written during the window ran through Imprint's current git helper.
+On 2026-12-13 a filter written during the window ran through Imprint's git helper.
+A review of T-tr0vz found a second gap in the same read: on a git that ignores `GIT_NO_LAZY_FETCH` (every git before 2.45.0 but the May 2024 security releases), a command that reads the settings and needs a missing object fetched it with the upload program the repository's settings name.
 
 **Where git takes settings from** (git 2.53 on Linux, and git's documentation):
 - *system*: `$(prefix)/etc/gitconfig`, or `GIT_CONFIG_SYSTEM`, skipped with `GIT_CONFIG_NOSYSTEM`;
@@ -46,40 +50,46 @@ These are what a session that can write the git folder controls.
 - Content in the tree (`.gitattributes`, `.gitmodules`), as [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md) handles it.
 
 **A private settings folder for each command.**
-Before a git command it runs in a project, other than the reads that start no program (`_SAFE` in [`git_isolation.py`](../../imprint/git_isolation.py)), Imprint reads the repository's settings once, where the command will run, as it already does.
-From that read it makes a folder of its own in Imprint's data, beside the merge repository ([ADR 0395](0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md)), inside the distribution for a project in WSL, holding:
+Before a git command it runs in a repository, other than the reads that start no program (`_SAFE` in [`git_isolation.py`](../../imprint/git_isolation.py)) and a clone or init, Imprint reads the repository's settings once, where the command will run, as it already did.
+From that read it makes a folder of its own ([`git_private.py`](../../imprint/git_private.py)) under `git-settings` in Imprint's data folder, or under `~/.imprint/git-settings` inside the distribution for a project in WSL, holding:
 - `config`: the local and worktree entries of that read, with includes already resolved and none carried, limited to an allow-list of settings that describe the repository's data and the person's choices for it.
-  - The allow-list covers the repository format and `extensions.*` (with `worktreeConfig` off, as the worktree's entries are in the copy), the `core` settings for line endings, file modes, case, links, sparse checkout and the index, the remotes' URLs, refspecs, promisor and partial clone filter, `branch.<name>.*`, the identity, the signing key and whether to sign, `merge` and `diff` settings that name no program, and the git-lfs server's URL and access.
-  - Nothing that names a program, a hook, a credential or a file to include is on it.
-  - When the read shows a git-lfs extension or custom transfer in the repository's settings, the copy replaces the git-lfs filter, as [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md) does.
-- Imprint's own settings: no automatic gc or maintenance and no rerere.
-- Copies of the repository's `info/attributes` and `info/exclude`, as read then.
+  - The allow-list covers the repository format and `extensions.*` (with `worktreeConfig` left out, as the worktree's entries are in the copy), the `core` settings for line endings, file modes, case, links, sparse checkout and the index, the remotes' URLs, refspecs, promisor and partial clone filter, the identity, the signing key and whether to sign, `merge`, `diff`, `fetch` and `push` settings that name no program, `http` settings but its cookie file, URL rewrites, and the git-lfs server's URL and access.
+  - Nothing that names a program, a hook, a credential or a file to include is on it, and neither are a branch's upstream settings: Imprint's commands name what they fetch, merge and push.
+- Imprint's own settings: no automatic gc or maintenance, no rerere, and no upstream for a branch a command makes, which would be a settings write; and, for a promisor remote with no partial clone filter, the one git's own fetch of a missing object would write.
+- Copies of the repository's `info/attributes` and `info/exclude`.
 - An empty `refs` folder, which git needs to take the folder as a git folder.
-- Links to the repository's `worktrees` and `lfs` folders, made after their targets, and, in a shallow clone, to its `shallow` file.
+- Links to the repository's `worktrees` folder and, when it has git-lfs objects or a git-lfs filter is set, its `lfs` folder, made after their targets, and, in a shallow clone, to its `shallow` file.
 
 git then runs with `GIT_COMMON_DIR` naming that folder and `GIT_OBJECT_DIRECTORY` naming the repository's object store.
 Every git and every program the command starts inherits both, git-lfs included.
+On this machine Imprint's own process makes the folder; inside a WSL distribution a POSIX shell script makes it in the same `wsl.exe` call that runs git, and the copy reaches it through `WSLENV`, not the command line.
 
 **Why it holds.** No git process of the command opens the repository's settings files, whatever they gain while it runs.
-A program the repository's own settings name never reaches the command, so none needs replacing by name.
+A program the repository's own settings name never reaches the command.
+The replacements by name of [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md) and [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) are still made from the same read, as a second guard; the gate on fetching a missing object is not, since git's own upload program serves that fetch.
 
 **Where refs go.** git writes refs in the repository the git folder belongs to, by the git folder's own link to it, not in `GIT_COMMON_DIR`.
-git does not document this, so the folder is made read-only once filled: a write git would make there (a ref, `packed-refs`, a settings write) fails rather than diverges.
-Where a folder cannot be made read-only (Windows), Imprint checks after the command that nothing was added, and fails the operation if something was.
-The folder is removed after the command.
+git does not document this, so three things make a change in it fail closed:
+- **A check of each git before its first use.** For each git, by its resolved path and `git --version` and the WSL distribution it runs in, Imprint first runs it in a throwaway repository: under a private folder it writes a loose ref, packs refs, deletes the packed ref, checks out a file whose filter the repository's settings define only after the copy was made, adds a linked worktree, commits in it, and fetches from a path remote.
+  The check passes only when every ref change shows in the repository, the new worktree's HEAD is the repository's when the folder is gone, the filter does not run, and the folder holds nothing new after each step.
+  A pass is kept while the server runs; a failure is remembered for five minutes and then checked again, never kept as a pass.
+  With a git that failed, Imprint runs none of the commands that read the repository's settings, and its error names that git's version, path and distribution.
+  There is no fallback to reading and replacing names.
+  The failure is a symptom on the Dispatcher's strip and status and in Needs you ([ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)) until a git passes there; no Mend session takes it, since none can change git.
+- **A read-only folder.** On Linux, macOS and inside WSL the folder and its files are read-only while git runs: a write git would make there (a ref, `packed-refs`, a settings write) fails rather than diverges.
+- **A check after every command.** After each command the folder must hold exactly what Imprint put there: the same names, the same file contents and the same link targets, with `refs/` empty and no `packed-refs`.
+  When it does, the folder is removed; so it is when only the link to the `worktrees` folder is gone and that folder is empty, since git removes that folder once it empties it, and Git for Windows removes the link there instead.
+  When it does not, the folder is kept where it is, the command fails even when git succeeded, its error names the folder and what changed, and the kept folder is a symptom until the person deletes it.
+  On Windows, where a folder cannot be made read-only, this check is what stops a divergence.
 
-**Where.** The Dispatcher's and Deploy's git ([`dispatch/git.py`](../../imprint/dispatch/git.py)), the worktrees they make ([`dispatch/worktrees.py`](../../imprint/dispatch/worktrees.py)), and the landing script ([`adr_landing.py`](../../imprint/adr_landing.py)).
-A push to a repository on this machine runs that repository's receive-pack with a folder made the same way from that repository's settings, which Imprint already reads ([ADR 0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md)).
-The merge repository already reads only Imprint's settings, and the upload-pack that serves its fetch has the programs a repository's settings could name for it fixed on its command line ([ADR 0395](0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md)).
-
-**What it replaces.** The replacements by name of [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md) and [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) for the repository's own settings: merge drivers, filters, diff programs, signing programs, pack programs, the alternate refs command, and the gate on fetching a missing object.
-What also reaches the person's settings stays: hooks off by event and by name ([ADR 0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md)), the network credential programs ([ADR 0398](0398-imprints-git-uses-the-persons-network-credential-programs.md)) and the protocol list ([ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md)).
+**Where.** The Dispatcher's and Deploy's git ([`dispatch/git.py`](../../imprint/dispatch/git.py)), the worktrees they make ([`dispatch/worktrees.py`](../../imprint/dispatch/worktrees.py)), the merge repository ([ADR 0395](0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md)), whose settings are Imprint's own and are copied the same way, and the landing script ([`adr_landing.py`](../../imprint/adr_landing.py)), standalone or run by Deploy.
+The reads git makes for Imprint before a merge (the submodule names of [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md)) run in the same folder.
 
 ## Rejected alternatives
 
 - **Keep reading the settings before each command and replacing what the read shows.**
   The window lasts as long as the command: a traced fetch's own git opened the repository's settings file three times, and a git it started opened it again.
-  A filter written during the window ran through Imprint's current helper.
+  A filter and a merge driver written during the window ran in every command a test gave them, and on a git ignoring `GIT_NO_LAZY_FETCH` reads ran the repository's upload program.
 - **Pass a replacement for every name, unconditionally.**
   git's environment settings name keys, not patterns, and these names are open-ended.
   Settings with fixed names can be passed unconditionally (signing programs, the alternate refs command, the pack programs as options, a protocol list without local paths for lazy fetches), but that leaves drivers, filters, diff programs, git-lfs's program settings and hooks the settings define.
@@ -96,6 +106,13 @@ What also reaches the person's settings stays: hooks off by event and by name ([
   Links for refs are unneeded, since git writes refs in the repository anyway.
   On Windows a link to a file such as `packed-refs` needs the symlink privilege, which was refused without it, while links to folders (junctions) need none.
   A link to an entry that does not exist yet makes git fail, as `worktree add` did until the `worktrees` folder existed, so only the few folders that must be shared are linked, after their targets.
+- **Rely on the read-only folder alone, without a check of each git.**
+  A git that wrote refs where `GIT_COMMON_DIR` says would fail every command that writes a ref with an error about a folder the person never made, and on Windows only the check after the command would stop it.
+  The person chose a check that fails closed and names the git.
+- **Fall back to reading and replacing names when a git fails the check.**
+  That brings the window back on exactly the git that behaves unexpectedly.
+- **Remove the folder after every command, whatever it holds.**
+  A ref or file git wrote there would be lost without a word.
 - **Keep sessions from writing the settings, as [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) does for Codex.**
   A Claude Code session is dispatched with a per-action check and no OS sandbox, so Imprint cannot keep a file from it, and interactive sessions and processes a session left behind are not covered.
   It stays worth having as defence in depth, client by client.
@@ -104,52 +121,66 @@ What also reaches the person's settings stays: hooks off by event and by name ([
 
 ## Consequences
 
-- A program a repository's own settings define never runs in Imprint's git, whenever it is written: before, during or after Imprint's read.
-- A partial clone whose settings name an upload program fetches what it lacks in Imprint's merges and checkouts again, with git's own upload program, where [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) turned that fetch off.
+- A program a repository's own settings define never runs in Imprint's commands that read the settings, whenever it is written: before, during or after Imprint's read.
+- A partial clone whose settings name an upload program fetches what it lacks in Imprint's merges and checkouts with git's own upload program, where [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) turned that fetch off; on a git that ignores `GIT_NO_LAZY_FETCH`, the repository's program does not run either.
+- git's own fetch of a missing object records its filter (`blob:none`) in the settings of a promisor remote that has none, a write into the folder; the copy names that filter for such a remote, as the fetch would, so Imprint's fetches from it ask for no blobs, as git's do once it has fetched a missing object.
 - The person's settings apply as before, their includes conditional on the git folder or the branch included.
 - A repository setting outside the allow-list does not apply in Imprint's commands, which behave as git does without it.
   Settings that name programs, hooks, credentials, ssh or askpass already did not ([ADRs 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md), [0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md), [0398](0398-imprints-git-uses-the-persons-network-credential-programs.md)).
-- `info/attributes` and `info/exclude` apply as they were at the read.
+- `info/attributes` and `info/exclude` apply as they were when the folder was made.
 - A remote defined only in the older `remotes/` or `branches/` files is unknown to Imprint's git.
 - rerere does not replay recorded resolutions in Imprint's merges.
-- Programs the person's settings start (their filters, credential helper, signing program) see Imprint's folder as the repository's common git folder; one that looks for files there finds Imprint's copies.
+- Programs the person's settings start (their filters, credential helper, signing program) see Imprint's folder as the repository's common git folder; one that looks for files there finds Imprint's copies, and one that writes there makes the command fail and the folder stay.
 - On Windows without the symlink privilege, Imprint's git does not work in a shallow clone, whose `shallow` file it cannot link.
-- Each command costs a folder made and removed; the settings read it is made from already happens.
+- For a project in WSL, a copy too large for one Windows environment variable (about 22 KB of settings) is refused.
+- Each command costs a folder made, checked and removed: about a millisecond on Linux, and 30 to 70 ms for a read and about 150 ms for a checkout through WSL from Windows, where each `wsl.exe` call costs about 140 ms.
+  The check of a git runs once per server: 0.15 s on Linux, about 6 s for a WSL distribution from Windows, on the first command there.
+- A folder of a command the server was killed during stays under `git-settings`, read-only on POSIX.
 - **Migration:** none.
 - **Rollback:** an earlier release reads the repository's settings again and replaces programs by name.
 
 ## Residual limitations
 
 - The copy holds what the read saw: an allow-listed setting written before or during the read applies, such as a remote's URL, which the protocol list still limits ([ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md)), or a signing key, which only the person's own program uses.
-- The reads that start no program, and the upload-pack that serves the merge repository's fetch, still read the repository's settings directly; what they could start is fixed whatever the settings hold.
-- The design relies on git writing refs by the git folder's own link rather than by `GIT_COMMON_DIR`, which git does not document; the read-only folder, or the check after the command on Windows, turns a change in that behaviour into a failed operation, never into refs silently written elsewhere.
+- The reads that start no program still read the repository's settings directly; what they could start is fixed whatever the settings hold, and they may reach no transport.
+- A push to a repository on this machine runs that repository's receive-pack with its own settings, as [ADR 0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md) describes: a hook those settings define under a name they gain after Imprint's read can run there (any new name on git 2.54, a name that is an event's on git 2.55 and later).
+  The upload-pack that serves the merge repository's fetch reads the project's settings too, with every program they could name for it fixed on its command line ([ADR 0395](0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md)).
+- The design relies on git writing refs by the git folder's own link rather than by `GIT_COMMON_DIR`, which git does not document; the check of each git, the read-only folder and the check after each command turn a change in that behaviour into refused or failed commands, never into refs silently written elsewhere.
 - Content in the tree still picks among the person's own programs ([ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md)), and git-lfs reads the tree's `.lfsconfig`.
-- A session whose client has no OS sandbox can write wherever the person can, Imprint's folder included ([threat model](../threat-model.md)).
+- A session whose client has no OS sandbox can write wherever the person can, Imprint's folder included ([threat model](../threat-model.md)); the check after the command then fails the command.
 
 ## Invalidation conditions
 
-- If git starts writing refs where `GIT_COMMON_DIR` says, every command that writes a ref fails on the read-only folder; then link the repository's `refs`, `logs` and `packed-refs` where file links can be made, or run ref writes without the folder.
+- If git starts writing refs where `GIT_COMMON_DIR` says, the check of that git fails and Imprint's git stops there; then link the repository's `refs`, `logs` and `packed-refs` where file links can be made, or run ref writes without the folder.
 - If git gains a documented way to skip the repository's own settings files, use it instead of the folder.
 - If git starts reading another file of the repository's git folder that can name a program, from outside `GIT_COMMON_DIR` and the per-worktree git folder, isolate it too.
 - If git-lfs stops keeping its objects through the common git folder's `lfs` folder, re-check its storage under the folder before relying on it.
 - If every client Imprint dispatches, and every interactive session, keeps the repository's git folder read-only, the folder becomes defence in depth and its costs can be weighed again.
+- If a local push target's receive-pack matters as a way in, give it a private folder made from its own settings the same way.
 
 ## Validation
 
-On 2026-12-13, in WSL on Linux x64 with git 2.53.0, and with Git for Windows 2.56.0 started from WSL, in throwaway repositories with their own system and global settings files.
-The folder was built by prototype scripts; Imprint's code does not make it yet.
+On 2026-12-13, in WSL on Linux x64 with git 2.53.0, and with Git for Windows 2.56.0, in throwaway repositories with their own system and global settings files.
 
 - Settings sources: a listing by scope and origin showed the sources above and their order; with `GIT_CONFIG_NOSYSTEM` and `GIT_CONFIG_GLOBAL` set, the local and worktree entries were still read; `GIT_CONFIG` did not change what an alias lookup read.
 - Reads per command: a traced fetch from a path remote opened the repository's settings file three times in git itself, and again in a git it started.
-- The window, while the repository's settings were being rewritten throughout: through Imprint's current helper (origin/dev at 36504dd0) a filter they defined ran in some checkouts; through a private git folder (40 checkouts) and through the private settings folder (60), in none.
-  The person's global filter still ran through the folder.
-- Under the folder, on Linux:
-  - loose and packed refs, a deleted packed branch, `pack-refs`, a fetch, `update-ref`, a commit in a linked worktree, and a reftable repository's refs were all written in the repository, and the folder held nothing new;
-  - `worktree add` worked with the `worktrees` link and wrote a relative link to the repository;
-  - a conflicting merge in a linked worktree left the merge for that worktree's own git;
-  - status honoured the copied `info/exclude`;
-  - a partial clone fetched a missing object, and a fetch from a path remote ran; the upload program the repository's settings named ran in neither, and ran without the folder;
-  - the person's `includeIf "gitdir:…"` settings applied in the main checkout and a linked worktree, and an `"onbranch:…"` one in a linked worktree on that branch;
-  - with the folder read-only, a fetch, `worktree add`, a commit, a conflicting merge and its abort, ref updates and deletes, `pack-refs` and an automatic gc succeeded, as did the partial clone's fetches, and a settings write there failed.
-- Under the folder, with Git for Windows 2.56: a hook the repository's settings defined and a filter they defined both ran with plain git and neither ran under the folder; refs and a new worktree went into the repository; links to folders (junctions) were made without privilege, and a link to a file was refused.
-- Not exercised: macOS, git-lfs (not installed here), git 2.54 and 2.55, the check after a command on Windows, a local push target's receive-pack, and Imprint's own code.
+- The window, deterministically: [`tests/test_dispatch_git_settings_race.py`](../../tests/test_dispatch_git_settings_race.py) writes a program into the repository's settings right after Imprint's read of them.
+  Against origin/dev at 37640d9f, the filter ran in 5 of 5 checkouts through the Dispatcher's git and 5 of 5 through the landing script's, a merge driver in 5 of 5 merges, and, with git made to ignore `GIT_NO_LAZY_FETCH` as such a git does, the repository's upload program ran for `cat-file commit` once and for `show` and `log -1` three times each, through both.
+  With this record, none ran.
+- [`tests/test_git_private.py`](../../tests/test_git_private.py) on Linux:
+  - the copy keeps the allow-listed settings and none that name a program, and git reads its values back byte for byte;
+  - a command's folder is gone afterwards, and a conflicting merge is left for the session's git;
+  - the check of a git runs once and its pass is kept; a git made to write its refs in the private folder fails the check at the loose ref, every command then refuses with an error naming its version and path, nothing runs another way, the failure shows as a symptom in Needs you that Mend does not take, and a git that passes clears it;
+  - a folder a person's filter wrote into is kept, the command fails naming it and what changed, and the symptom shows until the folder is deleted;
+  - the person's `includeIf "gitdir:…"` and `"onbranch:…"` settings and a filter of theirs apply in the main checkout and in a linked worktree;
+  - a worktree made through `worktrees.add` belongs to the repository when plain git opens it;
+  - a partial clone whose settings name an upload program merges, fetching what it lacks with git's own, and one whose promisor remote has no filter recorded checks out what it lacks and leaves its folder as it was made;
+  - the shell script a WSL distribution runs, run here, reads only the copy, leaves nothing, keeps a changed folder and says where, and runs nothing with a git other than the one checked; a WSL command line carries the copy through `WSLENV`, not in its arguments.
+- On Windows with Git for Windows 2.56.0, natively, those tests but the ones that need a POSIX shell, the race tests and the suites below pass (172 tests).
+  Two findings came from that run: there git wrote a missing promisor filter into the folder rather than failing, now named in the copy, and removed the link to an emptied `worktrees` folder, now accepted; both are tested on every platform.
+- Through WSL from Windows (Windows Python driving git 2.53.0 in a distribution): a filter written into the repository's settings right after Imprint's read ran in 3 of 3 checkouts through each of the Dispatcher's and landing's git before this record and in none with it; a linked worktree, a commit in it, a conflicting merge left for the session, a fetch from a path remote and a landing read worked and left no folder; a folder a person's filter wrote into was kept, named in the error, and shown as a symptom.
+  Medians of 21 commands, before and after: `cat-file blob` 275–280 and 336–347 ms, `status` 280–287 and 314–349 ms, a file's checkout 663–719 and 826–867 ms.
+  One landing read in one run failed with an error of `wsl.exe` itself and passed when run again.
+- The suites of the Dispatcher's and landing's git ([ADRs 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md), [0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md), [0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md)) pass on Linux; three of their checks that git's own command runs a program now use plain git, as Imprint's commands no longer run it.
+- Cost on Linux, median of 60 commands in a 200-file repository, before and after: `cat-file blob` 4.5–5.0 and 5.6–6.2 ms, a file's checkout 13.6 and 14.5–15.1 ms, `status` the same within noise; the first command, with the check, took 0.16 s.
+- Not exercised: macOS, git-lfs (not installed here), git 2.54 and 2.55, a real git that ignores `GIT_NO_LAZY_FETCH` (simulated by removing the variable), a shallow clone, and a git that fails the check for a reason of its own.
