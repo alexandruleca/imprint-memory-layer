@@ -249,12 +249,24 @@ On `/_share`:
 
 - It opens each `presence` with the presence key and keeps the message only if it opens, is a JSON object with a known `k` and valid fields, and comes within the limits above; it keeps the first of messages that come faster and drops the rest.
   It names a visitor by the relay's `from`, never by anything inside the message.
+  - Each limit counts per visitor within any window of its length: 10 `pointer` within any second, one `ping` within any 2 seconds, one `where` within any 300 ms.
+  - A `hello` is kept at most twice within any second: it carries the visitor's whole state and comes again every 10 seconds, so a dropped one is made good by the next.
+  - Fields a message does not name are left out, not refused, so a newer viewer's messages still count.
+  - A `pointer` with an `at` from a visitor whose latest `hello` says `hidden` or `touch` is dropped, and so is the `where` of a visitor who follows.
 - Its roster is per Presentation. A visitor joins with their first valid `hello` and leaves on `gone`, after 30 seconds without a message, or when the Presentation ends. It holds at most the link's visitor cap.
+  - The 30 seconds count from the last message the device kept.
+  - The link's visitor cap is the relay's `--presentation-visitors`, which the device is not told: it holds 50 visitors, or as many as the relay's latest `visitors` count when that is more, never more than 4096, the most a relay takes.
 - It shows a name trimmed, without control characters and cut to 60 characters.
   A visitor without one is `Visitor N`, numbered by the order of their first `hello` in the Presentation, from 1, never reused.
   A name equal to the person's display name, ignoring case, is shown with ` (visitor)` after it.
+  - The person's display name is the `name` of the `meta` in the latest key batch the dashboard posted, and before one the `share.presenter_name` setting the dashboard takes it from.
+    Invisible format characters, such as a zero-width space, do not keep a name apart from it.
+  - A visitor who went quiet and speaks again on the same connection keeps their number.
 - It adds the events below to its stream, in batches of their own at most 10 times a second, and appends the current `presence` and `pointers` to every key batch it seals, after the dashboard's events.
   None of them is in what the dashboard posts, so a Demo, which keeps the dashboard's batches, never holds a visitor's presence.
+  - A key batch carries both even when nobody is there: `visitors` and `p` are then empty.
+  - `pointers` gives `null` for a visitor whose shown pointer left: on `pointer` `null`, a `hello` with `hidden` or `touch`, or their leaving.
+  - The `t` of `presence` and `pointers` is when the device sends them, of `ping` when it took the visitor's message, and of `follow` when the person asked.
 
 | `k` | Fields | Meaning |
 | --- | --- | --- |
@@ -286,6 +298,10 @@ A visitor's `where` and `touch` go to the dashboard alone, never to other visito
 | --- | --- |
 | `GET …/present/events` | Also `{"type":"presence","visitors":[{id, name, following, hidden, touch, where}]}` on each change (`where` is `{page, heading}` or `null`), `{"type":"pointers","p":[{id, at}]}` at most 10 times a second, and `{"type":"ping","id":N,"at":{…}}` |
 | `POST /api/artifacts/{artifact}/links/{link}/present/follow` | 204, after which the device adds a `follow` event; 409 when the link is not being presented; 429 within 5 seconds of the last one |
+
+The stream's `presence`, `pointers` and `ping` go out when the device sends its own batch to visitors, at most 10 times a second.
+Once any visitor has joined the Presentation, a stream that opens starts with the current `presence` and, when any pointer is shown, `pointers`, after the `visitors` count, so a dashboard that opens its stream again knows who is there.
+The 5 seconds of `follow` count from the last request answered 204.
 
 **Go to** is the dashboard's own: for a visitor whose `where.page` is another page of the Version, the dashboard opens that page in its frame, and the visitors who follow come along; then it scrolls the visitor's spot into view.
 The messages the dashboard and the viewer exchange with their frames for presence (finding a spot's place, the visitor's pointer in their own copy and the replica) are documented with the bridge in *The presented page* and with the replica in *The visitor's replica* by the parts that add them.

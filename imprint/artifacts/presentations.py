@@ -19,6 +19,15 @@ provider reads it revoked (it keeps answering a revoked link with 410 for a
 day, so it does not withdraw it yet), when the provider withdraws it, or
 when the relay says its operator took it down. Everything here runs on the
 dashboard server's event loop, beside the share provider.
+
+Visitors' presence (ADR 0425) comes the same way: the relay forwards each
+visitor's sealed presence message with the number of their connection, and
+the Presentation's roster (``presence``) keeps what opens and is within its
+limits. What changed goes to visitors in sealed batches of the device's own,
+at most every ``presence.FLUSH`` seconds, and to the dashboard's event
+stream; every key batch the dashboard posts gets the current roster and
+pointers after its events. Only what is sealed changes: the batches the
+dashboard posts, which a Demo keeps (ADR 0419), never hold any of it.
 """
 
 from __future__ import annotations
@@ -31,7 +40,8 @@ import time
 
 import websockets
 
-from . import present_seal, visitor_comments
+from .. import config_schema
+from . import presence, present_seal, visitor_comments
 from .bundle import unb64
 
 log = logging.getLogger(__name__)
@@ -49,6 +59,11 @@ class Refused(Exception):
     """The link cannot be presented now, or is not being presented: 409."""
 
 
+class TooSoon(Exception):
+    """The person asked everyone to follow within FOLLOW_EVERY seconds of
+    the last time: 429."""
+
+
 _presentations: dict[str, 'Presentation'] = {}
 _loop: asyncio.AbstractEventLoop | None = None
 # Sends that outlive the call that started them; the loop keeps only weak
@@ -62,17 +77,39 @@ def _later(coroutine) -> None:
     task.add_done_callback(_background.discard)
 
 
+def _millis() -> int:
+    """Now in Unix milliseconds, as a Presentation event's ``t``."""
+    return int(time.time() * 1000)
+
+
+def _presenter_name() -> str:
+    """The person's display name as the dashboard shows it to visitors
+    (``share.presenter_name``), until a key batch's ``meta`` says it."""
+    try:
+        return str(config_schema.resolve('share.presenter_name')[0] or '')
+    except Exception:  # an unreadable config.json names nobody; meta still will
+        log.warning('The presenter\'s name could not be read', exc_info=True)
+        return ''
+
+
 class Presentation:
     """One link's Presentation: its sealing, the provider that carries it,
     and the dashboard's listeners."""
 
-    def __init__(self, item: dict, provider):
+    def __init__(self, item: dict, provider, person: str = ''):
         self.link, self.artifact, self.workspace = item['link'], item['artifact'], item['workspace']
         self.proof = item['proof']
         # Wall-clock time; a link's expiry never changes.
         self.expires = item.get('expires_at', math.inf)
         self.provider = provider
-        self.sealer = present_seal.Sealer(unb64(item['key']), self.link)
+        link_key = unb64(item['key'])
+        self.sealer = present_seal.Sealer(link_key, self.link)
+        # Visitors' presence (ADR 0425): their messages' key, the roster, and
+        # the task that sends what changed and lets the silent go.
+        self.presence_key = presence.key_of(link_key)
+        self.roster = presence.Roster(person)
+        self._stir = asyncio.Event()
+        self._presence: asyncio.Task | None = None
         # The dashboard's last sign while no event stream is open: a post,
         # or its last stream closing (monotonic).
         self.seen = time.monotonic()
@@ -116,25 +153,97 @@ class Presentation:
             await self.provider._send({'type': 'present', 'link': self.link})
 
     async def send(self, key: bool, events: list) -> None:
-        """Seal one batch and send its pieces in order. Pieces that cannot
-        go out now are dropped: their counters are spent, so no nonce
-        repeats, and the relay's visitors follow from the next key batch."""
+        """Seal one batch the dashboard posted and send its pieces in order;
+        a key batch carries the current roster and pointers after its
+        events. ``events`` itself is left as it came."""
         async with self.lock:
             if self.ended:
                 return
-            pieces = await asyncio.to_thread(
-                lambda: self.sealer.seal_deflated(present_seal.deflate({'events': events})))
-            ws = self.provider._ws
-            if ws is None or ws is not self.socket:
+            if key:
+                first = events[0] if events else None
+                if isinstance(first, dict) and first.get('k') == 'meta' and isinstance(first.get('name'), str):
+                    self.roster.set_person(first['name'])
+                    self._stir.set()
+                events = [*events, *self.roster.key_events(_millis())]
+            await self._seal_send(key, events)
+
+    async def _seal_send(self, key: bool, events: list) -> None:
+        """Seal one batch and send its pieces in order, holding the lock.
+        Pieces that cannot go out now are dropped: their counters are spent,
+        so no nonce repeats, and the relay's visitors follow from the next
+        key batch."""
+        if self.provider._ws is None or self.provider._ws is not self.socket:
+            return  # nothing could go out: no counter is spent
+        pieces = await asyncio.to_thread(
+            lambda: self.sealer.seal_deflated(present_seal.deflate({'events': events})))
+        ws = self.provider._ws
+        if ws is None or ws is not self.socket:
+            return
+        for at, piece in enumerate(pieces):
+            if self.ended or self.provider._ws is not ws:
                 return
-            for at, piece in enumerate(pieces):
-                if self.ended or self.provider._ws is not ws:
-                    return
-                try:
-                    await self.provider._send({'type': 'frame', 'link': self.link, 'key': key and at == 0,
-                                               'more': at < len(pieces) - 1, 'data': piece})
-                except (OSError, websockets.exceptions.WebSocketException):
-                    return
+            try:
+                await self.provider._send({'type': 'frame', 'link': self.link, 'key': key and at == 0,
+                                           'more': at < len(pieces) - 1, 'data': piece})
+            except (OSError, websockets.exceptions.WebSocketException):
+                return
+
+    # ── Presence (ADR 0425) ──
+
+    def heard(self, sender: int, data) -> None:
+        """A visitor's sealed presence message, which the relay forwarded
+        with ``sender``, the number of their connection: kept when it opens
+        and is within the limits, else dropped."""
+        message = presence.open_message(self.presence_key, self.link, data)
+        if message is not None and self.roster.take(sender, message, time.monotonic(), _millis()):
+            self._stir.set()
+
+    def left(self, sender: int) -> None:
+        """The relay closed the connection numbered ``sender``."""
+        self.roster.gone(sender)
+        self._stir.set()
+
+    def ask_to_follow(self) -> None:
+        if not self.roster.follow(time.monotonic(), _millis()):
+            raise TooSoon(f'Everyone was asked to follow less than {presence.FOLLOW_EVERY:g} seconds ago')
+        self._stir.set()
+
+    async def _share_presence(self) -> None:
+        """Send what changed in the roster at most every FLUSH seconds, to
+        visitors in a sealed batch of its own and to the dashboard's
+        streams, and let visitors go after SILENCE seconds without a
+        message."""
+        flushed = -math.inf
+        while not self.ended:
+            now = time.monotonic()
+            self.roster.expire(now)
+            wait = math.inf
+            if self.roster.pending():
+                wait = flushed + presence.FLUSH - now
+                if wait <= 0:
+                    flushed = now
+                    try:
+                        await self._flush()
+                    except Exception:  # a defect must not end presence for the rest of the Presentation
+                        log.exception('Presence of Public link %s could not be sent', self.link)
+                    continue
+            silence = self.roster.next_silence()
+            if silence is not None:
+                wait = min(wait, max(silence - now, 0.0))
+            self._stir.clear()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._stir.wait(), None if wait == math.inf else wait)
+
+    async def _flush(self) -> None:
+        # Under the lock, so what is sealed follows what a key batch sealed before it.
+        async with self.lock:
+            if self.ended:
+                return
+            shared, shown = self.roster.flush(_millis())
+            for event in shown:
+                self.emit(event)
+            if shared:
+                await self._seal_send(False, shared)
 
     def end(self, reason: str, *, tell_relay: bool = True) -> None:
         """End the Presentation: its listeners get ``end`` and the relay a
@@ -144,8 +253,9 @@ class Presentation:
         self.ended = reason
         if _presentations.get(self.link) is self:
             _presentations.pop(self.link)
-        if self._idle is not None and self._idle is not asyncio.current_task():
-            self._idle.cancel()
+        for task in (self._idle, self._presence):
+            if task is not None and task is not asyncio.current_task():
+                task.cancel()
         self.emit({'type': 'end', 'reason': reason})
         for queue in list(self.listeners):
             with contextlib.suppress(asyncio.QueueFull):
@@ -217,6 +327,7 @@ async def start(artifact: str, link: str) -> str:
     status, state, shown = await asyncio.to_thread(share_provider._shown, item)
     if status != 200:
         raise Refused('This link has ended')
+    person = await asyncio.to_thread(_presenter_name)
     version = next((version for version in state['versions'] if version['id'] == shown['version']), None)
     if version is not None and version.get('kind') == demos.KIND:
         # Its player replays at its own origin, which a presented page has not (ADR 0419).
@@ -228,9 +339,10 @@ async def start(artifact: str, link: str) -> str:
     if old is not None:
         # The new present starts the relay's stream over: no stop between.
         old.end(STOPPED, tell_relay=False)
-    presentation = Presentation(item, provider)
+    presentation = Presentation(item, provider, person)
     _presentations[link] = presentation
     presentation._idle = asyncio.create_task(presentation._watch())
+    presentation._presence = asyncio.create_task(presentation._share_presence())
     await presentation.present()
     return presentation.session
 
@@ -260,15 +372,24 @@ def stop(artifact: str, link: str) -> None:
         presentation.end(STOPPED)
 
 
+def follow(artifact: str, link: str) -> None:
+    """The person asks everyone who does not follow to follow: a ``follow``
+    event in the next presence batch. TooSoon within FOLLOW_EVERY seconds
+    of the last time."""
+    _running(artifact, link).ask_to_follow()
+
+
 def listen(artifact: str, link: str) -> tuple[Presentation, asyncio.Queue]:
     """A queue of the Presentation's events for one reader of its stream,
-    starting with the visitors' count when the relay gave one; None in it
-    marks the end. Until unlisten, the Presentation does not end for want
-    of posts."""
+    starting with the visitors' count when the relay gave one and, once a
+    visitor joined, the roster and the pointers shown; None in it marks the
+    end. Until unlisten, the Presentation does not end for want of posts."""
     presentation = _running(artifact, link)
     queue: asyncio.Queue = asyncio.Queue(LISTENER_QUEUE)
     if presentation.count is not None:
         queue.put_nowait({'type': 'visitors', 'count': presentation.count})
+    for event in presentation.roster.dashboard_now():
+        queue.put_nowait(event)
     presentation.listeners.add(queue)
     presentation.streams.add(queue)
     return presentation, queue
@@ -288,20 +409,29 @@ def unlisten(presentation: Presentation, queue: asyncio.Queue) -> None:
 # ── The share provider's side ──
 
 def relay_said(provider, frame: dict) -> bool:
-    """Take the relay's snapshot, visitors or ended message for a link
-    this provider presents; whether ``frame`` was one."""
+    """Take the relay's snapshot, visitors, ended, presence or gone message
+    for a link this provider presents; whether ``frame`` was one."""
     kind = frame.get('type')
-    if kind not in ('snapshot', 'visitors', 'ended'):
+    if kind not in ('snapshot', 'visitors', 'ended', 'presence', 'gone'):
         return False
     presentation = _presentations.get(frame.get('link'))
     if presentation is None or presentation.provider is not provider:
         return True
-    if kind == 'snapshot':
+    if kind in ('presence', 'gone'):
+        # A visitor is named by the relay's number for their connection alone.
+        sender = frame.get('from')
+        if type(sender) is not int or not 1 <= sender <= presence.FROM_MAX:
+            return True
+        if kind == 'gone':
+            presentation.left(sender)
+        else:
+            presentation.heard(sender, frame.get('data'))
+    elif kind == 'snapshot':
         presentation.emit({'type': 'snapshot'})
     elif kind == 'visitors':
         count = frame.get('count')
         if type(count) is int and count >= 0:
-            presentation.count = count
+            presentation.count = presentation.roster.relay_count = count
             presentation.emit({'type': 'visitors', 'count': count})
     else:
         presentation.end(LINK_ENDED)  # the operator took the link down
@@ -367,5 +497,5 @@ def visitor_commented(link: str, comment: str) -> None:
 visitor_comments.on_stored(visitor_commented)
 
 
-__all__ = ['IDLE', 'Refused', 'start', 'post', 'stop', 'listen', 'unlisten', 'relay_said', 'connected',
-           'links_read', 'withdrawing', 'provider_gone', 'visitor_commented']
+__all__ = ['IDLE', 'Refused', 'TooSoon', 'start', 'post', 'stop', 'follow', 'listen', 'unlisten', 'relay_said',
+           'connected', 'links_read', 'withdrawing', 'provider_gone', 'visitor_commented']
