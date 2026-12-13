@@ -834,10 +834,11 @@ def replace_source(records: list[dict], source: str, project: str,
                   qm.FieldCondition(key="project", match=qm.MatchValue(value=project))],
             must_not=[qm.HasIdCondition(has_id=ids)],
         )
+        stale = _scroll_points(client, coll, obsolete, _PROPAGATE_FIELDS)
         # The chunks this device recorded that the new version replaces go on
         # paired devices too; another device's chunks of its own version stay (ADR 0176).
-        _propagate(workspace, _scroll_matching(client, coll, obsolete, _PROPAGATE_FIELDS), 'own')
-        client.delete(collection_name=coll, points_selector=qm.FilterSelector(filter=obsolete), wait=True)
+        _propagate(workspace, [point.payload or {} for point in stale], 'own')
+        _forget_and_delete(client, coll, stale, workspace)
         with _cache_lock:
             _id_caches.pop(coll, None)
         if source_snapshot is not None:
@@ -1269,15 +1270,41 @@ def resolve_point_id(memory_id: str) -> str:
 
 
 # ── delete ─────────────────────────────────────────────────────
-def _scroll_matching(client, coll: str, flt, fields: list[str]) -> list[dict]:
-    """The payloads of the points a filter matches."""
+def _scroll_points(client, coll: str, flt, fields: list[str]) -> list:
+    """The points a filter matches, with ``fields`` of their payloads."""
     found, offset = [], None
     while True:
         points, offset = client.scroll(collection_name=coll, scroll_filter=flt, limit=_SCAN_BATCH, offset=offset,
                                        with_payload=fields, with_vectors=False)
-        found += [p.payload or {} for p in points]
+        found += points
         if offset is None:
             return found
+
+
+def _scroll_matching(client, coll: str, flt, fields: list[str]) -> list[dict]:
+    """The payloads of the points a filter matches."""
+    return [point.payload or {} for point in _scroll_points(client, coll, flt, fields)]
+
+
+# Points per guarded forget and delete. A store waits only 10 s for the
+# policy guard, so a large deletion takes it a batch at a time (ADR 0399).
+_DELETE_BATCH = 256
+
+
+def _forget_and_delete(client, coll: str, points: list, workspace: str | None) -> None:
+    """Delete ``points`` and the journal rows of the notes among them. Each
+    batch's forget and delete hold the policy write guard together: an
+    import rebuild between them would journal a deleted note again, and
+    ``imprint restore --notes`` would bring it back (ADR 0399). The points
+    need ``_mid`` in their payloads."""
+    from . import note_journal
+    from .workspace_policy import write_guard
+    for start in range(0, len(points), _DELETE_BATCH):
+        batch = points[start:start + _DELETE_BATCH]
+        with write_guard([], workspace):
+            note_journal.forget([(point.payload or {}).get('_mid', '') for point in batch], workspace)
+            client.delete(collection_name=coll, points_selector=qm.PointIdsList(points=[point.id for point in batch]),
+                          wait=True)
 
 
 def _recorded_here(payload: dict) -> bool:

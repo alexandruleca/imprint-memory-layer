@@ -511,18 +511,16 @@ class StorageTests(unittest.TestCase):
         # whichever chunk came first, so when the new one did, every HEAD
         # check matched and the old text stayed searchable (T-q2fcw).
         from imprint import cli_ingest_url, extractors, source_snapshots
-        delete = self.client.delete
+        prune = vs._forget_and_delete
 
         def killed_before_pruning(*args, **kwargs):
-            if isinstance(kwargs.get('points_selector'), models.FilterSelector):
-                raise RuntimeError('killed before pruning')
-            return delete(*args, **kwargs)
+            raise RuntimeError('killed before pruning')
 
         def ingest(url, text, etag, interrupted=False):
             doc = extractors.ExtractedDoc(text=text, metadata={'etag': etag})
             with patch.object(cli_ingest_url.url_ext, 'fetch', return_value=[doc]) as fetch, \
                  patch.object(cli_ingest_url.url_ext, 'head_check', return_value={'etag': etag}), \
-                 patch.object(self.client, 'delete', side_effect=killed_before_pruning if interrupted else delete):
+                 patch.object(vs, '_forget_and_delete', side_effect=killed_before_pruning if interrupted else prune):
                 return cli_ingest_url.ingest_one(url, 'web', vs.get_url_sources())[1], fetch.called
 
         scroll = vs._scroll_all

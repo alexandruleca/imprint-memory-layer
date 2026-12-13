@@ -14,7 +14,7 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 
 import test_indexing_retrieval as indexing
 from imprint import cli_restore, cli_scrub, config, note_journal, projects, purge, vectorstore as vs
-from imprint import source_snapshots as ss
+from imprint import source_memory as sm, source_snapshots as ss
 from imprint import workspace_policy as policy
 
 
@@ -297,6 +297,53 @@ class NoteJournalTests(indexing.StorageTests):
             purge.purge('p/purged.md', kind='source', apply=True)
         self.assertEqual((forgets, deletes), ([([gone], True)], [True]))
         self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
+
+    def test_replacing_a_source_forgets_the_notes_it_deletes_under_the_guard(self):
+        kept = vs.store('A note from another source.', project='p', source='p/kept.md')
+        old = {vs.store(f'Version one, part {i}.', project='p', source='p/f.md', chunk_index=i) for i in range(2)}
+        new = vs._make_id('Version two.', 'p', 'p/f.md', 0)
+        with self.rebuilt_after_each_forget() as (forgets, deletes):
+            vs.replace_source(self.records(['Version two.'], project='p', source='p/f.md'), 'p/f.md', 'p')
+        self.assertEqual([(set(mids), held) for mids, held in forgets], [(old, True)])
+        self.assertEqual(deletes, [True])
+        self.assertEqual({p['_mid'] for p in vs._scroll_all(['_mid'])}, {kept, new})
+        self.assertEqual({row['mid'] for row in note_journal.all_payloads()}, {kept, new})
+
+    def test_replacing_a_source_takes_the_guard_a_batch_at_a_time(self):
+        # A store waits only 10 s for the guard, so a large replacement lets go between batches.
+        old = {vs.store(f'Version one, part {i}.', project='p', source='p/f.md', chunk_index=i) for i in range(3)}
+        real, forgets_per_hold = policy.write_guard, []
+        with patch.object(vs, '_DELETE_BATCH', 2), self.rebuilt_after_each_forget() as (forgets, deletes):
+            @contextmanager
+            def guard(records, workspace=None):
+                before = len(forgets)
+                with real(records, workspace) as rules:
+                    yield rules
+                forgets_per_hold.append(len(forgets) - before)
+
+            with patch.object(policy, 'write_guard', guard):
+                vs.replace_source(self.records(['Version two.'], project='p', source='p/f.md'), 'p/f.md', 'p')
+        self.assertEqual([(len(mids), held) for mids, held in forgets], [(2, True), (1, True)])
+        self.assertEqual({mid for mids, _ in forgets for mid in mids}, old)
+        self.assertEqual(deletes, [True, True])
+        self.assertEqual([count for count in forgets_per_hold if count], [1, 1])
+        self.assertEqual([row['payload']['content'] for row in note_journal.all_payloads()], ['Version two.'])
+
+    def test_a_file_indexed_again_forgets_the_legacy_chunks_upkeep_journaled(self):
+        # A chunk stored before source snapshots has no source_format, so
+        # upkeep's backfill journals it as a note (ADR 0403).
+        client, coll = vs._ensure_collection()
+        legacy = vs._make_id('The file as it read before snapshots.', 'p', 'p/a.md', 0)
+        client.upsert(coll, [qm.PointStruct(
+            id=vs._point_uuid(legacy), vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'_mid': legacy, 'content': 'The file as it read before snapshots.', 'project': 'p',
+                     'source': 'p/a.md', 'chunk_index': 0})])
+        self.assertEqual(note_journal.backfill_page([legacy], 'default'), 1)
+        doc = sm.document('The file as it reads today.\n')
+        rows = [{**row, 'project': 'p', 'source': 'p/a.md', 'source_type': 'file'} for row in sm.records(doc)]
+        vs.replace_source([{**rows[0], '_source_document': doc}, *rows[1:]], 'p/a.md', 'p')
+        self.assertNotIn(legacy, {p['_mid'] for p in vs._scroll_all(['_mid'])})
+        self.assertEqual(note_journal.all_payloads(), [])
 
     def test_a_note_a_received_snapshot_makes_its_chunk_leaves_the_journal(self):
         text = 'A note a peer indexed as part of a file.'

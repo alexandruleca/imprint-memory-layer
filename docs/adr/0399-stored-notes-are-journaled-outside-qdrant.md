@@ -27,16 +27,12 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
   and repairs its journal row without embedding it again.
 - Snapshot import rebuilds the journal from the imported collection after
   scrub. Journal rows that the snapshot replaced are removed.
-- Delete, scrub, moves, purge and the retirement of a less redacted stored
-  version remove old journal rows before deleting the corresponding Qdrant
-  points, so a failed deletion can be retried from the Qdrant metadata. Each
-  holds the policy write guard across both, so a snapshot-import rebuild
-  cannot journal the old note between them (T-91emv). An operation that fails
-  after the journal removal can temporarily leave the old point in Qdrant.
-  SQLite overwrites removed record bytes and truncates its WAL. A busy
-  truncate after COMMIT is retried briefly and then left for a later truncate,
-  so overlapping forgets never raise after the journal row is gone and strand
-  the Qdrant delete.
+- Delete, scrub, moves, purge, the retirement of a less redacted stored version and the pruning of a replaced source's obsolete chunks remove old journal rows before deleting the corresponding Qdrant points, so a failed deletion can be retried from the Qdrant metadata.
+  Each holds the policy write guard across both, so a snapshot-import rebuild cannot journal the old note between them (T-91emv).
+  Source replacement takes the guard for at most 256 points at a time, as purge does, because a store waits only 10 seconds for it (T-hqrzn).
+  An operation that fails after the journal removal can temporarily leave the old point in Qdrant.
+  SQLite overwrites removed record bytes and truncates its WAL.
+  A busy truncate after COMMIT is retried briefly and then left for a later truncate, so overlapping forgets never raise after the journal row is gone and strand the Qdrant delete.
 - Snapshot-import rebuild reads before it locks. Without a lock it notes when
   each journal row was written, lists the imported collection's note IDs and
   reads those notes in full by ID. It then takes the policy write guard, which
@@ -133,3 +129,6 @@ Further tests check that a move, a scrub and a purge hold the guard when they
 forget and when they delete, with a rebuild run right after each forget
 wherever one could run, and that a note a received snapshot turns into a chunk leaves
 the journal (T-91emv).
+
+On 2026-12-13, in WSL on Linux x64, focused tests showed that replacing a source left the journal rows of the notes among its obsolete chunks, both notes stored under the source's name and legacy chunks upkeep had journaled (T-hqrzn).
+After the fix, they check that the replacement forgets those rows and deletes the points under the guard, a batch at a time, with a rebuild run right after each forget wherever one could run.
