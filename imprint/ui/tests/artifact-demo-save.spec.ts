@@ -247,6 +247,8 @@ test.describe('the presenter bar', () => {
   });
 
   test('the meter warns as the Demo fills and says when it is full, and the Demo keeps what fitted', async ({ page }) => {
+    // Two snapshots of a page that is most of a Demo's room: about 13 s alone, past 30 under a full parallel run.
+    test.slow();
     // A Version as large as a Demo lets its files take: the events have half of it. One snapshot of this page takes
     // about 84% of that, so the second, asked for by a visitor joining, would cross it.
     const room = demoLimit(DEMO_LIMIT);
