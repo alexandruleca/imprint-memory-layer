@@ -29,9 +29,12 @@ session.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import json
 import os
 import platform
+import random
 import re
 import secrets
 import socket
@@ -93,6 +96,40 @@ class NoAnswer(HandshakeError):
 
 class PeerNotice(Exception):
     """The peer sent a plaintext notice instead of a sealed frame."""
+
+
+# ── A relay that restarts ─────────────────────────────────────────
+
+# The close code a relay sends when it drains for a restart or a redeploy
+# (ADR 0416): connecting again at once reaches an instance that runs. Every
+# other close keeps a device's usual wait, so a relay that keeps failing is
+# not hammered.
+SERVICE_RESTART = 1012
+# Devices come back within this many seconds of a 1012, at random, so they
+# do not all arrive together.
+RESTART_WAIT = 5.0
+
+# The relay connections of one paired-sync attempt that the relay closed
+# with 1012, when the attempt watches for them (watch_restarts).
+_restarts: contextvars.ContextVar[list | None] = contextvars.ContextVar('relay_restarts', default=None)
+
+
+def restart_delay() -> float:
+    """How long to wait after a relay's 1012 before connecting again."""
+    return random.uniform(0, RESTART_WAIT)
+
+
+def relay_restarted(ws) -> bool:
+    """Whether the relay closed this connection with 1012."""
+    return ws is not None and getattr(ws, 'close_code', None) == SERVICE_RESTART
+
+
+def watch_restarts() -> list:
+    """Record, for the rest of the calling task, the relay connections closed
+    with 1012; the returned list fills as they close."""
+    closed: list = []
+    _restarts.set(closed)
+    return closed
 
 
 # ── Relay addressing ──────────────────────────────────────────────
@@ -399,11 +436,20 @@ class _Channel:
         return msg
 
 
-def _connect(relay: Relay, room_id: str, role: str):
+@contextlib.asynccontextmanager
+async def _connect(relay: Relay, room_id: str, role: str):
     # max_queue bounds what a fast sender can make this side buffer. A session
     # that ends early leaves frames unread, so the close reply may never be
     # read either: keep the close wait short.
-    return ws_connect(relay.url(room_id, role), max_size=MAX_FRAME_BYTES, max_queue=2, close_timeout=2)
+    ws = None
+    try:
+        async with ws_connect(relay.url(room_id, role), max_size=MAX_FRAME_BYTES, max_queue=2,
+                              close_timeout=2) as ws:
+            yield ws
+    finally:
+        closed = _restarts.get()
+        if closed is not None and relay_restarted(ws):
+            closed.append(room_id)
 
 
 def _printable(value: object, limit: int = 200) -> str:

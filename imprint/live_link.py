@@ -532,6 +532,7 @@ class Link:
         self._watch_change: asyncio.Task | None = None
         self._told: dict | None = None   # the pairs the other device last heard of
         self._telling: asyncio.Task | None = None
+        self._socket = None  # the last connection to the relay, closed once a session ends
 
     def state(self) -> dict:
         return {'fingerprint': self.plan.fingerprint, 'name': self.name, 'online': self.online,
@@ -608,9 +609,14 @@ class Link:
                 self.error = _describe(error)
             finally:
                 self._down()
+            restarted, self._socket = sync_ws.relay_restarted(self._socket), None
             failures = 0 if self.version is not None and wait is None else failures + 1
             self.version = None
-            delay = wait or BACKOFF[min(failures, len(BACKOFF) - 1)] * random.uniform(0.8, 1.2)
+            if restarted and wait is None:
+                # The relay restarts (ADR 0416): another instance takes the link now.
+                delay = sync_ws.restart_delay()
+            else:
+                delay = wait or BACKOFF[min(failures, len(BACKOFF) - 1)] * random.uniform(0.8, 1.2)
             await asyncio.sleep(delay)
 
     async def _session(self) -> None:
@@ -618,6 +624,7 @@ class Link:
         relay = sync_ws.parse_relay(plan.relay)
         role = 'provider' if plan.provider else 'consumer'
         async with ws_connect(relay.url(plan.room, role), max_size=SOCKET_LIMIT, max_queue=4, close_timeout=2) as ws:
+            self._socket = ws
             told = self.scope.told()
             hello = {'live': self.speaks[0], 'min': self.speaks[1], 'name': socket.gethostname(), 'pairs': told}
             if plan.provider:

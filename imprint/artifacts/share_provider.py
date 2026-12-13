@@ -21,7 +21,7 @@ import time
 import websockets
 from websockets.asyncio.client import connect as ws_connect
 
-from .. import config
+from .. import config, sync_ws
 from . import bundle, links
 from .view import get as artifact_state
 
@@ -179,12 +179,14 @@ class Provider:
             # Read at each connection, so a token set in the dashboard applies
             # at the next one; only the relay that issued it gets it (ADR 0413).
             token = links.token_for(self.relay)
+            socket = None
             try:
                 # No Origin: the relay refuses one, so no web page can answer for a link.
                 # Sealed bundles do not compress.
                 async with ws_connect(self.url, additional_headers=links.share_headers(token), max_size=SOCKET_LIMIT,
                                       max_queue=32, close_timeout=2, compression=None,
                                       logger=links.SOCKET_LOG) as ws:
+                    socket = ws
                     links.token_verdict(self.relay, token, True)
                     self._ws, self._announced = ws, set()
                     await self._announce()
@@ -216,6 +218,10 @@ class Provider:
                     task.cancel()
                 self._answers.clear()
                 self._cancelled.clear()
+            if sync_ws.relay_restarted(socket):
+                # The relay restarts (ADR 0416): another instance takes the links now.
+                await asyncio.sleep(sync_ws.restart_delay())
+                continue
             await asyncio.sleep(self.retry)
             self.retry = min(self.retry * 2, RETRY_MAX)
 

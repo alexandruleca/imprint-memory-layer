@@ -341,6 +341,54 @@ class PairedSyncTests(unittest.TestCase):
         with owner() as acquired:
             self.assertTrue(acquired)
 
+    def test_a_relay_restart_brings_the_next_attempt_within_seconds_and_other_ends_wait_the_interval(self):
+        """ADR 0416: an attempt the relay closed with 1012 is followed within
+        seconds; one that ended any other way waits the interval."""
+        record = sync_pairs.offer('from-a', self.identities['b'], sync_ws.SyncPolicy(), 'from-b', sync_ws.parse_relay(None))
+        sync_pairs.save(record)
+        starts = []
+
+        async def attempt(pair):
+            starts.append(time.monotonic())
+            if len(starts) == 1:
+                # What _connect notes when the relay closes the connection with 1012.
+                sync_ws._restarts.get().append(pair['room'])
+            raise sync_pairs.AttemptFailed('The other device disconnected before the sync finished')
+
+        async def run():
+            with patch.object(sync_pairs, '_attempt', side_effect=attempt), \
+                    patch.object(sync_ws, 'restart_delay', return_value=0.05) as delay:
+                task = asyncio.create_task(sync_pairs.watch(interval=60, tick=.01))
+                try:
+                    self.assertTrue(await until(lambda: len(starts) == 2, seconds=5))
+                    self.assertEqual(delay.call_count, 1)
+                    await asyncio.sleep(0.5)
+                    self.assertEqual(len(starts), 2)  # the second waits the interval
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+        asyncio.run(run())
+
+    def test_the_relay_connection_notes_only_a_close_for_a_restart(self):
+        async def run():
+            for code, noted in ((1012, ['room1012']), (1000, []), (1001, []), (None, [])):
+                async def handler(ws, code=code):
+                    if code is None:
+                        ws.transport.abort()
+                    else:
+                        await ws.close(code)
+                async with serve(handler, '127.0.0.1', 0) as server:
+                    relay = sync_ws.Relay('ws', f"127.0.0.1:{server.sockets[0].getsockname()[1]}")
+
+                    async def session():
+                        closed = sync_ws.watch_restarts()
+                        with contextlib.suppress(Exception):
+                            async with sync_ws._connect(relay, f'room{code}', 'provider') as ws:
+                                await ws.recv()
+                        return closed
+                    self.assertEqual(await asyncio.create_task(session()), noted, code)
+        asyncio.run(run())
+
     def test_forget_covers_all_workspaces_with_the_same_device(self):
         one = sync_pairs.offer('from-a', self.identities['b'], sync_ws.SyncPolicy(), 'from-b', sync_ws.parse_relay(None))
         two = sync_pairs.offer('other', self.identities['b'], sync_ws.SyncPolicy(), 'other', sync_ws.parse_relay(None))

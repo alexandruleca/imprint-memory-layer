@@ -191,9 +191,15 @@ class DroppingRelay(Relay):
             if ws in self.rooms.get(room, {}).values():
                 self.rooms.pop(room, None)
 
-    async def drop(self):
+    async def drop(self, code=1000):
+        # Every close frame goes out before a room's handler closes the other side.
+        await asyncio.gather(*(ws.close(code) for ws in list(self.sockets)))
+
+    def cut(self):
+        """Drops every connection without a close frame, as a relay that
+        crashed or lost its network: the devices see 1006."""
         for ws in list(self.sockets):
-            await ws.close()
+            ws.transport.abort()
 
 
 class LinkTests(unittest.IsolatedAsyncioTestCase):
@@ -753,6 +759,22 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(a.online and b.online)
         self.assertEqual((a.since, b.since), since)
         self.assertEqual(self.relay.connections, 2)
+
+    async def test_a_relay_restart_brings_the_link_back_at_once_and_other_closes_keep_the_backoff(self):
+        """ADR 0416: after 1012 both devices come back within seconds,
+        whatever their backoff; a link that drops (1006) backs off as before."""
+        a, b = await self.linked()
+        with patch.object(live_link, 'BACKOFF', (30,)), \
+                patch.object(live_link.sync_ws, 'restart_delay', return_value=0.05) as delay:
+            since = a.since
+            await self.relay.drop(1012)
+            self.assertTrue(await until(lambda: a.online and b.online and a.since != since, seconds=5), (a.error, b.error))
+            self.assertGreaterEqual(delay.call_count, 2)
+            calls, connections = delay.call_count, self.relay.connections
+            self.relay.cut()
+            await asyncio.sleep(1.5)
+            self.assertFalse(a.online or b.online)
+            self.assertEqual((delay.call_count, self.relay.connections), (calls, connections))
 
     async def test_a_dropped_link_reconnects_and_the_watch_resumes(self):
         a, b = await self.linked()
