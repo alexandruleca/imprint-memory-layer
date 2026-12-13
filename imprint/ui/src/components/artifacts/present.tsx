@@ -13,7 +13,7 @@ import {
 } from "@/lib/api";
 import type { PinSpot } from "@/lib/pin-protocol";
 import {
-  ANNOTATION_TEXT_CHARS, CHAPTER_CHARS, endedNotice, presentedOrigin, presentKey, readBridgeMessage, readStreamEvent, toBridge,
+  ANNOTATION_TEXT_CHARS, CHAPTER_CHARS, endedNotice, presentedOrigin, presentKey, readBridgeMessage, readStreamEvent, toBridge, versionFolder,
   type Annotation, type AnnotationShape, type ShownComment, type StreamEvent,
 } from "@/lib/present-protocol";
 import { annotationId, PresentSession } from "@/lib/present-session";
@@ -26,12 +26,15 @@ const NAME_CHARS = 60;
 const TICK_MS = 250;
 /** How long before the events stream is opened again after it closed. */
 const REOPEN_MS = 1_000;
-/** How long after the frame loaded a page without a bridge (another site) the bar says it is not presented. */
+/** How long after the frame loaded a page that no bridge of this Presentation answers for (another site, a
+ * file that is no page) the bar says it is not presented. */
 const AWAY_MS = 1_000;
 
 type Phase = "idle" | "naming" | "starting" | "live" | "stopping";
 type Draft = { shape: AnnotationShape; pin: PinSpot };
 type Running = { link: string; abort: AbortController; ticker: number };
+/** A bridge's answer to the latest `hello`: the page in the frame now is this page of the Version. */
+export type Confirmed = { seq: number; page: string };
 
 const SHAPES: { shape: AnnotationShape; label: string; icon: typeof Highlighter; hint: string; next?: string }[] = [
   { shape: "callout", label: "Callout", icon: MessageSquareQuote, hint: "Click the spot the callout points at, then write it." },
@@ -60,9 +63,12 @@ export type Presentation = ReturnType<typeof usePresentation>;
  * folder of its own (`presentedView`), so each of the Version's pages the
  * person moves to runs a bridge: its full snapshot starts a key batch for
  * that page, with that page's Annotations, and the entry page's Comments
- * only there. A page outside the Version is not presented. `link` is the
- * link the person asked to present, null otherwise; `onEnd` tells the page
- * it is over. */
+ * only there. A page outside the Version is not presented. The dashboard
+ * sends the page in the frame nothing of the person's (Annotations, and the
+ * Comments' pins and mode) before its bridge answered a `hello` for one of
+ * the Version's pages (`confirmed`), and asks again after each load. `link`
+ * is the link the person asked to present, null otherwise; `onEnd` tells the
+ * page it is over. */
 export function usePresentation({ artifact, shown, link, workspace, frame, comments, labels, refreshComments, onEnd }: {
   artifact: ArtifactDetail; shown: ArtifactVersion; link: ArtifactLink | null; workspace?: string;
   frame: RefObject<HTMLIFrameElement | null>; comments: ArtifactComment[]; labels: Map<string, number>;
@@ -77,17 +83,24 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
   const [chapter, setChapter] = useState<string | null>(null);
   const [hidden, setHidden] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [bridges, setBridges] = useState(0);
   /** The presented folder's key, which the frame's address and every bridge message carry. */
   const [key, setKey] = useState<string | null>(null);
-  /** The Version's page the frame shows, and whether it shows another site's instead. */
+  /** The Version's page the frame shows, and whether it shows something that is not presented instead. */
   const [page, setPage] = useState(shown.entry);
   const [away, setAway] = useState(false);
+  const [confirmed, setConfirmed] = useState<Confirmed | null>(null);
   const session = useRef<PresentSession | null>(null);
   const running = useRef<Running | null>(null);
   const alive = useRef(true);
   const keyed = useRef<string | null>(null);
-  const bridged = useRef(false);
+  /** The presented Version's folder on the origin, which its bridges name in `ready`. */
+  const folder = useRef<string | null>(null);
+  /** The last `hello`'s number, and that of the one sent when the frame last loaded. */
+  const probed = useRef(0);
+  const loadProbe = useRef(0);
+  /** Whether the bridge's events are taken: not from a page whose `ready` was refused, nor after no bridge answered. */
+  const accepting = useRef(false);
+  const awayTimer = useRef<number | null>(null);
   const requested = link?.link ?? null;
 
   // What callbacks started earlier (the stream, the frame's messages, the
@@ -104,6 +117,26 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     frame.current?.contentWindow?.postMessage(toBridge(payload), "*");
   }
 
+  /** Asks the page in the frame whether it is one of the Version's pages; its bridge's answer sets `confirmed`. */
+  function probe() {
+    if (!running.current) return;
+    probed.current += 1;
+    toFrame({ type: "hello", seq: probed.current });
+  }
+
+  function settle() {
+    if (awayTimer.current !== null) window.clearTimeout(awayTimer.current);
+    awayTimer.current = null;
+  }
+
+  /** The page in the frame is not presented: what its bridge sends is dropped until one answers for a page of the Version. */
+  function leave() {
+    settle();
+    accepting.current = false;
+    setConfirmed(null);
+    setAway(true);
+  }
+
   /** Leaves presenting mode: nothing more is posted, the frame goes back to the Version alone. */
   function finish(reason: string | null) {
     const run = running.current;
@@ -116,9 +149,13 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     session.current = null;
     toFrame({ type: "stop" });
     keyed.current = null;
+    folder.current = null;
+    accepting.current = false;
+    settle();
     setKey(null);
     setPage(shown.entry);
     setAway(false);
+    setConfirmed(null);
     setPhase("idle");
     setTool(null);
     setDraft(null);
@@ -126,7 +163,6 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     setChapter(null);
     // The Comments the person hid stay hidden for the next Presentation of this Version.
     setVisitors(0);
-    setBridges(0);
     if (reason) setNotice(endedNotice(reason));
     latest.current.onEnd();
   }
@@ -198,7 +234,8 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     });
     session.current = created;
     keyed.current = fresh;
-    bridged.current = false;
+    folder.current = versionFolder(origin);
+    accepting.current = false;
     setKey(fresh);
     setPage(shown.entry);
     const abort = new AbortController();
@@ -259,6 +296,7 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     window.addEventListener("pagehide", away);
     return () => {
       window.removeEventListener("pagehide", away);
+      if (awayTimer.current !== null) window.clearTimeout(awayTimer.current);
       const run = running.current;
       if (!run) return;
       running.current = null;
@@ -286,20 +324,36 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
       const live = session.current;
       if (!received || !live) return;
       if (received.type === "ready") {
-        // A page of this Version: its full snapshot comes next, as the key batch for it.
+        const answer = received.seq;
+        // An answer to a `hello` sent before the frame last loaded is about a page that has gone.
+        if (answer !== undefined && answer < loadProbe.current) return;
         const moved = received.page;
-        if (!moved || !shown.files.some((file) => file.path === moved)) return;
-        live.setPage(moved);
-        bridged.current = true;
+        // A bridge under the key in a page that is not one of this Version's (another Artifact's, a file the
+        // Version does not list): the page is not presented, and nothing it sends is taken until one is.
+        if (!moved || received.version !== folder.current || !shown.files.some((file) => file.path === moved)) {
+          leave();
+          return;
+        }
+        settle();
+        // The same page answering after its events were dropped: visitors get it again from a full snapshot.
+        // A page whose bridge just started sends its first one by itself.
+        const resumed = !accepting.current && answer !== undefined;
+        accepting.current = true;
         setAway(false);
+        // A page of this Version: its full snapshot comes next, as the key batch for it.
+        live.setPage(moved);
         if (moved !== page) {
           // A spot taken on the last page is no spot on this one.
           setDraft(null);
           setPage(moved);
         }
-        setBridges((n) => n + 1);
+        if (resumed) toFrame({ type: "snapshot" });
+        // A bridge that just started is asked at once, so what waits for its page goes there.
+        if (answer === undefined) probe();
+        else if (answer === probed.current) setConfirmed({ seq: answer, page: moved });
         return;
       }
+      if (!accepting.current) return;
       if (received.type === "events") live.takeEvents(received.events);
       else if (received.type === "snapshot") live.takeSnapshot(received.events);
       else if (received.type === "where") live.setWhere(received.heading);
@@ -315,18 +369,27 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     return () => window.removeEventListener("message", onMessage);
   }, [frame]);
 
-  // The person's own frame draws the page's Annotations (and the one being made); visitors get them from the stream.
+  // The person's own frame draws the page's Annotations (and the one being made); visitors get them from the
+  // stream. They change: the page in the frame is asked first, and gets them once its bridge answers for this page.
+  const drawn = useRef<{ page: string; annotations: Omit<Annotation, "t" | "page">[] }>({ page, annotations: [] });
   const drawnKey = JSON.stringify([annotations.filter((item) => item.page === page)
     .map(({ id, shape, pin, to, text }) => ({ id, shape, pin, to, text })), draft]);
   useEffect(() => {
-    // Another site in the frame gets nothing.
-    if (phase !== "live" || !bridges || away) return;
-    const [drawn, making] = JSON.parse(drawnKey) as [Omit<Annotation, "t" | "page">[], Draft | null];
-    if (making) drawn.push({ id: "draft", shape: making.shape === "callout" ? "callout" : "highlight", pin: making.pin, to: null,
+    const [list, making] = JSON.parse(drawnKey) as [Omit<Annotation, "t" | "page">[], Draft | null];
+    if (making) list.push({ id: "draft", shape: making.shape === "callout" ? "callout" : "highlight", pin: making.pin, to: null,
       text: making.shape === "callout" ? "..." : "" });
-    toFrame({ type: "annotations", annotations: drawn });
+    drawn.current = { page, annotations: list };
+    if (phase === "live") probe();
+    // probe reads refs only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, bridges, away, drawnKey]);
+  }, [phase, page, drawnKey]);
+  useEffect(() => {
+    // Only a page whose bridge answered for this page of the Version: another site in the frame gets nothing.
+    if (!confirmed || phase !== "live" || drawn.current.page !== confirmed.page) return;
+    toFrame({ type: "annotations", annotations: drawn.current.annotations });
+    // toFrame reads the frame's ref only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [confirmed, phase]);
 
   // The Version's open Comments with a spot here, but those the person hid, show to visitors on its entry page.
   const shownComments = useMemo<ShownComment[]>(() => (phase === "live" || phase === "stopping"
@@ -348,22 +411,23 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
 
   const recording = phase === "live" || phase === "stopping";
   return {
-    phase, name, visitors, tool, draft, annotations, chapter, notice, hidden, page, away,
+    phase, name, visitors, tool, draft, annotations, chapter, notice, hidden, page, away, confirmed, probe,
     /** The frame shows the Version with the bridge. */
     recording,
     /** The presented folder's key for the frame's address while presenting, null otherwise. */
     marker: recording ? key : null,
     /** Whether the frame shows the Version's entry page, where its Comments are pinned. */
     onEntry: !recording || (page === shown.entry && !away),
-    /** The frame loaded a page: without a bridge of this Presentation soon, it is another site, which is not presented. */
+    /** The frame loaded a page: it is asked, and without a bridge of this Presentation answering soon for a page of
+     * the Version, it is another site or a file that is no page, which is not presented. */
     loaded: () => {
       if (!running.current) return;
-      if (bridged.current) {
-        bridged.current = false;
-        return;
-      }
-      window.setTimeout(() => {
-        if (running.current && !bridged.current) setAway(true);
+      probe();
+      loadProbe.current = probed.current;
+      settle();
+      awayTimer.current = window.setTimeout(() => {
+        awayTimer.current = null;
+        if (running.current) leave();
       }, AWAY_MS);
     },
     named, cancelNaming, stop,
@@ -486,7 +550,7 @@ export function PresenterBar({ presentation, version }: { presentation: Presenta
       {hint && <p role="status" className="text-sm text-muted-foreground">{hint}</p>}
       {away && (
         <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
-          This page is outside the Version, so it is not presented: visitors keep seeing the last page of the Version you showed.
+          This page is not presented, as it is not one of the Version&apos;s pages: visitors keep seeing the last page of the Version you showed.
         </p>
       )}
       {draft?.shape === "callout" && (

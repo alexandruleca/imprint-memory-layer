@@ -35,6 +35,10 @@
  * not know.
  *
  * From the parent:
+ *   {type: "hello", seq}
+ *     Answer with "ready" and the same `seq`, a positive integer: the
+ *     dashboard asks after each load of the frame, and before it sends the
+ *     page anything, whether the page there is still one it presents.
  *   {type: "snapshot"}
  *     Take a full snapshot now; it comes as a "snapshot" message. Before the
  *     recorder has started its first snapshot is on its way, and serves.
@@ -47,10 +51,14 @@
  *     Stop recording.
  *
  * To the parent:
- *   {type: "ready", page}                   the bridge runs, in the page at
+ *   {type: "ready", page, version, seq}     the bridge runs, in the page at
  *                                           `page`, its path inside the
  *                                           Version ("" when its address
- *                                           has none)
+ *                                           has none), of the Version at
+ *                                           `version`, its folder on the
+ *                                           origin (`<workspace>/<artifact>/
+ *                                           <version>`); `seq` only when it
+ *                                           answers a "hello"
  *   {type: "events", events: [event]}       rrweb events, in the order the
  *                                           recorder emitted them
  *   {type: "snapshot", events: [meta, full]}
@@ -87,11 +95,14 @@
   var STEP = /^[A-Za-z][A-Za-z0-9-]{0,63}:nth-of-type\([1-9][0-9]{0,4}\)$/;
   var SPACE = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
   var UNREAD = { script: 1, style: 1, noscript: 1, template: 1 };
-  // The presented folder's key and this page's path inside the Version, from its address.
-  var PRESENTED = /\/\.present-([A-Za-z0-9_-]{16,64})\/([^?#]*)$/.exec(location.pathname) || ['', '', ''];
-  var KEY = PRESENTED[1];
+  // From this page's address (`/<token>/<workspace>/<artifact>/<version>/.present-<key>/<path>`): the
+  // Version's folder on the origin, the presented folder's key and this page's path inside the Version.
+  var PRESENTED = /^\/[^/]+\/([^/]+\/[^/]+\/[^/]+)\/\.present-([A-Za-z0-9_-]{16,64})\/([^?#]*)$/.exec(location.pathname) ||
+    ['', '', '', ''];
+  var VERSION = PRESENTED[1];
+  var KEY = PRESENTED[2];
   var PAGE = (function () {
-    try { return decodeURIComponent(PRESENTED[2]); } catch (error) { return ''; }
+    try { return decodeURIComponent(PRESENTED[3]); } catch (error) { return ''; }
   })();
 
   function send(type, fields) {
@@ -522,7 +533,9 @@
     if (event.source !== window.parent || event.source === window) return;
     var data = event.data;
     if (!data || typeof data !== 'object' || data.imprint !== 'present' || data.v !== 1) return;
-    if (data.type === 'snapshot') takeSnapshot();
+    if (data.type === 'hello' && typeof data.seq === 'number' && data.seq > 0 && data.seq % 1 === 0) {
+      send('ready', { page: PAGE, version: VERSION, seq: data.seq });
+    } else if (data.type === 'snapshot') takeSnapshot();
     else if (data.type === 'stop') stop();
     else if (data.type === 'annotations') {
       var list = readAnnotations(data.annotations);
@@ -541,7 +554,7 @@
       .observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
-  send('ready', { page: PAGE });
+  send('ready', { page: PAGE, version: VERSION });
   start();
   whereSoon();
 })();

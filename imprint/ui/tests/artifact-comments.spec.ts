@@ -399,7 +399,11 @@ test('the pin protocol reads only its documented shapes', () => {
   expect(readSpot({ type: 'passage', quote: 'ok', prefix: 'a', suffix: 'b' })).toEqual({ type: 'passage', quote: 'ok', prefix: 'a', suffix: 'b' });
   expect(readFrameMessage({ imprint: 'pin', v: 1, type: 'placed', placed: ['C-1'], missing: [5] })).toBeNull();
   expect(readFrameMessage({ imprint: 'pin', v: 1, type: 'open', id: 'x'.repeat(17) })).toBeNull();
-  expect(readFrameMessage({ imprint: 'pin', v: 1, type: 'ready', kind: '<img>' })).toEqual({ type: 'ready', kind: 'page' });
+  expect(readFrameMessage({ imprint: 'pin', v: 1, type: 'ready', kind: '<img>' })).toStrictEqual({ type: 'ready', kind: 'page' });
+  // The answer to the dashboard's hello carries its number; a ready with any other number is no message.
+  expect(readFrameMessage({ imprint: 'pin', v: 1, type: 'ready', kind: 'page', seq: 3 })).toEqual({ type: 'ready', kind: 'page', seq: 3 });
+  for (const seq of [0, 2.5, '3', null]) expect(readFrameMessage({ imprint: 'pin', v: 1, type: 'ready', kind: 'page', seq })).toBeNull();
+  expect(toFrame({ type: 'hello', seq: 3 })).toEqual({ imprint: 'pin', v: 1, type: 'hello', seq: 3 });
   expect(readFrameMessage({ imprint: 'pin', v: 1, type: 'eval', code: '1' })).toBeNull();
   expect(readFrameMessage('{"imprint":"pin"}')).toBeNull();
   expect(toFrame({ type: 'mode', on: true })).toEqual({ imprint: 'pin', v: 1, type: 'mode', on: true });

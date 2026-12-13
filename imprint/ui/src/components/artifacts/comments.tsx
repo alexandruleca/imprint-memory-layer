@@ -160,7 +160,11 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [missing, setMissing] = useState<string[]>([]);
-  const [loads, setLoads] = useState(0);
+  /** The number of the pin tool's answer to the latest `hello`, while not presenting. */
+  const [answered, setAnswered] = useState(0);
+  const asked = useRef(0);
+  /** The Comment whose pin waits to be shown once the page in the frame answers. */
+  const focusing = useRef<string | null>(null);
   const [filter, setFilter] = useState("all");
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<ArtifactComment | null>(null);
@@ -194,17 +198,53 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
     frame.current?.contentWindow?.postMessage(toFrame(message), "*");
   }, []);
 
-  // Each time the frame's page has loaded (or its pin tool says it runs), it
-  // gets the pins and the mode again.
+  // The page in the frame may be another site the person followed a link to, so it is asked first: the pin
+  // tool answers while not presenting, the presented page's bridge while presenting (for one of the
+  // Version's pages only). The pins, the mode and a pin to show go only in reply to the latest ask.
+  const { recording, probe } = presentation;
+  const asking = useRef({ recording, probe });
+  useEffect(() => { asking.current = { recording, probe }; });
+  const ask = useCallback(() => {
+    if (asking.current.recording) {
+      asking.current.probe();
+      return;
+    }
+    asked.current += 1;
+    post({ type: "hello", seq: asked.current });
+  }, [post]);
+  const answer = recording ? presentation.confirmed : answered || null;
   const pinsKey = JSON.stringify(drawn);
+  const mode = commenting || annotating;
+  const shownNow = useRef({ pinsKey, mode });
+  useEffect(() => { shownNow.current = { pinsKey, mode }; });
+  // Declared before the effect that posts, so an answer from before a change (the end of a Presentation
+  // included) is no longer the latest ask's when that effect reads it.
+  useEffect(() => { ask(); }, [pinsKey, mode, recording, ask]);
+  useEffect(() => {
+    if (!answer || (typeof answer === "number" && answer !== asked.current)) return;
+    // Comments are pinned to the entry page: another page of the Version gets none, but takes spots for Annotations.
+    const entry = typeof answer === "number" || answer.page === shown.entry;
+    post({ type: "pins", pins: entry ? JSON.parse(shownNow.current.pinsKey) as DrawnPin[] : [] });
+    // The pin tool takes spots for Comments and, while presenting, for Annotations.
+    post({ type: "mode", on: shownNow.current.mode });
+    if (focusing.current && entry) post({ type: "focus", id: focusing.current });
+    focusing.current = null;
+  }, [answer, shown.entry, post]);
+  const show = (id: string) => {
+    focusing.current = id;
+    ask();
+  };
+  // Each load of the frame: the page there is asked (while presenting, with the bridge's own check).
+  const [loads, setLoads] = useState(0);
+  const onFrameLoad = useCallback(() => setLoads((n) => n + 1), []);
+  const { loaded } = presentation;
+  const loading = useRef(loaded);
+  useEffect(() => { loading.current = loaded; });
   useEffect(() => {
     if (!loads) return;
-    post({ type: "pins", pins: JSON.parse(pinsKey) as DrawnPin[] });
-  }, [loads, pinsKey, post]);
-  // The pin tool takes spots for Comments and, while presenting, for Annotations.
-  useEffect(() => {
-    if (loads) post({ type: "mode", on: commenting || annotating });
-  }, [loads, commenting, annotating, post]);
+    if (asking.current.recording) loading.current();
+    else ask();
+  }, [loads, ask]);
 
   // The frame's messages: only from its own window, and only in the
   // protocol's shapes. A spot counts only in Comment mode.
@@ -213,15 +253,18 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
     handle.current = (data: unknown) => {
       const message = readFrameMessage(data);
       if (!message) return;
-      if (message.type === "ready") setLoads((n) => n + 1);
-      else if (message.type === "spot" && annotating) presentation.takeSpot(message.pin);
+      if (message.type === "ready") {
+        // The pin tool just started in a page (asked at once), or answers the latest ask.
+        if (message.seq === undefined) ask();
+        else if (message.seq === asked.current && !asking.current.recording) setAnswered(message.seq);
+      } else if (message.type === "spot" && annotating) presentation.takeSpot(message.pin);
       else if (message.type === "spot" && commenting) {
         setDraft({ pin: message.pin });
         setCommenting(false);
       } else if (message.type === "placed") setMissing(message.missing);
       else if (message.type === "open" && labels.has(message.id)) {
         setSelected(message.id);
-        post({ type: "focus", id: message.id });
+        show(message.id);
       } else if (message.type === "escape") {
         setCommenting(false);
         presentation.cancelTool();
@@ -303,7 +346,7 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
             </span>
           )}
         </div>
-        {children(frame, () => { setLoads((n) => n + 1); presentation.loaded(); }, presentation.marker)}
+        {children(frame, onFrameLoad, presentation.marker)}
       </div>
 
       <section aria-labelledby="artifact-comments" data-tour="artifacts-comments"
@@ -346,7 +389,7 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
                 visitors={!(presentation.recording || presentable) || comment.state !== "open" || !comment.here ? null
                   : presentation.hidden.includes(comment.id) ? "hidden" : "shown"}
                 onVisitors={() => presentation.toggleHidden(comment.id)}
-                onShow={() => { setSelected(comment.id); post({ type: "focus", id: comment.id }); }}
+                onShow={() => { setSelected(comment.id); show(comment.id); }}
                 onChange={(action) => void act(comment, action)} onDelete={() => setDeleting(comment)} />
             ))}
           </ol>

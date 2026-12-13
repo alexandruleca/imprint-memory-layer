@@ -18,8 +18,10 @@ export type RrEvent = { type: number; data: Record<string, unknown>; timestamp: 
 
 /** What the bridge tells the dashboard. */
 export type BridgeMessage =
-  /** The bridge runs in the page at `page`, its path inside the Version; null when that is not a path. */
-  | { type: "ready"; page: string | null }
+  /** The bridge runs in the page at `page`, its path inside the Version, of the Version at `version`
+   * (`<workspace>/<artifact>/<version>` on the origin); either null when it is not one. `seq` is the
+   * dashboard's `hello` it answers, absent when the bridge just started. */
+  | { type: "ready"; page: string | null; version: string | null; seq?: number }
   | { type: "events"; events: RrEvent[] }
   /** rrweb's Meta and FullSnapshot events, in that order. */
   | { type: "snapshot"; events: RrEvent[] }
@@ -83,6 +85,8 @@ const PRESENT_KEY = /^[A-Za-z0-9_-]{16,64}$/;
 /** A file's path inside a Version (imprint/artifacts/files.py, clean_path). */
 const VERSION_PATH = /^[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
 const MAX_PATH_CHARS = 512;
+/** A Version's folder on the origin, `<workspace>/<artifact>/<version>`. */
+const VERSION_FOLDER = /^[A-Za-z0-9_.-]{1,128}\/[A-Za-z0-9_.-]{1,128}\/[A-Za-z0-9_.-]{1,128}$/;
 
 export function presentKey(): string {
   const bytes = new Uint8Array(16);
@@ -103,6 +107,11 @@ export function presentedView(view: string, key: string): string | null {
 export function presentedOrigin(view: string, key: string): FrameOrigin | null {
   const origin = frameOrigin(view);
   return origin && PRESENT_KEY.test(key) ? { ...origin, presented: `${origin.base}.present-${key}/` } : null;
+}
+
+/** The Version's folder on the origin, as the bridge says it in `ready`. */
+export function versionFolder(origin: FrameOrigin): string {
+  return origin.base.slice(origin.root.length, -1);
 }
 
 export function frameOrigin(view: string): FrameOrigin | null {
@@ -157,8 +166,14 @@ export function readBridgeMessage(data: unknown, key: string): BridgeMessage | n
   if (message.imprint !== "present" || message.v !== 1 || !PRESENT_KEY.test(key) || message.key !== key) return null;
   switch (message.type) {
     case "ready": {
-      const page = message.page;
-      return { type: "ready", page: typeof page === "string" && page.length <= MAX_PATH_CHARS && VERSION_PATH.test(page) ? page : null };
+      const { page, version, seq } = message;
+      if (seq !== undefined && !(typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0)) return null;
+      return {
+        type: "ready",
+        page: typeof page === "string" && page.length <= MAX_PATH_CHARS && VERSION_PATH.test(page) ? page : null,
+        version: typeof version === "string" && VERSION_FOLDER.test(version) ? version : null,
+        ...(seq === undefined ? {} : { seq }),
+      };
     }
     case "events": {
       const events = readRrEvents(message.events);
@@ -177,8 +192,8 @@ export function readBridgeMessage(data: unknown, key: string): BridgeMessage | n
   }
 }
 
-/** A message for the bridge. */
-export function toBridge(message: { type: "snapshot" } | { type: "stop" }
+/** A message for the bridge; `hello` asks the page in the frame to answer with `ready` and the same `seq`. */
+export function toBridge(message: { type: "snapshot" } | { type: "stop" } | { type: "hello"; seq: number }
   | { type: "annotations"; annotations: Pick<Annotation, "id" | "shape" | "pin" | "to" | "text">[] }) {
   return { imprint: "present", v: 1, ...message };
 }

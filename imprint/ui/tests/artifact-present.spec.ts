@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { test, expect, type Frame, type Page, type Route } from '@playwright/test';
 import { base, mockUi } from './ui-fixtures';
 import {
-  frameOrigin, presentedOrigin, presentedView, readBridgeMessage, readStreamEvent, STAND_IN_BASE, withoutOrigin, type Batch, type RrEvent,
+  frameOrigin, presentedOrigin, presentedView, readBridgeMessage, readStreamEvent, STAND_IN_BASE, versionFolder, withoutOrigin, type Batch,
+  type RrEvent,
 } from '../src/lib/present-protocol';
 import { KEEPALIVE_MS, PresentSession, RETRY_MS } from '../src/lib/present-session';
 
@@ -58,13 +59,39 @@ const DECK = `<!DOCTYPE html><html><head><title>Deck</title></head><body>
 <script>window.got = []; addEventListener('message', (event) => { if (event.source !== parent) window.got.push(event.data); });</script>
 </body></html>`;
 const SLIDE = '<!DOCTYPE html><html><body><h2>Slide one</h2></body></html>';
-const FILES: Record<string, { type: string; body: string }> = {
+type Served = { type: string; body: string; unlisted?: true };
+const FILES: Record<string, Served> = {
   'index.html': { type: 'text/html', body: PLANS },
   'docs/about.html': { type: 'text/html', body: ABOUT },
   'logo.svg': { type: 'image/svg+xml', body: LOGO },
   'deck.html': { type: 'text/html', body: DECK },
   'slide.html': { type: 'text/html', body: SLIDE },
+  // A page whose own script holds the dashboard's asks from its bridge until answer(), as a busy page would.
+  'slow.html': { type: 'text/html', body: `<!DOCTYPE html><html><body><h1>Slow</h1><script>
+var held = [];
+addEventListener('message', (event) => {
+  if (!event.isTrusted || !event.data || event.data.imprint !== 'present' || event.data.type !== 'hello' || !held) return;
+  event.stopImmediatePropagation();
+  held.push(event);
+}, true);
+window.answer = () => {
+  const late = held;
+  held = null;
+  late.forEach((event) => dispatchEvent(new MessageEvent('message', { data: event.data, source: event.source })));
 };
+</script></body></html>` },
+  // Served, but not among the Version's files the dashboard lists.
+  'extra.html': { type: 'text/html', body: '<!DOCTYPE html><html><body><h1>Extra secret</h1></body></html>', unlisted: true },
+};
+// Every Version the origin serves: this one, and another Artifact's, whose entry page has the same path.
+const VERSIONS: Record<string, Record<string, Served>> = {
+  'default/A-plans/p3': FILES,
+  'default/A-other/v1': { 'index.html': { type: 'text/html', body: '<!DOCTYPE html><html><body><h1>Other secret</h1></body></html>' } },
+};
+// A site outside the Version that keeps every message it gets.
+const OUTSIDE = 'https://elsewhere.example/';
+const OUTSIDE_PAGE = `<!DOCTYPE html><html><body><h1>Elsewhere</h1>
+<script>window.got = []; addEventListener('message', (event) => window.got.push(event.data));</script></body></html>`;
 // The frame's address while presenting: the Version's folder, then the presented folder with its key.
 const PRESENTED_SRC = new RegExp(`^${ORIGIN}/default/A-plans/p3/\\.present-[A-Za-z0-9_-]{22}/index\\.html\\?pin$`);
 
@@ -86,7 +113,7 @@ function detail() {
     versions: [{
       id: 'p3', number: 3, note: 'Change 3', at: now - 3600, by: agent, task: null, kind: 'page', entry: 'index.html', parent: null,
       restored_from: null, kept: false, pruned: false, thumbnail: false, shared: 1,
-      files: Object.entries(FILES).map(([path, file]) => ({ path, size: file.body.length, type: file.type })),
+      files: Object.entries(FILES).filter(([, file]) => !file.unlisted).map(([path, file]) => ({ path, size: file.body.length, type: file.type })),
       size: 200, concurrent: false, link: 'http://127.0.0.1:8420/artifacts/?id=A-plans&v=p3', view: `${ORIGIN}/default/A-plans/p3/index.html`,
     }],
   };
@@ -95,6 +122,8 @@ function detail() {
 type Present = {
   name: string; comments: ReturnType<typeof comment>[]; log: string[]; batches: Batch[]; secrets: string[];
   starts: number; stops: number; refuse: boolean; push: (event: Record<string, unknown>) => void;
+  /** Holds the origin's answer for this file of the Version until it settles. */
+  hold: { path: string; until: Promise<void> } | null;
 };
 
 /** The Artifact with a live link, its Comments, the origin serving the
@@ -108,7 +137,7 @@ async function mockPresent(page: Page, options: {
   let wake: (() => void) | null = null;
   const state: Present = {
     name: options.name ?? '', comments: options.comments ?? [], log: [], batches: [], secrets: [], starts: 0, stops: 0,
-    refuse: !!options.refuse, push: (event) => { queue.push(event); wake?.(); },
+    refuse: !!options.refuse, push: (event) => { queue.push(event); wake?.(); }, hold: null,
   };
   await page.route(/\/api\/artifacts\/A-plans(\?.*)?$/, route => route.fulfill({ json: detail() }));
   // The Public links list reads the addresses with a POST.
@@ -162,15 +191,18 @@ async function mockPresent(page: Page, options: {
     }
     return route.fulfill({ status: 404, json: {} });
   });
-  await page.route(`${ORIGIN}/**`, route => {
+  await page.route(`${ORIGIN}/**`, async route => {
     const url = new URL(route.request().url());
-    const own = `${ORIGIN}/default/A-plans/p3/`;
-    let path = url.href.startsWith(own) ? url.pathname.slice(new URL(own).pathname.length) : '';
+    const parts = url.pathname.slice(new URL(ORIGIN).pathname.length + 1).split('/');
+    const files = VERSIONS[parts.slice(0, 3).join('/')];
+    const own = `${ORIGIN}/${parts.slice(0, 3).join('/')}/`;
+    let path = files ? parts.slice(3).join('/') : '';
     // As imprint/artifacts/origin.py serves a presented Version: every file under the presented folder as at its own path.
     const folder = /^\.present-[A-Za-z0-9_-]{16,64}\//.exec(path);
     if (folder) path = path.slice(folder[0].length);
-    const file = FILES[path];
-    if (!file) return route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' });
+    if (state.hold?.path === path) await state.hold.until;
+    const file = files?.[path];
+    if (!file) return route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' }).catch(() => {});
     let html = file.body;
     const at = () => html.toLowerCase().lastIndexOf('</body');
     // As origin.py adds them: inline, before the last </body>; the pin tool on the entry page when asked, and
@@ -185,8 +217,10 @@ async function mockPresent(page: Page, options: {
       'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox',
       // origin.py's policy lets no page frame another (default-src 'none'); the deck may, to check the tools would stand down.
       ...(path === 'deck.html' ? [`frame-src ${own}`] : [])].join('; ');
-    return route.fulfill({ contentType: file.type, body: html, headers: { 'Content-Security-Policy': policy } });
+    // A held file's page may have gone meanwhile.
+    return route.fulfill({ contentType: file.type, body: html, headers: { 'Content-Security-Policy': policy } }).catch(() => {});
   });
+  await page.route(`${OUTSIDE}**`, route => route.fulfill({ contentType: 'text/html', body: OUTSIDE_PAGE }));
   return state;
 }
 
@@ -200,6 +234,31 @@ const frameOf = (page: Page) => page.frameLocator('iframe');
 const keyBatches = (state: Present) => state.batches.filter(batch => batch.key);
 const events = (state: Present) => state.batches.flatMap(batch => batch.events);
 const rrJson = (state: Present) => JSON.stringify(events(state).filter(e => e.k === 'rr'));
+
+/** Holds the origin's answer for a file of the Version until the returned function is called. */
+function holdFile(state: Present, path: string) {
+  let release = () => {};
+  state.hold = { path, until: new Promise<void>(resolve => { release = resolve; }) };
+  return () => release();
+}
+
+const notPresented = (page: Page) => bar(page).getByRole('status').filter({ hasText: 'not presented' });
+
+/** The site outside the Version in the frame, once it has loaded. */
+async function outside(page: Page): Promise<Frame> {
+  const find = () => page.frames().find(f => f.url().startsWith(OUTSIDE));
+  await expect.poll(() => !!find()).toBe(true);
+  const frame = find()!;
+  await frame.waitForLoadState('load');
+  return frame;
+}
+
+/** What the site outside got from the dashboard that carries anything: not the asks whether it is the Version's
+ * page, for a snapshot, or to stop recording. */
+async function gotOutside(frame: Frame) {
+  const got = await frame.evaluate(() => (window as unknown as { got: Record<string, unknown>[] }).got);
+  return got.filter(message => !['hello', 'snapshot', 'stop'].includes(String(message?.type)));
+}
 
 /** The presented frame as a Playwright Frame, once its bridge runs. */
 async function presented(page: Page): Promise<Frame> {
@@ -345,7 +404,6 @@ test('a visitor joining asks for a key batch that carries every Annotation, Comm
 
 test('moving to another page of the Version sends a key batch for it with its own Annotations, and a site outside is not presented', async ({ page }) => {
   const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-abc12', 'Make the header darker')] });
-  await page.route('https://elsewhere.example/**', route => route.fulfill({ contentType: 'text/html', body: '<h1>Elsewhere</h1>' }));
   await startPresenting(page, state);
   const comments = page.getByRole('region', { name: /Comments/ });
   // A highlight on the entry page.
@@ -397,7 +455,7 @@ test('moving to another page of the Version sends a key batch for it with its ow
 
   // A site outside the Version is not presented: the bar says so, and visitors keep the last page.
   await frameOf(page).getByRole('link', { name: 'Elsewhere' }).click();
-  await expect(bar(page).getByRole('status').filter({ hasText: 'outside the Version' })).toBeVisible();
+  await expect(notPresented(page)).toBeVisible();
   await expect(bar(page).getByRole('button', { name: 'Highlight', exact: true })).toBeDisabled();
   await page.waitForTimeout(500);
   expect(keyBatches(state)).toHaveLength(4);
@@ -407,6 +465,146 @@ test('moving to another page of the Version sends a key batch for it with its ow
   const all = JSON.stringify(state.batches);
   expect(all).not.toContain(TOKEN);
   expect(all).not.toContain('.present-');
+});
+
+test('back from a site outside within a second, the Version\'s page is presented again and stays so', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex' });
+  const frame = await startPresenting(page, state);
+  const about = frame.url().replace('/index.html', '/docs/about.html');
+  await frameOf(page).getByRole('link', { name: 'Elsewhere' }).click();
+  let away = await outside(page);
+  // Back at once: the entry page loads again, well within the second the outside site had to show it is not the Version's.
+  await away.evaluate(() => history.back());
+  await expect.poll(() => keyBatches(state).length).toBe(2);
+  expect(keyBatches(state)[1].events[0]).toMatchObject({ k: 'meta', page: 'index.html' });
+  await page.waitForTimeout(1_500);
+  await expect(notPresented(page)).toHaveCount(0);
+  await expect(bar(page).getByRole('button', { name: 'Highlight', exact: true })).toBeEnabled();
+  await frameOf(page).locator('#who').fill('Back again');
+  await expect.poll(() => rrJson(state)).toContain('Back again');
+
+  // Again, to a page of the Version whose picture is still loading: its bridge answers before it ever fires its load.
+  const release = holdFile(state, 'logo.svg');
+  await frameOf(page).getByRole('link', { name: 'Elsewhere' }).click();
+  away = await outside(page);
+  await away.evaluate((to) => { location.href = to; }, about);
+  await expect.poll(() => keyBatches(state).length).toBe(3);
+  expect(keyBatches(state)[2].events[0]).toMatchObject({ k: 'meta', page: 'docs/about.html' });
+  await page.waitForTimeout(1_500);
+  expect(await frame.evaluate(() => document.readyState)).toBe('interactive');
+  await expect(notPresented(page)).toHaveCount(0);
+  await frame.evaluate(() => { document.querySelector('h1')!.textContent = 'Still loading'; });
+  await expect.poll(() => rrJson(state)).toContain('Still loading');
+  release();
+});
+
+test('a page of the Version that answers late is presented again from a full snapshot', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex' });
+  const frame = await startPresenting(page, state);
+  // The page's own script holds the dashboard's asks for longer than the dashboard waits, as a busy page would.
+  await frame.evaluate(() => { location.href = 'slow.html'; });
+  await expect.poll(() => keyBatches(state).length).toBe(2);
+  await expect(notPresented(page)).toBeVisible();
+  // Meanwhile what it sends is not taken: once it answers, visitors get the page again from a full snapshot.
+  await frame.evaluate(() => { document.querySelector('h1')!.textContent = 'Changed meanwhile'; });
+  await page.waitForTimeout(500);
+  expect(rrJson(state)).not.toContain('Changed meanwhile');
+  await frame.evaluate(() => (window as unknown as { answer: () => void }).answer());
+  await expect(notPresented(page)).toHaveCount(0);
+  await expect.poll(() => keyBatches(state).length).toBe(3);
+  expect(keyBatches(state).map(batch => batch.events[0])).toEqual([expect.objectContaining({ page: 'index.html' }),
+    expect.objectContaining({ page: 'slow.html' }), expect.objectContaining({ page: 'slow.html' })]);
+  expect(JSON.stringify(keyBatches(state)[2])).toContain('Changed meanwhile');
+});
+
+test('a site outside opened before the Version\'s page finished loading is not presented', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex' });
+  const release = holdFile(state, 'logo.svg');
+  const frame = await startPresenting(page, state);
+  await frameOf(page).getByRole('link', { name: 'About us' }).click();
+  // Its bridge runs and its key batch goes out while its picture still loads: the page never fires its load.
+  await expect.poll(() => keyBatches(state).length).toBe(2);
+  expect(keyBatches(state)[1].events[0]).toMatchObject({ k: 'meta', page: 'docs/about.html' });
+  expect(await frame.evaluate(() => document.readyState)).toBe('interactive');
+  await frame.evaluate((address) => { location.href = address; }, OUTSIDE);
+  await outside(page);
+  await expect(notPresented(page)).toBeVisible();
+  await expect(bar(page).getByRole('button', { name: 'Highlight', exact: true })).toBeDisabled();
+  release();
+});
+
+test('a page under the presented folder that is not one of the Version\'s is not presented, and nothing of it reaches visitors', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex' });
+  const frame = await startPresenting(page, state);
+  const entry = frame.url();
+  const key = /\/\.present-([A-Za-z0-9_-]+)\//.exec(entry)![1];
+  // Another Artifact's page under the same key (with the entry page's path), and a page the Version's files do not list.
+  for (const address of [`${ORIGIN}/default/A-other/v1/.present-${key}/index.html`, `${ORIGIN}/default/A-plans/p3/.present-${key}/extra.html`]) {
+    const before = keyBatches(state).length;
+    await frame.evaluate((to) => { location.href = to; }, address);
+    await expect.poll(() => frame.url().startsWith(address)).toBe(true);
+    await expect(notPresented(page)).toBeVisible();
+    // Its bridge runs there, as on any page under the folder: what it records, and what changes there, stays there.
+    await expect.poll(() => frame.evaluate(() => (window as unknown as { __imprintPresent?: boolean }).__imprintPresent === true)).toBe(true);
+    await frame.evaluate(() => { document.querySelector('h1')!.textContent = 'Typed there'; });
+    state.push({ type: 'snapshot' });
+    await page.waitForTimeout(700);
+    expect(keyBatches(state)).toHaveLength(before);
+    // Back on the Version's entry page, it is presented again.
+    await frame.evaluate((to) => { location.href = to; }, entry);
+    await expect.poll(() => keyBatches(state).length).toBe(before + 1);
+    await expect(notPresented(page)).toHaveCount(0);
+  }
+  expect(keyBatches(state).map(batch => batch.events[0])).toEqual(Array(3).fill(expect.objectContaining({ k: 'meta', page: 'index.html' })));
+  const all = JSON.stringify(state.batches);
+  for (const theirs of ['Other secret', 'Extra secret', 'Typed there']) expect(all, theirs).not.toContain(theirs);
+});
+
+test('a site outside the Version in the frame gets nothing of the Comments or Annotations, presenting or not', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-abc12', 'Make the header darker')] });
+  const comments = page.getByRole('region', { name: /Comments/ });
+  // Not presenting: the frame shows the Version with the pin tool, which draws the Comment's pin.
+  await page.goto('/artifacts/?id=A-plans');
+  await expect(frameOf(page).getByRole('button', { name: 'Comment 1' })).toBeVisible();
+  await frameOf(page).getByRole('link', { name: 'Elsewhere' }).click();
+  let away = await outside(page);
+  // Comment mode, and showing a Comment's pin, would reach the page in the frame.
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await comments.getByRole('button', { name: 'Show Comment 1 on the page' }).click();
+  await page.waitForTimeout(500);
+  expect(await gotOutside(away)).toEqual([]);
+  await page.keyboard.press('Escape');
+
+  // Presenting: a callout on the entry page, then the site outside.
+  await startPresenting(page, state);
+  await bar(page).getByRole('button', { name: 'Callout' }).click();
+  await frameOf(page).locator('h1').click({ force: true });
+  await bar(page).getByLabel('Callout text').fill('Secret plan');
+  await bar(page).getByRole('button', { name: 'Add' }).click();
+  await bar(page).getByRole('button', { name: 'Highlight' }).click();
+  await frameOf(page).locator('section p').first().click({ force: true });
+  await expect(bar(page).getByRole('list', { name: 'Annotations' }).getByRole('listitem')).toHaveCount(3);
+  await frameOf(page).getByRole('link', { name: 'Elsewhere' }).click();
+  away = await outside(page);
+  await expect(notPresented(page)).toBeVisible();
+  // The person removes an Annotation, and a visitor's Comment arrives, while the site is there.
+  await bar(page).getByRole('button', { name: 'Remove highlight' }).click();
+  const spot = { type: 'element', path: 'section:nth-of-type(1) > p:nth-of-type(2)', x: 0.2, y: 0.5 };
+  state.comments = [...state.comments, comment('C-vis44', 'Is Pro yearly?', {
+    author: { kind: 'visitor', name: 'Dana', link: LINK }, pin: spot, here: spot }) as ReturnType<typeof comment>];
+  state.push({ type: 'comment', id: 'C-vis44' });
+  await expect(comments.getByRole('listitem', { name: 'Comment 2' })).toBeVisible();
+  await page.waitForTimeout(700);
+  expect(await gotOutside(away)).toEqual([]);
+  // Stopping there: the frame goes back to the Version (held here, so the site stays a while), and the
+  // pin tool's answers from before presenting are no answer for the site.
+  const release = holdFile(state, 'index.html');
+  await bar(page).getByRole('button', { name: 'Stop' }).click();
+  await expect(bar(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(away.url().startsWith(OUTSIDE)).toBe(true);
+  expect(await gotOutside(away)).toEqual([]);
+  release();
 });
 
 test('nothing visitors get holds the origin\'s address or token: not a heading, nor a Comment\'s passage', async ({ page }) => {
@@ -643,10 +841,18 @@ test('the Presentation protocol reads only its documented shapes', () => {
   const full = { type: 2, timestamp: 2, data: { node: {}, initialOffset: { left: 0, top: 0 } } };
   const key = 'k'.repeat(22);
   const read = (message: Record<string, unknown>) => readBridgeMessage({ imprint: 'present', v: 1, key, ...message }, key);
-  expect(read({ type: 'ready', page: 'docs/about.html', extra: 1 })).toEqual({ type: 'ready', page: 'docs/about.html' });
+  expect(read({ type: 'ready', page: 'docs/about.html', version: 'default/A-plans/p3', extra: 1 }))
+    .toStrictEqual({ type: 'ready', page: 'docs/about.html', version: 'default/A-plans/p3' });
   for (const page of ['', '../index.html', '/index.html', 'docs//a.html', '.present-x/a.html', 'a b.html', 'x'.repeat(513), 7]) {
-    expect(read({ type: 'ready', page })).toEqual({ type: 'ready', page: null });
+    expect(read({ type: 'ready', page, version: 'default/A-plans/p3' })).toEqual({ type: 'ready', page: null, version: 'default/A-plans/p3' });
   }
+  for (const version of [undefined, '', 'default/A-plans', 'default/A-plans/p3/x', 'a/b/c d', `default/A-plans/${'v'.repeat(129)}`]) {
+    expect(read({ type: 'ready', page: 'index.html', version })).toEqual({ type: 'ready', page: 'index.html', version: null });
+  }
+  // The answer to the dashboard's hello carries its number; a ready with any other number is no message.
+  expect(read({ type: 'ready', page: 'index.html', version: 'default/A-plans/p3', seq: 7 }))
+    .toEqual({ type: 'ready', page: 'index.html', version: 'default/A-plans/p3', seq: 7 });
+  for (const seq of [0, -1, 1.5, '7', Number.MAX_SAFE_INTEGER + 2, null]) expect(read({ type: 'ready', page: 'index.html', seq })).toBeNull();
   // Only with the Presentation's key: not without it, with another, or when the dashboard holds none.
   expect(readBridgeMessage({ imprint: 'present', v: 1, type: 'ready', page: 'index.html' }, key)).toBeNull();
   expect(readBridgeMessage({ imprint: 'present', v: 1, key: 'j'.repeat(22), type: 'ready', page: 'index.html' }, key)).toBeNull();
@@ -671,6 +877,7 @@ test('the Presentation protocol reads only its documented shapes', () => {
   expect(presentedView('http://127.0.0.1:8421/short', key)).toBeNull();
   const origin = frameOrigin(view)!;
   expect(origin).toEqual({ base: `${ORIGIN}/default/A-plans/p3/`, root: `${ORIGIN}/`, token: TOKEN });
+  expect(versionFolder(origin)).toBe('default/A-plans/p3');
   expect(withoutOrigin({ src: `${ORIGIN}/default/A-plans/p3/logo.png`, other: `${ORIGIN}/default/A-other/v1/x.png`, text: `my ${TOKEN}` }, origin))
     .toEqual({ src: `${STAND_IN_BASE}logo.png`, other: 'https://origin.imprint.invalid/default/A-other/v1/x.png', text: 'my token' });
   // While presenting, the presented folder's files are the Version's own.
