@@ -2101,3 +2101,76 @@ export const getArtifactLinkAddresses = (id: string, workspace?: string) =>
   changeArtifact<ArtifactLinks>(id, "/links", {}, workspace);
 export const revokeArtifactLink = (id: string, link: string, workspace?: string) =>
   changeArtifact<ArtifactLinks>(id, `/links/${encodeURIComponent(link)}/revoke`, {}, workspace);
+
+// ── Presentations (ADR 0418, docs/public-link-channels.md): the person's
+// dashboard presents a live Public link through its own server, which seals
+// what it posts and passes on what visitors do. Every request carries the
+// dashboard's secret, the events stream included.
+
+const presentPath = (id: string, link: string, rest = "", workspace?: string) =>
+  `${artifactPath(id, `/links/${encodeURIComponent(link)}/present${rest}`)}${inWorkspace(workspace)}`;
+
+/** Starts presenting a live link; refused (409) when the link is not live or no relay connection announced it. */
+export function startPresentation(id: string, link: string, workspace?: string) {
+  return fetchAPI<{ presentation: string }>(presentPath(id, link, "", workspace), { method: "POST", body: JSON.stringify({}) });
+}
+
+/** Posts one batch: "ended" when the server no longer presents the link (409). */
+export async function postPresentFrames(id: string, link: string, batch: { key: boolean; events: unknown[] }, workspace?: string) {
+  const res = await fetch(`${API_BASE}${presentPath(id, link, "/frames", workspace)}`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...personHeaders() }, body: JSON.stringify(batch),
+  });
+  if (res.status === 409) return "ended" as const;
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
+    throw new ApiError(refusalMessage(res.status, detail, `Request failed (${res.status})`), detail);
+  }
+  return "ok" as const;
+}
+
+/** Stops presenting; sent as the page goes away too. */
+export async function stopPresentation(id: string, link: string, workspace?: string) {
+  await fetch(`${API_BASE}${presentPath(id, link, "/stop", workspace)}`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...personHeaders() }, body: "{}", keepalive: true,
+  });
+}
+
+/** Reads the Presentation's events stream until it ends or `signal` aborts:
+ * each event's JSON to `onEvent`. Resolves when the server closed it;
+ * rejects with the status when it refused it. */
+export async function followPresentation(id: string, link: string, workspace: string | undefined,
+  onEvent: (data: unknown) => void, signal: AbortSignal): Promise<void> {
+  const res = await fetch(`${API_BASE}${presentPath(id, link, "/events", workspace)}`, { headers: personHeaders(), signal });
+  if (!res.ok || !res.body) throw new PresentationRefused(res.status);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const take = (block: string) => {
+    const data = block.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, "")).join("\n");
+    if (!data) return;
+    try { onEvent(JSON.parse(data)); } catch { /* not JSON: not an event */ }
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, "\n");
+    const blocks = buffer.split("\n\n");
+    buffer = blocks.pop() ?? "";
+    blocks.forEach(take);
+  }
+  take(buffer);
+}
+
+/** The events stream was refused, with its status. */
+export class PresentationRefused extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`The Presentation's events were refused (${status})`);
+    this.status = status;
+  }
+}
+
+/** One setting's value, as the API shows it (secrets masked). */
+export function getConfigValue(key: string) {
+  return fetchAPI<{ key: string; value: unknown; source: string }>(`/api/config/${encodeURIComponent(key)}`);
+}

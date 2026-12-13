@@ -426,3 +426,95 @@ class PinToolTests(ArtifactsTestCase):
             self.assertEqual(anchors.collapse(f'a{chr(code)}b'), f'a{chr(code)}b', hex(code))
         self.assertIn(f'var CONTEXT = {anchors.CONTEXT};', script)
         self.assertIn(f'var QUOTE_CHARS = {anchors.QUOTE_CHARS};', script)
+
+
+def _function(script: str, name: str) -> str:
+    """One top-level function of a tool's source, from its line to its closing brace."""
+    import re
+    found = re.search(rf'^  function {name}\(.*?^  }}$', script, re.S | re.M)
+    if not found:
+        raise AssertionError(f'{name} is not in the script')
+    return found.group(0)
+
+
+class PresentToolTests(ArtifactsTestCase):
+    """The Artifact origin adds rrweb's pinned recorder and the Presentation
+    bridge to an entry page only when the dashboard asks (ADR 0418)."""
+
+    def get(self, state, name, query=''):
+        path = f'/{origin.TOKEN}/default/{state["id"]}/{state["latest"]}/{name}'
+        return origin.respond('GET', path, query, '127.0.0.1:8421', '127.0.0.1')
+
+    def test_the_recorder_and_bridge_are_added_only_on_request_and_the_policy_stays(self):
+        page = self.make(files={'index.html': PIN_PAGE, 'other.html': '<p>x</p>', 'app.js': 'var a;'})
+        plain = self.get(page, 'index.html')
+        presented = self.get(page, 'index.html', 'present')
+        self.assertEqual(plain[1], PIN_PAGE.encode())
+        self.assertNotIn(b'rrwebRecord', self.get(page, 'index.html', 'pin')[1])
+        self.assertEqual(dict(plain[2])['Content-Security-Policy'], dict(presented[2])['Content-Security-Policy'])
+        tag = b'<script data-imprint-present>' + origin.present_script() + b'</script>'
+        self.assertEqual(presented[1], PIN_PAGE.encode().replace(b'</body>', tag + b'</body>'))
+        # With the pin tool too, as the dashboard asks while presenting: the pin tool first.
+        both = self.get(page, 'index.html', 'pin&present')[1]
+        pin = b'<script data-kind="page">' + origin.pin_script() + b'</script>'
+        self.assertEqual(both, PIN_PAGE.encode().replace(b'</body>', pin + tag + b'</body>'))
+        # Only the entry page, and never another file of the Version.
+        self.assertEqual(self.get(page, 'other.html', 'present')[1], b'<p>x</p>')
+        self.assertEqual(self.get(page, 'app.js', 'present')[1], b'var a;')
+        bare = self.make(files={'index.html': '<h1>Hi</h1>'})
+        self.assertTrue(self.get(bare, 'index.html', 'present')[1].endswith(tag))
+
+    def test_every_kinds_viewer_page_gets_it(self):
+        for name, data in (('notes.md', PIN_NOTES), ('flow.mmd', 'graph TD; a-->b'), ('main.py', 'print(1)\n')):
+            with self.subTest(name=name):
+                state = self.make(files={name: data})
+                status, body, _ = self.get(state, name, 'view&pin&present')
+                self.assertEqual(status, 200)
+                self.assertIn(b'<script data-imprint-present>', body)
+                self.assertNotIn(b'data-imprint-present', self.get(state, name, 'view&pin')[1])
+
+    def test_the_recorder_is_the_pinned_rrweb_release_shipped_with_imprint(self):
+        import hashlib
+        recorder = origin.RRWEB_RECORDER.read_bytes()
+        self.assertEqual(origin.RRWEB_VERSION, '2.4.0')
+        self.assertEqual(hashlib.sha256(recorder).hexdigest(), origin.RRWEB_SHA256)
+        self.assertTrue(recorder.startswith(b'(function (g, f) {'))
+        self.assertIn(b'g["rrwebRecord"] = f();', recorder)
+        script = origin.present_script()
+        # The recorder runs unchanged, with the page's module loaders out of its sight.
+        self.assertTrue(script.startswith(b'(function(){var vendor={};(function(define,module,exports){\n' + recorder
+                                          + b'\n}).call(vendor);\n'))
+        self.assertTrue(script.endswith(origin.Path(origin.__file__).with_name('present.js').read_bytes() + b'\n})();'))
+        # Nothing reaches another server: no CDN, no address at all in what Imprint adds.
+        self.assertNotIn(b'http://', script.replace(b'http://www.w3.org/2000/svg', b''))
+        self.assertNotIn(b'https://', script)
+        # Inline in any page: ASCII, and nothing that ends the script element or the HTML parser's script state early.
+        self.assertTrue(script.isascii())
+        self.assertNotIn(b'</script', script.lower())
+        self.assertNotIn(b'<!--', script)
+        # A tampered copy is refused rather than served.
+        with patch.dict(origin._pin, present=None), patch.object(origin, 'RRWEB_SHA256', '0' * 64):
+            with self.assertRaises(RuntimeError):
+                origin.present_script()
+
+    def test_the_bridge_masks_passwords_samples_canvases_and_blocks_imprints_own_layers(self):
+        # The browser runs it in the dashboard's Playwright suite (artifact-present.spec.ts).
+        script = (origin.Path(origin.__file__).with_name('present.js')).read_text()
+        self.assertIn("maskInputOptions: { password: true }", script)
+        self.assertIn("recordCanvas: true", script)
+        self.assertIn("sampling: { canvas: 2 }", script)
+        self.assertIn("var BLOCKED = '[data-imprint-pins], [data-imprint-present]';", script)
+        self.assertIn("blockSelector: BLOCKED", script)
+        self.assertIn("host.setAttribute('data-imprint-pins', '');", origin.pin_script().decode())
+        self.assertIn("host.setAttribute('data-imprint-present', '');", script)
+
+    def test_the_bridge_finds_spots_as_the_pin_tool_does(self):
+        pin = origin.pin_script().decode()
+        script = (origin.Path(origin.__file__).with_name('present.js')).read_text()
+        for name in ('readText', 'commonEnd', 'commonStart', 'findPassage', 'rangeOf', 'elementAt', 'picture', 'validPin'):
+            with self.subTest(name=name):
+                self.assertEqual(_function(script, name), _function(pin, name))
+        for constant in ('QUOTE_CHARS', 'MAX_STEPS', 'STEP', 'SPACE', 'UNREAD'):
+            with self.subTest(constant=constant):
+                line = next(line for line in pin.splitlines() if line.strip().startswith(f'var {constant} ='))
+                self.assertTrue(line in script.splitlines(), f'present.js should have {line.strip()}')

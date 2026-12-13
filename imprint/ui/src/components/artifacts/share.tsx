@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Check, Copy, Link2Off, RefreshCw, TriangleAlert } from "lucide-react";
+import { Check, Copy, Link2Off, Presentation, RefreshCw, TriangleAlert } from "lucide-react";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -222,8 +222,8 @@ const expiredAt = (link: ArtifactLink) => Math.min(link.ended?.at ?? link.expire
 
 const viewsLabel = (views: number) => (views === 0 ? "No views yet" : views === 1 ? "1 view" : `${views} views`);
 
-function LinkRow({ link, url, reading, now, onRevoke }: {
-  link: ArtifactLink; url: string | null | undefined; reading: boolean; now: Date; onRevoke: () => void;
+function LinkRow({ link, url, reading, now, onRevoke, onPresent }: {
+  link: ArtifactLink; url: string | null | undefined; reading: boolean; now: Date; onRevoke: () => void; onPresent?: () => void;
 }) {
   const stands = standing(link, now);
   const live = stands === "live";
@@ -250,6 +250,11 @@ function LinkRow({ link, url, reading, now, onRevoke }: {
         <div className="flex flex-wrap gap-1">
           {url ? <CopyLink url={url} size="xs" />
             : <Button size="xs" variant="outline" disabled title={reading ? "Reading the link…" : "This device does not hold its key"}><Copy /> Copy</Button>}
+          {onPresent && (
+            <Button size="xs" variant="outline" onClick={onPresent} title="Everyone with this link follows you in the page">
+              <Presentation /> Present
+            </Button>
+          )}
           <Button size="xs" variant="ghost" className="text-destructive hover:text-destructive" onClick={onRevoke}><Link2Off /> Revoke</Button>
         </div>
       )}
@@ -259,9 +264,11 @@ function LinkRow({ link, url, reading, now, onRevoke }: {
 
 /** Every Public link of an Artifact: its Version, expiry and views, with
  * Copy and Revoke while it is live. Reads the addresses as it opens. */
-export function LinksDialog({ artifact, urls, workspace, now, onAnswer, onClose }: {
+export function LinksDialog({ artifact, urls, workspace, now, onAnswer, onClose, onPresent }: {
   artifact: ArtifactDetail; urls: Record<string, string>; workspace?: string; now: Date;
   onAnswer: (answer: ArtifactLinks) => void; onClose: () => void;
+  /** Present a live link (ADR 0418); absent while one is presented. */
+  onPresent?: (link: ArtifactLink) => void;
 }) {
   const [reading, setReading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -311,7 +318,8 @@ export function LinksDialog({ artifact, urls, workspace, now, onAnswer, onClose 
             <ul aria-label="Public links" className="min-h-0 flex-1 space-y-2 overflow-auto">
               {links.map((link) => (
                 <LinkRow key={link.link} link={link} url={urls[link.link]} reading={reading} now={now}
-                  onRevoke={() => { revoked.current = false; setRevoking(link); }} />
+                  onRevoke={() => { revoked.current = false; setRevoking(link); }}
+                  onPresent={onPresent && (() => onPresent(link))} />
               ))}
             </ul>
           )
