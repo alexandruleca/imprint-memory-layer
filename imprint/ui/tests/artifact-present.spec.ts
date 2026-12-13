@@ -424,7 +424,7 @@ test('nothing visitors get holds the origin\'s address or token: not a heading, 
 
 test('the pointer over a pin or an Annotation is the pointer over the page\'s body, never a node of Imprint\'s layers', async ({ page }) => {
   const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-abc12', 'Make the header darker')] });
-  await startPresenting(page, state);
+  const frame = await startPresenting(page, state);
   // The body's id in the recording, from the first full snapshot.
   type Node = { id: number; tagName?: string; childNodes?: Node[] };
   const full = keyBatches(state)[0].events.find(e => e.k === 'rr' && e.e.type === 2) as { k: 'rr'; e: RrEvent };
@@ -446,6 +446,17 @@ test('the pointer over a pin or an Annotation is the pointer over the page\'s bo
     await page.mouse.move(box.x + 2 + step, box.y + 2 + step, { steps: 3 });
     expect(pointer().some(data => data.source === 1 && (data.positions as { id: number }[]).some(position => position.id === body))).toBe(true);
   }).toPass({ intervals: [300, 600, 1000], timeout: 15_000 });
+  // rrweb sends a sample of the pointer up to half a second after it took it. Over a pin the pin tool redraws
+  // meanwhile, the sample names a node gone from the page: that is the body too.
+  const before = pointer().length;
+  await page.mouse.move(box.x - 40, box.y + box.height / 2);
+  // Past rrweb's 50 ms between samples, a sample over the pin waits for rrweb's next send.
+  await page.waitForTimeout(120);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // A change in the page makes the pin tool draw its pins again, as new nodes.
+  await frame.evaluate(() => document.body.appendChild(document.createElement('i')));
+  await expect.poll(() => pointer().slice(before).filter(data => data.source === 1)
+    .flatMap(data => data.positions as { x: number }[]).length).toBeGreaterThanOrEqual(2);
   // Every node a pointer event names is one the recording itself holds: the snapshot's, or one a mutation added.
   const known = new Set<number>();
   const walk = (node: Node) => { known.add(node.id); (node.childNodes ?? []).forEach(walk); };
