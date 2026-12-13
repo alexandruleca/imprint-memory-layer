@@ -184,6 +184,8 @@ type shareRelay struct {
 	presentAll      int
 	presentAddrs    map[netip.Addr]int
 	homesWatched    bool // watchHomes runs: its waiting visitors' links' homes are checked
+	// What visitors' presence holds for presenters (ADR 0425).
+	presence presentPresence
 
 	mu        sync.Mutex
 	providers map[*shareProvider]struct{}

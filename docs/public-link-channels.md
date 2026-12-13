@@ -231,8 +231,9 @@ On a visitor's `/.imprint/present` WebSocket:
 | visitor → relay | `{"type":"presence","data":"<sealed>"}` | One sealed presence message |
 
 - `id` is a random integer from 1 to 2147483647, unique among the link's visitor connections on that instance for as long as the connection lasts.
-- The relay closes a visitor's socket with 1009 for a text frame over 1024 bytes, and with 1008 for a binary frame, another `type`, a `data` that is not base64url text, or more than 20 frames within one second.
+- The relay closes a visitor's socket with 1009 for a text frame over 1024 bytes, and with 1008 for a binary frame, a frame that is not a JSON object of exactly `type` and `data`, another `type`, a `data` that is not non-empty base64url text, or more than 20 frames within one second.
 - While the link is presented, the relay forwards each `presence` to the connection that presents it; while it is not, it drops them.
+  Presence is lossy: when 64 KiB of it already wait for the presenting connection, the relay drops a new `presence` rather than wait for a slow device, which would hold up visitors and the Presentation; it keeps a `gone`.
 
 On `/_share`:
 

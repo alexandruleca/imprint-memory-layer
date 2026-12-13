@@ -294,7 +294,11 @@ func TestPresentDeviceHearsOnlyItsLinkFromTheHome(t *testing.T) {
 		for _, m := range []map[string]any{
 			{"type": "visitors", "link": strings.Repeat("a", 24), "count": 7},
 			{"type": "snapshot", "link": strings.Repeat("a", 24)},
+			{"type": "presence", "link": strings.Repeat("a", 24), "from": 5, "data": "bm90IG1pbmU"},
+			{"type": "gone", "link": strings.Repeat("a", 24), "from": 5},
 			{"type": "visitors", "link": id, "count": 2},
+			{"type": "presence", "link": id, "from": 9, "data": "bWluZQ"},
+			{"type": "gone", "link": id, "from": 9},
 		} {
 			data, _ := json.Marshal(m)
 			_ = conn.Write(ctx, websocket.MessageText, data)
@@ -318,6 +322,9 @@ func TestPresentDeviceHearsOnlyItsLinkFromTheHome(t *testing.T) {
 	if m := d.told(); m.Type != "visitors" || m.Link != id || m.Count == nil || *m.Count != 2 {
 		t.Fatalf("the device was told %v first, want its own link's count", m)
 	}
+	// Its visitors' presence and leaving, and nothing of another link's.
+	d.expectPresence(id, 9, "bWluZQ")
+	d.expectGone(id, 9)
 }
 
 // When another connection presents the link, its pieces alone reach the
