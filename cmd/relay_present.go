@@ -1,0 +1,1057 @@
+package cmd
+
+// Presentations (ADR 0418; the contract is docs/public-link-channels.md). A
+// device presents a link it announced on its /_share connection, and the
+// relay fans every sealed piece out to the link's visitors, who follow on a
+// WebSocket at /.imprint/present on the link's own name. The relay reads
+// none of it: it keeps, in memory, who presents each link and who follows.
+//
+//	device → relay   {"type":"present","link":"<id>"}
+//	                 {"type":"frame","link":"<id>","key":bool,"more":bool,"data":"<sealed piece>"}
+//	                 {"type":"stop","link":"<id>","reason":"stopped"|"presenter-gone"|"link-ended"}
+//	relay → device   {"type":"snapshot","link":"<id>"}
+//	                 {"type":"visitors","link":"<id>","count":N}
+//	relay → visitor  {"type":"state","presenting":bool}
+//	                 {"type":"frame","key":bool,"more":bool,"data":"<sealed piece>"}
+//	                 {"type":"end","reason":"stopped"|"link-ended"|"presenter-gone"}
+//
+// present, frame and stop are taken only for a link the connection
+// announced; otherwise, or for a piece over 1 MiB of text or not base64url,
+// the connection ends. A stop's reason is "stopped" when it gives none. A
+// present starts the link's Presentation, or a new stream of it: every
+// visitor follows from the next key batch on, and the device is asked for
+// one when a visitor waits a second later. A visitor who joins waits for the
+// next key batch too, and the device is asked for one at most once a second.
+//
+// Each visitor has a bounded queue: one who falls a queue behind is closed
+// with 1013 and reconnects to a fresh key batch, so it never stalls the
+// device or the others. A link takes --presentation-visitors visitors (50 by
+// default); one more is refused with HTTP 503. A Presentation ends when its
+// device stops it, when the link ends (the device withdraws it, or the
+// operator takes it down: its visitors are then closed) or when the device's
+// connection is lost.
+//
+// Among several instances (ADR 0415) the channel lives at the link's home:
+// a visitor is forwarded there like every request on the link's names, and
+// the instance a device reached carries its present, frame and stop to the
+// home over a WebSocket on the peer port (/_present?link=<id>), which
+// carries snapshot and visitors back. When the home changes, the device's
+// instance moves the stream, and the old home closes its visitors with 1012
+// so they reconnect to the new one.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"nhooyr.io/websocket"
+)
+
+const (
+	presentPath     = "/.imprint/present"
+	presentPeerPath = "/_present" // between instances, on the peer port only
+
+	// A sealed piece of at most 512 KiB of deflated batch is under 700,000
+	// characters of base64url; the relay takes up to 1 MiB of it.
+	presentPieceLimit = 1 << 20
+	// A frame message is its piece and at most this much JSON around it.
+	presentMessageLimit = presentPieceLimit + 512
+
+	presentVisitorsDefault = 50
+	// Visitor connections on one instance, across links.
+	presentVisitorsAll = 4096
+	// Visitor connections from one address, across links, unless one link
+	// takes more.
+	presentVisitorsPerAddress = 64
+	// Snapshot requests to a device for one link come at most this often.
+	presentSnapshotEvery = time.Second
+	// What one visitor may fall behind, and what the device's instance holds
+	// for the link's home, before the visitor is cut or the stream starts
+	// over from a key batch.
+	presentQueueDefault    = 8 << 20
+	presentUpstreamDefault = 16 << 20
+	presentQueueOverhead   = 64 // charged per message besides its bytes
+
+	presentStopped       = "stopped"
+	presentLinkEnded     = "link-ended"
+	presentPresenterGone = "presenter-gone"
+	// Between instances only: the channel moves to the link's new home.
+	presentMoved = "moved"
+
+	presentMovedReason    = "this presentation moved to another relay instance; reconnect"
+	presentBehindReason   = "fell behind the presentation; reconnect for a fresh key batch"
+	presentTakenDownClose = "This link was taken down by the relay's operator"
+)
+
+// presentChannel is one link's Presentation at the instance that serves its
+// visitors. Under shareRelay.pmu.
+type presentChannel struct {
+	link     string
+	source   presentSource // who presents now, or nil
+	visitors map[*presentVisitor]struct{}
+	slots    int // visitors connected or connecting
+	// When a key batch was last asked for, or is due anyway (a present is
+	// followed by one), and the request waiting for the second to pass.
+	asked   time.Time
+	due     *time.Timer
+	dueTurn int // which request due is, so a stopped one that fires late does nothing
+	// What the source is still to be told; one goroutine tells it at a time.
+	tellCount, tellSnapshot, telling bool
+}
+
+// presentSource presents a channel: a device connected here, or the
+// instance a device reached, for a channel whose home is here.
+type presentSource interface {
+	// tell sends the device a snapshot or visitors message; it may wait up
+	// to a write's timeout and is never called under a lock.
+	tell(message []byte)
+}
+
+type presentVisitor struct {
+	link  string
+	addr  netip.Addr
+	conn  *websocket.Conn
+	ready chan struct{}
+
+	// Under shareRelay.pmu: follows from the next key batch on.
+	waiting bool
+
+	qmu   sync.Mutex
+	queue [][]byte
+	held  int64
+	// Set when the visitor is to be closed once what is queued is written:
+	// with 1013 when it fell behind (its queue dropped), or after the
+	// operator took the link down.
+	closeCode   websocket.StatusCode
+	closeReason string
+}
+
+// presentRoute is one link a device's connection presents, as the instance
+// it reached carries it: to the channel here, or to the link's home.
+type presentRoute struct {
+	s    *shareRelay
+	p    *shareProvider
+	link string
+
+	mu    sync.Mutex
+	home  string           // where the channel is: "" for here
+	up    *presentUpstream // the stream to home, when it is not here
+	ended bool
+	done  chan struct{} // closed when the route ends
+}
+
+func (r *presentRoute) tell(message []byte) { _ = r.s.sendRaw(r.p, message) }
+
+// ── Messages ──
+
+func presentStateMessage(presenting bool) []byte {
+	return []byte(`{"type":"state","presenting":` + strconv.FormatBool(presenting) + `}`)
+}
+
+func presentEndMessage(reason string) []byte {
+	return []byte(`{"type":"end","reason":"` + reason + `"}`)
+}
+
+// presentFrameMessage is a piece as visitors get it; data is base64url, so
+// it needs no escaping.
+func presentFrameMessage(key, more bool, data string) []byte {
+	return []byte(`{"type":"frame","key":` + strconv.FormatBool(key) + `,"more":` + strconv.FormatBool(more) +
+		`,"data":"` + data + `"}`)
+}
+
+func presentLinkMessage(kind, link string) []byte {
+	return []byte(`{"type":"` + kind + `","link":"` + link + `"}`)
+}
+
+func presentVisitorsMessage(link string, count int) []byte {
+	return []byte(`{"type":"visitors","link":"` + link + `","count":` + strconv.Itoa(count) + `}`)
+}
+
+// presentPieceProblem says why data is no sealed piece the relay passes on.
+func presentPieceProblem(data string) string {
+	if len(data) > presentPieceLimit {
+		return "a sealed piece is at most 1 MiB of text"
+	}
+	if data == "" {
+		return "a frame carries its sealed piece in data"
+	}
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return "a sealed piece is base64url without padding"
+		}
+	}
+	return ""
+}
+
+// presentStopReason is the end a device's stop gives its visitors.
+func presentStopReason(reason string) (string, bool) {
+	switch reason {
+	case "":
+		return presentStopped, true
+	case presentStopped, presentPresenterGone, presentLinkEnded:
+		return reason, true
+	}
+	return "", false
+}
+
+// ── The device's side ──
+
+// presentCommand takes a device's present, frame or stop: only for a link
+// its connection announced. The read loop's alone; it never waits for a
+// visitor or for the link's home.
+func (s *shareRelay) presentCommand(p *shareProvider, c shareCommand) string {
+	if !shareIDPattern.MatchString(c.Link) || !s.announcedOn(p, c.Link) {
+		return c.Type + " names a link this connection announced"
+	}
+	switch c.Type {
+	case "present":
+		if s.takenDown(c.Link) {
+			return "" // its visitors are refused; the device need not know
+		}
+		route := p.presents[c.Link]
+		if route == nil {
+			route = s.newPresentRoute(p, c.Link)
+			p.presents[c.Link] = route
+		}
+		route.present()
+	case "frame":
+		if problem := presentPieceProblem(c.Data); problem != "" {
+			return problem
+		}
+		if route := p.presents[c.Link]; route != nil {
+			route.frame(c.Key, c.More, c.Data)
+		}
+	case "stop":
+		reason, ok := presentStopReason(c.Reason)
+		if !ok {
+			return "a stop's reason is stopped, presenter-gone or link-ended"
+		}
+		s.stopRoute(p, c.Link, reason)
+	}
+	return ""
+}
+
+// announcedOn says whether p announced link id.
+func (s *shareRelay) announcedOn(p *shareProvider, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, held := p.links[id]
+	return held
+}
+
+// stopRoute ends what p presents of link id, if anything.
+func (s *shareRelay) stopRoute(p *shareProvider, id, reason string) {
+	route := p.presents[id]
+	if route == nil {
+		return
+	}
+	delete(p.presents, id)
+	route.end(reason)
+}
+
+// stopRoutes ends everything p presents: its connection is gone.
+func (s *shareRelay) stopRoutes(p *shareProvider, reason string) {
+	for id := range p.presents {
+		s.stopRoute(p, id, reason)
+	}
+}
+
+// homeOf is where link id's channel lives: "" for this instance.
+func (s *shareRelay) homeOf(id string) string {
+	if s.cluster == nil {
+		return ""
+	}
+	return s.cluster.linkHome(id)
+}
+
+func (s *shareRelay) newPresentRoute(p *shareProvider, id string) *presentRoute {
+	r := &presentRoute{s: s, p: p, link: id, done: make(chan struct{})}
+	if s.cluster != nil {
+		go r.watch()
+	}
+	return r
+}
+
+// placeLocked moves the route to the link's home as the members now have
+// it, and says whether it moved. The old home's visitors are closed with
+// 1012 and reconnect to the new one. Under r.mu.
+func (r *presentRoute) placeLocked() bool {
+	home := r.s.homeOf(r.link)
+	if home == r.home {
+		return false
+	}
+	if r.up != nil {
+		r.up.end(presentMoved)
+		r.up = nil
+	} else {
+		r.s.moveChannel(r, r.link)
+	}
+	r.home = home
+	if home != "" {
+		r.up = newPresentUpstream(r, home)
+	}
+	return true
+}
+
+// watch moves the route when the link's home changes, though the device
+// sends nothing meanwhile: a still page sends no frames.
+func (r *presentRoute) watch() {
+	tick := time.NewTicker(r.s.presentPlace)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.done:
+			return
+		case <-tick.C:
+		}
+		r.mu.Lock()
+		if !r.ended && r.placeLocked() && r.up == nil {
+			// The channel came here: its visitors reconnect, and follow
+			// from the next key batch, which a snapshot asks for.
+			r.s.startChannel(r, r.link)
+		}
+		r.mu.Unlock()
+	}
+}
+
+func (r *presentRoute) present() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.placeLocked()
+	if r.up != nil {
+		r.up.restart()
+		return
+	}
+	r.s.startChannel(r, r.link)
+}
+
+func (r *presentRoute) frame(key, more bool, data string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.up != nil {
+		r.up.send(presentFrameMessage(key, more, data))
+		return
+	}
+	r.s.fanOut(r, r.link, key, more, data)
+}
+
+func (r *presentRoute) end(reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ended {
+		return
+	}
+	r.ended = true
+	close(r.done)
+	if r.up != nil {
+		r.up.end(reason)
+		r.up = nil
+		return
+	}
+	r.s.endChannel(r, r.link, reason)
+}
+
+// ── The channel ──
+
+// channelLocked is link id's channel, made if it has none. Under pmu.
+func (s *shareRelay) channelLocked(id string) *presentChannel {
+	ch := s.channels[id]
+	if ch == nil {
+		ch = &presentChannel{link: id, visitors: make(map[*presentVisitor]struct{})}
+		s.channels[id] = ch
+	}
+	return ch
+}
+
+// forgetLocked drops a channel nobody presents or follows. Under pmu.
+func (s *shareRelay) forgetLocked(ch *presentChannel) {
+	if ch.source != nil || ch.slots > 0 {
+		return
+	}
+	if ch.due != nil {
+		ch.due.Stop()
+		ch.due = nil
+	}
+	if s.channels[ch.link] == ch {
+		delete(s.channels, ch.link)
+	}
+}
+
+// startChannel makes src present link id: every visitor follows from the
+// next key batch on, which the device sends after a present; one who still
+// waits a second later has one asked for.
+func (s *shareRelay) startChannel(src presentSource, id string) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	ch := s.channelLocked(id)
+	was := ch.source != nil
+	ch.source = src
+	ch.asked = time.Now()
+	for v := range ch.visitors {
+		v.waiting = true
+		if !was {
+			v.push(presentStateMessage(true), s.presentQueue)
+		}
+	}
+	ch.tellCount = true
+	s.kickLocked(ch)
+	if len(ch.visitors) > 0 {
+		s.askSnapshotLocked(ch)
+	}
+}
+
+// fanOut passes one piece from src to link id's visitors, without waiting
+// for any of them.
+func (s *shareRelay) fanOut(src presentSource, id string, key, more bool, data string) {
+	message := presentFrameMessage(key, more, data)
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	ch := s.channels[id]
+	if ch == nil || ch.source != src {
+		return // replaced by another presenter, or ended here (taken down)
+	}
+	for v := range ch.visitors {
+		if v.waiting {
+			if !key {
+				continue
+			}
+			v.waiting = false
+		}
+		v.push(message, s.presentQueue)
+	}
+}
+
+// endChannel ends src's Presentation of link id and tells its visitors why.
+func (s *shareRelay) endChannel(src presentSource, id, reason string) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	ch := s.channels[id]
+	if ch == nil || ch.source == nil || ch.source != src {
+		return
+	}
+	s.endLocked(ch, reason)
+}
+
+func (s *shareRelay) endLocked(ch *presentChannel, reason string) {
+	ch.source = nil
+	ch.tellCount, ch.tellSnapshot = false, false
+	if ch.due != nil {
+		ch.due.Stop()
+		ch.due = nil
+	}
+	for v := range ch.visitors {
+		v.push(presentEndMessage(reason), s.presentQueue)
+		v.push(presentStateMessage(false), s.presentQueue)
+	}
+	s.forgetLocked(ch)
+}
+
+// moveChannel closes, with 1012, the visitors of src's channel of link id,
+// which moved to another instance: they reconnect and are forwarded there.
+func (s *shareRelay) moveChannel(src presentSource, id string) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	ch := s.channels[id]
+	if ch == nil || ch.source == nil || ch.source != src {
+		return
+	}
+	ch.source = nil
+	for v := range ch.visitors {
+		v.closeNow(websocket.StatusServiceRestart, presentMovedReason)
+	}
+	s.forgetLocked(ch)
+}
+
+// takeDownChannels ends the Presentations of the links the operator took
+// down, and closes their visitors.
+func (s *shareRelay) takeDownChannels() {
+	if s.blocks == nil {
+		return
+	}
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	for id, ch := range s.channels {
+		if !s.blocks.has(id) {
+			continue
+		}
+		log.Printf("share block list: ending the presentation of %s, taken down", id)
+		if ch.source != nil {
+			s.endLocked(ch, presentLinkEnded)
+		}
+		for v := range ch.visitors {
+			v.closeAfter(websocket.StatusNormalClosure, presentTakenDownClose)
+		}
+	}
+}
+
+// askSnapshotLocked asks the presenter for a key batch for the visitors who
+// wait: now, unless one was asked for within the second; then once the
+// second passed, if anyone still waits. Under pmu.
+func (s *shareRelay) askSnapshotLocked(ch *presentChannel) {
+	if ch.due != nil || ch.source == nil {
+		return
+	}
+	wait := presentSnapshotEvery - time.Since(ch.asked)
+	if wait <= 0 {
+		ch.asked = time.Now()
+		ch.tellSnapshot = true
+		s.kickLocked(ch)
+		return
+	}
+	ch.dueTurn++
+	turn := ch.dueTurn
+	ch.due = time.AfterFunc(wait, func() {
+		s.pmu.Lock()
+		defer s.pmu.Unlock()
+		if s.channels[ch.link] != ch || ch.due == nil || ch.dueTurn != turn {
+			return
+		}
+		ch.due = nil
+		if ch.source == nil {
+			return
+		}
+		for v := range ch.visitors {
+			if v.waiting {
+				ch.asked = time.Now()
+				ch.tellSnapshot = true
+				s.kickLocked(ch)
+				return
+			}
+		}
+	})
+}
+
+// kickLocked starts the goroutine that tells the source what it waits for,
+// unless it runs. Under pmu.
+func (s *shareRelay) kickLocked(ch *presentChannel) {
+	if ch.telling || ch.source == nil || !(ch.tellCount || ch.tellSnapshot) {
+		return
+	}
+	ch.telling = true
+	go s.tellSource(ch)
+}
+
+// tellSource sends the source the visitors' count and snapshot requests, the
+// count as it is when sent, so a burst of joins sends few.
+func (s *shareRelay) tellSource(ch *presentChannel) {
+	for {
+		s.pmu.Lock()
+		src := ch.source
+		var message []byte
+		switch {
+		case src == nil:
+		case ch.tellSnapshot:
+			ch.tellSnapshot = false
+			message = presentLinkMessage("snapshot", ch.link)
+		case ch.tellCount:
+			ch.tellCount = false
+			message = presentVisitorsMessage(ch.link, len(ch.visitors))
+		}
+		if message == nil {
+			ch.telling = false
+			s.forgetLocked(ch)
+			s.pmu.Unlock()
+			return
+		}
+		s.pmu.Unlock()
+		src.tell(message)
+	}
+}
+
+// ── The visitors' side ──
+
+func (s *shareRelay) servePresent(w http.ResponseWriter, r *http.Request, id string) {
+	// Only the viewer follows from a browser: another site cannot make
+	// visitors' browsers take the link's places.
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		shareRefuse(w, http.StatusForbidden)
+		return
+	}
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		shareRefuse(w, http.StatusUpgradeRequired)
+		return
+	}
+	if s.takenDown(id) {
+		refuseTakenDown(w)
+		return
+	}
+	v, status := s.reserveVisitor(id, relayClientAddress(r))
+	if v == nil {
+		shareRefuse(w, status)
+		return
+	}
+	defer s.releaseVisitor(v)
+	// The origin must be the link's own name, as the viewer's is; clients
+	// that are not browsers send none.
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
+	if err != nil {
+		return
+	}
+	v.conn = conn
+	conn.SetReadLimit(1024)
+	defer relayUntrack(relayTrack(conn, relayPathOf(r)))
+	// Visitors send nothing here: a message closes the socket.
+	ctx := conn.CloseRead(context.Background())
+	go s.pingVisitor(ctx, conn)
+	s.joinVisitor(v)
+	code, reason := s.writeVisitor(ctx, v)
+	s.leaveVisitor(v)
+	if code != 0 {
+		conn.Close(code, reason)
+		return
+	}
+	conn.CloseNow()
+}
+
+// reserveVisitor takes a visitor's place on link id, before the WebSocket
+// is accepted, so one too many is refused with an HTTP status.
+func (s *shareRelay) reserveVisitor(id string, addr netip.Addr) (*presentVisitor, int) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	ch := s.channelLocked(id)
+	perAddress := max(presentVisitorsPerAddress, s.presentVisitors)
+	switch {
+	case ch.slots >= s.presentVisitors || s.presentAll >= presentVisitorsAll:
+		s.forgetLocked(ch)
+		return nil, http.StatusServiceUnavailable
+	case s.presentAddrs[addr] >= perAddress:
+		s.forgetLocked(ch)
+		return nil, http.StatusTooManyRequests
+	}
+	ch.slots++
+	s.presentAll++
+	s.presentAddrs[addr]++
+	return &presentVisitor{link: id, addr: addr, ready: make(chan struct{}, 1)}, 0
+}
+
+func (s *shareRelay) releaseVisitor(v *presentVisitor) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	s.presentAll--
+	if s.presentAddrs[v.addr]--; s.presentAddrs[v.addr] <= 0 {
+		delete(s.presentAddrs, v.addr)
+	}
+	if ch := s.channels[v.link]; ch != nil {
+		ch.slots--
+		s.forgetLocked(ch)
+	}
+}
+
+// joinVisitor adds a connected visitor: it learns whether the link is
+// presented, and follows from the next key batch on.
+func (s *shareRelay) joinVisitor(v *presentVisitor) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	ch := s.channelLocked(v.link)
+	ch.visitors[v] = struct{}{}
+	v.waiting = true
+	v.push(presentStateMessage(ch.source != nil), s.presentQueue)
+	if ch.source != nil {
+		ch.tellCount = true
+		s.kickLocked(ch)
+		s.askSnapshotLocked(ch)
+	}
+}
+
+func (s *shareRelay) leaveVisitor(v *presentVisitor) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	ch := s.channels[v.link]
+	if ch == nil {
+		return
+	}
+	delete(ch.visitors, v)
+	if ch.source != nil {
+		ch.tellCount = true
+		s.kickLocked(ch)
+	}
+}
+
+// push queues message for the visitor without waiting. One whose queue
+// would pass limit is cut: its queue is dropped and it is closed with 1013.
+func (v *presentVisitor) push(message []byte, limit int64) {
+	cost := int64(len(message)) + presentQueueOverhead
+	v.qmu.Lock()
+	if v.closeCode != 0 {
+		v.qmu.Unlock()
+		return
+	}
+	if v.held+cost > limit {
+		v.queue, v.held = nil, 0
+		v.closeCode, v.closeReason = websocket.StatusTryAgainLater, presentBehindReason
+	} else {
+		v.queue = append(v.queue, message)
+		v.held += cost
+	}
+	v.qmu.Unlock()
+	v.signal()
+}
+
+// closeNow drops what waits for the visitor and closes it with code.
+func (v *presentVisitor) closeNow(code websocket.StatusCode, reason string) {
+	v.qmu.Lock()
+	if v.closeCode == 0 {
+		v.queue, v.held = nil, 0
+		v.closeCode, v.closeReason = code, reason
+	}
+	v.qmu.Unlock()
+	v.signal()
+}
+
+// closeAfter closes the visitor with code once what is queued is written.
+func (v *presentVisitor) closeAfter(code websocket.StatusCode, reason string) {
+	v.qmu.Lock()
+	if v.closeCode == 0 {
+		v.closeCode, v.closeReason = code, reason
+	}
+	v.qmu.Unlock()
+	v.signal()
+}
+
+func (v *presentVisitor) signal() {
+	select {
+	case v.ready <- struct{}{}:
+	default:
+	}
+}
+
+// take is the next message for the visitor, or, once its queue is empty,
+// how it is to be closed.
+func (v *presentVisitor) take() (message []byte, code websocket.StatusCode, reason string) {
+	v.qmu.Lock()
+	defer v.qmu.Unlock()
+	if len(v.queue) > 0 {
+		message = v.queue[0]
+		v.queue[0] = nil
+		v.queue = v.queue[1:]
+		v.held -= int64(len(message)) + presentQueueOverhead
+		return message, 0, ""
+	}
+	return nil, v.closeCode, v.closeReason
+}
+
+// writeVisitor writes the visitor's queue out at its pace until it leaves
+// or is to be closed: then it returns how.
+func (s *shareRelay) writeVisitor(ctx context.Context, v *presentVisitor) (websocket.StatusCode, string) {
+	for {
+		message, code, reason := v.take()
+		if code != 0 {
+			return code, reason
+		}
+		if message == nil {
+			select {
+			case <-ctx.Done():
+				return 0, ""
+			case <-v.ready:
+			}
+			continue
+		}
+		write, cancel := context.WithTimeout(ctx, shareWriteTimeout())
+		err := v.conn.Write(write, websocket.MessageText, message)
+		cancel()
+		if err != nil {
+			return 0, ""
+		}
+	}
+}
+
+// pingVisitor closes a visitor who answers no ping, so one who left without
+// a word does not keep a place.
+func (s *shareRelay) pingVisitor(ctx context.Context, conn *websocket.Conn) {
+	tick := time.NewTicker(s.pingEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		ping, cancel := context.WithTimeout(ctx, s.pingWait)
+		err := conn.Ping(ping)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			conn.CloseNow()
+			return
+		}
+	}
+}
+
+// ── Between instances ──
+
+// presentUpstream carries a device's stream of one link from the instance
+// the device reached to the link's home, and the home's snapshot and
+// visitors messages back. The device's read loop queues without waiting;
+// one goroutine connects and writes.
+type presentUpstream struct {
+	route *presentRoute
+	home  string
+
+	mu    sync.Mutex
+	queue [][]byte
+	held  int64
+	// The stream, on a new connection or after its queue overflowed, starts
+	// over with a present, so the home's visitors follow from the next key
+	// batch, which the home asks the device for.
+	fresh   bool
+	ending  string        // the stop to send before leaving, once set
+	ready   chan struct{} // something to send
+	stopped chan struct{} // closed once ending is set
+}
+
+func newPresentUpstream(route *presentRoute, home string) *presentUpstream {
+	up := &presentUpstream{route: route, home: home, fresh: true,
+		ready: make(chan struct{}, 1), stopped: make(chan struct{})}
+	go up.run()
+	return up
+}
+
+// send queues message for the home. A queue past its bound is dropped and
+// the stream starts over.
+func (up *presentUpstream) send(message []byte) {
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if up.ending != "" {
+		return
+	}
+	cost := int64(len(message)) + presentQueueOverhead
+	if up.held+cost > up.route.s.presentUpstream {
+		up.queue, up.held, up.fresh = nil, 0, true
+	} else {
+		up.queue = append(up.queue, message)
+		up.held += cost
+	}
+	up.signal()
+}
+
+// restart starts the stream over: the device presents the link again.
+func (up *presentUpstream) restart() {
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	up.queue, up.held, up.fresh = nil, 0, true
+	up.signal()
+}
+
+// end sends the home a stop with reason, then leaves.
+func (up *presentUpstream) end(reason string) {
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if up.ending == "" {
+		up.ending = reason
+		close(up.stopped)
+	}
+	up.signal()
+}
+
+func (up *presentUpstream) signal() {
+	select {
+	case up.ready <- struct{}{}:
+	default:
+	}
+}
+
+func (up *presentUpstream) take() (message []byte, ending string) {
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if up.ending != "" {
+		return nil, up.ending
+	}
+	if up.fresh {
+		up.fresh = false
+		return presentLinkMessage("present", up.route.link), ""
+	}
+	if len(up.queue) > 0 {
+		message = up.queue[0]
+		up.queue[0] = nil
+		up.queue = up.queue[1:]
+		up.held -= int64(len(message)) + presentQueueOverhead
+		return message, ""
+	}
+	return nil, ""
+}
+
+// run connects to the home and writes the stream, connecting again while
+// the route lasts when the connection breaks; the route moves it when the
+// link's home changes.
+func (up *presentUpstream) run() {
+	c := up.route.s.cluster
+	wait := 250 * time.Millisecond
+	for {
+		conn, err := up.dial(c)
+		if err == nil {
+			began := time.Now()
+			if up.stream(conn) {
+				return
+			}
+			if time.Since(began) > 5*time.Second {
+				wait = 250 * time.Millisecond
+			}
+		}
+		select {
+		case <-up.stopped:
+			return
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, 5*time.Second)
+		up.mu.Lock()
+		up.queue, up.held, up.fresh = nil, 0, true // the next connection's home knows nothing of this stream
+		up.mu.Unlock()
+	}
+}
+
+func (up *presentUpstream) dial(c *relayCluster) (*websocket.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), relayPeerCallTimeout)
+	defer cancel()
+	header := http.Header{}
+	header.Set(relayRouteHeader, relayRouteHome)
+	header.Set(relayPathHeader, c.instance)
+	conn, _, err := websocket.Dial(ctx, "ws://"+up.home+presentPeerPath+"?link="+url.QueryEscape(up.route.link),
+		&websocket.DialOptions{HTTPClient: &http.Client{Transport: c.transport}, HTTPHeader: header})
+	if err != nil {
+		var dialFailed *relayDialError
+		if errors.As(err, &dialFailed) {
+			c.markDown(up.home)
+		}
+		return nil, err
+	}
+	conn.SetReadLimit(4 << 10)
+	return conn, nil
+}
+
+// stream writes the queue to conn and passes what the home sends to the
+// device, until the route ends (true) or the connection breaks (false).
+func (up *presentUpstream) stream(conn *websocket.Conn) bool {
+	broken := make(chan struct{})
+	go func() {
+		defer close(broken)
+		for {
+			kind, data, err := conn.Read(context.Background())
+			if err != nil {
+				return
+			}
+			if kind == websocket.MessageText && up.fromHome(data) {
+				up.route.tell(data)
+			}
+		}
+	}()
+	defer conn.CloseNow()
+	for {
+		message, ending := up.take()
+		if ending != "" {
+			stop, _ := json.Marshal(map[string]string{"type": "stop", "link": up.route.link, "reason": ending})
+			ctx, cancel := context.WithTimeout(context.Background(), shareWriteTimeout())
+			_ = conn.Write(ctx, websocket.MessageText, stop)
+			cancel()
+			conn.Close(websocket.StatusNormalClosure, "")
+			return true
+		}
+		if message == nil {
+			select {
+			case <-broken:
+				return false
+			case <-up.ready:
+			}
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), shareWriteTimeout())
+		err := conn.Write(ctx, websocket.MessageText, message)
+		cancel()
+		if err != nil {
+			return false
+		}
+	}
+}
+
+// fromHome says whether data is a snapshot or visitors message for this
+// link, which the device gets as the home sent it.
+func (up *presentUpstream) fromHome(data []byte) bool {
+	var m struct {
+		Type string `json:"type"`
+		Link string `json:"link"`
+	}
+	return json.Unmarshal(data, &m) == nil && (m.Type == "snapshot" || m.Type == "visitors") && m.Link == up.route.link
+}
+
+// presentPeer is, at a link's home, the instance that carries a device's
+// stream of the link.
+type presentPeer struct{ conn *websocket.Conn }
+
+func (pp *presentPeer) tell(message []byte) {
+	ctx, cancel := context.WithTimeout(context.Background(), shareWriteTimeout())
+	defer cancel()
+	_ = pp.conn.Write(ctx, websocket.MessageText, message)
+}
+
+// servePresentPeer takes, at the link's home, the stream another instance
+// carries for a device connected there.
+func (s *shareRelay) servePresentPeer(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("link")
+	if !shareIDPattern.MatchString(id) {
+		http.Error(w, "a presentation names its link", http.StatusBadRequest)
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(presentMessageLimit)
+	defer relayUntrack(relayTrack(conn, relayPathOf(r)))
+	src := &presentPeer{conn: conn}
+	alive, stop := context.WithCancel(context.Background())
+	defer stop()
+	go s.pingVisitor(alive, conn) // an instance that went silent presents nothing
+	reason := s.readPresentPeer(src, id)
+	if reason == presentMoved {
+		s.moveChannel(src, id)
+	} else {
+		s.endChannel(src, id, reason)
+	}
+	conn.Close(websocket.StatusNormalClosure, "")
+}
+
+// readPresentPeer reads the stream until it stops or breaks, and returns
+// how the Presentation ends.
+func (s *shareRelay) readPresentPeer(src *presentPeer, id string) string {
+	for {
+		_, data, err := src.conn.Read(context.Background())
+		if err != nil {
+			return presentPresenterGone
+		}
+		var c shareCommand
+		if json.Unmarshal(data, &c) != nil || c.Link != id {
+			return presentPresenterGone
+		}
+		switch c.Type {
+		case "present":
+			if !s.takenDown(id) {
+				s.startChannel(src, id)
+			}
+		case "frame":
+			if presentPieceProblem(c.Data) != "" {
+				return presentPresenterGone
+			}
+			s.fanOut(src, id, c.Key, c.More, c.Data)
+		case "stop":
+			if c.Reason == presentMoved {
+				return presentMoved
+			}
+			if reason, ok := presentStopReason(c.Reason); ok {
+				return reason
+			}
+			return presentPresenterGone
+		default:
+			return presentPresenterGone
+		}
+	}
+}
