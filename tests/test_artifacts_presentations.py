@@ -17,7 +17,8 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
-from imprint.artifacts import bundle, links, present_seal as P, presentations, share_provider
+from imprint.artifacts import bundle, demos, links, present_seal as P, presentations, share_provider
+from imprint.tasks.actors import USER
 
 from dashboard_client import dashboard_client
 from test_artifacts import ArtifactsTestCase
@@ -202,6 +203,24 @@ class PresentationTests(PresentationTestCase):
                 with self.assertRaises(presentations.Refused):
                     presentations.listen(self.state['id'], self.link)
                 presentations.stop(self.state['id'], self.link)  # stopping again changes nothing
+                await self.stop_provider(task)
+
+        self.run_async(scenario())
+
+    def test_a_demos_link_is_not_presented(self):
+        # A Demo replays a Presentation (ADR 0419); presented, its player would
+        # lose the origin it reaches the replay with.
+        from test_artifacts_demos import recording
+        demo = demos.save(self.state['id'], recording(self.state['latest']), actor=USER)['state']
+        shared = links.create(demo['id'], None, 24, host=HOST)['link']
+
+        async def scenario():
+            async with FakeRelay() as relay:
+                _, task = await self.connect(relay)
+                with self.assertRaisesRegex(presentations.Refused, 'is not presented'):
+                    await presentations.start(demo['id'], shared)
+                self.assertNotIn(shared, presentations._presentations)
+                await presentations.start(self.state['id'], self.link)  # the page it replays still is
                 await self.stop_provider(task)
 
         self.run_async(scenario())

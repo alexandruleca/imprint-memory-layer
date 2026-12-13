@@ -309,6 +309,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   const live = links.filter((l) => !l.ended && l.live && l.expires_at > now.getTime() / 1000);
   const newest = artifact.latest;
   const liveLinks = live.length;
+  // A Demo replays a Presentation; it is not presented itself (ADR 0419).
+  const presentsLinks = shown.kind !== "demo";
 
   /** Presents a live link: its Version opens first when another is shown. */
   function present(link: ArtifactLink) {
@@ -368,7 +370,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
             </a>
           )}
           {!shown.pruned && <Button size="sm" variant="outline" onClick={() => setSharing(shown)}><Share2 /> Share</Button>}
-          {liveLinks > 0 && !presenting && (
+          {presentsLinks && liveLinks > 0 && !presenting && (
             <Button size="sm" variant="outline" data-tour="artifacts-present"
               title="Visitors of a live Public link follow you in the page"
               onClick={() => {
@@ -422,7 +424,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
       )}
 
       <CommentedArtifact key={shown.id} artifact={artifact} shown={shown} workspace={workspace} now={now}
-        presentable={live.some((l) => l.version === shown.id)}
+        presentable={presentsLinks && live.some((l) => l.version === shown.id)}
         presenting={presenting?.version === shown.id ? presenting : null} onPresentEnd={() => setPresenting(null)}>
         {(frame, onLoad, marker) => (
           <Frame artifact={artifact} version={shown} origin={detail.data?.origin} frame={frame} onLoad={onLoad} marker={marker} />
@@ -448,7 +450,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
       )}
       {listing && (
         <LinksDialog artifact={artifact} urls={urls} workspace={workspace} now={now} onAnswer={tookLinks} onClose={() => setListing(false)}
-          onPresent={presenting ? undefined : present} />
+          onPresent={presenting || !presentsLinks ? undefined : present} />
       )}
     </div>
   );

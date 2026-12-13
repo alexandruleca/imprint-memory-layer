@@ -207,16 +207,20 @@ async def start(artifact: str, link: str) -> str:
     """Present a live link that a relay connection announced; the session
     in hex. A Presentation of the link already running is replaced."""
     global _loop
-    from . import share_provider
+    from . import demos, share_provider
     provider = _announcing(link)
     if provider is None:
         raise Refused('No relay connection announced this link')
     item = provider.links[link]
     if item['artifact'] != artifact:
         raise LookupError(f'{artifact} has no Public link {link}')
-    status, _, _ = await asyncio.to_thread(share_provider._shown, item)
+    status, state, shown = await asyncio.to_thread(share_provider._shown, item)
     if status != 200:
         raise Refused('This link has ended')
+    version = next((version for version in state['versions'] if version['id'] == shown['version']), None)
+    if version is not None and version.get('kind') == demos.KIND:
+        # Its player replays at its own origin, which a presented page has not (ADR 0419).
+        raise Refused('A Demo replays a Presentation; it is not presented itself')
     if _announcing(link) is not provider:
         raise Refused('No relay connection announced this link')
     _loop = asyncio.get_running_loop()
