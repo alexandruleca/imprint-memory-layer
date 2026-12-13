@@ -759,6 +759,11 @@ SOURCE_LOCK_FILES = 256
 # which embeds every changed chunk first.
 SOURCE_LOCK_TIMEOUT = 30 * 60
 
+# Points per step that holds the policy write guard while a replacement
+# changes notes and their journal rows. A store waits only 10 s for the
+# guard, so a large source takes it a batch at a time (ADR 0399).
+_GUARDED_BATCH = 256
+
 
 def _replacing(workspace: str, project: str, source: str):
     """Exclusive, across this device's processes and threads, while one
@@ -822,8 +827,8 @@ def replace_source(records: list[dict], source: str, project: str,
             from .workspace_policy import write_guard
             # Existing vectors/classification stay, while their source version and
             # offsets follow the newly committed complete source.
-            for start in range(0, len(records), 256):
-                rows = records[start:start + 256]
+            for start in range(0, len(records), _GUARDED_BATCH):
+                rows = records[start:start + _GUARDED_BATCH]
                 points = [_point_uuid(_make_id(row['content'], project, source, row.get('chunk_index'))) for row in rows]
                 operations = [qm.SetPayloadOperation(set_payload=qm.SetPayload(
                     # Logical IDs normalize outer whitespace. Keep the exact
@@ -1297,11 +1302,6 @@ def _scroll_matching(client, coll: str, flt, fields: list[str]) -> list[dict]:
     return [point.payload or {} for point in _scroll_points(client, coll, flt, fields)]
 
 
-# Points per guarded forget and delete. A store waits only 10 s for the
-# policy guard, so a large deletion takes it a batch at a time (ADR 0399).
-_DELETE_BATCH = 256
-
-
 def _forget_and_delete(client, coll: str, points: list, workspace: str | None) -> None:
     """Delete ``points`` and the journal rows of the notes among them. Each
     batch's forget and delete hold the policy write guard together: an
@@ -1310,8 +1310,8 @@ def _forget_and_delete(client, coll: str, points: list, workspace: str | None) -
     need ``_mid`` in their payloads."""
     from . import note_journal
     from .workspace_policy import write_guard
-    for start in range(0, len(points), _DELETE_BATCH):
-        batch = points[start:start + _DELETE_BATCH]
+    for start in range(0, len(points), _GUARDED_BATCH):
+        batch = points[start:start + _GUARDED_BATCH]
         with write_guard([], workspace):
             note_journal.forget([(point.payload or {}).get('_mid', '') for point in batch], workspace)
             client.delete(collection_name=coll, points_selector=qm.PointIdsList(points=[point.id for point in batch]),

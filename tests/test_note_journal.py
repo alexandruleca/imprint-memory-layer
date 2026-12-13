@@ -313,7 +313,7 @@ class NoteJournalTests(indexing.StorageTests):
         # A store waits only 10 s for the guard, so a large replacement lets go between batches.
         old = {vs.store(f'Version one, part {i}.', project='p', source='p/f.md', chunk_index=i) for i in range(3)}
         real, forgets_per_hold = policy.write_guard, []
-        with patch.object(vs, '_DELETE_BATCH', 2), self.rebuilt_after_each_forget() as (forgets, deletes):
+        with patch.object(vs, '_GUARDED_BATCH', 2), self.rebuilt_after_each_forget() as (forgets, deletes):
             @contextmanager
             def guard(records, workspace=None):
                 before = len(forgets)
@@ -329,26 +329,31 @@ class NoteJournalTests(indexing.StorageTests):
         self.assertEqual([count for count in forgets_per_hold if count], [1, 1])
         self.assertEqual([row['payload']['content'] for row in note_journal.all_payloads()], ['Version two.'])
 
-    def legacy_chunk(self, content):
-        """A chunk of p/a.md stored before source snapshots: it has no
-        source_format, so upkeep's backfill journals it as a note (ADR 0403)."""
+    def legacy_chunks(self, contents):
+        """Chunks of p/a.md stored before source snapshots: they have no
+        source_format, so upkeep's backfill journals them as notes (ADR 0403)."""
         client, coll = vs._ensure_collection()
-        legacy = vs._make_id(content, 'p', 'p/a.md', 0)
+        legacy = [vs._make_id(content, 'p', 'p/a.md', i) for i, content in enumerate(contents)]
         client.upsert(coll, [qm.PointStruct(
-            id=vs._point_uuid(legacy), vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
-            payload={'_mid': legacy, 'content': content, 'project': 'p', 'source': 'p/a.md', 'chunk_index': 0})])
-        self.assertEqual(note_journal.backfill_page([legacy], 'default'), 1)
+            id=vs._point_uuid(mid), vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'_mid': mid, 'content': content, 'project': 'p', 'source': 'p/a.md', 'chunk_index': i})
+            for i, (mid, content) in enumerate(zip(legacy, contents))])
+        self.assertEqual(note_journal.backfill_page(legacy, 'default'), len(legacy))
         return legacy
 
     @staticmethod
-    def index_file(text):
-        """Index p/a.md as a file with its source snapshot."""
+    def file_rows(text):
+        """p/a.md's chunks with its source snapshot, at most 40 characters each."""
         doc = sm.document(text)
-        rows = [{**row, 'project': 'p', 'source': 'p/a.md', 'source_type': 'file'} for row in sm.records(doc)]
-        vs.replace_source([{**rows[0], '_source_document': doc}, *rows[1:]], 'p/a.md', 'p')
+        with patch.object(config, 'CHUNK_SIZE_PROSE', 40), patch.object(config, 'CHUNK_OVERLAP', 0):
+            rows = [{**row, 'project': 'p', 'source': 'p/a.md', 'source_type': 'file'} for row in sm.records(doc)]
+        return [{**rows[0], '_source_document': doc}, *rows[1:]]
+
+    def index_file(self, text):
+        vs.replace_source(self.file_rows(text), 'p/a.md', 'p')
 
     def test_a_file_indexed_again_forgets_the_legacy_chunks_upkeep_journaled(self):
-        legacy = self.legacy_chunk('The file as it read before snapshots.')
+        [legacy] = self.legacy_chunks(['The file as it read before snapshots.'])
         self.index_file('The file as it reads today.\n')
         self.assertNotIn(legacy, {p['_mid'] for p in vs._scroll_all(['_mid'])})
         self.assertEqual(note_journal.all_payloads(), [])
@@ -356,12 +361,35 @@ class NoteJournalTests(indexing.StorageTests):
     def test_a_file_indexed_again_forgets_a_legacy_chunk_it_keeps_under_the_guard(self):
         # An unchanged chunk keeps its ID and point, and gains the snapshot's
         # span fields: it is no longer a note.
-        legacy = self.legacy_chunk('The file as it reads today.\n')
+        [legacy] = self.legacy_chunks(['The file as it reads today.\n'])
         with self.rebuilt_after_each_forget() as (forgets, deletes):
             self.index_file('The file as it reads today.\n')
         [payload] = vs.retrieve_payloads([legacy], ['source_format'], 'default')
         self.assertEqual(payload['source_format'], sm.FORMAT_VERSION)
         self.assertEqual((forgets, deletes), ([([legacy], True)], []))
+        self.assertEqual(note_journal.all_payloads(), [])
+
+    def test_a_kept_legacy_chunk_leaves_the_journal_before_it_becomes_a_chunk(self):
+        # When the forget fails, the chunk is still a note, so indexing again
+        # forgets its row. Had it become a chunk first, no later replacement
+        # would forget the row.
+        [legacy] = self.legacy_chunks(['The file as it reads today.\n'])
+        with patch.object(note_journal, 'forget', side_effect=sqlite3.OperationalError('journal unavailable')), \
+             self.assertRaisesRegex(sqlite3.OperationalError, 'journal unavailable'):
+            self.index_file('The file as it reads today.\n')
+        [payload] = vs.retrieve_payloads([legacy], ['_mid', 'source_format'], 'default')
+        self.assertNotIn('source_format', payload)
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [legacy])
+        self.index_file('The file as it reads today.\n')
+        self.assertEqual(note_journal.all_payloads(), [])
+
+    def test_a_file_indexed_again_forgets_kept_legacy_chunks_a_batch_at_a_time(self):
+        rows = self.file_rows('The first paragraph of the file.\n\nThe second paragraph of the file.\n')
+        legacy = self.legacy_chunks([row['content'] for row in rows])
+        self.assertEqual(len(legacy), 2)
+        with patch.object(vs, '_GUARDED_BATCH', 1), self.rebuilt_after_each_forget() as (forgets, deletes):
+            vs.replace_source(rows, 'p/a.md', 'p')
+        self.assertEqual((forgets, deletes), ([([mid], True) for mid in legacy], []))
         self.assertEqual(note_journal.all_payloads(), [])
 
     def test_a_note_a_received_snapshot_makes_its_chunk_leaves_the_journal(self):
