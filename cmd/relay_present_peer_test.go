@@ -3,11 +3,13 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -149,4 +151,77 @@ func TestPeerCallsTakeNoForwardedClient(t *testing.T) {
 	if got := membersOf(b.testInstance); len(got) != 3 {
 		t.Fatalf("a forwarded client's call changed the home's members: %v", got)
 	}
+}
+
+// linkHomedAcross is a proof, and its link's id, homed at first among
+// before and at then among after.
+func linkHomedAcross(t *testing.T, seed string, before []string, first string, after []string, then string) (string, string) {
+	t.Helper()
+	before, after = slices.Clone(before), slices.Clone(after)
+	slices.Sort(before)
+	slices.Sort(after)
+	for i := range 100000 {
+		proof, id := testProof(fmt.Sprintf("%s%d", seed, i))
+		if relayHome("link:"+id, before) == first && relayHome("link:"+id, after) == then {
+			return proof, id
+		}
+	}
+	t.Fatal("no link homed so")
+	return "", ""
+}
+
+// Visitors waiting for a Presentation at a link's home move when an
+// instance joins and the home with it, though nothing was presented there:
+// they would otherwise wait at the old home for a Presentation that starts
+// at the new one.
+func TestPresentWaitingVisitorsFollowTheLinksHome(t *testing.T) {
+	a, b, c := newShareInstance(t), newShareInstance(t), newShareInstance(t)
+	for _, in := range []*shareInstance{a, b, c} {
+		in.st.share.presentPlace = 20 * time.Millisecond
+	}
+	listAll(a.testInstance, b.testInstance)
+	proof, id := linkHomedAcross(t, "strand", []string{a.addr, b.addr}, b.addr,
+		[]string{a.addr, b.addr, c.addr}, c.addr)
+	d := a.st.device()
+	d.announce(proof)
+	a.st.waitAnnounced(id, 1)
+	a.registerAll()
+	v := a.st.follow(id) // forwarded to b, the home of two
+	v.expectState(false)
+	b.st.waitFollowers(id, 1)
+	listAll(a.testInstance, b.testInstance, c.testInstance)
+	a.registerAll()
+	if code := v.closedWith(); code != websocket.StatusServiceRestart {
+		t.Fatalf("a visitor waiting at the old home was closed with %v, want 1012", code)
+	}
+	again := a.st.follow(id)
+	again.expectState(false)
+	c.st.waitFollowers(id, 1)
+	d.present(id)
+	again.expectState(true)
+}
+
+// A visitor whose link's home cannot be reached goes to the next home in
+// line, not to a channel where its arrival instance is no home.
+func TestPresentVisitorsOfAnUnreachableHomeGoToTheNext(t *testing.T) {
+	a, b, c := newShareInstance(t), newShareInstance(t), newShareInstance(t)
+	listAll(a.testInstance, b.testInstance, c.testInstance)
+	proof, id := linkHomedAcross(t, "unreachable", []string{a.addr, b.addr, c.addr}, b.addr,
+		[]string{a.addr, c.addr}, a.addr)
+	d := a.st.device()
+	d.announce(proof)
+	a.st.waitAnnounced(id, 1)
+	// The home goes away; the device's instance already knows, the
+	// visitor's finds out when it forwards.
+	b.server.Close()
+	*a.listed = []string{a.addr, c.addr}
+	a.refresh()
+	v := c.st.follow(id)
+	v.expectState(false)
+	a.st.waitFollowers(id, 1)
+	if n := c.st.followers(id); n != 0 {
+		t.Fatalf("the visitor followed at an instance that is no home: %d there", n)
+	}
+	d.present(id)
+	v.expectState(true)
 }

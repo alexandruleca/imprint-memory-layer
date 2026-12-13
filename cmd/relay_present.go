@@ -687,6 +687,52 @@ func (s *shareRelay) joinVisitor(v *presentVisitor) {
 		s.kickLocked(ch)
 		s.askSnapshotLocked(ch)
 	}
+	if s.cluster != nil && !s.homesWatched {
+		s.homesWatched = true
+		go s.watchHomes()
+	}
+}
+
+// watchHomes closes, with 1012, the visitors of links presented nowhere
+// here whose home is now another instance, after the members changed: the
+// device presents at the new home, and they reconnect to it. A channel with
+// a source moves with it (moveChannel). It runs while channels are served.
+func (s *shareRelay) watchHomes() {
+	tick := time.NewTicker(s.presentPlace)
+	defer tick.Stop()
+	for range tick.C {
+		s.pmu.Lock()
+		if len(s.channels) == 0 {
+			s.homesWatched = false
+			s.pmu.Unlock()
+			return
+		}
+		var waiting []string
+		for id, ch := range s.channels {
+			if ch.source == nil && len(ch.visitors) > 0 {
+				waiting = append(waiting, id)
+			}
+		}
+		s.pmu.Unlock()
+		var moved []string
+		for _, id := range waiting {
+			if s.cluster.linkHome(id) != "" {
+				moved = append(moved, id)
+			}
+		}
+		if len(moved) == 0 {
+			continue
+		}
+		s.pmu.Lock()
+		for _, id := range moved {
+			if ch := s.channels[id]; ch != nil && ch.source == nil {
+				for v := range ch.visitors {
+					v.closeNow(websocket.StatusServiceRestart, presentMovedReason)
+				}
+			}
+		}
+		s.pmu.Unlock()
+	}
 }
 
 func (s *shareRelay) leaveVisitor(v *presentVisitor) {
