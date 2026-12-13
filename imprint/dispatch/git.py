@@ -162,7 +162,7 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         if timeout <= 0:
             raise GitError('Local Git time budget expired')
         # A partial clone may otherwise fetch missing objects during a read.
-        env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
+        env = isolation.lazy_fetch_env(None)
     if (foreign := isolation.foreign_pack_option(args)) is not None:
         raise GitError(f'{path}: refusing {foreign!r}: only Imprint names the program at the other end '
                        'of a fetch or push')
@@ -193,8 +193,23 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             proc.stderr.decode('utf-8', 'replace').strip())
 
 
+# The network program variables each WSL distribution's ``wsl.exe --exec``
+# environment holds, read once per distribution for this process's lifetime,
+# as ``wsl.home`` is (ADR 0422). That environment is WSL's own defaults plus
+# the variables WSLENV carries from this process's environment; it reads no
+# profile or /etc/environment, and nothing in this process changes WSLENV or
+# those variables. A change to them on Windows reaches git after this
+# process restarts (the dashboard server, or an agent client's MCP server
+# or the CLI for landing's background fetches), as it reaches the process
+# itself. A failed read is not kept.
+_wsl_programs: dict[str, dict[str, str]] = {}
+
+
 def _wsl_network_programs(distro: str, timeout: float) -> dict[str, str]:
-    """Read only the program variables inherited inside the distribution."""
+    """Read only the program variables inherited inside the distribution,
+    once per distribution (``_wsl_programs``)."""
+    if (known := _wsl_programs.get(distro)) is not None:
+        return dict(known)
     from . import wsl
     if timeout <= 0:
         raise GitError(f'git did not answer in time in {distro}')
@@ -209,8 +224,19 @@ def _wsl_network_programs(distro: str, timeout: float) -> dict[str, str]:
     if code:
         raise GitError(f'Could not read the Git program environment in {distro}')
     names = set(isolation.NETWORK_PROGRAM_VARS)
-    return {key: value for item in out.split('\0')
-            for key, _, value in [item.partition('=')] if key in names}
+    found = {key: value for item in out.split('\0')
+             for key, _, value in [item.partition('=')] if key in names}
+    _wsl_programs[distro] = found
+    return dict(found)
+
+
+def inherited_network(path: str) -> dict[str, str] | None:
+    """The SSH and askpass variables git inherits where it runs on ``path``:
+    the WSL distribution's for a folder there (``_wsl_network_programs``),
+    else None, which means this process's own. For landing's git, which
+    Deploy runs through ``command`` (``adr_landing.configure``)."""
+    distro, _ = location(path)
+    return _wsl_network_programs(distro, TIMEOUT) if distro else None
 
 
 def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str], bytes]:
