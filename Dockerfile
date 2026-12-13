@@ -12,6 +12,8 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags "-s -w -X 
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates
 COPY --from=builder /out/imprint /usr/local/bin/imprint
+# The binary carries rrweb's replayer (MIT): its notice travels with it.
+COPY --from=builder /app/LICENSE /app/THIRD_PARTY_LICENSES.md /usr/share/licenses/imprint/
 RUN chmod +x /usr/local/bin/imprint && /usr/local/bin/imprint version
 RUN addgroup -S imprint && adduser -S -G imprint imprint
 USER imprint
