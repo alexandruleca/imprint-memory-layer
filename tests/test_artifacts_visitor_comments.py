@@ -8,12 +8,14 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from imprint import artifacts
-from imprint.artifacts import bundle, comments, links, share_provider, visitor_comments as V
+from imprint.artifacts import bundle, comments, links, share_provider, store, visitor_comments as V
+from imprint.tasks.actors import SYSTEM
 
 from test_artifacts import AGENT, DESCRIPTION
 from test_artifacts_share_provider import HOST, FakeRelay, ProviderTestCase
@@ -62,6 +64,60 @@ class SealTests(unittest.TestCase):
         not_json = bundle.b64(nonce + AESGCM(V.key_of(LINK_KEY)).encrypt(nonce, b'\xff{', LINK_ID.encode()))
         with self.assertRaisesRegex(V.Refused, 'not in a form'):
             V.open_sealed(not_json, LINK_KEY, LINK_ID)
+
+    def test_a_sealed_comment_longer_than_the_relay_passes_is_refused_unopened(self):
+        def sealed(size):
+            plain = {'text': 'x' * size, 'name': 'Eek', 'visitor': 'eek-visitor-01', 'version': 'v0000000000',
+                     'pin': None}
+            return V.seal(plain, LINK_KEY, LINK_ID, nonce=bytes(12))
+        size = next(size for size in range(12000, 12400) if len(sealed(size)) == V.SEALED_TEXT)
+        self.assertEqual(V.open_sealed(sealed(size), LINK_KEY, LINK_ID)['text'], 'x' * size)
+        # One that would open, one byte of JSON longer.
+        with self.assertRaisesRegex(V.Refused, '^This Comment is too long to send.$'):
+            V.open_sealed(sealed(size + 1), LINK_KEY, LINK_ID)
+
+
+class ReceiveTests(unittest.IsolatedAsyncioTestCase):
+    """``receive`` answers on the connection a Comment came on, and on no
+    later one: the relay numbers requests per connection."""
+
+    async def test_an_answer_goes_only_to_the_connection_its_comment_came_on(self):
+        sent = []
+
+        class Provider:
+            links = {LINK_ID: {}}
+            _ws = object()
+
+            async def _send(self, message):
+                sent.append((self._ws, message))
+
+        async def settle():
+            await asyncio.gather(*list(V._running))
+
+        provider = Provider()
+        frame = {'type': 'comment', 'req': 3, 'link': LINK_ID, 'data': VECTOR['sealed']}
+        started, release = threading.Event(), threading.Event()
+
+        def answer(item, link, data):
+            started.set()
+            release.wait(10)
+            return 'accepted', ''
+
+        with patch.object(V, 'answer', answer):
+            V.receive(provider, frame)
+            self.assertTrue(await asyncio.to_thread(started.wait, 10))
+            provider._ws = object()  # that connection ended and another began while the Comment was taken
+            release.set()
+            await settle()
+            self.assertEqual(sent, [])
+            provider._ws = None  # and with none at all
+            V.receive(provider, {**frame, 'req': 4})
+            await settle()
+            self.assertEqual(sent, [])
+            provider._ws = current = object()
+            V.receive(provider, {**frame, 'req': 5})
+            await settle()
+        self.assertEqual(sent, [(current, {'type': 'commented', 'req': 5, 'status': 'accepted'})])
 
 
 class TakeTests(ProviderTestCase):
@@ -140,6 +196,49 @@ class TakeTests(ProviderTestCase):
         with self.assertRaisesRegex(V.Refused, 'has ended'):
             self.take(text='Too late', visitor='a-late-visitor')
         self.assertEqual(len(self.stored), comments.VISITOR_COMMENTS + 1)
+
+    def flood(self, link: str, count: int) -> None:
+        """``count`` visitors' Comments through ``link``, each under its own
+        visitor id, written as one batch: storing each through ``take`` folds
+        the whole Artifact again each time and would slow the suite."""
+        who = comments._actor(SYSTEM)
+        with store.writing(self.item['workspace']) as conn:
+            uid = store.uid_of(conn, store.artifact_ref(self.state['id']))
+            for number in range(count):
+                store.append(conn, uid, 'commented', {
+                    'comment': comments._draw_id(conn), 'version': self.created['version'], 'text': f'Spam {number}',
+                    'author': {'kind': 'visitor', 'name': 'Bot', 'link': link, 'visitor': f'bot-visitor-{number:04d}'},
+                    'pin': None}, who)
+            store.project(conn, uid)
+
+    def test_a_link_takes_at_most_a_thousand_visitor_comments_whatever_their_ids(self):
+        # A script that draws a new visitor id for each Comment passes the 50
+        # of one id; the link's own total stops it.
+        self.assertEqual(comments.VISITOR_LINK_COMMENTS, 1000)
+        self.flood(self.created['link'], comments.VISITOR_LINK_COMMENTS - 1)
+        last = self.take(text='The thousandth', visitor='visitor-01000')
+        for visitor in ('visitor-01001', 'eek-visitor-01'):
+            with self.subTest(visitor=visitor), self.assertRaisesRegex(V.Refused, '^This link takes no more Comments$'):
+                self.take(text='One more', visitor=visitor)
+        self.assertEqual(V.answer(self.item, self.created['link'],
+                                  V.seal(self.plain(visitor='visitor-01002'), self.key, self.created['link'])),
+                         ('refused', 'This link takes no more Comments'))
+        # Another link to the same Version takes its own.
+        other = links.create(self.state['id'], None, 24, host=HOST)
+        item = self.items()[other['link']]
+        made = V.take(item, other['link'], V.seal(self.plain(version=other['version'], visitor='visitor-01003'),
+                                                   bundle.unb64(item['key']), other['link']))
+        self.assertEqual(made['author']['link'], other['link'])
+        # A Comment the person resolved still counts; one they deleted does not.
+        comments.resolve(self.state['id'], last['id'])
+        with self.assertRaisesRegex(V.Refused, 'no more Comments'):
+            self.take(text='Still full', visitor='visitor-01004')
+        comments.delete(self.state['id'], last['id'])
+        self.take(text='In its place', visitor='visitor-01005')
+        with self.assertRaisesRegex(V.Refused, 'no more Comments'):
+            self.take(text='Full again', visitor='visitor-01006')
+        visitors = [c for c in artifacts.get(self.state['id'])['comments'] if c['author']['link'] == self.created['link']]
+        self.assertEqual(len(visitors), comments.VISITOR_LINK_COMMENTS)
 
     def test_answer_says_accepted_or_refused_in_a_sentence_for_the_visitor(self):
         sealed = V.seal(self.plain(), self.key, self.created['link'])
