@@ -130,3 +130,28 @@ func TestPresentPoolBoundsStreamsToALinksHome(t *testing.T) {
 		t.Fatalf("an ended stream still holds %d of the pool", p.held.Load())
 	}
 }
+
+// A visitor that leaves gives back what still waited for it.
+func TestPresentPoolGetsBackWhatALeavingVisitorHeld(t *testing.T) {
+	st := newShareTest(t, shareTestHost)
+	st.share.presentQueue = 64 << 20
+	d, id := st.presenting("pool leaving")
+	slow := st.followWith(id, 16<<10) // reads nothing
+	st.waitFollowers(id, 1)
+	big := piece("leaving", 600<<10)
+	for i := range 20 {
+		d.frame(id, i == 0, false, big)
+	}
+	pool := st.share.presentPool
+	for deadline := time.Now().Add(testtime.Slack(10 * time.Second)); pool.held.Load() < 4<<20; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the slow visitor's queue holds only %d", pool.held.Load())
+		}
+	}
+	slow.conn.CloseNow()
+	for deadline := time.Now().Add(testtime.Slack(10 * time.Second)); pool.held.Load() != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the pool still holds %d once the visitor left", pool.held.Load())
+		}
+	}
+}

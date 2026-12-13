@@ -225,3 +225,140 @@ func TestPresentVisitorsOfAnUnreachableHomeGoToTheNext(t *testing.T) {
 	d.present(id)
 	v.expectState(true)
 }
+
+// peerStream opens, as instance from would, the stream of a device's
+// Presentation of link id at its home.
+func peerStream(t *testing.T, from, home *shareInstance, id string) *websocket.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(10*time.Second))
+	defer cancel()
+	header := http.Header{}
+	header.Set(relayRouteHeader, relayRouteHome)
+	header.Set(relayPathHeader, from.instance)
+	header.Set(presentPeerHeader, "1")
+	conn, _, err := websocket.Dial(ctx, "ws://"+home.addr+presentPeerPath+"?link="+id,
+		&websocket.DialOptions{HTTPClient: &http.Client{Transport: from.transport}, HTTPHeader: header})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.CloseNow() })
+	return conn
+}
+
+func writeJSON(t *testing.T, conn *websocket.Conn, message map[string]any) {
+	t.Helper()
+	data, _ := json.Marshal(message)
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(5*time.Second))
+	defer cancel()
+	if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A stream of one link's Presentation carries that link alone: a message
+// naming another ends it, and its piece reaches nobody.
+func TestPresentPeerStreamCarriesOneLink(t *testing.T) {
+	a, b := newShareInstance(t), newShareInstance(t)
+	listAll(a.testInstance, b.testInstance)
+	members := membersOf(a.testInstance)
+	_, id := linkHomedAt(t, "one link", b.addr, members)
+	_, other := linkHomedAt(t, "another link", b.addr, members)
+	v := b.st.follow(id)
+	v.expectState(false)
+	w := b.st.follow(other)
+	w.expectState(false)
+	conn := peerStream(t, a, b, id)
+	writeJSON(t, conn, map[string]any{"type": "present", "link": id})
+	v.expectState(true)
+	writeJSON(t, conn, map[string]any{"type": "frame", "link": other, "key": true, "more": false, "data": piece("astray", 100)})
+	v.expectEnd(presentPresenterGone)
+	w.quiet(200 * time.Millisecond)
+}
+
+// The device is told what the home says of its link, and nothing of
+// another link the home names.
+func TestPresentDeviceHearsOnlyItsLinkFromTheHome(t *testing.T) {
+	a := newShareInstance(t)
+	heard := make(chan string, 1)
+	home := newTestInstance(t, testPeerSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		id := r.URL.Query().Get("link")
+		ctx := context.Background()
+		if _, data, err := conn.Read(ctx); err == nil {
+			heard <- string(data)
+		}
+		for _, m := range []map[string]any{
+			{"type": "visitors", "link": strings.Repeat("a", 24), "count": 7},
+			{"type": "snapshot", "link": strings.Repeat("a", 24)},
+			{"type": "visitors", "link": id, "count": 2},
+		} {
+			data, _ := json.Marshal(m)
+			_ = conn.Write(ctx, websocket.MessageText, data)
+		}
+		_, _, _ = conn.Read(ctx)
+	}))
+	listAll(a.testInstance, home)
+	proof, id := linkHomedAt(t, "fake home", home.addr, membersOf(a.testInstance))
+	d := a.st.device()
+	d.announce(proof)
+	a.st.waitAnnounced(id, 1)
+	d.present(id)
+	select {
+	case got := <-heard:
+		if !strings.Contains(got, `"present"`) {
+			t.Fatalf("the home heard %s first", got)
+		}
+	case <-time.After(testtime.Slack(10 * time.Second)):
+		t.Fatal("the home never heard the Presentation start")
+	}
+	if m := d.told(); m.Type != "visitors" || m.Link != id || m.Count == nil || *m.Count != 2 {
+		t.Fatalf("the device was told %v first, want its own link's count", m)
+	}
+}
+
+// When another connection presents the link, its pieces alone reach the
+// visitors: the one it replaced cannot interleave its own.
+func TestPresentReplacedPresenterSendsNothing(t *testing.T) {
+	st := newShareTest(t, shareTestHost)
+	proof, id := testProof("two presenters")
+	first, second := st.device(), st.device()
+	first.announce(proof)
+	second.announce(proof)
+	st.waitAnnounced(id, 2)
+	v := st.follow(id)
+	v.expectState(false)
+	first.present(id)
+	v.expectState(true)
+	second.present(id)
+	second.expectVisitors(id, 1)
+	stale := piece("first", 100)
+	first.frame(id, true, false, stale)
+	fresh := piece("second", 100)
+	second.frame(id, true, false, fresh)
+	v.expectPiece(true, false, fresh)
+}
+
+// A visitor whose link's home answers its forward with nothing gets 503:
+// it is not served where its link is not at home, where no Presentation
+// would reach it.
+func TestPresentVisitorsOfABrokenHomeAreNotServedElsewhere(t *testing.T) {
+	a := newShareInstance(t)
+	home := newTestInstance(t, testPeerSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			conn.Close() // proven, then says nothing
+		}
+	}))
+	listAll(a.testInstance, home)
+	_, id := linkHomedAt(t, "broken home", home.addr, membersOf(a.testInstance))
+	if status := a.st.refused(id, nil); status != http.StatusServiceUnavailable {
+		t.Fatalf("a visitor of a link whose home broke got %d, want 503", status)
+	}
+	if n := a.st.followers(id); n != 0 {
+		t.Fatalf("the visitor followed at an instance that is no home: %d there", n)
+	}
+}

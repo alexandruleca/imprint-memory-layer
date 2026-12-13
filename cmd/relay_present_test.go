@@ -765,18 +765,29 @@ func TestPresentEndsAndTellsVisitorsWhy(t *testing.T) {
 			}
 		}
 		p.present(id)
-		p.frame(id, true, false, piece("ignored", 10))
-		p.send(map[string]any{"type": "stop", "link": id})
-		// The read loop took those once it takes the next announce.
+		// The read loop took it once it takes the next announce.
 		more, moreID := testProof("after the takedown")
 		p.announce(more)
 		st.waitAnnounced(moreID, 1)
-		st.share.pmu.Lock()
-		ch := st.share.channels[id]
-		st.share.pmu.Unlock()
-		if ch != nil {
-			t.Fatalf("a channel of a link taken down remains: %+v", ch)
+		noChannel := func(when string) {
+			t.Helper()
+			st.share.pmu.Lock()
+			ch := st.share.channels[id]
+			st.share.pmu.Unlock()
+			if ch != nil {
+				t.Fatalf("a channel of a link taken down is there %s: %+v", when, ch)
+			}
 		}
+		noChannel("after a present")
+		if told := p.toldWithin(200 * time.Millisecond); len(told) != 0 {
+			t.Fatalf("presenting a link taken down told the device %v", told)
+		}
+		p.frame(id, true, false, piece("ignored", 10))
+		p.send(map[string]any{"type": "stop", "link": id})
+		again, againID := testProof("after the stop")
+		p.announce(again)
+		st.waitAnnounced(againID, 1)
+		noChannel("after a stop")
 	})
 }
 
