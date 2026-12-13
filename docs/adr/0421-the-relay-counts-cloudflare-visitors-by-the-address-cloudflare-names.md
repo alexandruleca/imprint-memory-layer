@@ -14,6 +14,7 @@ The relay's limits per client address only work when it knows each client's addr
 [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) added `--trusted-proxy`, and its docs say that behind a CDN the proxy must trust the CDN's forwarded header and the relay must list the CDN's ranges.
 The production relay runs behind Cloudflare and a Traefik that other stacks share (T-0cm75).
 That Traefik does not trust Cloudflare's `X-Forwarded-For`, so it replaces the header with the address it received from: one of Cloudflare's edges.
+It publishes its ports in host mode, not through Swarm's ingress network, so the address it received from is the edge's own (checked on the server on 2026-12-13).
 With `--trusted-proxy` alone, the relay would count every visitor under a handful of Cloudflare edge addresses, which turns its per-address limits into limits for many visitors at once.
 Making the shared Traefik trust Cloudflare's ranges would change the client address every other service behind it sees, which this decision should not do.
 Cloudflare sets `CF-Connecting-IP` on every request it passes, replacing any value a visitor sent.
@@ -42,6 +43,9 @@ Cloudflare sets `CF-Connecting-IP` on every request it passes, replacing any val
   The test of the edge's address is what makes the header Cloudflare's.
 - **Ship Cloudflare's ranges inside the relay.**
   They would go stale with no release to notice it, while the operator's file changes without one.
+- **Require zone-level Authenticated Origin Pulls on the relay's route.**
+  Cloudflare recommends this mutual TLS for public origins that must accept only their own zone's traffic, and its global certificate is shared by every Cloudflare account, so only a zone's own certificate would do.
+  Deferred, not refused: it needs a certificate uploaded to the zone and client-certificate options on the shared Traefik's router, to close a gap that needs an Enterprise zone and gains no more than the relay's global limits allow (see Consequences).
 
 ## Consequences
 
@@ -49,14 +53,23 @@ Cloudflare sets `CF-Connecting-IP` on every request it passes, replacing any val
 - The operator keeps the ranges file current.
   A range Cloudflare adds and the file lacks counts that edge's visitors together, as before this change, and never lets a forged header through.
 - A relay without `--cloudflare` behaves as before.
+- Cloudflare says visitor address headers are not credentials ([HTTP headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/)), and its edge is shared by all its customers.
+  A Worker sets `CF-Connecting-IP` for its own zone's requests through `x-real-ip`, and another customer may point a zone at this server's address.
+  Such a request reaches the relay only if Traefik routes it there, which needs the relay's host name; overriding the `Host` header in [Origin Rules](https://developers.cloudflare.com/rules/origin-rules/) is offered on Enterprise plans only.
+  A customer who manages that could count itself under addresses it chooses: escape the per-address limits up to the relay's global ones (256 connections, 32 MiB of waiting data), or fill one chosen address's allowance.
+  Before this change any client could already fill the allowance of the edge it shared with others.
 
 ## Invalidation conditions
 
-- Cloudflare stops replacing `CF-Connecting-IP` on the requests it passes, or connects to origins from addresses it does not publish.
-- Production moves to a proxy of its own that can trust Cloudflare itself, making the general route of ADR 0388 the simpler one.
+- If Cloudflare stops replacing `CF-Connecting-IP` on the requests it passes, or connects to origins from addresses it does not publish, drop `--cloudflare` so visitors are counted at the edge again, and supersede this record.
+- If production moves to a proxy of its own that can trust Cloudflare itself, take the general route of ADR 0388 there, drop `--cloudflare` and supersede this record.
+- If requests from another Cloudflare customer that name chosen addresses are seen, or Cloudflare offers `Host` overrides on every plan, require zone-level Authenticated Origin Pulls on the relay's route and amend this record.
+- If Traefik's ports move to Swarm's ingress network, the relay sees no edge address and counts every visitor together; publish them in host mode again or revisit this record.
 
 ## Validation
 
-- `cmd/relay_test.go`: `TestRelayCountsCloudflaresVisitorsByTheAddressCloudflareNames` covers Traefik naming an edge, IPv6, Cloudflare connecting without a proxy, forged headers from a direct visitor and a direct socket, a missing, malformed or doubled header, the `@FILE` form and refused values; removing the edge-range check makes the forged cases fail.
+- `cmd/relay_test.go`: `TestRelayCountsCloudflaresVisitorsByTheAddressCloudflareNames` covers Traefik naming an edge, IPv6, Cloudflare connecting without a proxy, forged headers from a direct visitor and a direct socket, a missing, malformed or doubled header, the `@FILE` form and refused values; removing the edge-range check makes it fail.
+- `TestRelayArgsRefuseAValueFlagWithNothingAfterIt` shows a bare `--cloudflare` at the end of the command, as a shell variable that expands to nothing leaves it, refuses to start the relay; it failed before the fix.
+- An independent review on 2026-12-13 reproduced that a forged `X-Forwarded-For` or `CF-Connecting-IP` from outside Cloudflare's ranges is ignored, that IPv4-mapped, zoned and doubled values are handled, and that an instance forwards the client it counted.
 - `go vet ./cmd/` and `go test ./cmd/ -run 'Relay|Share'` passed on 2026-12-13.
 - Production check after deployment: two visitors from different networks are counted separately (T-0cm75).

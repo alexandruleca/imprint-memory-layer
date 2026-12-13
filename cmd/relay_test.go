@@ -1041,3 +1041,16 @@ func TestRelayCountsCloudflaresVisitorsByTheAddressCloudflareNames(t *testing.T)
 		}
 	}
 }
+
+func TestRelayArgsRefuseAValueFlagWithNothingAfterIt(t *testing.T) {
+	// A shell-form command whose ${CF_IPS} expands to nothing ends with a
+	// bare --cloudflare: the relay must not start without its ranges.
+	for _, flag := range []string{"--cloudflare", "--trusted-proxy", "--peers", "--peer-secret", "--port"} {
+		if got, err := relayArgs([]string{"--port", "8430", flag}); err == nil {
+			t.Errorf("relayArgs took a bare trailing %s: %q", flag, got)
+		}
+	}
+	if _, err := relayArgs([]string{"--cloudflare", "@/run/share/cloudflare-ips", "--public-links-open"}); err != nil {
+		t.Fatalf("relayArgs refused a flag with its value: %v", err)
+	}
+}

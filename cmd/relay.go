@@ -141,16 +141,19 @@ var (
 )
 
 // relayArgs spells every "--flag=value" of the relay's as "--flag value",
-// and refuses a --public-links flag it does not know, or one that takes no
-// value given one: a mistyped security flag must not start a relay without
-// it.
+// and refuses a --public-links flag it does not know, one that takes no
+// value given one, and a flag that takes a value given last with none: a
+// mistyped security flag must not start a relay without it.
 func relayArgs(args []string) ([]string, error) {
 	out := make([]string, 0, len(args))
-	for _, arg := range args {
+	for i, arg := range args {
 		name, value, hasValue := strings.Cut(arg, "=")
 		if hasValue && relayValueFlags[name] {
 			out = append(out, name, value)
 			continue
+		}
+		if relayValueFlags[arg] && i == len(args)-1 {
+			return nil, fmt.Errorf("%s takes a value", arg)
 		}
 		if relayShareFlags[name] && hasValue {
 			return nil, fmt.Errorf("%s takes no value", name)
