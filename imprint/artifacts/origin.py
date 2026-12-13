@@ -24,8 +24,10 @@ page also carries the pin tool, rrweb's recorder and the Presentation bridge
 (``present.js``). Relative links keep the person's moves between the
 Version's pages under that folder, so each page the person opens is
 presented; the bridge tells the dashboard the key, which an outside site
-opened in the frame does not know. No other response changes, and the
-policy stays the same.
+opened in the frame does not know. Imprint's scripts go only into a page the
+browser opens as a document or frame (``Sec-Fetch-Dest``), never into HTML a
+page fetches as data. No other response changes, and the policy stays the
+same.
 """
 
 from __future__ import annotations
@@ -57,6 +59,9 @@ SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox'
 # The folder a presented Version's files are served under (ADR 0418): a dot
 # and the dashboard's random key, so it is never a file's path (files.clean_path).
 PRESENTED = re.compile(r'\.present-[A-Za-z0-9_-]{16,64}')
+# The Sec-Fetch-Dest values of a navigation: only a page opened so gets
+# Imprint's scripts. A client that sends none is taken as navigating.
+NAVIGATIONS = frozenset({'document', 'iframe', 'frame'})
 
 _state: dict = {'port': None, 'error': None, 'server': None, 'thread': None, 'ancestors': (), 'container': False}
 
@@ -120,10 +125,12 @@ def _refusal(status: int, text: str) -> tuple[int, bytes, list[tuple[str, str]]]
                                    ('Referrer-Policy', 'no-referrer')]
 
 
-def respond(method: str, path: str, query: str, host: str, peer: str | None) -> tuple[int, bytes, list]:
-    """The response to one request, as (status, body, headers). In the
-    container image Docker's NAT hides the peer, as for the dashboard: the
-    port published on the host's loopback is the boundary."""
+def respond(method: str, path: str, query: str, host: str, peer: str | None,
+            dest: str | None = None) -> tuple[int, bytes, list]:
+    """The response to one request, as (status, body, headers); ``dest`` is
+    its Sec-Fetch-Dest. In the container image Docker's NAT hides the peer,
+    as for the dashboard: the port published on the host's loopback is the
+    boundary."""
     if not _state['container'] and (peer is None or not loopback_address(peer)):
         return _refusal(403, 'Only loopback connections are allowed')
     if not local_host(host):
@@ -171,10 +178,11 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
         if page is not None:
             data, media = page.encode('utf-8'), 'text/html'
     entry = file_path == found['entry']
-    if media == 'text/html' and presented:
+    opened = media == 'text/html' and (dest is None or dest in NAVIGATIONS)
+    if opened and presented:
         # Every page the person opens while presenting: Annotations take their spots from the pin tool.
         data = with_present_tool(with_pin_tool(data, found['kind'] if entry else 'page'))
-    elif media == 'text/html' and entry and 'pin' in asked:
+    elif opened and entry and 'pin' in asked:
         data = with_pin_tool(data, found['kind'])
     if media.startswith('text/') or media in ('application/javascript', 'application/json', 'image/svg+xml'):
         media += '; charset=utf-8'
@@ -255,7 +263,8 @@ async def app(scope, receive, send) -> None:
     headers = {k.decode('latin-1').lower(): v.decode('latin-1') for k, v in scope.get('headers') or []}
     client = scope.get('client')
     status_code, body, out = respond(scope['method'], scope['path'], scope.get('query_string', b'').decode('latin-1'),
-                                     headers.get('host', ''), client[0] if client else None)
+                                     headers.get('host', ''), client[0] if client else None,
+                                     headers.get('sec-fetch-dest'))
     await _send(send, status_code, b'' if scope['method'] == 'HEAD' else body,
                 out + [('Content-Length', str(len(body)))])
 

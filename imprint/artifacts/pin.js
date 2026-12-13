@@ -53,7 +53,8 @@
   var script = document.currentScript;
   var KIND = (script && script.getAttribute('data-kind')) || 'page';
   if (script && script.parentNode) script.parentNode.removeChild(script);
-  if (window.__imprintPin || window.parent === window) return;
+  // Only in the dashboard's frame: not in a page opened alone, nor in a frame a Version's page holds.
+  if (window.__imprintPin || window.parent === window || window.parent !== window.top) return;
   window.__imprintPin = true;
 
   var CONTEXT = 32;

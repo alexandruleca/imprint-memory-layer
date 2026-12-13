@@ -64,7 +64,8 @@
   'use strict';
   var script = document.currentScript;
   if (script && script.parentNode) script.parentNode.removeChild(script);
-  if (window.__imprintPresent || window.parent === window) return;
+  // Only in the dashboard's frame: not in a page opened alone, nor in a frame a Version's page holds.
+  if (window.__imprintPresent || window.parent === window || window.parent !== window.top) return;
   window.__imprintPresent = true;
 
   var recorder = typeof vendor !== 'undefined' && vendor.rrwebRecord && vendor.rrwebRecord.record;

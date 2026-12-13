@@ -493,6 +493,34 @@ class PresentToolTests(ArtifactsTestCase):
         self.assertEqual(self.presented(page, 'missing.html')[0], 404)
         self.assertEqual(self.presented(page, '../index.html')[0], 404)
 
+    def test_only_a_navigation_gets_the_tools(self):
+        # A page the frame opens, or a frame inside it, says so (Sec-Fetch-Dest); HTML the page fetches as data does
+        # not, and gets the file as it is. A client that sends no Sec-Fetch-Dest is taken as navigating.
+        page = self.make(files={'index.html': PIN_PAGE, 'slide.html': '<body><p>Slide</p></body>'})
+        for dest in ('document', 'iframe', 'frame', None):
+            with self.subTest(dest=dest):
+                body = self.presented_as(page, 'slide.html', dest)[1]
+                self.assertIn(b'<script data-imprint-present>', body)
+                self.assertIn(b'<script data-kind="page">', body)
+        for dest in ('empty', 'script', 'style', 'image', 'object', 'embed', 'worker'):
+            with self.subTest(dest=dest):
+                self.assertEqual(self.presented_as(page, 'slide.html', dest)[1], b'<body><p>Slide</p></body>')
+                self.assertEqual(self.presented_as(page, 'index.html', dest, 'pin')[1], PIN_PAGE.encode())
+        # The pin tool on ?pin follows the same rule.
+        path = f'/{origin.TOKEN}/default/{page["id"]}/{page["latest"]}/index.html'
+        self.assertEqual(origin.respond('GET', path, 'pin', '127.0.0.1:8421', '127.0.0.1', 'empty')[1], PIN_PAGE.encode())
+        self.assertIn(b'data-kind="page"', origin.respond('GET', path, 'pin', '127.0.0.1:8421', '127.0.0.1', 'iframe')[1])
+
+    def presented_as(self, state, name, dest, query=''):
+        path = f'/{origin.TOKEN}/default/{state["id"]}/{state["latest"]}/.present-{self.KEY}/{name}'
+        return origin.respond('GET', path, query, '127.0.0.1:8421', '127.0.0.1', dest)
+
+    def test_the_tools_stand_down_in_a_frame_inside_the_version(self):
+        # A Version's page may frame another of its pages, which is served with the tools as any frame is: there
+        # they run nothing, since their parent is the Version's page and not the dashboard.
+        for script in ((origin.Path(origin.__file__).with_name('present.js')).read_text(), origin.pin_script().decode()):
+            self.assertIn('window.parent === window || window.parent !== window.top) return;', script)
+
     def test_every_kinds_viewer_page_gets_it_with_its_kind(self):
         for name, data, kind in (('notes.md', PIN_NOTES, 'document'), ('flow.mmd', 'graph TD; a-->b', 'diagram'),
                                  ('main.py', 'print(1)\n', 'code')):

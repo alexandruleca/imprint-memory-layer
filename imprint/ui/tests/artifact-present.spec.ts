@@ -51,10 +51,19 @@ const ABOUT = `<!DOCTYPE html><html><head><title>About</title></head><body>
 <a href="../index.html">Back to plans</a>
 </body></html>`;
 const LOGO = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#06c"/></svg>';
+// A page that frames another page of the Version, and keeps every message it gets from anything but the dashboard.
+const DECK = `<!DOCTYPE html><html><head><title>Deck</title></head><body>
+<h1>Deck</h1>
+<iframe src="slide.html" title="Slide" width="300" height="150"></iframe>
+<script>window.got = []; addEventListener('message', (event) => { if (event.source !== parent) window.got.push(event.data); });</script>
+</body></html>`;
+const SLIDE = '<!DOCTYPE html><html><body><h2>Slide one</h2></body></html>';
 const FILES: Record<string, { type: string; body: string }> = {
   'index.html': { type: 'text/html', body: PLANS },
   'docs/about.html': { type: 'text/html', body: ABOUT },
   'logo.svg': { type: 'image/svg+xml', body: LOGO },
+  'deck.html': { type: 'text/html', body: DECK },
+  'slide.html': { type: 'text/html', body: SLIDE },
 };
 // The frame's address while presenting: the Version's folder, then the presented folder with its key.
 const PRESENTED_SRC = new RegExp(`^${ORIGIN}/default/A-plans/p3/\\.present-[A-Za-z0-9_-]{22}/index\\.html\\?pin$`);
@@ -173,7 +182,9 @@ async function mockPresent(page: Page, options: {
     // Under the policy imprint/artifacts/origin.py serves every Version with.
     const policy = [`default-src 'none'`, `script-src ${own} 'unsafe-inline' 'unsafe-eval'`, `style-src ${own} 'unsafe-inline'`,
       `img-src ${own} data: blob:`, `worker-src ${own} blob:`, `connect-src ${own}`, `form-action 'none'`, `base-uri 'none'`,
-      'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox'].join('; ');
+      'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox',
+      // origin.py's policy lets no page frame another (default-src 'none'); the deck may, to check the tools would stand down.
+      ...(path === 'deck.html' ? [`frame-src ${own}`] : [])].join('; ');
     return route.fulfill({ contentType: file.type, body: html, headers: { 'Content-Security-Policy': policy } });
   });
   return state;
@@ -498,6 +509,24 @@ test('leaving the Artifact while the server starts the Presentation stops it the
   await expect.poll(() => state.stops).toBe(1);
   await page.waitForTimeout(KEEPALIVE_MS + 1_000);
   expect(state.batches).toEqual([]);
+});
+
+test('the tools in a frame inside the Version would stand down: only the dashboard\'s frame is presented', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex' });
+  const frame = await startPresenting(page, state);
+  // The Version's page that frames another: the origin serves the inner page with the tools, as it serves any frame.
+  await frame.evaluate(() => { location.href = 'deck.html'; });
+  await expect.poll(() => keyBatches(state).some(batch => batch.events[0].k === 'meta' && batch.events[0].page === 'deck.html')).toBe(true);
+  await expect.poll(() => page.frames().some(f => f.url().includes('/slide.html'))).toBe(true);
+  const slide = page.frames().find(f => f.url().includes('/slide.html'))!;
+  await expect.poll(() => slide.evaluate(() => document.readyState)).toBe('complete');
+  expect(await slide.evaluate(() => [typeof (window as unknown as Record<string, unknown>).__imprintPresent,
+    typeof (window as unknown as Record<string, unknown>).__imprintPin])).toEqual(['undefined', 'undefined']);
+  // Nothing of Imprint's reaches the page that frames it, and the inner page's pin layer and recorder never start.
+  await page.waitForTimeout(700);
+  const got = await frame.evaluate(() => (window as unknown as { got: unknown[] }).got);
+  expect(JSON.stringify(got)).not.toContain('"imprint"');
+  expect(await slide.evaluate(() => document.querySelector('[data-imprint-pins], [data-imprint-present]'))).toBeNull();
 });
 
 test('the person hides a Comment from visitors and shows it again, and a visitor\'s Comment arriving live shows as a pin', async ({ page }) => {
