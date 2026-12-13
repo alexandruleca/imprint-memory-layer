@@ -338,11 +338,13 @@
     let retry = null;
     let failures = 0;
     let answered = false;
+    let over = false;
     let chain = Promise.resolve();
     let presenting = false;
     let following = true;
     let catching = false;
     let name = '';
+    let known = false;
     let chapter = '';
     let where = '';
     const comments = new Map();
@@ -355,21 +357,21 @@
     const someone = () => name || 'The person who shared this';
 
     function render() {
-      bar.hidden = !presenting;
-      if (!presenting) return;
-      whoText.textContent = catching ? `Catching up with ${someone()}…` : name ? `${name} is presenting` : 'Joining the presentation…';
-      chapterText.textContent = chapter ? `Chapter: ${chapter}` : '';
-      whereChip.hidden = following || !where;
-      whereChip.textContent = where ? `${someone()} is at ${where}` : '';
-      followButton.setAttribute('aria-pressed', String(following));
-      followButton.textContent = following ? 'Following' : 'Follow';
-      const showReplica = following && replica !== null;
+      const showReplica = presenting && following && replica !== null;
       if (replica) {
         replica.classList.toggle('behind', !showReplica);
         replica.inert = !showReplica;
       }
       page.classList.toggle('behind', showReplica);
       page.inert = showReplica;
+      bar.hidden = !presenting;
+      if (!presenting) return;
+      whoText.textContent = catching ? `Catching up with ${someone()}…` : known ? `${someone()} is presenting` : 'Joining the presentation…';
+      chapterText.textContent = chapter ? `Chapter: ${chapter}` : '';
+      whereChip.hidden = following || !where;
+      whereChip.textContent = where ? `${someone()} is at ${where}` : '';
+      followButton.setAttribute('aria-pressed', String(following));
+      followButton.textContent = following ? 'Following' : 'Follow';
     }
 
     function post(message) {
@@ -447,12 +449,27 @@
       catching = false;
       if (result.key) comments.clear();
       for (const event of result.events) {
-        if (event.k === 'meta') name = event.name;
-        else if (event.k === 'where') where = event.heading;
-        else if (event.k === 'chapter') chapter = event.title;
-        else if (event.k === 'comment' && event.op === 'add') comments.set(event.id, event);
-        else if (event.k === 'comment') comments.delete(event.id);
-        else if (event.k === 'end') return finish(event.reason);
+        switch (event.k) {
+          case 'meta':
+            name = event.name;
+            known = true;
+            break;
+          case 'where':
+            where = event.heading;
+            break;
+          case 'chapter':
+            chapter = event.title;
+            break;
+          case 'comment':
+            if (event.op === 'add') comments.set(event.id, event);
+            else comments.delete(event.id);
+            break;
+          case 'end':
+            finish(event.reason);
+            return;
+          default:
+            break;
+        }
       }
       forward(result);
       render();
@@ -464,6 +481,7 @@
       following = true;
       catching = false;
       name = '';
+      known = false;
       chapter = '';
       where = '';
       comments.clear();
@@ -475,6 +493,14 @@
 
     function finish(reason) {
       opener.reset();
+      // A link that ended has no next Presentation to wait for.
+      if (reason === 'link-ended') {
+        over = true;
+        clearTimeout(retry);
+        const ws = socket;
+        socket = null;
+        if (ws) ws.close(1000);
+      }
       if (!presenting) return;
       presenting = false;
       closeReplica();
@@ -532,6 +558,7 @@
 
     function later(soon) {
       clearTimeout(retry);
+      if (over) return;
       failures += 1;
       if (!answered && failures >= UNANSWERED) return;
       const wait = soon ? 500 * Math.min(failures, 8) : Math.min(60000, 1000 * 2 ** Math.min(failures, 6));
