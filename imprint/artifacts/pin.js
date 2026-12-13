@@ -30,6 +30,19 @@
  *     written about), `visitor` true for a visitor's Comment.
  *   {type: "focus", id}
  *     Scroll that pin into view and mark it.
+ *   {type: "locate", seq, spots: [spot]}
+ *     Answer "located" with where each spot (as below) is, the same `seq`.
+ *   {type: "track", on: boolean, limit}
+ *     Presence (ADR 0425), which a Public link's viewer asks for while its
+ *     visitor does not follow a Presentation: while on, the script reports
+ *     the pointer ("pointer"), pings ("ping"), a touch screen ("touch") and
+ *     where on the page the visitor is ("where"). An Alt-click pings instead
+ *     of reaching the page, and so does a long press on a touch screen.
+ *     `limit`, a whole number, is the longest path an element spot may
+ *     name: past it the spot is the nearest ancestor's whose path fits.
+ *   {type: "arm", on: boolean}
+ *     While tracking: the next click or tap pings instead of reaching the
+ *     page (the viewer's Ping button).
  *
  * To the parent:
  *   {type: "ready", kind, seq}       the script runs; `kind` is the Version's Kind,
@@ -41,6 +54,25 @@
  *                                    are not on this page
  *   {type: "open", id}               the person clicked a pin
  *   {type: "escape"}                 the person pressed Escape in Comment mode
+ *   {type: "located", seq, at: [{x, y} | null]}
+ *                                    where each spot of a "locate" is, in the
+ *                                    frame's viewport (CSS pixels); null for
+ *                                    one not on this page
+ *   While tracking:
+ *   {type: "pointer", pin}           the mouse or pen pointer is over the spot
+ *                                    `pin` (an element or a point, never a
+ *                                    passage, its fractions to 4 places), or
+ *                                    null once it left the page; at most every
+ *                                    100 ms, never for a touch
+ *   {type: "ping", pin}              an Alt-click, a click while armed, or a
+ *                                    long press, at the spot `pin` (as above)
+ *   {type: "touch"}                  a touch screen was touched
+ *   {type: "where", path, heading}   when tracking starts and whenever either
+ *                                    changes, at most every 300 ms: the page's
+ *                                    path on its origin (location.pathname)
+ *                                    and the heading nearest the top of the
+ *                                    view, as the Presentation bridge finds it
+ *                                    (imprint/artifacts/present.js), "" for none
  *
  * A spot (`pin`) is one of:
  *   {type: "element", path, x, y}    an element by its path from the body,
@@ -455,12 +487,189 @@
     draw();
   }
 
+  // -- Presence (ADR 0425): the visitor's pointer, pings and where they are, while tracking --
+
+  var tracking = null;
+  var armed = null;
+  var press = null;
+  var pressed = 0;
+  var pointerTimer = null;
+  var pointerLast = 0;
+  var pointerNext = undefined;
+  var whereTimer = null;
+  var whereSent = null;
+  var HEADING_CHARS = 200;
+
+  function round4(value) { return Math.round(value * 10000) / 10000; }
+
+  /** The spot under a pointer: a point of the picture, else the element there or its nearest
+   * ancestor whose path fits the limit; never a passage. */
+  function pointerSpot(x, y) {
+    if (PICTURES[KIND]) {
+      var image = picture();
+      var box = image && image.getBoundingClientRect();
+      if (box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
+        return { type: 'point', x: round4(fraction(x, box.left, box.width)), y: round4(fraction(y, box.top, box.height)) };
+      }
+    }
+    var path = pathOf(under(x, y));
+    var steps = path ? path.split(' > ') : [];
+    while (steps.length && steps.join(' > ').length > tracking.limit) steps.pop();
+    path = steps.join(' > ');
+    var rect = (elementAt(path) || document.body).getBoundingClientRect();
+    return { type: 'element', path: path, x: round4(fraction(x, rect.left, rect.width)), y: round4(fraction(y, rect.top, rect.height)) };
+  }
+
+  function sendPointer(pin) {
+    pointerNext = pin;
+    if (pointerTimer !== null) return;
+    pointerTimer = setTimeout(function () {
+      pointerTimer = null;
+      pointerLast = Date.now();
+      if (tracking) send('pointer', { pin: pointerNext });
+    }, Math.max(0, pointerLast + 100 - Date.now()));
+  }
+
+  function ping(x, y) {
+    send('ping', { pin: pointerSpot(x, y) });
+  }
+
+  function headingText(element) {
+    var text = (element.textContent || '').split(SPACE).filter(Boolean).join(' ');
+    return text.length > HEADING_CHARS ? text.slice(0, HEADING_CHARS) : text;
+  }
+
+  /** As the bridge: the last heading whose top is in the upper third of the view or above it, else the first below. */
+  function nearestHeading() {
+    var line = window.innerHeight / 3;
+    var above = null;
+    var below = null;
+    var all = document.querySelectorAll('h1, h2, h3, h4, h5, h6');
+    for (var i = 0; i < all.length; i++) {
+      var rect = all[i].getBoundingClientRect();
+      if (!rect.width && !rect.height) continue;
+      if (rect.top <= line) above = all[i];
+      else if (!below) below = all[i];
+    }
+    var found = above || below;
+    return found ? headingText(found) : '';
+  }
+
+  function reportWhere() {
+    whereTimer = null;
+    if (!tracking) return;
+    var now = { path: location.pathname, heading: nearestHeading() };
+    if (whereSent && whereSent.path === now.path && whereSent.heading === now.heading) return;
+    whereSent = now;
+    send('where', now);
+  }
+
+  function whereSoon() {
+    if (tracking && whereTimer === null) whereTimer = setTimeout(reportWhere, 300);
+  }
+
+  function setArmed(on) {
+    if (on && tracking && !armed) {
+      ensureLayer();
+      armed = document.createElement('div');
+      armed.className = 'catch ping';
+      armed.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        setArmed(false);
+        ping(event.clientX, event.clientY);
+      });
+      root.appendChild(armed);
+    } else if (!on && armed) {
+      armed.remove();
+      armed = null;
+    }
+  }
+
+  function setTracking(on, limit) {
+    var started = on && !tracking;
+    tracking = on ? { limit: limit } : null;
+    if (!tracking) {
+      setArmed(false);
+      cancelPress();
+      return;
+    }
+    if (started) {
+      whereSent = null;
+      reportWhere();
+    }
+  }
+
+  function cancelPress() {
+    if (press) clearTimeout(press.timer);
+    press = null;
+  }
+
+  document.addEventListener('pointermove', function (event) {
+    if (!tracking) return;
+    if (event.pointerType === 'touch') {
+      if (press && Math.abs(event.clientX - press.x) + Math.abs(event.clientY - press.y) > 10) cancelPress();
+      return;
+    }
+    sendPointer(pointerSpot(event.clientX, event.clientY));
+  }, { capture: true, passive: true });
+  document.addEventListener('pointerout', function (event) {
+    if (tracking && !event.relatedTarget && event.pointerType !== 'touch') sendPointer(null);
+  }, true);
+  document.addEventListener('pointerdown', function (event) {
+    if (!tracking || event.pointerType !== 'touch' || mode) return;
+    send('touch', {});
+    cancelPress();
+    var x = event.clientX;
+    var y = event.clientY;
+    press = { x: x, y: y, timer: setTimeout(function () {
+      press = null;
+      pressed = Date.now();
+      if (tracking) ping(x, y);
+    }, 500) };
+  }, { capture: true, passive: true });
+  document.addEventListener('pointerup', cancelPress, true);
+  document.addEventListener('pointercancel', cancelPress, true);
+  // An Alt-click pings and does not reach the page; nor does what follows a long press.
+  document.addEventListener('click', function (event) {
+    if (!tracking || mode) return;
+    if (Date.now() - pressed < 1000) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (!event.altKey || (host && event.composedPath().indexOf(host) !== -1)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    ping(event.clientX, event.clientY);
+  }, true);
+  document.addEventListener('contextmenu', function (event) {
+    if (tracking && Date.now() - pressed < 1000) event.preventDefault();
+  }, true);
+  window.addEventListener('scroll', whereSoon, { capture: true, passive: true });
+  window.addEventListener('resize', whereSoon);
+
+  /** Where a spot is in the frame's viewport, or null. */
+  function locate(spots) {
+    var map = spots.some(function (spot) { return validPin(spot) && spot.type === 'passage'; }) ? readText() : null;
+    return spots.map(function (spot) {
+      if (!validPin(spot)) return null;
+      var found = where({ pin: spot }, map);
+      return found ? { x: Math.round((found.x - window.scrollX) * 10) / 10, y: Math.round((found.y - window.scrollY) * 10) / 10 } : null;
+    });
+  }
+
   window.addEventListener('message', function (event) {
     if (event.source !== window.parent || event.source === window) return;
     var data = event.data;
     if (!data || typeof data !== 'object' || data.imprint !== 'pin' || data.v !== 1) return;
     if (data.type === 'hello' && typeof data.seq === 'number' && data.seq > 0 && data.seq % 1 === 0) send('ready', { kind: KIND, seq: data.seq });
     else if (data.type === 'mode' && typeof data.on === 'boolean') setMode(data.on);
+    else if (data.type === 'track' && typeof data.on === 'boolean') {
+      setTracking(data.on, typeof data.limit === 'number' && data.limit >= 0 && data.limit % 1 === 0 ? data.limit : 0);
+    } else if (data.type === 'arm' && typeof data.on === 'boolean') setArmed(data.on);
+    else if (data.type === 'locate' && typeof data.seq === 'number' && data.seq % 1 === 0 && Array.isArray(data.spots) &&
+      data.spots.length <= 500) send('located', { seq: data.seq, at: locate(data.spots) });
     else if (data.type === 'pins' && Array.isArray(data.pins) && data.pins.length <= 500) {
       shown = data.pins.filter(function (item) {
         return item && typeof item.id === 'string' && item.id.length <= 16 && typeof item.label === 'string' &&

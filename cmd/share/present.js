@@ -10,10 +10,17 @@
 // the pin protocol's spots in the replica (place), as imprint/artifacts/pin.js
 // finds them in the person's frame.
 //
+// Presence (ADR 0425): the viewer seals what the visitor shares (their name,
+// pointer, pings and where they are) under the presence key (sealPresence),
+// paced by an Outbox to the relay's limits, and draws what the device sends
+// back (presence, pointers, ping and follow events) in its own layer; the
+// replica finds the visitor's pointer as a spot of the replayed page (spotAt).
+//
 // Loaded as a classic script it sets self.ImprintPresent; under node it is a
 // CommonJS module, for the checks in cmd/share/testdata.
 (function (root) {
   const INFO = 'imprint-present-v1';
+  const PRESENCE_INFO = 'imprint-presence-v1';
   const NONCE = 12;
   const SESSION = 8;
   const TAG = 16;
@@ -23,7 +30,8 @@
   // the batch is refused and the replica waits for the next key batch.
   const BATCH_SEALED = 64 * 1024 * 1024;
   const BATCH_PLAIN = 256 * 1024 * 1024;
-  const KINDS = new Set(['meta', 'rr', 'where', 'annotation', 'chapter', 'comment', 'end']);
+  const KINDS = new Set(['meta', 'rr', 'where', 'annotation', 'chapter', 'comment', 'end',
+    'presence', 'pointers', 'ping', 'follow']);
 
   const utf8 = new TextEncoder();
 
@@ -40,17 +48,46 @@
     return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   }
 
-  // presentKeyBytes derives the Presentation key from the link's 32-byte
-  // key: HKDF-SHA256, an empty salt and the channel's info string.
-  async function presentKeyBytes(linkKey) {
+  function toBase64url(bytes) {
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  // A channel's key from the link's 32-byte key: HKDF-SHA256, an empty salt
+  // and the channel's info string.
+  async function channelKeyBytes(linkKey, info) {
     const base = await crypto.subtle.importKey('raw', linkKey, 'HKDF', false, ['deriveBits']);
     const bits = await crypto.subtle.deriveBits(
-      {name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: utf8.encode(INFO)}, base, 256);
+      {name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: utf8.encode(info)}, base, 256);
     return new Uint8Array(bits);
   }
 
+  const presentKeyBytes = (linkKey) => channelKeyBytes(linkKey, INFO);
+  const presenceKeyBytes = (linkKey) => channelKeyBytes(linkKey, PRESENCE_INFO);
+
   async function presentKey(linkKey) {
     return crypto.subtle.importKey('raw', await presentKeyBytes(linkKey), 'AES-GCM', false, ['decrypt']);
+  }
+
+  // presenceKey is the key a visitor seals presence messages under; it
+  // only seals: the device alone opens them.
+  async function presenceKey(linkKey) {
+    return crypto.subtle.importKey('raw', await presenceKeyBytes(linkKey), 'AES-GCM', false, ['encrypt']);
+  }
+
+  // sealPresence seals one presence message as a visitor Comment is sealed:
+  // 12 random bytes of nonce (nonce is for tests), the ciphertext and tag,
+  // the link's id as associated data, in base64url without padding.
+  async function sealPresence(key, linkId, message, nonce) {
+    const iv = nonce || crypto.getRandomValues(new Uint8Array(NONCE));
+    const sealed = new Uint8Array(await crypto.subtle.encrypt(
+      {name: 'AES-GCM', iv, additionalData: utf8.encode(linkId), tagLength: 128}, key,
+      utf8.encode(JSON.stringify(message))));
+    const out = new Uint8Array(iv.length + sealed.length);
+    out.set(iv);
+    out.set(sealed, iv.length);
+    return toBase64url(out);
   }
 
   // openPiece opens one sealed piece: its nonce is the Presentation's
@@ -123,6 +160,68 @@
     return {type: 'passage', quote: pin.quote, prefix: pin.prefix, suffix: pin.suffix};
   }
 
+  // ── Presence's shapes (docs/public-link-channels.md, "Presence") ──
+
+  const PAGE_CHARS = 512;
+  const NAME_CHARS = 200;
+  const VIEW_MAX = 100000;
+  const ID_MAX = 2147483647;
+  const ROSTER = 1000;
+
+  function visitorOf(value) {
+    return Number.isInteger(value) && value >= 1 && value <= ID_MAX ? value : null;
+  }
+
+  function viewOf(view) {
+    const within = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= VIEW_MAX;
+    return view && typeof view === 'object' && within(view.x) && within(view.y) ? {x: view.x, y: view.y} : null;
+  }
+
+  // atOf checks where a pointer or ping is: the page, a spot that is an
+  // element or a point, never a passage, and the person's view when given.
+  function atOf(at) {
+    if (!at || typeof at !== 'object') return null;
+    const page = text(at.page, PAGE_CHARS);
+    if (page === null || !at.spot || (at.spot.type !== 'element' && at.spot.type !== 'point')) return null;
+    const spot = pinOf(at.spot);
+    if (!spot) return null;
+    const out = {page, spot};
+    if (at.view !== undefined && at.view !== null) {
+      const view = viewOf(at.view);
+      if (!view) return null;
+      out.view = view;
+    }
+    return out;
+  }
+
+  function presenceOf(event) {
+    if (!Array.isArray(event.visitors) || event.visitors.length > ROSTER) return null;
+    const visitors = [];
+    for (const item of event.visitors) {
+      const id = item && visitorOf(item.id);
+      const name = item && text(item.name, NAME_CHARS);
+      if (id === null || name === null || typeof item.following !== 'boolean' || typeof item.hidden !== 'boolean') continue;
+      visitors.push({id, name, following: item.following, hidden: item.hidden});
+    }
+    return {k: 'presence', visitors, t: time(event.t)};
+  }
+
+  function pointersOf(event) {
+    if (!Array.isArray(event.p) || event.p.length > ROSTER) return null;
+    const p = [];
+    for (const item of event.p) {
+      const id = item && visitorOf(item.id);
+      if (id === null) continue;
+      if (item.at === null) {
+        p.push({id, at: null});
+        continue;
+      }
+      const at = atOf(item.at);
+      if (at) p.push({id, at});
+    }
+    return {k: 'pointers', p, t: time(event.t)};
+  }
+
   function baseOf(value) {
     if (typeof value !== 'string' || value.length > 2048) return null;
     let url;
@@ -144,7 +243,12 @@
         const base = baseOf(event.base);
         const name = text(event.name, 200);
         const version = text(event.version, 200);
-        return base && name !== null && version !== null ? {k: 'meta', name: name.trim(), version, base} : null;
+        if (!base || name === null || version === null) return null;
+        const meta = {k: 'meta', name: name.trim(), version, base};
+        // The page the person shows, which visitors' pointers name.
+        const page = text(event.page, PAGE_CHARS);
+        if (page !== null) meta.page = page;
+        return meta;
       }
       case 'rr': {
         const e = event.e;
@@ -184,6 +288,17 @@
       }
       case 'end':
         return {k: 'end', reason: text(event.reason, 100) || 'stopped'};
+      case 'presence':
+        return presenceOf(event);
+      case 'pointers':
+        return pointersOf(event);
+      case 'ping': {
+        const id = visitorOf(event.id);
+        const at = atOf(event.at);
+        return id !== null && at ? {k: 'ping', id, at, t: time(event.t)} : null;
+      }
+      case 'follow':
+        return {k: 'follow', t: time(event.t)};
       default:
         return null;
     }
@@ -416,9 +531,211 @@
     return {x: last.right, y: last.top, boxes: rects.map(box)};
   }
 
+  // ── The visitor's pointer as a spot (ADR 0425), as pin.js pointerSpot ──
+
+  const TAG_NAME = /^[A-Za-z][A-Za-z0-9-]{0,63}$/;
+  const PICTURES = {image: 1, svg: 1};
+
+  // pathOf is pin.js pathOf, as steps: the element's path from the body,
+  // or null for an element outside it.
+  function pathOf(doc, element) {
+    let steps = [];
+    let node = element;
+    while (node && node !== doc.body && node.parentElement) {
+      const tag = node.localName;
+      if (!TAG_NAME.test(tag)) {
+        steps = [];
+        node = node.parentElement;
+        continue;
+      }
+      let place = 1;
+      for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+        if (sibling.localName === tag) place++;
+      }
+      steps.unshift(tag + ':nth-of-type(' + place + ')');
+      node = node.parentElement;
+    }
+    return node === doc.body ? steps.slice(0, MAX_STEPS) : null;
+  }
+
+  const round = (value, places) => Math.round(value * 10 ** places) / 10 ** places;
+
+  function fraction(value, low, size) {
+    return size > 0 ? round(Math.min(1, Math.max(0, (value - low) / size)), 4) : 0.5;
+  }
+
+  // spotAt is the spot under the point (x, y) of doc's viewport: a point of
+  // the picture for the Kinds image and svg, else the element there, or its
+  // nearest ancestor whose path has at most limit characters. Never a
+  // passage: a pointer names an element or a point.
+  function spotAt(doc, x, y, {kind = 'page', limit = 2048} = {}) {
+    if (!doc.body) return null;
+    if (PICTURES[kind]) {
+      const picture = doc.querySelector('body img, body svg');
+      const rect = picture && picture.getBoundingClientRect();
+      if (rect && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+        return {type: 'point', x: fraction(x, rect.left, rect.width), y: fraction(y, rect.top, rect.height)};
+      }
+    }
+    const found = doc.elementFromPoint(x, y);
+    const steps = (found && pathOf(doc, found)) || [];
+    while (steps.length && steps.join(' > ').length > limit) steps.pop();
+    const path = steps.join(' > ');
+    const target = elementAt(doc, path) || doc.body;
+    const rect = target.getBoundingClientRect();
+    return {type: 'element', path, x: fraction(x, rect.left, rect.width), y: fraction(y, rect.top, rect.height)};
+  }
+
+  // ── Fitting the relay's 1 KiB ──
+
+  // The relay closes a visitor's socket for a text frame over 1024 bytes.
+  const PRESENCE_FRAME = 1024;
+  const ENVELOPE = '{"type":"presence","data":""}'.length;
+
+  // frameLength is the length of the frame that carries a presence message
+  // of plain bytes: its envelope around the sealed message in base64url.
+  function frameLength(plain) {
+    return ENVELOPE + Math.ceil((NONCE + plain + TAG) * 4 / 3);
+  }
+
+  const plainLength = (message) => utf8.encode(JSON.stringify(message)).length;
+
+  // The most plain bytes a message may have.
+  let largest = 0;
+  while (frameLength(largest + 1) <= PRESENCE_FRAME) largest++;
+  const PLAIN_MAX = largest;
+
+  // pathLimit is how long an element spot's path may be in a pointer or a
+  // ping on page, with its fractions to 4 places and its view to one.
+  function pathLimit(page) {
+    const widest = {k: 'pointer', at: {page, spot: {type: 'element', path: '', x: 0.1234, y: 0.1234},
+      view: {x: 99999.9, y: 99999.9}}};
+    return Math.max(0, PLAIN_MAX - plainLength(widest));
+  }
+
+  // fitPresence is the message as it may go out: one whose element spot is
+  // too long names the nearest ancestor whose path fits instead (the middle
+  // of it, as the frame that found the spot was not asked); null for a
+  // message that cannot fit.
+  function fitPresence(message) {
+    if (plainLength(message) <= PLAIN_MAX) return message;
+    const spot = message.at && message.at.spot;
+    if (!spot || spot.type !== 'element') return null;
+    const steps = spot.path ? spot.path.split(' > ') : [];
+    while (steps.length) {
+      steps.pop();
+      const shorter = {...message, at: {...message.at, spot: {type: 'element', path: steps.join(' > '), x: 0.5, y: 0.5}}};
+      if (plainLength(shorter) <= PLAIN_MAX) return shorter;
+    }
+    return null;
+  }
+
+  // ── Showing presence ──
+
+  // A visitor's colour, the same for the person and every visitor.
+  const COLOURS = ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#65a30d'];
+  const colourOf = (id) => COLOURS[id % COLOURS.length];
+
+  // edgeOf keeps a point inside box ({left, top, width, height}): a point
+  // outside it moves to the edge nearest it, which `edge` names (top,
+  // bottom, left or right); null when it was inside.
+  function edgeOf(point, box) {
+    const right = box.left + box.width;
+    const bottom = box.top + box.height;
+    const over = {
+      top: box.top - point.y, bottom: point.y - bottom, left: box.left - point.x, right: point.x - right,
+    };
+    let edge = null;
+    let most = 0;
+    for (const side of ['top', 'bottom', 'left', 'right']) {
+      if (over[side] > most) {
+        edge = side;
+        most = over[side];
+      }
+    }
+    return {
+      x: Math.min(right, Math.max(box.left, point.x)),
+      y: Math.min(bottom, Math.max(box.top, point.y)),
+      edge,
+    };
+  }
+
+  // ── Pacing what a visitor sends ──
+
+  // The relay closes a socket past 20 frames in a second: a visitor sends at
+  // most BUDGET in any WINDOW. Each kind keeps only its latest message
+  // waiting, and goes out at most every GAP ms; pings come at most every
+  // 2 seconds and are dropped, not delayed.
+  const BUDGET = 15;
+  const WINDOW = 1000;
+  const GAP = {hello: 0, ping: 0, where: 300, pointer: 100};
+  const PING_GAP = 2000;
+  const ORDER = ['hello', 'ping', 'where', 'pointer'];
+
+  class Outbox {
+    constructor(now = () => Date.now()) {
+      this.now = now;
+      this.pending = new Map();
+      this.last = new Map();
+      this.sent = [];
+      this.pinged = -Infinity;
+      this.pointer = undefined;
+    }
+
+    // put queues a message, replacing one of its kind still waiting; false
+    // when it is dropped: a ping too soon, or a pointer that did not move.
+    put(message) {
+      if (!message || !ORDER.includes(message.k)) return false;
+      if (message.k === 'ping') {
+        const t = this.now();
+        if (t - this.pinged < PING_GAP) return false;
+        this.pinged = t;
+      }
+      if (message.k === 'pointer') {
+        const shown = JSON.stringify(message.at);
+        if (shown === this.pointer) return false;
+        this.pointer = shown;
+      }
+      this.pending.set(message.k, message);
+      return true;
+    }
+
+    // next is {message} to send now, {wait} ms until one may go, or null
+    // when nothing waits.
+    next() {
+      if (!this.pending.size) return null;
+      const t = this.now();
+      this.sent = this.sent.filter((at) => t - at < WINDOW);
+      if (this.sent.length >= BUDGET) return {wait: WINDOW - (t - this.sent[0])};
+      let wait = Infinity;
+      for (const kind of ORDER) {
+        const message = this.pending.get(kind);
+        if (!message) continue;
+        const due = (this.last.has(kind) ? this.last.get(kind) : -Infinity) + GAP[kind];
+        if (due <= t) {
+          this.pending.delete(kind);
+          this.last.set(kind, t);
+          this.sent.push(t);
+          return {message};
+        }
+        wait = Math.min(wait, due - t);
+      }
+      return {wait};
+    }
+
+    // clear forgets what waits and the pointer last sent: a new connection
+    // starts afresh.
+    clear() {
+      this.pending.clear();
+      this.pointer = undefined;
+    }
+  }
+
   const api = {
-    INFO, fromBase64url, presentKeyBytes, presentKey, openPiece, inflate, parseBatch, eventOf, validPin,
-    Opener, rewriter, fit, readText, findPassage, elementAt, place,
+    INFO, PRESENCE_INFO, fromBase64url, toBase64url, presentKeyBytes, presentKey, presenceKeyBytes, presenceKey,
+    sealPresence, openPiece, inflate, parseBatch, eventOf, validPin, Opener, rewriter, fit, readText, findPassage,
+    elementAt, place, pathOf, spotAt, frameLength, PLAIN_MAX, pathLimit, fitPresence, COLOURS, colourOf, edgeOf,
+    Outbox,
   };
   root.ImprintPresent = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

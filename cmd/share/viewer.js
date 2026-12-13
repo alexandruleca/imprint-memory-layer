@@ -351,7 +351,66 @@
     }
   }
 
-  function present(origin, linkId, linkKey, page) {
+  // ── Presence (ADR 0425, docs/public-link-channels.md "Presence") ──
+  //
+  // During a Presentation the visitor shares their name, pointer and pings
+  // with the person and every other visitor: sealed under the presence key
+  // on the same socket, to the person's device, which sends everyone's back
+  // inside its sealed pieces. Their pointer comes from the replica while
+  // following, else from the pin tool in their own copy; others' pointers,
+  // names and pings are drawn in this page's own layer above both frames,
+  // which share the Artifact's origin: what goes into those frames to find
+  // where a spot is carries no name.
+
+  // The Comment tool's store (comment.js), read for the name it keeps.
+  const COMMENTS = 'imprint-comments';
+  // This tab's choices for Presentations: name, asked, hidden, others.
+  const CHOICES = 'imprint-presence';
+  const NAME_CHARS = 60;
+  const HELLO_EVERY = 10000;
+  const PING_SHOWN = 3000;
+  // How long a page of the visitor's own copy has to answer the pin tool's hello.
+  const PIN_WAIT = 1500;
+
+  function commentName() {
+    try {
+      const kept = JSON.parse(localStorage.getItem(COMMENTS) || 'null');
+      return kept && typeof kept.name === 'string' ? kept.name.slice(0, NAME_CHARS) : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function loadChoices() {
+    try {
+      const found = JSON.parse(sessionStorage.getItem(CHOICES) || 'null');
+      if (found && typeof found === 'object') {
+        return {name: typeof found.name === 'string' ? found.name.slice(0, NAME_CHARS) : '', asked: found.asked === true,
+          hidden: found.hidden === true, others: found.others !== false};
+      }
+    } catch {
+      // storage off: this visit keeps them in memory
+    }
+    return {name: '', asked: false, hidden: false, others: true};
+  }
+
+  function cleanName(text) {
+    return String(text).replace(/\s+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().slice(0, NAME_CHARS);
+  }
+
+  // A spot a frame reports, rebuilt: an element or a point, never a passage.
+  function spotOf(P, value) {
+    if (!value || (value.type !== 'element' && value.type !== 'point') || !P.validPin(value)) return null;
+    return value.type === 'element' ? {type: 'element', path: value.path, x: value.x, y: value.y}
+      : {type: 'point', x: value.x, y: value.y};
+  }
+
+  function viewOf(value) {
+    const ok = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100000;
+    return value && ok(value.x) && ok(value.y) ? {x: value.x, y: value.y} : null;
+  }
+
+  function present(origin, linkId, linkKey, page, kind, paths) {
     const P = window.ImprintPresent;
     if (!P || typeof WebSocket !== 'function' || typeof DecompressionStream !== 'function' || !inflates()) return;
     const bar = document.getElementById('present');
@@ -364,6 +423,18 @@
     const card = document.getElementById('present-comment');
     const cardBy = document.getElementById('present-comment-by');
     const cardText = document.getElementById('present-comment-text');
+    const pingButton = document.getElementById('present-ping');
+    const peopleButton = document.getElementById('present-people');
+    const strip = document.getElementById('presence');
+    const ask = document.getElementById('presence-ask');
+    const nameInput = document.getElementById('presence-name');
+    const said = document.getElementById('presence-said');
+    const renameButton = document.getElementById('presence-rename');
+    const hideBox = document.getElementById('presence-hide');
+    const othersBox = document.getElementById('presence-others');
+    const list = document.getElementById('present-list');
+    const askFollow = document.getElementById('present-ask');
+    const askText = document.getElementById('present-ask-text');
 
     let opener = null;
     let socket = null;
@@ -387,6 +458,30 @@
     let readyTimer = null;
     let reloaded = false;
 
+    // Presence: this visitor's number on the current socket (the relay's
+    // welcome), what they share, and everyone the device says is here.
+    const files = new Set(paths || []);
+    const choices = loadChoices();
+    const outbox = new P.Outbox();
+    let sealKey = null;
+    let me = null;
+    let pumpTimer = null;
+    let sealing = Promise.resolve();
+    let helloTimer = null;
+    let touch = false;
+    let personPage = null;
+    let ownPage = null;
+    let ownHeading = '';
+    let pinReady = false;
+    let pinSeq = 0;
+    let pinTimer = null;
+    let armed = false;
+    let layout = null;
+    let pingCount = 0;
+    const roster = new Map();
+    const pointers = new Map();
+    const pings = new Map();
+
     const someone = () => name || 'The person who shared this';
 
     function render() {
@@ -398,7 +493,12 @@
       page.classList.toggle('behind', showReplica);
       page.inert = showReplica;
       bar.hidden = !presenting;
-      if (!presenting) return;
+      strip.hidden = !presenting;
+      if (!presenting) {
+        list.hidden = true;
+        askFollow.hidden = true;
+        return;
+      }
       // Without a replica the visitor is on their own copy, not joining.
       const joining = !known && replica !== null;
       whoText.textContent = catching ? `Catching up with ${someone()}…` : joining ? 'Joining the presentation…' : `${someone()} is presenting`;
@@ -407,7 +507,446 @@
       whereChip.textContent = where ? `${someone()} is at ${where}` : '';
       followButton.setAttribute('aria-pressed', String(following));
       followButton.textContent = following ? 'Following' : 'Follow';
+      if (following) askFollow.hidden = true;
+      pingButton.hidden = following || !pinReady;
+      pingButton.setAttribute('aria-pressed', String(armed));
+      renderPresence();
     }
+
+    // ── What the visitor shares ──
+
+    function saveChoices() {
+      try {
+        sessionStorage.setItem(CHOICES, JSON.stringify(choices));
+      } catch {
+        // as loadChoices
+      }
+    }
+
+    function renderPresence() {
+      // As the device names this visitor (Visitor N without a name), once it has.
+      const listed = me !== null && roster.get(me);
+      const appear = listed ? listed.name : choices.name;
+      const shown = appear ? `You appear as ${appear}.` : '';
+      const seen = choices.hidden ? `Your name is visible to ${someone()} and everyone watching; your pointer is hidden.`
+        : `Your name and pointer are visible to ${someone()} and everyone watching.`;
+      said.textContent = shown ? `${shown} ${seen}` : seen;
+      ask.hidden = choices.asked;
+      renameButton.hidden = !choices.asked;
+      hideBox.checked = choices.hidden;
+      othersBox.checked = choices.others;
+      peopleButton.textContent = roster.size ? `People (${roster.size})` : 'People';
+      renderList();
+    }
+
+    function renderList() {
+      const items = [...roster.entries()].map(([id, who]) => {
+        const item = document.createElement('li');
+        item.dataset.visitor = String(id);
+        item.style.setProperty('--c', P.colourOf(id));
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        const label = document.createElement('span');
+        label.className = 'name';
+        label.textContent = who.name + (id === me ? ' (you)' : '');
+        const state = document.createElement('span');
+        state.className = 'state';
+        state.textContent = who.following ? 'following' : 'looking around';
+        item.append(dot, label, state);
+        return item;
+      });
+      list.replaceChildren(...items);
+      if (!items.length) {
+        const none = document.createElement('li');
+        none.textContent = 'No one else has joined yet.';
+        list.append(none);
+      }
+    }
+
+    function canSend() {
+      return presenting && sealKey !== null && me !== null && socket !== null && socket.readyState === WebSocket.OPEN;
+    }
+
+    // share queues a message for the device, cut to fit the relay's 1 KiB;
+    // false when it does not go (a ping too soon, a pointer that did not move).
+    function share(message) {
+      const fitted = P.fitPresence(message);
+      if (!fitted || !canSend() || !outbox.put(fitted)) return false;
+      pump();
+      return true;
+    }
+
+    function pump() {
+      clearTimeout(pumpTimer);
+      pumpTimer = null;
+      for (;;) {
+        if (!canSend()) return;
+        const step = outbox.next();
+        if (!step) return;
+        if (step.message === undefined) {
+          pumpTimer = setTimeout(pump, Math.max(10, step.wait));
+          return;
+        }
+        const ws = socket;
+        const message = step.message;
+        sealing = sealing.then(() => P.sealPresence(sealKey, linkId, message)).then((data) => {
+          if (socket === ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type: 'presence', data}));
+        }).catch(() => {});
+      }
+    }
+
+    function hello() {
+      share({k: 'hello', name: choices.name, following, hidden: choices.hidden, touch});
+    }
+
+    // sayWhere tells where the visitor is in their own copy, when it changed.
+    let whereShared = '';
+    function sayWhere() {
+      if (following || ownPage === null) return;
+      const message = {k: 'where', page: ownPage, heading: ownHeading};
+      const now = JSON.stringify(message);
+      if (now !== whereShared && share(message)) whereShared = now;
+    }
+
+    function leftPage() {
+      share({k: 'pointer', at: null});
+    }
+
+    // joined starts sharing on a socket the relay welcomed, while presenting.
+    function joined() {
+      outbox.clear();
+      whereShared = '';
+      clearInterval(helloTimer);
+      helloTimer = null;
+      redraw();
+      if (!canSend()) return;
+      hello();
+      sayWhere();
+      helloTimer = setInterval(hello, HELLO_EVERY);
+    }
+
+    function setTouch(on) {
+      if (touch === on) return;
+      touch = on;
+      if (on) leftPage();
+      hello();
+    }
+
+    // tell gives the pin tool in the visitor's own copy a message.
+    function tellPin(message) {
+      if (page.contentWindow) page.contentWindow.postMessage({imprint: 'pin', v: 1, ...message}, origin);
+    }
+
+    // track asks the frame the visitor sees for their pointer, and the other
+    // to stop: the replica while following, their own copy otherwise.
+    function track() {
+      const replicaOn = presenting && following && replica !== null && ready;
+      post({type: 'track', on: replicaOn, kind: kind || 'page', limit: P.pathLimit(personPage || '')});
+      const ownOn = presenting && !following && pinReady;
+      tellPin({type: 'track', on: ownOn, limit: P.pathLimit(ownPage || '')});
+      if (!ownOn && armed) setArmed(false);
+    }
+
+    function setArmed(on) {
+      armed = on && !following && pinReady;
+      tellPin({type: 'arm', on: armed});
+      pingButton.setAttribute('aria-pressed', String(armed));
+    }
+
+    // pageOf is the Version's path of an address's path in the visitor's
+    // own copy, or null for none of its files.
+    function pageOf(path) {
+      if (typeof path !== 'string' || !path.startsWith('/') || path.length > 2048) return null;
+      let decoded;
+      try {
+        decoded = decodeURIComponent(path.slice(1));
+      } catch {
+        return null;
+      }
+      return files.has(decoded) && decoded.length <= 512 ? decoded : null;
+    }
+
+    // From the replica, which shares the page's origin: the visitor's
+    // pointer on the replayed page, rebuilt field by field.
+    function fromReplica(message) {
+      if (message.type === 'layout') {
+        const value = message.layout;
+        const ok = (n) => typeof n === 'number' && Number.isFinite(n);
+        layout = value && ok(value.left) && ok(value.top) && ok(value.width) && ok(value.height) && ok(value.scale) &&
+          value.width > 0 && value.height > 0 && value.scale > 0
+          ? {left: value.left, top: value.top, width: value.width, height: value.height, scale: value.scale} : null;
+        redraw();
+      } else if (message.type === 'touch') {
+        setTouch(true);
+      } else if (message.type === 'pointer' || message.type === 'ping') {
+        if (!following || personPage === null) return;
+        let at = null;
+        if (message.type === 'ping' || message.at !== null) {
+          const spot = message.at && spotOf(P, message.at.spot);
+          const view = message.at && viewOf(message.at.view);
+          if (!spot || !view) return;
+          at = {page: personPage, spot, view};
+        }
+        pointed(message.type, at);
+      } else if (message.type === 'located') {
+        located('replica', message);
+      }
+    }
+
+    // From the pin tool in the visitor's own copy (imprint/artifacts/pin.js).
+    function fromPin(message) {
+      if (message.type === 'ready') {
+        pinReady = true;
+        clearTimeout(pinTimer);
+        track();
+        render();
+      } else if (message.type === 'where') {
+        const found = pageOf(message.path);
+        const heading = typeof message.heading === 'string' ? message.heading.slice(0, 200) : '';
+        if (found === null) return;
+        const moved = found !== ownPage;
+        ownPage = found;
+        ownHeading = heading;
+        if (moved) track();
+        sayWhere();
+        redraw();
+      } else if (message.type === 'touch') {
+        setTouch(true);
+      } else if (message.type === 'pointer' || message.type === 'ping') {
+        if (following || ownPage === null) return;
+        let at = null;
+        if (message.type === 'ping' || message.pin !== null) {
+          const spot = spotOf(P, message.pin);
+          if (!spot) return;
+          at = {page: ownPage, spot};
+        }
+        if (message.type === 'ping') setArmed(false);
+        pointed(message.type, at);
+      } else if (message.type === 'located') {
+        located('page', message);
+      }
+    }
+
+    // pointed shares the visitor's pointer (at null: it left the page), or
+    // a ping, which shows here at once as the others see it.
+    function pointed(type, at) {
+      if (type === 'ping') {
+        if (share({k: 'ping', at})) showPing(me, at);
+        return;
+      }
+      // A pointer that moves is no touch screen's.
+      if (at !== null) setTouch(false);
+      if (!choices.hidden && !touch) share({k: 'pointer', at});
+    }
+
+    // ── What the others share: drawn in this page's layer ──
+
+    const layer = document.createElement('div');
+    layer.className = 'presence-layer';
+    layer.setAttribute('aria-hidden', 'true');
+    stage.append(layer);
+    const nodes = new Map();
+    // Where spots are in a frame, from its last "located": key → {frame, spot, at}.
+    const spots = new Map();
+    let locating = null;
+    let locateSeq = 0;
+    let locateTimer = null;
+    let lastLocated = 0;
+    let drawQueued = false;
+
+    function showPing(id, at) {
+      if (id === null) return;
+      pingCount += 1;
+      pings.set('g' + pingCount, {id, at, until: performance.now() + PING_SHOWN});
+      setTimeout(redraw, PING_SHOWN + 20);
+      redraw();
+    }
+
+    function redraw() {
+      if (drawQueued) return;
+      drawQueued = true;
+      requestAnimationFrame(() => {
+        drawQueued = false;
+        draw();
+      });
+    }
+
+    const followsOf = (id) => (id === me ? following : !!(roster.get(id) || {}).following);
+    const nameOf = (id) => (id === me ? 'You' : (roster.get(id) || {name: ''}).name || 'A visitor');
+
+    // What is drawn now: others' pointers (unless switched off) and every
+    // ping still showing, each placed by the person's view or by its spot.
+    function wanted() {
+      const now = performance.now();
+      const items = [];
+      if (choices.others) {
+        for (const [id, at] of pointers) {
+          if (id !== me && at) items.push({key: 'p' + id, id, at, ping: false});
+        }
+      }
+      for (const [key, item] of pings) {
+        if (item.until <= now) pings.delete(key);
+        else items.push({key, id: item.id, at: item.at, ping: true});
+      }
+      return items;
+    }
+
+    function draw() {
+      if (!presenting) {
+        nodes.forEach((node) => node.remove());
+        nodes.clear();
+        return;
+      }
+      // The frame the visitor sees: the replica while following.
+      const onReplica = following && replica !== null;
+      const frame = onReplica ? replica : page;
+      const seen = onReplica ? personPage : ownPage;
+      const base = layer.getBoundingClientRect();
+      const box = frame.getBoundingClientRect();
+      const dx = box.left - base.left;
+      const dy = box.top - base.top;
+      // The person's window in the replica, or the visitor's own frame.
+      const bounds = onReplica
+        ? layout && {left: dx + layout.left, top: dy + layout.top, width: layout.width, height: layout.height}
+        : {left: dx, top: dy, width: box.width, height: box.height};
+      const which = onReplica ? 'replica' : 'page';
+      const queries = [];
+      const keep = new Set();
+      for (const item of wanted()) {
+        let point = null;
+        let by = 'spot';
+        if (onReplica && layout && item.at.view && item.at.page === personPage && followsOf(item.id)) {
+          by = 'view';
+          point = {x: bounds.left + item.at.view.x * layout.scale, y: bounds.top + item.at.view.y * layout.scale};
+        } else if (seen !== null && item.at.page === seen) {
+          // Where the frame last found it, until it finds the new spot: a
+          // pointer that moved glides there rather than blinks.
+          const known = spots.get(item.key);
+          if (known && known.frame === which && known.at) point = {x: dx + known.at.x, y: dy + known.at.y};
+          queries.push({key: item.key, spot: item.at.spot});
+        }
+        if (!point || !bounds) continue;
+        const placed = P.edgeOf(point, bounds);
+        keep.add(item.key);
+        place(item, placed, by);
+      }
+      for (const [key, node] of nodes) {
+        if (!keep.has(key)) {
+          node.remove();
+          nodes.delete(key);
+        }
+      }
+      for (const key of [...spots.keys()]) {
+        if (!queries.some((item) => item.key === key)) spots.delete(key);
+      }
+      locate(which, queries);
+    }
+
+    function place(item, placed, by) {
+      let node = nodes.get(item.key);
+      if (!node) {
+        node = document.createElement('div');
+        node.className = item.ping ? 'ping' : 'pointer';
+        if (item.ping) {
+          const ring = document.createElement('span');
+          ring.className = 'ring';
+          node.append(ring);
+        } else {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('viewBox', '0 0 18 18');
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', 'M2 1.5 L2 15 L5.6 11.6 L8.2 17 L10.6 15.9 L8.1 10.7 L13 10.7 Z');
+          svg.append(path);
+          node.append(svg);
+        }
+        const tag = document.createElement('span');
+        tag.className = 'tag';
+        node.append(tag);
+        node.style.transform = `translate(${placed.x}px, ${placed.y}px)`;
+        nodes.set(item.key, node);
+        layer.append(node);
+      }
+      node.dataset.visitor = String(item.id);
+      node.dataset.by = by;
+      node.dataset.edge = placed.edge || '';
+      node.classList.toggle('edge', !!placed.edge);
+      node.style.setProperty('--c', P.colourOf(item.id));
+      node.style.transform = `translate(${placed.x}px, ${placed.y}px)`;
+      node.querySelector('.tag').textContent = nameOf(item.id);
+    }
+
+    // locate asks the frame shown where the spots are; it is given the
+    // spots alone, never whose they are. Asked again every 100 ms while
+    // spots are shown, so they follow the page as it scrolls.
+    function locate(which, queries) {
+      if (!queries.length) {
+        locating = null;
+        return;
+      }
+      const now = performance.now();
+      if (locating && locating.which === which && now - locating.since < 1000) return;
+      if (now - lastLocated < 100) {
+        if (locateTimer === null) {
+          locateTimer = setTimeout(() => {
+            locateTimer = null;
+            redraw();
+          }, 100 - (now - lastLocated));
+        }
+        return;
+      }
+      locateSeq += 1;
+      locating = {which, seq: locateSeq, since: performance.now(), queries};
+      const message = {type: 'locate', seq: locateSeq, spots: queries.map((item) => item.spot)};
+      if (which === 'replica') post(message);
+      else tellPin(message);
+    }
+
+    function located(which, message) {
+      if (!locating || locating.which !== which || message.seq !== locating.seq || !Array.isArray(message.at)) return;
+      const queries = locating.queries;
+      locating = null;
+      lastLocated = performance.now();
+      queries.forEach((item, i) => {
+        const at = message.at[i];
+        const ok = at && typeof at.x === 'number' && Number.isFinite(at.x) && typeof at.y === 'number' && Number.isFinite(at.y);
+        spots.set(item.key, {frame: which, at: ok ? {x: at.x, y: at.y} : null});
+      });
+      redraw();
+    }
+
+    // ── The device's presence events ──
+
+    function presenceEvent(event, key) {
+      switch (event.k) {
+        case 'presence':
+          roster.clear();
+          for (const visitor of event.visitors) roster.set(visitor.id, visitor);
+          for (const id of [...pointers.keys()]) {
+            if (!roster.has(id)) pointers.delete(id);
+          }
+          break;
+        case 'pointers':
+          for (const item of event.p) {
+            if (item.at) pointers.set(item.id, item.at);
+            else pointers.delete(item.id);
+          }
+          break;
+        case 'ping':
+          if (event.id !== me) showPing(event.id, event.at);
+          break;
+        case 'follow':
+          // Never followed by itself: the visitor chooses.
+          if (!following && !key) {
+            askText.textContent = `${someone()} asks everyone to follow.`;
+            askFollow.hidden = false;
+          }
+          break;
+        default:
+          break;
+      }
+    }
+
+    // ── The replica ──
 
     function post(message) {
       if (replica && replica.contentWindow) replica.contentWindow.postMessage(message, origin);
@@ -423,6 +962,7 @@
       ready = false;
       reloaded = false;
       losses = 0;
+      layout = null;
       replica.src = origin + '/.imprint/replica';
       stage.append(replica);
       // A visitor whose page origin still runs an older service worker gets
@@ -442,20 +982,22 @@
       replica = null;
       ready = false;
       waiting = [];
+      layout = null;
     }
 
     // leave closes a replica that cannot follow here: the visitor keeps
     // their own copy, and Follow tries again.
     function leave() {
       closeReplica();
-      following = false;
       catching = false;
+      setFollowing(false);
       render();
     }
 
     // forward gives the replica what it draws: the page, the person's name
     // and the Annotations, and the Comments' pins without their text or
-    // names, which the viewer shows when a pin is opened.
+    // names, which the viewer shows when a pin is opened. Presence events
+    // never go there.
     function forward(batch) {
       // A replica that failed or was left takes nothing, and asks for nothing.
       if (!replica) return;
@@ -502,12 +1044,21 @@
       failures = 0;
       losses = 0;
       catching = false;
-      if (result.key) comments.clear();
+      if (result.key) {
+        comments.clear();
+        // A key batch carries everyone present and every pointer shown.
+        roster.clear();
+        pointers.clear();
+      }
       for (const event of result.events) {
         switch (event.k) {
           case 'meta':
             name = event.name;
             known = true;
+            if (event.page !== undefined && event.page !== personPage) {
+              personPage = event.page;
+              track();
+            }
             break;
           case 'where':
             where = event.heading;
@@ -523,11 +1074,13 @@
             finish(event.reason);
             return;
           default:
+            presenceEvent(event, result.key);
             break;
         }
       }
       forward(result);
       render();
+      redraw();
     }
 
     function begin() {
@@ -539,10 +1092,19 @@
       known = false;
       chapter = '';
       where = '';
+      personPage = null;
       comments.clear();
+      roster.clear();
+      pointers.clear();
+      pings.clear();
       notice.hidden = true;
       card.hidden = true;
+      askFollow.hidden = true;
+      // On joining, the name kept for Comments is offered, until answered in this tab.
+      if (!choices.asked) nameInput.value = choices.name || commentName();
       openReplica();
+      joined();
+      track();
       render();
     }
 
@@ -554,17 +1116,26 @@
         clearTimeout(retry);
         const ws = socket;
         socket = null;
+        me = null;
         if (ws) ws.close(1000);
       }
       if (!presenting) return;
       presenting = false;
       closeReplica();
       comments.clear();
+      roster.clear();
+      pointers.clear();
+      pings.clear();
+      clearInterval(helloTimer);
+      helloTimer = null;
+      outbox.clear();
       card.hidden = true;
+      track();
       const said = (ENDED[reason] || ENDED.stopped)(someone());
       noticeText.textContent = `${said} You're on your own copy of the page.`;
       notice.hidden = false;
       render();
+      redraw();
     }
 
     function receive(text) {
@@ -576,7 +1147,14 @@
       }
       if (!message || typeof message !== 'object') return;
       answered = true;
-      if (message.type === 'state') {
+      if (message.type === 'welcome') {
+        // The relay's number for this connection, by which the device's
+        // events name this visitor. Only a relay with presence sends it.
+        if (Number.isInteger(message.id) && message.id >= 1 && message.id <= 2147483647) {
+          me = message.id;
+          joined();
+        }
+      } else if (message.type === 'state') {
         // In order with the frames and the end before it: the relay sends
         // end, then state false, while a batch may still be being opened.
         if (typeof message.presenting === 'boolean') {
@@ -600,6 +1178,7 @@
         return;
       }
       socket = ws;
+      me = null;
       opener.reset();
       ws.addEventListener('message', (event) => {
         if (socket === ws && typeof event.data === 'string') receive(event.data);
@@ -607,6 +1186,7 @@
       ws.addEventListener('close', (event) => {
         if (socket !== ws) return;
         socket = null;
+        me = null;
         opener.reset();
         // 1012: the relay restarts; 1013: this visitor fell a queue behind.
         // Both come back to a fresh key batch.
@@ -628,20 +1208,44 @@
     function reconnect() {
       const ws = socket;
       socket = null;
+      me = null;
       if (ws) ws.close(1000);
       later(true);
     }
 
+    function setFollowing(on) {
+      if (following === on) return;
+      following = on;
+      catching = false;
+      // The pointer was on the other frame: it left that page.
+      leftPage();
+      if (on) {
+        askFollow.hidden = true;
+        whereShared = '';
+      }
+      track();
+      hello();
+      sayWhere();
+      render();
+      redraw();
+    }
+
     window.addEventListener('message', (event) => {
-      if (!replica || event.origin !== origin || event.source !== replica.contentWindow) return;
+      if (event.origin !== origin) return;
       const message = event.data;
       if (!message || typeof message !== 'object') return;
+      if (event.source === page.contentWindow) {
+        if (message.imprint === 'pin' && message.v === 1) fromPin(message);
+        return;
+      }
+      if (!replica || event.source !== replica.contentWindow) return;
       if (message.type === 'ready') {
         ready = true;
         clearTimeout(readyTimer);
         const queued = waiting;
         waiting = [];
         queued.forEach(post);
+        track();
       } else if (message.type === 'failed') {
         // The replica cannot run here: the visitor keeps their own copy.
         leave();
@@ -651,17 +1255,34 @@
         cardBy.textContent = `${comment.label} · ${comment.author === 'person' ? someone() : comment.name || 'A visitor'}`;
         cardText.textContent = comment.text;
         card.hidden = false;
+      } else {
+        fromReplica(message);
       }
     });
 
+    // Each page the visitor's own copy opens is asked whether the pin tool
+    // runs there: only then are their pointer and place known on it.
+    page.addEventListener('load', () => {
+      pinReady = false;
+      pinSeq += 1;
+      tellPin({type: 'hello', seq: pinSeq});
+      clearTimeout(pinTimer);
+      pinTimer = setTimeout(() => {
+        if (pinReady) return;
+        ownPage = null;
+        if (!following) leftPage();
+        render();
+        redraw();
+      }, PIN_WAIT);
+    });
+
     followButton.addEventListener('click', () => {
-      following = !following;
       // A replica closed since needs a key batch to start from.
-      if (following && !replica) {
+      if (!following && !replica) {
         openReplica();
         reconnect();
       }
-      render();
+      setFollowing(!following);
     });
     document.getElementById('present-notice-close').addEventListener('click', () => {
       notice.hidden = true;
@@ -669,9 +1290,55 @@
     document.getElementById('present-comment-close').addEventListener('click', () => {
       card.hidden = true;
     });
+    document.getElementById('present-ask-follow').addEventListener('click', () => {
+      askFollow.hidden = true;
+      if (!following) followButton.click();
+    });
+    document.getElementById('present-ask-close').addEventListener('click', () => {
+      askFollow.hidden = true;
+    });
+    pingButton.addEventListener('click', () => setArmed(!armed));
+    peopleButton.addEventListener('click', () => {
+      list.hidden = !list.hidden;
+      peopleButton.setAttribute('aria-expanded', String(!list.hidden));
+    });
 
-    P.presentKey(linkKey).then((key) => {
+    const answer = (chosen) => {
+      choices.name = cleanName(chosen);
+      choices.asked = true;
+      saveChoices();
+      hello();
+      render();
+    };
+    document.getElementById('presence-join').addEventListener('click', () => answer(nameInput.value));
+    nameInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') answer(nameInput.value);
+    });
+    document.getElementById('presence-skip').addEventListener('click', () => answer(''));
+    renameButton.addEventListener('click', () => {
+      choices.asked = false;
+      nameInput.value = choices.name || commentName();
+      render();
+      nameInput.focus();
+    });
+    hideBox.addEventListener('change', () => {
+      choices.hidden = hideBox.checked;
+      saveChoices();
+      // Hidden: the pointer leaves, and none is sent until shown again.
+      if (choices.hidden) leftPage();
+      hello();
+      render();
+    });
+    othersBox.addEventListener('change', () => {
+      choices.others = othersBox.checked;
+      saveChoices();
+      redraw();
+    });
+    window.addEventListener('resize', redraw);
+
+    Promise.all([P.presentKey(linkKey), P.presenceKey(linkKey)]).then(([key, presence]) => {
       opener = new P.Opener(key, linkId);
+      sealKey = presence;
       connect();
     }, () => {});
   }
@@ -751,8 +1418,11 @@
       return show('decrypt');
     }
     showHeader(bundle.header);
+    // The Version's paths, for the pages of the visitor's own copy (presence).
+    const paths = bundle.files.map((file) => file.path);
     const frame = start(origin, bundle.header.entry, bundle.files, bundle.header.title,
-      bundle.header.expires_at * 1000 - skew, bundle.header.kind, (opened) => present(origin, label, raw, opened));
+      bundle.header.expires_at * 1000 - skew, bundle.header.kind,
+      (opened) => present(origin, label, raw, opened, bundle.header.kind, paths));
     // The Comment tool (comment.js, ADR 0417) works over the frame, with the link's key.
     document.dispatchEvent(new CustomEvent('imprint-page', {
       detail: {frame, origin, link: label, key: raw, header: bundle.header},
