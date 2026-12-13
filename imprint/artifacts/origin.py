@@ -31,9 +31,8 @@ A Demo (ADR 0419) is shown through Imprint's player, its viewer page, which
 replays the recording in a frame of its own that runs no script. That frame
 must be of the player's own origin, so the player's page alone is sandboxed
 with ``allow-same-origin`` (``DEMO_SANDBOX``): it runs at this origin, and
-its policy still keeps every load and fetch to its own Version's folder. Under
-that folder, ``.presented/<path>`` serves the files of the Version the Demo
-presents, which the recording names.
+its policy still keeps every load and fetch to its own Version's folder. The
+presented Version's files are the Demo Version's own, under ``presented/``.
 """
 
 from __future__ import annotations
@@ -155,37 +154,30 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None) -> 
         if (config.validate_workspace_name(workspace) or not ARTIFACT_ID.fullmatch(artifact)
                 or not VERSION_ID.fullmatch(version)):
             raise LookupError('No such Version')
-        replayed = not presented and rest.startswith(demos.PRESENTED)
-        file_path = F.clean_path(rest[len(demos.PRESENTED):] if replayed else rest)
+        file_path = F.clean_path(rest)
         with reading(workspace) as conn:
             state = state_of(conn, uid_of(conn, artifact))
         found = version_of(state, version)
-        if found['id'] != version or (replayed and found['kind'] != demos.KIND):
+        if found['id'] != version:
             raise LookupError('Versions are addressed by their id')
     except (LookupError, ValueError):
         return _refusal(404, 'Not found')
     if found['pruned']:
         return _refusal(410, f'v{found["number"]} was pruned: only its line in the history is left')
-    if replayed:
-        try:
-            item, data = demos.presented_file(workspace, found, file_path)
-        except LookupError:
-            return _refusal(404, 'Not found')
-    else:
-        item = next((f for f in found['files'] if f['path'] == file_path), None)
-        if item is None:
-            return _refusal(404, 'Not found')
-        try:
-            data = get_file(workspace, item['sha256'])
-        except LookupError:
-            return _refusal(503, 'This file is still on its way from a paired device')
+    item = next((f for f in found['files'] if f['path'] == file_path), None)
+    if item is None:
+        return _refusal(404, 'Not found')
+    try:
+        data = get_file(workspace, item['sha256'])
+    except LookupError:
+        return _refusal(503, 'This file is still on its way from a paired device')
     own = f'http://{host}/{TOKEN}/{workspace}/{artifact}/{version}/'
     media = item.get('type') or ''
     if not F.MEDIA_TYPE.fullmatch(media):
         media = F.media_type(file_path)
     asked = parse_qs(query, keep_blank_values=True)
     sandbox = SANDBOX
-    if 'view' in asked and file_path == found['entry'] and not replayed:
+    if 'view' in asked and file_path == found['entry']:
         page = render.view(found['kind'], file_path, data, state['title'])
         if page is not None:
             data, media = page.encode('utf-8'), 'text/html'

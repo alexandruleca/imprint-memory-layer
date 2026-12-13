@@ -1,8 +1,9 @@
 """Demos (ADR 0419): a Presentation saved by the person as an Artifact of
-Kind demo, its recorded events beside demo.json, replayed by Imprint's
-player at the Artifact origin and in a Public link's bundle, keeping the
-Version it presents from pruning. The player itself is tested in
-imprint/ui/tests/demo-player.spec.ts."""
+Kind demo, its recorded events beside demo.json and the presented Version's
+files under presented/, replayed by Imprint's player at the Artifact origin
+and in a Public link's bundle, keeping the Version it presents from pruning.
+The player itself is tested in imprint/ui/tests/demo-player.spec.ts and
+demo-player-safety.spec.ts."""
 
 import contextlib
 import io
@@ -16,7 +17,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from imprint import artifacts, artifacts_tool, cli_artifacts
+from imprint import artifacts, artifacts_tool, cli_artifacts, config
 from imprint.artifacts import bundle, demos, files as F, origin, render, search, store, sync as artifact_sync, \
     thumbnails
 from imprint.tasks.actors import SYSTEM
@@ -126,8 +127,15 @@ class SaveTests(DemoTestCase):
         version = artifacts.version_of(demo, None)
         self.assertEqual((demo['kind'], demo['title'], demo['project'], demo['number']),
                          ('demo', 'Demo of Launch plan', 'rocket', 1))
+        # Its own files, and the presented Version's under presented/: the same stored files, no second copy.
         self.assertEqual((version['entry'], sorted(f['path'] for f in version['files'])),
-                         ('demo.json', ['demo.json', 'events.jsonl']))
+                         ('demo.json', ['demo.json', 'events.jsonl', 'presented/img/dot.png', 'presented/index.html',
+                                        'presented/notes.txt', 'presented/style.css']))
+        shown = {f['path']: f for f in artifacts.version_of(presented, None)['files']}
+        for item in version['files']:
+            if item['path'].startswith('presented/'):
+                self.assertEqual(item, {**shown[item['path'][len('presented/'):]], 'path': item['path']})
+        self.assertEqual((saved['carried'], saved['left_out']), (4, []))
         self.assertEqual((version['by']['kind'], version['note']), ('user', 'Saved from a Presentation of v1'))
         self.assertEqual(version['presents'], {'artifact': presented['uid'], 'version': presented['latest'],
                                                'link': LINK})
@@ -151,7 +159,7 @@ class SaveTests(DemoTestCase):
         self.assertEqual(used, len(self.demo_file(demo, 'events.jsonl')))
         self.assertEqual({k: saved[k] for k in ('kept', 'cut', 'dropped', 'redacted', 'length')},
                          {'kept': len(posted), 'cut': 0, 'dropped': 2, 'redacted': {}, 'length': 3000})
-        self.assertEqual(saved['usage'], demos.usage(used))
+        self.assertEqual(saved['usage'], demos.usage(used, sum(shown[path]['size'] for path in shown)))
         # The presented Artifact keeps it, without counting as a change of its own.
         held = artifacts.get(presented['id'])
         self.assertEqual(held['demos'], [{'demo': demo['uid'], 'versions': [presented['latest']]}])
@@ -231,7 +239,8 @@ class SaveTests(DemoTestCase):
         everything = [e for batch in batches for e in batch['events'] if demos._valid(e)]
         sizes = [demos.event_bytes(e) for e in everything]
         keep = 6
-        with patch.object(demos, 'LIMIT', sum(sizes[:keep]) + sizes[keep] - 1):
+        room = sum(sizes[:keep]) + sizes[keep] - 1
+        with patch.object(demos, 'events_limit', lambda presented=0: room):
             saved = demos.save(presented['id'], batches)
         self.assertEqual((saved['kept'], saved['cut']), (keep, len(everything) - keep))
         lines = self.demo_file(saved['state'], 'events.jsonl').decode('utf-8').splitlines()
@@ -245,11 +254,59 @@ class SaveTests(DemoTestCase):
         self.assertGreater(len(manifest['events']), 1)
         self.assertEqual(manifest['events'], [demos.part_name(n) for n in range(1, len(manifest['events']) + 1)])
         self.assertEqual(manifest['events'][1], 'events-2.jsonl')
-        self.assertEqual(sorted(f['path'] for f in version['files']), sorted(['demo.json', *manifest['events']]))
+        self.assertEqual(sorted(f['path'] for f in demos.own_files(version)), sorted(['demo.json', *manifest['events']]))
         self.assertEqual(list(demos.read_events('default', version)), everything)
         # One event larger than a file may hold cannot be kept.
         with patch.object(F, 'MAX_FILE', 64), self.assertRaisesRegex(ValueError, 'One recorded event'):
             demos.save(presented['id'], batches)
+
+    def test_the_presented_files_leave_the_events_less_room_at_most_half(self):
+        presented = self.presented()
+        batches = recording(presented['latest'])
+        everything = [e for batch in batches for e in batch['events'] if demos._valid(e)]
+        sizes = [demos.event_bytes(e) for e in everything]
+        files = sum(f['size'] for f in artifacts.version_of(presented, None)['files'])
+        keep = 9
+        room = sum(sizes[:keep]) + sizes[keep] - 1
+        self.assertLessEqual(files, room)  # so the presented files take their whole size, not half the limit
+        with patch.object(demos, 'LIMIT', room + files):
+            saved = demos.save(presented['id'], batches)
+            self.assertEqual(demos.events_limit(files), room)
+        self.assertEqual((saved['kept'], saved['cut'], saved['usage']['limit']), (keep, len(everything) - keep, room))
+        self.assertEqual(demos.events_limit(0), demos.LIMIT)
+        self.assertEqual(demos.events_limit(10), demos.LIMIT - 10)
+        self.assertEqual(demos.events_limit(demos.LIMIT * 3), demos.LIMIT - demos.LIMIT // 2)
+        self.assertEqual(demos.usage(5, 10)['limit'], demos.LIMIT - 10)
+        for wrong in (-1, True, 2.5):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                demos.events_limit(wrong)
+
+    def test_presented_files_that_do_not_fit_beside_the_events_leave_those_the_recording_does_not_name(self):
+        presented = self.presented()
+        own = 2  # demo.json and events.jsonl
+
+        def carried(state):
+            return sorted(f['path'] for f in artifacts.version_of(state, None)['files']
+                          if f['path'].startswith('presented/'))
+
+        # Not every file: those the recording names, with the styles; notes.txt and index.html stay behind.
+        with patch.object(F, 'MAX_FILES', own + 3):
+            saved = demos.save(presented['id'], recording(presented['latest']))
+        self.assertEqual(carried(saved['state']), ['presented/img/dot.png', 'presented/style.css'])
+        self.assertEqual((saved['carried'], saved['left_out']), (2, []))
+        # Not even those: the styles first, then the smallest, and the rest named as left out.
+        with patch.object(F, 'MAX_FILES', own + 1):
+            saved = demos.save(presented['id'], recording(presented['latest']))
+        self.assertEqual(carried(saved['state']), ['presented/style.css'])
+        self.assertEqual((saved['carried'], saved['left_out']), (1, ['img/dot.png']))
+        # Bytes count as files do.
+        own_bytes = sum(f['size'] for f in demos.own_files(artifacts.version_of(saved['state'], None)))
+        style = len(b'h1{color:#9a3412}')
+        self.assertGreater(len(PNG), 1)
+        with patch.object(F, 'MAX_VERSION', own_bytes + style + 1):
+            saved = demos.save(presented['id'], recording(presented['latest']))
+        self.assertEqual(carried(saved['state']), ['presented/style.css'])
+        self.assertEqual(saved['left_out'], ['img/dot.png'])
 
     def test_usage_warns_from_80_percent_and_is_full_at_the_limit(self):
         self.assertEqual(demos.LIMIT, 49 * 1024 * 1024)
@@ -274,6 +331,10 @@ class SaveTests(DemoTestCase):
         self.assertEqual(eval(limit, {'__builtins__': {}}), demos.LIMIT)
         self.assertEqual(float(re.search(r'export const DEMO_WARN_SHARE = ([0-9.]+);', source).group(1)),
                          demos.WARN_SHARE)
+        # The presented files take at most half, as events_limit has it.
+        self.assertIn('DEMO_LIMIT - Math.min(Math.max(0, presented), Math.floor(DEMO_LIMIT / 2))', source)
+        self.assertIn('return LIMIT - min(_count(presented, \'presented\'), LIMIT // 2)',
+                      (ROOT / 'imprint/artifacts/demos.py').read_text(encoding='utf-8'))
 
 
 class KeepTests(DemoTestCase):
@@ -288,8 +349,9 @@ class KeepTests(DemoTestCase):
                                           note=f'v{number}', actor=AGENT)
             pruned = {v['number']: v['pruned'] for v in state['versions']}
             self.assertEqual(pruned, {1: False, 2: True, 3: True, 4: False, 5: False})
-            self.assertEqual(get(f'/{origin.TOKEN}/default/{demo["id"]}/{demo["latest"]}/.presented/style.css')[1],
+            self.assertEqual(get(f'/{origin.TOKEN}/default/{demo["id"]}/{demo["latest"]}/presented/style.css')[1],
                              b'h1{color:#9a3412}')
+            self.assertEqual(get(f'/{origin.TOKEN}/default/{presented["id"]}/{first}/index.html')[0], 200)
             # v1's style is its own: later Versions changed it.
             style = F.digest(b'h1{color:#9a3412}')
             self.assertIn(style, self.files_on_disk())
@@ -299,6 +361,30 @@ class KeepTests(DemoTestCase):
         self.assertEqual(after['demos'], [])
         self.assertNotIn(style, self.files_on_disk())
         self.assertEqual(get(f'/{origin.TOKEN}/default/{presented["id"]}/{first}/index.html')[0], 410)
+
+    def test_deleting_the_presented_artifact_leaves_the_demo_whole(self):
+        presented, saved = self.saved()
+        demo = saved['state']
+        base = f'/{origin.TOKEN}/default/{demo["id"]}/{demo["latest"]}/'
+        expected = {'presented/style.css': b'h1{color:#9a3412}', 'presented/img/dot.png': PNG,
+                    'presented/index.html': PAGE.encode(), 'presented/notes.txt': b'Not named by the recording.'}
+        artifacts.delete(presented['id'])
+        with self.assertRaises(LookupError):
+            artifacts.get(presented['id'])
+        for path, body in expected.items():
+            with self.subTest(path=path):
+                self.assertEqual(get(base + path)[:2], (200, body))
+        self.assertEqual(get(base + 'demo.json', query='view')[0], 200)
+        header, contents = bundle.unpack(bundle.pack(artifacts.get(demo['id']), demo['latest'], None, 0))
+        self.assertEqual({path: contents[path] for path in expected}, expected)
+        self.assertIn('.imprint-view.html', contents)
+        # What it replays is still said, from its demo.json.
+        told = artifacts_tool.read('get', artifact=demo['id'], workspace='default')
+        self.assertIn(f'{presented["id"]} v1 (Launch plan), which is no longer on this device; the Demo carries '
+                      f'its files', told)
+        # Deleting the Demo then releases the files.
+        artifacts.delete(demo['id'])
+        self.assertNotIn(F.digest(b'h1{color:#9a3412}'), self.files_on_disk())
 
 
 class ReadTests(DemoTestCase):
@@ -350,26 +436,31 @@ class OriginTests(DemoTestCase):
         self.assertEqual((status, headers['Content-Type']), (200, 'text/html; charset=utf-8'))
         page = body.decode('utf-8')
         self.assertIn('<title>Demo of Launch plan</title>', page)
-        self.assertIn('data-entry="demo.json" data-presented=".presented/"', page)
+        self.assertIn('data-entry="demo.json" data-presented="presented/"', page)
         self.assertIn('rrwebReplay', page)
         policy = dict(part.split(' ', 1) for part in headers['Content-Security-Policy'].split('; '))
         self.assertEqual(policy['sandbox'], origin.SANDBOX + ' allow-same-origin')
         own = f'http://{HOST}{base}'
         self.assertEqual(policy['connect-src'], own)  # still only its own Version's folder
         # Its files as they are, and the presented Version's beside them; never with allow-same-origin.
-        for path, expected in (('demo.json', self.demo_file(demo, 'demo.json')), ('.presented/style.css',
-                                                                                  b'h1{color:#9a3412}'),
-                               ('.presented/img/dot.png', PNG), ('.presented/index.html', PAGE.encode())):
+        for path, expected in (('demo.json', self.demo_file(demo, 'demo.json')),
+                               ('presented/style.css', b'h1{color:#9a3412}'), ('presented/img/dot.png', PNG),
+                               ('presented/index.html', PAGE.encode())):
             with self.subTest(path=path):
                 status, body, headers = get(base + path, query='' if path == 'demo.json' else 'view')
                 self.assertEqual((status, body), (200, expected))
                 self.assertNotIn('allow-same-origin', headers['Content-Security-Policy'])
-        for missing in ('.presented/nope.css', '.presented/../demo.json', '.presented/', 'events-2.jsonl'):
+        for missing in ('presented/nope.css', 'presented/../demo.json', 'presented/', 'events-2.jsonl',
+                        '.presented/style.css'):
             with self.subTest(missing=missing):
                 self.assertEqual(get(base + missing)[0], 404)
-        # Only a Demo has a presented folder, and only a Demo's player its own origin.
+        # Only a Demo's player has its own origin: not its files viewed, nor the player under a presenter's folder.
+        self.assertNotIn('allow-same-origin', get(base + 'presented/index.html', query='view')[2]
+                         ['Content-Security-Policy'])
+        presenting = f'{base}.present-{"k" * 20}/demo.json'
+        self.assertNotIn('allow-same-origin', get(presenting, query='view')[2]['Content-Security-Policy'])
         page_base = f'/{origin.TOKEN}/default/{presented["id"]}/{presented["latest"]}/'
-        self.assertEqual(get(page_base + '.presented/style.css')[0], 404)
+        self.assertEqual(get(page_base + 'presented/style.css')[0], 404)
         self.assertNotIn('allow-same-origin', get(page_base + 'index.html', query='view')[2]['Content-Security-Policy'])
 
     def test_the_player_page_holds_the_pinned_replayer_and_nothing_that_ends_its_script(self):
@@ -393,23 +484,15 @@ class BundleTests(DemoTestCase):
         demo = saved['state']
         header, contents = bundle.unpack(bundle.pack(demo, demo['latest'], None, 0))
         self.assertEqual((header['kind'], header['entry']), ('demo', '.imprint-view.html'))
-        self.assertEqual([f['path'] for f in header['files']],
-                         ['demo.json', 'events.jsonl', '.imprint-view.html', '.presented/img/dot.png',
-                          '.presented/index.html', '.presented/notes.txt', '.presented/style.css'])
+        self.assertEqual(sorted(f['path'] for f in header['files']),
+                         ['.imprint-view.html', 'demo.json', 'events.jsonl', 'presented/img/dot.png',
+                          'presented/index.html', 'presented/notes.txt', 'presented/style.css'])
         self.assertIn('rrwebReplay', contents['.imprint-view.html'].decode('utf-8'))
-        self.assertEqual((contents['.presented/img/dot.png'], contents['.presented/style.css']),
+        self.assertIn('data-presented="presented/"', contents['.imprint-view.html'].decode('utf-8'))
+        self.assertEqual((contents['presented/img/dot.png'], contents['presented/style.css']),
                          (PNG, b'h1{color:#9a3412}'))
         types = {f['path']: f['type'] for f in header['files']}
-        self.assertEqual((types['.presented/img/dot.png'], types['.presented/style.css']), ('image/png', 'text/css'))
-        everything = bundle.pack(demo, demo['latest'], None, 0)
-        # Too large with every file: those the recording names and the styles; else none.
-        with patch.object(bundle, 'MAX_BUNDLE', bundle.sealed_size(len(everything)) - 1):
-            some = bundle.pack(demo, demo['latest'], None, 0)
-        header, _ = bundle.unpack(some)
-        self.assertEqual([f['path'] for f in header['files']][3:], ['.presented/img/dot.png', '.presented/style.css'])
-        with patch.object(bundle, 'MAX_BUNDLE', bundle.sealed_size(len(some)) - 200):
-            header, _ = bundle.unpack(bundle.pack(demo, demo['latest'], None, 0))
-        self.assertEqual([f['path'] for f in header['files']], ['demo.json', 'events.jsonl', '.imprint-view.html'])
+        self.assertEqual((types['presented/img/dot.png'], types['presented/style.css']), ('image/png', 'text/css'))
 
 
 class ApiTests(DemoTestCase):
@@ -507,7 +590,8 @@ class DemoSyncTests(unittest.TestCase):
         presented, demo = self.demo()
         self.exchanged()
         version = presented['latest']
-        published = next(e for e in self.events() if e['artifact'] == demo['uid'] and e['kind'] == 'published')
+        published = {'type': 'event', **next(e for e in self.events() if e['artifact'] == demo['uid']
+                                             and e['kind'] == 'published')}
         good = {'demo': demo['uid'], 'version': version, 'held': True}
         sent = {
             'an agent keeps a Version': self.event(presented['uid'], 'demo_ref', good, 'agent'),
@@ -524,6 +608,10 @@ class DemoSyncTests(unittest.TestCase):
                                               'data': {**published['data'], 'presents': {
                                                   **published['data']['presents'], 'link': 'https://x'}}},
         }
+        # Each Version new, so only the check refuses it, not a Version the peer holds already.
+        for event in sent.values():
+            if event['kind'] == 'published':
+                event['data'] = {**event['data'], 'version': store.draw_version_id(), 'number': 9}
         stats = artifact_sync.import_records(list(sent.values()), 'peer')
         held = {e['id'] for e in self.events('peer')}
         for reason, event in sent.items():
@@ -533,6 +621,35 @@ class DemoSyncTests(unittest.TestCase):
         released = self.event(presented['uid'], 'demo_ref', {'demo': demo['uid'], 'held': False}, 'system')
         self.assertEqual(artifact_sync.import_records([released], 'peer')['inserted'], 1)
         self.assertEqual(artifacts.get(presented['id'], 'peer')['demos'], [])
+
+    def test_an_agents_version_of_a_demo_is_refused_whatever_its_kind(self):
+        presented, demo = self.demo()
+        self.exchanged()
+        page = next(e for e in self.events() if e['artifact'] == presented['uid'] and e['kind'] == 'published')
+
+        def version_of(artifact, parent, actor, later):
+            return {**page, 'type': 'event', 'id': os.urandom(16).hex(), 'artifact': artifact, 'actor': actor,
+                    'hlc': f'{int(time.time() * 1000) + later:013d}.0001',
+                    'data': {**page['data'], 'version': store.draw_version_id(), 'number': 2, 'parent': parent}}
+
+        # An agent's page Version on the Demo's uid, sent where the Demo is.
+        forged = version_of(demo['uid'], demo['latest'], 'agent', 5000)
+        stats = artifact_sync.import_records([forged], 'peer')
+        self.assertEqual((stats['inserted'], stats['skipped']), (0, 1))
+        self.assertNotIn(forged['id'], {e['id'] for e in self.events('peer')})
+        there = artifacts.get(demo['id'], 'peer')
+        self.assertEqual((there['kind'], there['number']), ('demo', 1))
+        # And in the same batch as the Demo itself, to a device that had neither.
+        config.register_workspace('third')
+        mine = [{'type': 'event', **e} for e in self.events() if e['artifact'] == demo['uid']]
+        stats = artifact_sync.import_records([*mine, forged], 'third')
+        self.assertEqual((stats['inserted'], stats['skipped']), (len(mine), 1))
+        self.assertNotIn(forged['id'], {e['id'] for e in self.events('third')})
+        self.assertEqual((artifacts.get(demo['id'], 'third')['kind'], artifacts.get(demo['id'], 'third')['number']),
+                         ('demo', 1))
+        # An agent's Version of the page itself is taken as ever.
+        again = version_of(presented['uid'], page['data']['version'], 'agent', 6000)
+        self.assertEqual(artifact_sync.import_records([again], 'peer')['inserted'], 1)
 
     def test_demos_an_older_release_kept_unread_show_once_it_upgrades(self):
         presented, demo = self.demo()

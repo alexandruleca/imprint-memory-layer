@@ -14,9 +14,13 @@
  * cursor. Play, pause, the timeline and the Chapters move through it.
  *
  * The events stand for the presented Version's files by a `meta` event's
- * `base` (`https://version.imprint.invalid/`); the player replaces it with
- * `.presented/` beside its own page (its script's `data-presented`), where
- * the Artifact origin serves that Version's files and a bundle carries them.
+ * `base` (`https://version.imprint.invalid/`) on every page the person
+ * showed; the player replaces it with `presented/` beside its own page (its
+ * script's `data-presented`), where the Demo Version carries those files.
+ *
+ * Each `meta` starts a key batch: the page shown from then on, whose own
+ * Annotations and Comments the batch carries again. The marks shown before
+ * it end there, and those it carries count from its full snapshot on.
  *
  * The replay runs in rrweb's frame, sandboxed with `allow-same-origin` alone,
  * so nothing recorded runs as a script. The player reaches into it to place
@@ -30,7 +34,7 @@
   'use strict';
   var script = document.currentScript;
   var ENTRY = (script && script.getAttribute('data-entry')) || 'demo.json';
-  var PRESENTED = (script && script.getAttribute('data-presented')) || '.presented/';
+  var PRESENTED = (script && script.getAttribute('data-presented')) || 'presented/';
   if (script && script.parentNode) script.parentNode.removeChild(script);
   var STAND_IN = 'https://version.imprint.invalid/';
   var EVENT_FILE = /^events(-[1-9][0-9]{0,3})?\.jsonl$/;
@@ -123,7 +127,8 @@
   }
 
   /** The Demo's events: rrweb's for the replayer, the person's marks with
-   * their times, and the name on the cursor. */
+   * their times, and the name on the cursor. A mark counts from its time,
+   * or from its key batch's full snapshot when it came again in one. */
   function read(manifest, texts) {
     var here = new URL(PRESENTED, location.href).href;
     var base = STAND_IN;
@@ -131,6 +136,8 @@
     var found = [];
     var name = typeof manifest.presenter === 'string' ? manifest.presenter : '';
     var order = 0;
+    var keyed = false;
+    var keyAt = -Infinity;
     texts.forEach(function (text) {
       text.split('\n').forEach(function (line) {
         if (!line) return;
@@ -140,6 +147,7 @@
         if (event.k === 'meta') {
           if (typeof event.base === 'string' && /^https?:\/\/[^\s"\\]+$/.test(event.base)) base = event.base;
           if (typeof event.name === 'string' && event.name) name = event.name;
+          keyed = true;
           return;
         }
         if (event.k === 'rr') {
@@ -150,10 +158,17 @@
           var inner = event.e;
           if (inner && typeof inner.type === 'number' && typeof inner.timestamp === 'number' && isFinite(inner.timestamp)) {
             rr.push(inner);
+            if (keyed) {
+              // A key batch's page: the marks shown so far end here.
+              keyed = false;
+              keyAt = inner.timestamp;
+              found.push({ k: 'key', t: keyAt, order: order++ });
+            }
           }
           return;
         }
         if (typeof event.t === 'number' && isFinite(event.t)) {
+          if (event.t < keyAt) event.t = keyAt;
           event.order = order++;
           found.push(event);
         }
@@ -455,11 +470,16 @@
         var mark = demo.marks[i];
         if (mark.t - begin > at) break;
         var id = typeof mark.id === 'string' ? mark.id : '';
-        if (mark.k === 'annotation' && id) {
-          if (mark.op === 'add') { if (!annotations[id]) annotationOrder.push(id); annotations[id] = mark; }
+        if (mark.k === 'key') {
+          annotations = {};
+          comments = {};
+          annotationOrder = [];
+          commentOrder = [];
+        } else if (mark.k === 'annotation' && id) {
+          if (mark.op === 'add') { if (annotationOrder.indexOf(id) < 0) annotationOrder.push(id); annotations[id] = mark; }
           else if (mark.op === 'remove') delete annotations[id];
         } else if (mark.k === 'comment' && id) {
-          if (mark.op === 'add') { if (!comments[id]) commentOrder.push(id); comments[id] = mark; }
+          if (mark.op === 'add') { if (commentOrder.indexOf(id) < 0) commentOrder.push(id); comments[id] = mark; }
           else if (mark.op === 'hide') delete comments[id];
         }
       }

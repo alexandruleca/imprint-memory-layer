@@ -78,8 +78,10 @@ def _demo(version: dict, workspace: str) -> str:
     except LookupError as error:
         return f'Demo: {error}'
     found = demos.presented_of(workspace, version)
+    named = manifest.get('presented') if isinstance(manifest.get('presented'), dict) else {}
     what = (f'{found[0]["id"]} v{found[1]["number"]} ({found[0]["title"]})' if found
-            else 'an Artifact that is not on this device')
+            else f'{named.get("artifact") or "an Artifact"} v{named.get("number", "?")} ({named.get("title") or "?"}), '
+                 'which is no longer on this device; the Demo carries its files')
     chapters = [chapter for chapter in manifest.get('chapters') or [] if isinstance(chapter, dict)]
     line = (f'Demo: a saved Presentation of {what}, {demos.clock(float(manifest.get("length") or 0))} long. '
             'Only the person saves a Demo\'s Versions, from the dashboard.')

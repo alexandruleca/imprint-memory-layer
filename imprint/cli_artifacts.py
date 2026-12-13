@@ -142,7 +142,7 @@ def _presents_line(version: dict, workspace: str) -> str:
         return ''
     found = demos.presented_of(workspace, version)
     if found is None:
-        return 'A Demo of an Artifact that is not on this device'
+        return 'A Demo of an Artifact that is not on this device; it carries the files it replays'
     presented, shown = found
     return f"A Demo of {presented['id']} v{shown['number']} ({shown['id']}) · {presented['title']}"
 

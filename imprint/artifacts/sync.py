@@ -37,8 +37,9 @@ visitor's through one of the Artifact's links), and the addressing,
 resolving, reopening or deleting of a Comment it holds or held.
 
 A Demo's Versions (ADR 0419) come only from the person: a ``published``
-event of Kind ``demo``, or naming what it ``presents``, from anyone else is
-refused, as is a ``demo_ref`` not by the person or Imprint.
+event of Kind ``demo``, or naming what it ``presents``, or of any Kind about
+an Artifact that is a Demo, from anyone else is refused, as is a
+``demo_ref`` not by the person or Imprint.
 """
 
 from __future__ import annotations
@@ -317,6 +318,7 @@ def _merge(records: list[dict], workspace: str, stats: dict) -> None:
         else:
             refused = set()
         touched, commented = set(), {}
+        demos = _demos_among(conn, good)
         # Events about a Comment wait until the Comments among these events
         # are folded, so they are checked against the Artifact as it is then.
         about = [event for event in good if event['kind'] in COMMENT_ACTORS and event['kind'] != 'commented']
@@ -329,6 +331,9 @@ def _merge(records: list[dict], workspace: str, stats: dict) -> None:
                 continue
             if event['kind'] == 'commented' and not _commentable(conn, event, good):
                 stats['skipped'] += 1
+                continue
+            if event['kind'] == 'published' and event['actor'] != 'user' and event['artifact'] in demos:
+                stats['skipped'] += 1  # only the person saves a Demo's Versions (ADR 0419)
                 continue
             if _insert(conn, event, stats, latest):
                 touched.add(event['artifact'])
@@ -352,6 +357,18 @@ def _merge(records: list[dict], workspace: str, stats: dict) -> None:
     remove_unneeded(workspace, released)
     for uid, state in new_comments.items():
         C.poke(state, commented[uid])
+
+
+def _demos_among(conn, events: list[dict]) -> set[str]:
+    """The Artifacts among ``events`` that are Demos, here or by a
+    Version of Kind demo among them."""
+    uids = {event['artifact'] for event in events if event['kind'] == 'published'}
+    found = {event['artifact'] for event in events if event['kind'] == 'published' and event['data']['kind'] == D.KIND}
+    for uid in uids - found:
+        row = conn.execute('SELECT state FROM artifacts WHERE uid = ?', (uid,)).fetchone()
+        if row is not None and json.loads(row['state']).get('kind') == D.KIND:
+            found.add(uid)
+    return found
 
 
 def _insert(conn, event: dict, stats: dict, latest) -> bool:

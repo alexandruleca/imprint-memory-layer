@@ -9,19 +9,22 @@ Version, the title, the length in milliseconds, the Chapters with their
 moments and the files of events in order.
 
 The events stand for the presented Version's files by the stand-in prefix
-``https://version.imprint.invalid/`` (a ``meta`` event's ``base``). A Demo
-does not copy those files: its Version's ``published`` event names the
-presented Version (``presents``), the Artifact origin serves that Version's
-files under the Demo Version's own folder at ``.presented/``, and a Public
-link's bundle carries them under the same prefix, so the player finds them
-relative to its own page wherever it runs. The presented Artifact keeps a
-``demo_ref`` event for each Demo that refers to one of its Versions, which
-keeps that Version from being pruned until the Demo is deleted.
+``https://version.imprint.invalid/`` (a ``meta`` event's ``base``), on every
+page the person showed. A Demo Version carries those files itself, under
+``presented/``: rows naming the presented Version's stored files, which are
+kept by their SHA-256, so they cost no second copy, and the Demo plays on
+whatever becomes of the presented Artifact. The Artifact origin serves them
+as the Demo Version's own files and a Public link's bundle carries them, so
+the player finds them relative to its own page wherever it runs. Its
+``published`` event also names the presented Version (``presents``), and the
+presented Artifact keeps a ``demo_ref`` event for each Demo that refers to
+one of its Versions, which keeps that Version from being pruned until the
+Demo is deleted.
 
 Only the person saves a Demo, from the dashboard, when a Presentation stops.
 The dashboard keeps the batches it posted and sends them all at once
-(``save``); while it presents, it measures what it keeps against ``LIMIT``
-(``usage``) and stops keeping batches at the limit.
+(``save``); while it presents, it measures what it keeps against the room
+the presented files leave (``usage``) and keeps no batch past it.
 """
 
 from __future__ import annotations
@@ -46,11 +49,12 @@ FORMAT = 1
 # (docs/public-link-channels.md, ``meta``), and where the player finds them
 # relative to its own page.
 STAND_IN = 'https://version.imprint.invalid/'
-PRESENTED = '.presented/'
+PRESENTED = 'presented/'
 # The Presentation events a Demo keeps, by their ``k``.
 EVENT_KINDS = ('meta', 'rr', 'where', 'annotation', 'chapter', 'comment', 'end')
-# Room kept for demo.json beside the events, and what the events may hold:
-# the Version limit less that room (ADR 0419).
+# Room kept for demo.json beside the events, and what the events and the
+# presented files together may hold: the Version limit less that room. The
+# presented files take at most half of it (ADR 0419).
 DEMO_ROOM = 1024 * 1024
 LIMIT = F.MAX_VERSION - DEMO_ROOM
 WARN_SHARE = 0.8
@@ -82,15 +86,28 @@ def event_bytes(event: dict) -> int:
     return len(line_of(event).encode('utf-8')) + 1
 
 
-def usage(used: int) -> dict:
-    """What a recording of ``used`` bytes of events holds of a Demo's limit,
-    as the presenter bar shows it: warn from 80%, stop keeping batches at
-    the limit (ADR 0419)."""
-    if isinstance(used, bool) or not isinstance(used, int) or used < 0:
-        raise ValueError('used is a count of bytes')
-    share = used / LIMIT
-    return {'used': used, 'limit': LIMIT, 'share': round(min(share, 1.0), 4), 'warn': share >= WARN_SHARE,
-            'full': used >= LIMIT, 'warn_at': WARN_SHARE}
+def _count(value, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f'{name} is a count of bytes')
+    return value
+
+
+def events_limit(presented: int = 0) -> int:
+    """What a Demo's events may hold beside a presented Version of
+    ``presented`` bytes, which the Demo carries: ``LIMIT`` less those
+    bytes, less at most half of it."""
+    return LIMIT - min(_count(presented, 'presented'), LIMIT // 2)
+
+
+def usage(used: int, presented: int = 0) -> dict:
+    """What a recording of ``used`` bytes of events holds of a Demo's limit
+    beside a presented Version of ``presented`` bytes, as the presenter bar
+    shows it: warn from 80%, keep no batch that would cross the limit
+    (ADR 0419)."""
+    limit = events_limit(presented)
+    share = _count(used, 'used') / limit
+    return {'used': used, 'limit': limit, 'share': round(min(share, 1.0), 4), 'warn': share >= WARN_SHARE,
+            'full': used >= limit, 'warn_at': WARN_SHARE}
 
 
 # ── Reading what the dashboard sends ──
@@ -233,9 +250,9 @@ def _chapters(events: list[dict], start: float) -> list[dict]:
     return found[:CHAPTERS]
 
 
-def build(events: list[dict], *, presented: dict, title: str, link: str | None) -> dict:
-    """A Demo Version's files from events already checked and redacted:
-    as many events as the limit holds, in order. Returns ``files`` (path →
+def build(events: list[dict], *, presented: dict, title: str, link: str | None, limit: int = LIMIT) -> dict:
+    """A Demo Version's own files from events already checked and redacted:
+    as many events as ``limit`` holds, in order. Returns ``files`` (path →
     bytes), ``kept`` and ``cut`` (events left out at the limit), ``used``
     (bytes of events) and ``manifest`` (demo.json's content)."""
     lines, used = [], 0
@@ -245,7 +262,7 @@ def build(events: list[dict], *, presented: dict, title: str, link: str | None) 
         if size > F.MAX_FILE:
             raise ValueError(f'One recorded event holds {size:,} bytes; a file of a Demo holds at most '
                              f'{F.MAX_FILE:,}')
-        if used + size > LIMIT:
+        if used + size > limit:
             break
         lines.append(line)
         used += size
@@ -310,11 +327,15 @@ def save(artifact: str, batches, *, link: str | None = None, version: str | None
             or f'Demo of {presented_state["title"]}'[:TITLE_CHARS])
     presented = {'artifact': presented_state['id'], 'version': shown['id'], 'number': shown['number'],
                  'title': presented_state['title']}
-    made = build(events, presented=presented, title=name, link=link)
+    presented_size = sum(item['size'] for item in shown['files'])
+    made = build(events, presented=presented, title=name, link=link, limit=events_limit(presented_size))
+    own = [{'path': path, 'sha256': F.digest(data), 'size': len(data), 'type': F.media_type(path)}
+           for path, data in sorted(made['files'].items())]
+    text = b''.join(data for path, data in made['files'].items() if path != ENTRY).decode('utf-8')
+    carried, left_out = _carried(shown, text, F.MAX_FILES - len(own), F.MAX_VERSION - sum(f['size'] for f in own))
+    F.check_limits({item['path']: item['size'] for item in own + carried})
     presents = {'artifact': presented_state['uid'], 'version': shown['id'], 'link': link}
-    fields = {'entry': ENTRY, 'kind': KIND, 'presents': presents,
-              'files': [{'path': path, 'sha256': F.digest(data), 'size': len(data), 'type': F.media_type(path)}
-                        for path, data in sorted(made['files'].items())]}
+    fields = {'entry': ENTRY, 'kind': KIND, 'presents': presents, 'files': own + carried}
     length = clock(made['manifest']['length'])
     released: set[str] = set()
     with writing(ws) as conn:
@@ -337,7 +358,49 @@ def save(artifact: str, batches, *, link: str | None = None, version: str | None
         state = project(conn, uid, released)
     remove_unneeded(ws, released)
     return {'state': state, 'kept': made['kept'], 'cut': made['cut'], 'dropped': dropped, 'redacted': redacted,
-            'usage': usage(made['used']), 'length': made['manifest']['length']}
+            'usage': usage(made['used'], presented_size), 'length': made['manifest']['length'],
+            'carried': len(carried), 'left_out': left_out}
+
+
+_REFERENCED = re.compile(re.escape(STAND_IN) + r'([A-Za-z0-9_%][A-Za-z0-9._/%-]*)')
+
+
+def _asset(media: str) -> bool:
+    """Styles and fonts: what every page of a Version may need."""
+    return media == 'text/css' or media.startswith('font/')
+
+
+def _carried(version: dict, text: str, room_files: int, room_bytes: int) -> tuple[list[dict], list[str]]:
+    """The presented Version's files a Demo Version carries under
+    ``presented/``, as file rows, and the paths the recording names that it
+    leaves out: every file when they all fit beside the Demo's own; else
+    the files the events name, with the styles and fonts; else as many of
+    those as fit, styles and fonts first, then the smallest."""
+    rows = []
+    for item in version['files']:
+        media = item.get('type') or ''
+        if not F.MEDIA_TYPE.fullmatch(media):
+            media = F.media_type(item['path'])
+        rows.append({'path': PRESENTED + item['path'], 'sha256': item['sha256'], 'size': item['size'], 'type': media})
+
+    def fits(chosen: list[dict]) -> bool:
+        return len(chosen) <= room_files and sum(row['size'] for row in chosen) <= room_bytes
+
+    if fits(rows):
+        return rows, []
+    named = {unquote(path) for path in _REFERENCED.findall(text)}
+    wanted = [row for row in rows if row['path'][len(PRESENTED):] in named or _asset(row['type'])]
+    chosen = wanted
+    if not fits(wanted):
+        chosen, files, size = [], 0, 0
+        for row in sorted(wanted, key=lambda row: (not _asset(row['type']), row['size'], row['path'])):
+            if files + 1 <= room_files and size + row['size'] <= room_bytes:
+                chosen.append(row)
+                files, size = files + 1, size + row['size']
+        chosen.sort(key=lambda row: row['path'])
+    kept = {row['path'] for row in chosen}
+    return chosen, sorted(row['path'][len(PRESENTED):] for row in wanted
+                          if row['path'] not in kept and row['path'][len(PRESENTED):] in named)
 
 
 def release(conn, state: dict, who: dict, released: set[str]) -> None:
@@ -367,6 +430,12 @@ def manifest_of(workspace: str, version: dict) -> dict:
     if not isinstance(found, dict):
         raise LookupError('The Demo\'s demo.json is not an object')
     return found
+
+
+def own_files(version: dict) -> list[dict]:
+    """A Demo Version's own files: demo.json and the events, without the
+    presented files it carries."""
+    return [item for item in version['files'] if not item['path'].startswith(PRESENTED)]
 
 
 def event_files(version: dict, manifest: dict) -> list[dict]:
@@ -437,59 +506,6 @@ def presented_of(workspace: str, version: dict) -> tuple[dict, dict] | None:
     return (state, found) if found is not None else None
 
 
-def presented_file(workspace: str, version: dict, path: str) -> tuple[dict, bytes]:
-    """(file entry, bytes) of a file of the Version a Demo Version presents,
-    by its path in that Version; LookupError when there is none here."""
-    found = presented_of(workspace, version)
-    if found is None:
-        raise LookupError('The presented Version is not on this device')
-    if found[1]['pruned']:
-        raise LookupError('The presented Version was pruned')
-    item = next((f for f in found[1]['files'] if f['path'] == path), None)
-    if item is None:
-        raise LookupError(f'The presented Version has no file {path}')
-    return item, get_file(workspace, item['sha256'])
-
-
-_REFERENCED = re.compile(re.escape(STAND_IN) + r'([A-Za-z0-9_%][A-Za-z0-9._/%-]*)')
-
-
-def bundle_assets(workspace: str, version: dict, contents: dict[str, bytes]) -> list[list[tuple[str, str, bytes]]]:
-    """What a Public link's bundle of a Demo Version may carry of the
-    presented Version, as (path under ``.presented/``, type, bytes), from
-    the most to the least: every file of it; the files the events name,
-    with its styles and fonts; nothing. ``contents`` are the Demo Version's
-    own files by path. The bundle takes the first that fits."""
-    found = presented_of(workspace, version)
-    if found is None or found[1]['pruned']:
-        return [[]]
-    try:
-        manifest = json.loads(contents.get(version['entry'], b'{}').decode('utf-8'))
-    except (UnicodeDecodeError, ValueError):
-        manifest = {}
-    named: set[str] = set()
-    for item in event_files(version, manifest if isinstance(manifest, dict) else {}):
-        text = contents.get(item['path'], b'').decode('utf-8', errors='replace')
-        named.update(unquote(path) for path in _REFERENCED.findall(text))
-    every, some = [], []
-    for item in found[1]['files']:
-        try:
-            data = get_file(workspace, item['sha256'])
-        except LookupError:
-            continue  # still on its way from a paired device: the replay goes without it
-        media = item.get('type') or ''
-        if not F.MEDIA_TYPE.fullmatch(media):
-            media = F.media_type(item['path'])
-        asset = (PRESENTED + item['path'], media, data)
-        every.append(asset)
-        if item['path'] in named or media == 'text/css' or media.startswith('font/'):
-            some.append(asset)
-    candidates = [every]
-    if len(some) < len(every):
-        candidates.append(some)
-    return candidates + [[]]
-
-
 def demos_of(state: dict, workspace: str) -> list[dict]:
     """The Demos that keep a Version of this Artifact, newest first: their
     id, title, latest Version and the Versions of this Artifact they present."""
@@ -538,4 +554,4 @@ def valid_ref(data: dict) -> bool:
 
 __all__ = ['KIND', 'ENTRY', 'EVENTS', 'STAND_IN', 'PRESENTED', 'LIMIT', 'WARN_SHARE', 'usage', 'line_of',
            'event_bytes', 'save', 'build', 'release', 'manifest_of', 'read_events', 'search_text',
-           'presented_of', 'presented_file', 'bundle_assets', 'demos_of', 'part_name']
+           'presented_of', 'demos_of', 'part_name', 'events_limit', 'own_files']

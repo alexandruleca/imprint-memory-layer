@@ -11,7 +11,7 @@ A Demo (ADR 0419) is shown through Imprint's player (``demo_player.js`` and
 ``demo_player.css``) on rrweb's replayer, a pinned copy shipped with Imprint
 (``vendor/``), all inline in the page, so it plays offline and inside a
 Public link's bundle alike. The player reads ``demo.json`` and the events
-beside it, and the presented Version's files under ``.presented/``.
+beside it, and the presented Version's files under ``presented/``.
 """
 
 from __future__ import annotations
@@ -177,7 +177,7 @@ def demo(title: str) -> str:
                          + _pinned(RRWEB_REPLAY, RRWEB_REPLAY_SHA256) + '\n}).call(vendor);\n'
                          + DEMO_PLAYER.read_text(encoding='utf-8') + '\n})();', '</script')
         _demo['page'] = (f'<style>{style}</style></head><body>'
-                         '<script data-imprint-demo data-entry="demo.json" data-presented=".presented/">'
+                         '<script data-imprint-demo data-entry="demo.json" data-presented="presented/">'
                          f'{script}</script></body></html>\n')
     return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'

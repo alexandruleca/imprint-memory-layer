@@ -2096,11 +2096,16 @@ export type DemoSave = {
   demo?: string;
 };
 export type DemoSaved = ArtifactDetail & {
-  saved: { kept: number; cut: number; dropped: number; redacted: Record<string, number>; usage: DemoUsage; length: number };
+  saved: {
+    kept: number; cut: number; dropped: number; redacted: Record<string, number>; usage: DemoUsage; length: number;
+    /** The presented Version's files the Demo carries, and the ones its events name that did not fit. */
+    carried: number; left_out: string[];
+  };
 };
 
-export function getDemoUsage(bytes: number) {
-  return fetchAPI<DemoUsage>(`/api/artifacts/demos/usage?bytes=${Math.max(0, Math.floor(bytes))}`);
+export function getDemoUsage(bytes: number, presented = 0) {
+  const count = (value: number) => Math.max(0, Math.floor(value));
+  return fetchAPI<DemoUsage>(`/api/artifacts/demos/usage?bytes=${count(bytes)}&presented=${count(presented)}`);
 }
 export function getArtifactDemos(id: string, workspace?: string) {
   return fetchAPI<{ demos: ArtifactDemo[] }>(artifactPath(id, "/demos") + inWorkspace(workspace));

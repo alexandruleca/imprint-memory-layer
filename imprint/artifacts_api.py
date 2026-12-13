@@ -256,13 +256,14 @@ async def thumbnail_failed(lease: str, request: Request):
 # the batches it posted while presenting ──
 
 @router.get("/demos/usage")
-def demo_usage(bytes: int = 0):
-    """How much of a Demo's limit ``bytes`` of recorded events use: the
-    presenter bar warns from ``warn_at`` and stops keeping batches when
-    ``full``. Each event counts as its compact JSON line and the line's end
-    in UTF-8."""
+def demo_usage(bytes: int = 0, presented: int = 0):
+    """How much of a Demo's limit ``bytes`` of recorded events use beside a
+    presented Version of ``presented`` bytes, which the Demo carries: the
+    presenter bar warns from ``warn_at`` and keeps no batch past ``limit``.
+    Each event counts as its compact JSON line and the line's end in
+    UTF-8."""
     try:
-        return demos.usage(bytes)
+        return demos.usage(bytes, presented)
     except ValueError as error:
         return _refused(error)
 
@@ -286,7 +287,8 @@ async def save_demo(artifact: str, request: Request, workspace: str = ""):
     (default: the first ``meta`` event's), ``title`` and ``demo`` (an
     existing Demo to add a Version to; a new Demo without it). Answers with
     the Demo and ``saved``: events kept, ``cut`` at the limit, ``dropped``
-    as not in the contract's shape, ``redacted`` by kind and ``usage``."""
+    as not in the contract's shape, ``redacted`` by kind, ``usage``, the
+    presented files ``carried`` and the named ones ``left_out``."""
     data = bytearray()
     async for chunk in request.stream():
         data.extend(chunk)

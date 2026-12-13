@@ -18,9 +18,8 @@ tests and checks.
 
 A Version that is not a page travels with its view (``VIEW_NAME``) beside
 its entry when the two fit. A Demo's view (ADR 0419) is its player, which
-replays the presented Version's files from ``.presented/`` beside it: the
-bundle carries them there, all of them when they fit, else only those the
-recorded events name, else none.
+replays the presented Version's files from ``presented/`` beside it: they
+are the Demo Version's own files, so the bundle carries them as any other.
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ from typing import Iterator
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import demos, files as F, render
+from . import files as F, render
 from .store import get_file, workspace_name
 
 
@@ -131,22 +130,14 @@ def pack(state: dict, version: dict | str, workspace: str | None, expires_at: in
     if page is not None:
         data = page.encode('utf-8')
         entry = str(PurePosixPath(found['entry']).parent / VIEW_NAME).removeprefix('./')
-        view = {'path': entry, 'type': 'text/html', 'size': len(data), 'sha256': F.digest(data)}
-        # A Demo's replay loads the presented Version's files from beside its
-        # player (ADR 0419): all of them when they fit, else those it names.
-        choices = [[]]
-        if found['kind'] == demos.KIND:
-            choices = demos.bundle_assets(ws, found, {item['path']: body for item, body
-                                                      in zip(found['files'], contents)})
-        for assets in choices:
-            viewed = _packed({**header, 'entry': entry, 'files': [
-                *entries, view, *({'path': path, 'type': media, 'size': len(body), 'sha256': F.digest(body)}
-                                  for path, media, body in assets)]},
-                [*contents, data, *(body for _, _, body in assets)])
-            # A view is several times its source; one that cannot travel leaves
-            # the entry to show itself, so every Version Imprint keeps fits.
-            if sealed_size(len(viewed)) <= MAX_BUNDLE:
-                return viewed
+        viewed = _packed({**header, 'entry': entry, 'files': [*entries, {'path': entry, 'type': 'text/html',
+                                                                          'size': len(data),
+                                                                          'sha256': F.digest(data)}]},
+                         [*contents, data])
+        # A view is several times its source; one that cannot travel leaves
+        # the entry to show itself, so every Version Imprint keeps fits.
+        if sealed_size(len(viewed)) <= MAX_BUNDLE:
+            return viewed
     return _packed(header, contents)
 
 

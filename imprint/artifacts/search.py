@@ -127,10 +127,10 @@ def readable(path: str, data: bytes, kind: str) -> str:
 
 
 def _indexed_files(version: dict) -> list[dict]:
-    """The files of a Version that give text, its entry first: all of a
-    Demo's, which ``demos.search_text`` reads."""
+    """The files of a Version that give text, its entry first: a Demo's
+    own, which ``demos.search_text`` reads."""
     if version['kind'] == demos.KIND:
-        return list(version['files'])
+        return demos.own_files(version)
     ordered = sorted(version['files'], key=lambda item: (item['path'] != version['entry'], item['path']))
     return [item for item in ordered if _contributes(item['path'], version['kind'])]
 
