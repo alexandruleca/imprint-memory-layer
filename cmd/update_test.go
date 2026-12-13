@@ -131,3 +131,62 @@ func TestUpdateChannelFlagBeatsTheSetting(t *testing.T) {
 		t.Error("an unknown channel should fail")
 	}
 }
+
+// recordingCommands records each program run, answering `version` with
+// installed and failing the step named in fail.
+func recordingCommands(installed, fail string, log *[]string) commands {
+	record := func(name string, args ...string) {
+		*log = append(*log, filepath.Base(name)+" "+strings.Join(args, " "))
+	}
+	return commands{
+		run: func(name string, args ...string) error {
+			record(name, args...)
+			if len(args) > 0 && args[0] == fail {
+				return errors.New(fail + " failed")
+			}
+			return nil
+		},
+		capture: func(name string, args ...string) (string, error) {
+			record(name, args...)
+			return installed, nil
+		},
+	}
+}
+
+func TestMacPkgUpdateRunsSetupWithoutTheLockBeforeRestartingTheDashboard(t *testing.T) {
+	var log []string
+	release := func() { log = append(log, "release lock") }
+	err := finishMacPkgUpdate(recordingCommands("imprint v0.74.0\n", "", &log), "/Applications/Imprint.app/Contents/Resources/imprint/bin/imprint", "v0.74.0", release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"imprint version", "release lock", "imprint setup --non-interactive", "imprint ui restart"}
+	if strings.Join(log, " | ") != strings.Join(want, " | ") {
+		t.Errorf("steps = %q, want %q", log, want)
+	}
+}
+
+func TestMacPkgUpdateStopsWhenSetupFails(t *testing.T) {
+	var log []string
+	err := finishMacPkgUpdate(recordingCommands("imprint v0.74.0", "setup", &log), "/x/bin/imprint", "v0.74.0", func() {})
+	if err == nil || !strings.Contains(err.Error(), "run `imprint setup`") {
+		t.Fatalf("err = %v, want a failure that says to run setup", err)
+	}
+	for _, step := range log {
+		if strings.Contains(step, "ui restart") {
+			t.Errorf("the dashboard restarted after setup failed: %q", log)
+		}
+	}
+}
+
+func TestMacPkgUpdateRunsNothingWhenTheInstallerDidNotInstall(t *testing.T) {
+	var log []string
+	released := false
+	err := finishMacPkgUpdate(recordingCommands("imprint v0.73.1", "", &log), "/x/bin/imprint", "v0.74.0", func() { released = true })
+	if err == nil || !strings.Contains(err.Error(), "without installing v0.74.0") {
+		t.Fatalf("err = %v, want the installer failure", err)
+	}
+	if len(log) != 1 || released {
+		t.Errorf("steps = %q, released = %v; want only the version check", log, released)
+	}
+}
