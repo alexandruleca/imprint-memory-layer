@@ -6,7 +6,9 @@ description: Imprint uses SSH and credential programs from system and global Git
 - Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) — the settings that can choose network credential programs
-- Amended by: [ADR 0423](0423-imprint-reads-a-wsl-distributions-network-program-variables-once-per-server.md) — when the environment of the WSL distribution that runs git is read
+- Amended by:
+  - [ADR 0423](0423-imprint-reads-a-wsl-distributions-network-program-variables-once-per-server.md) — when the environment of the WSL distribution that runs git is read
+  - [ADR 0424](0424-imprints-git-takes-the-ssh-and-askpass-programs-in-gits-own-order.md) — the order of the person's settings and the inherited variables for the SSH command and askpass program
 
 ## Context
 

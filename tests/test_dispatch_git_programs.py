@@ -117,10 +117,9 @@ class ProgramTests(unittest.TestCase):
         sh(worktree, 'config', '--worktree', 'core.askPass', 'worktree-prompt')
         sh(worktree, 'config', '--local', 'credential.helper', 'repository-helper')
         sh(worktree, 'config', '--worktree', 'credential.https://example.invalid/team.helper', 'worktree-helper')
-        with patch.dict(os.environ, {
-            'GIT_CONFIG_SYSTEM': str(system), 'GIT_CONFIG_NOSYSTEM': '0',
-            'GIT_SSH_COMMAND': 'inherited-ssh', 'GIT_ASKPASS': 'inherited-prompt',
-        }):
+        with patch.dict(os.environ, {'GIT_CONFIG_SYSTEM': str(system), 'GIT_CONFIG_NOSYSTEM': '0'}):
+            for name in git_isolation.NETWORK_PROGRAM_VARS:  # which outrank the settings (ADR 0424)
+                os.environ.pop(name, None)
             for args in (('fetch', 'origin'), ('push', 'origin', 'dev'), ('ls-remote', 'origin'),
                          ('checkout', 'dev'), ('lfs', 'pull')):
                 with self.subTest(args=args):
@@ -149,6 +148,90 @@ class ProgramTests(unittest.TestCase):
         settings = git_isolation.drivers_env(listing, ('fetch', 'origin'), **kwargs)
         self.assertEqual(settings['GIT_SSH_COMMAND'], 'ssh -i inherited-key')
         self.assertEqual(settings['GIT_ASKPASS'], '')
+
+    def _programs_here(self, inherited: dict, persons: dict) -> tuple[str, str]:
+        """(GIT_SSH_COMMAND, GIT_ASKPASS) of Imprint's fetch in ``repo`` with
+        ``inherited`` in this process's environment and ``persons`` as core
+        settings in the person's global file; the repository's own settings
+        name programs of their own."""
+        (self.root / 'global').write_text(''.join(f'[core]\n\t{key} = {value}\n' for key, value in persons.items()))
+        sh(self.repo, 'config', '--local', 'core.sshCommand', 'repository-ssh')
+        sh(self.repo, 'config', '--local', 'core.askPass', 'repository-prompt')
+        with patch.dict(os.environ):
+            for name in git_isolation.NETWORK_PROGRAM_VARS:
+                os.environ.pop(name, None)
+            os.environ.update(inherited)
+            ssh, askpass, _ = self._network_overrides(self.repo, 'fetch', 'origin')
+            # Landing's git takes them by the same order.
+            seen = []
+            command = adr_landing._command
+
+            def recording(path, *args, **kwargs):
+                argv, options = command(path, *args, **kwargs)
+                seen.append(options['env'])
+                return argv, options
+
+            with patch.object(adr_landing, '_command', side_effect=recording):
+                adr_landing._git(str(self.repo), 'ls-remote', 'origin')
+            self.assertEqual((seen[-1]['GIT_SSH_COMMAND'], seen[-1]['GIT_ASKPASS']), (ssh, askpass))
+        return ssh, askpass
+
+    def _programs_in_distribution(self, inherited: dict, persons: dict) -> tuple[str, str]:
+        """The same for a WSL project: ``inherited`` in the distribution's
+        environment, ``persons`` in its git's global settings, and other
+        programs in Windows' own environment, as the ``wsl.exe … env``
+        argument list carries them."""
+        from imprint.dispatch import wsl
+        listing = b''.join(f'global\0core.{key.lower()}\n{value}\0'.encode() for key, value in persons.items()) + \
+            b'local\0core.sshcommand\nrepository-ssh\0local\0core.askpass\nrepository-prompt\0'
+        reply = ''.join(f'{key}={value}\0' for key, value in inherited.items())
+        windows = {'GIT_SSH': 'C:\\PuTTY\\plink.exe', 'GIT_SSH_COMMAND': 'plink.exe -batch',
+                   'GIT_ASKPASS': 'C:\\Git\\askpass.exe', 'SSH_ASKPASS': 'C:\\Git\\ssh-askpass.exe'}
+        ran = []
+
+        def run(argv, **options):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, listing if '--show-scope' in argv else b'', b'')
+
+        with patch.dict(os.environ, windows), patch.dict(git._wsl_programs, clear=True), \
+                patch.object(git, 'location', return_value=('Fixture', '/home/me/repo')), \
+                patch.object(git, '_linked_worktree', return_value=None), \
+                patch.object(wsl, 'call', return_value=(0, reply, '')), \
+                patch.object(git.subprocess, 'run', side_effect=run):
+            git.result('//wsl.localhost/Fixture/home/me/repo', 'fetch', 'origin', network=True)
+        found = dict(arg.split('=', 1) for arg in ran[-1] if arg.startswith(('GIT_SSH_COMMAND=', 'GIT_ASKPASS=')))
+        return found['GIT_SSH_COMMAND'], found['GIT_ASKPASS']
+
+    def assert_programs(self, inherited: dict, persons: dict, expected: tuple[str, str]):
+        for where, read in (('here', self._programs_here), ('WSL', self._programs_in_distribution)):
+            with self.subTest(where=where, inherited=inherited, persons=persons):
+                self.assertEqual(read(inherited, persons), expected)
+
+    # git's own order (connect.c get_ssh_command, prompt.c git_prompt; ADR 0424):
+    # GIT_SSH_COMMAND, core.sshCommand, GIT_SSH, ssh; GIT_ASKPASS, core.askPass, SSH_ASKPASS.
+
+    def test_an_inherited_git_ssh_command_outranks_the_persons_ssh_command(self):
+        self.assert_programs({'GIT_SSH_COMMAND': 'ssh -i inherited-key', 'GIT_SSH': '/usr/bin/other-ssh'},
+                             {'sshCommand': 'ssh -i person-key'}, ('ssh -i inherited-key', ''))
+
+    def test_an_inherited_git_askpass_outranks_the_persons_askpass(self):
+        self.assert_programs({'GIT_ASKPASS': '/usr/bin/inherited-prompt', 'SSH_ASKPASS': '/usr/bin/ssh-prompt'},
+                             {'askPass': '/usr/bin/person-prompt'}, ('ssh', '/usr/bin/inherited-prompt'))
+        # An empty GIT_ASKPASS asks with no program, as git takes it.
+        self.assert_programs({'GIT_ASKPASS': ''}, {'askPass': '/usr/bin/person-prompt'}, ('ssh', ''))
+
+    def test_the_persons_settings_come_next(self):
+        persons = {'sshCommand': 'ssh -i person-key', 'askPass': '/usr/bin/person-prompt'}
+        self.assert_programs({}, persons, ('ssh -i person-key', '/usr/bin/person-prompt'))
+        self.assert_programs({'GIT_SSH': '/usr/bin/other-ssh', 'SSH_ASKPASS': '/usr/bin/ssh-prompt'}, persons,
+                             ('ssh -i person-key', '/usr/bin/person-prompt'))
+
+    def test_git_ssh_and_ssh_askpass_come_after_the_persons_settings(self):
+        self.assert_programs({'GIT_SSH': '/opt/my ssh/ssh', 'SSH_ASKPASS': '/usr/bin/ssh-prompt'}, {},
+                             ("'/opt/my ssh/ssh'", '/usr/bin/ssh-prompt'))
+
+    def test_with_nothing_set_ssh_runs_and_no_askpass(self):
+        self.assert_programs({}, {}, ('ssh', ''))
 
     def test_network_guards_are_present_without_repository_settings(self):
         settings = git_isolation.drivers_env(b'', ('fetch', 'origin'))
@@ -379,8 +462,10 @@ class ProgramTests(unittest.TestCase):
         self.assertIn('lazy.sh', self.programs_run())
 
     def test_a_read_fetches_nothing_on_a_git_that_ignores_no_lazy_fetch(self):
-        """Commands that read no settings first allow no transport either: git
-        2.43.0 to 2.43.3 and 2.44.0 ignore ``GIT_NO_LAZY_FETCH`` (ADR 0394)."""
+        """Commands that read no settings first allow no transport either:
+        every git before 2.45.0 except the May 2024 security releases (2.39.4,
+        2.40.2, 2.41.1, 2.42.2, 2.43.4, 2.44.1) ignores ``GIT_NO_LAZY_FETCH``
+        (ADR 0394)."""
         other = self.root / 'other'
         sh(self.root, 'init', '-q', str(other))
         sh(other, 'commit', '-q', '--allow-empty', '-m', 'x')

@@ -297,10 +297,10 @@ def lazy_fetch_env(listing: bytes | None) -> dict[str, str]:
     A command that reads no settings first reaches no remote, so it also
     gets no transport (``GIT_ALLOW_PROTOCOL`` empty): a git that ignores
     ``GIT_NO_LAZY_FETCH`` would fetch a missing object with the
-    repository's own ssh, askpass and credential programs. git honours it
-    from 2.45.0 and in the May 2024 security releases 2.39.4, 2.40.2,
-    2.41.1, 2.42.2, 2.43.4 and 2.44.1 (Ubuntu's 2.43.0-1ubuntu7.1 and
-    later); 2.43.0 to 2.43.3 and 2.44.0 ignore it."""
+    repository's own ssh, askpass and credential programs. Every git before
+    2.45.0 ignores it except the May 2024 security releases (2.39.4,
+    2.40.2, 2.41.1, 2.42.2, 2.43.4, 2.44.1; Ubuntu's 2.43.0-1ubuntu7.1 and
+    later), so keep this guard while such a git can run."""
     if listing is None:
         return {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
     if any(scope in _REPOSITORYS_OWN and key.startswith('remote.') and key.endswith('.uploadpack')
@@ -486,16 +486,20 @@ NETWORK_PROGRAM_VARS = ('GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_ASKPASS', 'SSH_ASKPAS
 
 
 def _network_programs(entries: list[tuple[str, str, str]], inherited: dict[str, str]) -> dict[str, str]:
-    """Environment choices outrank even configuration read after our snapshot."""
+    """The SSH command and askpass program, in git's own order (``connect.c``
+    and ``prompt.c``; ADR 0424): an ``inherited`` GIT_SSH_COMMAND, else the
+    person's ``core.sshCommand``, else ``inherited`` GIT_SSH, else ``ssh``;
+    GIT_ASKPASS, else ``core.askPass``, else SSH_ASKPASS, else none. Only
+    system and global settings are the person's (ADR 0398). Passed as
+    variables, the choice outranks settings git reads after this snapshot."""
     own = {key: value for scope, key, value in entries if scope in ('system', 'global')
            and key in ('core.sshcommand', 'core.askpass')}
-    ssh = inherited.get('GIT_SSH_COMMAND')
+    ssh = inherited.get('GIT_SSH_COMMAND', own.get('core.sshcommand'))
     if ssh is None:
         executable = inherited.get('GIT_SSH')
         ssh = shlex.quote(executable) if executable else 'ssh'
-    askpass = inherited.get('GIT_ASKPASS', inherited.get('SSH_ASKPASS', ''))
-    return {'GIT_SSH_COMMAND': own.get('core.sshcommand', ssh),
-            'GIT_ASKPASS': own.get('core.askpass', askpass)}
+    askpass = inherited.get('GIT_ASKPASS', own.get('core.askpass', inherited.get('SSH_ASKPASS', '')))
+    return {'GIT_SSH_COMMAND': ssh, 'GIT_ASKPASS': askpass}
 
 
 def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str]]:

@@ -85,6 +85,25 @@ class WslCommandTests(DispatchCase):
             self.assertEqual(call.args[0][:len(expected)], expected)
             self.assertEqual(call.kwargs['timeout'], remaining)
 
+    def test_a_read_outside_local_reads_reaches_no_transport_inside_wsl(self):
+        """A command that reads no settings first gets an empty
+        GIT_ALLOW_PROTOCOL in the distribution too, where git may be one
+        that ignores GIT_NO_LAZY_FETCH (ADR 0394)."""
+        with patch.object(git.sys, 'platform', 'win32'), patch.object(git, '_linked_worktree', return_value=None), \
+                patch.object(git.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True), \
+                patch.object(git.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'', b'')) as ran:
+            for args in (('rev-parse', 'HEAD'), ('cat-file', '-e', 'HEAD'), ('merge-base', 'dev', 'task'),
+                         ('rev-list', '-1', 'HEAD')):
+                git.run(FOLDER['path'], *args)
+
+        self.assertEqual(len(ran.call_args_list), 4)
+        for done in ran.call_args_list:
+            argv = done.args[0]
+            self.assertEqual(argv[:5], ['wsl.exe', '-d', DISTRO, '--exec', 'env'])
+            added = [arg for arg in argv[5:argv.index('git')] if arg.startswith('GIT_ALLOW_PROTOCOL=')]
+            self.assertEqual(added, ['GIT_ALLOW_PROTOCOL='], argv)
+            self.assertIn('GIT_NO_LAZY_FETCH=1', argv[5:argv.index('git')])
+
     def test_a_worktree_goes_under_the_distributions_home(self):
         with patch.object(wsl, 'home', return_value='/home/me'):
             self.assertEqual(worktrees.location(FOLDER, 'T-1'), '/home/me/.imprint/worktrees/shop/T-1')
