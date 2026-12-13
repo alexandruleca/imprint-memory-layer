@@ -461,6 +461,22 @@ try {
         pin: {type: 'element', path: '', x: 0.5, y: 0.5}, at: {x: 1, y: 1}}, '*'));
       await wait(300);
       check('a spot from another window than the page frame is ignored', !(await page.isVisible('#ic-text')));
+      // Nor from another window of the page's own origin: a frame the page
+      // opens inside itself passes the origin check, not the source one.
+      await frame.evaluate(() => new Promise((done) => {
+        const inner = document.createElement('iframe');
+        inner.name = 'ic-inner';
+        document.body.appendChild(inner);
+        setTimeout(done, 300);
+      }));
+      const inner = await waitFor('the page\'s inner frame', async () => page.frames().find((f) => f.name() === 'ic-inner'));
+      const innerOrigin = await inner.evaluate(() => self.origin);
+      await inner.evaluate(() => window.top.postMessage({imprint: 'pin', v: 1, type: 'spot',
+        pin: {type: 'element', path: '', x: 0.5, y: 0.5}, at: {x: 1, y: 1}}, '*'));
+      await wait(300);
+      check('a spot from another frame of the page\'s own origin is ignored',
+        innerOrigin === pageOrigin('comment-page') && !(await page.isVisible('#ic-text')), innerOrigin);
+      await frame.evaluate(() => document.querySelector('iframe[name="ic-inner"]').remove());
       await page.keyboard.press('Escape');
       let said = await comment(page, frame, {at: () => centerOf(frame, '#total'), text: 'The total looks wrong.'});
       let got = await arrived('comment-page', 1);

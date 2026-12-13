@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -63,6 +64,60 @@ class SealTests(unittest.TestCase):
         not_json = bundle.b64(nonce + AESGCM(V.key_of(LINK_KEY)).encrypt(nonce, b'\xff{', LINK_ID.encode()))
         with self.assertRaisesRegex(V.Refused, 'not in a form'):
             V.open_sealed(not_json, LINK_KEY, LINK_ID)
+
+    def test_a_sealed_comment_longer_than_the_relay_passes_is_refused_unopened(self):
+        def sealed(size):
+            plain = {'text': 'x' * size, 'name': 'Eek', 'visitor': 'eek-visitor-01', 'version': 'v0000000000',
+                     'pin': None}
+            return V.seal(plain, LINK_KEY, LINK_ID, nonce=bytes(12))
+        size = next(size for size in range(12000, 12400) if len(sealed(size)) == V.SEALED_TEXT)
+        self.assertEqual(V.open_sealed(sealed(size), LINK_KEY, LINK_ID)['text'], 'x' * size)
+        # One that would open, one byte of JSON longer.
+        with self.assertRaisesRegex(V.Refused, '^This Comment is too long to send.$'):
+            V.open_sealed(sealed(size + 1), LINK_KEY, LINK_ID)
+
+
+class ReceiveTests(unittest.IsolatedAsyncioTestCase):
+    """``receive`` answers on the connection a Comment came on, and on no
+    later one: the relay numbers requests per connection."""
+
+    async def test_an_answer_goes_only_to_the_connection_its_comment_came_on(self):
+        sent = []
+
+        class Provider:
+            links = {LINK_ID: {}}
+            _ws = object()
+
+            async def _send(self, message):
+                sent.append((self._ws, message))
+
+        async def settle():
+            await asyncio.gather(*list(V._running))
+
+        provider = Provider()
+        frame = {'type': 'comment', 'req': 3, 'link': LINK_ID, 'data': VECTOR['sealed']}
+        started, release = threading.Event(), threading.Event()
+
+        def answer(item, link, data):
+            started.set()
+            release.wait(10)
+            return 'accepted', ''
+
+        with patch.object(V, 'answer', answer):
+            V.receive(provider, frame)
+            self.assertTrue(await asyncio.to_thread(started.wait, 10))
+            provider._ws = object()  # that connection ended and another began while the Comment was taken
+            release.set()
+            await settle()
+            self.assertEqual(sent, [])
+            provider._ws = None  # and with none at all
+            V.receive(provider, {**frame, 'req': 4})
+            await settle()
+            self.assertEqual(sent, [])
+            provider._ws = current = object()
+            V.receive(provider, {**frame, 'req': 5})
+            await settle()
+        self.assertEqual(sent, [(current, {'type': 'commented', 'req': 5, 'status': 'accepted'})])
 
 
 class TakeTests(ProviderTestCase):
