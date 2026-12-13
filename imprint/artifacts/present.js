@@ -112,7 +112,10 @@
   }
 
   // rrweb blocks the hosts of Imprint's layers, but still watches what changes in their shadow
-  // roots and names their nodes as the pointer's targets: none of that is the page's.
+  // roots and names their nodes as the pointer's targets: none of that is the page's. rrweb's
+  // ids are never reused, so the ids of nodes seen in those layers are remembered, for events
+  // that name one after it left the page.
+  var oursSeen = {};
   function ours(node) {
     for (var at = node; at; at = at.parentNode || at.host) {
       if (at.nodeType === 1 && (at.hasAttribute('data-imprint-pins') || at.hasAttribute('data-imprint-present'))) return true;
@@ -121,8 +124,23 @@
   }
 
   function oursId(id) {
-    var node = typeof id === 'number' ? recorder.mirror.getNode(id) : null;
-    return !!node && ours(node);
+    if (typeof id !== 'number') return false;
+    if (oursSeen[id]) return true;
+    var node = recorder.mirror.getNode(id);
+    if (!node || !ours(node)) return false;
+    oursSeen[id] = true;
+    return true;
+  }
+
+  /** Whether `id` names a node of the page now: the pointer's targets are only those. */
+  function pageNode(id) {
+    return typeof id === 'number' && !oursId(id) && !!recorder.mirror.getNode(id);
+  }
+
+  function remember(node) {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.id === 'number') oursSeen[node.id] = true;
+    if (Array.isArray(node.childNodes)) node.childNodes.forEach(remember);
   }
 
   function pageId() {
@@ -154,7 +172,11 @@
     if (data.source === MUTATION) {
       var html = recorder.mirror.getId(document.documentElement);
       var list = function (name, keep) { data[name] = Array.isArray(data[name]) ? data[name].filter(keep) : []; return data[name].length; };
-      var changed = list('adds', function (add) { return !oursId(add.parentId) && !(add.node && oursId(add.node.id)); }) +
+      var changed = list('adds', function (add) {
+        if (!oursId(add.parentId) && !(add.node && oursId(add.node.id))) return true;
+        remember(add.node);
+        return false;
+      }) +
         list('removes', function (remove) { return !oursId(remove.parentId) && !oursId(remove.id); }) +
         list('texts', function (text) { return !oursId(text.id); }) +
         list('attributes', function (change) { return !oursId(change.id); });
@@ -165,14 +187,16 @@
       });
       return changed > 0;
     }
+    // The pointer over a pin or the Comment mode's cover is still the pointer over the page, and so
+    // is the pointer over a node that left the page before rrweb sent the sample.
     if (Array.isArray(data.positions)) {
-      data.positions.forEach(function (position) { if (oursId(position.id)) position.id = pageId(); });
+      data.positions.forEach(function (position) { if (!pageNode(position.id)) position.id = pageId(); });
     }
     if (Array.isArray(data.ranges) && data.ranges.some(function (range) { return oursId(range.start) || oursId(range.end); })) return false;
-    if (typeof data.id === 'number' && oursId(data.id)) {
-      // The pointer over a pin or the Comment mode's cover is still the pointer over the page.
-      if (!POINTER[data.source]) return false;
+    if (typeof data.id === 'number' && POINTER[data.source] && !pageNode(data.id)) {
       data.id = pageId();
+    } else if (typeof data.id === 'number' && oursId(data.id)) {
+      return false;
     }
     return true;
   }

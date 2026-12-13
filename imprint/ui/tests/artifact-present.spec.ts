@@ -434,8 +434,14 @@ test('the pointer over a pin or an Annotation is the pointer over the page\'s bo
   await pin.click();
   await expect(page.getByRole('region', { name: /Comments/ }).getByRole('listitem', { name: 'Comment 1' })).toHaveAttribute('aria-current', 'true');
   await expect.poll(() => pointer().some(data => data.source === 2 && data.type === 2 && data.id === body)).toBe(true);
-  await expect.poll(() => pointer().some(data => data.source === 1
-    && (data.positions as { id: number }[]).some(position => position.id === body))).toBe(true);
+  // rrweb samples the pointer's moves: move over the pin until a sample lands there.
+  const box = (await pin.boundingBox())!;
+  let step = 0;
+  await expect(async () => {
+    step = (step + 1) % 4;
+    await page.mouse.move(box.x + 2 + step, box.y + 2 + step, { steps: 3 });
+    expect(pointer().some(data => data.source === 1 && (data.positions as { id: number }[]).some(position => position.id === body))).toBe(true);
+  }).toPass({ intervals: [300, 600, 1000], timeout: 15_000 });
   // Every node a pointer event names is one the recording itself holds: the snapshot's, or one a mutation added.
   const known = new Set<number>();
   const walk = (node: Node) => { known.add(node.id); (node.childNodes ?? []).forEach(walk); };
