@@ -447,6 +447,23 @@ test('the pointer over a pin or an Annotation is the pointer over the page\'s bo
   }
 });
 
+test('a Comment hidden before presenting never reaches visitors, and stays hidden for the next Presentation', async ({ page }) => {
+  const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-abc12', 'Make the header darker'), comment('C-def34', 'Bigger buttons')] });
+  await page.goto('/artifacts/?id=A-plans');
+  const item = page.getByRole('region', { name: /Comments/ }).getByRole('listitem', { name: 'Comment 1' });
+  // A live link shows this Version, so the person may choose before pressing Present.
+  await item.getByRole('button', { name: 'Hide from visitors' }).click();
+  await expect(item.getByRole('button', { name: 'Show to visitors' })).toBeVisible();
+  await page.getByRole('button', { name: 'Present', exact: true }).click();
+  await expect.poll(() => keyBatches(state).length).toBeGreaterThan(0);
+  const first = keyBatches(state)[0].events;
+  expect(first).toContainEqual(expect.objectContaining({ k: 'comment', id: 'C-def34', op: 'add' }));
+  expect(JSON.stringify(state.batches)).not.toContain('C-abc12');
+  await bar(page).getByRole('button', { name: 'Stop' }).click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(item.getByRole('button', { name: 'Show to visitors' })).toBeVisible();
+});
+
 test('leaving the Artifact while the server starts the Presentation stops it there and posts nothing', async ({ page }) => {
   let release = () => {};
   const state = await mockPresent(page, { name: 'Alex', hold: new Promise<void>(resolve => { release = resolve; }) });

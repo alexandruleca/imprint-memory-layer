@@ -53,7 +53,7 @@ function Author({ comment }: { comment: ArtifactComment }) {
 
 function CommentItem({ comment, label, shown, missing, selected, now, busy, visitors, onShow, onChange, onDelete, onVisitors }: {
   comment: ArtifactComment; label: number; shown: ArtifactVersion; missing: boolean; selected: boolean; now: Date; busy: boolean;
-  /** While presenting, whether visitors see its pin ("shown"), the person hid it ("hidden"); null otherwise. */
+  /** While the Version can be presented, or is, whether visitors see its pin ("shown"), the person hid it ("hidden"); null otherwise. */
   visitors: "shown" | "hidden" | null;
   onShow: () => void; onChange: (action: "resolve" | "reopen") => void; onDelete: () => void; onVisitors: () => void;
 }) {
@@ -107,7 +107,7 @@ function CommentItem({ comment, label, shown, missing, selected, now, busy, visi
         <Button size="xs" variant="ghost" disabled={busy} onClick={onDelete}><Trash2 /> Delete</Button>
         {visitors && (
           <Button size="xs" variant="ghost" onClick={onVisitors} aria-pressed={visitors === "hidden"}
-            title={visitors === "shown" ? "Visitors following the Presentation see its pin" : "Hidden for this Presentation"}>
+            title={visitors === "shown" ? "Visitors following a Presentation of this Version see its pin" : "Hidden from visitors while you present this Version"}>
             {visitors === "shown" ? <><EyeOff /> Hide from visitors</> : <><Eye /> Show to visitors</>}
           </Button>
         )}
@@ -141,10 +141,12 @@ function Composer({ draft, shown, text, saving, onText, onSave, onCancel }: {
 /** The open Version in its frame with the person's Comments (ADR 0417): a
  * **Comment** mode that takes a spot from the frame's pin tool, the pins
  * drawn there, and the Comments panel beside it. Mounted per Version. */
-export function CommentedArtifact({ artifact, shown, workspace, now, presenting = null, onPresentEnd, children }: {
+export function CommentedArtifact({ artifact, shown, workspace, now, presenting = null, presentable = false, onPresentEnd, children }: {
   artifact: ArtifactDetail; shown: ArtifactVersion; workspace?: string; now: Date;
   /** The live Public link of this Version the person asked to present (ADR 0418). */
   presenting?: ArtifactLink | null; onPresentEnd?: () => void;
+  /** Whether a live Public link shows this Version: the person may hide Comments from visitors before presenting it. */
+  presentable?: boolean;
   /** `marker` is the presented folder's key while the person presents the Version, null otherwise. */
   children: (frame: RefObject<HTMLIFrameElement | null>, onLoad: () => void, marker: string | null) => ReactNode;
 }) {
@@ -341,7 +343,7 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
             {listed.map((comment) => (
               <CommentItem key={comment.id} comment={comment} label={labels.get(comment.id) ?? 0} shown={shown} now={now} busy={busy}
                 missing={missing.includes(comment.id)} selected={selected === comment.id}
-                visitors={!presentation.recording || comment.state !== "open" || !comment.here ? null
+                visitors={!(presentation.recording || presentable) || comment.state !== "open" || !comment.here ? null
                   : presentation.hidden.includes(comment.id) ? "hidden" : "shown"}
                 onVisitors={() => presentation.toggleHidden(comment.id)}
                 onShow={() => { setSelected(comment.id); post({ type: "focus", id: comment.id }); }}

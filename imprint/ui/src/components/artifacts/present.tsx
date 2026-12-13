@@ -124,7 +124,7 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     setDraft(null);
     setAnnotations([]);
     setChapter(null);
-    setHidden([]);
+    // The Comments the person hid stay hidden for the next Presentation of this Version.
     setVisitors(0);
     setBridges(0);
     if (reason) setNotice(endedNotice(reason));

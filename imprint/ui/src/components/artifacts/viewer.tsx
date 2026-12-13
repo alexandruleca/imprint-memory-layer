@@ -403,6 +403,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
       )}
 
       <CommentedArtifact key={shown.id} artifact={artifact} shown={shown} workspace={workspace} now={now}
+        presentable={live.some((l) => l.version === shown.id)}
         presenting={presenting?.version === shown.id ? presenting : null} onPresentEnd={() => setPresenting(null)}>
         {(frame, onLoad, marker) => (
           <Frame artifact={artifact} version={shown} origin={detail.data?.origin} frame={frame} onLoad={onLoad} marker={marker} />
