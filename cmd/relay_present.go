@@ -60,6 +60,10 @@ import (
 const (
 	presentPath     = "/.imprint/present"
 	presentPeerPath = "/_present" // between instances, on the peer port only
+	// The mark of a device's stream that an instance sends a link's home
+	// itself. A forward drops every Imprint-Peer- header (rewrite), so a
+	// client forwarded to the home never carries it.
+	presentPeerHeader = "Imprint-Peer-Present"
 
 	// A sealed piece of at most 512 KiB of deflated batch is under 700,000
 	// characters of base64url; the relay takes up to 1 MiB of it.
@@ -939,6 +943,7 @@ func (up *presentUpstream) dial(c *relayCluster) (*websocket.Conn, error) {
 	header := http.Header{}
 	header.Set(relayRouteHeader, relayRouteHome)
 	header.Set(relayPathHeader, c.instance)
+	header.Set(presentPeerHeader, "1")
 	conn, _, err := websocket.Dial(ctx, "ws://"+up.home+presentPeerPath+"?link="+url.QueryEscape(up.route.link),
 		&websocket.DialOptions{HTTPClient: &http.Client{Transport: c.transport}, HTTPHeader: header})
 	if err != nil {
@@ -1018,6 +1023,19 @@ func (pp *presentPeer) tell(message []byte) {
 
 // servePresentPeer takes, at the link's home, the stream another instance
 // carries for a device connected there.
+// presentPeer says whether r is a device's stream that another instance
+// sends this one, the link's home, itself. Arriving on the peer port is not
+// enough: a client's request on a link's names is forwarded there too. The
+// instance marks its own, a forward drops the mark, and the stream is never
+// on a share name, which every forwarded request has.
+func (s *shareRelay) presentPeer(r *http.Request) bool {
+	if r.URL.Path != presentPeerPath || !relayFromPeer(r) || r.Header.Get(presentPeerHeader) != "1" {
+		return false
+	}
+	_, share, _ := s.nameOf(r.Host)
+	return !share
+}
+
 func (s *shareRelay) servePresentPeer(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("link")
 	if !shareIDPattern.MatchString(id) {

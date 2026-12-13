@@ -283,7 +283,7 @@ func newShareRelay(host string) *shareRelay {
 // --public-links.
 func (s *shareRelay) handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == presentPeerPath && relayFromPeer(r) {
+		if s.presentPeer(r) {
 			s.servePresentPeer(w, r) // a link's home takes a device's stream from another instance
 			return
 		}
