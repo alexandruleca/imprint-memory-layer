@@ -12,6 +12,9 @@ files on disk), ``state`` (folding events into an Artifact's state),
 ``changes`` (what agents and the person do) and ``view`` (reading them and
 their links). Callers use the names below.
 
+``comments`` keeps the person's and visitors' Comments on Versions, and
+``anchors`` the spots they are pinned to (ADR 0417).
+
 ``search`` keeps each Artifact's latest Version in memory search as the
 source ``artifact/<id>``, and ``bundle`` seals a Version into the encrypted
 bundle a Public link serves (ADR 0412); callers import each as a module of

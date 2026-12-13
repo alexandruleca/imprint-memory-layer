@@ -29,6 +29,12 @@ of a Workspace's Artifacts, unless fewer than ``sync_deletions.MASS_MIN``
 (ADR 0176): the sender sends an exchange's deletions together, before its
 other events, and the receiving device refuses every one of them that would
 remove an Artifact it holds when they are more.
+
+Comments (ADR 0417) come only in their one form, written by whoever may
+write each event (``comments.valid_event``), and only about what exists
+here: a Comment on a Version this device holds the publishing of (a
+visitor's through one of the Artifact's links), and the addressing,
+resolving, reopening or deleting of a Comment it holds or held.
 """
 
 from __future__ import annotations
@@ -44,9 +50,10 @@ import threading
 
 from .. import event_clock, peer_clock
 from ..tasks.actors import ACTORS, SYSTEM, _actor
-from . import files as F
+from . import comments as C, files as F
 from .bundle import link_id, unb64
 from .links import SHARE_HOST
+from .state import COMMENT_ACTORS
 from .store import ARTIFACT_ID, ID_ALPHABET, ID_LENGTH, VERSION_ID, append, file_path, has_file, part_path, \
     project, reading, remove_unneeded, state_of, writing
 
@@ -305,28 +312,93 @@ def _merge(records: list[dict], workspace: str, stats: dict) -> None:
             log.warning('%s', refusal(len(refused), held))
         else:
             refused = set()
-        touched = set()
+        touched, commented = set(), {}
+        # Events about a Comment wait until the Comments among these events
+        # are folded, so they are checked against the Artifact as it is then.
+        about = [event for event in good if event['kind'] in COMMENT_ACTORS and event['kind'] != 'commented']
+        waiting = {event['id'] for event in about}
         for event in good:
             if event['kind'] == 'deleted' and event['artifact'] in refused:
                 stats['skipped'] += 1
                 continue
-            cursor = conn.execute(
-                'INSERT OR IGNORE INTO events (id, artifact, kind, data, hlc, device, actor, session, agent, client, '
-                'recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                (event['id'], event['artifact'], event['kind'], json.dumps(event['data'], ensure_ascii=False),
-                 event['hlc'], event['device'], event['actor'], event['session'], event['agent'], event['client'],
-                 event['recorded_at']))
-            if not cursor.rowcount:
+            if event['id'] in waiting:
+                continue
+            if event['kind'] == 'commented' and not _commentable(conn, event, good):
                 stats['skipped'] += 1
                 continue
-            stats['inserted'] += 1
-            touched.add(event['artifact'])
-            event_clock.observe(conn, event['hlc'], latest)
+            if _insert(conn, event, stats, latest):
+                touched.add(event['artifact'])
+                if event['kind'] == 'commented':
+                    commented.setdefault(event['artifact'], []).append(event['data']['version'])
         for uid in sorted(touched):
             project(conn, uid, released)
+        later = set()
+        for event in about:
+            if not _comment_known(conn, event):
+                stats['skipped'] += 1
+            elif _insert(conn, event, stats, latest):
+                later.add(event['artifact'])
+        for uid in sorted(later):
+            project(conn, uid, released)
+        touched |= later
         if touched:
             _tell_apart(conn, released)
+        new_comments = {uid: state_of(conn, uid) for uid in commented
+                        if conn.execute('SELECT 1 FROM artifacts WHERE uid = ?', (uid,)).fetchone()}
     remove_unneeded(workspace, released)
+    for uid, state in new_comments.items():
+        C.poke(state, commented[uid])
+
+
+def _insert(conn, event: dict, stats: dict, latest) -> bool:
+    cursor = conn.execute(
+        'INSERT OR IGNORE INTO events (id, artifact, kind, data, hlc, device, actor, session, agent, client, '
+        'recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        (event['id'], event['artifact'], event['kind'], json.dumps(event['data'], ensure_ascii=False),
+         event['hlc'], event['device'], event['actor'], event['session'], event['agent'], event['client'],
+         event['recorded_at']))
+    if not cursor.rowcount:
+        stats['skipped'] += 1
+        return False
+    stats['inserted'] += 1
+    event_clock.observe(conn, event['hlc'], latest)
+    return True
+
+
+def _logged(conn, artifact: str, kind: str, field: str, value: str, batch: list[dict]) -> bool:
+    """Whether the Artifact's log here, or the events arriving with it,
+    holds a ``kind`` event whose ``field`` is ``value``."""
+    if any(event['artifact'] == artifact and event['kind'] == kind and event['data'].get(field) == value
+           for event in batch):
+        return True
+    return conn.execute(f"SELECT 1 FROM events WHERE artifact = ? AND kind = ? AND json_extract(data, '$.{field}') = ?",
+                        (artifact, kind, value)).fetchone() is not None
+
+
+def _commentable(conn, event: dict, batch: list[dict]) -> bool:
+    """A Comment is on a Version whose publishing this device holds or
+    receives now; a visitor's came through one of the Artifact's links."""
+    data, artifact = event['data'], event['artifact']
+    if not _logged(conn, artifact, 'published', 'version', data['version'], batch):
+        return False
+    return data['author']['kind'] != 'visitor' or _logged(conn, artifact, 'shared', 'link', data['author']['link'],
+                                                          batch)
+
+
+def _comment_known(conn, event: dict) -> bool:
+    """An event about a Comment names one the Artifact holds or held here
+    (its id as the fold gives it), or one of an Artifact deleted here; an
+    addressing names a Version published here."""
+    row = conn.execute('SELECT state FROM artifacts WHERE uid = ?', (event['artifact'],)).fetchone()
+    if row is None:
+        return conn.execute("SELECT 1 FROM events WHERE artifact = ? AND kind = 'deleted'",
+                            (event['artifact'],)).fetchone() is not None
+    state = json.loads(row['state'])
+    known = {comment['id'] for comment in state.get('comments') or []} | set(state.get('comments_deleted') or [])
+    if event['data']['comment'] not in known:
+        return False
+    return event['kind'] != 'comment_addressed' or any(version['id'] == event['data']['version']
+                                                        for version in state.get('versions') or [])
 
 
 def _doomed(conn, events: list[dict]) -> set[str]:
@@ -474,6 +546,8 @@ def _checked(record: dict) -> dict | None:
     check = _DATA.get(event['kind'])
     if check is not None and not check(event['data']):
         return None
+    if event['kind'] in COMMENT_ACTORS and not C.valid_event(event['kind'], event['data'], event['actor']):
+        return None  # only in their one form, and only by whoever may write each
     if event['kind'] in _LINK_ACTORS and event['actor'] not in _LINK_ACTORS[event['kind']]:
         return None  # only the person shares; only Imprint counts views
     if event['kind'] == 'shared' and not 0 < event['data']['expires_at'] - recorded <= _LONGEST_LINK:
