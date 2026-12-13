@@ -217,6 +217,36 @@ class FolderTests(Repository):
         self.assertEqual(git_private.problems()['kept'], [])
         self.assertEqual(symptoms._git_isolation(now=time.time(), workspace='default'), [])
 
+    def test_git_removing_the_link_to_the_worktrees_folder_it_emptied_is_no_change(self):
+        """Git for Windows removes the link (a junction) when it empties the
+        worktrees folder, as git elsewhere removes that folder: simulated, so
+        it runs everywhere. A link removed while worktrees remain is kept."""
+        worktree = self.root / 'wt'
+        git.run(str(self.repo), 'worktree', 'add', '-q', '-b', 'wt', str(worktree), 'dev')
+        real = subprocess.run
+
+        def unlinking(when):
+            def run(argv, *args, **kwargs):
+                done = real(argv, *args, **kwargs)
+                common = (kwargs.get('env') or {}).get('GIT_COMMON_DIR')
+                link = os.path.join(common, 'worktrees') if common else ''
+                if common and os.path.lexists(link) and when(link):
+                    os.chmod(common, 0o700)
+                    os.rmdir(link) if getattr(os.path, 'isjunction', lambda _: False)(link) else os.unlink(link)
+                return done
+            return run
+
+        with patch.object(subprocess, 'run', unlinking(lambda link: True)), self.assertRaises(git.GitError) as kept:
+            git.result(str(self.repo), 'status', '--porcelain')
+        self.assertIn('removed worktrees', str(kept.exception))
+        for folder in self.folders():
+            shutil.rmtree(self.root / 'data' / 'git-settings' / folder)
+        with patch.object(subprocess, 'run', unlinking(lambda link: not os.listdir(link))):
+            git.run(str(self.repo), 'worktree', 'remove', str(worktree))
+        self.assertFalse(worktree.exists())
+        self.assertEqual(self.folders(), [])
+        self.assertEqual(git_private.problems()['kept'], [])
+
     def test_the_persons_settings_apply_their_includes_and_filters_too(self):
         """includeIf gitdir and onbranch in the person's global settings, and
         a filter defined there, as git reads them in the real git folder."""
