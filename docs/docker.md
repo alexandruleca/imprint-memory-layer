@@ -222,8 +222,11 @@ must list the CDN's ranges too ([sync.md](./sync.md)).
 Edit the `Host(...)` rule to match your domain before deploying. Updates start
 the new relay before stopping the old one and roll back if it never turns
 healthy, so an automated redeploy (below) cannot leave the relay down. Rooms
-live in the relay's memory: sessions running during an update are cut and have
-to be started again.
+live in the relay's memory. The old relay drains when it stops: it closes every
+connection with 1012, devices of this release connect again within 0 to 5
+seconds and a paired sync resumes where it was cut, while a one-shot
+`imprint sync <code>` session has to be started again. The compose file gives
+it 15 seconds (`stop_grace_period`) for its 10-second drain.
 
 ### Nginx (relay)
 
@@ -348,6 +351,48 @@ Proxied, set SSL to Full (strict) with a certificate for `*.examplelinks.net` on
 Cloudflare answers 524 when a device takes longer than 100 seconds to start its answer, before the relay's own two-minute limit.
 Every share response says `Cache-Control: no-store, no-transform`, so Cloudflare stores nothing and leaves the viewer's pinned scripts unchanged; it sees only encrypted bundles, since each link's key stays in the address's fragment, which browsers never send.
 
+## Several relay instances
+
+Several relay instances can act as one, so the relay can grow past one process's limits and an update or a node's failure cuts only the clients of one instance ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
+Each instance forwards every connection, byte for byte, to the instance where its sync room or Public link lives, so the proxy can send each client to any instance.
+[sync.md](./sync.md) explains how they share the work.
+With Docker Swarm and [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml):
+
+1. **Make a secret every instance shares**, at least 16 bytes, which the instances prove they hold without sending it:
+
+   ```bash
+   openssl rand -hex 32 | docker secret create relay-peer-secret -
+   ```
+
+   Uncomment the `relay-peer-secret` secret in the service and at the bottom of the file, and turn the bottom one into `external: true`, or keep it as `file:` with the file beside the compose file.
+   Outside Swarm, mount a file that the image's `imprint` user can read.
+2. **Add `--peers` and `--peer-secret` to the command**: `"--peers", "tasks.imprint_imprint-relay", "--peer-secret", "/run/secrets/relay-peer-secret"`.
+   `tasks.<stack>_<service>` resolves to every running instance of the service; this one is the service `imprint-relay` of a stack deployed as `imprint`.
+   On Kubernetes, use a headless Service's name.
+   Each instance resolves the name every 10 seconds and finds itself among the addresses.
+3. **Keep the peer port private.** Instances talk to each other on port 8431 (`--peer-port`), which must differ from `--port`; publish it nowhere and give no router a rule for it.
+   Like the proxy's traffic to the relay, the peer traffic has no TLS: sync frames and Public link bundles are encrypted end to end, but room names, link ids and client addresses cross in clear, so keep it on the private network the proxy reaches the relay on (`docker network create --opt encrypted` encrypts a Swarm overlay network).
+   A connection that cannot prove it holds the secret is closed, and the relay logs it at most every 10 seconds.
+   The peer port listens on every network the relay joins, so put the relay on a network that only its instances and the proxy share.
+   On it, nothing without the secret gets past the challenge, but anything can connect: the relay lets at most 32 connections prove themselves at once, 4 from one address, and closes one whose first bytes take more than 2 seconds, so a container that only knocks cannot keep the instances from reaching each other.
+   [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml) uses `traefik-public`; when other stacks' containers share that network too, give the relay and Traefik an overlay network of their own instead, and name it in the `traefik.docker.network` label.
+   A second network beside `traefik-public` only for the peer traffic would not help, since the peer port would still listen on `traefik-public`.
+4. **Give every instance the same share tokens and block list.** An instance checks a device's token where the device connects and the block list where a visitor arrives.
+   A Swarm secret reaches every replica; a block-list folder must exist on every node the replicas run on, or pin them all to the node that holds it.
+5. **Let the proxy check `/health` often**, so it stops sending clients to an instance that drains: the compose file carries Traefik's health check commented out.
+6. **Set `replicas`** and deploy.
+
+Each instance's `/health` then adds `"instance"`, an id it draws at start, and `"peers"`, how many other instances it sees, which should be one fewer than the replicas.
+An instance that cannot reach another logs `relay peers: <address> does not answer`, and one missing from the list it resolved says so at start.
+
+Limits are counted by each instance, so they multiply: three instances hold three times the rooms and connections [sync.md](./sync.md) lists, and one client address can open three times its per-address share.
+A connection forwarded to another instance counts on both.
+Divide the limits you want by the number of instances when you size the cluster.
+
+An instance told to stop (an update, `docker service scale`, a node drained) answers `/health` with 503 and `"status": "draining"`, closes every client socket with 1012, including those other instances forwarded to it, and ends within 10 seconds ([ADR 0416](adr/0416-relay-instances-drain-on-shutdown-and-free-dead-roles.md)).
+Devices of this release then connect again within 0 to 5 seconds and reach another instance; their rooms open there, and a paired sync resumes from the chunks the other device already acknowledged.
+Keep `stop_grace_period` above 10 seconds, as the compose file's 15 do, so Docker does not kill an instance before it has drained.
+
 ## Health & observability
 
 - **imprint** — healthcheck hits `GET /api/version`. `docker logs -f imprint`
@@ -355,7 +400,8 @@ Every share response says `Cache-Control: no-store, no-transform`, so Cloudflare
 - **imprint-relay** — healthcheck hits `GET /health` (returns
   `{"status":"ok","version":"vX.Y.Z","rooms":N,"sessions":N,"since":"<start time>"}`,
   and `"public_links":"<share host>"` with `"public_links_access":"token"` or `"open"`
-  when the relay serves Public links).
+  when the relay serves Public links, and `"instance"` and `"peers"` with `--peers`).
+  While it drains it answers 503 with `"status":"draining"`.
 
 ## Building from source
 

@@ -55,8 +55,11 @@ def relay_binary() -> str:
 
 
 def tearDownModule():
+    # A module run after this one in the same process (tests/test_relay_cluster.py) builds again.
+    global _built
     if _built is not None:
         _built.cleanup()
+        _built = None
 
 
 class RelayCase(ProviderTestCase):

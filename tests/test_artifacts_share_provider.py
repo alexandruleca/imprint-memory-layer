@@ -356,6 +356,38 @@ class ProviderTests(ProviderTestCase):
 
         self.run_async(scenario())
 
+    def test_a_relay_restart_brings_the_device_back_at_once_and_other_closes_keep_the_wait(self):
+        """ADR 0416: after 1012 the device connects again within seconds,
+        whatever its usual wait; a connection that drops (1006) waits as before."""
+        self.make_shared()
+
+        async def scenario():
+            async with FakeRelay() as relay:
+                provider = share_provider.Provider(relay.relay, HOST, {})
+                await provider.set_links(self.items())
+                with patch.object(sync_ws, 'restart_delay', return_value=0.0) as delay:
+                    task = asyncio.create_task(provider.run())
+                    try:
+                        await asyncio.wait_for(relay.connected.wait(), 10)
+                        provider.retry = 30.0  # as after failures: the usual wait is long
+                        await relay.ws.close(1012, 'service restart')
+                        for _ in range(500):
+                            if relay.connections == 2 and relay.ws.state is websockets.protocol.State.OPEN:
+                                break
+                            await asyncio.sleep(0.01)
+                        self.assertEqual((relay.connections, delay.call_count), (2, 1))
+                        self.assertEqual(await relay.frame(), {'type': 'announce', 'proofs': [
+                            item['proof'] for item in self.items().values()]})
+                        provider.retry = 30.0
+                        relay.ws.transport.abort()  # no close frame: 1006
+                        await asyncio.sleep(1.5)
+                        self.assertEqual((relay.connections, delay.call_count), (2, 1))
+                    finally:
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+
+        self.run_async(scenario())
+
 
 class ShareTokenTests(ProviderTestCase):
     """ADR 0413: the share token goes to the relay that issued it alone,

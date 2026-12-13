@@ -90,6 +90,10 @@ Store cross-project findings with `type: "pattern"`.
   A relay started with `--public-links-tokens <file>` takes a device's share connection only with a token its operator listed there, which the person sets on each device as the secret setting `share.token` (`<relay host>/<token>`: sent to that relay alone, over TLS, when it asks); `--public-links-open` takes every device ([`relay_share_tokens.go`](cmd/relay_share_tokens.go), ADR 0413); `--public-links-block <file>` takes down the link ids it lists ([`relay_share_block.go`](cmd/relay_share_block.go), ADR 0414).
   See [Artifacts](docs/artifacts.md) for Versions, the sandbox, sync, thumbnails, search, Public links, the MCP tools and `imprint artifacts`.
 
+- **The sync relay** (`imprint relay`, [`cmd/relay.go`](cmd/relay.go)) pairs devices in rooms and passes on ciphertext it cannot read.
+  Instances started with `--peers <dns name> --peer-secret <file>` act as one, each forwarding a connection byte for byte to the instance where its room or Public link lives ([`relay_cluster.go`](cmd/relay_cluster.go), ADR 0415); a relay told to stop drains, closing every socket with 1012, after which devices reconnect within 0 to 5 seconds, and pings free the role of a room member that stopped answering ([`relay_drain.go`](cmd/relay_drain.go), ADR 0416).
+  See [sync](docs/sync.md) and [Docker](docs/docker.md#several-relay-instances).
+
 - **The Board** projects Task events in [`imprint/tasks/`](imprint/tasks/__init__.py).
   See [the Board](docs/tasks.md) for claims, comments, Needs you and the Task workflow.
   A Stale claim's holder is told of a takeover, and nothing takes a Stale Task over unasked while its holder still runs here on work pushed nowhere ([ADR 0316](docs/adr/0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)).

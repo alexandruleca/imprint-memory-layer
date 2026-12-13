@@ -32,6 +32,9 @@ services:
     ports:
       - "8430:8430"
     command: ["relay", "--port", "8430"]
+    # A relay told to stop drains: it closes every connection with 1012 and
+    # ends within 10 s, so devices come back within seconds.
+    stop_grace_period: 15s
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8430/health"]
       interval: 30s
