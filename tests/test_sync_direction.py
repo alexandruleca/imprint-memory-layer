@@ -170,6 +170,39 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not exist'):
             cli_migrate.migrate('nowhere', 'curated', project='shared')
 
+    def import_lines(self, memories, workspace='default'):
+        lines = [json.dumps({'kind': 'meta', 'datasets': {'memories': len(memories), 'facts': 1}, 'vectors': True}),
+                 json.dumps({'kind': 'batch', 'dataset': 'memories', 'seq': 1, 'records': memories}),
+                 json.dumps({'kind': 'batch', 'dataset': 'facts', 'seq': 1, 'records': [{
+                     'subject': 'mac', 'predicate': 'runs', 'object': 'mlx', 'valid_from': 1.0, 'ended': None,
+                     'source': '', 'recorded_device': {}}]}),
+                 json.dumps({'kind': 'done'})]
+        with tempfile.NamedTemporaryFile('w', suffix='.jsonl', delete=False) as buffer:
+            buffer.write('\n'.join(lines) + '\n')
+        self.addCleanup(os.unlink, buffer.name)
+        return sync_ws.process_import_buffer(buffer.name, workspace)
+
+    def test_memories_from_another_embedding_profile_are_stored_and_the_sync_goes_on(self):
+        # A llama.cpp device receiving from an Apple Silicon device on MLX (ADR 0420).
+        self.prepare()
+        sent = [{'content': 'decided on the Mac', 'project': 'shared', 'source': 'manual', 'chunk_index': 0,
+                 'vector': [0.25] * 1024, 'embedding_identity': 'mlx-profile'},
+                {'content': 'sent without a vector', 'project': 'shared', 'source': 'manual', 'chunk_index': 0,
+                 'embedding_identity': 'mlx-profile'}]
+        stats = self.import_lines(sent)
+        self.assertEqual(stats['memories'], {'inserted': 2, 'updated': 0, 'skipped': 0})
+        self.assertEqual(stats['facts']['inserted'], 1)
+        rows, _ = self.client.scroll(config.collection_name(), with_payload=['content'], with_vectors=True, limit=100)
+        vectors = {row.payload['content']: row.vector['dense'] for row in rows}
+        self.assertEqual(vectors['decided on the Mac'], [1., 0., 0.])
+        self.assertEqual(vectors['sent without a vector'], [1., 0., 0.])
+
+    def test_a_memory_of_this_profile_without_its_vector_is_refused(self):
+        self.prepare()
+        with self.assertRaisesRegex(ValueError, 'without its vector'):
+            self.import_lines([{'content': 'lost its vector', 'project': 'shared', 'source': 'manual',
+                                'chunk_index': 0, 'embedding_identity': config.embedding_identity()}])
+
     def test_synced_url_records_do_not_drive_local_refresh(self):
         self.prepare()
         local = {'content': 'local page', 'project': 'web', 'source': 'https://docs.example.com/a',

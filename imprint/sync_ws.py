@@ -653,8 +653,9 @@ def process_import_buffer(
     Updating a memory applies a newer classification (ADR 0051). Updating a
     fact applies a later end or keeps a more redacted version.
     ``on_progress`` is called after each stored batch; an exception it raises
-    stops the import there. Every memory must carry its vector (every
-    release that streams memories sends them); none is embedded here.
+    stops the import there. A memory made with this device's embedding
+    profile must carry its vector (every release that streams memories
+    sends them); one made with another profile is embedded here (ADR 0420).
     """
     from . import vectorstore as vs
 
@@ -690,8 +691,11 @@ def process_import_buffer(
                 return
         from .device import TRANSFER_FIELDS, prepare
         payloads = []
+        identity = config.embedding_identity()
         for r in records:
-            if not isinstance(r.get("vector"), list):
+            # Only a vector made with this device's embedding profile is kept;
+            # another profile's memory is embedded here (ADR 0420).
+            if r.get("embedding_identity") == identity and not isinstance(r.get("vector"), list):
                 raise ValueError("received a memory without its vector")
             p = {
                 "content": r.get("content", ""),
@@ -703,7 +707,7 @@ def process_import_buffer(
                 "source_mtime": r.get("source_mtime", 0),
                 # When it was first stored, for an origin without recorded_at (ADR 0200).
                 "timestamp": r.get("timestamp", 0),
-                "vector": r["vector"],
+                "vector": r.get("vector"),
                 "id": r.get("id"),
                 "embedding_identity": r.get("embedding_identity"),
             }
