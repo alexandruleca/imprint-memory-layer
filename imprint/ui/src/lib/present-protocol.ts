@@ -114,7 +114,8 @@ export function frameOrigin(view: string): FrameOrigin | null {
   return { base: `${root}${parts.slice(2, 5).join("/")}/`, root, token: parts[1] };
 }
 
-/** One rrweb event as JSON with the frame's addresses replaced by stand-ins,
+/** A value (a batch, as the session posts it) as JSON with the frame's
+ * addresses and the origin's token replaced by stand-ins wherever they are,
  * read back: a plain copy without anything JSON cannot carry. Null when it
  * cannot be read, or is larger than any page's. */
 export function withoutOrigin<T>(value: T, origin: FrameOrigin): T | null {

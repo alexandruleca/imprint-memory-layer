@@ -389,6 +389,26 @@ test('moving to another page of the Version sends a key batch for it with its ow
   expect(all).not.toContain('.present-');
 });
 
+test('nothing visitors get holds the origin\'s address or token: not a heading, nor a Comment\'s passage', async ({ page }) => {
+  // A page that shows its own address, and a Comment on a passage of it.
+  const passage = { type: 'passage', quote: `${ORIGIN}/default/A-plans/p3/index.html`, prefix: `token ${TOKEN}`, suffix: '' };
+  const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-pas12', 'Shorten the address', { pin: passage, here: passage })] });
+  const frame = await startPresenting(page, state);
+  await frame.evaluate(() => { document.querySelector('h1')!.textContent = `Address ${location.href}`; });
+  await expect.poll(() => events(state).some(e => e.k === 'where' && e.heading.startsWith('Address '))).toBe(true);
+  expect(events(state).find(e => e.k === 'where' && e.heading.startsWith('Address '))).toMatchObject({
+    heading: expect.stringMatching(new RegExp(`^Address ${STAND_IN_BASE.replace(/[.]/g, '\\.')}index\\.html`)) });
+  expect(keyBatches(state)[0].events).toContainEqual(expect.objectContaining({
+    k: 'comment', id: 'C-pas12', pin: { type: 'passage', quote: `${STAND_IN_BASE}index.html`, prefix: 'token token', suffix: '' } }));
+  // A visitor who joins gets the heading again, in the key batch.
+  state.push({ type: 'snapshot' });
+  await expect.poll(() => keyBatches(state).length).toBe(2);
+  const all = JSON.stringify(state.batches);
+  expect(all).not.toContain(TOKEN);
+  expect(all).not.toContain('127.0.0.1:8421');
+  expect(all).not.toContain('.present-');
+});
+
 test('the person hides a Comment from visitors and shows it again, and a visitor\'s Comment arriving live shows as a pin', async ({ page }) => {
   const state = await mockPresent(page, { name: 'Alex', comments: [comment('C-abc12', 'Make the header darker')] });
   await startPresenting(page, state);
@@ -629,4 +649,35 @@ test('a session posts nothing before its first key batch, keeps the Presentation
   expect(session.live).toBe(false);
   expect(ended).toBe(0);
   expect(RETRY_MS).toBeGreaterThan(0);
+});
+
+test('a session takes the origin\'s address and token out of every kind of event it posts', async () => {
+  const sent: Batch[] = [];
+  const key = 'k'.repeat(22);
+  const session = new PresentSession({
+    name: 'Alex', version: 'p3', entry: 'index.html', origin: presentedOrigin(`${ORIGIN}/default/A-plans/p3/index.html?pin`, key)!,
+    send: async (batch) => { sent.push(batch); return 'ok'; }, askSnapshot: () => {}, onEnded: () => {},
+  });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  const address = `${ORIGIN}/default/A-plans/p3/.present-${key}/index.html`;
+  const leak = { type: 'passage' as const, quote: `Open ${address}`, prefix: `token ${TOKEN}`, suffix: `${ORIGIN}/` };
+  session.setWhere(`Address ${address}`);
+  session.addAnnotation({ id: 'a1', shape: 'callout', pin: leak, to: null, text: `See ${TOKEN}`, t: 1, page: 'index.html' });
+  session.showComments([{ id: 'C-abc12', pin: leak, label: '1', author: 'person', name: 'Alex', text: `At ${address}` }]);
+  session.startChapter(`About ${TOKEN}`);
+  session.takeSnapshot([{ type: 4, timestamp: 1, data: { href: address, width: 1, height: 1 } }, { type: 2, timestamp: 2, data: { node: {} } }]);
+  await settle();
+  session.setWhere(`Now ${ORIGIN}/elsewhere`);
+  session.addAnnotation({ id: 'a2', shape: 'arrow', pin: leak, to: leak, text: '', t: 2, page: 'index.html' });
+  session.showComments([{ id: 'C-abc12', pin: leak, label: '1', author: 'person', name: 'Alex', text: `Moved to ${address}` }]);
+  session.startChapter(`Then ${address}`);
+  session.tick();
+  await settle();
+  expect(sent.map(batch => batch.events.map(e => e.k))).toEqual([
+    ['meta', 'rr', 'rr', 'annotation', 'comment', 'chapter', 'where'], ['where', 'annotation', 'comment', 'chapter']]);
+  const all = JSON.stringify(sent);
+  expect(all).not.toContain(TOKEN);
+  expect(all).not.toContain('127.0.0.1:8421');
+  expect(all).not.toContain('.present-');
+  expect(sent[0].events.at(-1)).toMatchObject({ k: 'where', heading: `Address ${STAND_IN_BASE}index.html` });
 });

@@ -4,7 +4,9 @@
  * person shows besides the page (Annotations, Comments, the Chapter, where
  * they are), kept so every key batch carries it again. Annotations belong to
  * the page they were made on and Comments to the Version's entry page, so a
- * key batch carries those of the page shown, and the stream only theirs. It holds no React
+ * key batch carries those of the page shown, and the stream only theirs.
+ * Every batch leaves through `withoutOrigin`, so nothing of it names the
+ * frame's addresses or the Artifact origin's token. It holds no React
  * state and reaches the server only through `send`, so tests drive it with
  * a clock of their own. */
 
@@ -70,19 +72,14 @@ export class PresentSession {
   /** rrweb events the page emitted: passed on once a key batch went out. */
   takeEvents(events: RrEvent[]) {
     if (!this.keyed || this.ended) return;
-    for (const event of events) {
-      const e = withoutOrigin(event, this.options.origin);
-      if (e) this.pending.push({ k: "rr", e });
-    }
+    for (const e of events) this.pending.push({ k: "rr", e });
   }
 
   /** A full snapshot: what came before it goes first, then a key batch. */
   takeSnapshot(events: RrEvent[]) {
     if (this.ended) return;
-    const snapshot = events.map((event) => withoutOrigin(event, this.options.origin));
-    if (snapshot.some((event) => event === null)) return;
     this.cut();
-    this.outbox.push({ key: true, events: this.keyEvents(snapshot as RrEvent[]) });
+    this.outbox.push({ key: true, events: this.keyEvents(events) });
     this.keyed = true;
     void this.drain();
   }
@@ -182,7 +179,13 @@ export class PresentSession {
 
   private async post() {
     while (this.outbox.length && !this.ended) {
-      const batch = this.outbox[0];
+      // The one way out: whatever an event carries (the page's text in a heading, a Comment's or an
+      // Annotation's passage, rrweb's addresses), the frame's addresses and the token are replaced.
+      const batch = withoutOrigin(this.outbox[0], this.options.origin);
+      if (!batch) {
+        this.failed();
+        return;
+      }
       let answer: "ok" | "ended";
       try {
         answer = await this.options.send(batch);
