@@ -77,8 +77,10 @@ A visitor's WebSocket at `/.imprint/present` receives JSON text frames:
 
 A visitor who joins during a Presentation gets pieces from the next key batch on.
 Each visitor has a bounded queue, and one who falls a queue behind is closed with code 1013 and reconnects to a fresh key batch.
+All of an instance's Presentation queues share one bounded pool too, and when it is full, the queue furthest behind is closed the same way.
 A link takes at most `--presentation-visitors` (50 by default) visitor connections; one more is refused with HTTP 503.
 Over several relay instances, the channel lives at the link's home ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
+When the home moves, its visitors are closed with code 1012 and reconnect to the new one, whether a Presentation was running or not.
 
 ## Presentation events
 
