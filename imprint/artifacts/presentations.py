@@ -422,10 +422,13 @@ def relay_said(provider, frame: dict) -> bool:
         sender = frame.get('from')
         if type(sender) is not int or not 1 <= sender <= presence.FROM_MAX:
             return True
-        if kind == 'gone':
-            presentation.left(sender)
-        else:
-            presentation.heard(sender, frame.get('data'))
+        try:
+            if kind == 'gone':
+                presentation.left(sender)
+            else:
+                presentation.heard(sender, frame.get('data'))
+        except Exception:  # a visitor's message must never end the device's relay connection
+            log.debug('Dropped presence the device could not take', exc_info=True)
     elif kind == 'snapshot':
         presentation.emit({'type': 'snapshot'})
     elif kind == 'visitors':

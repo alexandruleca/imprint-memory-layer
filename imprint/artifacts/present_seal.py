@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import threading
 import zlib
 
 from cryptography.exceptions import InvalidTag
@@ -141,15 +142,20 @@ class Sealer:
         self.key, self.link, self.piece = present_key(link_key), link, piece
         self.session = new_session() if session is None else session
         self.counter = 0
+        # Taking a counter and moving past it is one step, so a nonce never
+        # repeats even if two seals ever run at once, as one left running in
+        # its thread by a cancelled caller would.
+        self._lock = threading.Lock()
 
     def seal(self, batch: dict) -> list[str]:
         """A batch's sealed pieces, in order; the counter moves past them."""
         return self.seal_deflated(deflate(batch))
 
     def seal_deflated(self, deflated: bytes) -> list[str]:
-        sealed = seal_pieces(self.key, self.link, self.session, self.counter, deflated, self.piece)
-        self.counter += len(sealed)
-        return sealed
+        with self._lock:
+            sealed = seal_pieces(self.key, self.link, self.session, self.counter, deflated, self.piece)
+            self.counter += len(sealed)
+            return sealed
 
 
 __all__ = ['PRESENT_INFO', 'PIECE', 'SealError', 'Sealer', 'channel_key', 'present_key', 'new_session', 'deflate',

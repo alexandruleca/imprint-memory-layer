@@ -74,6 +74,12 @@ NUMBERS_KEPT = 2 * VISITORS_ALL
 # What a shown name or heading leaves out: control characters and the marks
 # that reorder how text reads, as a visitor's Comment name.
 _HIDDEN = re.compile('[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]')
+# What a name is compared without, beside the format characters (Cf): the
+# other default-ignorable code points, which draw nothing or blank (combining
+# grapheme joiner, Hangul fillers, variation selectors, Mongolian selectors,
+# Khmer inherent vowels, tags), so "Alex" with one of them is still "Alex".
+_IGNORED = re.compile('[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0'
+                      '\ufff0-\ufff8\U000e0000-\U000e0fff]')
 
 
 # ── The seal ──
@@ -108,7 +114,7 @@ def open_message(key: bytes, link: str, data) -> dict | None:
     try:
         plain = AESGCM(key).decrypt(sealed[:NONCE], sealed[NONCE:], link.encode('ascii'))
         return parse(json.loads(plain.decode('utf-8')))
-    except (InvalidTag, UnicodeDecodeError, RecursionError, ValueError):
+    except (InvalidTag, UnicodeDecodeError, RecursionError, ValueError, ArithmeticError):
         return None
 
 
@@ -129,7 +135,9 @@ def _flag(value) -> bool:
 
 
 def _coordinate(value) -> float:
-    if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= VIEW_MAX:
+    # The range comes first: math.isfinite raises on an int too big for a float,
+    # and NaN and the infinities are outside it.
+    if type(value) not in (int, float) or not 0 <= value <= VIEW_MAX or not math.isfinite(value):
         raise ValueError('not a coordinate of the view')
     return value
 
@@ -171,18 +179,31 @@ def parse(message) -> dict:
             'heading': _text(message.get('heading'), HEADING_CHARS)}
 
 
-def shown_name(name: str) -> str:
-    """A name as it is shown: one line, its spaces collapsed, without
-    control characters, trimmed, at most 60 characters. Invisible marks are
+def _shown(text: str, limit: int) -> str:
+    """Text as it is shown: one line, its spaces collapsed, without control
+    characters, trimmed, at most ``limit`` characters. Invisible marks are
     taken out rather than read as spaces, so a name that only looks like the
     person's is compared as it looks."""
-    return ' '.join(_HIDDEN.sub('', ' '.join(name.split())).split())[:NAME_CHARS].rstrip()
+    return ' '.join(_HIDDEN.sub('', ' '.join(text.split())).split())[:limit].rstrip()
+
+
+def shown_name(name: str) -> str:
+    """A name as it is shown, at most 60 characters; empty when nothing of
+    it would show, so the visitor is Visitor N."""
+    name = _shown(name, NAME_CHARS)
+    return name if _alike(name).strip() else ''
+
+
+def shown_heading(heading: str) -> str:
+    """A heading as it is shown, at most 200 characters."""
+    return _shown(heading, HEADING_CHARS)
 
 
 def _alike(name: str) -> str:
     """A name as it is compared with the person's: without invisible
-    characters (a zero-width space keeps no name apart), ignoring case."""
-    return ''.join(char for char in name if unicodedata.category(char) != 'Cf').casefold()
+    characters (a zero-width space or a variation selector keeps no name
+    apart), ignoring case."""
+    return ''.join(char for char in _IGNORED.sub('', name) if unicodedata.category(char) != 'Cf').casefold()
 
 
 # ── The roster ──
@@ -278,7 +299,7 @@ class Roster:
         elif visitor.following:
             return False  # a where: one who follows is where the person is
         else:
-            visitor.where = {'page': message['page'], 'heading': shown_name(message['heading'])}
+            visitor.where = {'page': message['page'], 'heading': shown_heading(message['heading'])}
             self._shown = True
         visitor.heard = now
         return True
