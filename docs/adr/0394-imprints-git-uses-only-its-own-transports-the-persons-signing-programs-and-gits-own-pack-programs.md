@@ -9,7 +9,7 @@ description: Imprint's own git reaches remotes only over https, http, ssh and lo
 - Amended by:
   - [ADR 0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md) — the receive-pack at a repository on this machine runs none of that repository's hooks and receives into the repository whose settings Imprint read
   - [ADR 0398](0398-imprints-git-uses-the-persons-network-credential-programs.md) — the person’s network credential programs
-- Related: [ADR 0253](0253-a-devices-dispatcher-sets-up-the-projects-it-has-work-for.md) (the transports a clone may use), [ADR 0379](0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md), [worktrees](../dispatcher/worktrees.md), [threat model](../threat-model.md)
+- Related: [ADR 0253](0253-a-devices-dispatcher-sets-up-the-projects-it-has-work-for.md) (the transports a clone may use), [ADR 0379](0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md), [worktrees](../dispatcher/worktrees.md), [threat model](../threat-model.md), [ADR 0422](0422-imprints-git-reads-a-repositorys-own-settings-only-from-a-private-copy.md) (proposed: the repository's own settings read only from a private copy, which a change during a command cannot reach)
 
 ## Context
 

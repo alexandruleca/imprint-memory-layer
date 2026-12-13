@@ -487,6 +487,7 @@ Under consideration; not current behavior.
 - [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) **The person and Public link visitors comment on Artifact Versions.** Comments pinned to a spot in a Version are synced Artifact events; visitors send them sealed through the relay to a device that applies limits; agents read them as data and mark them addressed, and the person resolves or deletes them.
 - [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) **Presentations let a Public link's visitors follow the person live.** The person presents any live link from the dashboard; the page streams as rrweb events, sealed under the link's key and fanned out by the relay, and visitors follow a scaled replica with the person's cursor or switch Follow off.
 - [ADR 0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) **A Demo is a saved Presentation kept as an Artifact.** A stopped Presentation can be saved as an Artifact of Kind demo that replays with a timeline and Chapters on the dashboard and through a Public link, keeps the presented Version, and fits the Version limits.
+- [ADR 0422](0422-imprints-git-reads-a-repositorys-own-settings-only-from-a-private-copy.md) **Imprint's git reads a repository's own settings only from a private copy.** Every git command Imprint runs in a project takes the repository's settings from a copy made from one read, allow-listed to settings that describe its data, in a read-only folder of Imprint's own named by `GIT_COMMON_DIR`, so no program the repository's settings gain while the command runs can start; the person's settings and their conditional includes apply as before. Would amend ADRs 0387 and 0394.
 
 ## Decision log
 
@@ -913,6 +914,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) | 2026-12-13 | Proposed | The person and Public link visitors comment on Artifact Versions |
 | [0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) | 2026-12-13 | Proposed | Presentations let a Public link's visitors follow the person live |
 | [0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) | 2026-12-13 | Proposed | A Demo is a saved Presentation kept as an Artifact |
+| [0422](0422-imprints-git-reads-a-repositorys-own-settings-only-from-a-private-copy.md) | 2026-12-13 | Proposed | Imprint's git reads a repository's own settings only from a private copy |
 
 ## How to write and maintain ADRs
 
