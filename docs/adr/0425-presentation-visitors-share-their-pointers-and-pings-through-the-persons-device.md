@@ -77,4 +77,17 @@ Older devices, relays and viewers ignore what they do not know, so a visitor on 
 
 ## Validation
 
-Not yet built: the contract, its seal vectors (`cmd/share/testdata/channel-seal-vectors.json`, `presence`, made with `imprint/artifacts/present_seal.py`) and this record come first, under Task T-z6tfw of Feature T-754j8. The relay, the device, the viewer and the dashboard are built and tested under the Feature's other Tasks, and this section records what they ran before the record is accepted.
+Built on 2026-12-13 under Feature T-754j8, four parts in parallel against the contract and its seal vectors (Task T-z6tfw): the relay (T-5myp9), the device (T-gxrhg), the viewer (T-nj6jv) and the dashboard (T-e05an). Each part had an independent review before it merged; each review's findings were fixed with a test that fails without the fix:
+
+- The device: a visitor's integer coordinate too large for a float made `math.isfinite` raise out of the device's receive loop and close its relay connection, ending every Public link on it, repeatably; coordinates are now range-checked first and a presence message whose handling fails is dropped alone. The sealer's counter is taken under a lock of its own, so a cancelled caller cannot repeat a nonce.
+- The relay: the limit of 20 frames in any second became a bucket of 60 refilled 20 a second, since frames a short stall bunches together would have closed the visitor's socket and the Presentation on it; a move of the link's home now tells the device who it closed.
+- The viewer: after a reconnect a visitor no longer sees their former self; sends keep a margin below the device's limits and hold pointers while the socket is still sending; hidden tabs say hello from incoming batches; the pin tool tracks presence on every page of the visitor's copy while Comments stay pinned on the entry.
+- The dashboard: edge tags stay whole near the sides, an ask names at most the 500 spots the bridge answers, and Go to opens a document's entry by its view.
+
+On the integrated branch, before acceptance:
+
+- `go test -p 2 ./...`: every package passes; the presence and present tests 20 times each at `-cpu 2` and `-cpu 24`.
+- `python -m unittest discover -s tests`: 3932 tests, OK (31 skipped).
+- `node --test cmd/share/testdata/present.test.mjs`: 22 pass, the seal vectors byte for byte.
+- `cmd/share/testdata/browser.mjs` against the relay built from the branch, with Chromium: 127 checks pass, 36 of them presence with three visitors, one on a touch screen.
+- The dashboard: `tsc`, `eslint`, `next build` and Playwright, 575 passed and one test of the Public links dialogs that is flaky on the base too.
