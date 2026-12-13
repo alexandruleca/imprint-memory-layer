@@ -1,0 +1,1263 @@
+{
+ "about": "A Presentation for cmd/share/testdata/browser.mjs, written by record-presentation.mjs with @rrweb/record 2.4.0: the files of a Version, and the rrweb events of the person presenting it, the frame's address replaced with the stand-in base. Events before \"joined\" are the session from its first full snapshot; from \"joined\" on, a second full snapshot of where it ended. \"pointer\" is the last spot the pointer rests on, by element id.",
+ "base": "https://version.imprint.invalid/",
+ "viewport": {
+  "width": 1280,
+  "height": 800
+ },
+ "files": {
+  "index.html": {
+   "type": "text/html",
+   "text": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Launch plan</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n<script src=\"app.js\" defer></script>\n</head>\n<body>\n<header class=\"top\"><img id=\"logo\" src=\"img/logo.svg\" alt=\"Logo\" width=\"48\" height=\"48\"><h1>Launch plan</h1></header>\n<section id=\"overview\"><h2>Overview</h2><p>The launch moves the product to general availability in three steps.</p></section>\n<section id=\"pricing\"><h2>Pricing</h2>\n<div class=\"card\" id=\"card\"><p>Total for the first year: <strong id=\"total\">27,500 EUR</strong></p>\n<button id=\"next\" type=\"button\">Next step</button></div></section>\n<section id=\"timeline\"><h2>Timeline</h2><p id=\"step\">Step 1 of 3</p><p>Script runs: <span id=\"runs\">0</span></p>\n<canvas id=\"chart\" width=\"240\" height=\"80\"></canvas></section>\n</body>\n</html>\n"
+  },
+  "style.css": {
+   "type": "text/css",
+   "text": "body { font-family: sans-serif; margin: 0 2rem 2rem; }\n.top { display: flex; align-items: center; gap: 1rem; }\nh1 { color: rgb(119, 170, 51); }\nsection { min-height: 320px; border-top: 1px solid #ddd; }\n.card { padding: 1.5rem; background: #fff url(\"img/stripe.svg\") repeat-x left bottom; border: 1px solid #ccc; }\n"
+  },
+  "app.js": {
+   "type": "text/javascript",
+   "text": "// Counts the times this page's script ran: once for the person; a replica\n// that ran it would count again.\nconst runs = document.getElementById('runs');\nruns.textContent = String(Number(runs.textContent) + 1);\nlet step = 1;\nconst chart = document.getElementById('chart').getContext('2d');\nfunction drawChart() {\n  chart.clearRect(0, 0, 240, 80);\n  chart.fillStyle = 'rgb(37, 99, 235)';\n  for (let i = 0; i < step; i++) chart.fillRect(10 + i * 70, 70 - 20 * (i + 1), 50, 20 * (i + 1));\n}\ndrawChart();\ndocument.getElementById('next').addEventListener('click', () => {\n  step = Math.min(3, step + 1);\n  document.getElementById('step').textContent = 'Step ' + step + ' of 3';\n  drawChart();\n});\n"
+  },
+  "img/logo.svg": {
+   "type": "image/svg+xml",
+   "text": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"48\" height=\"48\" viewBox=\"0 0 48 48\"><circle cx=\"24\" cy=\"24\" r=\"22\" fill=\"rgb(119,170,51)\"/></svg>\n"
+  },
+  "img/stripe.svg": {
+   "type": "image/svg+xml",
+   "text": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"6\"><rect width=\"10\" height=\"6\" fill=\"rgb(217,119,6)\"/></svg>\n"
+  }
+ },
+ "events": [
+  {
+   "type": 4,
+   "data": {
+    "href": "https://version.imprint.invalid/index.html",
+    "width": 1280,
+    "height": 800
+   },
+   "timestamp": 1797146107004
+  },
+  {
+   "type": 2,
+   "data": {
+    "node": {
+     "type": 0,
+     "childNodes": [
+      {
+       "type": 1,
+       "name": "html",
+       "publicId": "",
+       "systemId": "",
+       "id": 2
+      },
+      {
+       "type": 2,
+       "tagName": "html",
+       "attributes": {
+        "lang": "en"
+       },
+       "childNodes": [
+        {
+         "type": 2,
+         "tagName": "head",
+         "attributes": {},
+         "childNodes": [
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 5
+          },
+          {
+           "type": 2,
+           "tagName": "meta",
+           "attributes": {
+            "charset": "utf-8"
+           },
+           "childNodes": [],
+           "id": 6
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 7
+          },
+          {
+           "type": 2,
+           "tagName": "title",
+           "attributes": {},
+           "childNodes": [
+            {
+             "type": 3,
+             "textContent": "Launch plan",
+             "id": 9
+            }
+           ],
+           "id": 8
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 10
+          },
+          {
+           "type": 2,
+           "tagName": "link",
+           "attributes": {
+            "_cssText": "body { font-family: sans-serif; margin: 0px 2rem 2rem; }.top { display: flex; align-items: center; gap: 1rem; }h1 { color: rgb(119, 170, 51); }section { min-height: 320px; border-top: 1px solid rgb(221, 221, 221); }.card { padding: 1.5rem; background: url(\"https://version.imprint.invalid/img/stripe.svg\") left bottom repeat-x rgb(255, 255, 255); border: 1px solid rgb(204, 204, 204); }"
+           },
+           "childNodes": [],
+           "id": 11
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 12
+          },
+          {
+           "type": 2,
+           "tagName": "script",
+           "attributes": {
+            "src": "https://version.imprint.invalid/app.js",
+            "defer": ""
+           },
+           "childNodes": [],
+           "id": 13
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 14
+          },
+          {
+           "type": 2,
+           "tagName": "script",
+           "attributes": {
+            "type": "text/javascript"
+           },
+           "childNodes": [
+            {
+             "type": 3,
+             "textContent": "SCRIPT_PLACEHOLDER",
+             "id": 16
+            }
+           ],
+           "id": 15
+          }
+         ],
+         "id": 4
+        },
+        {
+         "type": 3,
+         "textContent": "\n",
+         "id": 17
+        },
+        {
+         "type": 2,
+         "tagName": "body",
+         "attributes": {},
+         "childNodes": [
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 19
+          },
+          {
+           "type": 2,
+           "tagName": "header",
+           "attributes": {
+            "class": "top"
+           },
+           "childNodes": [
+            {
+             "type": 2,
+             "tagName": "img",
+             "attributes": {
+              "id": "logo",
+              "src": "https://version.imprint.invalid/img/logo.svg",
+              "alt": "Logo",
+              "width": "48",
+              "height": "48"
+             },
+             "childNodes": [],
+             "id": 21
+            },
+            {
+             "type": 2,
+             "tagName": "h1",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Launch plan",
+               "id": 23
+              }
+             ],
+             "id": 22
+            }
+           ],
+           "id": 20
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 24
+          },
+          {
+           "type": 2,
+           "tagName": "section",
+           "attributes": {
+            "id": "overview"
+           },
+           "childNodes": [
+            {
+             "type": 2,
+             "tagName": "h2",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Overview",
+               "id": 27
+              }
+             ],
+             "id": 26
+            },
+            {
+             "type": 2,
+             "tagName": "p",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "The launch moves the product to general availability in three steps.",
+               "id": 29
+              }
+             ],
+             "id": 28
+            }
+           ],
+           "id": 25
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 30
+          },
+          {
+           "type": 2,
+           "tagName": "section",
+           "attributes": {
+            "id": "pricing"
+           },
+           "childNodes": [
+            {
+             "type": 2,
+             "tagName": "h2",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Pricing",
+               "id": 33
+              }
+             ],
+             "id": 32
+            },
+            {
+             "type": 3,
+             "textContent": "\n",
+             "id": 34
+            },
+            {
+             "type": 2,
+             "tagName": "div",
+             "attributes": {
+              "class": "card",
+              "id": "card"
+             },
+             "childNodes": [
+              {
+               "type": 2,
+               "tagName": "p",
+               "attributes": {},
+               "childNodes": [
+                {
+                 "type": 3,
+                 "textContent": "Total for the first year: ",
+                 "id": 37
+                },
+                {
+                 "type": 2,
+                 "tagName": "strong",
+                 "attributes": {
+                  "id": "total"
+                 },
+                 "childNodes": [
+                  {
+                   "type": 3,
+                   "textContent": "27,500 EUR",
+                   "id": 39
+                  }
+                 ],
+                 "id": 38
+                }
+               ],
+               "id": 36
+              },
+              {
+               "type": 3,
+               "textContent": "\n",
+               "id": 40
+              },
+              {
+               "type": 2,
+               "tagName": "button",
+               "attributes": {
+                "id": "next",
+                "type": "button"
+               },
+               "childNodes": [
+                {
+                 "type": 3,
+                 "textContent": "Next step",
+                 "id": 42
+                }
+               ],
+               "id": 41
+              }
+             ],
+             "id": 35
+            }
+           ],
+           "id": 31
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 43
+          },
+          {
+           "type": 2,
+           "tagName": "section",
+           "attributes": {
+            "id": "timeline"
+           },
+           "childNodes": [
+            {
+             "type": 2,
+             "tagName": "h2",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Timeline",
+               "id": 46
+              }
+             ],
+             "id": 45
+            },
+            {
+             "type": 2,
+             "tagName": "p",
+             "attributes": {
+              "id": "step"
+             },
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Step 1 of 3",
+               "id": 48
+              }
+             ],
+             "id": 47
+            },
+            {
+             "type": 2,
+             "tagName": "p",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Script runs: ",
+               "id": 50
+              },
+              {
+               "type": 2,
+               "tagName": "span",
+               "attributes": {
+                "id": "runs"
+               },
+               "childNodes": [
+                {
+                 "type": 3,
+                 "textContent": "1",
+                 "id": 52
+                }
+               ],
+               "id": 51
+              }
+             ],
+             "id": 49
+            },
+            {
+             "type": 3,
+             "textContent": "\n",
+             "id": 53
+            },
+            {
+             "type": 2,
+             "tagName": "canvas",
+             "attributes": {
+              "id": "chart",
+              "width": "240",
+              "height": "80",
+              "rr_dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPAAAABQCAYAAAAnSfh8AAACzElEQVR4AezT203EMBBA0YUeKIHKqIvKKIEiQMpXviIncewZz0ECrbR5eM5w319+CBBIKyDgtKtzcAKvl4D9FxBILCDgxMtzdAKVA7Z9AukFBJx+hQaoLCDgyts3e3oBAadfoQEqCwi45vZNvYiAgBdZpDFqCgi45t5NvYiAgBdZpDFqCgi45t4rT73U7AJeap2GqSYg4GobN+9SAgJeap2GqSYg4GobN+9SAicDXmp2wxBILyDg9Cs0QGUBAVfevtnTCwg4/QoNUFlAwM3bdyGBeAICjrcTJyLQLCDgZioXEognIOB4O3EiAs0CAm6mqnyh2aMKCDjqZpyLQIOAgBuQXEIgqoCAo27GuQg0CAi4AckllQVizy7g2PtxOgKHAgI+5PElgdgCAo69H6cjcCgg4EMeXxKILfBswLFndzoC6QUEnH6FBqgsIODK2zd7egEBp1+hASoLCPip7XsugQECAh6A7BUEnhIQ8FOynktggICAByB7BYGnBAT8lGzl55p9mICAh1F7EYH+AgLub+qJBIYJCHgYtRcR6C8g4P6mnlhZYPDsAh4M7nUEegoIuKemZxEYLCDgweBeR6CnQHPAn1+/fyv89sTzLAKzBZoDHnFQ7yBA4JyAgM95uZpAKAEBh1qHwxA4JyDgc16uJhBKQMBB1uEYBK4ICPiKmnsIBBEQcJBFOAaBKwICvqLmHgJBBAQcZBGVj2H26wICvm7nTgLTBQQ8fQUOQOC6gICv27mTwHQBAU9fgQNUFrg7u4DvCrqfwEQBAU/E92oCdwUEfFfQ/QQmCgh4Ir5XE7grkDngu7O7n0B6AQGnX6EBKgs0B/zz/fG2wm/lZZt9PYHmgNcb3UQE8gsIOOcOnZrAJiDgjcEfAjkFBJxzb05NYBMQ8MbgD4GcAgLOubfKpzb7TkDAOwwfCWQTEHC2jTkvgZ2AgHcYPhLIJvAPAAD//82D2d8AAAAGSURBVAMAiBvIoSwOdxMAAAAASUVORK5CYII="
+             },
+             "childNodes": [],
+             "id": 54
+            }
+           ],
+           "id": 44
+          },
+          {
+           "type": 3,
+           "textContent": "\n\n\n",
+           "id": 55
+          }
+         ],
+         "id": 18
+        }
+       ],
+       "id": 3
+      }
+     ],
+     "id": 1
+    },
+    "initialOffset": {
+     "left": 0,
+     "top": 0
+    }
+   },
+   "timestamp": 1797146107015
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 1,
+    "positions": [
+     {
+      "x": 40,
+      "y": 40,
+      "id": 21,
+      "timeOffset": 0
+     }
+    ]
+   },
+   "timestamp": 1797146107026
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 9,
+    "id": 54,
+    "type": 0,
+    "commands": [
+     {
+      "property": "clearRect",
+      "args": [
+       0,
+       0,
+       240,
+       80
+      ]
+     },
+     {
+      "property": "drawImage",
+      "args": [
+       {
+        "rr_type": "ImageBitmap",
+        "args": [
+         {
+          "rr_type": "Blob",
+          "data": [
+           {
+            "rr_type": "ArrayBuffer",
+            "base64": "iVBORw0KGgoAAAANSUhEUgAAAPAAAABQCAYAAAAnSfh8AAACzElEQVR4AezT203EMBBA0YUeKIHKqIvKKIEiQMpXviIncewZz0ECrbR5eM5w319+CBBIKyDgtKtzcAKvl4D9FxBILCDgxMtzdAKVA7Z9AukFBJx+hQaoLCDgyts3e3oBAadfoQEqCwi45vZNvYiAgBdZpDFqCgi45t5NvYiAgBdZpDFqCgi45t4rT73U7AJeap2GqSYg4GobN+9SAgJeap2GqSYg4GobN+9SAicDXmp2wxBILyDg9Cs0QGUBAVfevtnTCwg4/QoNUFlAwM3bdyGBeAICjrcTJyLQLCDgZioXEognIOB4O3EiAs0CAm6mqnyh2aMKCDjqZpyLQIOAgBuQXEIgqoCAo27GuQg0CAi4AckllQVizy7g2PtxOgKHAgI+5PElgdgCAo69H6cjcCgg4EMeXxKILfBswLFndzoC6QUEnH6FBqgsIODK2zd7egEBp1+hASoLCPip7XsugQECAh6A7BUEnhIQ8FOynktggICAByB7BYGnBAT8lGzl55p9mICAh1F7EYH+AgLub+qJBIYJCHgYtRcR6C8g4P6mnlhZYPDsAh4M7nUEegoIuKemZxEYLCDgweBeR6CnQHPAn1+/fyv89sTzLAKzBZoDHnFQ7yBA4JyAgM95uZpAKAEBh1qHwxA4JyDgc16uJhBKQMBB1uEYBK4ICPiKmnsIBBEQcJBFOAaBKwICvqLmHgJBBAQcZBGVj2H26wICvm7nTgLTBQQ8fQUOQOC6gICv27mTwHQBAU9fgQNUFrg7u4DvCrqfwEQBAU/E92oCdwUEfFfQ/QQmCgh4Ir5XE7grkDngu7O7n0B6AQGnX6EBKgs0B/zz/fG2wm/lZZt9PYHmgNcb3UQE8gsIOOcOnZrAJiDgjcEfAjkFBJxzb05NYBMQ8MbgD4GcAgLOubfKpzb7TkDAOwwfCWQTEHC2jTkvgZ2AgHcYPhLIJvAPAAD//82D2d8AAAAGSURBVAMAiBvIoSwOdxMAAAAASUVORK5CYII="
+           }
+          ],
+          "type": "image/png"
+         }
+        ]
+       },
+       0,
+       0
+      ]
+     }
+    ]
+   },
+   "timestamp": 1797146107029
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 1,
+    "positions": [
+     {
+      "x": 115,
+      "y": 89,
+      "id": 25,
+      "timeOffset": -450
+     },
+     {
+      "x": 340,
+      "y": 238,
+      "id": 25,
+      "timeOffset": -400
+     },
+     {
+      "x": 565,
+      "y": 387,
+      "id": 25,
+      "timeOffset": -350
+     },
+     {
+      "x": 572,
+      "y": 451,
+      "id": 31,
+      "timeOffset": 0
+     }
+    ]
+   },
+   "timestamp": 1797146107525
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 2,
+    "type": 1,
+    "id": 41,
+    "x": 96.5,
+    "y": 557.1875
+   },
+   "timestamp": 1797146107646
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 2,
+    "type": 5,
+    "id": 41
+   },
+   "timestamp": 1797146107646
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 2,
+    "type": 0,
+    "id": 41,
+    "x": 96.5,
+    "y": 557.1875
+   },
+   "timestamp": 1797146107646
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 2,
+    "type": 2,
+    "id": 41,
+    "x": 96,
+    "y": 557,
+    "pointerType": 0
+   },
+   "timestamp": 1797146107646
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 0,
+    "texts": [],
+    "attributes": [],
+    "removes": [
+     {
+      "parentId": 47,
+      "id": 48
+     }
+    ],
+    "adds": [
+     {
+      "parentId": 47,
+      "nextId": null,
+      "node": {
+       "type": 3,
+       "textContent": "Step 2 of 3",
+       "id": 56
+      }
+     }
+    ]
+   },
+   "timestamp": 1797146107648
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 1,
+    "positions": [
+     {
+      "x": 368,
+      "y": 496,
+      "id": 35,
+      "timeOffset": -451
+     },
+     {
+      "x": 164,
+      "y": 542,
+      "id": 35,
+      "timeOffset": -401
+     }
+    ]
+   },
+   "timestamp": 1797146108026
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 9,
+    "id": 54,
+    "type": 0,
+    "commands": [
+     {
+      "property": "clearRect",
+      "args": [
+       0,
+       0,
+       240,
+       80
+      ]
+     },
+     {
+      "property": "drawImage",
+      "args": [
+       {
+        "rr_type": "ImageBitmap",
+        "args": [
+         {
+          "rr_type": "Blob",
+          "data": [
+           {
+            "rr_type": "ArrayBuffer",
+            "base64": "iVBORw0KGgoAAAANSUhEUgAAAPAAAABQCAYAAAAnSfh8AAAC5UlEQVR4AezcwW3cMBBA0bV7cAmuzHW5MpfgImzsnnQRQEkUOcN5ARIEsCRy3uRf8/7wiwCBtAICTrs6FyfweAjYvwICiQUEnHh5rk6gcsC2TyC9gIDTr9AAlQUEXHn7Zk8vIOD0KzRAZQEB19y+qRcREPAiizRGTQEB19y7qRcREPAiizRGTQEB19x75amXml3AS63TMNUEBFxt4+ZdSkDAS63TMNUEBFxt4+ZdSuBgwEvNbhgC6QUEnH6FBqgsIODK2zd7egEBp1+hASoLCLh5+x4kEE9AwPF24kYEmgUE3EzlQQLxBAQcbyduRKBZQMDNVJUfNHtUAQFH3Yx7EWgQEHADkkcIRBUQcNTNuBeBBgEBNyB5pLJA7NkFfHE/n1+/fyv8vsjg9UkCAp4E71gCPQQE3EPRNwhMEhDwJHjHEughcG/APW7oGwQI7AoIeJfGDwjEFxBw/B25IYFdAQHv0vgBgfgCAr5rR75LYICAgAcgO4LAXQICvkvWdwkMEBDwAGRHELhLQMB3yVb+rtmHCQh4GLWDCPQXEHB/U18kMExAwMOoHUSgv4CA+5v6YmWBwbMLeDC44wj0FBBwT03fIjBYQMCDwR1HoKdAc8Ar/L9Pzxl64vkWgdkCzQGPuKgzCBA4JiDgY16eJhBKQMCh1uEyBI4JCPiYl6cJhBIQcJB1uAaBMwICPqPmHQJBBAQcZBGuQeCMgIDPqHmHQBABAQdZROVrmP28gIDP23mTwHQBAU9fgQsQOC8g4PN23iQwXUDA01fgApUFrs4u4KuC3icwUUDAE/EdTeCqgICvCnqfwEQBAU/EdzSBqwKZA746u/cJpBcQcPoVGqCyQHPAP98fbyv87r3sFUyeM/R28b0xAs0Bj7mOUwgQOCIg4CNacZ51EwIvAQG/GPxBIKeAgHPuza0JvAQE/GLwB4GcAgLOubfKtzb7RkDAGwx/JZBNQMDZNua+BDYCAt5g+CuBbAL/AAAA//8DFljbAAAABklEQVQDAJ9zkLC/1nUDAAAAAElFTkSuQmCC"
+           }
+          ],
+          "type": "image/png"
+         }
+        ]
+       },
+       0,
+       0
+      ]
+     }
+    ]
+   },
+   "timestamp": 1797146108028
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 3,
+    "id": 1,
+    "x": 0,
+    "y": 260
+   },
+   "timestamp": 1797146108475
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 1,
+    "positions": [
+     {
+      "x": 96,
+      "y": 513,
+      "id": 44,
+      "timeOffset": 0
+     }
+    ]
+   },
+   "timestamp": 1797146108875
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 2,
+    "type": 1,
+    "id": 41,
+    "x": 96.5,
+    "y": 297.1875
+   },
+   "timestamp": 1797146108961
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 2,
+    "type": 0,
+    "id": 41,
+    "x": 96.5,
+    "y": 297.1875
+   },
+   "timestamp": 1797146108961
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 2,
+    "type": 2,
+    "id": 41,
+    "x": 96,
+    "y": 297,
+    "pointerType": 0
+   },
+   "timestamp": 1797146108961
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 0,
+    "texts": [],
+    "attributes": [],
+    "removes": [
+     {
+      "parentId": 47,
+      "id": 56
+     }
+    ],
+    "adds": [
+     {
+      "parentId": 47,
+      "nextId": null,
+      "node": {
+       "type": 3,
+       "textContent": "Step 3 of 3",
+       "id": 57
+      }
+     }
+    ]
+   },
+   "timestamp": 1797146108961
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 9,
+    "id": 54,
+    "type": 0,
+    "commands": [
+     {
+      "property": "clearRect",
+      "args": [
+       0,
+       0,
+       240,
+       80
+      ]
+     },
+     {
+      "property": "drawImage",
+      "args": [
+       {
+        "rr_type": "ImageBitmap",
+        "args": [
+         {
+          "rr_type": "Blob",
+          "data": [
+           {
+            "rr_type": "ArrayBuffer",
+            "base64": "iVBORw0KGgoAAAANSUhEUgAAAPAAAABQCAYAAAAnSfh8AAAC80lEQVR4AezcwU0kMRBA0dnNgRCIjLiIjBAIAjRzmgMjudtuu8r1VmKFxHTb9Yp/5f/NPwIE0goIOO3qXJzA7SZgvwUEEgsIOPHyXJ1A5YBtn0B6AQGnX6EBKgsIuPL2zZ5eQMDpV2iAygICrrl9U28iIOBNFmmMmgICrrn3y6d+//j+2eHrcqjOAwTcCehxAisFBLxS39krBLY6U8BbrdMw1QQEXG3j5t1KQMBbrdMw1QQEXG3j5t1K4GDAW81uGALpBQScfoUGqCwg4MrbN3t6AQGnX6EBKgsIuHn7PkggnoCA4+3EjQg0Cwi4mcoHCcQTEHC8nbgRgWYBATdTVf6g2aMKCDjqZtyLQIOAgBuQfIRAVAEBR92MexFoEBBwA5KPVBaIPbuAO/ezw999us/QyeDxRQICXgTvWAIjBAQ8QtE7CCwSEPAieMcSGCFwbcAjbugdBAi8FBDwSxo/IBBfQMDxd+SGBF4KCPgljR8QiC8g4Kt25L0EJggIeAKyIwhcJSDgq2S9l8AEAQFPQHYEgasEBHyVbOX3mn2agICnUTuIwHgBAY839UYC0wQEPI3aQQTGCwh4vKk3VhaYPLuAJ4M7jsBIAQGP1PQuApMFBDwZ3HEERgo0B3z/u0k7fI3E8y4CqwWaA55xUWcQIHBMQMDHvHyaQCgBAYdah8sQOCYg4GNePk0glICAg6zDNQicERDwGTXPEAgiIOAgi3ANAmcEBHxGzTMEgggIOMgiKl/D7OcFBHzezpMElgsIePkKXIDAeQEBn7fzJIHlAgJevgIXqCzQO7uAewU9T2ChgIAX4juaQK+AgHsFPU9goYCAF+I7mkCvQOaAe2f3PIH0AgJOv0IDVBZoDvjr8+3fDl+jl72DyX0GLn//fo92Gf2+5oBHH+x9BAj0Cwi433DFG5xJ4CEg4AeD/wjkFBBwzr25NYGHgIAfDP4jkFNAwDn3VvnWZn8SEPAThm8JZBMQcLaNuS+BJwEBP2H4lkA2gV8AAAD//2H6EIwAAAAGSURBVAMAfUhYv3gCthYAAAAASUVORK5CYII="
+           }
+          ],
+          "type": "image/png"
+         }
+        ]
+       },
+       0,
+       0
+      ]
+     }
+    ]
+   },
+   "timestamp": 1797146109061
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 1,
+    "positions": [
+     {
+      "x": 96,
+      "y": 383,
+      "id": 31,
+      "timeOffset": -450
+     }
+    ]
+   },
+   "timestamp": 1797146109375
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 1,
+    "positions": [
+     {
+      "x": 120,
+      "y": 292,
+      "id": 41,
+      "timeOffset": -83
+     },
+     {
+      "x": 194,
+      "y": 279,
+      "id": 35,
+      "timeOffset": -33
+     }
+    ]
+   },
+   "timestamp": 1797146109875
+  },
+  {
+   "type": 3,
+   "data": {
+    "source": 1,
+    "positions": [
+     {
+      "x": 267,
+      "y": 265,
+      "id": 38,
+      "timeOffset": -483
+     }
+    ]
+   },
+   "timestamp": 1797146110375
+  },
+  {
+   "type": 4,
+   "data": {
+    "href": "https://version.imprint.invalid/index.html",
+    "width": 1280,
+    "height": 800
+   },
+   "timestamp": 1797146111119
+  },
+  {
+   "type": 2,
+   "data": {
+    "node": {
+     "type": 0,
+     "childNodes": [
+      {
+       "type": 1,
+       "name": "html",
+       "publicId": "",
+       "systemId": "",
+       "id": 2
+      },
+      {
+       "type": 2,
+       "tagName": "html",
+       "attributes": {
+        "lang": "en",
+        "rr_scrollTop": 260
+       },
+       "childNodes": [
+        {
+         "type": 2,
+         "tagName": "head",
+         "attributes": {},
+         "childNodes": [
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 5
+          },
+          {
+           "type": 2,
+           "tagName": "meta",
+           "attributes": {
+            "charset": "utf-8"
+           },
+           "childNodes": [],
+           "id": 6
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 7
+          },
+          {
+           "type": 2,
+           "tagName": "title",
+           "attributes": {},
+           "childNodes": [
+            {
+             "type": 3,
+             "textContent": "Launch plan",
+             "id": 9
+            }
+           ],
+           "id": 8
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 10
+          },
+          {
+           "type": 2,
+           "tagName": "link",
+           "attributes": {
+            "_cssText": "body { font-family: sans-serif; margin: 0px 2rem 2rem; }.top { display: flex; align-items: center; gap: 1rem; }h1 { color: rgb(119, 170, 51); }section { min-height: 320px; border-top: 1px solid rgb(221, 221, 221); }.card { padding: 1.5rem; background: url(\"https://version.imprint.invalid/img/stripe.svg\") left bottom repeat-x rgb(255, 255, 255); border: 1px solid rgb(204, 204, 204); }"
+           },
+           "childNodes": [],
+           "id": 11
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 12
+          },
+          {
+           "type": 2,
+           "tagName": "script",
+           "attributes": {
+            "src": "https://version.imprint.invalid/app.js",
+            "defer": ""
+           },
+           "childNodes": [],
+           "id": 13
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 14
+          },
+          {
+           "type": 2,
+           "tagName": "script",
+           "attributes": {
+            "type": "text/javascript"
+           },
+           "childNodes": [
+            {
+             "type": 3,
+             "textContent": "SCRIPT_PLACEHOLDER",
+             "id": 16
+            }
+           ],
+           "id": 15
+          }
+         ],
+         "id": 4
+        },
+        {
+         "type": 3,
+         "textContent": "\n",
+         "id": 17
+        },
+        {
+         "type": 2,
+         "tagName": "body",
+         "attributes": {},
+         "childNodes": [
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 19
+          },
+          {
+           "type": 2,
+           "tagName": "header",
+           "attributes": {
+            "class": "top"
+           },
+           "childNodes": [
+            {
+             "type": 2,
+             "tagName": "img",
+             "attributes": {
+              "id": "logo",
+              "src": "https://version.imprint.invalid/img/logo.svg",
+              "alt": "Logo",
+              "width": "48",
+              "height": "48"
+             },
+             "childNodes": [],
+             "id": 21
+            },
+            {
+             "type": 2,
+             "tagName": "h1",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Launch plan",
+               "id": 23
+              }
+             ],
+             "id": 22
+            }
+           ],
+           "id": 20
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 24
+          },
+          {
+           "type": 2,
+           "tagName": "section",
+           "attributes": {
+            "id": "overview"
+           },
+           "childNodes": [
+            {
+             "type": 2,
+             "tagName": "h2",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Overview",
+               "id": 27
+              }
+             ],
+             "id": 26
+            },
+            {
+             "type": 2,
+             "tagName": "p",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "The launch moves the product to general availability in three steps.",
+               "id": 29
+              }
+             ],
+             "id": 28
+            }
+           ],
+           "id": 25
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 30
+          },
+          {
+           "type": 2,
+           "tagName": "section",
+           "attributes": {
+            "id": "pricing"
+           },
+           "childNodes": [
+            {
+             "type": 2,
+             "tagName": "h2",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Pricing",
+               "id": 33
+              }
+             ],
+             "id": 32
+            },
+            {
+             "type": 3,
+             "textContent": "\n",
+             "id": 34
+            },
+            {
+             "type": 2,
+             "tagName": "div",
+             "attributes": {
+              "class": "card",
+              "id": "card"
+             },
+             "childNodes": [
+              {
+               "type": 2,
+               "tagName": "p",
+               "attributes": {},
+               "childNodes": [
+                {
+                 "type": 3,
+                 "textContent": "Total for the first year: ",
+                 "id": 37
+                },
+                {
+                 "type": 2,
+                 "tagName": "strong",
+                 "attributes": {
+                  "id": "total"
+                 },
+                 "childNodes": [
+                  {
+                   "type": 3,
+                   "textContent": "27,500 EUR",
+                   "id": 39
+                  }
+                 ],
+                 "id": 38
+                }
+               ],
+               "id": 36
+              },
+              {
+               "type": 3,
+               "textContent": "\n",
+               "id": 40
+              },
+              {
+               "type": 2,
+               "tagName": "button",
+               "attributes": {
+                "id": "next",
+                "type": "button"
+               },
+               "childNodes": [
+                {
+                 "type": 3,
+                 "textContent": "Next step",
+                 "id": 42
+                }
+               ],
+               "id": 41
+              }
+             ],
+             "id": 35
+            }
+           ],
+           "id": 31
+          },
+          {
+           "type": 3,
+           "textContent": "\n",
+           "id": 43
+          },
+          {
+           "type": 2,
+           "tagName": "section",
+           "attributes": {
+            "id": "timeline"
+           },
+           "childNodes": [
+            {
+             "type": 2,
+             "tagName": "h2",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Timeline",
+               "id": 46
+              }
+             ],
+             "id": 45
+            },
+            {
+             "type": 2,
+             "tagName": "p",
+             "attributes": {
+              "id": "step"
+             },
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Step 3 of 3",
+               "id": 57
+              }
+             ],
+             "id": 47
+            },
+            {
+             "type": 2,
+             "tagName": "p",
+             "attributes": {},
+             "childNodes": [
+              {
+               "type": 3,
+               "textContent": "Script runs: ",
+               "id": 50
+              },
+              {
+               "type": 2,
+               "tagName": "span",
+               "attributes": {
+                "id": "runs"
+               },
+               "childNodes": [
+                {
+                 "type": 3,
+                 "textContent": "1",
+                 "id": 52
+                }
+               ],
+               "id": 51
+              }
+             ],
+             "id": 49
+            },
+            {
+             "type": 3,
+             "textContent": "\n",
+             "id": 53
+            },
+            {
+             "type": 2,
+             "tagName": "canvas",
+             "attributes": {
+              "id": "chart",
+              "width": "240",
+              "height": "80",
+              "rr_dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPAAAABQCAYAAAAnSfh8AAAC80lEQVR4AezcwU0kMRBA0dnNgRCIjLiIjBAIAjRzmgMjudtuu8r1VmKFxHTb9Yp/5f/NPwIE0goIOO3qXJzA7SZgvwUEEgsIOPHyXJ1A5YBtn0B6AQGnX6EBKgsIuPL2zZ5eQMDpV2iAygICrrl9U28iIOBNFmmMmgICrrn3y6d+//j+2eHrcqjOAwTcCehxAisFBLxS39krBLY6U8BbrdMw1QQEXG3j5t1KQMBbrdMw1QQEXG3j5t1K4GDAW81uGALpBQScfoUGqCwg4MrbN3t6AQGnX6EBKgsIuHn7PkggnoCA4+3EjQg0Cwi4mcoHCcQTEHC8nbgRgWYBATdTVf6g2aMKCDjqZtyLQIOAgBuQfIRAVAEBR92MexFoEBBwA5KPVBaIPbuAO/ezw999us/QyeDxRQICXgTvWAIjBAQ8QtE7CCwSEPAieMcSGCFwbcAjbugdBAi8FBDwSxo/IBBfQMDxd+SGBF4KCPgljR8QiC8g4Kt25L0EJggIeAKyIwhcJSDgq2S9l8AEAQFPQHYEgasEBHyVbOX3mn2agICnUTuIwHgBAY839UYC0wQEPI3aQQTGCwh4vKk3VhaYPLuAJ4M7jsBIAQGP1PQuApMFBDwZ3HEERgo0B3z/u0k7fI3E8y4CqwWaA55xUWcQIHBMQMDHvHyaQCgBAYdah8sQOCYg4GNePk0glICAg6zDNQicERDwGTXPEAgiIOAgi3ANAmcEBHxGzTMEgggIOMgiKl/D7OcFBHzezpMElgsIePkKXIDAeQEBn7fzJIHlAgJevgIXqCzQO7uAewU9T2ChgIAX4juaQK+AgHsFPU9goYCAF+I7mkCvQOaAe2f3PIH0AgJOv0IDVBZoDvjr8+3fDl+jl72DyX0GLn//fo92Gf2+5oBHH+x9BAj0Cwi433DFG5xJ4CEg4AeD/wjkFBBwzr25NYGHgIAfDP4jkFNAwDn3VvnWZn8SEPAThm8JZBMQcLaNuS+BJwEBP2H4lkA2gV8AAAD//2H6EIwAAAAGSURBVAMAfUhYv3gCthYAAAAASUVORK5CYII="
+             },
+             "childNodes": [],
+             "id": 54
+            }
+           ],
+           "id": 44
+          },
+          {
+           "type": 3,
+           "textContent": "\n\n\n",
+           "id": 55
+          }
+         ],
+         "id": 18
+        }
+       ],
+       "id": 3
+      }
+     ],
+     "id": 1
+    },
+    "initialOffset": {
+     "left": 0,
+     "top": 260
+    }
+   },
+   "timestamp": 1797146111121
+  }
+ ],
+ "joined": 22,
+ "pointer": "total",
+ "ended": {
+  "scrollY": 260,
+  "step": "Step 3 of 3"
+ }
+}

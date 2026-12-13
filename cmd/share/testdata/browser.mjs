@@ -6,9 +6,11 @@
 //
 //   go build -o /tmp/imprint . &&
 //   node cmd/share/testdata/browser.mjs --relay /tmp/imprint --python .venv/bin/python \
-//     --playwright imprint/ui/node_modules/playwright-core [--chromium PATH] [--out DIR]
+//     --playwright imprint/ui/node_modules/playwright-core [--chromium PATH] [--out DIR] [--only presentations]
 //
 // It exits non-zero when a check fails and writes screenshots to --out.
+// Presentations (ADR 0418) are checked in present-checks.mjs, with its own
+// stand-in device; --only presentations runs those alone.
 
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -19,6 +21,8 @@ import {createRequire} from 'node:module';
 import {dirname, join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
+
+import {checkPresentations} from './present-checks.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const options = Object.fromEntries(
@@ -137,6 +141,8 @@ try {
     return {page, response, frame};
   }
 
+  // The Public link checks below, unless --only names another part.
+  const classic = !options.only;
   const context = await browser.newContext();
   const entryHeaders = {};
   context.on('response', async (response) => {
@@ -147,7 +153,7 @@ try {
   context.on('page', (page) => page.on('console', (message) => consoleLog.push(`${message.type()} ${message.text()}`)));
 
   // 1. The bundle vector: a multi-file page whose script fetches data.json.
-  {
+  if (classic) {
     const {page, response, frame} = await framed(context, 'page', 'index.html');
     const headers = response.headers();
     check('viewer CSP names the page origin',
@@ -177,7 +183,7 @@ try {
 
   // 2. The view vector: a document whose entry is .imprint-view.html and
   // whose last sealed chunk is a full one.
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'view', '.imprint-view.html');
     const text = (await frame.textContent('body')).replace(/\s+/g, ' ').trim();
     check('a full last chunk decrypts and the dotted entry is served', text.length > 20, text.slice(0, 120));
@@ -186,7 +192,7 @@ try {
   }
 
   // 3. What a page may try against the viewer and the visitor.
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'probe', 'index.html');
     page.on('popup', (popup) => popups.push(popup));
     await frame.waitForFunction(() => document.body.dataset.done === '1', null, {timeout: 15000});
@@ -209,7 +215,7 @@ try {
 
   // 4. After a visit, the page's own address opened in a tab of the same
   // browser: the service worker controls that origin now, and refuses.
-  {
+  if (classic) {
     const page = await context.newPage();
     const response = await page.goto(`${pageOrigin('page')}/index.html`);
     const text = (await page.textContent('body')).replace(/\s+/g, ' ').trim();
@@ -224,7 +230,7 @@ try {
   }
 
   // 5. Past its expiry, the page origin serves nothing and keeps nothing.
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'brief', 'index.html');
     await frame.waitForFunction(() => document.body.dataset.done === '1', null, {timeout: 15000});
     const before = await frame.evaluate(async () => (await fetch('data/info.json')).status);
@@ -239,7 +245,7 @@ try {
   }
 
   // 6. A link revoked after a visit: the viewer removes what that visit left.
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'revocable', 'index.html');
     const kept = await frame.evaluate(async () => caches.keys());
     await page.close();
@@ -260,7 +266,7 @@ try {
 
   // 7. A 404 comes from one device that lacks the page: the files the
   // visitor's other tabs of the link may be showing stay.
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'lacking', 'index.html');
     const kept = await frame.evaluate(async () => caches.keys());
     const {page: again, found} = await state(context, viewerURL('lacking'));
@@ -278,7 +284,7 @@ try {
   // 8. A link its relay's operator takes down after a visit: the viewer says
   // who ended it and removes what the visit left; removing the id brings the
   // link back (ADR 0414).
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'takedown', 'index.html');
     const kept = await frame.evaluate(async () => caches.keys());
     await page.close();
@@ -306,7 +312,7 @@ try {
 
   // 9. What goes wrong, as the visitor sees it.
   const randomID = 'aaaaaaaaaaaaaaaaaaaaaaaa';
-  for (const [name, url, want] of [
+  if (classic) for (const [name, url, want] of [
     ['a bundle with one bit flipped', viewerURL('tampered'), 'decrypt'],
     ['a bundle cut at a chunk boundary', viewerURL('truncated'), 'decrypt'],
     ['a wrong key', viewerURL('page', links.probe.key), 'decrypt'],
@@ -324,7 +330,7 @@ try {
   }
 
   // 10. The page origin alone shows nothing.
-  {
+  if (classic) {
     const page = await context.newPage();
     const fresh = await browser.newContext();
     const other = await fresh.newPage();
@@ -338,7 +344,7 @@ try {
   }
 
   // 11. A browser without service workers is told so.
-  {
+  if (classic) {
     const blocked = await browser.newContext({serviceWorkers: 'block'});
     const {page, found} = await state(blocked, viewerURL('page'), {framed: false});
     check('no service workers: browser', found.state === 'browser', `${found.state}: ${found.text || ''}`);
@@ -346,6 +352,11 @@ try {
     await blocked.close();
   }
   await context.close();
+
+  // 12. Presentations, with their own device and link.
+  if (!options.only || options.only === 'presentations') {
+    await checkPresentations({browser, port, host, check, waitFor, out, status});
+  }
 } catch (error) {
   check('the run', false, error.stack || String(error));
 } finally {
