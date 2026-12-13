@@ -24,7 +24,7 @@
       'It needs service workers and the Web Crypto API, which some private windows turn off. ' +
       'Try a regular window or another browser.'],
     offline: ['The person who shared this is offline',
-      'Their devices show this page only while one of them is online. Try again later.'],
+      'Their devices show this page only while one of them is online. It opens here by itself when one is.'],
     gone: ['This link has expired or was revoked', 'Ask the person who shared it for a new link.'],
     takendown: ['This link was taken down by the relay\'s operator',
       'The people who run the service that carries Public links removed it, usually after a report.'],
@@ -64,6 +64,20 @@
     body.textContent = text;
     box.append(heading, body);
     stage.replaceChildren(box);
+  }
+
+  // opening shows the first screen again, once a device has answered.
+  function opening() {
+    const box = document.createElement('div');
+    box.className = 'state';
+    box.setAttribute('role', 'status');
+    const heading = document.createElement('h1');
+    heading.textContent = 'Opening the shared page…';
+    const body = document.createElement('p');
+    body.textContent = 'It is decrypted here, in your browser.';
+    box.append(heading, body);
+    stage.replaceChildren(box);
+    bar = null;
   }
 
   function progress(received, total) {
@@ -620,6 +634,29 @@
     }, () => {});
   }
 
+  // How long the offline screen waits between asks, about: tests set
+  // self.__imprintShareRetry to a shorter one before the viewer runs.
+  const OFFLINE_RETRY = 30000;
+  const OFFLINE_LIMIT = 7 * 24 * 60 * 60 * 1000;
+
+  async function fetchBundle() {
+    try {
+      return await fetch('/bundle', {cache: 'no-store', credentials: 'omit'});
+    } catch {
+      return null;
+    }
+  }
+
+  // pause waits about the retry time, with jitter so visitors of a link do
+  // not ask together, and while the tab is hidden, until it shows again.
+  async function pause() {
+    const base = Number(self.__imprintShareRetry) >= 200 ? Number(self.__imprintShareRetry) : OFFLINE_RETRY;
+    await new Promise((done) => setTimeout(done, base * (0.75 + Math.random() * 0.5)));
+    while (document.hidden) {
+      await new Promise((done) => document.addEventListener('visibilitychange', done, {once: true}));
+    }
+  }
+
   async function main() {
     const host = location.hostname;
     const label = host.split('.')[0];
@@ -635,12 +672,24 @@
     } catch {
       return show('browser');
     }
-    let response;
-    try {
-      response = await fetch('/bundle', {cache: 'no-store', credentials: 'omit'});
-    } catch {
-      return show('failed');
+    let response = await fetchBundle();
+    if (!response) return show('failed');
+    // While no device of the person is online, ask again now and then: a
+    // device that comes back announces its links within seconds. A link
+    // lives 7 days at most, so a visit waits no longer than that.
+    const since = Date.now();
+    let waited = false;
+    while (response === null || response.status === 503) {
+      if (response) {
+        show('offline');
+        waited = true;
+        if (response.body) response.body.cancel().catch(() => {});
+      }
+      if (Date.now() - since > OFFLINE_LIMIT) return;
+      await pause();
+      response = await fetchBundle();
     }
+    if (waited) opening();
     // Only 410 says the link is over: a 404 comes from one device that lacks
     // the page, and the visitor's other tabs of the link may be showing it.
     if (response.status === 410) forget(origin);

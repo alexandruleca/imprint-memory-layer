@@ -13,6 +13,7 @@
 // stand-in device; --only presentations runs those alone.
 
 import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {get} from 'node:http';
 import {mkdirSync, renameSync, utimesSync, writeFileSync} from 'node:fs';
@@ -23,6 +24,7 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
 import {checkPresentations} from './present-checks.mjs';
+import {Device} from './present-device.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const options = Object.fromEntries(
@@ -351,9 +353,40 @@ try {
     await page.screenshot({path: join(out, 'state-browser.png')});
     await blocked.close();
   }
+  // 12. A link whose devices are all offline: the viewer asks again by
+  // itself (every half second here, about every 30 s for visitors) and
+  // opens the page once a device comes back and announces it.
+  if (classic) {
+    const secret = (label) => createHash('sha256').update(`imprint share browser test: ${label}`).digest();
+    const late = new Device({linkKey: secret('late key'), proof: secret('late proof'), title: 'Back online',
+      files: {'index.html': {type: 'text/html', text: '<!doctype html><meta charset="utf-8"><h1 id="late">Back online</h1>\n'}},
+      expiresAt: Math.floor(Date.now() / 1000) + 3600});
+    const patient = await browser.newContext();
+    await patient.addInitScript(() => {
+      self.__imprintShareRetry = 500;
+    });
+    const page = await patient.newPage();
+    await page.goto(`http://${late.id}.${host}/#${secret('late key').toString('base64url')}`);
+    const before = await page.waitForFunction(() => {
+      const box = document.querySelector('.state[data-state]');
+      return box && {state: box.dataset.state, text: box.textContent.replace(/\s+/g, ' ').trim()};
+    }, null, {timeout: 15000}).then((handle) => handle.jsonValue());
+    await page.screenshot({path: join(out, 'state-offline-waiting.png')});
+    await page.waitForTimeout(1500);
+    await late.announce(`ws://127.0.0.1:${port}/_share`);
+    const opened = await waitFor('the page once its device is back', async () =>
+      page.frames().find((f) => f.url() === `http://${late.id}-p.${host}/index.html`), 15000).catch(() => null);
+    const text = opened ? await opened.textContent('#late').catch(() => null) : null;
+    check('an offline link opens by itself once a device comes back',
+      before.state === 'offline' && /opens here by itself/.test(before.text) && text === 'Back online',
+      `${before.state}: ${before.text}; then ${text}`);
+    await patient.close();
+    late.socket.close();
+  }
+
   await context.close();
 
-  // 12. Presentations, with their own device and link.
+  // 13. Presentations, with their own device and link.
   if (!options.only || options.only === 'presentations') {
     await checkPresentations({browser, port, host, check, waitFor, out, status});
   }
