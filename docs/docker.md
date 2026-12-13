@@ -285,6 +285,8 @@ It forwards each visitor's encrypted request to the sharing person's device and 
 5. **Start the relay with `--public-links examplelinks.net`** and the access flag; `/health` then reports `"public_links": "examplelinks.net"` and `"public_links_access": "token"` (or `"open"`), and devices that sync through the relay, with a token it lists when it asks for one, offer Public links.
    Devices connect to `/_share` on the relay's usual address, so the sync host's proxy needs nothing new.
 6. **Stream responses through the proxy**: a Version can be up to 64 MiB, a visitor's request waits up to two minutes for a device, and buffering a whole response first delays every visitor.
+7. **Pass WebSockets on the share host too**: visitors follow a Presentation of a link over a WebSocket at `/.imprint/present` on its name ([ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md)).
+   `--presentation-visitors N` sets how many may follow one Presentation, 50 by default; see [Sync](sync.md) for its other limits.
 
 **Taking a link down.** When someone reports a link, take its id, the first label of its address (`<id>` in `https://<id>.examplelinks.net/#…`, or `<id>-p` from the page's own address), and add it to a block list the relay reads with `--public-links-block` ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)):
 
@@ -336,6 +338,8 @@ server {
         proxy_pass         http://127.0.0.1:8430;
         proxy_http_version 1.1;
         proxy_set_header   Host $host;
+        proxy_set_header   Upgrade $http_upgrade;   # Presentations' visitors
+        proxy_set_header   Connection $http_connection;
         proxy_buffering    off;
         proxy_read_timeout 180s;
     }
