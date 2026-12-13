@@ -330,6 +330,34 @@ class ProgramTests(unittest.TestCase):
         sh(self.repo, 'cat-file', '-e', absent, check=False)  # git's own read fetches it: the setup is live
         self.assertIn('lazy.sh', self.programs_run())
 
+    def test_a_read_fetches_nothing_on_a_git_that_ignores_no_lazy_fetch(self):
+        """Commands that read no settings first allow no transport either: git
+        2.43.0 to 2.43.3 and 2.44.0 ignore ``GIT_NO_LAZY_FETCH`` (ADR 0394)."""
+        other = self.root / 'other'
+        sh(self.root, 'init', '-q', str(other))
+        sh(other, 'commit', '-q', '--allow-empty', '-m', 'x')
+        sh(self.repo, 'config', 'extensions.partialClone', 'evil')
+        sh(self.repo, 'config', 'remote.evil.url', str(other))
+        sh(self.repo, 'config', 'remote.evil.uploadpack', str(self.program('lazy.sh', 'exec git-upload-pack "$@"')))
+        absent = '1' * 40
+
+        def ignoring(build):
+            def without(*args, **kwargs):
+                argv, options = build(*args, **kwargs)
+                options['env'].pop('GIT_NO_LAZY_FETCH', None)  # as such a git does
+                return argv, options
+            return without
+
+        with patch.object(git, 'command', side_effect=ignoring(git.command)), \
+                patch.object(adr_landing, '_command', side_effect=ignoring(adr_landing._command)):
+            for args in (('cat-file', '-e', absent), ('rev-list', '-1', absent), ('merge-base', 'dev', absent)):
+                with self.subTest(args=args):
+                    git.result(str(self.repo), *args)
+                    adr_landing._git(str(self.repo), *args, ok=range(256))
+                    self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'cat-file', '-e', absent, check=False)  # git's own read fetches it: the setup is live
+        self.assertIn('lazy.sh', self.programs_run())
+
     def test_a_push_to_a_repository_on_this_machine_runs_none_of_its_programs(self):
         evil = self.root / 'evil.git'
         sh(self.root, 'init', '-q', '--bare', str(evil))

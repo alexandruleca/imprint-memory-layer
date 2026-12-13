@@ -162,7 +162,7 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         if timeout <= 0:
             raise GitError('Local Git time budget expired')
         # A partial clone may otherwise fetch missing objects during a read.
-        env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
+        env = isolation.lazy_fetch_env(None)
     if (foreign := isolation.foreign_pack_option(args)) is not None:
         raise GitError(f'{path}: refusing {foreign!r}: only Imprint names the program at the other end '
                        'of a fetch or push')
