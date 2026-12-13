@@ -550,7 +550,7 @@
         label.className = 'name';
         label.textContent = who.name + (id === me ? ' (you)' : '');
         const state = document.createElement('span');
-        state.className = 'state';
+        state.className = 'doing';
         state.textContent = who.following ? 'following' : 'looking around';
         item.append(dot, label, state);
         return item;
