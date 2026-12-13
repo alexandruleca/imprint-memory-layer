@@ -23,7 +23,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from imprint import artifacts, config_schema
-from imprint.artifacts import bundle, links, share_provider
+from imprint.artifacts import bundle, links, share_provider, visitor_comments
 
 from test_artifacts import AGENT, DESCRIPTION
 from test_artifacts_share_provider import ProviderTestCase
@@ -31,6 +31,9 @@ from test_artifacts_share_provider import ProviderTestCase
 ROOT = Path(__file__).resolve().parents[1]
 GO = shutil.which('go')
 GIVEN = os.environ.get('IMPRINT_TEST_RELAY')
+# Why the relay's end-to-end tests are skipped, as the test runner's summary
+# lists it: they pass silently otherwise on a machine without Go.
+NO_RELAY = 'NO RELAY TO TEST: put Go on PATH, or set IMPRINT_TEST_RELAY to a built imprint binary'
 
 
 def free_port() -> int:
@@ -106,6 +109,20 @@ class RelayCase(ProviderTestCase):
         finally:
             connection.close()
 
+    def post_comment(self, link: str, body: str, headers: dict | None = None) -> tuple[int | None, bytes]:
+        """A visitor's viewer posting a sealed Comment to the link's address."""
+        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        try:
+            connection.request('POST', '/.imprint/comment', body=body.encode('ascii'), headers={
+                'Host': f'{link}.{self.host}', 'Content-Type': 'text/plain;charset=UTF-8',
+                'Sec-Fetch-Site': 'same-origin', **(headers or {})})
+            response = connection.getresponse()
+            return response.status, response.read()
+        except OSError:
+            return None, b''
+        finally:
+            connection.close()
+
     async def visit(self, link: str, want: int) -> bytes:
         """The viewer's request for a link's bundle, until the device
         answers it with ``want``."""
@@ -118,7 +135,7 @@ class RelayCase(ProviderTestCase):
 
 
 
-@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
 class RelayEndToEndTests(RelayCase):
     def access(self) -> list[str]:
         return ['--public-links-open']
@@ -158,13 +175,63 @@ class RelayEndToEndTests(RelayCase):
 
         self.run_async(scenario())
 
+    def test_a_visitors_comment_reaches_this_device_through_the_relay(self):
+        state = artifacts.create(title='Pricing page', description=DESCRIPTION, actor=AGENT,
+                                 files={'index.html': '<!DOCTYPE html><h1>Plans</h1>'})
+        created = links.create(state['id'])
+        key = bundle.unb64(urlsplit(created['url']).fragment)
+        stored = []
+
+        def heard(link, comment):
+            stored.append((link, comment))
+        visitor_comments.on_stored(heard)
+        self.addCleanup(visitor_comments.forget_listener, heard)
+
+        def sealed(**changes):
+            plain = {'text': 'The heading is too small.', 'name': 'Eek', 'visitor': 'eek-visitor-01',
+                     'version': created['version'], 'pin': {'type': 'element', 'path': 'h1:nth-of-type(1)',
+                                                            'x': 0.5, 'y': 0.5}, **changes}
+            return visitor_comments.seal(plain, key, created['link'])
+
+        async def scenario():
+            manager = asyncio.create_task(share_provider.manage(tick=0.1, views_every=0))
+            try:
+                sealed_bundle = await self.visit(created['link'], 200)
+                header, _ = bundle.unpack(bundle.open_sealed(sealed_bundle, key))
+                self.assertEqual(header['version'], created['version'])  # what the viewer names
+                status, body = await asyncio.to_thread(self.post_comment, created['link'], sealed())
+                self.assertEqual((status, json.loads(body)), (200, {'status': 'accepted'}))
+                status, body = await asyncio.to_thread(self.post_comment, created['link'], sealed(text='x' * 2001))
+                self.assertEqual(status, 422)
+                self.assertEqual(json.loads(body)['status'], 'refused')
+                self.assertIn('at most 2000 characters', json.loads(body)['reason'])
+                # Another site cannot have a visitor's browser post one; nobody answers for an unknown link.
+                status, _ = await asyncio.to_thread(self.post_comment, created['link'], sealed(),
+                                                    {'Sec-Fetch-Site': 'cross-site'})
+                self.assertEqual(status, 403)
+                status, _ = await asyncio.to_thread(self.post_comment, 'a' * 24, sealed())
+                self.assertEqual(status, 503)
+                await asyncio.to_thread(links.revoke, state['id'], created['link'])
+                status, body = await asyncio.to_thread(self.post_comment, created['link'], sealed(text='Later'))
+                self.assertEqual((status, json.loads(body)['reason']), (422, 'That Public link has ended'))
+            finally:
+                manager.cancel()
+                await asyncio.gather(manager, return_exceptions=True)
+
+        self.run_async(scenario())
+        [made] = artifacts.get(state['id'])['comments']
+        self.assertEqual((made['text'], made['author']), ('The heading is too small.', {
+            'kind': 'visitor', 'name': 'Eek', 'link': created['link'], 'visitor': 'eek-visitor-01'}))
+        self.assertEqual(stored, [(created['link'], made['id'])])
+        self.assertNotIn(b'The heading is too small', self.relay_log.read_bytes())
+
 
 TOKEN = 'q5Yv3Jx2mWnR8sKdT0bLhPzA7uEgC1oFiN4yVwX6eQ9'
 WRONG = 'Zk8_Ue2-Wq5Lr1Xc9Vb3Nm7Ah0Sd4Fg6Jh2Kl8Pt1Qy'
 BOB = 'M3n_B7v-C1x5Z9a2S6d0F4g8H3j7K1l5Q9w2E6r0Ty4'
 
 
-@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
 class TokenRelayEndToEndTests(RelayCase):
     """ADR 0413: the relay started with a tokens file."""
 
@@ -259,7 +326,7 @@ class TokenRelayEndToEndTests(RelayCase):
         return relay
 
 
-@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
 class BlockRelayEndToEndTests(RelayCase):
     """ADR 0414: the relay's operator takes a link down and puts it back."""
 
@@ -308,6 +375,11 @@ class BlockRelayEndToEndTests(RelayCase):
                 await self.taken_down(created['link'])
                 # The sharer's device still holds the link as live: it is not told.
                 self.assertIsNone((await asyncio.to_thread(artifacts.get, state['id']))['links'][0]['ended'])
+                # Nor does it get the link's visitors' Comments (ADR 0417).
+                comment = visitor_comments.seal({'text': 'Hi', 'name': 'Eek', 'visitor': 'eek-visitor-01',
+                                                 'version': created['version'], 'pin': None}, key, created['link'])
+                self.assertEqual((await asyncio.to_thread(self.post_comment, created['link'], comment))[0], 410)
+                self.assertEqual((await asyncio.to_thread(artifacts.get, state['id']))['comments'], [])
                 self.replace('# taken down\n')
                 sealed = await self.visit(created['link'], 200)
                 _, contents = bundle.unpack(bundle.open_sealed(sealed, key))
@@ -319,7 +391,7 @@ class BlockRelayEndToEndTests(RelayCase):
         self.run_async(scenario())
 
 
-@unittest.skipUnless(GO or GIVEN, 'building the relay needs Go')
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
 class RelayStartTests(unittest.TestCase):
     def test_public_links_without_an_access_rule_refuse_to_start(self):
         unknown = "is not a flag of the relay's"

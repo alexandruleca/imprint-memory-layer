@@ -136,6 +136,8 @@ export const TOURS: Tour[] = [
         body: "A card opens its latest Version. Its history lists every Version: open, compare, keep or restore one, and copy a link to it." },
       { target: "artifacts-comments", optional: true, title: "Comments",
         body: "Press Comment, click a spot in the Artifact and write what should change. The agent that made it reads your Comments; you resolve each one once a new Version addresses it." },
+      { target: "artifacts-present", optional: true, title: "Present",
+        body: "While a Public link is live, Present lets everyone with the link follow you in the page, with your pointer, as you talk on a call. Mark it with callouts, highlights and arrows, start Chapters, and press Stop when you are done." },
     ],
   },
   {

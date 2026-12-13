@@ -73,7 +73,7 @@ const steps = [
   },
   {
     n: 4, title: 'Memories arrive', machine: 'sam-workstation', src: receiveDone,
-    body: 'Memories travel with their vectors, so nothing is re-embedded on arrival, and facts come along. Everything is deduplicated, so running it again only adds what is new.',
+    body: 'Memories travel with their vectors, so a machine on the same embedding model re-embeds nothing on arrival, and facts come along. Everything is deduplicated, so running it again only adds what is new.',
     alt: 'Sync complete on sam-workstation: 4000 memories and 2 facts pulled into the new workspace from-alice',
   },
 ] as const;
@@ -99,7 +99,7 @@ const faqs = [
   },
   {
     q: 'Do both machines need the same embedding model?',
-    a: 'Yes. Vectors arrive precomputed, so both sides must use the same embedding profile. A mismatch is refused before anything is stored.',
+    a: 'No. Vectors arrive precomputed, and a machine on the same embedding profile stores them as they are. A machine on another profile, such as a Mac running models on MLX beside a Windows PC on llama.cpp, embeds each new memory it receives itself, so the first sync between them takes longer.',
   },
   {
     q: 'Do deletions sync?',

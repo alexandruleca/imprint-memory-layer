@@ -95,6 +95,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "The share token the operator of a relay your devices sync through gave you, as <relay host>/<token>: the relay's host as your devices pair with it (with its port, if it has one), a slash, then the token. A relay that serves Public links may let only the people it gave a token to share through it; this device then sends the token when it connects to answer for your links, but only to that relay, only over TLS (or to a relay on this computer, under localhost), and only when the relay asks for a token, so another relay you sync through never sees it. Share in the dashboard says when a token is missing or the relay refused it. Set it on each device that should answer for your links. It stays on this device: it is never synced and is shown only as its last four characters. Leave it empty for a relay open to every device.",
         "example": "\"sync.example.com/q5Yv3Jx2…\": the value your relay's operator sent you, when Share says the relay shares links only for holders of its tokens.",
     },
+    "share.presenter_name": {
+        "help": "The name visitors of a Public link see while you present it: on the label beside your pointer, and as the author of your Comments shown to them. The dashboard asks for it the first time you press Present and keeps it here. It is one line of at most 60 characters, and it is sent to everyone who follows the Presentation, so use the name you would give them in the meeting.",
+        "example": "\"Alex\": visitors then see \"Alex\" beside the pointer they follow.",
+    },
     # ── Chunking ─────────────────────────────────────────────────────────
     "chunker.overlap": {
         "help": "How many characters each chunk repeats from the end of the previous one, so text near a split is still found by search; it is limited to a third of the chunk size. More overlap helps recall at chunk edges but stores and embeds more duplicated text. The next index or refresh re-chunks and re-embeds affected sources; the workspace stays compatible.",

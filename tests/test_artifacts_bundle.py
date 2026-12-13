@@ -22,7 +22,7 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from imprint import artifacts, config, tasks
-from imprint.artifacts import bundle, store
+from imprint.artifacts import bundle, changes, store
 from imprint.artifacts.bundle import BundleError
 
 from test_artifacts import AGENT, DESCRIPTION, PNG, ArtifactsTestCase
@@ -57,6 +57,8 @@ VECTOR_KEY = hashlib.sha256(b'imprint share-bundle-v1 vector: key').digest()
 VECTOR_PROOF = hashlib.sha256(b'imprint share-bundle-v1 vector: proof').digest()
 VECTOR_PREFIX = hashlib.sha256(b'imprint share-bundle-v1 vector: nonce prefix').digest()[:8]
 VECTOR_EXPIRES = 1797638400
+# The vectors' Version id, so the header they pack is the same each time.
+VECTOR_VERSION = 'vt3stvect0r'
 VECTOR_TITLE = 'Pricing plans — test vector'
 VECTOR_ABOUT = ('A Public link bundle (ADR 0412) for checking a decryptor. key, proof and nonce_prefix are '
                 'base64url without padding, as in a link; bundle and each file are standard base64 with padding; '
@@ -100,6 +102,7 @@ def _packed_in_a_folder(title: str, files: dict, **given) -> bytes:
         for patcher in (patch.object(config, 'get_data_dir', return_value=Path(folder)),
                         patch.object(tasks.actors, '_device', return_value='device-a'),
                         patch.object(store, '_device', return_value='device-a'),
+                        patch.object(changes, 'draw_version_id', return_value=VECTOR_VERSION),
                         patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''})):
             stack.enter_context(patcher)
         state = artifacts.create(title=title, description=DESCRIPTION, files=files, actor=AGENT, **given)
@@ -182,8 +185,8 @@ class PackTests(ArtifactsTestCase):
         plain = bundle.pack(state, version, 'default', 1797638400)
         header, contents = bundle.unpack(bundle.open_sealed(bundle.seal(plain, KEY), KEY))
         self.assertEqual({k: v for k, v in header.items() if k != 'files'},
-                         {'format': 1, 'title': 'Pricing page', 'kind': 'page', 'number': 1, 'entry': 'index.html',
-                          'expires_at': 1797638400})
+                         {'format': 1, 'title': 'Pricing page', 'kind': 'page', 'number': 1,
+                          'version': version['id'], 'entry': 'index.html', 'expires_at': 1797638400})
         self.assertEqual([f['path'] for f in header['files']], [f['path'] for f in version['files']])
         self.assertEqual(list(contents), [f['path'] for f in version['files']])
         for entry in header['files']:

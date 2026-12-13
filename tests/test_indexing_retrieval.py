@@ -372,12 +372,49 @@ class StorageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unversioned'):
             vs._ensure_collection()
 
-    def test_precomputed_vectors_require_same_profile(self):
-        record = {**self.records(['synced content'])[0], 'vector': [1., 0., 0.]}
-        with self.assertRaisesRegex(ValueError, 'profile mismatch'):
-            vs.store_batch_precomputed([record])
-        record['embedding_identity'] = config.embedding_identity()
-        self.assertEqual(vs.store_batch_precomputed([record]), (1, 0, 0))
+    def stored_vectors(self):
+        rows, _ = self.client.scroll(config.collection_name(), with_payload=['_mid', 'content'], with_vectors=True)
+        return {row.payload['content']: (row.payload['_mid'], row.vector['dense']) for row in rows}
+
+    def test_a_vector_from_another_embedding_profile_is_embedded_here(self):
+        # An Apple Silicon device on MLX and a llama.cpp device have different
+        # embedding identities; their memories still reach each other (ADR 0421).
+        same, foreign, legacy, absent = self.records(['same profile', 'mlx profile', 'no identity', 'no vector'])
+        same.update(vector=[0., 0., 1.], embedding_identity=config.embedding_identity())
+        foreign.update(vector=[0.5] * 768, embedding_identity='mlx-profile')
+        legacy.update(vector=[0., 1., 0.])
+        absent.update(embedding_identity='mlx-profile')
+        with patch('imprint.embeddings.embed_documents_batch',
+                   side_effect=lambda texts: [[1., 0., 0.] for _ in texts]) as encode:
+            self.assertEqual(vs.store_batch_precomputed([same, foreign, legacy, absent]), (4, 0, 0))
+        self.assertEqual(sorted(encode.call_args.args[0]), ['mlx profile', 'no identity', 'no vector'])
+        stored = self.stored_vectors()
+        self.assertEqual(stored['same profile'][1], [0., 0., 1.])
+        for content in ('mlx profile', 'no identity', 'no vector'):
+            self.assertEqual(stored[content][1], [1., 0., 0.])
+        for record in (same, foreign, legacy, absent):
+            self.assertEqual(stored[record['content']][0],
+                             vs._make_id(record['content'], 'project', 'project/app.py', record['chunk_index']))
+
+    def test_a_vector_from_this_profile_must_still_fit_it(self):
+        record = {**self.records(['synced content'])[0], 'embedding_identity': config.embedding_identity()}
+        for vector in ([1., 0.], [1., float('nan'), 0.], None, 'not a vector'):
+            with self.subTest(vector=vector), patch('imprint.embeddings.embed_documents_batch') as encode:
+                with self.assertRaisesRegex(ValueError, 'configured dimension'):
+                    vs.store_batch_precomputed([{**record, 'vector': vector}])
+                encode.assert_not_called()
+        self.assertEqual(self.contents(), [])
+
+    def test_a_memory_held_here_is_not_embedded_again_whatever_its_profile(self):
+        mid = vs.store('A durable note', project='project', source='manual')
+        before = self.stored_vectors()['A durable note']
+        received = {**self.received(mid, tags={'domain': ['auth']}, type='decision', tagged_at=2000.0),
+                    'vector': [0.5] * 768, 'embedding_identity': 'mlx-profile'}
+        with patch('imprint.embeddings.embed_documents_batch') as encode:
+            self.assertEqual(vs.store_batch_precomputed([received]), (0, 1, 0))
+        encode.assert_not_called()
+        self.assertEqual(self.stored_vectors()['A durable note'], before)
+        self.assertEqual(self.classification(mid)['type'], 'decision')
 
     def test_sync_preserves_note_identity_and_rejects_unrelated_ids(self):
         mid = vs.store('A durable note', project='project', source='manual')
@@ -511,18 +548,16 @@ class StorageTests(unittest.TestCase):
         # whichever chunk came first, so when the new one did, every HEAD
         # check matched and the old text stayed searchable (T-q2fcw).
         from imprint import cli_ingest_url, extractors, source_snapshots
-        delete = self.client.delete
+        prune = vs._forget_and_delete
 
         def killed_before_pruning(*args, **kwargs):
-            if isinstance(kwargs.get('points_selector'), models.FilterSelector):
-                raise RuntimeError('killed before pruning')
-            return delete(*args, **kwargs)
+            raise RuntimeError('killed before pruning')
 
         def ingest(url, text, etag, interrupted=False):
             doc = extractors.ExtractedDoc(text=text, metadata={'etag': etag})
             with patch.object(cli_ingest_url.url_ext, 'fetch', return_value=[doc]) as fetch, \
                  patch.object(cli_ingest_url.url_ext, 'head_check', return_value={'etag': etag}), \
-                 patch.object(self.client, 'delete', side_effect=killed_before_pruning if interrupted else delete):
+                 patch.object(vs, '_forget_and_delete', side_effect=killed_before_pruning if interrupted else prune):
                 return cli_ingest_url.ingest_one(url, 'web', vs.get_url_sources())[1], fetch.called
 
         scroll = vs._scroll_all

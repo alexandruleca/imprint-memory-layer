@@ -3,8 +3,8 @@
 // the page's requests for its own files from the Cache Storage the bootstrap
 // filled, with the Artifact origin's policy, so pages that load or fetch
 // their own files work as they do on the dashboard. The page itself and the
-// bootstrap's script come from the relay; requests to other origins go out
-// as the page's policy allows.
+// bootstrap's script come from the relay, as do the replica's files of a
+// Presentation; requests to other origins go out as the page's policy allows.
 //
 // The page opens only in its viewer's frame: a navigation of any other kind,
 // such as the page's address opened in a tab, gets a refusal, never the page
@@ -16,7 +16,11 @@ const MANIFEST = '/.imprint/manifest';
 const CDNS = 'https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com ' +
   'https://fonts.googleapis.com https://fonts.gstatic.com';
 const MEDIA = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
-const RELAY_PATHS = new Set(['/', '/.imprint/bootstrap.js']);
+// The relay's own files: the bootstrap, and the replica of a Presentation
+// (ADR 0418), which reads the files from the cache itself.
+const RELAY_PATHS = new Set(['/', '/.imprint/bootstrap.js', '/.imprint/replica', '/.imprint/replica.js',
+  '/.imprint/present.js', '/.imprint/rrweb-replay.js', '/.imprint/rrweb-replay.css']);
+RELAY_PATHS.add('/.imprint/pin.js'); // the pin tool the bootstrap adds to the entry (ADR 0417)
 
 const LABEL = self.location.hostname.split('.')[0];
 const VIEWER = self.location.protocol + '//' + LABEL.replace(/-p$/, '') +

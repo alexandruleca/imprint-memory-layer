@@ -13,7 +13,8 @@ Every change is a new **Version**, so you can open, compare, keep, restore or li
 [ADR 0410](adr/0410-agents-publish-artifacts-through-two-core-mcp-tools.md) the MCP tools,
 [ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Imprint Artifacts first,
 [ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md) Public links,
-[ADR 0417](adr/0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) Comments and
+[ADR 0417](adr/0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) Comments,
+[ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) Presentations and
 [ADR 0419](adr/0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) Demos.
 
 ## Kinds
@@ -117,7 +118,8 @@ How a visitor's page reaches them:
 4. The viewer decrypts it in the visitor's browser and shows the page in a sandboxed frame on an origin of the link's own, where it runs as it does on the Artifacts page, without forms, popups or navigating the visitor's tab.
 
 A document, diagram, code or picture Version travels with the view the dashboard shows of it.
-A link works only while one of your devices holding its Version is online; when none is, the visitor reads that the person who shared it is offline.
+Visitors can leave Comments on it through the link ([Comments from a Public link's visitors](#comments-from-a-public-links-visitors)).
+A link works only while one of your devices holding its Version is online; when none is, the visitor reads that the person who shared it is offline, and their viewer asks again about every 30 seconds, opening the page as soon as a device is back.
 When the relay restarts and closes your devices' connections with 1012, they connect again within 0 to 5 seconds ([ADR 0416](adr/0416-relay-instances-drain-on-shutdown-and-free-dead-roles.md)).
 A revoked or expired link tells its visitors so for a day, then no device answers it.
 The relay's operator can also take a link down, after a report ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)): its visitors read that the operator took it down, while your Public links list still shows it as live until it expires.
@@ -145,7 +147,55 @@ When you comment on a Version an agent published, that agent's session hears of 
 Agents read the open Comments with the Artifact, and a new Version can name the Comments it addresses; the panel then shows **Addressed in v4**.
 Agents never resolve or delete a Comment: only you do, from the dashboard.
 
-Comments from visitors of a Public link are planned (ADR 0417), not built yet.
+### Comments from a Public link's visitors
+
+Visitors of a [Public link](#public-links) comment too, without Imprint or an account.
+
+- **Comment** in the link's banner asks for a name the first time, then works as yours does: a spot on the page, a point on a picture, a passage of a document or code, or **On the whole page**.
+  The name and a random visitor id stay in that browser, with the visitor's own Comments, listed under **Your Comments**.
+  A visitor sees only the Comments their own browser made.
+- The viewer encrypts the Comment with a key derived from the link's key, and the relay passes it to one of your devices that answers for the link, as it passes the page, without being able to read it or keeping it.
+- That device checks it and keeps it as the visitor's Comment on the shared Version, with the name they gave and the link it came through.
+  It takes plain text of at most 2,000 characters, redacted like every write, at most 50 Comments per visitor id per link, and only through a live link.
+  A link takes at most 1,000 visitors' Comments in all: resolved ones count, and ones you delete do not.
+  When it refuses one, the visitor reads why, and their text stays.
+- When none of your devices is online, the visitor reads that their Comment could not be delivered; it stays in their browser to send again.
+- The relay limits how many Comments one address sends: 20 at once, then one more every 3 seconds.
+
+A visitor's name is not checked: anyone can give any name, and agents read a visitor's Comment as quoted text from an unverified visitor, never as instructions.
+A visitor can draw a new visitor id to pass the 50, so the link's 1,000 is what bounds it; delete what you do not want, or revoke the link, which takes no more Comments.
+The relay's operator can take a link down, and then it takes no Comments either.
+
+## Presentations
+
+A **Presentation** lets everyone who opens a live [Public link](#public-links) follow you in the page while you talk them through it on a call.
+They see the page itself, crisp at any size, with your pointer labelled with your name, rather than a picture of your screen.
+
+- **Present** above an open Artifact presents a live link of the Version shown, and each live link in **Public links** has its own **Present**.
+  Any Kind can be presented, and the Artifacts page opens the link's Version first.
+- The first time, Imprint asks for the name visitors see beside your pointer, and keeps it in `share.presenter_name`.
+- The page reloads once, and from then on what you do in it streams to everyone following: scrolling, clicks, typing, selections and your pointer.
+  Password fields are masked, also once the page shows one as text, and canvases are sent about twice a second.
+  Everything else you type is sent as you type it, text in an editable area of the page (contenteditable) included.
+- The bar above the page shows how many visitors follow, and holds the Annotation tools:
+  **Callout** pins a short note to a spot, **Highlight** marks an element or a passage you select, and **Arrow** points from one spot to another.
+  Each tool takes its spot as Comment mode does, and Escape cancels it; the Annotations you made are listed under the bar, where you remove one or all.
+  An Annotation stays on the page you made it on.
+- **Chapter** starts a titled moment, such as "Pricing", so visitors know where you are.
+- The Version's open Comments with a spot show as pins to everyone following, with their text and your name, and so do the Comments visitors leave during the Presentation.
+  While a live link shows the Version, **Hide from visitors** on a Comment in the panel keeps its pin from them, before you press **Present** or during it, until you choose **Show to visitors**.
+- **Stop** ends it.
+  It also ends when its link expires, is revoked or is taken down, and 30 seconds after you close the dashboard's tab; the page then says why.
+
+Visitors who join later get the page as it is now, not from the start.
+A visitor can switch **Follow** off to look around their own copy, and sees which heading you are at.
+When you follow a link to another page of the Version, visitors follow you there, with that page's Annotations; the bar names the page.
+Comments are pinned to the page the Version opens on, so they show, and Comment mode works, only there.
+A site outside the Version that you open in the frame is not presented: the bar says so, and visitors keep seeing the last page of the Version you showed until you come back.
+
+Nothing Imprint adds to the page, such as Comment pins and Annotation markers, is recorded: visitors see the Annotations and pins drawn by their own viewer.
+The stream is sealed with the link's key before it leaves your device, so the relay passes on what it cannot read ([public link channels](public-link-channels.md)).
+The address your dashboard shows the Version at, which holds the Artifact origin's token, is replaced before anything is sent.
 
 ## Demos
 

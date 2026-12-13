@@ -243,6 +243,21 @@ def share_token(raw):
     return f"{host}/{token}"
 
 
+# What a display name leaves out: control characters and the marks that
+# reorder how text reads, as a visitor's name in imprint/artifacts/comments.py.
+_NAME_HIDDEN = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+PRESENTER_NAME_CHARS = 60
+
+
+def presenter_name(raw):
+    """Empty, or the name a Presentation shows its visitors (ADR 0418): one
+    line of at most 60 characters, whitespace collapsed."""
+    value = " ".join(_NAME_HIDDEN.sub(" ", str(raw)).split())
+    if len(value) > PRESENTER_NAME_CHARS:
+        raise ValueError(f"a presenter's name is at most {PRESENTER_NAME_CHARS} characters")
+    return value
+
+
 def embedding_dimensions(raw):
     return _bounded_integer(raw, 1, 65536)  # Qdrant's largest vector
 
@@ -466,6 +481,8 @@ SETTINGS: list[Setting] = [
             "Share token from your relay's operator, as <relay host>/<token>, which lets this device answer for "
             "Public links through that relay",
             secret=True),
+    Setting("share.presenter_name", "IMPRINT_SHARE_PRESENTER_NAME", "", presenter_name,
+            "Your name as visitors of a Public link see it while you present it, beside your pointer (ADR 0418)"),
 
     # ── Chunker ───────────────────────────────────────────────
     Setting("chunker.overlap",             "IMPRINT_CHUNK_OVERLAP",        400,   chunk_overlap, "Sliding overlap chars between chunks (0 to 1,000,000)"),

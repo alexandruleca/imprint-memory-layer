@@ -6,19 +6,25 @@
 //
 //   go build -o /tmp/imprint . &&
 //   node cmd/share/testdata/browser.mjs --relay /tmp/imprint --python .venv/bin/python \
-//     --playwright imprint/ui/node_modules/playwright-core [--chromium PATH] [--out DIR]
+//     --playwright imprint/ui/node_modules/playwright-core [--chromium PATH] [--out DIR] [--only presentations]
 //
 // It exits non-zero when a check fails and writes screenshots to --out.
+// Presentations (ADR 0418) are checked in present-checks.mjs, with its own
+// stand-in device; --only presentations runs those alone.
 
 import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {get} from 'node:http';
-import {mkdirSync, renameSync, utimesSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {createRequire} from 'node:module';
 import {dirname, join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
+
+import {checkPresentations} from './present-checks.mjs';
+import {Device} from './present-device.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const options = Object.fromEntries(
@@ -101,6 +107,16 @@ try {
   check('/health reports the share host', health.public_links === host, JSON.stringify(health));
 
   const provider = start(options.python, [join(here, 'provider.py'), `ws://127.0.0.1:${port}/_share`], 'provider');
+  // The visitor Comments the stand-in device received and answered (section 12).
+  const received = [];
+  createInterface({input: provider.stdout}).on('line', (text) => {
+    try {
+      const line = JSON.parse(text);
+      if (line.comment) received.push(line.comment);
+    } catch {
+      // the first line names the links
+    }
+  });
   const [line] = await Promise.race([
     once(createInterface({input: provider.stdout}), 'line'),
     once(provider, 'exit').then(([code]) => { throw new Error(`provider.py exited ${code}`); }),
@@ -137,6 +153,8 @@ try {
     return {page, response, frame};
   }
 
+  // The Public link checks below, unless --only names another part.
+  const classic = !options.only;
   const context = await browser.newContext();
   const entryHeaders = {};
   context.on('response', async (response) => {
@@ -147,7 +165,7 @@ try {
   context.on('page', (page) => page.on('console', (message) => consoleLog.push(`${message.type()} ${message.text()}`)));
 
   // 1. The bundle vector: a multi-file page whose script fetches data.json.
-  {
+  if (classic) {
     const {page, response, frame} = await framed(context, 'page', 'index.html');
     const headers = response.headers();
     check('viewer CSP names the page origin',
@@ -177,7 +195,7 @@ try {
 
   // 2. The view vector: a document whose entry is .imprint-view.html and
   // whose last sealed chunk is a full one.
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'view', '.imprint-view.html');
     const text = (await frame.textContent('body')).replace(/\s+/g, ' ').trim();
     check('a full last chunk decrypts and the dotted entry is served', text.length > 20, text.slice(0, 120));
@@ -186,7 +204,7 @@ try {
   }
 
   // 3. What a page may try against the viewer and the visitor.
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'probe', 'index.html');
     page.on('popup', (popup) => popups.push(popup));
     await frame.waitForFunction(() => document.body.dataset.done === '1', null, {timeout: 15000});
@@ -209,7 +227,7 @@ try {
 
   // 4. After a visit, the page's own address opened in a tab of the same
   // browser: the service worker controls that origin now, and refuses.
-  {
+  if (classic) {
     const page = await context.newPage();
     const response = await page.goto(`${pageOrigin('page')}/index.html`);
     const text = (await page.textContent('body')).replace(/\s+/g, ' ').trim();
@@ -224,7 +242,7 @@ try {
   }
 
   // 5. Past its expiry, the page origin serves nothing and keeps nothing.
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'brief', 'index.html');
     await frame.waitForFunction(() => document.body.dataset.done === '1', null, {timeout: 15000});
     const before = await frame.evaluate(async () => (await fetch('data/info.json')).status);
@@ -239,7 +257,7 @@ try {
   }
 
   // 6. A link revoked after a visit: the viewer removes what that visit left.
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'revocable', 'index.html');
     const kept = await frame.evaluate(async () => caches.keys());
     await page.close();
@@ -260,7 +278,7 @@ try {
 
   // 7. A 404 comes from one device that lacks the page: the files the
   // visitor's other tabs of the link may be showing stay.
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'lacking', 'index.html');
     const kept = await frame.evaluate(async () => caches.keys());
     const {page: again, found} = await state(context, viewerURL('lacking'));
@@ -278,7 +296,7 @@ try {
   // 8. A link its relay's operator takes down after a visit: the viewer says
   // who ended it and removes what the visit left; removing the id brings the
   // link back (ADR 0414).
-  {
+  if (classic) {
     const {page, frame} = await framed(context, 'takedown', 'index.html');
     const kept = await frame.evaluate(async () => caches.keys());
     await page.close();
@@ -306,7 +324,7 @@ try {
 
   // 9. What goes wrong, as the visitor sees it.
   const randomID = 'aaaaaaaaaaaaaaaaaaaaaaaa';
-  for (const [name, url, want] of [
+  if (classic) for (const [name, url, want] of [
     ['a bundle with one bit flipped', viewerURL('tampered'), 'decrypt'],
     ['a bundle cut at a chunk boundary', viewerURL('truncated'), 'decrypt'],
     ['a wrong key', viewerURL('page', links.probe.key), 'decrypt'],
@@ -324,7 +342,7 @@ try {
   }
 
   // 10. The page origin alone shows nothing.
-  {
+  if (classic) {
     const page = await context.newPage();
     const fresh = await browser.newContext();
     const other = await fresh.newPage();
@@ -338,14 +356,279 @@ try {
   }
 
   // 11. A browser without service workers is told so.
-  {
+  if (classic) {
     const blocked = await browser.newContext({serviceWorkers: 'block'});
     const {page, found} = await state(blocked, viewerURL('page'), {framed: false});
     check('no service workers: browser', found.state === 'browser', `${found.state}: ${found.text || ''}`);
     await page.screenshot({path: join(out, 'state-browser.png')});
     await blocked.close();
   }
+  // 12. A link whose devices are all offline: the viewer asks again by
+  // itself (every half second here, about every 30 s for visitors) and
+  // opens the page once a device comes back and announces it.
+  if (classic) {
+    const secret = (label) => createHash('sha256').update(`imprint share browser test: ${label}`).digest();
+    const late = new Device({linkKey: secret('late key'), proof: secret('late proof'), title: 'Back online',
+      files: {'index.html': {type: 'text/html', text: '<!doctype html><meta charset="utf-8"><h1 id="late">Back online</h1>\n'}},
+      expiresAt: Math.floor(Date.now() / 1000) + 3600});
+    const patient = await browser.newContext();
+    await patient.addInitScript(() => {
+      self.__imprintShareRetry = 500;
+      // Each alert a screen reader would read out again.
+      self.__imprintAlerts = 0;
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType === 1 && node.getAttribute('role') === 'alert') self.__imprintAlerts += 1;
+          }
+        }
+      }).observe(document, {childList: true, subtree: true});
+    });
+    const page = await patient.newPage();
+    await page.goto(`http://${late.id}.${host}/#${secret('late key').toString('base64url')}`);
+    const before = await page.waitForFunction(() => {
+      const box = document.querySelector('.state[data-state]');
+      return box && {state: box.dataset.state, text: box.textContent.replace(/\s+/g, ' ').trim()};
+    }, null, {timeout: 15000}).then((handle) => handle.jsonValue());
+    await page.screenshot({path: join(out, 'state-offline-waiting.png')});
+    await page.waitForTimeout(1500);
+    const alerts = await page.evaluate(() => self.__imprintAlerts);
+    check('the offline screen is shown once, not again at every ask', alerts === 1, `${alerts} alerts`);
+    await late.announce(`ws://127.0.0.1:${port}/_share`);
+    const opened = await waitFor('the page once its device is back', async () =>
+      page.frames().find((f) => f.url() === `http://${late.id}-p.${host}/index.html`), 15000).catch(() => null);
+    const text = opened ? await opened.textContent('#late').catch(() => null) : null;
+    check('an offline link opens by itself once a device comes back',
+      before.state === 'offline' && /opens here by itself/.test(before.text) && text === 'Back online',
+      `${before.state}: ${before.text}; then ${text}`);
+    await patient.close();
+    late.socket.close();
+  }
+
+
+  // 13. Visitor Comments (ADR 0417): the Comment tool over the page frame,
+  // sealed in the viewer, taken by the device, for every Kind.
+  {
+    const vectors = JSON.parse(readFileSync(join(here, 'channel-seal-vectors.json'), 'utf8'));
+    const fromB64 = (text) => [...Buffer.from(text, 'base64url')];
+
+    // The seal follows the shared vector byte for byte.
+    {
+      const {page} = await framed(context, 'comment-page', 'index.html');
+      const sealed = await page.evaluate(async ({key, link, plain, nonce}) =>
+        window.__imprintCommentSeal(new Uint8Array(key), link, plain, new Uint8Array(nonce)), {
+        key: fromB64(vectors.link_key), link: vectors.link_id, plain: vectors.comment.plain,
+        nonce: fromB64(vectors.comment.sealed).slice(0, 12)});
+      check('the viewer seals a Comment as the vector says', sealed === vectors.comment.sealed, sealed.slice(0, 40));
+      await page.close();
+    }
+
+    const visitorID = /^[A-Za-z0-9_-]{22}$/;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    async function arrived(link, count) {
+      return waitFor(`Comment ${count} through ${link}`, async () => {
+        const found = received.filter((item) => item.link === link);
+        return found.length >= count ? found[count - 1] : null;
+      });
+    }
+    // The viewer's word on a Comment once Send was pressed.
+    async function outcome(page) {
+      return page.waitForFunction(() => {
+        const box = document.querySelector('#ic-status');
+        const text = box ? box.textContent : '';
+        return /Sent\.|could not be delivered|did not take|has ended|Too many|too long/.test(text) ? text : null;
+      }, null, {timeout: 30000}).then((handle) => handle.jsonValue());
+    }
+    async function pinTool(frame) {
+      await frame.waitForFunction(() => window.__imprintPin === true, null, {timeout: 15000});
+      await wait(200); // its ready message reaches the viewer
+    }
+    async function pins(frame) {
+      return frame.evaluate(() => {
+        const host = document.querySelector('[data-imprint-pins]');
+        return host ? [...host.shadowRoot.querySelectorAll('.pin')].map((pin) => pin.textContent) : [];
+      });
+    }
+    // Where to click in the page, in the viewer's coordinates.
+    async function centerOf(frame, selector) {
+      const box = await (await frame.$(selector)).boundingBox();
+      return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+    }
+    async function wordAt(page, frame, word) {
+      const rect = await frame.evaluate((word) => {
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const at = node.nodeValue.indexOf(word);
+          if (at === -1) continue;
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + word.length);
+          const box = range.getBoundingClientRect();
+          return {x: box.left + box.width / 2, y: box.top + box.height / 2};
+        }
+        return null;
+      }, word);
+      const frameBox = await (await page.$('iframe')).boundingBox();
+      return {x: frameBox.x + rect.x, y: frameBox.y + rect.y};
+    }
+    // comment writes one Comment: the name when asked, the spot (or the
+    // whole page) and the text, then Send; returns what the viewer said.
+    async function comment(page, frame, {name = 'Eek', at = null, text}) {
+      await page.click('#ic-comment');
+      if (await page.isVisible('#ic-name')) {
+        await page.fill('#ic-name', name);
+        await page.click('#ic-name-save');
+      }
+      if (at) {
+        await frame.waitForFunction(() => {
+          const host = document.querySelector('[data-imprint-pins]');
+          return (host && host.shadowRoot.querySelector('.catch')) || document.documentElement.style.cursor === 'text';
+        }, null, {timeout: 10000});
+        const point = await at();
+        await page.mouse.click(point.x, point.y);
+      } else {
+        await page.click('#ic-whole');
+      }
+      await page.waitForSelector('#ic-text', {timeout: 10000});
+      await page.fill('#ic-text', text);
+      await page.click('#ic-send');
+      return outcome(page);
+    }
+
+    // A page: the name is asked once, the element under the click is the
+    // spot, and the pin stays drawn.
+    {
+      const {page, response, frame} = await framed(context, 'comment-page', 'index.html');
+      check('the viewer still connects to its own origin alone',
+        /(^|; )connect-src 'self'(;|$)/.test(response.headers()['content-security-policy']));
+      await pinTool(frame);
+      check('the Comment tool is in the banner', await page.isVisible('.banner #ic-comment'));
+      // While picking, a spot from anywhere but the page's frame is ignored.
+      await page.click('#ic-comment');
+      await page.fill('#ic-name', 'Eek');
+      await page.click('#ic-name-save');
+      await page.evaluate(() => window.postMessage({imprint: 'pin', v: 1, type: 'spot',
+        pin: {type: 'element', path: '', x: 0.5, y: 0.5}, at: {x: 1, y: 1}}, '*'));
+      await wait(300);
+      check('a spot from another window than the page frame is ignored', !(await page.isVisible('#ic-text')));
+      // Nor from another window of the page's own origin: a frame the page
+      // opens inside itself passes the origin check, not the source one.
+      await frame.evaluate(() => new Promise((done) => {
+        const inner = document.createElement('iframe');
+        inner.name = 'ic-inner';
+        document.body.appendChild(inner);
+        setTimeout(done, 300);
+      }));
+      const inner = await waitFor('the page\'s inner frame', async () => page.frames().find((f) => f.name() === 'ic-inner'));
+      const innerOrigin = await inner.evaluate(() => self.origin);
+      await inner.evaluate(() => window.top.postMessage({imprint: 'pin', v: 1, type: 'spot',
+        pin: {type: 'element', path: '', x: 0.5, y: 0.5}, at: {x: 1, y: 1}}, '*'));
+      await wait(300);
+      check('a spot from another frame of the page\'s own origin is ignored',
+        innerOrigin === pageOrigin('comment-page') && !(await page.isVisible('#ic-text')), innerOrigin);
+      await frame.evaluate(() => document.querySelector('iframe[name="ic-inner"]').remove());
+      await page.keyboard.press('Escape');
+      let said = await comment(page, frame, {at: () => centerOf(frame, '#total'), text: 'The total looks wrong.'});
+      let got = await arrived('comment-page', 1);
+      check('a pinned Comment reaches the device, which keeps it',
+        /^Sent\./.test(said) && got.status === 'accepted' && got.plain.text === 'The total looks wrong.' &&
+        got.plain.name === 'Eek' && visitorID.test(got.plain.visitor) && /^v[0-9a-z]{10}$/.test(got.plain.version) &&
+        got.plain.pin.type === 'element' && /p:nth-of-type\(1\)$/.test(got.plain.pin.path), `${said}; ${JSON.stringify(got)}`);
+      check('its pin is drawn in the page and it is listed', JSON.stringify(await pins(frame)) === '["1"]' &&
+        (await page.textContent('#ic-list')).includes('The total looks wrong.'), JSON.stringify(await pins(frame)));
+      const visitor = got.plain.visitor;
+      said = await comment(page, frame, {text: 'Nice page overall.'});
+      got = await arrived('comment-page', 2);
+      check('a Comment on the whole page, under the same visitor id, without asking the name again',
+        /^Sent\./.test(said) && got.plain.pin === null && got.plain.visitor === visitor && got.plain.name === 'Eek',
+        JSON.stringify(got));
+      // A page's own message posing as the pin tool while nobody picks opens nothing.
+      await page.click('.ic-close');
+      await frame.evaluate(() => window.parent.postMessage({imprint: 'pin', v: 1, type: 'spot',
+        pin: {type: 'element', path: '', x: 0.5, y: 0.5}, at: {x: 1, y: 1}}, '*'));
+      await wait(300);
+      check('a spot the page sends unasked opens nothing', !(await page.isVisible('#ic-panel')));
+      await page.screenshot({path: join(out, 'comment-page.png')});
+      // Another visit in this browser: the name, the visitor and the Comments are remembered.
+      await page.reload();
+      const again = await waitFor('the reloaded frame', async () => page.frames().find((f) => f.url() === `${pageOrigin('comment-page')}/index.html`));
+      await pinTool(again);
+      await again.waitForFunction(() => document.querySelector('[data-imprint-pins]'), null, {timeout: 10000});
+      check('a reload lists the visitor\'s own Comments and draws their pins',
+        (await page.textContent('#ic-mine')) === 'Your Comments (2)' && JSON.stringify(await pins(again)) === '["1"]',
+        `${await page.textContent('#ic-mine')}, pins ${JSON.stringify(await pins(again))}`);
+      await page.click('#ic-comment');
+      check('the name is not asked again', !(await page.isVisible('#ic-name')) && await page.isVisible('#ic-whole'));
+      await page.close();
+    }
+
+    // Every other Kind: a passage in a document or code, a point on a picture,
+    // an element of a diagram's view.
+    for (const [name, kind, at] of [
+      ['comment-document', 'passage', (page, frame) => wordAt(page, frame, 'Monday')],
+      ['comment-code', 'passage', (page, frame) => wordAt(page, frame, 'prices')],
+      ['comment-diagram', 'element', (page, frame) => centerOf(frame, 'main')],
+      ['comment-svg', 'point', (page, frame) => centerOf(frame, 'img, svg')],
+      ['comment-image', 'point', (page, frame) => centerOf(frame, 'img')],
+    ]) {
+      const {page, frame} = await framed(context, name, '.imprint-view.html');
+      await pinTool(frame);
+      const said = await comment(page, frame, {name: 'Bob', at: () => at(page, frame), text: `About the ${kind}.`});
+      const got = await arrived(name, 1);
+      const pin = got.plain.pin || {};
+      const placed = kind === 'point' ? Math.abs(pin.x - 0.5) < 0.1 && Math.abs(pin.y - 0.5) < 0.1
+        : kind === 'passage' ? pin.quote === (name === 'comment-document' ? 'Monday' : 'prices') : !!pin.path;
+      check(`a ${name.slice(8)} takes a ${kind} spot and the device keeps the Comment`,
+        /^Sent\./.test(said) && got.status === 'accepted' && pin.type === kind && placed, `${said}; ${JSON.stringify(got)}`);
+      if (name === 'comment-document') await page.screenshot({path: join(out, 'comment-document.png')});
+      await page.close();
+    }
+
+    // The device refuses a Comment through a link that ended: the visitor
+    // reads why, and the text stays.
+    {
+      const {page, frame} = await framed(context, 'comment-ended', 'index.html');
+      await pinTool(frame);
+      const said = await comment(page, frame, {text: 'Too late?'});
+      const got = await arrived('comment-ended', 1);
+      check('a refused Comment shows the device\'s reason and keeps the text',
+        /did not take this Comment: That Public link has ended/.test(said) && got.status === 'refused' &&
+        (await page.inputValue('#ic-text')) === 'Too late?', said);
+      await page.screenshot({path: join(out, 'comment-refused.png')});
+      await page.close();
+    }
+
+    // No device online: the Comment is not delivered, the text is kept, and
+    // it goes out once a device is back.
+    {
+      const {page, frame} = await framed(context, 'comment-vanish', 'index.html');
+      await pinTool(frame);
+      await waitFor('the device to withdraw the link', async () => (await status(`${links['comment-vanish'].id}.${host}`, '/bundle')) === 503);
+      const said = await comment(page, frame, {text: 'Is anyone there?'});
+      check('with no device online the viewer says the Comment was not delivered and keeps it',
+        /could not be delivered: none of the devices sharing this page is online/.test(said) &&
+        (await page.inputValue('#ic-text')) === 'Is anyone there?' && !received.some((item) => item.link === 'comment-vanish'), said);
+      await page.screenshot({path: join(out, 'comment-offline.png')});
+      // The device comes back; a reload still holds the unsent text.
+      check('the device announces the link again', (await status(`${links['comment-return'].id}.${host}`, '/bundle')) === 404);
+      await waitFor('the link back', async () => (await status(`${links['comment-vanish'].id}.${host}`, '/bundle')) === 200);
+      await page.reload();
+      await page.waitForSelector('#ic-text', {timeout: 15000});
+      check('a reload brings the unsent Comment back', (await page.inputValue('#ic-text')) === 'Is anyone there?');
+      await page.click('#ic-send');
+      const sent = await outcome(page);
+      const got = await arrived('comment-vanish', 1);
+      check('sent again, it reaches the device', /^Sent\./.test(sent) && got.status === 'accepted' &&
+        got.plain.text === 'Is anyone there?', `${sent}; ${JSON.stringify(got)}`);
+      await page.close();
+    }
+  }
   await context.close();
+
+  // 14. Presentations, with their own device and link.
+  if (!options.only || options.only === 'presentations') {
+    await checkPresentations({browser, port, host, check, waitFor, out, status});
+  }
 } catch (error) {
   check('the run', false, error.stack || String(error));
 } finally {
