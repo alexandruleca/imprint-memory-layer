@@ -272,7 +272,18 @@ def needs_drivers_off(args) -> bool:
         return True
     if command == 'cat-file':
         return not any(arg in _PRESENCE for arg in args) or any(arg in ('--filters', '--textconv') for arg in args)
+    if command == 'worktree':
+        return not _lists_worktrees(args)
     return command not in _SAFE
+
+
+def _lists_worktrees(args) -> bool:
+    """Whether a ``worktree`` command is ``worktree list``, which reads each
+    worktree's HEAD and starts nothing; a private settings folder would
+    stand in its listing for the main worktree's path (ADR 0424)."""
+    args = tuple(args)
+    at = _subcommand_at(args) or 0
+    return next((arg for arg in args[at + 1:] if not arg.startswith('-')), None) == 'list'
 
 
 def _writes_ref(args) -> bool:

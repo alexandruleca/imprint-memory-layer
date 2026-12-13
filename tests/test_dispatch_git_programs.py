@@ -91,7 +91,7 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(git.result(str(self.repo), 'fetch', 'origin', network=True)[0], 0)
 
     def _network_overrides(self, path, *args):
-        settings, _ = git._drivers_off(str(path), args, 10)
+        settings, _, _ = git._drivers_off(str(path), args, 10)
         argv, options = git.command(str(path), *git_isolation.DRIVERS_QUERY, env=settings)
         proc = subprocess.run(argv, capture_output=True, check=True, **options)
         helpers = [(key, value) for scope, key, value in git_isolation._entries(proc.stdout)
@@ -312,6 +312,7 @@ class ProgramTests(unittest.TestCase):
                     patch.dict(git._wsl_programs, clear=True), \
                     patch.object(git, 'location', return_value=('Fixture', '/home/me/repo')), \
                     patch.object(git, '_linked_worktree', return_value=None), \
+                    patch.object(git, 'private_for', return_value=None), \
                     patch.object(wsl, 'call', return_value=(0, inside, '')) as query, \
                     patch.object(git.subprocess, 'run', side_effect=run):
                 git.result('//wsl.localhost/Fixture/home/me/repo', 'fetch', 'origin', network=True)
@@ -680,7 +681,7 @@ class ProgramTests(unittest.TestCase):
         git.result(str(clone), 'merge', '--no-ff', '--no-edit', 'side')
         adr_landing._git(str(clone), 'merge', '--no-ff', '--no-edit', 'side', ok=range(256))
         self.assertEqual(self.programs_run(), [])
-        sh(clone, 'cat-file', '-p', 'origin/side:.gitmodules', check=False)  # git's own read fetches: live
+        sh(clone, 'cat-file', '-e', '1' * 40, check=False)  # git's own read of a missing object runs it: live
         self.assertIn('lazy.sh', self.programs_run())
 
     def test_a_remote_named_like_an_option_is_never_passed_as_one(self):

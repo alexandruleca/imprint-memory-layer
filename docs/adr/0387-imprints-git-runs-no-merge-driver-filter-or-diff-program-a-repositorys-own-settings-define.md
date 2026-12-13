@@ -6,7 +6,9 @@ description: Before a git command that can check out, merge or diff file content
 - Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0379](0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md) — what else Imprint's git does not run: merge drivers, filters and diff programs the repository's own settings define
-- Amended by: [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) — transports, signing programs and pack programs a repository's settings name
+- Amended by:
+  - [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) — transports, signing programs and pack programs a repository's settings name
+  - [ADR 0424](0424-imprints-git-reads-a-repositorys-own-settings-only-from-a-private-copy.md) — the repository's own settings reach these commands only through a private copy, so a program they name never runs, whenever it was written
 - Related: [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) (the git folder outside Codex's sandbox), [ADR 0378](0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md) (history as the remote has it), [worktrees](../dispatcher/worktrees.md), [threat model](../threat-model.md)
 
 ## Context

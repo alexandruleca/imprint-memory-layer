@@ -344,6 +344,13 @@ def left_elsewhere(state: dict, workspace: str) -> str | None:
     return None
 
 
+# Symptoms no Mend session can mend: a git that cannot keep a repository's
+# settings out of Imprint's git, or a folder it kept, waits for the person
+# (ADR 0424). symptoms.GIT_ISOLATION, named here since symptoms imports this
+# module through the loop.
+NOT_MENDED = frozenset({'git_isolation'})
+
+
 def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     """Symptoms due for a mending in ``workspace`` now, each with role and client.
 
@@ -354,7 +361,8 @@ def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     """
     if ROLE not in store.roles(workspace):
         return []
-    found = symptoms.compute(workspace, ci=symptoms.CACHED)
+    found = [symptom for symptom in symptoms.compute(workspace, ci=symptoms.CACHED)
+             if symptom['kind'] not in NOT_MENDED]
     expire_attempts(workspace)
     # Same set as loop._under_way: one session a Task, so a mending is not
     # refused (and remembered) for a Task a landing/work/review run still holds.

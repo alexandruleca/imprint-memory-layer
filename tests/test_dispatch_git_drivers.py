@@ -180,7 +180,7 @@ class DriverTests(unittest.TestCase):
         new worktree's checkout would."""
         self.include_for_work_branches()
         # git's own checkout inside a new worktree reads the include: the setup is live.
-        git.run(str(self.repo), 'worktree', 'add', '-q', '-b', 'work/control', str(self.root / 'control'), 'work/inc')
+        sh(self.repo, 'worktree', 'add', '-q', '-b', 'work/control', str(self.root / 'control'), 'work/inc')
         self.assertIn('inc.sh', self.programs_run())
         self.ran.unlink()
         folder = {'path': str(self.repo)}
@@ -313,9 +313,12 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(self.programs_run(), [])
 
     def test_only_add_makes_a_worktree(self):
-        """Every worktree Imprint makes goes through ``worktrees.add``."""
+        """Every worktree Imprint makes goes through ``worktrees.add``, but
+        the one its check of a git makes in a throwaway repository of its own
+        (``git_private.self_check``, ADR 0424)."""
         package = Path(worktrees.__file__).resolve().parents[1]
         found = [f'{path.relative_to(package).as_posix()}:{number}' for path in package.rglob('*.py')
+                 if path.name != 'git_private.py'
                  for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1)
                  if "'worktree', 'add'" in line]
         self.assertEqual(found, ['dispatch/worktrees.py:' + str(next(

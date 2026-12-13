@@ -36,9 +36,12 @@ BASE_MOVED_BROKE = pr_ci.BASE_MOVED_BROKE
 STOPGAP_DUE = 'stopgap_due'
 # Landed work waits for a release that a green base commit could carry (ADR 0332).
 RELEASE_DUE = releases.RELEASE_DUE
+# Imprint's git stopped: a git failed the check of its private settings folder,
+# or a folder was kept after a command (ADR 0424).
+GIT_ISOLATION = 'git_isolation'
 
 KINDS = (PASS_OVER, FAILURES, SWITCH_OFF, NOT_LANDED, DEPLOY_CONFLICTS, CI_FAILED, PR_CI_FAILED, BASE_FLAKE,
-         BASE_MOVED_BROKE, STOPGAP_DUE, RELEASE_DUE)
+         BASE_MOVED_BROKE, STOPGAP_DUE, RELEASE_DUE, GIT_ISOLATION)
 
 # Defaults match the Mend grill of 2026-12-01; 0 / false turns a check off.
 DEFAULTS = {
@@ -191,6 +194,33 @@ def _stopgaps_due(*, now: float, workspace: str) -> list[dict]:
             setting=entry['key'] if entry['kind'] == stopgaps.KIND_SETTING else None,
             role=entry['key'] if entry['kind'] == stopgaps.KIND_ROLE else None))
     return found
+
+
+def _git_isolation(*, now: float, workspace: str) -> list[dict]:
+    """Imprint's git on this device: a git that failed the check of the
+    private settings folder, which runs none of the commands that read a
+    repository's settings, and folders kept after a command, while they are
+    there (ADR 0424). Shown whatever the thresholds; no Mend session can
+    change git."""
+    from .. import git_private
+    device = current()
+    title = f"Imprint's git on {device.get('name') or 'this device'}"
+    found = git_private.problems()
+    rows = []
+    for place, failure in sorted(found['failures'].items()):
+        if isinstance(failure, dict) and failure.get('message'):
+            rows.append(_row(kind=GIT_ISOLATION, key=f"symptom:git_isolation:{device['id']}:{place}",
+                             title=title, facts=failure['message'], since=failure.get('at'), workspace=workspace,
+                             device=device['id'], now=now))
+    for kept in found['kept']:
+        where = f" in {kept['distro']}" if kept.get('distro') else ''
+        facts = (f"Imprint's git kept {kept['folder']}{where}: after git {kept.get('command') or 'a command'} that "
+                 'private settings folder held what Imprint had not put there, and the command failed. '
+                 'Look at it, then delete it.')
+        rows.append(_row(kind=GIT_ISOLATION, key=f"symptom:git_isolation:{device['id']}:{kept['folder']}",
+                         title=title, facts=facts, since=kept.get('at'), workspace=workspace,
+                         device=device['id'], now=now))
+    return rows
 
 
 def _not_landed(workspace: str, by_id: dict, *, now: float, show_unknown: bool) -> list[dict]:
@@ -509,6 +539,7 @@ def compute(workspace: str | None = None, *, now: float | None = None, ci: str =
         *_failures(now=at, workspace=active),
         *_switch_off(now=at, workspace=active),
         *_stopgaps_due(now=at, workspace=active),
+        *_git_isolation(now=at, workspace=active),
         *_not_landed(active, by_id, now=at, show_unknown=show_unknown_landing),
         *_deploy_conflicts(active, by_id, now=at),
         *_ci_failed(active, now=at, ci=ci),

@@ -12,9 +12,10 @@ import json
 import os
 import re
 import subprocess
+from pathlib import Path
 from dataclasses import dataclass, field
 
-from . import git_isolation
+from . import git_isolation, git_private
 
 FOLDER = 'docs/adr'
 INDEX = f'{FOLDER}/README.md'
@@ -34,23 +35,60 @@ class GitFailed(RuntimeError):
     """git could not run, or refused."""
 
 
-def _plain(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
+def _plain(path: str, *args: str, env: dict | None = None,
+           private: git_private.Private | None = None) -> tuple[list[str], dict]:
     """As Imprint's own git: history as the remote has it, and no hook or
-    fsmonitor program the repository's settings name (``git_isolation``)."""
-    return git_isolation.native_command(path, *args, extra=env)
+    fsmonitor program the repository's settings name (``git_isolation``);
+    ``git_private.run`` runs it in ``private``'s folder."""
+    return git_private.native_command(path, *args, env=env)
 
 
-_command, _error, _network = _plain, GitFailed, None
+def _native_private(path: str, args, listing: bytes) -> git_private.Private | None:
+    """The private settings folder ``args`` run in, on this machine (ADR 0424)."""
+    if git_isolation.subcommand(args) in ('clone', 'init'):
+        return None
+    common = git_private.common_dir(path, distro=None, runtime=Path)
+    if common is None:
+        code, out = _git(path, 'rev-parse', '--path-format=absolute', '--git-common-dir', ok=range(256))
+        if code or not out.strip():
+            return None
+        common = os.path.normpath(out.decode('utf-8', 'surrogateescape').strip())
+    try:
+        key = git_private.native_self_check(command=_command)
+    except git_private.Refused as error:
+        raise _error(str(error)) from None
+    return git_private.Private(common=common, copy=git_private.settings_copy(listing),
+                               root=git_private.native_root(), lfs=git_private.uses_lfs(listing), key=key)
 
 
-def configure(command, error: type[Exception], network=None) -> None:
-    """Run git through ``command(path, *args) -> (argv, options)`` and raise
-    ``error`` when it fails: the Dispatcher's, which runs git where a folder
-    lives (inside its WSL distribution on a Windows runtime). ``network(path)``
-    gives the SSH and askpass variables git inherits there, None for this
-    process's own (ADRs 0422, 0423)."""
-    global _command, _error, _network
+def _execute(path: str, args, *, env: dict | None, stdin: bytes | None,
+             private: git_private.Private | None) -> subprocess.CompletedProcess:
+    """Run git through ``_command``, in ``private``'s folder when given."""
+    argv, options = _command(path, *args, **({'env': env} if env else {}), private=private)
+    try:
+        return git_private.run(argv, options, private, timeout=TIMEOUT, input=stdin)
+    except FileNotFoundError:
+        raise _error(f'{argv[0]} is not installed') from None
+    except subprocess.TimeoutExpired:
+        raise _error(f'git did not answer within {TIMEOUT:g} seconds on {path}') from None
+    except git_private.Refused as error:
+        raise _error(str(error)) from None
+
+
+_command, _error, _network, _private = _plain, GitFailed, None, _native_private
+
+
+def configure(command, error: type[Exception], network=None, private=None) -> None:
+    """Run git through ``command(path, *args, env=None, private=None) ->
+    (argv, options)`` and raise ``error`` when it fails: the Dispatcher's,
+    which runs git where a folder lives (inside its WSL distribution on a
+    Windows runtime). ``network(path)`` gives the SSH and askpass variables
+    git inherits there, None for this process's own (ADRs 0422, 0423).
+    ``private(path, args, listing)`` gives the private settings folder a
+    command runs in there (ADR 0424)."""
+    global _command, _error, _network, _private
     _command, _error, _network = command, error, network
+    _private = private or _native_private
 
 
 @dataclass
@@ -523,8 +561,10 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
         raise _error(f'{path}: refusing {foreign!r}: only Imprint names the program at the other end '
                      'of a fetch or push')
     args = git_isolation.out_of_submodules(args)
+    private = None
     if git_isolation.needs_drivers_off(args):
-        # No merge driver, filter or diff program the repository's own settings define (ADR 0387).
+        # The repository's own settings only from a private copy (ADR 0424), and
+        # no merge driver, filter or diff program they define (ADR 0387).
         _, listing = _git(path, *git_isolation.DRIVERS_QUERY, ok=(0, 1))
 
         def read(*query: str, stdin: bytes | None = None) -> tuple[int, bytes]:
@@ -537,23 +577,19 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
             # whose own SSH and askpass variables count there (``_network``).
             inherited = _network(path) if _network else None
             env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})},
-                                                              submodules, inherited_network=inherited),
-                   **git_isolation.lazy_fetch_env(listing)}
+                                                              submodules, inherited_network=inherited)}
             args = git_isolation.pack_programs(args, listing)
         except git_isolation.SettingsRefused as error:
             raise _error(f'{path}: {error}') from None
+        private = _private(path, args, listing)
+        if private is None:  # no repository: its settings are the person's alone
+            env.update(git_isolation.lazy_fetch_env(listing))
     elif args != git_isolation.DRIVERS_QUERY:
         env = {**(env or {}), **git_isolation.lazy_fetch_env(None)}
     try:
-        argv, options = _command(path, *args, **({'env': env} if env else {}))
+        proc = _execute(path, args, env=env or None, stdin=data, private=private)
     except git_isolation.NoHooksFileReplaced as error:
         raise _error(str(error)) from None
-    try:
-        proc = subprocess.run(argv, input=data, capture_output=True, timeout=TIMEOUT, check=False, **options)
-    except FileNotFoundError:
-        raise _error(f'{argv[0]} is not installed') from None
-    except subprocess.TimeoutExpired:
-        raise _error(f'git did not answer within {TIMEOUT:g} seconds on {path}') from None
     if proc.returncode not in ok:
         lines = (proc.stderr or proc.stdout).decode('utf-8', 'replace').strip().splitlines()
         raise _error(lines[-1] if lines else f'git {git_isolation.subcommand(args)} exited with {proc.returncode}')

@@ -8,6 +8,7 @@ distribution instead, on the folder's Linux path, as ingest already does
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 import posixpath
@@ -19,6 +20,7 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from .. import git_isolation as isolation
+from .. import git_private
 from ..wsl_paths import linux_to_windows, windows_to_linux
 
 TIMEOUT = 30
@@ -118,11 +120,19 @@ def _linked_worktree(path: str, where: str, distro: str | None) -> tuple[str, st
     return admin, where
 
 
-def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
+# The largest copy of a repository's settings passed into a WSL distribution,
+# in base64: Windows carries an environment variable of up to 32,767 characters.
+SETTINGS_LIMIT = 30000
+
+
+def command(path: str, *args: str, env: dict | None = None,
+            private: git_private.Private | None = None) -> tuple[list[str], dict]:
     """The argv and subprocess options that run git where the folder lives,
     with ``env`` added to git's environment. A linked worktree uses an
     explicit ``--git-dir`` and ``--work-tree`` after the link is checked
-    (ADR 0371); a main checkout keeps ``git -C <folder>``."""
+    (ADR 0371); a main checkout keeps ``git -C <folder>``. ``private``: the
+    command runs in that private settings folder (``git_private.run``),
+    which inside a WSL distribution the command line itself makes (ADR 0424)."""
     distro, where = location(path)
     try:
         isolated = isolation.prefix(windows=False if distro else None)
@@ -144,6 +154,16 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
         # wsl.exe's own errors in UTF-8 rather than UTF-16; variables reach git inside through env.
         options['env'] = {**os.environ, 'WSL_UTF8': '1'}
         added = [f'{key}={value}' for key, value in isolation.renumbered(env).items()]
+        if private is not None:
+            # The copy goes through WSLENV, not the command line any local user can list.
+            settings = git_private.script_env(private)
+            if len(settings['IMPRINT_GIT_SETTINGS']) > SETTINGS_LIMIT:
+                raise GitError(f"{path}: the repository's settings are too large for Imprint's git to copy "
+                               f'into {distro}')
+            carried = [part for part in os.environ.get('WSLENV', '').split(':')
+                       if part and part.split('/')[0] not in settings]
+            options['env'].update(settings, WSLENV=':'.join([*carried, *settings]))
+            git_args = git_private.script_argv(private, git_args)
         return ['wsl.exe', '-d', distro, '--exec', 'env', *added, *git_args], options
     options['env'] = {**os.environ, **env}
     return git_args, options
@@ -170,27 +190,124 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
     if upload_pack is not None:  # Imprint's own, for its merge repository's fetch (ADR 0395)
         at = isolation._subcommand_at(args)
         args = (*args[:at + 1], f'--upload-pack={upload_pack}', *args[at + 1:])
+    private = None
     if isolation.needs_drivers_off(args):
-        settings, listing = _drivers_off(path, args, timeout)
+        settings, listing, private = _drivers_off(path, args, timeout)
         args, route = _push_route(path, isolation.pack_programs(args, listing), timeout)
-        env = {**(env or {}), **settings, **isolation.lazy_fetch_env(listing), **route}
+        env = {**(env or {}), **settings, **route}
+        if private is None:  # no repository: a clone or init, whose settings are the person's alone
+            env.update(isolation.lazy_fetch_env(listing))
         if deadline is not None:
             timeout = min(timeout, deadline - time.monotonic())
             if timeout <= 0:
                 raise GitError('Local Git time budget expired')
     else:
         env = {**(env or {}), **isolation.lazy_fetch_env(None)}
-    argv, options = command(path, *args, env=env)
-    if stdin is not None:
-        options['input'] = stdin.encode('utf-8')
-    try:
-        proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
-    except FileNotFoundError:
-        raise GitError(f'{argv[0]} is not installed') from None
-    except subprocess.TimeoutExpired:
-        raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+    proc = execute(path, args, env=env, timeout=timeout,
+                   stdin=stdin.encode('utf-8') if stdin is not None else None, private=private)
     return (proc.returncode, proc.stdout.decode('utf-8', 'replace').strip(),
             proc.stderr.decode('utf-8', 'replace').strip())
+
+
+def execute(path: str, args, *, env: dict | None, timeout: float, stdin: bytes | None = None,
+            private: git_private.Private | None = None) -> subprocess.CompletedProcess:
+    """Run Imprint's git with ``args`` where ``path`` lives, in ``private``'s
+    folder when given. GitError when git is missing or slow, when the folder
+    cannot be made or was kept (``git_private.Kept``), and when git inside a
+    WSL distribution changed and the new one fails Imprint's check."""
+    for attempt in (1, 2):
+        argv, options = command(path, *args, env=env, private=private)
+        try:
+            return git_private.run(argv, options, private, timeout=timeout, input=stdin)
+        except FileNotFoundError:
+            raise GitError(f'{argv[0]} is not installed') from None
+        except subprocess.TimeoutExpired:
+            raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+        except git_private.OtherGit as other:  # git there changed: check the new one, then run once more
+            if attempt == 2 or private is None or not private.distro:
+                raise GitError(str(other)) from None
+            private = dataclasses.replace(private, key=_checked(private.distro))
+        except git_private.Refused as error:
+            raise GitError(str(error)) from None
+    raise AssertionError('unreachable')
+
+
+def _wsl_git_key(distro: str) -> str:
+    """The git ``distro`` runs for Imprint (``git_private.wsl_keys``)."""
+    if (known := git_private.wsl_keys.get(distro)) is not None:
+        return known
+    from . import wsl
+    try:
+        code, out, err = wsl.call(distro, ['sh', '-c', git_private.KEY_SCRIPT], timeout=TIMEOUT)
+    except RuntimeError as error:
+        raise GitError(str(error)) from None
+    if code or not out.strip():
+        raise GitError(f'git is not installed in {distro}' + (f': {err.strip()}' if err.strip() else ''))
+    git_private.wsl_keys[distro] = out.strip()
+    return out.strip()
+
+
+def settings_root(distro: str | None) -> str:
+    """Where private settings folders are made, as git there names it:
+    Imprint's data folder, or ``~/.imprint/git-settings`` in a distribution."""
+    if distro:
+        from . import wsl
+        return posixpath.join(wsl.home(distro), '.imprint', 'git-settings')
+    return git_private.native_root()
+
+
+def _checked(distro: str | None) -> str:
+    """The key of the git that runs Imprint's commands there, once it passed
+    Imprint's check (``git_private.ensure``); GitError naming that git when
+    it failed."""
+    try:
+        if distro is None:
+            return git_private.native_self_check(command=command)
+        key = _wsl_git_key(distro)
+
+        def remove(folder: str) -> None:
+            from . import wsl
+            wsl.call(distro, ['rm', '-rf', '--', folder], timeout=TIMEOUT)
+
+        git_private.ensure(key, distro, lambda: git_private.self_check(
+            root=settings_root(distro), distro=distro, key=key, command=command,
+            runtime=lambda found: _readable(found, distro), remove=remove))
+        return key
+    except git_private.Refused as error:
+        raise GitError(str(error)) from None
+    except RuntimeError as error:  # wsl.home
+        raise GitError(str(error)) from None
+
+
+def _explicit_git_dir(args) -> str | None:
+    items = list(args)
+    for index, arg in enumerate(items[:isolation._subcommand_at(items) or len(items)]):
+        if arg.startswith('--git-dir='):
+            return arg.split('=', 1)[1]
+        if arg == '--git-dir' and index + 1 < len(items):
+            return items[index + 1]
+    return None
+
+
+def private_for(path: str, args, listing: bytes) -> git_private.Private | None:
+    """The private settings folder ``args`` run in where ``path`` lives,
+    from ``listing`` (``DRIVERS_QUERY``'s output there); None for a clone or
+    init, and where no repository is. GitError when git there failed
+    Imprint's check (ADR 0424)."""
+    if isolation.subcommand(args) in ('clone', 'init'):
+        return None
+    distro, where = location(path)
+    common = git_private.common_dir(where, distro=distro, runtime=lambda found: _readable(found, distro),
+                                    git_dir=_explicit_git_dir(args))
+    if common is None:
+        proc = _read(path, TIMEOUT, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+        found = proc.stdout.decode('utf-8', 'surrogateescape').strip()
+        if proc.returncode or not found:
+            return None
+        common = posixpath.normpath(found) if distro else os.path.normpath(found)
+    key = _checked(distro)
+    return git_private.Private(common=common, copy=git_private.settings_copy(listing), root=settings_root(distro),
+                               lfs=git_private.uses_lfs(listing), distro=distro, key=key)
 
 
 # The network program variables each WSL distribution's ``wsl.exe --exec``
@@ -239,27 +356,25 @@ def inherited_network(path: str) -> dict[str, str] | None:
     return _wsl_network_programs(distro, TIMEOUT) if distro else None
 
 
-def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str], bytes]:
-    """git's environment settings that keep the merge drivers, filters and
-    diff programs the repository's own settings define from running when git
-    runs ``args``, and keep a status it starts out of submodules (ADR 0387).
-    GitError when they cannot be read, or cannot be passed to git exactly:
-    then no command that could run one does. Also returns the settings read."""
+def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str], bytes,
+                                                                git_private.Private | None]:
+    """The private settings folder ``args`` run in (``private_for``; ADR
+    0424), and git's environment settings that also replace the merge
+    drivers, filters and diff programs the repository's own settings define,
+    and keep a status it starts out of submodules (ADR 0387). GitError when
+    they cannot be read, or cannot be passed to git exactly, or git failed
+    Imprint's check: then no command that could run one does. Also returns
+    the settings read."""
     end = time.monotonic() + timeout
 
     lazy: dict[str, str] = {}
+    private: git_private.Private | None = None
 
     def run_query(*query: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
         left = end - time.monotonic()
         if left <= 0:
             raise GitError(f'git did not answer within {timeout:g} seconds on {path}')
-        argv, options = command(path, *query, env=lazy)
-        try:
-            return subprocess.run(argv, input=stdin, capture_output=True, timeout=left, check=False, **options)
-        except FileNotFoundError:
-            raise GitError(f'{argv[0]} is not installed') from None
-        except subprocess.TimeoutExpired:
-            raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+        return execute(path, query, env=lazy, timeout=left, stdin=stdin, private=private)
 
     def read(*query: str, stdin: bytes | None = None) -> tuple[int, bytes]:
         proc = run_query(*query, stdin=stdin)
@@ -270,16 +385,19 @@ def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str]
         err = proc.stderr.decode('utf-8', 'replace').strip()
         raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
     listing = proc.stdout
-    lazy.update(isolation.lazy_fetch_env(listing))
     try:
         distro, _ = location(path)
         inherited = _wsl_network_programs(distro, end - time.monotonic()) if distro else None
-        # The reads below can themselves fetch an object in a partial clone.
+        # The reads below can themselves fetch an object in a partial clone:
+        # in the private folder, with git's own upload program.
         lazy.update(isolation.drivers_env(listing, args, os.environ, inherited_network=inherited))
+        private = private_for(path, args, listing)
+        if private is None:
+            lazy.update(isolation.lazy_fetch_env(listing))
         submodules = isolation.submodules_by_commit_settings(args, listing, read)
         # Inside a WSL distribution command() numbers them from 0 again.
         return isolation.drivers_env(listing, args, os.environ, submodules,
-                                     inherited_network=inherited), listing
+                                     inherited_network=inherited), listing, private
     except isolation.SettingsRefused as error:
         raise GitError(f'{path}: {error}') from None
 
