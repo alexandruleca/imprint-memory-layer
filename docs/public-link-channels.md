@@ -113,7 +113,9 @@ It also ends when its link ends (expired, revoked or taken down); the stream the
 
 ## The presented page
 
-While the person presents, the Artifact origin adds two scripts to the presented entry page, only when the dashboard asks with `?present`, as it adds the pin tool on `?pin`:
-the pinned rrweb 2.4.0 recorder (`@rrweb/record`, shipped with Imprint, never from a CDN) and a small bridge.
-The bridge records with password inputs masked and canvases sampled about twice a second, and posts its events to the dashboard as pin-protocol-style messages `{imprint: "present", v: 1, type, ...}`.
-The dashboard takes them only from the Artifact frame's window, as it takes the pin tool's.
+While the person presents, the Artifact origin adds the pinned rrweb 2.4.0 recorder (`@rrweb/record`, shipped with Imprint in `imprint/artifacts/vendor/`, never from a CDN) and a small bridge (`imprint/artifacts/present.js`) to the presented entry page, only when the dashboard asks with `?present`, as it adds the pin tool on `?pin`.
+Both go in one inline script after the pin tool, inside a function that keeps the recorder off the page's globals and out of sight of the page's module loaders; the content security policy stays the same.
+The bridge records with password inputs masked and canvases sampled about twice a second, and posts its events to the dashboard as pin-protocol-style messages `{imprint: "present", v: 1, type, ...}`, which `present.js` documents: rrweb events in their order, each full snapshot as its Meta and FullSnapshot events, and the heading nearest the top of the view.
+It takes a full snapshot when the dashboard asks, and draws the person's Annotations in a layer of its own.
+The pin tool's layer and the bridge's are rrweb's blocked elements, recorded as empty boxes without attributes or contents, so no pin, marker or Comment text of Imprint's reaches the recording.
+The dashboard takes the bridge's messages only from the Artifact frame's window, as it takes the pin tool's, rebuilds them field by field, and replaces its frame's addresses in every event before it posts them (`meta.base` above).
