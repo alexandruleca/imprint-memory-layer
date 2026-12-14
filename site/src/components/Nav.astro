@@ -22,12 +22,12 @@ const repo = 'https://github.com/alexandruleca/istaryo';
 
 <header class="sticky top-0 z-40 backdrop-blur-md bg-[color:var(--color-bg)]/75 border-b border-[color:var(--color-border)]">
   <nav class="wrap h-16 flex items-center justify-between gap-4" aria-label="Main">
-    <a href="/" class="flex items-center" aria-label="Istaryo home">
+    <a href="/" class="flex shrink-0 items-center" aria-label="Istaryo home">
       <img src="/logo-lockup.svg" alt="Istaryo" width="120" height="28" class="logo-light" />
       <img src="/logo-lockup-dark.svg" alt="Istaryo" width="120" height="28" class="logo-dark" />
     </a>
 
-    <div class="hidden md:flex items-center gap-1">
+    <div class="hidden lg:flex items-center gap-1">
       {links.map((l, i) => l.children ? (
         <div class="relative group" data-nav-menu>
           <button type="button" aria-expanded="false" aria-controls={`nav-menu-${i}`} data-nav-menu-toggle class="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-md text-[color:var(--color-text-muted)] hover:text-ink group-data-[open]:text-ink transition cursor-pointer">
@@ -59,7 +59,7 @@ const repo = 'https://github.com/alexandruleca/istaryo';
       </a>
       <a href="/download/" class="btn btn-primary !py-2 !px-3.5 !text-sm">Download</a>
 
-      <details class="md:hidden relative group">
+      <details class="lg:hidden relative group">
         <summary class="list-none cursor-pointer p-2 rounded-md border border-[color:var(--color-border-strong)] text-[color:var(--color-text-muted)] [&::-webkit-details-marker]:hidden" aria-label="Menu">
           <Icon name="menu" size={18} class="group-open:hidden" />
           <Icon name="x" size={18} class="hidden group-open:block" />
