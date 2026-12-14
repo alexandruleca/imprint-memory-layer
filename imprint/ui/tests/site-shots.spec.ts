@@ -21,7 +21,7 @@ test.use({
 });
 
 const ASSETS = join(__dirname, '..', '..', '..', 'site', 'src', 'assets');
-const VERSION = '0.75.0';
+const VERSION = '0.76.0';
 // The public relay (DEFAULT_RELAY_HOST in imprint/sync_ws.py), the one the
 // sync page says its sessions went through; paired devices show its host.
 const PUBLIC_RELAY = 'wss://sync.quentistaryo.com';
