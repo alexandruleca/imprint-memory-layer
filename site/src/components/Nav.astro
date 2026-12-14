@@ -1,12 +1,12 @@
 ---
 import Icon from './Icon.astro';
 
-type NavLink = { href: string; label: string; children?: { href: string; label: string }[] };
+// A link, or a menu of links whose button opens it.
+type NavLink = { label: string } & ({ href: string; children?: never } | { href?: never; children: { href: string; label: string }[] });
 const links: NavLink[] = [
   { href: '/#benefits', label: 'Why Imprint' },
   { href: '/#hive-mind', label: 'Hive Mind' },
   {
-    href: '/#sync',
     label: 'Share & collaborate',
     children: [
       { href: '/#sync', label: 'Sync & share' },
@@ -27,13 +27,13 @@ const repo = 'https://github.com/alexandruleca/imprint-memory-layer';
     </a>
 
     <div class="hidden md:flex items-center gap-1">
-      {links.map((l) => l.children ? (
-        <div class="relative group">
-          <a href={l.href} class="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-md text-[color:var(--color-text-muted)] hover:text-ink group-focus-within:text-ink transition">
+      {links.map((l, i) => l.children ? (
+        <div class="relative group" data-nav-menu>
+          <button type="button" aria-expanded="false" aria-controls={`nav-menu-${i}`} data-nav-menu-toggle class="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-md text-[color:var(--color-text-muted)] hover:text-ink group-data-[open]:text-ink transition cursor-pointer">
             {l.label}
-            <Icon name="chevronDown" size={14} class="transition-transform group-hover:rotate-180 group-focus-within:rotate-180" />
-          </a>
-          <div class="absolute left-0 top-full pt-2 invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100 transition">
+            <Icon name="chevronDown" size={14} class="transition-transform group-data-[open]:rotate-180" />
+          </button>
+          <div id={`nav-menu-${i}`} class="absolute left-0 top-full pt-2 invisible opacity-0 group-data-[open]:visible group-data-[open]:opacity-100 transition">
             <div class="w-48 card p-1.5 shadow-2xl shadow-black/10">
               {l.children.map((c) => (
                 <a href={c.href} class="block px-3 py-2 text-sm rounded-lg text-[color:var(--color-text-muted)] hover:text-ink hover:bg-fill focus-visible:text-ink">{c.label}</a>
@@ -93,5 +93,31 @@ const repo = 'https://github.com/alexandruleca/imprint-memory-layer';
     menu.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('a')) menu.open = false;
     });
+  });
+
+  // A desktop menu such as Share & collaborate: its button opens it and never
+  // navigates. A mouse resting on it opens it until the mouse leaves; a click
+  // or tap pins it open until a second click, Escape, a click elsewhere,
+  // focus moving away, or choosing one of its items.
+  document.querySelectorAll<HTMLElement>('[data-nav-menu]').forEach((menu) => {
+    const toggle = menu.querySelector<HTMLButtonElement>('[data-nav-menu-toggle]');
+    if (!toggle) return;
+    let state: 'closed' | 'hover' | 'pinned' = 'closed';
+    const set = (next: typeof state) => {
+      state = next;
+      menu.toggleAttribute('data-open', next !== 'closed');
+      toggle.setAttribute('aria-expanded', String(next !== 'closed'));
+    };
+    menu.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && state === 'closed') set('hover'); });
+    menu.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && state === 'hover') set('closed'); });
+    toggle.addEventListener('click', () => set(state === 'pinned' ? 'closed' : 'pinned'));
+    menu.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('a')) set('closed'); });
+    menu.addEventListener('focusout', (e) => { if (!menu.contains(e.relatedTarget as Node | null)) set('closed'); });
+    menu.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || state === 'closed') return;
+      set('closed');
+      toggle.focus();
+    });
+    document.addEventListener('click', (e) => { if (state !== 'closed' && !menu.contains(e.target as Node)) set('closed'); });
   });
 </script>
