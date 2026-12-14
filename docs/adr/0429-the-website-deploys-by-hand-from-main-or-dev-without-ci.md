@@ -3,8 +3,9 @@ title: ADR 0429 — The website deploys by hand from main or dev, without waitin
 description: pages.yml can be started on main or dev at any time and publishes that branch's site with no CI run, test or Release in between; the github-pages environment admits main and dev only.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-14
+- Amended by: [ADR 0435](0435-the-website-deploy-checks-its-branch-before-it-joins-the-deploy-group.md) — a run on another branch is refused by a check job before any concurrency group, not by the build job's first step under a group of its own, and the build and deploy jobs move to `pages-publish.yml`
 - Related: [ADR 0335](0335-releases-start-only-by-hand.md) (releases start only by hand), [ADR 0231](0231-the-website-asks-for-consent-with-volenti.md) (the website's consent banner), [Building](../building.md#website-deployment)
 
 ## Context

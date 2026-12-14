@@ -5,6 +5,8 @@ name: Deploy website to GitHub Pages
 # after main's Releases (below), and by hand from main or dev at any time:
 #   gh workflow run pages.yml --ref dev    # publish dev's site now
 # The github-pages environment lets main and dev deploy, nothing else.
+# The build and deploy live in pages-publish.yml, which only the check
+# below starts (ADR 0435).
 
 on:
   push:
@@ -15,6 +17,7 @@ on:
       - 'README.md'
       - 'BENCHMARK.md'
       - '.github/workflows/pages.yml'
+      - '.github/workflows/pages-publish.yml'
   # Rebuild + redeploy after a successful Release so the download page
   # (site/scripts/build-releases.mjs) picks up the new tag's .tar.gz/.zip/
   # .exe/.pkg assets without waiting on the GitHub Pages cache or a manual
@@ -27,62 +30,45 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-# The newest deploy from main or dev wins. A run on any other branch, which
-# the first step refuses, gets a group of its own, so it never cancels one.
-concurrency:
-  group: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && 'pages' || format('pages-refused-{0}', github.ref) }}
-  cancel-in-progress: true
 
 jobs:
-  build:
+  # A concurrency group is chosen before any step runs, and GitHub compares
+  # strings without regard to case, so a run on a branch named `Dev` or
+  # `MAIN` would join `pages` and cancel a real deploy. This job holds no
+  # group: it checks the exact ref in the shell, and only a run it passes
+  # reaches `publish`, the one place that joins `pages` (ADR 0435).
+  check:
     # workflow_run fires on both success and failure; skip the deploy if
-    # the Release run failed (no new assets to publish). Push/dispatch
-    # triggers have no workflow_run context so `conclusion` is empty and
-    # the expression short-circuits to true.
+    # the Release run failed (no new assets to publish) or ran on another
+    # branch. This `==` ignores case too, so the step below checks again.
     if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') }}
     runs-on: [self-hosted, linux, x64]
     steps:
       - name: Deploy only main or dev
-        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
-        run: |
-          echo "::error::The website deploys from main or dev only (ADR 0429); this run is on ${GITHUB_REF_NAME}. Run: gh workflow run pages.yml --ref dev"
-          exit 1
-
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: site/package-lock.json
-
-      - name: Install dependencies
-        working-directory: site
-        run: npm ci
-
-      - name: Build site
-        working-directory: site
         env:
-          PUBLIC_GA4_ID: G-ZPW1M6BCC7
-        run: npm run build
+          RELEASE_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF:$RELEASE_BRANCH" in
+            workflow_run:refs/heads/main:main) ;;
+            workflow_run:*)
+              echo "::error::Only a Release on main redeploys the website (ADR 0429); this Release ran on ${RELEASE_BRANCH}."
+              exit 1 ;;
+            *:refs/heads/main:* | *:refs/heads/dev:*) ;;
+            *)
+              echo "::error::The website deploys from main or dev only (ADR 0429); this run is on ${GITHUB_REF}. Run: gh workflow run pages.yml --ref dev"
+              exit 1 ;;
+          esac
+          echo "Deploying ${GITHUB_REF#refs/heads/}"
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: site/dist
-
-  deploy:
-    needs: build
-    runs-on: [self-hosted, linux, x64]
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+  # The newest deploy from main or dev wins: a later run cancels this
+  # build and deploy while they run.
+  publish:
+    needs: check
+    concurrency:
+      group: pages
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages-publish.yml
