@@ -44,7 +44,7 @@ func SetupOpenClaw(backend func() backendPaths) {
 		output.Skip("imprint MCP server already registered in " + mcpPath)
 	}
 
-	output.Header("═══ Imprint → OpenClaw setup complete ═══")
+	output.Header("═══ Istaryo → OpenClaw setup complete ═══")
 	venvPythonVer, _ := runner.RunCapture(bp.VenvPython, "--version")
 	if venvPythonVer != "" {
 		output.Info("Python:     " + venvPythonVer + " (" + bp.VenvPython + ")")

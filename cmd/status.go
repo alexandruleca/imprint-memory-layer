@@ -19,7 +19,7 @@ import (
 func Status(args []string) {
 	_ = args
 	fmt.Println()
-	output.Header("═══ Imprint Status ═══")
+	output.Header("═══ Istaryo Status ═══")
 	fmt.Println()
 
 	projectDir := platform.FindProjectDir()
@@ -108,7 +108,7 @@ print(json.dumps({**s, 'mem_total': mem_total, 'by_project': by_project}))`)
 		case "open":
 			fmt.Printf("  %s Qdrant requires no key: run istaryo server stop, and the next command starts it with one\n", check(false))
 		case "refused":
-			fmt.Printf("  %s Qdrant refuses Imprint's key: run istaryo server stop, and the next command restarts it\n", check(false))
+			fmt.Printf("  %s Qdrant refuses Istaryo's key: run istaryo server stop, and the next command restarts it\n", check(false))
 		}
 	} else {
 		fmt.Printf("  %s Qdrant server  (not running — auto-spawns on next call)\n", check(false))

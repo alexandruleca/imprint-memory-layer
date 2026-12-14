@@ -79,7 +79,7 @@ func SetupCodex(backend func() backendPaths) {
 	hp := hooks.Paths{ProjectDir: bp.ProjectDir, VenvPython: bp.VenvPython, DataDir: bp.DataDir}
 	writeCodexHooks(hooksPath, hp)
 
-	output.Header("═══ Imprint → Codex setup complete ═══")
+	output.Header("═══ Istaryo → Codex setup complete ═══")
 	venvPythonVer, _ := runner.RunCapture(bp.VenvPython, "--version")
 	if venvPythonVer != "" {
 		output.Info("Python:     " + venvPythonVer + " (" + bp.VenvPython + ")")

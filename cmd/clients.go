@@ -48,7 +48,7 @@ func Disconnect(args []string) {
 	if target != "all" {
 		names = selected[0].label
 	}
-	output.Success("Disconnected Imprint from " + names + ". Run istaryo connect to reconnect.")
+	output.Success("Disconnected Istaryo from " + names + ". Run istaryo connect to reconnect.")
 }
 
 // clientStatus is one line of `imprint clients`.

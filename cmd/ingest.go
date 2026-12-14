@@ -100,7 +100,7 @@ func Ingest(args []string) {
 	}
 
 	fmt.Println()
-	output.Header("═══ Imprint Ingest ═══")
+	output.Header("═══ Istaryo Ingest ═══")
 	fmt.Println()
 
 	if info.IsDir() {

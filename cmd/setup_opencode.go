@@ -65,7 +65,7 @@ func SetupOpenCode(backend func() backendPaths) {
 		output.Success("Wrote OpenCode plugin to " + plugin)
 	}
 
-	output.Header("═══ Imprint → OpenCode setup complete ═══")
+	output.Header("═══ Istaryo → OpenCode setup complete ═══")
 	venvPythonVer, _ := runner.RunCapture(bp.VenvPython, "--version")
 	if venvPythonVer != "" {
 		output.Info("Python:     " + venvPythonVer + " (" + bp.VenvPython + ")")

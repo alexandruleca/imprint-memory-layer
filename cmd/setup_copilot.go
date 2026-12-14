@@ -63,7 +63,7 @@ func SetupCopilot(backend func() backendPaths) {
 	}
 	output.Success("Configured SessionStart and Stop hooks in " + hookFile)
 
-	output.Header("═══ Imprint → GitHub Copilot setup complete ═══")
+	output.Header("═══ Istaryo → GitHub Copilot setup complete ═══")
 	venvPythonVer, _ := runner.RunCapture(bp.VenvPython, "--version")
 	if venvPythonVer != "" {
 		output.Info("Python:     " + venvPythonVer + " (" + bp.VenvPython + ")")

@@ -10,10 +10,11 @@ import (
 )
 
 // Server manages the auto-spawned local Qdrant daemon. Subcommands:
-//   imprint server start   — ensure server running (downloads binary on first call)
-//   imprint server stop    — terminate the daemon
-//   imprint server status  — print pid + reachability
-//   imprint server log     — tail the server log
+//
+//	imprint server start   — ensure server running (downloads binary on first call)
+//	imprint server stop    — terminate the daemon
+//	imprint server status  — print pid + reachability
+//	imprint server log     — tail the server log
 func Server(args []string) {
 	if len(args) == 0 {
 		fmt.Fprintf(os.Stderr, `Usage:

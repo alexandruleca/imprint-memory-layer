@@ -447,11 +447,11 @@ func addWSLAliasCommands(project string) {
 		case err != nil:
 			output.Warn(fmt.Sprintf("Could not add %s in WSL %s: %v", command, home.Distribution, err))
 		case state == aliasLinked:
-			output.Success(fmt.Sprintf("WSL %s runs this Imprint as %s", home.Distribution, command))
+			output.Success(fmt.Sprintf("WSL %s runs this Istaryo as %s", home.Distribution, command))
 		case state == aliasPresent:
 			output.Skip(fmt.Sprintf("%s in WSL %s", command, home.Distribution))
 		case state == aliasForeign:
-			output.Warn(fmt.Sprintf("Left %s in WSL %s as it is: it is not Imprint's WSL command", command, home.Distribution))
+			output.Warn(fmt.Sprintf("Left %s in WSL %s as it is: it is not Istaryo's WSL command", command, home.Distribution))
 		}
 	}
 }
@@ -847,7 +847,7 @@ func WSL(args []string) {
 	home := flags.String("home", "", "Explicit Linux home (disposable profiles or nondefault configuration)")
 	claude := flags.String("claude-home", "", "Explicit CLAUDE_CONFIG_DIR")
 	codex := flags.String("codex-home", "", "Explicit CODEX_HOME")
-	python := flags.String("python", "", "Explicit Windows Imprint interpreter (default: installed venv)")
+	python := flags.String("python", "", "Explicit Windows Istaryo interpreter (default: installed venv)")
 	installerFile := flags.String("installer-file", "", "Write installer discovery rows to this file")
 	asJSON := flags.Bool("json", false, "Print the listing as JSON (what the dashboard reads)")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -965,19 +965,19 @@ func WSL(args []string) {
 		// The user's skills and personas reach the profile's folders now (ADR 0301).
 		applySkills(bp.VenvPython, project, bp.DataDir)
 		if installed {
-			output.Info(fmt.Sprintf("WSL %s runs this Imprint as %s", p.Distribution, wslCommand(p, LegacyCommandName)))
+			output.Info(fmt.Sprintf("WSL %s runs this Istaryo as %s", p.Distribution, wslCommand(p, LegacyCommandName)))
 		} else {
-			output.Warn(fmt.Sprintf("Left %s in WSL %s as it is: it is not Imprint's WSL command (a Linux installation's link, for one), so %s there is not this Imprint's either",
+			output.Warn(fmt.Sprintf("Left %s in WSL %s as it is: it is not Istaryo's WSL command (a Linux installation's link, for one), so %s there is not this Istaryo's either",
 				wslCommand(p, LegacyCommandName), p.Distribution, CommandName))
 		}
 		switch aliased {
 		case aliasLinked, aliasPresent:
-			output.Info(fmt.Sprintf("WSL %s runs this Imprint as %s", p.Distribution, wslCommand(p, CommandName)))
+			output.Info(fmt.Sprintf("WSL %s runs this Istaryo as %s", p.Distribution, wslCommand(p, CommandName)))
 		case aliasForeign:
-			output.Warn(fmt.Sprintf("Left %s in WSL %s as it is: it is not Imprint's WSL command", wslCommand(p, CommandName), p.Distribution))
+			output.Warn(fmt.Sprintf("Left %s in WSL %s as it is: it is not Istaryo's WSL command", wslCommand(p, CommandName), p.Distribution))
 		}
 		if *target == "cursor" && p.CursorCLI == "" {
-			output.Success(fmt.Sprintf("Registered Cursor's conversations in WSL %s for istaryo learn. No Cursor CLI there; the Cursor app's MCP server and hooks come from Imprint's Windows Cursor setup.", p.Distribution))
+			output.Success(fmt.Sprintf("Registered Cursor's conversations in WSL %s for istaryo learn. No Cursor CLI there; the Cursor app's MCP server and hooks come from Istaryo's Windows Cursor setup.", p.Distribution))
 			return
 		}
 		next := "Restart the client and review/trust its hooks."
@@ -988,7 +988,7 @@ func WSL(args []string) {
 		if *target == "cursor" {
 			next = "Start a new Cursor CLI session and approve the imprint server when it asks; Cursor's conversations there are learned too."
 		}
-		output.Success(fmt.Sprintf("Registered Imprint for %s in WSL %s. %s", *target, p.Distribution, next))
+		output.Success(fmt.Sprintf("Registered Istaryo for %s in WSL %s. %s", *target, p.Distribution, next))
 	default:
 		output.Fail("Unknown WSL command: " + args[0])
 	}

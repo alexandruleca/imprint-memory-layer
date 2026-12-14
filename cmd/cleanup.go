@@ -244,7 +244,7 @@ func cleanupClient(c clientCleanup, project string) error {
 			if err != nil {
 				return err
 			}
-			output.Success("Removed Imprint from " + c.registry)
+			output.Success("Removed Istaryo from " + c.registry)
 		}
 		if c.instruction != "" {
 			if err := removeOpenCodeInstruction(c.registry, c.instruction); err != nil {
@@ -287,7 +287,7 @@ func cleanupClient(c clientCleanup, project string) error {
 			output.Skip("Preserving edited rule " + c.rules)
 		} else if strings.Contains(string(content), instructions.MarkerStart) {
 			if strings.Index(string(content), instructions.MarkerEnd) < strings.Index(string(content), instructions.MarkerStart) {
-				return fmt.Errorf("incomplete Imprint markers in %s", c.rules)
+				return fmt.Errorf("incomplete Istaryo markers in %s", c.rules)
 			}
 			return configfile.Write(c.rules, []byte(instructions.MergeManaged(string(content), "")))
 		}
