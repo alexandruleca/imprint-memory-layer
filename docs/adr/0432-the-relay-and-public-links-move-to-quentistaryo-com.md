@@ -51,7 +51,7 @@ It is proxied by Cloudflare with SSL Full, and Traefik serves its own certificat
 ### Old relay hosts read as the new one
 
 - `sync.alexandruleca.com` and `imprint.alexandruleca.com` are read as the default relay host wherever a device meets them: in a relay or pairing code it is given, in its saved pairings, and in the host its `share.token` names.
-  Nothing is rewritten on disk.
+  A saved pairing keeps the old host until the device next updates the pairing (each sync attempt does), which saves the new one.
 - Nobody pairs again, and a share token set for an old host keeps working with the sync host.
   This is the response to ADR 0413's condition: the token stays bound to a host, and an old host is read as the new one.
 

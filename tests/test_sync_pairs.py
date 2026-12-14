@@ -369,6 +369,27 @@ class PairedSyncTests(unittest.TestCase):
                     await asyncio.gather(task, return_exceptions=True)
         asyncio.run(run())
 
+    def test_a_pairing_saved_with_the_default_relays_former_host_syncs_through_where_it_is_now(self):
+        """The default relay moved from sync.alexandruleca.com to
+        sync.quentistaryo.com: a pairing saved before shows the new host and
+        connects to it, without pairing again."""
+        record = sync_pairs.offer('from-a', self.identities['b'], sync_ws.SyncPolicy(), 'from-b',
+                                  sync_ws.Relay('wss', 'sync.alexandruleca.com'))
+        self.assertEqual(record['relay'], 'wss://sync.alexandruleca.com')  # as releases before the move saved it
+        sync_pairs.save(record)
+        self.assertEqual(sync_pairs.get(record['id'])['relay'], 'wss://sync.quentistaryo.com')
+        self.assertEqual([pair['relay'] for pair in sync_pairs.pairs(public=True)], ['wss://sync.quentistaryo.com'])
+        dialled = []
+
+        def offline(url, **kwargs):
+            dialled.append(url)
+            raise OSError('offline')
+
+        with patch.object(sync_ws, 'ws_connect', side_effect=offline), self.assertRaises(sync_pairs.AttemptFailed):
+            asyncio.run(sync_pairs._attempt(sync_pairs.get(record['id'])))
+        # This device ('a') serves the pair's room, which the lower fingerprint does.
+        self.assertEqual(dialled, [f'wss://sync.quentistaryo.com/{record["room"]}?role=provider'])
+
     def test_the_relay_connection_notes_only_a_close_for_a_restart(self):
         async def run():
             for code, noted in ((1012, ['room1012']), (1000, []), (1001, []), (None, [])):

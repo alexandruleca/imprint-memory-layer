@@ -24,7 +24,7 @@ const ASSETS = join(__dirname, '..', '..', '..', 'site', 'src', 'assets');
 const VERSION = '0.75.0';
 // The public relay (DEFAULT_RELAY_HOST in imprint/sync_ws.py), the one the
 // sync page says its sessions went through; paired devices show its host.
-const PUBLIC_RELAY = 'wss://sync.alexandruleca.com';
+const PUBLIC_RELAY = 'wss://sync.quentistaryo.com';
 const ALICE = { hostname: 'alice-laptop', fingerprint: 'ff2f7d42', user: 'alice', os: 'linux' };
 const SAM = { hostname: 'sam-workstation', fingerprint: '559e885f', user: 'sam', os: 'linux' };
 const SERVE_CODE = 'f5b9c62d-CYHSeQEC';

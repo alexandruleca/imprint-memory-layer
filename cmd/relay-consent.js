@@ -66,7 +66,7 @@
     document.head.append(tag);
   }
 
-  // GA sets its cookies on the widest domain it can (.alexandruleca.com), so
+  // GA sets its cookies on the widest domain it can (.quentistaryo.com), so
   // expire them on this host and every parent domain.
   function clearCookies() {
     const names = document.cookie

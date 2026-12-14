@@ -312,6 +312,72 @@ func TestRelayHealthReportsPublicLinks(t *testing.T) {
 	}
 }
 
+// TestOneDomainCarriesTheRelayAndItsLinks: with --public-links share.test the
+// share host and every name under it that is not a link id's, such as
+// sync.share.test, are the relay itself, with its page, /health and sync
+// rooms, while a link id's two names are the link's.
+func TestOneDomainCarriesTheRelayAndItsLinks(t *testing.T) {
+	st := newShareTest(t, shareTestHost)
+	_, id := testProof("one domain")
+	sync := "sync." + shareTestHost
+	for host, want := range map[string][]byte{
+		shareTestHost:              relayPage,
+		sync:                       relayPage,
+		"x." + shareTestHost:       relayPage, // a label that is no link id
+		id + "." + shareTestHost:   shareViewerPage,
+		id + "-p." + shareTestHost: shareBootstrapPage,
+	} {
+		resp := st.request(http.MethodGet, host, "/", nil)
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		policy := resp.Header.Get("Content-Security-Policy")
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(body, want) || (policy == "") != bytes.Equal(want, relayPage) {
+			t.Errorf("GET / on %s: %d, the page it should be %v, CSP %q", host, resp.StatusCode, bytes.Equal(body, want), policy)
+		}
+	}
+	for host, want := range map[string]int{shareTestHost: 200, sync: 200, id + "." + shareTestHost: 404} {
+		resp := st.request(http.MethodGet, host, "/health", nil)
+		var health struct {
+			PublicLinks string `json:"public_links"`
+		}
+		if resp.StatusCode == http.StatusOK {
+			_ = json.NewDecoder(resp.Body).Decode(&health)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want || (want == http.StatusOK && health.PublicLinks != shareTestHost) {
+			t.Errorf("/health on %s: %d, public_links %q; want %d", host, resp.StatusCode, health.PublicLinks, want)
+		}
+	}
+	// A sync room on the sync name pairs its peers and forwards between them.
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(10*time.Second))
+	defer cancel()
+	room := nextRoom(t)
+	dial := func(host, role string) (*websocket.Conn, error) {
+		conn, _, err := websocket.Dial(ctx, st.wsURL("/"+room+"?role="+role), &websocket.DialOptions{Host: host})
+		if err == nil {
+			t.Cleanup(func() { conn.Close(websocket.StatusNormalClosure, "") })
+		}
+		return conn, err
+	}
+	if _, err := dial(id+"."+shareTestHost, "consumer"); err == nil {
+		t.Error("a link's name took a sync room")
+	}
+	consumer, err := dial(sync, "consumer")
+	if err != nil {
+		t.Fatalf("the sync name refused a room: %v", err)
+	}
+	provider, err := dial(sync, "provider")
+	if err != nil {
+		t.Fatalf("the sync name refused the room's provider: %v", err)
+	}
+	if err := consumer.Write(ctx, websocket.MessageText, []byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if _, got, err := provider.Read(ctx); err != nil || string(got) != "hello" {
+		t.Fatalf("the provider read %q, %v; want hello", got, err)
+	}
+}
+
 // TestParseShareHost: the relay takes the share hosts devices take
 // (imprint/artifacts/links.py SHARE_HOST) and no other.
 func TestParseShareHost(t *testing.T) {
@@ -428,23 +494,29 @@ func TestShareReadsLinkNamesFromTheHostHeader(t *testing.T) {
 		id + ".evilshare.test":              {false, false, false},
 		"x" + id + ".notshare.test":         {false, false, false},
 		id + ".share.test.":                 {true, false, false},
-		"x.share.test":                      {true, false, false},
-		"bundle.share.test":                 {true, false, false},
-		id[:23] + ".share.test":             {true, false, false},
-		id + "a.share.test":                 {true, false, false},
-		id + "-p-p.share.test":              {true, false, false},
-		id + "-q.share.test":                {true, false, false},
-		"a." + id + ".share.test":           {true, false, false},
-		id + "." + id + ".share.test":       {true, false, false},
-		"0" + id[1:] + ".share.test":        {true, false, false}, // 0, 1, 8, 9 are not base32
-		"9" + id[1:] + "-p.share.test":      {true, false, false},
-		"-p.share.test":                     {true, false, false},
-		".share.test":                       {true, false, false},
-		id + "%2e.share.test":               {true, false, false},
-		id + ".share.test%00":               {false, false, false},
-		id + "-p.share.test:x:y":            {false, false, false},
-		"user@" + id + ".share.test":        {true, false, false},
-		id + ".share.test\t":                {false, false, false},
+		id + "-p.share.test.":               {true, false, false},
+		// Only a link id, alone or with -p, names a link; every other name
+		// under the share host is the relay's own, sync.<share host> among them.
+		"sync.share.test":              {false, false, false},
+		"sync.share.test:443":          {false, false, false},
+		"sync.share.test.":             {false, false, false},
+		"x.share.test":                 {false, false, false},
+		"bundle.share.test":            {false, false, false},
+		id[:23] + ".share.test":        {false, false, false},
+		id + "a.share.test":            {false, false, false},
+		id + "-p-p.share.test":         {false, false, false},
+		id + "-q.share.test":           {false, false, false},
+		"a." + id + ".share.test":      {false, false, false},
+		id + "." + id + ".share.test":  {false, false, false},
+		"0" + id[1:] + ".share.test":   {false, false, false}, // 0, 1, 8, 9 are not base32
+		"9" + id[1:] + "-p.share.test": {false, false, false},
+		"-p.share.test":                {false, false, false},
+		".share.test":                  {false, false, false},
+		id + "%2e.share.test":          {false, false, false},
+		id + ".share.test%00":          {false, false, false},
+		id + "-p.share.test:x:y":       {false, false, false},
+		"user@" + id + ".share.test":   {false, false, false},
+		id + ".share.test\t":           {false, false, false},
 	} {
 		name, share, valid := s.nameOf(host)
 		if share != w.share || valid != w.valid || (valid && (name.page != w.page || name.id != id)) {
@@ -510,7 +582,9 @@ func TestShareServesTheViewerAndTheBootstrap(t *testing.T) {
 		{"GET", page, "/bundle", 404, "text/plain; charset=utf-8", nil, bootstrapPolicy},
 		{"GET", page, "/.imprint/manifest", 404, "text/plain; charset=utf-8", nil, bootstrapPolicy},
 		{"PUT", page, "/sw.js", 404, "text/plain; charset=utf-8", nil, bootstrapPolicy},
-		{"GET", "nope." + shareTestHost, "/", 404, "text/plain; charset=utf-8", nil, "default-src 'none'; frame-ancestors 'none'"},
+		// A link's name with a trailing dot is refused; a name that is no link's
+		// is the relay's own (TestOneDomainCarriesTheRelayAndItsLinks).
+		{"GET", page + ".", "/", 404, "text/plain; charset=utf-8", nil, "default-src 'none'; frame-ancestors 'none'"},
 		{"GET", id + "." + shareTestHost + ".", "/viewer.js", 404, "text/plain; charset=utf-8", nil, "default-src 'none'; frame-ancestors 'none'"},
 	} {
 		resp := st.request(c.method, c.host, c.path, nil)

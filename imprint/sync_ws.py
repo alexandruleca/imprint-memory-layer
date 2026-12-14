@@ -52,7 +52,12 @@ from .sync_crypto import PROTOCOL, Cipher, FrameError, KeyExchange, KeyExchangeE
 
 # ── Constants ─────────────────────────────────────────────────────
 
-DEFAULT_RELAY_HOST = "sync.alexandruleca.com"
+DEFAULT_RELAY_HOST = "sync.quentistaryo.com"
+# Hosts the default relay answered at before, cut when it moved: pairings
+# made before 2026-10-30 store imprint.alexandruleca.com, later ones
+# sync.alexandruleca.com, and a person may still type either. Each stands
+# for the default relay where it is now (``current_host``).
+MOVED_RELAY_HOSTS = {"sync.alexandruleca.com": DEFAULT_RELAY_HOST, "imprint.alexandruleca.com": DEFAULT_RELAY_HOST}
 DEFAULT_BATCH_SIZE = 500
 PIN_CHARSET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 # A batch of 500 memories with 1024-dim vectors is roughly 15 MB of JSON.
@@ -181,15 +186,25 @@ def _checked_host(host: str) -> str:
     return host
 
 
+def current_host(host: str) -> str:
+    """A relay host as devices reach it now: a host the default relay moved
+    from (``MOVED_RELAY_HOSTS``) becomes the default relay's, keeping a port
+    it names; any other host is returned as it is."""
+    name, colon, port = host.partition(":") if host.count(":") == 1 else (host, "", "")
+    moved = MOVED_RELAY_HOSTS.get(name.lower().rstrip("."))
+    return moved + colon + port if moved else host
+
+
 def parse_relay(raw: str | None) -> Relay:
-    """Normalise a ``--relay`` value: empty means the default relay; an
-    explicit ws(s):// or http(s):// scheme is honoured; a bare host uses
-    ``ws`` for localhost/127.* and ``wss`` otherwise."""
+    """Normalise a ``--relay`` value, or a pairing's saved relay: empty means
+    the default relay; an explicit ws(s):// or http(s):// scheme is
+    honoured; a bare host uses ``ws`` for localhost/127.* and ``wss``
+    otherwise. A host the default relay moved from means the default relay."""
     raw = (raw or "").strip()
     if not raw:
         return Relay("wss", DEFAULT_RELAY_HOST)
     scheme, host = _split_scheme(raw)
-    host = _checked_host(host.rstrip("/"))
+    host = current_host(_checked_host(host.rstrip("/")))
     return Relay(scheme or _default_scheme(host), host)
 
 
@@ -200,11 +215,13 @@ def share_code(room_id: str, pin: str) -> str:
 def parse_code(raw: str) -> tuple[Relay, str, str]:
     """Split what the joining side was given into (relay, room ID, PIN).
     Accepts the code ``imprint sync serve`` prints — ``<room>-<pin>`` — on
-    its own or behind ``<host>/`` or ``ws(s)://<host>/``."""
+    its own or behind ``<host>/`` or ``ws(s)://<host>/``; a host the default
+    relay moved from means the default relay."""
     scheme, rest = _split_scheme((raw or "").strip())
     host, _, code = rest.rpartition("/")
     if host:
-        relay = Relay(scheme or _default_scheme(host), _checked_host(host))
+        host = current_host(_checked_host(host))
+        relay = Relay(scheme or _default_scheme(host), host)
     else:
         relay = Relay(scheme or "wss", DEFAULT_RELAY_HOST)
     match = _CODE_RE.fullmatch(code)

@@ -132,7 +132,7 @@ A device whose token the relay refuses tries again once a minute, so a token the
 
 How a visitor's page reaches them:
 
-1. The relay serves a small viewer on the link's address, with a banner saying an Imprint user shared it and asking visitors not to enter passwords.
+1. The relay serves a small viewer on the link's address, with a banner saying an Istaryo user shared it and asking visitors not to enter passwords.
 2. The viewer asks the relay for the Version; the relay forwards the request to one of your paired devices that holds it and whose dashboard server runs (a home server or the Docker image counts), and streams back the device's answer.
 3. That answer is encrypted with the key in the address's `#` part, which browsers never send, so the relay passes on bytes it cannot read and stores nothing.
 4. The viewer decrypts it in the visitor's browser and shows the page in a sandboxed frame on an origin of the link's own, where it runs as it does on the Artifacts page, without forms, popups or navigating the visitor's tab.

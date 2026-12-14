@@ -150,9 +150,12 @@ def share_headers(token: str) -> dict[str, str]:
 
 def _setting() -> tuple[str, str] | None:
     """The person's share token as (relay host, token): ``share.token`` is
-    ``<relay host>/<token>``, bound to the relay whose operator issued it."""
+    ``<relay host>/<token>``, bound to the relay whose operator issued it. A
+    token set for a host the default relay moved from is the default
+    relay's now, as pairings saved with that host are (``sync_ws.current_host``)."""
+    from .. import sync_ws
     host, _, token = config.share_token().rpartition('/')
-    return (host.lower(), token) if host and token else None
+    return (sync_ws.current_host(host.lower()), token) if host and token else None
 
 
 def _protected(relay) -> bool:

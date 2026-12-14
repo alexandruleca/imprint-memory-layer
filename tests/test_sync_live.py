@@ -687,6 +687,27 @@ class RelayAddressTests(unittest.TestCase):
                 sync_ws.parse_code(bad)
 
 
+    def test_the_default_relays_former_hosts_mean_the_default_relay(self):
+        """The default relay moved to sync.quentistaryo.com: a host it answered
+        at before, typed as a relay or in front of a code, reaches it there,
+        and its codes stay bare."""
+        self.assertEqual(sync_ws.parse_relay(''), sync_ws.Relay('wss', 'sync.quentistaryo.com'))
+        code = sync_ws.share_code('7f3a9c21', 'Ab3xY9Kq')
+        for old in ('sync.alexandruleca.com', 'imprint.alexandruleca.com'):
+            for typed in (old, f'wss://{old}', f'https://{old}/', old.upper()):
+                relay = sync_ws.parse_relay(typed)
+                self.assertEqual((relay.scheme, relay.host), ('wss', 'sync.quentistaryo.com'), typed)
+                self.assertEqual(relay.target(code), code, typed)
+            for typed in (f'{old}/{code}', f'wss://{old}/{code}'):
+                self.assertEqual(sync_ws.parse_code(typed),
+                                 (sync_ws.Relay('wss', 'sync.quentistaryo.com'), '7f3a9c21', 'Ab3xY9Kq'), typed)
+        # A port stays with the host it names; other names under the old domain are other relays.
+        self.assertEqual(sync_ws.parse_relay('wss://sync.alexandruleca.com:8443'),
+                         sync_ws.Relay('wss', 'sync.quentistaryo.com:8443'))
+        for other in ('sync.alexandruleca.com.evil.com', 'evil-sync.alexandruleca.com', 'alexandruleca.com'):
+            self.assertEqual(sync_ws.parse_relay(other), sync_ws.Relay('wss', other), other)
+
+
 class KeyExchangeTests(unittest.TestCase):
     def pair(self, consumer_pin='Ab3xY9Kq', provider_pin='Ab3xY9Kq', consumer_room='r1', provider_room='r1'):
         consumer = KeyExchange('consumer', consumer_pin, consumer_room)
