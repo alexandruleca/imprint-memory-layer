@@ -416,7 +416,8 @@ Keep `stop_grace_period` above 10 seconds, as the compose file's 15 do, so Docke
 ## Building from source
 
 ```bash
-git clone https://github.com/alexandruleca/imprint-memory-layer.git
+# Keep the folder name imprint-memory-layer: it is the project's name in memories and on the Board.
+git clone https://github.com/alexandruleca/imprint-memory-layer.git imprint-memory-layer
 cd imprint-memory-layer
 
 # Full Imprint runtime: its base (Python, system packages and the dependency
