@@ -857,7 +857,12 @@ test('full screen fills the screen with the Artifact, and Exit full screen or th
   const enter = toolbar(page).getByRole('button', { name: 'Full screen' });
   await enter.click();
   await expect(fullBox(page)).toHaveAttribute('data-fullscreen', 'native');
-  expect(await page.evaluate(() => document.fullscreenElement?.getAttribute('data-tour'))).toBe('artifacts-frame');
+  // The page holding the Artifact is in the browser's full screen, so it outlives the box when another Version opens,
+  // and the box covers it (ADR 0428).
+  expect(await page.evaluate(() => {
+    const full = document.fullscreenElement;
+    return !!full && !full.matches('[data-fullscreen]') && full.contains(document.querySelector('[data-fullscreen]'));
+  })).toBe(true);
   const bar = page.getByRole('group', { name: 'Full screen' });
   const exit = bar.getByRole('button', { name: 'Exit full screen' });
   await expect(bar).toContainText('Pricing page');

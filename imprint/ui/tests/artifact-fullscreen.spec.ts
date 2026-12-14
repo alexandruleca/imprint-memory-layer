@@ -1,0 +1,255 @@
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { base, mockUi } from './ui-fixtures';
+import { bar, comment, detail, keyBatches, mockPresent, ORIGIN, presented } from './present-fixtures';
+
+// An Artifact's full screen (ADR 0427) in the desktop window and with a
+// Presentation (ADR 0418): the window's drag handles stand down while the
+// Artifact fills the screen, the full screen bar offers Present, a dialog it
+// opens shows inside the browser's own full screen, and a Presentation that
+// ends leaves full screen (ADR 0428). Full screen survives the switch to the
+// presented Version, toasts show inside it, and its bar fits a phone.
+
+test.beforeEach(async ({ page }) => {
+  await base(page);
+  await mockUi(page, { mode: 'advanced', tutorials: false });
+});
+
+const MODES = ['native', 'overlay'] as const;
+type Mode = typeof MODES[number];
+
+/** The browser's own full screen, or the window-filling view where the browser refuses it. */
+async function inMode(page: Page, mode: Mode) {
+  if (mode === 'overlay') await page.addInitScript(() => { Element.prototype.requestFullscreen = () => Promise.reject(new TypeError('Refused')); });
+}
+const box = (page: Page) => page.locator('[data-fullscreen]');
+const fullBar = (page: Page) => page.getByRole('group', { name: 'Full screen' });
+async function enter(page: Page, mode: Mode) {
+  await page.getByRole('toolbar', { name: 'Artifact' }).getByRole('button', { name: 'Full screen' }).click();
+  await expect(box(page)).toHaveAttribute('data-fullscreen', mode);
+}
+/** Still full screen: in the browser's own, the element in it holds the Artifact. */
+async function inFullScreen(page: Page, mode: Mode) {
+  await expect(box(page)).toHaveAttribute('data-fullscreen', mode);
+  if (mode === 'native') {
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement?.contains(document.querySelector('[data-fullscreen]')))).toBe(true);
+  }
+  await expect(fullBar(page)).toBeVisible();
+}
+/** Whether it shows: in the browser's own full screen only what is inside its element does, whatever the DOM
+ * says of visibility, and nothing else lies over its centre. */
+const showsOnTop = (locator: Locator) => locator.evaluate((drawn) => {
+  const full = document.fullscreenElement;
+  if (full && !full.contains(drawn)) return false;
+  const { x, y, width, height } = drawn.getBoundingClientRect();
+  const under = document.elementFromPoint(x + width / 2, y + height / 2);
+  return !!under && drawn.contains(under);
+});
+const toastOf = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
+
+// The Artifact at v3 with two older Versions, opened at v2, and these links.
+const OTHER = 'zyxwvutsrqponmlkjihgfedc';
+async function atV2(page: Page, links: ReturnType<typeof detail>['links']) {
+  const shown = detail();
+  const [v3] = shown.versions;
+  const older = (number: number) => ({ ...v3, id: `p${number}`, number, note: `Change ${number}`, shared: 0,
+    link: `http://127.0.0.1:8420/artifacts/?id=A-plans&v=p${number}`, view: `${ORIGIN}/default/A-plans/p${number}/index.html` });
+  const json = { ...shown, versions: [v3, older(2), older(1)], links };
+  await page.route(/\/api\/artifacts\/A-plans(\?.*)?$/, route => route.fulfill({ json }));
+  await page.route(/\/api\/artifacts\/A-plans\/links(\?.*)?$/, route => route.fulfill({
+    json: { ...json, links: links.map(link => ({ ...link, url: `https://${link.link}.share.example.com/#key` })) },
+  }));
+  await page.goto('/artifacts/?id=A-plans&v=p2');
+}
+
+async function leftFullScreen(page: Page) {
+  await expect(box(page)).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+}
+
+// The top bar's empty space and the sidebar header move the frameless window (globals.css).
+const handles = (page: Page) => page.evaluate(() => ['header > div:first-child', 'aside > div:first-child']
+  .map(s => getComputedStyle(document.querySelector(s)!).getPropertyValue('app-region')));
+const anyDrag = (page: Page) => page.evaluate(() => [...document.querySelectorAll('*')]
+  .some(el => getComputedStyle(el).getPropertyValue('app-region') === 'drag'));
+
+for (const mode of MODES) {
+  test(`${mode}: in the desktop window the drag handles stand down in full screen, so Exit full screen takes clicks`, async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.assign(window, { electronAPI: { isElectron: true, platform: 'win32', close() {}, quit() {}, minimize() {}, maximize() {} } });
+    });
+    await inMode(page, mode);
+    await mockPresent(page, { name: 'Alex' });
+    await page.goto('/artifacts/?id=A-plans');
+    await expect(page.getByRole('toolbar', { name: 'Artifact' })).toBeVisible();
+    await expect.poll(() => handles(page)).toEqual(['drag', 'drag']);
+
+    await enter(page, mode);
+    // Chromium hit-tests drag regions ahead of the page and ignores stacking: the handles under the
+    // Artifact, where its bar sits at the top of the screen, would move the window instead.
+    await expect.poll(() => handles(page)).toEqual(['no-drag', 'no-drag']);
+    expect(await anyDrag(page)).toBe(false);
+    await fullBar(page).getByRole('button', { name: 'Exit full screen' }).click();
+    await leftFullScreen(page);
+    await expect.poll(() => handles(page)).toEqual(['drag', 'drag']);
+  });
+
+  test(`${mode}: Present starts from the full screen bar, and Stop leaves full screen`, async ({ page }) => {
+    await inMode(page, mode);
+    const state = await mockPresent(page, { name: 'Alex' });
+    await page.goto('/artifacts/?id=A-plans');
+    await enter(page, mode);
+
+    await fullBar(page).getByRole('button', { name: 'Present' }).click();
+    await expect(bar(page)).toBeVisible();
+    await presented(page);
+    await expect.poll(() => keyBatches(state).length).toBeGreaterThan(0);
+    // Still full screen while presenting, with the presenter's tools in the box and Present gone from the bar.
+    await expect(box(page)).toHaveAttribute('data-fullscreen', mode);
+    expect(await bar(page).evaluate((drawn) => !!drawn.closest('[data-fullscreen]'))).toBe(true);
+    await expect(fullBar(page).getByRole('button', { name: 'Present' })).toHaveCount(0);
+
+    await bar(page).getByRole('button', { name: 'Stop' }).click();
+    await expect.poll(() => state.stops).toBe(1);
+    await leftFullScreen(page);
+  });
+
+  test(`${mode}: a Presentation started before full screen leaves it when it stops`, async ({ page }) => {
+    await inMode(page, mode);
+    const state = await mockPresent(page, { name: 'Alex' });
+    await page.goto('/artifacts/?id=A-plans');
+    await page.getByRole('button', { name: 'Present', exact: true }).click();
+    await presented(page);
+    await enter(page, mode);
+    await bar(page).getByRole('button', { name: 'Stop' }).click();
+    await expect.poll(() => state.stops).toBe(1);
+    await leftFullScreen(page);
+  });
+
+  test(`${mode}: the name for visitors is asked inside full screen, and cancelling it stays there`, async ({ page }) => {
+    await inMode(page, mode);
+    const state = await mockPresent(page, { name: '' });
+    await page.goto('/artifacts/?id=A-plans');
+    await enter(page, mode);
+
+    await fullBar(page).getByRole('button', { name: 'Present' }).click();
+    const naming = page.getByRole('dialog', { name: 'Your name for visitors' });
+    await expect(naming).toBeVisible();
+    await expect.poll(() => showsOnTop(naming)).toBe(true);
+    await naming.getByRole('button', { name: 'Cancel' }).click();
+    await expect(naming).toHaveCount(0);
+    // Nothing ran, so full screen stays.
+    await expect(box(page)).toHaveAttribute('data-fullscreen', mode);
+
+    await fullBar(page).getByRole('button', { name: 'Present' }).click();
+    await naming.getByLabel('Your name').fill('Alex');
+    await naming.getByRole('button', { name: 'Present' }).click();
+    await expect(bar(page)).toBeVisible();
+    await expect.poll(() => state.name).toBe('Alex');
+    await expect(box(page)).toHaveAttribute('data-fullscreen', mode);
+  });
+
+  test(`${mode}: Present of another Version's only live link keeps full screen as that Version opens, and Stop leaves it`, async ({ page }) => {
+    await inMode(page, mode);
+    const state = await mockPresent(page, { name: 'Alex' });
+    await atV2(page, detail().links);
+    await enter(page, mode);
+    await expect(fullBar(page)).toContainText('v2');
+
+    await fullBar(page).getByRole('button', { name: 'Present' }).click();
+    await expect(bar(page)).toContainText('Presenting v3');
+    await expect.poll(() => keyBatches(state).length).toBeGreaterThan(0);
+    await inFullScreen(page, mode);
+    await expect(fullBar(page)).toContainText('v3');
+
+    await bar(page).getByRole('button', { name: 'Stop' }).click();
+    await expect.poll(() => state.stops).toBe(1);
+    await leftFullScreen(page);
+  });
+
+  test(`${mode}: a link to another Version chosen in the links list keeps full screen, and Stop leaves it`, async ({ page }) => {
+    await inMode(page, mode);
+    const state = await mockPresent(page, { name: 'Alex' });
+    const [own] = detail().links;
+    // Two live links, neither to v2: Present asks which.
+    await atV2(page, [own, { ...own, link: OTHER, version: 'p1', number: 1 }]);
+    await enter(page, mode);
+
+    await fullBar(page).getByRole('button', { name: 'Present' }).click();
+    const list = page.getByRole('dialog');
+    await expect.poll(() => showsOnTop(list)).toBe(true);
+    await list.getByRole('listitem', { name: 'Link to v3, live' }).getByRole('button', { name: 'Present' }).click();
+    await expect(bar(page)).toContainText('Presenting v3');
+    await expect.poll(() => state.starts).toBe(1);
+    await inFullScreen(page, mode);
+
+    await bar(page).getByRole('button', { name: 'Stop' }).click();
+    await expect.poll(() => state.stops).toBe(1);
+    await leftFullScreen(page);
+  });
+
+  test(`${mode}: a refused start says why inside full screen, which stays`, async ({ page }) => {
+    await inMode(page, mode);
+    const state = await mockPresent(page, { name: 'Alex', refuse: true });
+    await page.goto('/artifacts/?id=A-plans');
+    await enter(page, mode);
+
+    await fullBar(page).getByRole('button', { name: 'Present' }).click();
+    await expect.poll(() => state.starts).toBe(1);
+    const reason = toastOf(page, 'Could not present the link');
+    await expect(reason).toContainText('No relay connection announced the link');
+    await expect.poll(() => showsOnTop(reason)).toBe(true);
+    // The page's one toaster, moved rather than doubled.
+    await expect(page.locator('[data-sonner-toaster]')).toHaveCount(1);
+    await inFullScreen(page, mode);
+    await expect(fullBar(page).getByRole('button', { name: 'Present' })).toBeVisible();
+  });
+
+  test(`${mode}: a visitor's ping shows inside full screen, and its Go to works there`, async ({ page }) => {
+    await inMode(page, mode);
+    const state = await mockPresent(page, { name: 'Alex' });
+    await page.goto('/artifacts/?id=A-plans');
+    await enter(page, mode);
+    await fullBar(page).getByRole('button', { name: 'Present' }).click();
+    const frame = await presented(page);
+    await expect.poll(() => keyBatches(state).length).toBeGreaterThan(0);
+
+    const ben = { id: 12, name: 'Ben', following: false, hidden: false, touch: false, where: { page: 'index.html', heading: 'Pricing' } };
+    state.push({ type: 'presence', visitors: [ben] });
+    // Below the view: Go to scrolls there.
+    state.push({ type: 'ping', id: ben.id, at: { page: 'index.html', spot: { type: 'element', path: 'h2:nth-of-type(1)', x: 0.25, y: 0.5 } } });
+    const notice = toastOf(page, 'Ben pinged');
+    await expect.poll(() => showsOnTop(notice)).toBe(true);
+    await notice.getByRole('button', { name: 'Go to' }).click();
+    await expect.poll(() => frame.evaluate(() => scrollY)).toBeGreaterThan(0);
+    await inFullScreen(page, mode);
+  });
+
+  test(`${mode}: on a 320 pixel screen every control of the full screen bar fits`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await inMode(page, mode);
+    await mockPresent(page, { name: 'Alex', comments: [comment('C-a1b2c', 'Tighten the heading')] });
+    await page.goto('/artifacts/?id=A-plans');
+    await enter(page, mode);
+
+    const buttons = fullBar(page).getByRole('button');
+    await expect(buttons).toHaveCount(3);
+    for (const name of ['1 open', 'Present', 'Exit full screen']) await expect(fullBar(page).getByRole('button', { name })).toBeVisible();
+    for (const button of await buttons.all()) {
+      const bounds = (await button.boundingBox())!;
+      expect(bounds.x, await button.innerText()).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width, await button.innerText()).toBeLessThanOrEqual(320);
+    }
+  });
+}
+
+test('the full screen bar offers no Present for a Version without a live link', async ({ page }) => {
+  await mockPresent(page, { name: 'Alex' });
+  // The same Artifact, its only link ended.
+  const shown = detail();
+  const ended = { ...shown, links: shown.links.map((l) => ({ ...l, live: false, ended: { reason: 'revoked', at: Date.now() / 1000, by: null } })) };
+  await page.route(/\/api\/artifacts\/A-plans(\?.*)?$/, route => route.fulfill({ json: ended }));
+  await page.goto('/artifacts/?id=A-plans');
+  await enter(page, 'native');
+  await expect(fullBar(page).getByRole('button', { name: 'Exit full screen' })).toBeVisible();
+  await expect(fullBar(page).getByRole('button', { name: 'Present' })).toHaveCount(0);
+});

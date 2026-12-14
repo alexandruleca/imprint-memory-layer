@@ -103,9 +103,9 @@ The panel sits beside the Artifact where the window has room, with Comments open
 - **Share** lists the [Public links](#public-links) at a glance, makes a new one to the Version shown, presents a live one, opens the full **Public links** list, and lists the [Demos](#demos) saved from Presentations of the Artifact.
 - **About** has the description, Project, tags, who made it, the Version's files and the Artifact's id.
 
-**Full screen** fills the screen with the Artifact and a small bar to leave it (**Exit full screen**, or Escape); visitors' pointers while you present stay over the page.
+**Full screen** fills the screen with the Artifact and a small bar: its open Comments, **Present** while a live link may be presented, and **Exit full screen** (or Escape); on a phone they are icons. Visitors' pointers, the presenter's bar, dialogs and notices such as a visitor's ping stay over the page while you present, full screen lasts while Present opens another Version, and a Presentation you stop takes the Artifact out of full screen with it.
 When the browser refuses full screen, has none (as on an iPhone), or has not answered within 0.7 seconds, the Artifact fills the window instead, and Escape or the same bar leaves it.
-The desktop app allows full screen to the dashboard and Agents windows' own page, never to an Artifact's frame ([ADR 0427](adr/0427-an-artifacts-full-screen-is-the-dashboards-to-ask-and-falls-back-to-the-window.md)).
+The desktop app allows full screen to the dashboard and Agents windows' own page, never to an Artifact's frame, and while the Artifact fills the screen the window's drag areas stand down so the bar takes clicks ([ADR 0427](adr/0427-an-artifacts-full-screen-is-the-dashboards-to-ask-and-falls-back-to-the-window.md), [ADR 0428](adr/0428-an-artifacts-full-screen-takes-clicks-offers-present-and-ends-with-a-presentation.md)).
 
 Home shows the four newest Artifacts.
 
@@ -204,7 +204,7 @@ They see the page itself, as usual at their own window's size, kept at the part 
 - **Chapter** starts a titled moment, such as "Pricing", so visitors know where you are.
 - The Version's open Comments with a spot show as pins to everyone following, with their text and your name, and so do the Comments visitors leave during the Presentation.
   While a live link shows the Version, **Hide from visitors** on a Comment in the panel keeps its pin from them, before you press **Present** or during it, until you choose **Show to visitors**.
-- **Stop** ends it.
+- **Stop** ends it, and leaves full screen if the Artifact fills it.
   It also ends when its link expires, is revoked or is taken down, and 30 seconds after you close the dashboard's tab; the page then says why.
 
 Visitors who join later get the page as it is now, not from the start.

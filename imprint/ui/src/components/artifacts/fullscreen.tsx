@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageSquareText, Minimize } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { MessageSquareText, Minimize, Presentation } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
@@ -15,14 +15,17 @@ export type FullscreenMode = "native" | "overlay" | null;
 export const FULLSCREEN_SETTLE_MS = 700;
 
 /** Full screen that works for every Artifact: the browser's element full
- * screen when it is granted, else a fixed overlay over the window, when the
- * request is refused, missing (iPhone Safari) or still unanswered after
- * `FULLSCREEN_SETTLE_MS`. Escape leaves either, unless `escapeTaken` says
- * Escape belongs to something else first (Comment mode, a Presentation's
- * tool); the browser takes Escape itself in its own full screen. The focus
- * goes back to where it was once full screen ends. */
-export function useFullscreen<T extends HTMLElement>(escapeTaken?: () => boolean) {
-  const ref = useRef<T>(null);
+ * screen for `target` when it is granted, else a fixed overlay over the
+ * window, when the request is refused, missing (iPhone Safari) or still
+ * unanswered after `FULLSCREEN_SETTLE_MS`. `target` is the page that holds
+ * the Artifact, which stays while another Version opens, not the box that
+ * shows it, which is made again for each Version: the browser leaves its own
+ * full screen when its element goes (ADR 0428). In either mode the box covers
+ * the screen (`fullscreenClass`). Escape leaves either, unless `escapeTaken`
+ * says Escape belongs to something else first (Comment mode, a
+ * Presentation's tool); the browser takes Escape itself in its own full
+ * screen. The focus goes back to where it was once full screen ends. */
+export function useFullscreen<T extends HTMLElement>(target: RefObject<T | null>, escapeTaken?: () => boolean) {
   const [mode, setMode] = useState<FullscreenMode>(null);
   // Each request's number: an answer to an older one changes nothing.
   const asked = useRef(0);
@@ -32,15 +35,15 @@ export function useFullscreen<T extends HTMLElement>(escapeTaken?: () => boolean
 
   useEffect(() => {
     const changed = () => {
-      if (ref.current && document.fullscreenElement === ref.current) setMode("native");
+      if (target.current && document.fullscreenElement === target.current) setMode("native");
       else setMode((current) => (current === "native" ? null : current));
     };
     document.addEventListener("fullscreenchange", changed);
     return () => document.removeEventListener("fullscreenchange", changed);
-  }, []);
+  }, [target]);
 
   const enter = useCallback(() => {
-    const element = ref.current;
+    const element = target.current;
     if (!element) return;
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const request = ++asked.current;
@@ -54,7 +57,7 @@ export function useFullscreen<T extends HTMLElement>(escapeTaken?: () => boolean
     let settled = false;
     element.requestFullscreen().then(() => { settled = true; }, () => { settled = true; fallBack(); });
     window.setTimeout(() => { if (!settled) fallBack(); }, FULLSCREEN_SETTLE_MS);
-  }, []);
+  }, [target]);
 
   const exit = useCallback(() => {
     asked.current += 1;  // a request still pending no longer opens the overlay
@@ -88,23 +91,24 @@ export function useFullscreen<T extends HTMLElement>(escapeTaken?: () => boolean
     was.current = mode;
   }, [mode]);
 
-  return { ref, mode, enter, exit };
+  return { mode, enter, exit };
 }
 
-/** The element's look in each mode: the overlay covers the window above the
- * dashboard's frame and below the dialogs opened over it. */
+/** The box's look while full, in either mode: it covers the window, which in
+ * the browser's own full screen is the screen, above the rest of the page
+ * holding it and below the dialogs and toasts opened over it. */
 export function fullscreenClass(mode: FullscreenMode) {
-  if (mode === "overlay") return "fixed inset-0 z-50 h-dvh w-screen rounded-none border-0 ring-0";
-  if (mode === "native") return "h-full w-full rounded-none border-0 ring-0";
-  return "";
+  return mode ? "fixed inset-0 z-50 h-dvh w-screen rounded-none border-0 ring-0" : "";
 }
 
 /** Over the Artifact while it fills the screen: what it is, its open
- * Comments, and the way out. It shows plainly for a moment, then rests
- * faintly until pointed at or focused. */
-export function FullscreenBar({ title, version, mode, open, onComments, onExit }: {
+ * Comments, Present while a live link may be presented, and the way out. It
+ * shows plainly for a moment, then rests faintly until pointed at or focused.
+ * On a narrow screen its actions are icons, their names kept for assistive
+ * technology, so the way out stays on the screen. */
+export function FullscreenBar({ title, version, mode, open, onComments, onPresent, onExit }: {
   title: string; version: number; mode: Exclude<FullscreenMode, null>; open: number;
-  onComments?: () => void; onExit: () => void;
+  onComments?: () => void; onPresent?: () => void; onExit: () => void;
 }) {
   const [resting, setResting] = useState(false);
   const exit = useRef<HTMLButtonElement>(null);
@@ -123,12 +127,18 @@ export function FullscreenBar({ title, version, mode, open, onComments, onExit }
         {onComments && open > 0 && (
           <button type="button" onClick={onComments}
             className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 py-1 text-xs outline-none transition-colors hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white/60">
-            <MessageSquareText className="size-3.5" aria-hidden /> {open} open
+            <MessageSquareText className="size-3.5" aria-hidden /> {open} <span className="sr-only sm:not-sr-only">open</span>
+          </button>
+        )}
+        {onPresent && (
+          <button type="button" onClick={onPresent} title="Visitors of a live Public link follow you in the page"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-600 px-2 py-1 text-xs font-medium text-white outline-none transition-colors hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-white/60 sm:px-2.5">
+            <Presentation className="size-3.5" aria-hidden /> <span className="sr-only sm:not-sr-only">Present</span>
           </button>
         )}
         <Kbd className="hidden shrink-0 border-white/15 bg-white/10 text-white/70 sm:inline-flex">Esc</Kbd>
-        <Button ref={exit} size="sm" variant="secondary" className="shrink-0 rounded-full" onClick={onExit}>
-          <Minimize /> Exit full screen
+        <Button ref={exit} size="sm" variant="secondary" className="shrink-0 rounded-full max-sm:px-2" onClick={onExit}>
+          <Minimize /> <span className="sr-only sm:not-sr-only">Exit full screen</span>
         </Button>
       </div>
     </div>

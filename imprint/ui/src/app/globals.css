@@ -162,8 +162,10 @@
    controls inside them stay clickable. Chromium hit-tests drag regions ahead
    of the page and ignores stacking, and no-drag boxes drawn over a handle do
    not reliably carve it out, so a handle under an overlay swallows the
-   overlay's clicks. While a dialog, menu, popover or select is open the
-   handles are therefore not drag regions at all. Tooltips take no clicks. */
+   overlay's clicks. While a dialog, menu, popover or select is open, or an
+   Artifact fills the screen (its bar sits where the top bar's handle is, and
+   in the browser's own full screen the handles are still laid out under it),
+   the handles are therefore not drag regions at all. Tooltips take no clicks. */
 @layer components {
   .app-drag {
     -webkit-app-region: drag;
@@ -172,7 +174,8 @@
     -webkit-app-region: no-drag;
   }
   html:has(:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="sheet-content"],
-      [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"])[data-open]) .app-drag {
+      [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"])[data-open]) .app-drag,
+  html:has([data-fullscreen]) .app-drag {
     -webkit-app-region: no-drag;
   }
 }

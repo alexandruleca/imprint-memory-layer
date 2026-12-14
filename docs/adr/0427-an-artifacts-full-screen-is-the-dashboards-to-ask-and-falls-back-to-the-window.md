@@ -3,8 +3,9 @@ title: ADR 0427 — An Artifact's full screen is the dashboard's to ask for, and
 description: The dashboard asks for full screen on the box that holds an Artifact's frame, which the desktop app grants to the dashboard and Agents windows' own page and never to a frame inside it; when the browser refuses, has no full screen or leaves the request unanswered for 0.7 seconds, the box fills the window instead, and the frame, its overlay and the presenter's bar stay together in either.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-13
+- Amended by: [ADR 0428](0428-an-artifacts-full-screen-takes-clicks-offers-present-and-ends-with-a-presentation.md) — the browser's own full screen goes to the page holding the Artifact, with the box covering it, the window's drag areas stand down in full screen, the full screen bar offers Present with dialogs and toasts shown inside, and a Presentation that ran leaves full screen when it ends
 - Related: [ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md) (the Artifact origin and its sandbox), [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) (Presentations), [ADR 0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) (visitors' pointers drawn over the frame), [ADR 0232](0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md) (the Agents window), [Artifacts](../artifacts.md#the-artifacts-page)
 
 ## Context
