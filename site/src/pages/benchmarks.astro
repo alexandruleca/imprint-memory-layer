@@ -5,9 +5,9 @@ import Footer from '../components/Footer.astro';
 import benchmarks from '../data/benchmarks.json';
 import BenchmarkEvidence from '../components/BenchmarkEvidence.astro';
 
-const title = 'Benchmarks — Imprint MCP Memory Layer';
+const title = 'Benchmarks — Istaryo';
 const description =
-  'Measured Imprint retrieval and Claude Code task usage on a frozen public corpus, with trial evidence, failures and statistical uncertainty.';
+  'Measured Istaryo retrieval and Claude Code task usage on a frozen public corpus, with trial evidence, failures and statistical uncertainty.';
 
 const overall = benchmarks.overall;
 const env = benchmarks.env;
@@ -39,12 +39,12 @@ function fmtTokens(n?: number) {
   <Nav />
   <main class="max-w-6xl mx-auto px-6 py-16">
     <a href="/" class="text-sm text-[color:var(--color-text-muted)] hover:text-ink">← Back to overview</a>
-    <h1 class="mt-4 text-4xl sm:text-5xl font-extrabold tracking-tight">Imprint benchmark evidence</h1>
+    <h1 class="mt-4 text-4xl sm:text-5xl font-extrabold tracking-tight">Istaryo benchmark evidence</h1>
     <p class="mt-4 max-w-3xl text-[color:var(--color-text-muted)]">
       Measured {benchmarks.generatedAt.slice(0, 10)} with Claude Code CLI: {benchmarks.runCount} trials,
       {benchmarks.validPairs} complete successful pairs and {benchmarks.failedRuns} failed trials.
       Both modes receive identical public source files and synthetic historical evidence. ON adds read-only
-      Imprint tools and memory-first guidance with file fallback. Overview totals sum paired trials;
+      Istaryo tools and memory-first guidance with file fallback. Overview totals sum paired trials;
       task tables report medians across {benchmarks.repetitions} repetitions. Sanitized evidence is at
       <code class="font-mono text-sm">benchmark/published/{benchmarks.runId}/</code>.
     </p>
@@ -83,7 +83,7 @@ function fmtTokens(n?: number) {
                 OS: {env.os}<br />
                 Python: {env.python}<br />
                 Model: {env.model}<br />
-                Imprint: {env.imprint}<br />
+                Istaryo: {env.imprint}<br />
                 Memories: {env.memories.toLocaleString('en-US')}
               </>
             )}
@@ -98,7 +98,7 @@ function fmtTokens(n?: number) {
         {benchmarks.methodology.overview} {benchmarks.methodology.cost} {benchmarks.methodology.cache}
         No answer-quality uplift is claimed. Lexical reference checks do not establish factual correctness,
         and follow-up turns were not measured. Protocol v2 uses a different corpus and model from the old
-        Imprint 0.5.1 experiment, so this is a fresh baseline rather than a controlled version comparison.
+        Istaryo 0.5.1 experiment, so this is a fresh baseline rather than a controlled version comparison.
       </p>
     </section>
 

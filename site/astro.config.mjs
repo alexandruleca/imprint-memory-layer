@@ -65,7 +65,7 @@ const fontHead = [
 
 // https://astro.build/config
 export default defineConfig({
-  site: 'https://imprintmcp.alexandruleca.com',
+  site: 'https://istaryo.com',
   // The ADR index is docs/adr/README.md, so GitHub shows it in the folder.
   redirects: { '/adr': '/adr/readme/', '/ui-ux-review': '/dashboard/' },
   // Templates are written with HTML whitespace semantics; Astro 7's default
@@ -79,8 +79,8 @@ export default defineConfig({
   },
   integrations: [
     starlight({
-      title: 'Imprint',
-      description: 'Persistent MCP memory for Claude Code, Cursor, Copilot, Codex and Cline — shared across tools, machines and teammates. Local retrieval and end-to-end encrypted workspace sync.',
+      title: 'Istaryo',
+      description: 'The independent intelligence platform. Persistent MCP memory for Claude Code, Cursor, Copilot, Codex and Cline — shared across tools, machines and teammates. Local retrieval and end-to-end encrypted workspace sync.',
       logo: { light: './public/logo-lockup.svg', dark: './public/logo-lockup-dark.svg', replacesTitle: true },
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/alexandruleca/imprint-memory-layer' },
@@ -94,6 +94,30 @@ export default defineConfig({
           items: [
             { label: 'Installation', slug: 'installation' },
             { label: 'Dashboard', slug: 'dashboard' },
+          ],
+        },
+        {
+          label: 'Istaryo Imprint',
+          items: [
+            { label: 'Browser extension (preview)', slug: 'browser-extension' },
+            { label: 'MCP tools', slug: 'mcp' },
+            { label: 'Indexing and retrieval', slug: 'indexing-retrieval' },
+            { label: 'Chunking', slug: 'chunking' },
+            { label: 'Source memory', slug: 'source-memory' },
+            { label: 'Tagging', slug: 'tagging' },
+            { label: 'Embeddings', slug: 'embeddings' },
+            { label: 'Audio ingestion', slug: 'audio-ingestion' },
+          ],
+        },
+        {
+          label: 'Istaryo Echo',
+          items: [
+            { label: 'Echo voice companion', slug: 'live-voice' },
+          ],
+        },
+        {
+          label: 'Istaryo Forge',
+          items: [
             {
               label: 'Agents',
               items: [
@@ -106,10 +130,6 @@ export default defineConfig({
                 { label: 'Hosted Cursor sessions', slug: 'agents/hosted-cursor' },
               ],
             },
-            { label: 'Artifacts and Public links', slug: 'artifacts' },
-            { label: 'Audio ingestion', slug: 'audio-ingestion' },
-            { label: 'Echo voice companion', slug: 'live-voice' },
-            { label: 'Browser extension (preview)', slug: 'browser-extension' },
             { label: 'Skills and personas', slug: 'skills' },
             { label: 'The Board', slug: 'tasks' },
             {
@@ -124,34 +144,45 @@ export default defineConfig({
                 { label: 'Refine', slug: 'dispatcher/refine' },
               ],
             },
-            { label: 'MCP tools', slug: 'mcp' },
+          ],
+        },
+        {
+          label: 'Istaryo Mesh',
+          items: [
+            { label: 'Artifacts and Public links', slug: 'artifacts' },
+            { label: 'Sync', slug: 'sync' },
+            { label: 'Public link channels', slug: 'public-link-channels' },
+            { label: 'Devices', slug: 'devices' },
+          ],
+        },
+        {
+          label: 'Istaryo Core',
+          items: [
             { label: 'HTTP API', slug: 'api' },
+            { label: 'Workspaces', slug: 'workspaces' },
+            { label: 'Queue', slug: 'queue' },
+            { label: 'Secret redaction', slug: 'redaction' },
+            { label: 'Local model selection', slug: 'local-model-selection' },
+            { label: 'Local helper models', slug: 'local-models' },
+            { label: 'Integrations', slug: 'integrations' },
+            { label: 'Configuration', slug: 'configuration' },
+            { label: 'Docker', slug: 'docker' },
+            { label: 'Building from source', slug: 'building' },
+            { label: 'Threat model', slug: 'threat-model' },
+            { label: 'Security scanning', slug: 'security-scanning' },
+            { label: 'CI runners', slug: 'ci-runners' },
           ],
         },
         {
           label: 'Architecture',
           items: [
             { label: 'Overview', slug: 'architecture' },
-            { label: 'Chunking', slug: 'chunking' },
-            { label: 'Source memory', slug: 'source-memory' },
-            { label: 'Tagging', slug: 'tagging' },
-            { label: 'Embeddings', slug: 'embeddings' },
-            { label: 'Workspaces', slug: 'workspaces' },
-            { label: 'Queue', slug: 'queue' },
-            { label: 'Sync', slug: 'sync' },
-            { label: 'Public link channels', slug: 'public-link-channels' },
-            { label: 'Devices', slug: 'devices' },
-            { label: 'Secret redaction', slug: 'redaction' },
           ],
         },
         {
           label: 'Engineering',
           items: [
             { label: 'Documentation index', slug: 'readme' },
-            { label: 'Indexing and retrieval', slug: 'indexing-retrieval' },
-            { label: 'Local model selection', slug: 'local-model-selection' },
-            { label: 'Local helper models', slug: 'local-models' },
-            { label: 'Integrations', slug: 'integrations' },
             { label: 'Benchmarks', slug: 'docs/benchmarks' },
             { label: 'Context budgets', slug: 'context-budgets' },
             { label: 'Platform validation', slug: 'platform-validation' },
@@ -174,17 +205,6 @@ export default defineConfig({
           items: [
             { label: 'Voice and avatar feasibility', slug: 'voice-avatar-feasibility' },
             { label: 'LFM2.5-Audio experiment', slug: 'lfm-audio-prototype' },
-          ],
-        },
-        {
-          label: 'Operate',
-          items: [
-            { label: 'Configuration', slug: 'configuration' },
-            { label: 'Docker', slug: 'docker' },
-            { label: 'Building from source', slug: 'building' },
-            { label: 'Threat model', slug: 'threat-model' },
-            { label: 'Security scanning', slug: 'security-scanning' },
-            { label: 'CI runners', slug: 'ci-runners' },
           ],
         },
       ],

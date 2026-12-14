@@ -11,26 +11,26 @@ const sources = [
   {
     icon: 'code',
     title: 'Your codebases',
-    body: 'Files are cut into overlapping spans at paragraph and line breaks, and each whole file is kept, redacted, for agents to read in full. Large data files and test fixtures stay whole behind a short digest instead of flooding search. Refresh re-indexes only the files that changed, and a file deleted from disk can be written back with imprint restore.',
-    cmd: 'imprint ingest .',
+    body: 'Files are cut into overlapping spans at paragraph and line breaks, and each whole file is kept, redacted, for agents to read in full. Large data files and test fixtures stay whole behind a short digest instead of flooding search. Refresh re-indexes only the files that changed, and a file deleted from disk can be written back with istaryo restore.',
+    cmd: 'istaryo ingest .',
   },
   {
     icon: 'message',
     title: 'Past conversations',
     body: 'Claude Code, Codex, Cursor, Copilot, Cline and OpenCode sessions, WSL profiles included, each kept whole and redacted with its tool calls and their output. Add Claude and ChatGPT data exports with --desktop.',
-    cmd: 'imprint learn --desktop',
+    cmd: 'istaryo learn --desktop',
   },
   {
     icon: 'globe',
     title: 'Docs and web pages',
     body: 'PDFs, office documents and URLs, or what you save from Chrome or Firefox with the preview extension: page text, a selection, a file, a Google Doc or the text in a screenshot. Stored URLs are re-fetched only when their ETag or Last-Modified changes.',
-    cmd: 'imprint ingest-url <url>',
+    cmd: 'istaryo ingest-url <url>',
   },
   {
     icon: 'mic',
     title: 'Calls and audio',
     body: 'Record a call in the dashboard, your microphone and optionally the computer’s audio, or index audio files. They are transcribed on your machine, with timestamps, and the audio stays there.',
-    cmd: 'imprint ingest call.m4a',
+    cmd: 'istaryo ingest call.m4a',
   },
   {
     icon: 'braces',
@@ -59,10 +59,10 @@ const tags = [
 <section id="capture" class="section border-t border-[color:var(--color-border)]">
   <div class="wrap">
     <div class="max-w-2xl">
-      <div class="eyebrow">Capture</div>
+      <div class="eyebrow">Istaryo Imprint · Capture</div>
       <h2 class="h2">Memory that builds itself.</h2>
       <p class="lede">
-        You don't curate notes. Imprint indexes what already exists and keeps learning while you work, then
+        You don't curate notes. Istaryo Imprint indexes what already exists and keeps learning while you work, then
         tags every chunk so agents can filter by language, layer, domain and topic.
       </p>
     </div>

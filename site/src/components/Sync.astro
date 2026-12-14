@@ -6,12 +6,12 @@ const steps = [
   {
     title: 'Serve',
     body: 'One machine runs the command below and prints a one-time share code.',
-    cmd: 'imprint sync serve',
+    cmd: 'istaryo sync serve',
   },
   {
     title: 'Join',
     body: 'The other side passes the code: your desktop, a cloud VPS, or a teammate’s laptop. Joining receives; add --two-way to send back too.',
-    cmd: 'imprint sync <code>',
+    cmd: 'istaryo sync <code>',
   },
   {
     title: 'Approve',
@@ -51,10 +51,10 @@ const details = [
   <div class="absolute inset-x-0 top-0 h-[480px] bg-[radial-gradient(ellipse_50%_60%_at_80%_0%,rgba(10,10,10,0.04),transparent)] pointer-events-none" aria-hidden="true"></div>
   <div class="relative wrap">
     <div class="max-w-2xl">
-      <div class="eyebrow"><Icon name="sync" size={14} /> Sync & share</div>
+      <div class="eyebrow"><Icon name="sync" size={14} /> Istaryo Mesh · Sync & share</div>
       <h2 class="h2">Share what your agent has learned, across devices and colleagues.</h2>
       <p class="lede">
-        Pair two machines through a relay and Imprint merges their memories, both ways or just one, end-to-end
+        Pair two machines through a relay and Istaryo merges their memories, both ways or just one, end-to-end
         encrypted. Keep your laptop and workstation in step, or give a new teammate's agent the project's history
         on day one.
       </p>
@@ -86,10 +86,10 @@ const details = [
             <span class="font-mono">you@laptop</span>
           </div>
           <div class="term-body">
-            <div><span class="prompt">$</span> <span class="hl">imprint sync serve</span></div>
-            <div class="mt-1 text-[color:var(--color-text-dim)]">═══ Imprint Sync Server ═══</div>
+            <div><span class="prompt">$</span> <span class="hl">istaryo sync serve</span></div>
+            <div class="mt-1 text-[color:var(--color-text-dim)]">═══ Istaryo Sync Server ═══</div>
             <div class="ok">✓ Connected! Share this with the other machine:</div>
-            <div class="my-1.5 pl-4 hl">imprint sync 7f3a9c21-Ab3xY9Kq</div>
+            <div class="my-1.5 pl-4 hl">istaryo sync 7f3a9c21-Ab3xY9Kq</div>
             <div class="pl-4">This device: laptop (id: a3f2c1d4)</div>
             <div class="mt-3 text-[color:var(--color-text-dim)]">═══ Incoming Sync Request ═══</div>
             <div class="pl-4">Device:&nbsp;&nbsp; <span class="hl">sam-workstation</span></div>
@@ -106,7 +106,7 @@ const details = [
             <span class="font-mono">sam@workstation</span>
           </div>
           <div class="term-body">
-            <div><span class="prompt">$</span> <span class="hl">imprint sync 7f3a9c21-Ab3xY9Kq --two-way</span></div>
+            <div><span class="prompt">$</span> <span class="hl">istaryo sync 7f3a9c21-Ab3xY9Kq --two-way</span></div>
             <div class="ok">✓ Connected to laptop (you, linux, id a3f2c1d4)</div>
             <div class="pl-4">Send your workspace 'default' to laptop? [y/N]: <span class="hl">y</span></div>
             <div class="ok">✓ Merged remote → local</div>
@@ -131,8 +131,8 @@ const details = [
 
     <p class="mt-5 text-sm text-[color:var(--color-text-muted)] max-w-3xl">
       Keep your own devices in step: enable automatic pairing on both sides, or add <code class="font-mono">--remember</code>
-      to both commands. While both dashboards or <code class="font-mono">imprint sync watch</code> processes run,
-      Imprint reconnects with the same workspace and approved direction. Pause anytime, or confirm forgetting
+      to both commands. While both dashboards or <code class="font-mono">istaryo sync watch</code> processes run,
+      Istaryo reconnects with the same workspace and approved direction. Pause anytime, or confirm forgetting
       the device on both sides. Offline removal remains pending until they reconnect.
     </p>
 

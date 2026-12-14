@@ -4,16 +4,16 @@ import Icon from './Icon.astro';
 // A link, or a menu of links whose button opens it.
 type NavLink = { label: string } & ({ href: string; children?: never } | { href?: never; children: { href: string; label: string }[] });
 const links: NavLink[] = [
-  { href: '/#benefits', label: 'Why Imprint' },
-  { href: '/#hive-mind', label: 'Hive Mind' },
+  { href: '/#benefits', label: 'Why Istaryo' },
+  { href: '/#forge', label: 'Forge' },
   {
-    label: 'Share & collaborate',
+    label: 'Mesh',
     children: [
       { href: '/#sync', label: 'Sync & share' },
       { href: '/#artifacts', label: 'Artifacts' },
     ],
   },
-  { href: '/chrome-extension/', label: 'Browser extension' },
+  { href: '/chrome-extension/', label: 'Capture' },
   { href: '/installation', label: 'Docs' },
   { href: '/faq', label: 'FAQ' },
 ];
@@ -22,9 +22,9 @@ const repo = 'https://github.com/alexandruleca/imprint-memory-layer';
 
 <header class="sticky top-0 z-40 backdrop-blur-md bg-[color:var(--color-bg)]/75 border-b border-[color:var(--color-border)]">
   <nav class="wrap h-16 flex items-center justify-between gap-4" aria-label="Main">
-    <a href="/" class="flex items-center" aria-label="Imprint home">
-      <img src="/logo-lockup.svg" alt="Imprint" width="120" height="28" class="logo-light" />
-      <img src="/logo-lockup-dark.svg" alt="Imprint" width="120" height="28" class="logo-dark" />
+    <a href="/" class="flex items-center" aria-label="Istaryo home">
+      <img src="/logo-lockup.svg" alt="Istaryo" width="120" height="28" class="logo-light" />
+      <img src="/logo-lockup-dark.svg" alt="Istaryo" width="120" height="28" class="logo-dark" />
     </a>
 
     <div class="hidden md:flex items-center gap-1">
@@ -96,10 +96,10 @@ const repo = 'https://github.com/alexandruleca/imprint-memory-layer';
     });
   });
 
-  // A desktop menu such as Share & collaborate: its button opens it and never
-  // navigates. A mouse resting on it opens it until the mouse leaves; a click
-  // or tap pins it open until a second click, Escape, a click elsewhere,
-  // focus moving away, or choosing one of its items.
+  // A desktop menu such as Mesh: its button opens it and never navigates.
+  // A mouse resting on it opens it until the mouse leaves; a click or tap
+  // pins it open until a second click, Escape, a click elsewhere, focus
+  // moving away, or choosing one of its items.
   document.querySelectorAll<HTMLElement>('[data-nav-menu]').forEach((menu) => {
     const toggle = menu.querySelector<HTMLButtonElement>('[data-nav-menu-toggle]');
     if (!toggle) return;

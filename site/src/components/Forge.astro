@@ -15,7 +15,7 @@ const cards = [
   {
     icon: 'layers',
     title: 'One Board, every agent',
-    body: 'Claude Code, Codex, Cursor and your other clients share a Board of Tasks through Imprint. An agent claims a task, checkpoints its branch and commit, and hands it on; if its session stops, another takes over from the last checkpoint. They talk through comments, and you can message any running agent.',
+    body: 'Claude Code, Codex, Cursor and your other clients share a Board of Tasks through Istaryo. An agent claims a task, checkpoints its branch and commit, and hands it on; if its session stops, another takes over from the last checkpoint. They talk through comments, and you can message any running agent.',
   },
   {
     icon: 'laptop',
@@ -25,12 +25,12 @@ const cards = [
   {
     icon: 'merge',
     title: 'Land and Mend',
-    body: 'Land merges tasks whose review passed or whose GitHub pull request is approved into dev, and never into main unless you allow it: there a reviewed task gets a pull request for you to merge, or waits for you with a link. Mend diagnoses tasks the flow stopped moving and asks for small repairs, which Imprint makes only when its own check holds.',
+    body: 'Land merges tasks whose review passed or whose GitHub pull request is approved into dev, and never into main unless you allow it: there a reviewed task gets a pull request for you to merge, or waits for you with a link. Mend diagnoses tasks the flow stopped moving and asks for small repairs, which Istaryo makes only when its own check holds.',
   },
   {
     icon: 'sync',
     title: 'Devices that set themselves up',
-    body: 'A device with work in a project it has never seen clones it, and every task starts from the project’s main branch. Imprint pushes a finished task’s branch so another device can review it. Tick Keep to this device when one machine should stay out of the hive.',
+    body: 'A device with work in a project it has never seen clones it, and every task starts from the project’s main branch. Istaryo pushes a finished task’s branch so another device can review it. Tick Keep to this device when one machine should stay out of shared work.',
   },
   {
     icon: 'message',
@@ -45,16 +45,17 @@ const cards = [
 ];
 
 const steps = [
-  { title: 'A device that works', cmd: 'imprint tasks dispatch roles work,review' },
-  { title: 'A server that reviews and lands', cmd: 'imprint tasks dispatch roles review,land' },
-  { title: 'Hand a task back to the hive', cmd: 'imprint tasks pickup T-7f3kq' },
+  { title: 'A device that works', cmd: 'istaryo tasks dispatch roles work,review' },
+  { title: 'A server that reviews and lands', cmd: 'istaryo tasks dispatch roles review,land' },
+  { title: 'Hand a task back to the agents', cmd: 'istaryo tasks pickup T-7f3kq' },
 ];
 ---
 
-<section id="hive-mind" class="section border-t border-[color:var(--color-border)]">
-  <div class="wrap">
+<section id="forge" class="section border-t border-[color:var(--color-border)]">
+  {/* id="hive-mind" kept so old /#hive-mind links still land here. */}
+  <div id="hive-mind" class="wrap">
     <div class="max-w-2xl">
-      <div class="eyebrow"><Icon name="users" size={14} /> Imprint Hive Mind</div>
+      <div class="eyebrow"><Icon name="users" size={14} /> Istaryo Forge · Agents &amp; Board</div>
       <h2 class="h2">Your agents, working as one.</h2>
       <p class="lede">
         Every agent you run, in every tool and on every device you pair, shares one memory and one Board. Switch a

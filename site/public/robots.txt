@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://imprintmcp.alexandruleca.com/sitemap-index.xml
+Sitemap: https://istaryo.com/sitemap-index.xml

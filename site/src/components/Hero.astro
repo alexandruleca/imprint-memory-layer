@@ -36,17 +36,17 @@ const proof = [
         class="chip !text-[13px] !py-1 hover:!border-[color:var(--color-accent)] transition"
       >
         <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--color-success)]"></span>
-        Open-source MCP memory layer
+        The independent intelligence platform
         {latestTag && <span class="font-mono text-[color:var(--color-text)]">{latestTag}</span>}
       </a>
 
       <h1 class="mt-7 text-[2.6rem] leading-[1.03] sm:text-6xl lg:text-[3.55rem] xl:text-[3.9rem] font-extrabold tracking-[-0.035em]">
-        Remember once.<br />
-        <span class="grad-text">Recall everywhere.</span>
+        Intelligence<br />
+        <span class="grad-text">without boundaries.</span>
       </h1>
 
       <p class="mt-6 text-lg text-[color:var(--color-text-muted)] max-w-xl leading-relaxed">
-        Imprint gives your AI coding agents one persistent memory. The decisions, fixes and context they
+        Istaryo gives your AI coding agents one persistent memory. The decisions, fixes and context they
         learn come back in every session and every tool, sync to your other machines, and can be handed
         to a teammate in one command. Everything it keeps stays on your machine, and nothing leaves
         unless you share it.
@@ -102,15 +102,15 @@ const proof = [
     <!-- Illustrative agent session: a decision recalled from memory synced from another machine. -->
     <div class="relative min-w-0">
       <div class="absolute -inset-10 bg-[radial-gradient(closest-side,rgba(10,10,10,0.1),transparent)] blur-2xl pointer-events-none" aria-hidden="true"></div>
-      <figure class="relative term" aria-label="Example: an agent answers from Imprint memory">
+      <figure class="relative term" aria-label="Example: an agent answers from Istaryo memory">
         <div class="term-bar">
           <span class="term-dots"><i></i><i></i><i></i></span>
-          <span class="font-mono">claude — ~/code/imprint</span>
+          <span class="font-mono">claude — ~/code/imprint-memory-layer</span>
         </div>
         <div class="term-body stagger !text-[12.5px] sm:!text-[13px]">
           <div>
             <span class="prompt">›</span>
-            <span class="hl">Why does Imprint run Qdrant as a server instead of embedded?</span>
+            <span class="hl">Why does Istaryo run Qdrant as a server instead of embedded?</span>
           </div>
 
           <div class="mt-4 flex items-baseline gap-2">
@@ -120,11 +120,11 @@ const proof = [
           <div class="mt-2 ml-4 rounded-lg border border-[color:var(--color-border-strong)] bg-fill p-3 font-sans text-[13px] leading-relaxed">
             <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
               <span class="px-1.5 py-0.5 rounded bg-accent-soft text-accent">decision</span>
-              <span class="px-1.5 py-0.5 rounded bg-fill text-[color:var(--color-text-muted)]">imprint</span>
+              <span class="px-1.5 py-0.5 rounded bg-fill text-[color:var(--color-text-muted)]">imprint-memory-layer</span>
               <span class="px-1.5 py-0.5 rounded bg-fill text-[color:var(--color-text-muted)]">docs/architecture.md</span>
             </div>
             <p class="mt-2 text-[color:var(--color-text)]">
-              Embedded Qdrant is single-writer: the MCP server, hooks and <code class="font-mono text-[12px]">imprint ingest</code>
+              Embedded Qdrant is single-writer: the MCP server, hooks and <code class="font-mono text-[12px]">istaryo ingest</code>
               can't share its on-disk lock. Auto-spawn a local server on 127.0.0.1:6333 instead.
             </p>
             <div class="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-[color:var(--color-text-dim)]">
@@ -136,7 +136,7 @@ const proof = [
           <div class="mt-4 flex items-baseline gap-2">
             <span class="text-[color:var(--color-text)]">●</span>
             <span class="font-sans text-[13.5px] text-[color:var(--color-text)] leading-relaxed">
-              Embedded mode locks the store to a single process. Imprint runs a local Qdrant server so your
+              Embedded mode locks the store to a single process. Istaryo runs a local Qdrant server so your
               agent, its hooks and background ingests can all read and write at the same time.
             </span>
           </div>

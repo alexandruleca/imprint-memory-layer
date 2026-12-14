@@ -1,7 +1,7 @@
 {
-  "name": "Imprint — MCP Memory Layer",
-  "short_name": "Imprint",
-  "description": "Persistent project memory for AI coding tools. Search locally and share workspace knowledge across tools and devices with end-to-end encrypted sync. Open source.",
+  "name": "Istaryo — The independent intelligence platform",
+  "short_name": "Istaryo",
+  "description": "Intelligence without boundaries. Persistent project memory for AI coding tools. Search locally and share workspace knowledge across tools and devices with end-to-end encrypted sync. Open source.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
