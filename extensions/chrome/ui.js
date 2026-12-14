@@ -10,8 +10,8 @@ export function unreachable(message = "") {
 }
 
 export function friendlyMessage(message = "") {
-  if (/timed out|TimeoutError/i.test(message)) return "Imprint didn’t answer in time. Check that it is running, then try again.";
-  if (unreachable(message)) return "Can’t reach Imprint on this computer. Open the Imprint app, then try again.";
+  if (/timed out|TimeoutError/i.test(message)) return "Istaryo didn’t answer in time. Check that it is running, then try again.";
+  if (unreachable(message)) return "Can’t reach Istaryo on this computer. Open the Istaryo app, then try again.";
   return message;
 }
 

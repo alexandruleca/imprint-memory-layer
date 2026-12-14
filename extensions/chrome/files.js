@@ -23,7 +23,7 @@ export function googleExport(value, title = "") {
 export async function readTabFile(explicitURL, expectedPage, extensions, limit) {
   try {
     const page = new URL(location.href);
-    if (page.href !== expectedPage) throw new Error("The tab changed. Open Imprint Capture again.");
+    if (page.href !== expectedPage) throw new Error("The tab changed. Open Istaryo Capture again.");
     const extension = (url) => url.pathname.match(/\.[a-z\d]+$/i)?.[0].toLowerCase();
     const supported = (url) => extensions.includes(extension(url));
     let url = explicitURL ? new URL(explicitURL) : page;
