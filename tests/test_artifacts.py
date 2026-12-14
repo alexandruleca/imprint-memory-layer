@@ -33,6 +33,8 @@ class ArtifactsTestCase(unittest.TestCase):
                         patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Run from a Dispatched session, the fixtures are not one: set_value would refuse them.
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)  # patch.dict puts it back
         os.environ.pop('IMPRINT_SHARE_TOKEN', None)  # restored with the environment
         config.register_workspace('work')
 
@@ -379,9 +381,13 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             cwd = Path(folder) / 'project'
             cwd.mkdir()
             (cwd / 'shot.png').write_bytes(PNG)
+            # StdioTransport keeps only a small default env: without the runner's
+            # temp folder, a custom TMPDIR leaves shot.png outside the child's roots.
+            temp = tempfile.gettempdir()
             env = {'IMPRINT_DATA_DIR': str(Path(folder) / 'data'), 'IMPRINT_MCP_TOOLS': 'core', 'IMPRINT_WORKSPACE': '',
                    'IMPRINT_DISPATCH_RUN': '', 'CLAUDE_CODE_SESSION_ID': 'stdio-test',
-                   'PYTHONPATH': str(Path(__file__).resolve().parents[1])}
+                   'PYTHONPATH': str(Path(__file__).resolve().parents[1]),
+                   'TMPDIR': temp, 'TMP': temp, 'TEMP': temp}
             transport = StdioTransport(sys.executable, ['-m', 'imprint'], env=env, cwd=str(cwd))
             async with Client(transport) as client:
                 created = await client.call_tool('artifact_edit', {
