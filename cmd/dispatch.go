@@ -237,7 +237,7 @@ func Setup(target string) bool {
 		return false
 	}
 	// Every update and repair runs setup, which gives the WSL homes this
-	// runtime registered the istaryo command too (ADR 0430).
+	// runtime registered the istaryo command too (ADR 0433).
 	if runtime.GOOS == "windows" {
 		addWSLAliasCommands(platform.FindProjectDir())
 	}

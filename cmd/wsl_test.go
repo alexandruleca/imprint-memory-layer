@@ -325,7 +325,7 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 	}
 }
 
-// istaryo in a WSL home runs what the home's imprint runs (ADR 0430): beside
+// istaryo in a WSL home runs what the home's imprint runs (ADR 0433): beside
 // a Linux installation's imprint it is that installation's, so registration
 // neither writes it nor leaves an earlier run's bridge there.
 func TestWSLIstaryoFollowsTheHomesImprint(t *testing.T) {
@@ -425,7 +425,7 @@ func TestWSLIstaryoFollowsTheHomesImprint(t *testing.T) {
 
 // Every update and repair runs Windows setup, which gives each recorded WSL
 // home istaryo beside its imprint, also homes registered from the CLI or the
-// dashboard, which the installer's saved choices do not replay (ADR 0430).
+// dashboard, which the installer's saved choices do not replay (ADR 0433).
 func TestWindowsSetupGivesRegisteredWSLHomesIstaryoBesideTheirImprint(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "runtime")

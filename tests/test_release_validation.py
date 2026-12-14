@@ -118,7 +118,7 @@ class ReleaseValidationTests(unittest.TestCase):
                 VALIDATOR.validate(root, 'linux/amd64')
 
     def test_istaryo_command_is_a_relative_link_to_imprint(self):
-        # bin/imprint stays for older releases' updaters; istaryo runs it (ADR 0430).
+        # bin/imprint stays for older releases' updaters; istaryo runs it (ADR 0433).
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.tree(root)

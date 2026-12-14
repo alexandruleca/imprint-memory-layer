@@ -73,7 +73,7 @@ def main():
         assert refused.returncode == 2 and 'In WSL, imprint runs' in refused.stderr, refused.stderr
         # A Linux installation's imprint is a symlink, which Windows reads
         # through \\wsl.localhost as missing; registration must keep it, and
-        # istaryo there is that installation's to provide (ADR 0430), so
+        # istaryo there is that installation's to provide (ADR 0433), so
         # registration neither writes one nor keeps an earlier run's.
         native = home / 'native profile'
         (native / '.codex').mkdir(parents=True)

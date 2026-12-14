@@ -66,7 +66,7 @@ Every installation puts both names on `PATH`:
 
 Setup also writes a shell alias for each name.
 Updates keep both names, also when an older release runs the update, and uninstall removes both.
-`istaryo version` and `imprint version` each name the command that ran ([ADR 0430](adr/0430-the-istaryo-command-is-a-link-to-imprint-on-linux-and-macos-and-a-copy-on-windows.md)).
+`istaryo version` and `imprint version` each name the command that ran ([ADR 0433](adr/0433-the-istaryo-command-is-a-link-to-imprint-on-linux-and-macos-and-a-copy-on-windows.md)).
 
 ### Desktop startup and background operation
 
@@ -115,7 +115,7 @@ For Claude Code, Codex and Copilot, restart the selected client, verify the Impr
 Every distribution home with a connected client also gets the `imprint` command, at `~/.local/bin/imprint`, where the Linux installer links it. It runs this Windows installation: `status`, `doctor`, `ingest`, `refresh`, `learn`, `ingest-url`, `refresh-urls`, `retag`, `purge`, `workspace`, `config` and `device`, with Linux paths translated. Setup, installation, updates and desktop commands run from Windows. Open a new WSL shell after the first registration: Ubuntu's and Debian's `~/.profile` put `~/.local/bin` on `PATH` only when it exists at login. Setup leaves an `imprint` that is not this command alone, such as a Linux installation's link, and says so; that home keeps reaching the Windows runtime through `"$HOME/.codex/imprint-wsl" cli …` (or `.claude`). The command goes with the home's last registration. Homes registered before the command existed get it on the next repair or update, or from `imprint wsl setup` ([ADR 0091](adr/0091-wsl-homes-with-a-connected-client-get-the-imprint-command.md)).
 The same command is also written as `~/.local/bin/istaryo` beside an `imprint` that is this command, and goes with it.
 Where `imprint` is a Linux installation's, `istaryo` is that installation's too: setup writes none there and takes out one an earlier registration left, and the Linux installation's own setup replaces such a leftover with its link.
-Windows setup, which every update and repair runs, adds `istaryo` to the homes registered before it existed, whether from the installer, `istaryo wsl setup` or the dashboard ([ADR 0430](adr/0430-the-istaryo-command-is-a-link-to-imprint-on-linux-and-macos-and-a-copy-on-windows.md)).
+Windows setup, which every update and repair runs, adds `istaryo` to the homes registered before it existed, whether from the installer, `istaryo wsl setup` or the dashboard ([ADR 0433](adr/0433-the-istaryo-command-is-a-link-to-imprint-on-linux-and-macos-and-a-copy-on-windows.md)).
 
 Setup does not approve or index project directories. To work with a WSL project through the Windows store, approve and index it from WSL:
 

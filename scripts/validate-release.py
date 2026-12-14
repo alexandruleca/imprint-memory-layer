@@ -114,7 +114,7 @@ def require_signed_bundle(bundle: Path, arch: str) -> None:
 
 def require_alias_command(root: Path, os_name: str) -> None:
     """bin/istaryo is the command, and bin/imprint its permanent alias, under
-    which older releases find and update the binary (ADR 0430): a relative
+    which older releases find and update the binary (ADR 0433): a relative
     link to imprint on Linux and macOS, a byte-identical copy on Windows."""
     if os_name == 'windows':
         alias, binary = root / 'bin/istaryo.exe', root / 'bin/imprint.exe'

@@ -1,5 +1,5 @@
 ---
-title: ADR 0430 — The istaryo command is a link to imprint on Linux and macOS and a copy on Windows
+title: ADR 0433 — The istaryo command is a link to imprint on Linux and macOS and a copy on Windows
 description: Releases carry bin/istaryo beside bin/imprint, a relative link on Linux and macOS and a byte-identical copy on Windows; every installer, setup and update puts both names on PATH, updates by older releases bring it along, and the version line names the command that ran.
 ---
 

@@ -13,7 +13,7 @@ import (
 
 // The command is istaryo; imprint stays a permanent alias that runs the same
 // binary, so hooks, scripts and client registrations that name it keep
-// working (ADR 0430). Release archives still carry bin/imprint[.exe], and
+// working (ADR 0433). Release archives still carry bin/imprint[.exe], and
 // bin/istaryo beside it: a link to it on Linux and macOS, a copy on Windows.
 const (
 	CommandName       = "istaryo"
@@ -99,7 +99,7 @@ const (
 // linkAliasCommand puts istaryo beside an imprint link in dir that runs bin:
 // install.sh links both into ~/.local/bin, and an older release's update
 // refreshes only imprint's link before it runs this release's setup. A
-// Windows installation's WSL bridge there follows imprint to bin (ADR 0430);
+// Windows installation's WSL bridge there follows imprint to bin (ADR 0433);
 // another file, or a working link to something else, keeps its place.
 func linkAliasCommand(dir, bin string) (aliasLink, error) {
 	legacy := filepath.Join(dir, LegacyCommandName)

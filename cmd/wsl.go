@@ -383,7 +383,7 @@ func installWSLCommand(p wslProfile, bp backendPaths, local func(string) string,
 }
 
 // installWSLAlias makes istaryo in p's home follow the home's imprint command
-// (ADR 0430). Beside an imprint that runs project's bridge, istaryo becomes
+// (ADR 0433). Beside an imprint that runs project's bridge, istaryo becomes
 // that script under its own name, so it keeps the interpreter imprint's
 // registration chose; an istaryo there that is not a bridge stays
 // (aliasForeign). Beside any other imprint, such as a Linux installation's
@@ -426,7 +426,7 @@ func installWSLAlias(project string, p wslProfile, local func(string) string, ma
 // home this runtime registered (installWSLAlias). Windows setup runs it, so
 // an update or repair brings istaryo to homes registered before it existed,
 // from the CLI and the dashboard as well as from the installer's saved
-// choices (ADR 0430). A home it cannot reach is reported and skipped.
+// choices (ADR 0433). A home it cannot reach is reported and skipped.
 func addWSLAliasCommands(project string) {
 	records, err := readWSLRegistrations(project)
 	if err != nil {
