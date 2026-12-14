@@ -43,6 +43,9 @@ func desktopEntry(project, bin, icon string) string {
 		"X-Imprint-Project=" + project + "\n"
 }
 
+// Only the macOS package leaves a link from before the rename (ADR 0434).
+func retirePackageAppLink() {}
+
 // installLauncher writes the desktop entry and icon when they differ.
 func installLauncher(project, bin string) {
 	if launcherPathUnsafe(project, bin) {

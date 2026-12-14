@@ -296,7 +296,7 @@ Every download is verified against the release's `SHA256SUMS` before anything is
 | --- | --- |
 | `install.sh` / `install.ps1` | Replaces the install tree in place, re-runs `istaryo setup` and restarts the running dashboard server. The previous files in `bin/` are kept as `bin/<name>.prev` for a manual rollback. |
 | Windows installer | Runs the new `setup.exe` silently while Istaryo keeps running. After provisioning, it restarts the running dashboard server and reopens Istaryo; your install profile (llama.cpp's build) and settings are kept. When the release replaces installed packages, setup first stops Istaryo's MCP servers, so AI clients reconnect Istaryo ([ADR 0084](adr/0084-setup-frees-the-runtime-before-replacing-its-files.md)). The installer log is `data/update-setup.log`; the dashboard follows it, shows it if the installer fails, and restarts its server itself if the installer's restart did not reach it ([ADR 0128](adr/0128-the-dashboard-follows-the-windows-installer-to-the-end.md)). |
-| macOS `.pkg` | Opens the new `.pkg` in Installer, which asks for your password, then runs the new binary's `istaryo setup --non-interactive`, which brings the environment in `~/.local/share/imprint` to the release's packages (MLX on Apple silicon), and restarts the running dashboard server. When setup fails, the update stops before the restart and says so; run `istaryo setup`, or quit and reopen Istaryo, which runs it. |
+| macOS `.pkg` | Opens the new `.pkg` in Installer, which asks for your password, then runs the new binary's `istaryo setup --non-interactive`, which brings the environment in `~/.local/share/imprint` to the release's packages (MLX on Apple silicon), and restarts the running dashboard server. When setup fails, the update stops before the restart and says so; run `istaryo setup`. |
 | Docker | Pull the new image and recreate the container; the `/data` volume is kept. |
 | Source checkout | `git pull` and rebuild. |
 
@@ -316,7 +316,7 @@ An update renames it Istaryo and keeps the rest: the installation folder, your d
   It removes a shortcut only when it opens this installation, and the folder only when nothing else is left in it.
   A shortcut pinned to the taskbar or Start keeps working and keeps its old name until you pin Istaryo again.
 - **macOS package.** The package installs `/Applications/Istaryo.app` and replaces the earlier release's `/Applications/Imprint.app` with a link to it, because that release's updater checks the new version through its old path.
-  Istaryo removes the link the next time it opens, or `istaryo setup` does, once nothing runs from it.
+  The next `istaryo setup`, or the next update's, removes the link once every client names Istaryo.app and nothing runs from it.
   The package removes **Uninstall Imprint.command** and installs **Uninstall Istaryo.command**.
   Quit and reopen the desktop app after the update: one that still runs from Imprint.app cannot open new windows reliably.
 - **`install.sh` on macOS.** Setup writes `~/Applications/Istaryo.app` and removes the `~/Applications/Imprint.app` it wrote for this installation.

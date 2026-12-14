@@ -44,7 +44,8 @@ The desktop app says Istaryo everywhere people see its name, and keeps every ide
 - **macOS package.** It installs `/Applications/Istaryo.app` with the identifier `com.alexandruleca.imprint` and bundle relocation turned off (`pkgbuild --component-plist` with `BundleIsRelocatable` false).
   Its postinstall replaces an earlier release's `/Applications/Imprint.app` with the relative link `Imprint.app -> Istaryo.app`, only when that app is ours: a real folder with our identifier, launcher and release tree, on a machine that now has the new binary.
   It removes `Uninstall Imprint.command` only when it is the file an earlier release installed.
-  The link is removed by the app's launcher when it next opens from `/Applications/Istaryo.app`, and by `setup` (`retirePackageAppLink`), once no process runs from the link and only when it points to `Istaryo.app`.
+  The link is removed only by a `setup` for every client (`retirePackageAppLink`), after that run has connected them all, and only when it points to `Istaryo.app`, no process runs from it, and no client's registry, hooks file or the shell's rc file still names a path under it.
+  Setup registers Claude Code again when its registration runs the runtime from `Imprint.app`, since it otherwise keeps any registration named `imprint`; the clients list and cleanup count a registration naming that path as this runtime's.
   The update and setup code find the binary through either path.
 - **macOS from `install.sh`.** Setup writes `~/Applications/Istaryo.app` and removes the `~/Applications/Imprint.app` it wrote for the same installation, recognised by its launcher's project line.
 - **Windows installer.** `AppName` is Istaryo; the AppId, the launcher mutex and the install folder `{localappdata}\Programs\Imprint` stay.
@@ -59,6 +60,7 @@ The desktop app says Istaryo everywhere people see its name, and keeps every ide
 - **Rename the profile folder and move it on first start.** It would move the safe-storage key, the Windows AppUserModelID and the Linux window class with it, and a copy has to handle a running old app and a failed move, for no visible gain: people never see the folder.
 - **Keep the bundle named `Imprint.app` and change only its display name.** Finder, Spotlight and Launchpad would still show `Imprint.app` in places, and ADR 0430 names the app Istaryo.
 - **Remove `/Applications/Imprint.app` in postinstall.** v0.75.1's updater reads the new version through that path, so every update from it would end in an error after installing.
+- **Remove the link when the app next opens.** The launcher runs setup only when the environment is missing, so after a package opened by hand or a failed setup, Claude Code's hooks and every client's registration still run the runtime through the link; without it, the `PreToolUse` hook on Read, Grep and Glob exits with status 2 and blocks those tools.
 - **Link only `Imprint.app/Contents/Resources/imprint/bin/imprint`.** The updater also runs `setup` and `ui restart` through that path, and a half bundle under the old name would show in Finder and Launchpad as an app that does not open.
 - **Leave relocation on.** Installer would put the new payload into the existing `Imprint.app`, so no `Istaryo.app` would appear on an update.
 - **`[InstallDelete]` entries for the old shortcuts.** They delete by name, so a shortcut someone else put there under that name would go too; the `[Code]` step reads each shortcut first.
@@ -69,7 +71,8 @@ The desktop app says Istaryo everywhere people see its name, and keeps every ide
 - The profile, `wake.json`, the data directory, the macOS bundle identifiers and the Windows AppId are those of v0.75.x, so an update keeps them.
   macOS privacy grants follow the identifiers as before; with ad-hoc signing, macOS already ties them to each build (ADR 0179), so an update may ask again for the microphone, as earlier updates could.
 - A desktop app still running from `Imprint.app` during a package update keeps running, but its helper processes now resolve to `Istaryo.app`, whose helpers are named `Istaryo Helper`, so new windows may fail until it is reopened.
-- The link stays when the person never reopens the app and never runs setup, when a process still runs from it, or when the person cannot remove it (it is root's, in `/Applications`); it does no harm and points to the new app.
+- The link stays through the update itself, since the earlier release's updater runs that setup from it, and goes at the next setup for every client: the next update's, or `istaryo setup`.
+  It also stays while a client file still names it, such as the registry of a client no longer installed, or when the person cannot remove it (it is root's, in `/Applications`); it does no harm and points to the new app.
 - An `Imprint.app` that is not ours, or one the person moved elsewhere, is left alone.
 - Windows: a taskbar or Start pin made from an old shortcut keeps working, since the launcher's path is unchanged, and keeps the old name.
   When Windows Script Host is disabled, the old shortcuts cannot be read and are kept; the installer log says so.

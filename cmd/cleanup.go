@@ -197,8 +197,19 @@ func isConnected(c client, project string) (bool, error) {
 }
 
 // belongsToRuntime handles native stdio entries and WSL desktop wrappers.
-// A same-named entry belonging to another installation is left untouched.
+// A same-named entry belonging to another installation is left untouched;
+// one that names this runtime by its path before the rename is this
+// runtime's (ADR 0434).
 func belongsToRuntime(value any, project string) bool {
+	if namesProject(value, project) {
+		return true
+	}
+	former := formerProject(project)
+	return former != "" && namesProject(value, former)
+}
+
+// namesProject reports whether an entry runs the runtime in project.
+func namesProject(value any, project string) bool {
 	switch v := value.(type) {
 	case string:
 		v = strings.TrimPrefix(v, "PYTHONPATH=")
@@ -211,15 +222,31 @@ func belongsToRuntime(value any, project string) bool {
 		return v == project || strings.Contains(v, project+"/") || strings.Contains(v, project+`\`)
 	case map[string]any:
 		for _, item := range v {
-			if belongsToRuntime(item, project) {
+			if namesProject(item, project) {
 				return true
 			}
 		}
 	case []any:
 		for _, item := range v {
-			if belongsToRuntime(item, project) {
+			if namesProject(item, project) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// claudeNamesFormerProject reports whether Claude Code's registration runs
+// this runtime from its path before the rename, which setup then replaces
+// (ADR 0434).
+func claudeNamesFormerProject(project string) bool {
+	former := formerProject(project)
+	if former == "" {
+		return false
+	}
+	for _, r := range claudeCodeRegistrations() {
+		if entry, err := registeredEntry(r); err == nil && entry != nil && namesProject(entry, former) && !namesProject(entry, project) {
+			return true
 		}
 	}
 	return false

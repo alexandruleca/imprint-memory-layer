@@ -66,7 +66,6 @@ func launcherPlist() string {
 func installLauncher(project, bin string) {
 	if strings.Contains(project, ".app/Contents/") {
 		// The package's /Applications/Istaryo.app already opens Istaryo.
-		retirePackageAppLink()
 		return
 	}
 	if launcherPathUnsafe(project, bin) {
@@ -132,10 +131,13 @@ func retireLegacyLauncherApp(project string) {
 }
 
 // retirePackageAppLink removes /Applications/Imprint.app once it is only the
-// link an update from a release before the rename left (ADR 0434).
+// link an update from a release before the rename left (ADR 0434): no
+// process runs from it, and no client registration, hook or shell alias
+// still names it.
 func retirePackageAppLink() {
 	applications := "/Applications"
-	removed, err := retireLegacyAppLink(applications, runsFrom)
+	inUse := func(link string) bool { return runsFrom(link) || namedInFiles(link, clientFiles()) }
+	removed, err := retireLegacyAppLink(applications, inUse)
 	if err != nil {
 		output.Warn("Could not remove " + filepath.Join(applications, legacyMacAppName) + ", the link an update left to Istaryo.app: " + err.Error())
 		return
@@ -143,6 +145,20 @@ func retirePackageAppLink() {
 	if removed {
 		output.Success("Removed " + filepath.Join(applications, legacyMacAppName) + ": Istaryo.app replaces it")
 	}
+}
+
+// clientFiles are the files setup writes the runtime's paths into: every
+// client's registry and hooks, and the shell's rc file with the aliases.
+func clientFiles() []string {
+	all, _ := selectClients("all")
+	var files []string
+	for _, r := range registrationsOf(all) {
+		files = append(files, r.registry, r.hooks)
+	}
+	if _, rc := platform.DetectShell(); rc != "" {
+		files = append(files, rc)
+	}
+	return files
 }
 
 // renderLauncherIcon turns the logo into the app icon with tools macOS ships;

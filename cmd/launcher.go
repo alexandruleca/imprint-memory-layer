@@ -30,6 +30,43 @@ const (
 	legacyMacAppName = "Imprint.app"
 )
 
+// The package's runtime is in Istaryo.app. Releases before the rename kept it
+// in Imprint.app, which an update leaves as a link to Istaryo.app, and the
+// clients those releases connected name that path (ADR 0434).
+const (
+	packageProject       = "/Applications/" + macAppName + "/Contents/Resources/imprint"
+	legacyPackageProject = "/Applications/" + legacyMacAppName + "/Contents/Resources/imprint"
+)
+
+// formerProject returns the path project had before the rename, or "" when it
+// had none.
+func formerProject(project string) string {
+	if filepath.ToSlash(filepath.Clean(project)) == packageProject {
+		return legacyPackageProject
+	}
+	return ""
+}
+
+// namedInFiles reports whether one of files names a path under dir, as a
+// client registration, hook or shell alias that still runs the runtime
+// through it does. It answers true when a file exists but cannot be read.
+func namedInFiles(dir string, files []string) bool {
+	under := strings.ToLower(filepath.ToSlash(filepath.Clean(dir))) + "/"
+	for _, f := range files {
+		if f == "" {
+			continue
+		}
+		content, err := os.ReadFile(f)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || strings.Contains(strings.ToLower(string(content)), under) {
+			return true
+		}
+	}
+	return false
+}
+
 // launcherPathUnsafe reports a path the launcher could not quote reliably for
 // every desktop's parser; setup then leaves the launcher out and says so.
 func launcherPathUnsafe(paths ...string) bool {

@@ -371,6 +371,12 @@ jobs:
           $other = (New-Object -ComObject WScript.Shell).CreateShortcut("$programs\Imprint\Imprint notes.lnk")
           $other.TargetPath = "$env:WINDIR\notepad.exe"
           $other.Save()
+          # One under a name that release used, made to open something else,
+          # which the update keeps too: it removes only what opens this install.
+          $foreign = (New-Object -ComObject WScript.Shell).CreateShortcut("$programs\Imprint\Repair Imprint.lnk")
+          $foreign.TargetPath = "$env:WINDIR\notepad.exe"
+          $foreign.Arguments = ''
+          $foreign.Save()
           # The desktop app's profile, which the update leaves where it is.
           $desktopProfile = Join-Path $env:APPDATA 'imprint-ui'
           New-Item -ItemType Directory -Path $desktopProfile -Force | Out-Null
@@ -382,7 +388,8 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'Imprint install smoke'
           $installer = (Resolve-Path dist/imprint-windows-amd64-setup.exe).Path
           $log = Join-Path $env:RUNNER_TEMP 'imprint-installer.log'
-          $process = Start-Process $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"", "/DIR=`"$dest`"") -PassThru
+          # No /DIR: like `istaryo update`, the installer finds the installation.
+          $process = Start-Process $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"") -PassThru
           try {
             if (-not $process.WaitForExit(900000)) {
               taskkill /PID $process.Id /T /F
@@ -401,10 +408,12 @@ jobs:
             # The release named Imprint is now Istaryo, in place (ADR 0434).
             $programs = [Environment]::GetFolderPath('Programs')
             $desktop = [Environment]::GetFolderPath('Desktop')
-            foreach ($gone in "$programs\Imprint\Imprint.lnk", "$programs\Imprint\Repair Imprint.lnk", "$programs\Imprint\Uninstall Imprint.lnk", "$desktop\Imprint.lnk") {
+            foreach ($gone in "$programs\Imprint\Imprint.lnk", "$programs\Imprint\Uninstall Imprint.lnk", "$desktop\Imprint.lnk") {
               if (Test-Path $gone) { throw "The update left $gone" }
             }
-            if (-not (Test-Path "$programs\Imprint\Imprint notes.lnk")) { throw 'The update removed a shortcut it did not make' }
+            foreach ($kept in "$programs\Imprint\Imprint notes.lnk", "$programs\Imprint\Repair Imprint.lnk") {
+              if (-not (Test-Path $kept)) { throw "The update removed $kept, which it did not make" }
+            }
             foreach ($made in "$programs\Istaryo\Istaryo.lnk", "$programs\Istaryo\Repair Istaryo.lnk", "$programs\Istaryo\Uninstall Istaryo.lnk", "$desktop\Istaryo.lnk") {
               if (-not (Test-Path $made)) { throw "The update made no $made" }
             }

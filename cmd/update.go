@@ -402,7 +402,7 @@ func finishMacPkgUpdate(cmds commands, binPath, tag string, releaseLock func()) 
 	releaseLock()
 	output.Info("Running setup with the new binary...")
 	if err := cmds.run(binPath, "setup", "--non-interactive"); err != nil {
-		return fmt.Errorf("setup of %s failed: %v — run `istaryo setup`, or quit and reopen Istaryo, which runs it", tag, err)
+		return fmt.Errorf("setup of %s failed: %v — run `istaryo setup`", tag, err)
 	}
 	output.Success("Updated to " + tag)
 	restartUI(cmds, binPath)
