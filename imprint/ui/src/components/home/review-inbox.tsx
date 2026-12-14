@@ -96,7 +96,7 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
     <Card className="gap-3" data-tour="home-review">
       <CardHeader>
         <CardTitle className="text-sm"><h2>Needs your review{total > 0 ? ` (${total})` : ""}</h2></CardTitle>
-        <CardDescription className="text-xs">Things Imprint would rather ask you about than decide by itself.</CardDescription>
+        <CardDescription className="text-xs">Things Istaryo would rather ask you about than decide by itself.</CardDescription>
       </CardHeader>
       <CardContent>
         {total === 0 ? (
@@ -133,7 +133,7 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
               const replaces = m.amends ? byId.get(m.amends) : undefined;
               return (
                 <Row key={`draft:${m.id}`} icon={Sparkles} busy={busy !== null} revised={revised.includes(`draft:${m.id}`)}
-                  title={replaces ? "Imprint would reword something it knows about you" : "Imprint noticed something about you"}
+                  title={replaces ? "Istaryo would reword something it knows about you" : "Istaryo noticed something about you"}
                   detail={`“${m.text}”${replaces ? ` It would replace: “${replaces.text}”` : ""}`}
                   choices={[
                     { label: replaces ? "Use the new wording" : "Yes, remember this", primary: true, done: "Remembered",
@@ -165,7 +165,7 @@ function ConflictRow({ memory, byId, busy, onChoose }: {
   });
   return (
     <Row icon={GitCompareArrows} busy={busy}
-      title="Two things Imprint knows about you disagree"
+      title="Two things Istaryo knows about you disagree"
       detail={`Newer: “${memory.text}”${older.length ? ` Earlier: “${older.join("” and “")}”` : ""}`}
       choices={[settle("newer", "Use the newer", "Kept the newer one", true), settle("older", "Keep the earlier", "Kept the earlier one"),
         settle("both", "Keep both", "Kept both")]}

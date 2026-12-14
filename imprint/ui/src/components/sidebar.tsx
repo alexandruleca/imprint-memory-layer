@@ -217,7 +217,7 @@ function NavLink({ href, label, icon: Icon, active }: NavItem & { active: boolea
 
 /** The frameless window's close, minimize and maximize buttons. The Agents
  * window, which has no sidebar, shows them in its top bar (ADR 0232). */
-export function TrafficLights({ closeTitle = "Hide window (keep Imprint running)", className = "mb-3" }: {
+export function TrafficLights({ closeTitle = "Hide window (keep Istaryo running)", className = "mb-3" }: {
   closeTitle?: string; className?: string;
 } = {}) {
   const buttons = [
@@ -267,7 +267,7 @@ export function Sidebar() {
         <div className="flex items-center gap-2.5">
           <LogoMark className="size-7 shrink-0" />
           <div className="hidden sm:block">
-            <h1 className="text-lg font-bold leading-tight tracking-tight">Imprint</h1>
+            <h1 className="text-lg font-bold leading-tight tracking-tight">Istaryo</h1>
             <p className="text-xs text-muted-foreground">{ui.known && ui.simple ? "Your AI memory" : "AI Memory Dashboard"}</p>
           </div>
         </div>
@@ -312,21 +312,21 @@ export function Sidebar() {
       </nav>
       {isElectron && (
         <div className="p-2 border-t border-border">
-          <Hint label="Quit Imprint and stop its background service" side="right">
+          <Hint label="Quit Istaryo and stop its background service" side="right">
             <Button
               variant="ghost"
               onClick={() => window.electronAPI?.quit()}
-              aria-label="Quit Imprint"
+              aria-label="Quit Istaryo"
               className="h-auto w-full justify-start gap-2.5 px-3 py-2 font-normal text-muted-foreground"
             >
               <Power className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Quit Imprint</span>
+              <span className="hidden sm:inline">Quit Istaryo</span>
             </Button>
           </Hint>
         </div>
       )}
-      <div className="truncate border-t border-border p-3 text-center text-[11px] text-muted-foreground sm:text-left sm:text-xs" title={version ? `Imprint ${version}` : undefined}>
-        <span className="hidden sm:inline">Imprint </span>{version || "…"}
+      <div className="truncate border-t border-border p-3 text-center text-[11px] text-muted-foreground sm:text-left sm:text-xs" title={version ? `Istaryo ${version}` : undefined}>
+        <span className="hidden sm:inline">Istaryo </span>{version || "…"}
       </div>
     </aside>
   );

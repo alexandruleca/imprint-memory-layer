@@ -238,7 +238,7 @@ test('the share code is one string, with the relay address on a custom relay', a
   await panel.getByLabel(/^Relay/).fill('sync.example.com');
   await panel.getByRole('button', { name: 'Start Serving' }).click();
   await expect(panel.getByText('wss://sync.example.com/a1b2c3d4-Ab3xY9Kq', { exact: true })).toBeVisible();
-  await expect(panel.getByText('imprint sync wss://sync.example.com/a1b2c3d4-Ab3xY9Kq')).toBeVisible();
+  await expect(panel.getByText('istaryo sync wss://sync.example.com/a1b2c3d4-Ab3xY9Kq')).toBeVisible();
   await expect(panel.getByText('PIN', { exact: true })).toHaveCount(0);
 });
 

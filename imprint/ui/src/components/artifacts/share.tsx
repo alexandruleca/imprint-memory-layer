@@ -147,7 +147,7 @@ export function ShareDialog({ artifact, version, workspace, now, onAnswer, onSho
           <DialogDescription>
             {created
               ? "Anyone with this link can open it until it expires or you revoke it."
-              : "A Public link shows this Version to people without Imprint, served from one of your devices that is online and holds it."}
+              : "A Public link shows this Version to people without Istaryo, served from one of your devices that is online and holds it."}
           </DialogDescription>
         </DialogHeader>
         {created ? <MadeLink created={created} now={now} /> : (

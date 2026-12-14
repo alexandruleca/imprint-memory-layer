@@ -26,7 +26,7 @@ function counts(side: SearchFirstCounts) {
 function outcome(row: SearchFirstClient, minSessions: number) {
   const decision = row.decision;
   if (!decision) return { label: "Measuring", tone: "outline" as const, text: `Compared on ${dayLabel(row.decide_at, new Date())}, with at least ${minSessions} sessions on each side.` };
-  if (decision.outcome === "restored") return { label: "Full block restored", tone: "destructive" as const, text: `Agents searched first less often, so Imprint gave ${name(row.client)} the full block again on ${dayLabel(decision.at, new Date())}.` };
+  if (decision.outcome === "restored") return { label: "Full block restored", tone: "destructive" as const, text: `Agents searched first less often, so Istaryo gave ${name(row.client)} the full block again on ${dayLabel(decision.at, new Date())}.` };
   if (decision.outcome === "kept") return { label: "Short block kept", tone: "secondary" as const, text: "Agents search first as often as before." };
   return { label: "Short block kept", tone: "secondary" as const, text: `Too few sessions to compare (${minSessions} needed on each side).` };
 }
@@ -43,7 +43,7 @@ export function SearchFirstPanel() {
       <div>
         <h2 id="search-first" className="text-sm font-semibold">Searching first</h2>
         <p className="text-xs text-muted-foreground">
-          Clients that load skills get a short Imprint rules block. Imprint checks that their agents still search it first, and gives a client the full block again if that falls by more than {data.max_drop} points.
+          Clients that load skills get a short Istaryo rules block. Istaryo checks that their agents still search it first, and gives a client the full block again if that falls by more than {data.max_drop} points.
         </p>
       </div>
       <ul className="divide-y divide-border overflow-hidden rounded-xl bg-card ring-1 ring-border">
@@ -83,9 +83,9 @@ export function SearchFirstAlerts() {
       if (row.decision?.outcome !== "restored" || seen[row.client] === row.decision.at) continue;
       seen[row.client] = row.decision.at;
       changed = true;
-      toast(`${name(row.client)} has the full Imprint rules again`, {
+      toast(`${name(row.client)} has the full Istaryo rules again`, {
         id: `search-first-${row.client}`, duration: 20_000,
-        description: `Its agents searched Imprint first in ${row.decision.after ?? 0}% of sessions after the short rules block, down from ${row.decision.before ?? 0}%.`,
+        description: `Its agents searched Istaryo first in ${row.decision.after ?? 0}% of sessions after the short rules block, down from ${row.decision.before ?? 0}%.`,
         action: { label: "Details", onClick: () => router.push("/agents/#sessions") },
       });
     }

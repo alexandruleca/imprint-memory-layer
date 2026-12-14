@@ -26,8 +26,8 @@ export const WELCOME: Tour = {
   id: "welcome",
   steps: [
     {
-      title: "Welcome to Imprint",
-      body: "Imprint keeps what you and your AI tools work on, so you can find it, ask about it and pick it up again. Choose how much of the dashboard you want to see. You can change it at any time.",
+      title: "Welcome to Istaryo",
+      body: "Istaryo keeps what you and your AI tools work on, so you can find it, ask about it and pick it up again. Choose how much of the dashboard you want to see. You can change it at any time.",
       choice: "mode",
     },
     {
@@ -60,7 +60,7 @@ export const TOURS: Tour[] = [
     id: "/", page: "/",
     steps: [
       { target: "page-header", only: "simple", title: "Home",
-        body: "Home shows how much Imprint remembers, what was added lately, and anything that is waiting for you." },
+        body: "Home shows how much Istaryo remembers, what was added lately, and anything that is waiting for you." },
       { target: "page-header", only: "advanced", title: "Dashboard",
         body: "One summary of the active workspace: its totals, what was added, what needs attention and what the memory is made of." },
       { target: "home-add", title: "Add to memory",
@@ -68,20 +68,20 @@ export const TOURS: Tour[] = [
       { target: "home-needs-you", optional: true, title: "Needs you",
         body: "What your agents and the board wait on you for, one entry per task: comments written to you, tasks to review or move, and agents waiting for an answer. Each stays until it is dealt with, or you dismiss it. See all opens the whole list." },
       { target: "home-review", only: "simple", optional: true, title: "Needs your review",
-        body: "When Imprint is not sure, it asks here: where something belongs, or whether something it noticed about you is right. One click answers, and every answer can be undone." },
+        body: "When Istaryo is not sure, it asks here: where something belongs, or whether something it noticed about you is right. One click answers, and every answer can be undone." },
       { target: "home-review", only: "advanced", optional: true, title: "Needs attention",
         body: "A job that failed in the last day, memories waiting for tagging, or a summary that could not be refreshed." },
       { target: "home-recent", optional: true, title: "Recently added",
         body: "The newest things in your memory. Click one to open its project." },
-      { target: "activity", optional: true, title: "What Imprint is doing",
-        body: "While Imprint reads something, this shows what it is and how far it has got." },
+      { target: "activity", optional: true, title: "What Istaryo is doing",
+        body: "While Istaryo reads something, this shows what it is and how far it has got." },
     ],
   },
   {
     id: "/chat", page: "/chat",
     steps: [
       { target: "chat-composer", title: "Ask about anything you added",
-        body: "Write a question the way you would ask a colleague. Imprint looks through your memory and answers from what it finds." },
+        body: "Write a question the way you would ask a colleague. Istaryo looks through your memory and answers from what it finds." },
       { target: "chat-list", optional: true, title: "Your chats",
         body: "Earlier chats are kept here by date. Open one to carry on, or start a new one." },
       { target: "chat-echo", optional: true, title: "Carry on by voice",
@@ -92,7 +92,7 @@ export const TOURS: Tour[] = [
     id: "/search", page: "/search",
     steps: [
       { target: "search-box", title: "Search your memory",
-        body: "Type a few words, a name or a file name and press Enter. Imprint matches the meaning as well as the exact words." },
+        body: "Type a few words, a name or a file name and press Enter. Istaryo matches the meaning as well as the exact words." },
       { target: "search-filters", only: "simple", title: "Narrow it down",
         body: "Type a project's name to search only in that project." },
       { target: "search-filters", only: "advanced", title: "Filters",
@@ -118,7 +118,7 @@ export const TOURS: Tour[] = [
     id: "/recordings", page: "/recordings",
     steps: [
       { target: "page-header", title: "Record a call or a meeting",
-        body: "Imprint records your microphone and, if you choose, what this computer plays. It then writes down who said what, on this computer." },
+        body: "Istaryo records your microphone and, if you choose, what this computer plays. It then writes down who said what, on this computer." },
       { target: "recordings-start", optional: true, title: "New recording",
         body: "Give it a title, choose whether to include the computer's sound, and confirm that everyone knows they are being recorded." },
       { target: "recordings-list", optional: true, title: "Your recordings",
@@ -129,7 +129,7 @@ export const TOURS: Tour[] = [
     id: "/artifacts", page: "/artifacts",
     steps: [
       { target: "page-header", title: "What your agents made for you",
-        body: "Pages, reports, diagrams and mockups your agents published, each with every Version it had. They open here, in a sandbox that keeps them away from the rest of Imprint." },
+        body: "Pages, reports, diagrams and mockups your agents published, each with every Version it had. They open here, in a sandbox that keeps them away from the rest of Istaryo." },
       { target: "artifacts-filters", title: "Find one",
         body: "Search their titles and contents, or narrow the library by project, kind, the agent that made it, device or tag." },
       { target: "artifacts-list", optional: true, title: "Open one",
@@ -144,9 +144,9 @@ export const TOURS: Tour[] = [
     id: "/reminders", page: "/reminders",
     steps: [
       { target: "reminders-new", only: "simple", title: "Set a reminder",
-        body: "New sets a reminder, a timer, or a question for Imprint to answer later. You can also just ask in Chat or Echo: “remind me at 10 to call Dan”." },
+        body: "New sets a reminder, a timer, or a question for Istaryo to answer later. You can also just ask in Chat or Echo: “remind me at 10 to call Dan”." },
       { target: "reminders-new", only: "advanced", title: "Set a reminder",
-        body: "New sets a reminder, a timer, a scheduled job such as re-indexing a folder, or a question for Imprint to answer later. Chat and Echo set them too." },
+        body: "New sets a reminder, a timer, a scheduled job such as re-indexing a folder, or a question for Istaryo to answer later. Chat and Echo set them too." },
       { target: "reminders-upcoming", title: "Upcoming",
         body: "What is scheduled, by day. When one rings, it shows on every page until you mark it done or snooze it." },
     ],
@@ -155,7 +155,7 @@ export const TOURS: Tour[] = [
     id: "/projects", page: "/projects",
     steps: [
       { target: "page-header", only: "simple", title: "Library",
-        body: "Everything Imprint remembers, sorted by project." },
+        body: "Everything Istaryo remembers, sorted by project." },
       { target: "page-header", only: "advanced", title: "Projects",
         body: "Memories grouped by the project they belong to. Project associations link a source to more projects than its own." },
       { target: "library-projects", optional: true, title: "Pick a project",
@@ -170,14 +170,14 @@ export const TOURS: Tour[] = [
     id: "/core", page: "/core",
     steps: [
       { target: "page-header", only: "simple", title: "About you",
-        body: "What Imprint knows about you. Your AI tools are told these at the start of every session, so you do not have to repeat yourself." },
+        body: "What Istaryo knows about you. Your AI tools are told these at the start of every session, so you do not have to repeat yourself." },
       { target: "page-header", only: "advanced", title: "Core memories",
         body: "Guidelines, which every agent session receives, and the recorded core memories they generalise." },
       { target: "core-tabs", only: "simple", optional: true, title: "Suggestions and disagreements",
-        body: "Suggested holds what Imprint noticed and wants you to confirm. To settle shows newer statements that disagree with older ones." },
+        body: "Suggested holds what Istaryo noticed and wants you to confirm. To settle shows newer statements that disagree with older ones." },
       { target: "core-tabs", only: "advanced", optional: true, title: "Five tabs",
         body: "Conflicts to settle, active Guidelines, Proposed drafts, Recorded core memories, and what was Retired. Every decision can be undone." },
-      { target: "core-write", only: "simple", title: "Tell Imprint something",
+      { target: "core-write", only: "simple", title: "Tell Istaryo something",
         body: "Write it yourself: a preference, a rule or a fact about you. It is used from the next session on." },
       { target: "core-write", only: "advanced", title: "Write a guideline",
         body: "A guideline you write is active at once, for every project or for one." },
@@ -187,7 +187,7 @@ export const TOURS: Tour[] = [
     id: "/skills", page: "/skills",
     steps: [
       { target: "page-header", title: "Skills",
-        body: "Instructions your AI tools can follow for a kind of task, and personas they can take on. Imprint keeps them and puts them into every tool you connected." },
+        body: "Instructions your AI tools can follow for a kind of task, and personas they can take on. Istaryo keeps them and puts them into every tool you connected." },
       { target: "skills-list", optional: true, title: "Your skills and personas",
         body: "Choose one to read it, turn it off or on, or change it." },
       { target: "skills-new", title: "New skill",
@@ -264,7 +264,7 @@ export const TOURS: Tour[] = [
     id: "/queue", page: "/queue",
     steps: [
       { target: "page-header", title: "Queue",
-        body: "Imprint runs one job at a time. This page shows the running job, what waits, the background work that fills idle time, and the history with each job's output." },
+        body: "Istaryo runs one job at a time. This page shows the running job, what waits, the background work that fills idle time, and the history with each job's output." },
     ],
   },
   {

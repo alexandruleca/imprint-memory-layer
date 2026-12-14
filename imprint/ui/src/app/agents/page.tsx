@@ -37,12 +37,12 @@ import { useCached } from "@/lib/use-cached";
 import { useStoredFlag } from "@/lib/use-stored";
 import { cn } from "@/lib/utils";
 
-const DESCRIPTION = "Every session an AI client ran with Imprint: its agent, Tasks, tokens and the tools it called. Calls are kept for 30 days, with their arguments shortened and secrets redacted.";
+const DESCRIPTION = "Every session an AI client ran with Istaryo: its agent, Tasks, tokens and the tools it called. Calls are kept for 30 days, with their arguments shortened and secrets redacted.";
 const BOARD_DESCRIPTION = "The workspace's Tasks, shared by every connected agent: what is ready, who is working on what, and what is stuck or waiting for you.";
 const SIMPLE_DESCRIPTION = "What your AI agents are working on, what is ready for them, and what waits for you.";
 const LIVE_DESCRIPTION = "What each agent on this device is doing right now, its Task and its tokens, read from its own transcript without asking any model.";
 const FEATURES_DESCRIPTION = "Each piece of work planned as a Feature: how far it is, what of it waits for you, and its tasks in the order they can be done. A Feature is Done once its tasks are.";
-const MEND_DESCRIPTION = "What Mend did on this device: each mending's diagnosis, the repairs Imprint performed or refused, and the tasks a mending filed, newest first.";
+const MEND_DESCRIPTION = "What Mend did on this device: each mending's diagnosis, the repairs Istaryo performed or refused, and the tasks a mending filed, newest first.";
 const NEEDS_YOU_DESCRIPTION = "Everything your agents and the board wait on you for, one entry per task: comments to you, tasks assigned to you or waiting for your review or move, stale work and agents waiting for an answer.";
 /** The page's tabs; the address keeps the open one (/agents/#board). */
 const TABS = ["live", "needs-you", "board", "features", "history", "mend"] as const;
@@ -269,9 +269,9 @@ function SessionsView() {
           <Empty className="border border-border bg-card">
             <EmptyHeader>
               <EmptyMedia variant="icon"><Bot aria-hidden /></EmptyMedia>
-              <EmptyTitle>No agent has used Imprint yet.</EmptyTitle>
+              <EmptyTitle>No agent has used Istaryo yet.</EmptyTitle>
               <EmptyDescription>
-                Sessions appear here when a connected client, such as Claude Code or Cursor, starts Imprint&apos;s MCP server.
+                Sessions appear here when a connected client, such as Claude Code or Cursor, starts Istaryo&apos;s MCP server.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -293,7 +293,7 @@ function SessionsView() {
               <ChoiceFilter label="Agent" all="Any agent" value={agent} onChange={setAgent} items={data.options?.agents ?? []} />
               {filtered && <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>}
               <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground"
-                title="Sessions under a minute that called nothing and have no agent name: a hook or a command that started Imprint's server and left">
+                title="Sessions under a minute that called nothing and have no agent name: a hook or a command that started Istaryo's server and left">
                 <Switch checked={showBrief} onCheckedChange={(on) => setShowBrief(on === true)} />
                 Show empty sessions
               </label>

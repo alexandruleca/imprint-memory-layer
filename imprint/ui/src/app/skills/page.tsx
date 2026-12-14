@@ -25,7 +25,7 @@ import {
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const DESCRIPTION = "Skills and personas you keep once. Imprint writes them into the folders your coding clients read, takes back edits you make there, and keeps them the same on every paired device. Built-in skills come with each Imprint release.";
+const DESCRIPTION = "Skills and personas you keep once. Istaryo writes them into the folders your coding clients read, takes back edits you make there, and keeps them the same on every paired device. Built-in skills come with each Istaryo release.";
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NOUN: Record<SkillKind, string> = { skill: "skill", persona: "persona" };
 const KIND_HELP: Record<SkillKind, string> = {
@@ -254,7 +254,7 @@ function Overview({ report, empty, found, now, onCreate }: {
             <EmptyTitle>No skills or personas yet</EmptyTitle>
             <EmptyDescription>
               Write one here, or adopt one your clients already have{found ? ` (${found} found, listed on the left)` : ""}.
-              Imprint then keeps it in every connected client and on every paired device.
+              Istaryo then keeps it in every connected client and on every paired device.
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent className="flex-row justify-center gap-2">
@@ -386,9 +386,9 @@ function ItemDetails({ item, now, problems, onChanged, onReplaced, onSelect }: {
       <Undo2 /> Reset to built-in
     </Button>
   );
-  const origin = builtin ? "Ships with this Imprint release, read-only"
+  const origin = builtin ? "Ships with this Istaryo release, read-only"
     : item.fork_of ? "Fork of the built-in skill"
-      : item.origin === "adopted" ? "Adopted from a client's folder" : "Written in Imprint";
+      : item.origin === "adopted" ? "Adopted from a client's folder" : "Written in Istaryo";
 
   return (
     <>
@@ -506,7 +506,7 @@ function ItemDetails({ item, now, problems, onChanged, onReplaced, onSelect }: {
           <CardTitle>Files</CardTitle>
           <CardDescription>
             {builtin
-              ? "Read-only: it ships with Imprint and changes only with a release. Fork it to edit your own copy."
+              ? "Read-only: it ships with Istaryo and changes only with a release. Fork it to edit your own copy."
               : "Edits here reach every client and paired device. Edits made in a client's folder come back here too."}
           </CardDescription>
         </CardHeader>
@@ -595,8 +595,8 @@ function FoundDetails({ found, onAdopted }: { found: FoundSkill; onAdopted: (ite
       <CardContent className="space-y-3 text-sm">
         <p><code className="break-all font-mono text-xs">{found.path}</code></p>
         <p className="text-muted-foreground">
-          Imprint did not write this {NOUN[found.kind]}. Adopt it to keep it in every connected client and on your paired
-          devices. It stays where it is, and Imprint manages it from then on.
+          Istaryo did not write this {NOUN[found.kind]}. Adopt it to keep it in every connected client and on your paired
+          devices. It stays where it is, and Istaryo manages it from then on.
         </p>
         {found.problem && <p className="text-destructive">{found.problem}</p>}
         <Button size="sm" disabled={busy || !!found.problem} onClick={() => void adopt()}><FolderDown /> Adopt</Button>

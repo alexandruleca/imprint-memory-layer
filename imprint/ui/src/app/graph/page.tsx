@@ -413,7 +413,7 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
           <CenteredNote
             title={scope === "root" ? "No memories in this workspace yet" : "Nothing to show here"}
             description={scope === "root" ? (
-              <>Index a project with <code className="rounded bg-muted px-1 font-mono text-xs">imprint ingest &lt;dir&gt;</code> or use quick ingest on the <Link href="/">dashboard</Link>; projects and their topics appear here.</>
+              <>Index a project with <code className="rounded bg-muted px-1 font-mono text-xs">istaryo ingest &lt;dir&gt;</code> or use quick ingest on the <Link href="/">dashboard</Link>; projects and their topics appear here.</>
             ) : "This scope has no connected memories."}
           />
         )}

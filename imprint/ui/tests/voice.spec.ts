@@ -404,7 +404,7 @@ test('the orb is a handle: a drag moves it, a click opens its ring, a double-cli
   await page.route('**/api/ping', route => route.fulfill({ status: 503, json: {} }));
   await page.setViewportSize({ width: 72, height: 72 }); await page.goto('/launcher/');
   await page.locator('.imprint-launcher[data-ready=true]').waitFor();
-  const button = page.getByRole('button', { name: 'Imprint' }); await button.waitFor();
+  const button = page.getByRole('button', { name: 'Istaryo' }); await button.waitFor();
   await expect(button).toHaveAttribute('aria-haspopup', 'menu');
   await expect(page.getByRole('link', { name: 'Skip to content' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Retry connection' })).toHaveCount(0);
@@ -479,7 +479,7 @@ for (const platform of ['darwin', 'win32', 'linux']) {
     await page.getByRole('button', { name: 'Enable microphone' }).click();
     const status = page.locator('.voice-privacy');
     await expect(status).toContainText('Microphone permission denied');
-    if (platform === 'darwin') await expect(status).toContainText('then quit and reopen Imprint');
+    if (platform === 'darwin') await expect(status).toContainText('then quit and reopen Istaryo');
     if (platform === 'win32') await expect(status).toContainText('Let desktop apps access your microphone');
     if (platform === 'linux') await expect(status).toContainText('audio input');
     await page.getByRole('button', { name: 'Hands-free', exact: true }).click();
@@ -509,7 +509,7 @@ test('a system policy restriction or a failed consent check is not reported as a
   await enable.click();
   await expect(status).toHaveText('Microphone access is restricted by a system policy. Ask your device administrator; you can still type.');
   await enable.click();
-  await expect(status).toHaveText("Imprint couldn't check microphone permission. Quit and reopen Imprint, then try again. (The system reports microphone access as error)");
+  await expect(status).toHaveText("Istaryo couldn't check microphone permission. Quit and reopen Istaryo, then try again. (The system reports microphone access as error)");
   await enable.click(); // macOS has already asked; anything but a grant cannot proceed
   await expect(status).toContainText('as unknown');
   await expect(page.getByRole('button', { name: 'Open microphone settings' })).toHaveCount(0);

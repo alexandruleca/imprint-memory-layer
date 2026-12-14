@@ -126,7 +126,7 @@ test('in a browser the switch says it needs the desktop app', async ({ page }) =
   const wake = page.getByRole('switch', { name: 'Listen for “Hey Echo”', exact: true });
   await expect(wake).toHaveAccessibleName('Listen for “Hey Echo”');
   await expect(wake).toBeDisabled();
-  await expect(page.getByText('“Hey Echo” needs the Imprint desktop app.')).toBeVisible();
+  await expect(page.getByText('“Hey Echo” needs the Istaryo desktop app.')).toBeVisible();
 });
 
 test('turning it on explains first, asks the OS, downloads the model with its progress, then turns on', async ({ page }) => {

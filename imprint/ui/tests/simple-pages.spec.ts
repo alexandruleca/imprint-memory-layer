@@ -39,7 +39,7 @@ for (const mode of ['simple', 'advanced'] as const) {
     await page.goto('/reminders/');
     await page.getByRole('button', { name: 'New' }).click();
     const kinds = page.getByRole('combobox', { name: 'Kind' }).getByRole('option');
-    await expect(kinds).toHaveText(mode === 'simple' ? ['Reminder', 'Timer', 'Question for Imprint'] : ['Reminder', 'Timer', 'Scheduled job', 'Question for Imprint']);
+    await expect(kinds).toHaveText(mode === 'simple' ? ['Reminder', 'Timer', 'Question for Istaryo'] : ['Reminder', 'Timer', 'Scheduled job', 'Question for Istaryo']);
   });
 }
 
@@ -56,7 +56,7 @@ test('simple: Core memories is About you, with three plain tabs and no session b
   await expect(page.getByRole('heading', { name: 'About you', level: 1 })).toBeVisible();
   await expect(page.getByRole('tab')).toHaveText([/To settle/, /Known about you/, /Suggested/]);
   await expect(page.getByRole('progressbar', { name: 'Session budget used' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Tell Imprint something' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Tell Istaryo something' })).toBeVisible();
   await expect(page.getByText('Prefers short answers.')).toBeVisible();
   // A link to a tab the simple dashboard does not list still opens it.
   await page.goto('/core/#recorded');

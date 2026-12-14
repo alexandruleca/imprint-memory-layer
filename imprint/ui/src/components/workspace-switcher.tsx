@@ -143,7 +143,7 @@ function CreateWorkspaceDialog({ open, onOpenChange, onCreated }: {
         <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); create(); }}>
           <DialogHeader>
             <DialogTitle>New workspace</DialogTitle>
-            <DialogDescription>An isolated memory space. Imprint switches to it once it exists.</DialogDescription>
+            <DialogDescription>An isolated memory space. Istaryo switches to it once it exists.</DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
             <Input

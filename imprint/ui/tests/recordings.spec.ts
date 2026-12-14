@@ -136,7 +136,7 @@ test('the desktop app on macOS says how to allow the computer\'s audio instead o
   await page.goto('/recordings/');
   await page.getByRole('checkbox', { name: 'Everyone on this call knows it is being recorded. Recording people without their consent is illegal in many places.', exact: true }).click();
   await page.getByRole('button', { name: 'Start recording' }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'macOS did not let Imprint' })).toContainText('Screen & System Audio Recording', media);
+  await expect(page.getByRole('alert').filter({ hasText: 'macOS did not let Istaryo' })).toContainText('Screen & System Audio Recording', media);
   await expect(page.getByRole('button', { name: 'Start recording' })).toBeEnabled();
   expect(state.starts).toEqual([]);
   // Without the computer's audio, the microphone alone records.

@@ -81,7 +81,7 @@ export function WslProfiles() {
   if (!listing.supported) {
     return (
       <p className="text-sm text-muted-foreground">
-        WSL profiles are enrolled from a Windows installation of Imprint; this one runs on {listing.platform || "another system"}.
+        WSL profiles are enrolled from a Windows installation of Istaryo; this one runs on {listing.platform || "another system"}.
         Clients on this system connect directly from the Commands page.
       </p>
     );
@@ -171,7 +171,7 @@ export function WslProfiles() {
             <AlertDialogHeader>
               <AlertDialogTitle>Remove {removing.label} in {removing.distribution}?</AlertDialogTitle>
               <AlertDialogDescription>
-                Imprint stops using this profile: what enrolling wrote into it is removed, and learn no longer reads its
+                Istaryo stops using this profile: what enrolling wrote into it is removed, and learn no longer reads its
                 conversations. Memories and other profiles stay.
               </AlertDialogDescription>
             </AlertDialogHeader>

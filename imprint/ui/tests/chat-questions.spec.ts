@@ -55,7 +55,7 @@ test('a question in the reply takes the focus, and a chosen option answers it', 
   await page.getByRole('textbox', { name: 'Message' }).fill('Which port?');
   await page.getByRole('textbox', { name: 'Message' }).press('Enter');
   const card = page.getByRole('group', { name: 'Which project?' });
-  await expect(card).toContainText('Imprint waits for your answer');
+  await expect(card).toContainText('Istaryo waits for your answer');
   await expect(card.getByRole('button', { name: 'Imprint' })).toBeFocused();
   // The call shows as the question, not as a tool row.
   await expect(page.getByText(/Ran ask_user|Running ask_user/)).toHaveCount(0);
@@ -90,7 +90,7 @@ test('the message box answers a waiting question', async ({ page }) => {
   await box.fill('Which port?');
   await box.press('Enter');
   await expect(page.getByRole('group', { name: 'Which project?' })).toBeVisible();
-  await expect(box).toHaveAttribute('placeholder', "Answer Imprint's question…");
+  await expect(box).toHaveAttribute('placeholder', "Answer Istaryo's question…");
   await box.fill('Imprint');
   await box.press('Enter');
   await expect.poll(() => chat.answers).toEqual([{ id: 'q1', answer: 'Imprint' }]);

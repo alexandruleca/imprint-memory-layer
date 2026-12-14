@@ -638,7 +638,7 @@ function NameDialog({ onSave, onCancel }: { onSave: (name: string) => void; onCa
         <DialogHeader>
           <DialogTitle>Your name for visitors</DialogTitle>
           <DialogDescription>
-            Everyone following the Presentation sees it beside your pointer. Imprint keeps it for next time; you can change it in Settings.
+            Everyone following the Presentation sees it beside your pointer. Istaryo keeps it for next time; you can change it in Settings.
           </DialogDescription>
         </DialogHeader>
         <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); if (clean) onSave(clean); }}>

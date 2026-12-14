@@ -167,7 +167,7 @@ export function ConversationPanel({ agent, now, remote, onChanged }: {
         <SheetDescription className="text-xs">
           {clientName(agent.client)}{agent.task ? ` · ${agent.task.id} ${agent.task.title}` : ""}.
           {remote
-            ? ` Read from ${agent.hosted || agent.client === "cursor-hosted" ? "Imprint's session record" : "its transcript"} on ${remote.name} while this is open; thinking is left out and secrets are redacted there.`
+            ? ` Read from ${agent.hosted || agent.client === "cursor-hosted" ? "Istaryo's session record" : "its transcript"} on ${remote.name} while this is open; thinking is left out and secrets are redacted there.`
             : " Read from its transcript on this device while this is open; thinking is left out and secrets are redacted."}
         </SheetDescription>
         {remote && agent.dispatched && (
@@ -366,7 +366,7 @@ function Composer({ agent, name, fingerprint, refusal, onSent }: {
       <div className="flex items-center gap-2">
         <p className="text-[11px] text-muted-foreground">
           {refusal ?? (agent.hosted ? "It receives the message after its current turn. Ctrl+Enter sends."
-            : "It hears it on its next Imprint call. Ctrl+Enter sends.")}
+            : "It hears it on its next Istaryo call. Ctrl+Enter sends.")}
         </p>
         <Button type="submit" size="sm" className="ml-auto" disabled={!!refusal || busy || !text.trim()}>
           <Send aria-hidden /> Send

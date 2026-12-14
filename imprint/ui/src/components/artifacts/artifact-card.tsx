@@ -24,7 +24,7 @@ export const kindOf = (kind: string) => KINDS[kind as ArtifactKind] ?? { label: 
 /** Who made it, as the person knows them: "You", or the agent and its client. */
 export function authorName(by: ArtifactAuthor): string {
   if (by.kind === "user") return "You";
-  if (by.kind === "system") return "Imprint";
+  if (by.kind === "system") return "Istaryo";
   return [by.name, by.client && by.name ? `(${by.client})` : by.client].filter(Boolean).join(" ") || "An agent";
 }
 

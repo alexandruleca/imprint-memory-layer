@@ -261,7 +261,7 @@ function PageTours({ path }: { path: string }) {
 
 const MODES: { value: UiMode; title: string; detail: string }[] = [
   { value: "simple", title: "Simple", detail: "The everyday pages and a short list of settings, in plain words. Right for most people." },
-  { value: "advanced", title: "Advanced", detail: "Every page and every setting, for setting Imprint up in detail and looking into problems." },
+  { value: "advanced", title: "Advanced", detail: "Every page and every setting, for setting Istaryo up in detail and looking into problems." },
 ];
 
 /** The welcome's choice of dashboard; it applies as it is chosen. */

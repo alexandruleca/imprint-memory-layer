@@ -43,8 +43,8 @@ const INFO = (
 );
 const SIMPLE_INFO = (
   <div className="space-y-2">
-    <p>What Imprint knows about you: how you like things done, rules to follow and facts about you. Your AI tools are told these at the start of every session, so you do not have to repeat yourself.</p>
-    <p>Imprint suggests new ones from what it notices, and nothing is used until you say yes. You can also write your own.</p>
+    <p>What Istaryo knows about you: how you like things done, rules to follow and facts about you. Your AI tools are told these at the start of every session, so you do not have to repeat yourself.</p>
+    <p>Istaryo suggests new ones from what it notices, and nothing is used until you say yes. You can also write your own.</p>
     <p>When something newer disagrees with something older, you choose which one holds.</p>
   </div>
 );
@@ -476,7 +476,7 @@ export default function CoreMemoriesPage() {
     <Announcer>
       <div ref={root} className="@container/page flex min-h-full flex-col lg:h-full">
         <ReviewHeader title={simple ? "About you" : "Core memories"} info={simple ? SIMPLE_INFO : INFO} infoLabel={simple ? "About this page" : "About core memories"}
-          actions={<Button data-tour="core-write" onClick={() => write()}><Plus /> {simple ? "Tell Imprint something" : "Write a guideline"}{" "}
+          actions={<Button data-tour="core-write" onClick={() => write()}><Plus /> {simple ? "Tell Istaryo something" : "Write a guideline"}{" "}
             {!simple && <Kbd aria-hidden className="bg-primary-foreground/15 text-primary-foreground @max-[620px]/page:hidden">N</Kbd>}</Button>} />
         {error && (
           <div className="px-4 pb-3 sm:px-8">

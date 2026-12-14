@@ -77,8 +77,8 @@ export function QuestionCard({ step, live, onAnswer }: {
       )}
       <p className="mt-2 text-xs text-muted-foreground" role="status">
         {answered ? <>You answered: <span className="text-foreground">{answered}</span></>
-          : step.answer === null ? "No answer came, so Imprint went on with its best assumption."
-          : waiting ? "Imprint waits for your answer before it goes on."
+          : step.answer === null ? "No answer came, so Istaryo went on with its best assumption."
+          : waiting ? "Istaryo waits for your answer before it goes on."
           : "Not answered."}
       </p>
       {error && <p className="mt-1 text-xs text-destructive" role="alert">{error}</p>}

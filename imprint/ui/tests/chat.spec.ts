@@ -177,7 +177,7 @@ test('without chats the page is a new chat whose first message sets up local cha
   });
   await page.goto('/chat/');
   await expect(page.getByRole('heading', { name: 'What do you want to recall?' })).toBeVisible();
-  await expect(page.getByText('Your first message sets up local chat: Imprint downloads the model (a few GB) on this device, once.')).toBeVisible();
+  await expect(page.getByText('Your first message sets up local chat: Istaryo downloads the model (a few GB) on this device, once.')).toBeVisible();
   await expect(page.getByText('Local · Qwen3.5-4B-Q4_K_M')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeFocused();
   await expect(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
@@ -386,7 +386,7 @@ test('a summarized chat marks where its summary ends, and the summary opens to b
   const summary = page.getByRole('region', { name: 'Summary of earlier conversation' });
   await expect(summary).toBeHidden();
   await toggle.click();
-  await expect(summary).toContainText("Imprint reads this summary in place of the 2 exchanges above, which no longer fit the model's context.");
+  await expect(summary).toContainText("Istaryo reads this summary in place of the 2 exchanges above, which no longer fit the model's context.");
   await expect(summary.getByText('Asked question 2 (#3–#4).')).toBeVisible();
   await toggle.click();
   await expect(summary).toBeHidden();

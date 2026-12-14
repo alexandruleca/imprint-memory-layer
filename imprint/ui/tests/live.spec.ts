@@ -105,7 +105,7 @@ test('Live groups agents by project, waiting first, with what each is doing', as
   await expect(idle).toHaveCount(0);  // folded away: idle for over 30 minutes
   await page.getByRole('region', { name: 'site, 1 agent' }).getByRole('button', { name: '1 idle for over 30 minutes' }).click();
   await expect(idle).toHaveClass(/opacity-60/);
-  await expect(idle).toContainText('only its Imprint calls show');
+  await expect(idle).toContainText('only its Istaryo calls show');
   await expect(page.getByRole('region', { name: 'On other devices' })).toContainText('Upload retries');
 });
 
@@ -561,7 +561,7 @@ test("paired Live shows hosted prompt details before the host grants permission 
   await expect(card.getByRole('button', { name: 'Allow once' })).toBeDisabled();
   await card.getByRole('button', { name: 'Conversation' }).click();
   const panel = page.getByRole('dialog', { name: 'forge' });
-  await expect(panel).toContainText("Imprint's session record on bedrock");
+  await expect(panel).toContainText("Istaryo's session record on bedrock");
   await expect(panel.getByText('Which colour?', { exact: true })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Green' })).toBeDisabled();
   await expect(panel.getByRole('button', { name: 'Skip' })).toBeDisabled();
@@ -620,7 +620,7 @@ test("a card shows the person's last messages and how far each got (ADR 0245)", 
   await expect(sent.getByRole('listitem')).toHaveCount(2);
   await expect(sent.getByRole('listitem').first()).toContainText('Told after its next tool call');
   await expect(sent.getByRole('listitem').first()).toContainText('also on T-aaaa1');
-  await expect(sent.getByRole('listitem').last()).toContainText('Waiting for its next Imprint call');
+  await expect(sent.getByRole('listitem').last()).toContainText('Waiting for its next Istaryo call');
 });
 
 test('an agent that needs your answer comes first and says what it asks (ADR 0246)', async ({ page }) => {
@@ -755,7 +755,7 @@ for (const [mode, width] of [['advanced', 1280], ['simple', 390]] as const) {
     await expect(trail.getByRole('separator', { name: 'Turn ended: error' })).toBeVisible();
     // The message sits where it was sent, after the first turn's work, told but never marked seen.
     const message = trail.getByRole('article', { name: 'Your message' });
-    await expect(message.getByTestId('message-state')).toHaveText('Told on its next Imprint reply');
+    await expect(message.getByTestId('message-state')).toHaveText('Told on its next Istaryo reply');
     const order = await trail.locator('article, [role="separator"]').evaluateAll(nodes =>
       nodes.map(n => n.getAttribute('aria-label') + ':' + (n.textContent ?? '').slice(0, 40)));
     expect(order.findIndex(o => o.startsWith('Your message'))).toBeGreaterThan(order.findIndex(o => o.includes('Fixed it. Push?')));

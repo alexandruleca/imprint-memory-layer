@@ -82,7 +82,7 @@ test('adding a web page asks for its address only and reports in plain words', a
   await page.getByRole('group', { name: 'Add to memory' }).getByRole('button', { name: /Web page/ }).click();
   await expect(page.getByLabel('URL')).toBeVisible();
   await expect(page.getByLabel('Follow links')).toHaveCount(0);
-  await expect(page.getByText('imprint ingest-url')).toHaveCount(0);
+  await expect(page.getByText('istaryo ingest-url')).toHaveCount(0);
   await page.getByLabel('URL').fill('https://example.com/guide');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Started. The top of the window shows how far it is.');
@@ -126,12 +126,12 @@ test('guideline drafts and contradictions are settled from Home', async ({ page 
   ] });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Needs your review (2)' })).toBeVisible();
-  const draft = page.getByRole('listitem').filter({ hasText: 'Imprint noticed something about you' });
+  const draft = page.getByRole('listitem').filter({ hasText: 'Istaryo noticed something about you' });
   await expect(draft).toContainText('Prefers window seats on flights.');
   await draft.getByRole('button', { name: 'Yes, remember this' }).click();
   await expect.poll(() => calls[0]).toEqual({ url: '/api/core/g1', body: { state: 'active', updated_at: 1700000000.25 } });
 
-  const conflict = page.getByRole('listitem').filter({ hasText: 'Two things Imprint knows about you disagree' });
+  const conflict = page.getByRole('listitem').filter({ hasText: 'Two things Istaryo knows about you disagree' });
   await expect(conflict).toContainText('Newer: “Lives in Lisbon.” Earlier: “Lives in Bucharest.”');
   await conflict.getByRole('button', { name: 'Use the newer' }).click();
   await expect.poll(() => calls.at(-1)).toEqual({ url: '/api/core/new/resolve', body: { keep: 'newer' } });
@@ -155,7 +155,7 @@ test('an approval names the version shown, and a draft revised meanwhile comes b
     await route.fulfill({ json: held });
   });
   await page.goto('/');
-  const draft = page.getByRole('listitem').filter({ hasText: 'Imprint noticed something about you' });
+  const draft = page.getByRole('listitem').filter({ hasText: 'Istaryo noticed something about you' });
   await expect(draft).toContainText('Prefers window seats on flights.');
   // Revised on a paired device while the old text is on screen.
   held = { ...held, text: 'Prefers aisle seats on long flights.', updated_at: 1700000100.5 };
@@ -227,18 +227,18 @@ test('a job that ends is announced in plain words', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('region', { name: 'Running: Reading files' })).toBeVisible();
   queue = { active: null, queued: [], recent: [{ ...job, status: 'done', exit_code: 0, ended_at: now() }] };
-  await expect(page.getByText('Imprint finished')).toBeVisible();
+  await expect(page.getByText('Istaryo finished')).toBeVisible();
   await expect(page.getByText('Reading files · /home/me/trip')).toBeVisible();
   await expect(page.getByText('Ingest directory finished')).toHaveCount(0);
 });
 
-test('the top bar says in plain words what Imprint is doing', async ({ page }) => {
+test('the top bar says in plain words what Istaryo is doing', async ({ page }) => {
   const running = { id: 'r1', command: 'learn', label: 'Learn conversations', body: {}, status: 'running', pid: 1, pgid: 1, exit_code: null, error: null,
     created_at: now() - 60, started_at: now() - 50, ended_at: null, phase: 'embedding', processed: 30, total: 120, unit: 'conversations', percent: 25 };
   const waiting = { ...running, id: 'q1', command: 'ingest', label: 'Ingest directory', status: 'queued', started_at: null, phase: undefined, processed: undefined, total: undefined };
   await home(page, { queue: { active: running, queued: [waiting], recent: [] } });
   await page.goto('/');
-  const pill = page.getByRole('button', { name: 'Reading your AI conversations. Show what Imprint is doing' });
+  const pill = page.getByRole('button', { name: 'Reading your AI conversations. Show what Istaryo is doing' });
   await expect(pill).toContainText('Reading your AI conversations · 25%');
   await expect(page.getByText(/embedding/i)).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Running: Reading your AI conversations' })).toContainText('30 of 120 conversations · 25%');

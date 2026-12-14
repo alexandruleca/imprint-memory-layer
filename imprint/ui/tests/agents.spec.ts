@@ -97,10 +97,10 @@ test('lists clients and sessions, connected first, with their calls', async ({ p
   await expect(calls.nth(1)).toContainText('43 ms');
 });
 
-test('says how sessions appear before any agent has used Imprint', async ({ page }) => {
+test('says how sessions appear before any agent has used Istaryo', async ({ page }) => {
   await mockApi(page, []);
   await page.goto('/agents/#history');
-  await expect(page.getByText('No agent has used Imprint yet.')).toBeVisible();
+  await expect(page.getByText('No agent has used Istaryo yet.')).toBeVisible();
 });
 
 test('the sidebar links to the Agents page', async ({ page }) => {
@@ -269,7 +269,7 @@ test.describe('session history', () => {
     await expect(page.getByRole('alert').filter({ hasText: 'Could not load agents' })).toContainText('Database is locked');
     fail = false;
     await page.getByRole('button', { name: 'Retry' }).click();
-    await expect(page.getByText('No agent has used Imprint yet.')).toBeVisible();
+    await expect(page.getByText('No agent has used Istaryo yet.')).toBeVisible();
   });
 });
 
@@ -290,8 +290,8 @@ test('shows each client searching first before and after the short rules, and te
   await expect(panel.getByRole('listitem').filter({ hasText: 'Codex' })).toContainText('Full block restored');
   await expect(panel).toContainText('91.7% of 12 sessions');
   await expect(panel.getByRole('listitem').filter({ hasText: 'Cursor' })).toContainText('Measuring');
-  await expect(page.getByText('Codex has the full Imprint rules again')).toBeVisible();
+  await expect(page.getByText('Codex has the full Istaryo rules again')).toBeVisible();
   await page.reload();
   await expect(panel).toContainText('Codex');
-  await expect(page.getByText('Codex has the full Imprint rules again')).toHaveCount(0);
+  await expect(page.getByText('Codex has the full Istaryo rules again')).toHaveCount(0);
 });

@@ -34,7 +34,7 @@ const THEME_SCRIPT = `(function(){function a(){try{var c=localStorage.getItem("i
 const DASHBOARD_SCRIPT = `(function(){try{var h=location.hash.slice(1).split("&"),f=h.filter(function(p){return p.indexOf("dashboard=")===0})[0];if(f===undefined)return;window.__imprintDashboard=new URLSearchParams(f).get("dashboard")||"";var r=h.filter(function(p){return p!==f}).join("&");history.replaceState(history.state,"",location.pathname+location.search+(r?"#"+r:""))}catch(e){}})()`;
 
 export const metadata: Metadata = {
-  title: "Imprint",
+  title: "Istaryo",
   description: "AI memory dashboard",
 };
 

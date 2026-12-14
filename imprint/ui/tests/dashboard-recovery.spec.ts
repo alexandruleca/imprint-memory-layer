@@ -33,7 +33,7 @@ test('an open dashboard recovers after its API becomes reachable', async ({ page
     const error = page.getByRole('alert').filter({ hasText: 'Could not load dashboard' });
     await expect(error).toHaveText('Could not load dashboard: Request failed (500)');
     await expect(page.getByText('The API server responded with an error.', { exact: false })).toBeVisible();
-    await expect(page.getByText('imprint ui start', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('istaryo ui start', { exact: true })).toHaveCount(0);
     fail = false;
     await page.getByRole('button', { name: 'Try again', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
@@ -66,7 +66,7 @@ test('an incompatible embedding index explains rebuilding and leaves workspace r
   const error = page.getByRole('alert').filter({ hasText: 'Memory index needs rebuilding' });
   await expect(error).toContainText("Embedding profile mismatch for collection 'memories'");
   await expect(page.getByText('Your old workspace is preserved;', { exact: false })).toBeVisible();
-  await expect(page.getByText('imprint ui start', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('istaryo ui start', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Workspace: default' }).click();
   await page.getByRole('menuitem', { name: 'New workspace…' }).click();
   await page.getByLabel('New workspace name').fill('rebuilt');

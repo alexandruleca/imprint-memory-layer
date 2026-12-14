@@ -139,7 +139,7 @@ export function StopHosted({ session, onOpenChange, onStopped }: {
         <AlertDialogHeader>
           <AlertDialogTitle>Stop this Cursor session?</AlertDialogTitle>
           <AlertDialogDescription>
-            Cursor and everything it started end now, its turn included. Its conversation stays in Imprint&apos;s record.
+            Cursor and everything it started end now, its turn included. Its conversation stays in Istaryo&apos;s record.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -235,9 +235,9 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
           <DialogTitle>{task ? "Work on this in Cursor" : "New Cursor session"}</DialogTitle>
           <DialogDescription>
             {task
-              ? <>Imprint starts Cursor CLI in the Task&apos;s project with the Task as its first message, and Cursor claims it as any agent does.
+              ? <>Istaryo starts Cursor CLI in the Task&apos;s project with the Task as its first message, and Cursor claims it as any agent does.
                 You talk to it here. It keeps running while this page is closed, until you stop it; a terminal cannot continue it.</>
-              : <>Imprint starts Cursor CLI in the project&apos;s folder and you talk to it here. It keeps running while this page is closed,
+              : <>Istaryo starts Cursor CLI in the project&apos;s folder and you talk to it here. It keeps running while this page is closed,
                 until you stop it. It runs only here: a terminal cannot continue it.</>}
           </DialogDescription>
         </DialogHeader>
@@ -260,7 +260,7 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
                 <Label>Project</Label>
                 {options.projects.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    No project has a folder on this device yet. Map one with <code>imprint workspace map &lt;project&gt; &lt;dir&gt;</code>.
+                    No project has a folder on this device yet. Map one with <code>istaryo workspace map &lt;project&gt; &lt;dir&gt;</code>.
                   </p>
                 ) : (
                   <Select items={options.projects.map((p) => ({ value: p.project, label: p.project }))} value={project}
@@ -415,7 +415,7 @@ export function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onC
         <SheetDescription className="text-xs">
           {session ? `${session.label} · ${session.task && session.title ? `${session.task.id} · ` : ""}${session.project} ${where(session)}${
             session.model ? ` · ${session.model}` : ""} · ${session.mode}. `
-            : ""}Imprint&apos;s own record of this session; thinking is left out and secrets are redacted.
+            : ""}Istaryo&apos;s own record of this session; thinking is left out and secrets are redacted.
         </SheetDescription>
         {session && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

@@ -31,8 +31,8 @@ export function Heartbeat() {
   if (!offline) return null;
   return <div role="status" aria-live="polite" className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 rounded-lg border border-warning/50 bg-popover text-popover-foreground p-4 shadow-xl max-w-lg text-sm flex gap-3 items-center">
     {activity
-      ? <p>Imprint is busy: {describeJob(activity)}. The dashboard reconnects when it is done.</p>
-      : <p>Local service is unavailable. Start Imprint or wait for it to reconnect.</p>}
+      ? <p>Istaryo is busy: {describeJob(activity)}. The dashboard reconnects when it is done.</p>
+      : <p>Local service is unavailable. Start Istaryo or wait for it to reconnect.</p>}
     <Button variant="link" className="h-auto shrink-0 p-0 underline" onClick={() => setRetry((value) => value + 1)}>Retry connection</Button>
   </div>;
 }

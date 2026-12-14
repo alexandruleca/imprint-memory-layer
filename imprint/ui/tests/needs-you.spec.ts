@@ -317,7 +317,7 @@ test('a Question is answered in its entry: an option, or the person\'s own words
   expect(answers[1].body).toEqual({ text: 'Ask me tomorrow', question: 'q2', workspace: 'default' });
 
   const third = list.locator('li[data-entry="T-q3"]');
-  await expect(third.getByText(/Imprint assumed\s*Yes/)).toBeVisible();
+  await expect(third.getByText(/Istaryo assumed\s*Yes/)).toBeVisible();
   await third.getByRole('button', { name: 'No', exact: true }).click();
   await expect(page.getByText('The work followed a different assumption, so it goes back to Ready.')).toBeVisible();
 });
