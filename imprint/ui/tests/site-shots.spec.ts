@@ -372,7 +372,7 @@ test('artifacts: the Share panel with a live Public link', async ({ page }) => {
   await cropShot(page, dialog, 'artifacts/share.png');
 });
 
-test('artifacts: presenting, with three visitors pointing and one pinging', async ({ page }) => {
+test('artifacts: presenting, with three visitors pointing', async ({ page }) => {
   await shell(page);
   const state = await mockPresent(page, { name: 'Alice', entry: PRICING });
   await northwind(page);
@@ -394,7 +394,8 @@ test('artifacts: presenting, with three visitors pointing and one pinging', asyn
     { id: third.id, at: { page: 'index.html', spot: PLAN_BUTTON } },
     { id: mia.id, at: { page: 'index.html', spot: { type: 'element', path: 'section:nth-of-type(1) > div:nth-of-type(3)', x: 0.6, y: 0.3 }, view: { x: box.x + 230, y: box.y - 120 } } },
   ] });
-  state.push({ type: 'ping', id: third.id, at: { page: 'index.html', spot: PLAN_BUTTON } });
+  // No ping: its ripple shows 3 s and its "Visitor 3 pinged" toast 6 s, and settle() waits for every toast
+  // to go, so the capture would show neither and only wait longer.
   await expect(page.locator('[data-presence-pointer]')).toHaveCount(3, { timeout: 10_000 });
   await contentShot(page, 'artifacts/present.png');
 });
