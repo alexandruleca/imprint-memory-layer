@@ -403,8 +403,22 @@ class NoteJournalTests(indexing.StorageTests):
         self.assertEqual(payload['source_format'], 1)
         self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [other])
 
+    @staticmethod
+    def journal_clock() -> SimpleNamespace:
+        """A stand-in for note_journal's ``time`` whose ``time()`` reads ``now``,
+        so a test decides whether a write and a rebuild share a clock tick."""
+        clock = SimpleNamespace(now=1000.0, monotonic=time.monotonic, sleep=time.sleep)
+        clock.time = lambda: clock.now
+        return clock
+
     def test_rebuild_reads_notes_in_full_only_before_the_guard(self):
-        mids = sorted(vs.store(f'Note {i} kept through the import.', project='p') for i in range(3))
+        clock = self.journal_clock()
+        with patch.object(note_journal, 'time', clock):
+            mids = sorted(vs.store(f'Note {i} kept through the import.', project='p') for i in range(3))
+        # A row written in the tick the rebuild starts counts as changed (see
+        # test_a_row_rewritten_within_one_clock_tick_still_counts). Windows'
+        # clock moves in 15.6 ms ticks, so start the rebuild a tick later here.
+        clock.now = 2000.0
         held, calls = [], []
         real_guard, real_retrieve = policy.write_guard, vs.retrieve_payloads
 
@@ -422,7 +436,8 @@ class NoteJournalTests(indexing.StorageTests):
             calls.append((bool(held), fields, sorted(ids)))
             return real_retrieve(ids, fields, *args, **kwargs)
 
-        with patch.object(policy, 'write_guard', guard), patch.object(vs, 'retrieve_payloads', retrieve):
+        with patch.object(note_journal, 'time', clock), patch.object(policy, 'write_guard', guard), \
+                patch.object(vs, 'retrieve_payloads', retrieve):
             note_journal.rebuild()
         self.assertEqual([call for call in calls if not call[0]], [(False, True, mids)])
         under = [call[1:] for call in calls if call[0]]
@@ -476,8 +491,7 @@ class NoteJournalTests(indexing.StorageTests):
 
     def rewritten_by_the_clock(self, later):
         """A row rewritten after the rebuild started, its clock reading ``later`` then."""
-        clock = SimpleNamespace(now=1000.0, monotonic=time.monotonic, sleep=time.sleep)
-        clock.time = lambda: clock.now
+        clock = self.journal_clock()
 
         def relate():
             clock.now = later
@@ -508,8 +522,7 @@ class NoteJournalTests(indexing.StorageTests):
             return note_journal._versions(conn)
 
     def test_rebuild_writes_only_the_rows_that_differ(self):
-        clock = SimpleNamespace(now=1000.0, monotonic=time.monotonic, sleep=time.sleep)
-        clock.time = lambda: clock.now
+        clock = self.journal_clock()
         with patch.object(note_journal, 'time', clock):
             same = vs.store('Unchanged by the import.', project='p')
             moved = vs.store('Related to another project by the import.', project='p')
