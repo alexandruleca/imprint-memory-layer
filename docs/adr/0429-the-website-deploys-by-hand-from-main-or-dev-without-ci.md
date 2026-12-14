@@ -19,6 +19,7 @@ On 2026-12-14 the landing's new Artifacts section sat on `dev` while CI ran, and
 `pages.yml` can be started by hand on `main` or `dev` at any time, `gh workflow run pages.yml --ref dev`, and builds and deploys that branch's `site/` with no CI run, test or Release in between.
 The `github-pages` environment's deployment branches are `main` and `dev`.
 A run started on another branch stops in its first step with the reason, before it builds; the environment would refuse its deploy anyway.
+Such a run takes a concurrency group of its own, so it never cancels a deploy from `main` or `dev`, which share the group `pages`, where the newest run wins.
 The push and Release triggers stay as they were, on `main` only.
 
 ## Rejected alternatives
@@ -44,5 +45,6 @@ The push and Release triggers stay as they were, on `main` only.
 ## Validation
 
 - `pages.yml` parses as YAML with the guard as the build job's first step; actionlint runs in CI's `workflows` job on the commit that lands it.
-- The `github-pages` environment's branch policy was read before the change: `main` only.
-- Not yet run when this record was written: a dispatch from a task branch (expected to stop in its first step) and one from `dev` (expected to deploy). Their results are added here once they have run.
+- The `github-pages` environment's branch policies were read before the change (`main` only) and after Alex allowed adding `dev` on 2026-12-14 (`dev`, `main`).
+- The first dispatch from a task branch (run 49292957606) never ran: the `dev` dispatch that followed cancelled it through the shared group `pages`, which showed that a refused run could cancel a real deploy the same way and led to the group of its own above.
+- Not yet run when this record was written: a dispatch from a task branch with that group (expected to stop in its first step and cancel nothing) and the first deploy from `dev` (run 49294612747, expected to publish). Their results are added here once they have run.

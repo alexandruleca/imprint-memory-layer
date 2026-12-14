@@ -189,7 +189,7 @@ gh workflow run pages.yml --ref main    # publish main's site again
 ```
 
 The newest run wins: a later deploy from `main` replaces one from `dev`.
-A run started on any other branch stops in its first step, and the `github-pages` environment's deployment branches are `main` and `dev` only.
+A run started on any other branch stops in its first step without cancelling a deploy, and the `github-pages` environment's deployment branches are `main` and `dev` only.
 
 GitHub Pages must use **GitHub Actions** (`build_type=workflow`), matching `pages.yml`. The old branch-root/Jekyll mode ran a second failing `pages-build-deployment` job alongside successful Astro deployments. The repository setting was corrected on 2026-10-23; the existing custom domain was retained.
 

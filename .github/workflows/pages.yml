@@ -30,8 +30,10 @@ permissions:
   pages: write
   id-token: write
 
+# The newest deploy from main or dev wins. A run on any other branch, which
+# the first step refuses, gets a group of its own, so it never cancels one.
 concurrency:
-  group: pages
+  group: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && 'pages' || format('pages-refused-{0}', github.ref) }}
   cancel-in-progress: true
 
 jobs:
