@@ -153,6 +153,8 @@ class RuleTests(unittest.TestCase):
 class SettingTests(unittest.TestCase):
     def test_privacy_filter_is_off_by_default_and_follows_env_over_config(self):
         with tempfile.TemporaryDirectory() as data, patch.dict(os.environ, {'IMPRINT_DATA_DIR': data}):
+            os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+            os.environ.pop('IMPRINT_WORKSPACE', None)
             os.environ.pop('IMPRINT_REDACT_PRIVACY_FILTER', None)
             self.assertEqual(config_schema.resolve('redact.privacy_filter'), (False, 'default'))
             config_schema.set_value('redact.privacy_filter', 'true')

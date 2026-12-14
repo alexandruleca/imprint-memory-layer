@@ -5,9 +5,12 @@ sources.json). Model outputs are written to each family's documented grammar.
 """
 import hashlib
 import json
+import os
+import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 import jinja2
 import jinja2.ext
@@ -183,8 +186,11 @@ class SettingTests(unittest.TestCase):
         self.assertEqual(setting.default, 'auto')
         self.assertEqual([choice.value for choice in setting.options()], ['auto', *FORMATS, 'none'])
         self.assertFalse(setting.custom)
-        with self.assertRaisesRegex(ValueError, 'expected one of'):
-            config_schema.set_value('chat.tool_format', 'chatml')
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory}):
+            os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+            os.environ.pop('IMPRINT_WORKSPACE', None)
+            with self.assertRaisesRegex(ValueError, 'expected one of'):
+                config_schema.set_value('chat.tool_format', 'chatml')
 
 
 if __name__ == '__main__':

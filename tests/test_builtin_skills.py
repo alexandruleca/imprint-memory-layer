@@ -31,11 +31,14 @@ class BuiltinSkillTests(unittest.TestCase):
         self.data = root / 'data'
         self.home = root / 'home'
         self.builtins = root / 'release' / 'builtin_skills'
-        for patcher in (patch.object(config, 'get_data_dir', return_value=self.data),
+        for patcher in (patch.dict(os.environ),
+                        patch.object(config, 'get_data_dir', return_value=self.data),
                         patch.object(registry, '_device', return_value='device-a'),
                         patch.object(registry, 'BUILTINS', self.builtins)):
             patcher.start()
             self.addCleanup(patcher.stop)
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_WORKSPACE', None)
         self.ship(skill(name='board', description='Use the task board', body='Take a ready task.',
                         **{'reference/states.md': 'ready, claimed, done\n'}))
         self.claude_skills = self.home / '.claude' / 'skills'
@@ -407,7 +410,8 @@ class CommandLineTests(unittest.TestCase):
         # No real client profile is reached: every place the clients table looks is under this home.
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ('CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'COPILOT_HOME', 'OPENCODE_CONFIG_DIR',
-                                 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'WSL_DISTRO_NAME', 'IMPRINT_WSL_DISTRO')}
+                                 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'WSL_DISTRO_NAME', 'IMPRINT_WSL_DISTRO',
+                                 'IMPRINT_DISPATCH_RUN', 'IMPRINT_WORKSPACE')}
         self.env.update(PYTHONPATH=str(ROOT), IMPRINT_DATA_DIR=str(root / 'data'), HOME=str(home),
                         USERPROFILE=str(home), APPDATA=str(home / 'AppData' / 'Roaming'),
                         LOCALAPPDATA=str(home / 'AppData' / 'Local'))
@@ -498,8 +502,10 @@ class ShippedBuiltinTests(unittest.TestCase):
     def test_every_tool_call_in_a_built_in_names_a_tool_and_arguments_the_server_has(self):
         import asyncio
         import re
-        from imprint import server
-        tools = {tool.name: set(tool.parameters['properties']) for tool in asyncio.run(server.mcp.list_tools())}
+        # Importing the server opens the core memories store for its instructions.
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory}):
+            from imprint import server
+            tools = {tool.name: set(tool.parameters['properties']) for tool in asyncio.run(server.mcp.list_tools())}
         calls = 0
         for path in sorted(registry.BUILTINS.rglob('*.md')):
             for name, arguments in re.findall(r'`(\w+)\(([^`]*)\)`', path.read_text(encoding='utf-8')):
