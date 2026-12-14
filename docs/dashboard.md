@@ -3,9 +3,9 @@ title: Dashboard
 description: What each page of the local dashboard shows and does, in a browser and in the desktop app.
 ---
 
-The dashboard is Imprint's local web interface.
+The dashboard is Istaryo's local web interface.
 It shows what your AI tools remember and where it came from, adds new sources, and runs the same commands as the CLI through the [queue](queue.md).
-`imprint ui open` opens it in a browser; the desktop app shows the same pages in its own window.
+`istaryo ui open` opens it in a browser; the desktop app shows the same pages in its own window.
 Every action goes through the [HTTP API](api.md), and every job runs in the active [workspace](workspaces.md).
 
 ## Layout
@@ -17,7 +17,7 @@ On narrow screens it shows icons only, each with a hint naming the page.
 
 - While a job runs, a pill shows it, for example `Learn conversations · embedding · 3/112 conversations`, and links to Queue.
 - While Echo is being set up, a pill shows its progress and links to Voice.
-- In the desktop app, while Imprint listens for “Hey Echo”, a pill says so, with **1 hour** (pause) and **Off** ([Echo voice](live-voice.md#hey-echo)).
+- In the desktop app, while Istaryo listens for “Hey Echo”, a pill says so, with **1 hour** (pause) and **Off** ([Echo voice](live-voice.md#hey-echo)).
 - **Update to vX.Y.Z** appears when a newer release exists on the update channel: stable releases, or dev builds as well once **Settings → Updates** is set to dev, which the dialog marks as a dev build ([ADR 0108](adr/0108-installations-opt-in-to-dev-builds-in-settings.md)).
   Its dialog explains the steps for this kind of installation, starts the update, shows the updater's log and reloads once the new version runs.
   Memories, workspaces and settings are kept, and running jobs finish first.
@@ -40,7 +40,7 @@ A job this tab saw waiting or running is announced when it finishes, fails or is
 
 The dashboard comes in two forms over the same pages, memory and settings ([ADR 0182](adr/0182-the-dashboard-has-a-simple-and-an-advanced-form.md)).
 **Advanced** is every page and every setting, as the rest of this document describes.
-**Simple** is for people who use Imprint without setting it up in detail: fewer pages, plainer words, and a short list of settings.
+**Simple** is for people who use Istaryo without setting it up in detail: fewer pages, plainer words, and a short list of settings.
 Nothing is turned off in either, and every address works in both.
 
 - **Which one shows** is the `ui.mode` setting of this device, so the browser, the desktop app and Echo's window agree.
@@ -64,7 +64,7 @@ Nothing is turned off in either, and every address works in both.
   - *Devices:* the relay field and **Snapshots** (`#snapshots` still opens them); Live sync is **Connect a device**, with **Show a code** and **Enter a code**.
   - *Echo:* nothing.
     *Recordings* and *Skills:* nothing.
-- **Needs you**, at the top of Home in both dashboards, shows what waits for you: comments agents or Imprint wrote to you, tasks assigned to you, tasks in Review while no device's Dispatcher reviews, tasks a Dispatched session working on a follow-up made or moved, which wait until you move or edit them ([ADR 0259](adr/0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md)), Stale tasks whose work is on another device or exists only here under a session still running ([ADR 0316](adr/0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)),
+- **Needs you**, at the top of Home in both dashboards, shows what waits for you: comments agents or Istaryo wrote to you, tasks assigned to you, tasks in Review while no device's Dispatcher reviews, tasks a Dispatched session working on a follow-up made or moved, which wait until you move or edit them ([ADR 0259](adr/0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md)), Stale tasks whose work is on another device or exists only here under a session still running ([ADR 0316](adr/0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)),
   blockers whose work is still waiting to land in a task's base, Dispatcher **Symptoms**,
   including a recorded automatic switch-off until you turn a role on again ([ADR 0309](adr/0309-needs-you-shows-a-dispatcher-switch-off-once.md)),
   each ended day's **Mend digest** of what Mend did on this device, read in the entry and gone once dismissed ([ADR 0315](adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md)),
@@ -113,7 +113,7 @@ Each page is described as the advanced dashboard shows it; [Simple and advanced]
 
 ### Dashboard
 
-- **Add to memory** indexes something new: a **Folder**, a **Document**, an **Audio** file, a **Web page** (with an optional project, fetch-again and link-following options) or **Conversations** (`imprint learn`).
+- **Add to memory** indexes something new: a **Folder**, a **Document**, an **Audio** file, a **Web page** (with an optional project, fetch-again and link-following options) or **Conversations** (`istaryo learn`).
   Each choice shows the command it runs.
   The job is queued; the card says whether it started now, waits at a position, or joined an identical job that was already waiting ([ADR 0068](adr/0068-merge-identical-waiting-jobs.md)).
   Refresh, retag and the rest live in Commands.
@@ -293,7 +293,7 @@ Three tabs, linked as `/sources/#indexed`, `#excluded` and `#roots`; they act on
 
 ### Queue
 
-Imprint runs one job at a time ([ADR 0064](adr/0064-single-slot-command-queue-and-shared-lock.md)).
+Istaryo runs one job at a time ([ADR 0064](adr/0064-single-slot-command-queue-and-shared-lock.md)).
 
 - **Running** shows the current job with its progress, newest output line, full output on request, **Details** and **Cancel**, which asks first.
   When nothing runs or waits, one line says the queue is idle, and **Run a command** opens Commands.
@@ -349,7 +349,7 @@ Each setting has a one-line description and, under **What is this for?**, what i
 The text lives in [`imprint/config_help.py`](../imprint/config_help.py), which a test keeps complete for every setting; the filter searches it too.
 Settings that currently have no effect say so.
 
-- **Configuration** edits the same values as `imprint config`, in this device's `config.json` ([configuration](configuration.md)).
+- **Configuration** edits the same values as `istaryo config`, in this device's `config.json` ([configuration](configuration.md)).
   A value set by an environment variable is read-only.
   Reset (Remove, for a secret) deletes the `config.json` override.
   Running servers apply changes when they restart.
@@ -371,12 +371,12 @@ Records a call or meeting: your microphone and, if you choose, what this compute
   A browser asks which tab or screen to share, with its audio; shared without audio, only the microphone is recorded, and the page says so.
 - On macOS 14.2 and later, the desktop app needs the System Audio Recording permission.
   macOS asks the first time.
-  If it was refused, starting says so: allow Imprint under System Settings → Privacy & Security → Screen & System Audio Recording, in System Audio Recording Only, or record the microphone only.
-  The macOS app is signed ad hoc, so macOS may keep showing an older version as allowed after an update while refusing the new one: remove Imprint from that list with −, or run `tccutil reset AudioCapture com.alexandruleca.imprint` (the app the installer puts in Applications; `com.alexandruleca.imprint.desktop` for the standalone app), then start a recording and allow it when macOS asks.
+  If it was refused, starting says so: allow Istaryo under System Settings → Privacy & Security → Screen & System Audio Recording, in System Audio Recording Only, or record the microphone only.
+  The macOS app is signed ad hoc, so macOS may keep showing an older version as allowed after an update while refusing the new one: remove Istaryo from that list with −, or run `tccutil reset AudioCapture com.alexandruleca.imprint` (the app the installer puts in Applications; `com.alexandruleca.imprint.desktop` for the standalone app), then start a recording and allow it when macOS asks.
   On Linux the computer's audio depends on PulseAudio or PipeWire's PulseAudio service, and is not yet confirmed.
 - While recording, the top bar shows the time and **Stop** on every page.
   Stopping queues the transcription.
-- In the desktop app, with the dashboard hidden, the floating Imprint button's **Record** satellite opens a small panel with the same title, project, computer-audio switch and confirmation.
+- In the desktop app, with the dashboard hidden, the floating Istaryo button's **Record** satellite opens a small panel with the same title, project, computer-audio switch and confirmation.
   The dashboard records in the background, moving to Recordings first.
   While recording, the button shows the time and a red rim, and its actions offer **Stop** and the levels.
   Quitting during a recording asks first and saves what was recorded ([ADR 0135](adr/0135-the-floating-launcher-is-a-handle-with-its-actions-around-it.md)).
@@ -391,7 +391,7 @@ Records a call or meeting: your microphone and, if you choose, what this compute
   A recording transcribed before this can be renamed after **Transcribe again**.
 - The audio stays in `data/recordings/` on this device; the transcript is the source `recording/<id>` and syncs like other memories.
 - The browser records the audio as a live stream, without its length or an index to seek by.
-  When a recording stops, Imprint copies the audio into a file that has both, without encoding it again, so **Listen** shows the length and seeks and the download plays in other players.
+  When a recording stops, Istaryo copies the audio into a file that has both, without encoding it again, so **Listen** shows the length and seeks and the download plays in other players.
   Recordings made before this get it when the dashboard starts ([ADR 0184](adr/0184-a-recordings-audio-states-its-length-and-can-be-sought.md)).
 
 ### Reminders
@@ -400,10 +400,10 @@ Records a call or meeting: your microphone and, if you choose, what this compute
 The `personal` tools are available to Chat and Echo and supply the only writes that read-only voice can make.
 The current local time follows the question in each chat request, keeping the instructions as a reusable prefix that the local model can restore from its in-memory checkpoint.
 
-Reminders, timers, scheduled jobs and questions for Imprint ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)).
+Reminders, timers, scheduled jobs and questions for Istaryo ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)).
 They can also be set in Chat or by voice with Echo: "remind me at 10 to call Dan", "set a timer for 10 minutes", "every weekday at 9 re-index my code folder", "tomorrow at 8 summarize what I worked on yesterday".
 
-- **New** sets a reminder (a message), a timer (a duration), a scheduled job (re-index or index a folder, learn conversations, organize, refresh URLs, retag) or a question for Imprint, at a date and time or in a duration, once or repeating every day, every weekday, weekly on chosen days, or every so many minutes or hours.
+- **New** sets a reminder (a message), a timer (a duration), a scheduled job (re-index or index a folder, learn conversations, organize, refresh URLs, retag) or a question for Istaryo, at a date and time or in a duration, once or repeating every day, every weekday, weekly on chosen days, or every so many minutes or hours.
   Entries made here keep the browser's time zone.
 - **Now** lists what rang and waits for you: **Done**, **Snooze** 5, 10 or 30 minutes, or **Open chat** for an answered question.
 - **Upcoming** groups entries by day (Today, Tomorrow, This week, Later); a timer counts down.
@@ -412,7 +412,7 @@ They can also be set in Chat or by voice with Echo: "remind me at 10 to call Dan
 - Whichever page is open, a reminder or timer that rings shows a toast with the snooze choices and **Done** until you choose; a job reports it was queued and a question links to the new chat with its answer.
   In the desktop app, a reminder also shows a system notification while the dashboard is hidden or in the background; clicking it opens the reminder here.
 - Entries stay on this device (`data/schedule.sqlite3`) and do not sync.
-  They ring only while Imprint's service runs; one missed while it was stopped rings once, marked late, on the next start, and a job or question missed by more than 12 hours is not run late.
+  They ring only while Istaryo's service runs; one missed while it was stopped rings once, marked late, on the next start, and a job or question missed by more than 12 hours is not run late.
 
 ### Artifacts
 
@@ -471,17 +471,17 @@ The floating button also acts as a drag handle.
 [`companion.js`](../ui-electron/companion.js) positions its transparent action window and folds Echo into the orb by hiding Echo's window.
 
 - The window opens a splash while the local service starts, with the startup log and **Try again** when it fails ([ADR 0025](adr/0025-desktop-owned-background-service.md)).
-- Closing hides the window to the tray and leaves Imprint running; minimizing leaves it in the taskbar.
+- Closing hides the window to the tray and leaves Istaryo running; minimizing leaves it in the taskbar.
   **Settings → Desktop app → Floating orb** (off by default) adds a small floating button while the dashboard is hidden, and then minimizing hides to the tray as well; the button also appears during a recording, whatever the setting, and goes when it ends ([ADR 0174](adr/0174-the-floating-orb-is-off-unless-the-user-turns-it-on.md)).
   Hidden, the dashboard leaves the taskbar, and on macOS the Dock; the floating button and Echo never show there.
-  **Quit Imprint** (sidebar, tray, or the floating button's menu) stops the app and its background service.
-- The tray offers what the floating button does, shown or not: **Open Dashboard**, **Open Agents**, **New recording…** (the floating button's panel when it is up, otherwise the Recordings page with its consent box) or **Stop recording**, **Float Echo**, **Turn on “Hey Echo”…** (the explanation first, on the Voice page), a **Floating button** checkbox (the `desktop.floating_orb` setting) and **Quit Imprint**.
-  While “Hey Echo” is on, its first line says whether Imprint listens, with pause, resume and off.
+  **Quit Istaryo** (sidebar, tray, or the floating button's menu) stops the app and its background service.
+- The tray offers what the floating button does, shown or not: **Open Dashboard**, **Open Agents**, **New recording…** (the floating button's panel when it is up, otherwise the Recordings page with its consent box) or **Stop recording**, **Float Echo**, **Turn on “Hey Echo”…** (the explanation first, on the Voice page), a **Floating button** checkbox (the `desktop.floating_orb` setting) and **Quit Istaryo**.
+  While “Hey Echo” is on, its first line says whether Istaryo listens, with pause, resume and off.
   The top bar's **Floating Echo** switch shows or hides Echo's window.
 - **The Agents window.** **Open Agents** in the tray, or the floating button's **Agents** action, opens the Agents page (Live, Board and History) in a window of its own, without the sidebar, or brings it forward ([ADR 0232](adr/0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md)).
   It keeps its size and place.
-  A reload of the dashboard or Agents window re-attaches the person-acting secret the launcher holds, so answering prompts and switching roles keep working; a browser tab that reloads without the launcher stays read-only and says to reopen from the app or `imprint ui open` ([ADR 0330](adr/0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md)).
-  Closing it closes only it: the dashboard, the floating button and Imprint stay.
+  A reload of the dashboard or Agents window re-attaches the person-acting secret the launcher holds, so answering prompts and switching roles keep working; a browser tab that reloads without the launcher stays read-only and says to reopen from the app or `istaryo ui open` ([ADR 0330](adr/0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md)).
+  Closing it closes only it: the dashboard, the floating button and Istaryo stay.
   A Task alert (a comment for you, a Task reaching Review) opens the Task there, and the Agents window raises no alerts of its own, so nothing is told twice.
   Recordings, updates and Echo stay with the main window.
 - **The floating button's ring** fans out **Dashboard**, **Echo**, **Record** and **Agents** toward free space, with Record in the third place, where its capsule shows while recording.

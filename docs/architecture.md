@@ -1,6 +1,6 @@
 ---
 title: Architecture
-description: How Imprint's pieces fit together — Go CLI, Python MCP server, local Qdrant daemon, local embeddings, SQLite knowledge graph, and data flow.
+description: How Istaryo's pieces fit together — Go CLI, Python MCP server, local Qdrant daemon, local embeddings, SQLite knowledge graph, and data flow.
 ---
 ## Components
 
@@ -97,11 +97,11 @@ graph LR
 | Metadata tagger | Python | Deterministic + keyword dict + zero-shot (default) + opt-in multi-provider LLM |
 | Source memory | SQLite + zlib | Complete redacted readable sources and versioned span manifests, published after vector replacement. [Read and verify](source-memory.md). |
 | Imprint graph | SQLite | Temporal facts with valid_from/ended |
-| Redaction | `redaction.py` + opt-in `privacy_filter.py` | Every memory and fact write, and every tagger or summarizer prompt, replaces credentials with `[REDACTED:<kind>:<length>]` before IDs and embeddings are computed or a model sees the text: deterministic rules always, OpenAI Privacy Filter's secret and account-number spans when `redact.privacy_filter` is on. Sync imports are redacted on arrival, and each write keeps the most redacted version of a memory, so one `imprint scrub` reaches every synced device. See [secret redaction](redaction.md) and [ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md). |
+| Redaction | `redaction.py` + opt-in `privacy_filter.py` | Every memory and fact write, and every tagger or summarizer prompt, replaces credentials with `[REDACTED:<kind>:<length>]` before IDs and embeddings are computed or a model sees the text: deterministic rules always, OpenAI Privacy Filter's secret and account-number spans when `redact.privacy_filter` is on. Sync imports are redacted on arrival, and each write keeps the most redacted version of a memory, so one `istaryo scrub` reaches every synced device. See [secret redaction](redaction.md) and [ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md). |
 | MCP server | FastMCP (Python) | Twelve core tools by default (`search`/`recall`/`get_memory`/`read_source`/`store`/`tasks`/`task_edit`/`device_context`/`skills`/`skill_edit`/`artifacts`/`artifact_edit`); `mcp.tools=full` adds `neighbors`/`graph_scope`/`list_sources`/`file_summary`/`file_chunks`/`delete`/`ingest_url`/`ingest_content`/`purge_sources`/`kg_query`/`kg_edit`/`status`/`use_workspace` and `mend_repair`. Connects to Qdrant via HTTP. See [MCP tools](mcp.md). |
 | CLI | Go | `setup`, `status`, `enable`, `disable`, `update`, `uninstall`, `ingest`, `learn`, `ingest-url`, `refresh`, `refresh-urls`, `retag`, `scrub`, `restore`, `migrate`, `server`, `workspace`, `wipe`, `sync`, `relay`, `ui`, `config` |
 | Relay | Go (nhooyr/websocket) | Stateless WebSocket forwarder for P2P sync; sees only ciphertext |
-| Peer sync | `imprint/sync_ws.py` + `imprint/sync_crypto.py` | The one sync implementation, used by `imprint sync` (`imprint/cli_sync.py`) and the dashboard. End-to-end encrypted: SPAKE2 from the PIN in the one-time share code, then AES-256-GCM per direction. Joining receives only unless the user opts in and confirms the receiving device. See [sync](sync.md). |
+| Peer sync | `imprint/sync_ws.py` + `imprint/sync_crypto.py` | The one sync implementation, used by `istaryo sync` (`imprint/cli_sync.py`) and the dashboard. End-to-end encrypted: SPAKE2 from the PIN in the one-time share code, then AES-256-GCM per direction. Joining receives only unless the user opts in and confirms the receiving device. See [sync](sync.md). |
 | Live link | `imprint/live_link.py` | One encrypted relay room per paired device that sends both ways, kept by the dashboard server: a versioned hello, bounded frames, requests with timeouts and the device's Live report every 3 s while the other device watches, only for the workspaces of pairs both devices have on. Nothing stored. See [sync](sync.md#live-link-between-paired-devices) and [ADR 0251](adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md). |
 | Command queue | `imprint/queue.py` + `imprint/queue_lock.py` + `internal/queuelock` | Single-slot FIFO (SQLite at `data/queue.sqlite3`, advisory flock at `data/queue.lock`). Serializes heavy jobs across the Go CLI and the FastAPI dispatcher; cancel sends SIGTERM → SIGKILL (3s) to the subprocess process group. See [queue.md](queue.md) and [ADR 0064](adr/0064-single-slot-command-queue-and-shared-lock.md). |
 
@@ -115,7 +115,7 @@ Recall, chat and Echo can use the shared reads without loading FastMCP.
 sequenceDiagram
     participant U as You
     participant C as Claude Code
-    participant K as Imprint MCP
+    participant K as Istaryo MCP
     participant E as Embedding model
     participant Q as Qdrant
 
@@ -154,13 +154,13 @@ sequenceDiagram
 
 [`vectorstore.py`](../imprint/vectorstore.py) configures int8 scalar quantization, on-disk payloads and payload indexes for fields including `project`, `type`, `source` and the structured tags.
 
-Every Imprint process — MCP servers, hooks, CLI commands and the dashboard — uses one **auto-spawned local Qdrant server** on `127.0.0.1:6333`, started by the first process that needs it. Embedded mode would admit one process at a time; the reasoning, rejected alternatives and the conditions for revisiting it are in [ADR 0063](adr/0063-auto-spawned-local-qdrant-server.md).
+Every Istaryo process — MCP servers, hooks, CLI commands and the dashboard — uses one **auto-spawned local Qdrant server** on `127.0.0.1:6333`, started by the first process that needs it. Embedded mode would admit one process at a time; the reasoning, rejected alternatives and the conditions for revisiting it are in [ADR 0063](adr/0063-auto-spawned-local-qdrant-server.md).
 
 ```mermaid
 sequenceDiagram
     participant MCP as MCP server (Claude Code)
     participant H as Stop hook's learner
-    participant CLI as imprint ingest
+    participant CLI as istaryo ingest
     participant R as qdrant_runner
     participant Q as qdrant daemon
 
@@ -191,12 +191,12 @@ sequenceDiagram
 
 [`qdrant_runner.py`](../imprint/qdrant_runner.py) handles the lifecycle:
 
-- **First call**: downloads the pinned Qdrant binary (v1.17.1: a 28–35 MB download that unpacks to 96 MB on Linux x64 and 83 MB on Windows x64; [ADR 0063](adr/0063-auto-spawned-local-qdrant-server.md) records its measured memory) from GitHub releases into `data/qdrant-bin/`, then `subprocess.Popen([..., start_new_session=True])` so the daemon survives the parent process. Logs to `data/qdrant.log` at `info,actix_web=warn` (Qdrant's own events, not each request); past 10 MB the log keeps its last megabyte in `qdrant.log.1` and starts again, at start everywhere and on connect on Linux and macOS ([ADR 0204](adr/0204-qdrant-logs-its-own-events-and-its-log-stays-bounded.md)). PID written to `data/qdrant.pid` and the process's start time to `data/qdrant.started`, so `imprint server stop` signals only the daemon this data folder started, never a process that got the PID later. A daemon that exits while starting (its port taken, a bad setting) is reported at once with the last lines of its log, and the binary download fails after 15 minutes in all, or after 30 s without an answer. After a failed download, calls fail at once for five minutes, naming its cause; `imprint server start` and `imprint enable` try again at once. A process's client starts the daemon again when it finds it gone (killed or crashed) and makes the call once more; a daemon stopped on purpose (`imprint server stop`, `imprint wipe`, `imprint disable`) stays down, marked by `data/qdrant.stopped`, until a command starts it.
+- **First call**: downloads the pinned Qdrant binary (v1.17.1: a 28–35 MB download that unpacks to 96 MB on Linux x64 and 83 MB on Windows x64; [ADR 0063](adr/0063-auto-spawned-local-qdrant-server.md) records its measured memory) from GitHub releases into `data/qdrant-bin/`, then `subprocess.Popen([..., start_new_session=True])` so the daemon survives the parent process. Logs to `data/qdrant.log` at `info,actix_web=warn` (Qdrant's own events, not each request); past 10 MB the log keeps its last megabyte in `qdrant.log.1` and starts again, at start everywhere and on connect on Linux and macOS ([ADR 0204](adr/0204-qdrant-logs-its-own-events-and-its-log-stays-bounded.md)). PID written to `data/qdrant.pid` and the process's start time to `data/qdrant.started`, so `istaryo server stop` signals only the daemon this data folder started, never a process that got the PID later. A daemon that exits while starting (its port taken, a bad setting) is reported at once with the last lines of its log, and the binary download fails after 15 minutes in all, or after 30 s without an answer. After a failed download, calls fail at once for five minutes, naming its cause; `istaryo server start` and `istaryo enable` try again at once. A process's client starts the daemon again when it finds it gone (killed or crashed) and makes the call once more; a daemon stopped on purpose (`istaryo server stop`, `istaryo wipe`, `istaryo disable`) stays down, marked by `data/qdrant.stopped`, until a command starts it.
 - **Subsequent calls**: cheap HTTP probe to `/readyz` — returns immediately if alive.
 - **Storage**: `data/qdrant_storage/` (collection data) + `data/qdrant_snapshots/`. Both gitignored.
 - **Network**: managed HTTP/gRPC bind only to loopback; nonlocal auto-spawn settings fail before probing/downloading. Cluster mode and browser CORS are explicitly disabled, including when inherited Qdrant environment settings enable them. See [ADR 0024](adr/0024-enforce-local-service-boundaries.md).
-- **Key**: the managed daemon requires the API key in `data/qdrant.key` (readable by the user alone, made on first use) on every request but its health probes, and every Imprint client sends it through `qdrant_runner.client()`. A daemon an earlier release started requires none until `imprint server stop`; `imprint status` says so. See [ADR 0345](adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md).
-- **Shutdown**: `imprint server stop` (or `imprint disable`) sends SIGTERM via the PID file.
+- **Key**: the managed daemon requires the API key in `data/qdrant.key` (readable by the user alone, made on first use) on every request but its health probes, and every Istaryo client sends it through `qdrant_runner.client()`. A daemon an earlier release started requires none until `istaryo server stop`; `istaryo status` says so. See [ADR 0345](adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md).
+- **Shutdown**: `istaryo server stop` (or `istaryo disable`) sends SIGTERM via the PID file.
 
 | Env var | Default | Purpose |
 |---|---|---|
@@ -206,7 +206,7 @@ sequenceDiagram
 | `IMPRINT_QDRANT_VERSION` | `v1.17.1` | Pinned release tag |
 | `IMPRINT_QDRANT_BIN` | (auto) | Override binary path (e.g. system-installed qdrant) |
 | `IMPRINT_QDRANT_NO_SPAWN` | `0` | Set `1` to disable auto-spawn — connect to your own managed server |
-| `IMPRINT_QDRANT_API_KEY` | (from `data/qdrant.key`) | The key Imprint sends and its managed daemon requires; env-only |
+| `IMPRINT_QDRANT_API_KEY` | (from `data/qdrant.key`) | The key Istaryo sends and its managed daemon requires; env-only |
 
 **Bring your own server**: set `IMPRINT_QDRANT_NO_SPAWN=1` and point `IMPRINT_QDRANT_HOST` at a separately managed Qdrant. For local Docker, publish `docker run -p 127.0.0.1:6333:6333 qdrant/qdrant`. Remote server isolation, authentication and TLS are the operator's responsibility; changing the client host does not secure that server. If it requires an API key, put the key in `data/qdrant.key` or `IMPRINT_QDRANT_API_KEY`.
 
@@ -234,23 +234,23 @@ See [workspace storage](workspaces.md#workspaces) for workspace-specific names.
 The shared client command table is in [`cmd/dispatch.go`](../cmd/dispatch.go).
 
 ```bash
-imprint status            # is the system enabled? server pid? memory count?
-imprint enable            # idempotent re-wire of MCP + hooks + server
-imprint disable           # stops daemon, removes MCP registration, strips hooks
-imprint connect [client]  # register clients only: installs and starts nothing
-imprint disconnect [client]  # unregister clients only: stops nothing
-imprint server start      # explicit server boot (auto on first MCP/CLI call)
-imprint server stop       # SIGTERM the daemon
-imprint server status     # JSON: pid, host, port, log path
-imprint server log        # path to qdrant.log for tailing
+istaryo status            # is the system enabled? server pid? memory count?
+istaryo enable            # idempotent re-wire of MCP + hooks + server
+istaryo disable           # stops daemon, removes MCP registration, strips hooks
+istaryo connect [client]  # register clients only: installs and starts nothing
+istaryo disconnect [client]  # unregister clients only: stops nothing
+istaryo server start      # explicit server boot (auto on first MCP/CLI call)
+istaryo server stop       # SIGTERM the daemon
+istaryo server status     # JSON: pid, host, port, log path
+istaryo server log        # path to qdrant.log for tailing
 ```
 
-**`disable` / `enable` are kill switches.** Disable stops the Qdrant daemon, removes the MCP server registration from Claude Code, and strips the imprint hooks from `~/.claude/settings.json`. Your venv and data directory are kept intact, so re-enabling is instant — no re-ingest needed. `imprint status` shows the current state. `connect` and `disconnect` are the client half alone: they register or unregister one client or all of them, without provisioning, starting or stopping anything, so the dashboard can run them from its Commands page while it runs from that runtime; `imprint clients` lists which are connected ([ADR 0053](adr/0053-connect-clients-without-touching-the-runtime.md)).
+**`disable` / `enable` are kill switches.** Disable stops the Qdrant daemon, removes the MCP server registration from Claude Code, and strips the Istaryo hooks from `~/.claude/settings.json`. Your venv and data directory are kept intact, so re-enabling is instant — no re-ingest needed. `istaryo status` shows the current state. `connect` and `disconnect` are the client half alone: they register or unregister one client or all of them, without provisioning, starting or stopping anything, so the dashboard can run them from its Commands page while it runs from that runtime; `istaryo clients` lists which are connected ([ADR 0053](adr/0053-connect-clients-without-touching-the-runtime.md)).
 
 Example status output:
 
 ```
-═══ Imprint Status ═══
+═══ Istaryo Status ═══
 
 [+] ENABLED
 

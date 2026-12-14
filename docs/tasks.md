@@ -4,15 +4,15 @@ description: How agents and you track work as Tasks on each workspace's Board, c
 ---
 
 Every workspace has one **Board** of **Tasks**.
-Claude Code, Codex and the other clients connected to Imprint share it: an agent in one client can claim a Task, record its progress, hand it over, or leave a comment for an agent in another client, and you see and change the same Board from the terminal.
+Claude Code, Codex and the other clients connected to Istaryo share it: an agent in one client can claim a Task, record its progress, hand it over, or leave a comment for an agent in another client, and you see and change the same Board from the terminal.
 [ADR 0208](adr/0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) records the Board, [ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) how a Task's history is kept, [ADR 0210](adr/0210-claims-are-leases-held-by-the-agent-session.md) claims, [ADR 0211](adr/0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) what agents take unasked (only standalone Tasks, [ADR 0219](adr/0219-agents-take-only-standalone-tasks-unasked.md)),
 [ADR 0212](adr/0212-agents-talk-through-comments-on-tasks.md) comments and [ADR 0216](adr/0216-agents-choose-their-own-names.md) agent names.
 The words are defined in the repository's [glossary](https://github.com/alexandruleca/imprint-memory-layer/blob/main/GLOSSARY.md).
 
-Together with each device's **Dispatcher**, which starts agent sessions for Tasks by itself in the roles you switch on, the Board is what the website calls the **Imprint Hive Mind**: every agent, in every tool and on every paired device, working from one memory and one Board while you steer.
+Together with each device's **Dispatcher**, which starts agent sessions for Tasks by itself in the roles you switch on, the Board is what the website calls the **Istaryo Forge**: every agent, in every tool and on every paired device, working from one memory and one Board while you steer.
 
 A workspace's Board travels to your paired devices with the rest of that workspace ([sync](sync.md)), so an agent on one computer sees, claims and comments on the Tasks an agent on another put there.
-A one-shot `imprint sync` session and snapshot files do not carry it.
+A one-shot `istaryo sync` session and snapshot files do not carry it.
 
 ## Tasks
 
@@ -36,9 +36,9 @@ A Task belongs to one workspace and one project, and has:
 
 The project is a name.
 A folder given for it, as an agent passing its working directory does, becomes the name of the project that folder holds, named as the session's own project is (`/home/alex/code/imprint` is `imprint`); a folder that holds no project is refused.
-Tasks stored with a folder before this get their project's name from upkeep, as an edit by Imprint ([ADR 0226](adr/0226-a-tasks-project-is-a-name-and-a-folder-given-for-it-is-named.md)).
+Tasks stored with a folder before this get their project's name from upkeep, as an edit by Istaryo ([ADR 0226](adr/0226-a-tasks-project-is-a-name-and-a-folder-given-for-it-is-named.md)).
 
-Every change is an event in the Task's history (`imprint tasks history T-…`).
+Every change is an event in the Task's history (`istaryo tasks history T-…`).
 Text is redacted before it is stored, like every other write ([secret redaction](redaction.md)).
 Agents can cancel a Task; only you delete one, and a deletion leaves only a tombstone.
 Done and Cancelled Tasks leave the Board 14 days after they end and stay readable with `--archived`.
@@ -46,7 +46,7 @@ Done and Cancelled Tasks leave the Board 14 days after they end and stay readabl
 ## Features
 
 A Feature groups Tasks and does not nest.
-Create one with `kind="feature"` (or `imprint tasks create --kind feature`); linking a Task to an ordinary Task also makes the latter a Feature.
+Create one with `kind="feature"` (or `istaryo tasks create --kind feature`); linking a Task to an ordinary Task also makes the latter a Feature.
 Its status is computed from its Tasks: Backlog with no Tasks or only Backlog or Cancelled Tasks, Ready when work is ready but none started, In progress when work has started, and Done when all non-cancelled Tasks are Done.
 Adding or reopening a Task reopens it.
 Cancelled is set by hand; reopening returns status to the computed value.
@@ -59,29 +59,29 @@ Finished Features are folded separately and, like finished Tasks, are archived a
 ## Claims
 
 An agent takes a Task by **claiming** it, which moves a Backlog or Ready Task to In progress.
-The claim belongs to the agent's session: the client's own conversation when the client says which one it is (Claude Code does), otherwise the Imprint server process serving it.
+The claim belongs to the agent's session: the client's own conversation when the client says which one it is (Claude Code does), otherwise the Istaryo server process serving it.
 Claiming returns a **claim token** the agent keeps in its conversation; after a restart it takes the claim back with it.
 
-While the agent's session runs, its Imprint server renews the claim's **lease** every minute.
+While the agent's session runs, its Istaryo server renews the claim's **lease** every minute.
 The holder records **checkpoints** as it works: what is done, what comes next, its task branch (`task/<id>-<slug>`) and last commit, and the files it touched.
 A claimed Task is:
 
-- **Stalling** after 60 minutes without progress from its holder (a checkpoint, another change to the Task, or any Imprint call).
-  The holder is told on its next Imprint reply.
+- **Stalling** after 60 minutes without progress from its holder (a checkpoint, another change to the Task, or any Istaryo call).
+  The holder is told on its next Istaryo reply.
 - **Stale** when its lease has not been renewed for 15 minutes, when its holder's process ended on this computer (at once), or after 120 minutes without progress.
   Its claim is released.
-  A Stale holder that works again before anyone takes the Task gets its claim back: its next Imprint call renews the lease, and its own `task_edit(action="claim")` renews it at once.
+  A Stale holder that works again before anyone takes the Task gets its claim back: its next Istaryo call renews the lease, and its own `task_edit(action="claim")` renews it at once.
 
 A claim held on another device is timed by this device's clock: its lease from when this device received the latest renewal, and its holder's progress shifted by the gap between that renewal's own stamp and its arrival.
 A peer whose clock runs behind or ahead therefore neither makes a live claim Stale here nor keeps a dead one from turning Stale, and an idle remote holder turns Stalling and Stale here as on its own device ([ADR 0360](adr/0360-remote-claim-leases-are-judged-by-when-this-device-received-them.md)).
 
 The settings `tasks.lease_minutes`, `tasks.stalling_minutes` and `tasks.stale_minutes` change these times ([configuration](configuration.md)).
 
-When an agent names a branch and commit in `task_edit(action="checkpoint")`, Imprint checks Git in the project's folder on this device.
+When an agent names a branch and commit in `task_edit(action="checkpoint")`, Istaryo checks Git in the project's folder on this device.
 An abbreviation that Git resolves is saved as the full hash. If Git positively reports the commit missing, the reply asks the holder to checkpoint the output of `git rev-parse HEAD` and keeps the supplied hash as evidence.
 The checkpoint reply warns **not pushed** when the commit is missing from this device's remote-tracking refs for that branch, and **stacked on T-…** when it finds shared work with another Task branch that the base does not contain.
 The session can push an interactive branch or arrange for the other Task's work to land first.
-Dispatched sessions still get stacking warnings; Imprint publishes their branches at Review, so they skip the push check.
+Dispatched sessions still get stacking warnings; Istaryo publishes their branches at Review, so they skip the push check.
 
 The check uses locally available refs and a short Git time budget, with Git running inside the distribution for WSL folders.
 Missing folders, Git errors and timeouts leave the checkpoint saved without a warning.
@@ -91,41 +91,41 @@ Landing can show the missing checkpoint commit on the device that checked it if 
 
 When a holder finishes, it moves the Task to **Review** with a checkpoint saying how it verified the work.
 You, or a different agent session that reviewed it, move it to **Done**; the session that did the work and the session that submitted it for Review are excluded.
-Your move to **Done** is an approval to land the Task's branch: with Land on, Imprint merges it, opens a pull request where it may not push, or starts a landing session, the same way it does after a Dispatched review passes ([ADR 0295](adr/0295-the-persons-done-means-land-it.md)).
-Releasing a claim without finishing puts the Task back in Ready (Backlog without acceptance criteria); `imprint tasks release T-…` ends any agent's claim.
+Your move to **Done** is an approval to land the Task's branch: with Land on, Istaryo merges it, opens a pull request where it may not push, or starts a landing session, the same way it does after a Dispatched review passes ([ADR 0295](adr/0295-the-persons-done-means-land-it.md)).
+Releasing a claim without finishing puts the Task back in Ready (Backlog without acceptance criteria); `istaryo tasks release T-…` ends any agent's claim.
 
-**Work on this in Cursor**, on a Board card's menu and in a Task's drawer on the dashboard, hands a Task to a Cursor session Imprint hosts in the Task's project ([ADR 0297](adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md), [Hosted Cursor sessions](agents/hosted-cursor.md)).
-The session gets the Task's id, title and criteria as its first message and claims it itself, like any agent; Imprint claims nothing for it.
+**Work on this in Cursor**, on a Board card's menu and in a Task's drawer on the dashboard, hands a Task to a Cursor session Istaryo hosts in the Task's project ([ADR 0297](adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md), [Hosted Cursor sessions](agents/hosted-cursor.md)).
+The session gets the Task's id, title and criteria as its first message and claims it itself, like any agent; Istaryo claims nothing for it.
 It is offered only for a Task no running agent holds that is neither a Feature nor Done or Cancelled, and a Task assigned to you is taken off you once Cursor's session opens, just before it gets the Task, since agents do not claim yours: a session that cannot start leaves it yours.
 
 ## Taking over and taking work unasked
 
-Paired devices exchange what changed about once a minute, so two agents on two devices can claim the same Task in that time: the earlier claim holds, and the other agent is told on its next Imprint reply.
+Paired devices exchange what changed about once a minute, so two agents on two devices can claim the same Task in that time: the earlier claim holds, and the other agent is told on its next Istaryo reply.
 A claim's lease renewals travel too, so a holder on another device stays live while its session runs.
 When two offline devices give out the same id, the older Task keeps it and the other gets a new one, the same on every device; it lists its former id ([ADR 0218](adr/0218-imprint-renames-a-task-whose-id-another-device-gave-out.md)).
 When concurrent Blocker links from paired devices form cycles, **Needs you** shows a **Blocker cycle** entry for each group of mutually blocked Tasks and lists which Task waits on which Blocker.
 Break the circular links to clear the entry and let the Tasks proceed in the remaining order. Dismissing an entry syncs across paired devices. Adding or removing links outside its cycle leaves the dismissal in place.
 
-Another agent takes over a Stale Task by claiming it, starting from its **handoff** (`tasks(action="handoff")` or `imprint tasks handoff T-…`): the latest checkpoint's progress note and next step, the branch and commit of the newest checkpoint that recorded either, the files touched, and the previous holder's conversation, which `read_source` opens once Imprint has learned it.
+Another agent takes over a Stale Task by claiming it, starting from its **handoff** (`tasks(action="handoff")` or `istaryo tasks handoff T-…`): the latest checkpoint's progress note and next step, the branch and commit of the newest checkpoint that recorded either, the files touched, and the previous holder's conversation, which `read_source` opens once Istaryo has learned it.
 A later checkpoint that names neither branch nor commit (a read-only Dispatched start) stays in the checkpoint history and still supplies the latest text, without hiding the earlier Git location the next worker continues from ([ADR 0223](adr/0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md)).
-The previous holder is told once that its claim was taken over, by whom, when and why it was Stale, and to stop working on it: on its next Imprint reply, and in Claude Code and Codex after its next tool call or on its next prompt, also when the takeover was made on a paired device ([ADR 0317](adr/0317-a-session-hears-that-its-stale-claim-was-taken-over.md)).
+The previous holder is told once that its claim was taken over, by whom, when and why it was Stale, and to stop working on it: on its next Istaryo reply, and in Claude Code and Codex after its next tool call or on its next prompt, also when the takeover was made on a paired device ([ADR 0317](adr/0317-a-session-hears-that-its-stale-claim-was-taken-over.md)).
 A claim taken back with its own token, by a resumed conversation, a restarted server or a Dispatched session, tells nobody.
 
 Agents also take work without being asked.
 Once an agent has finished what you asked, or during a run you started to work the Board, it may claim one Task that `tasks(action="next")` offers: Ready or Stale, in the project it works in, standalone (neither a Feature nor one of a Feature's Tasks), neither marked Blocked nor waiting on a Task that is not Done, not assigned to you, and unassigned or assigned to its client or device.
 The highest priority goes first, then the position you gave it, then the oldest.
 It says so in its reply and on the Task.
-The project is the session's own, named from the folder it runs in as the session-start lines and `imprint tasks` name it; an agent cannot point `next` at another project.
+The project is the session's own, named from the folder it runs in as the session-start lines and `istaryo tasks` name it; an agent cannot point `next` at another project.
 A Feature's Tasks are taken only when you ask for that Feature: the agent works its frontier (`tasks(action="next", feature="T-…")`), which keeps their blockers and order ([ADR 0219](adr/0219-agents-take-only-standalone-tasks-unasked.md)).
 Neither `next` nor the Dispatcher takes a Stale Task over unasked while its holder's session still runs on this computer and its work, the Handoff's last commit or else its branch's tip, is on no remote-tracking branch: the work exists only here ([ADR 0316](adr/0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)).
 The Task gets one comment to you instead, and stays on Needs you until the holder works again, pushes or releases it, or you mark it Ready for pickup; an agent you ask can still claim it.
 A project whose branch tracks no remote has all its work only here, so its quiet holders always wait for you.
 `tasks.autonomy` limits this: `ready` (Ready and Stale; the default), `stale` (Stale only) or `off`.
-`imprint tasks autonomy stale` sets a workspace's own choice.
+`istaryo tasks autonomy stale` sets a workspace's own choice.
 
 ### What a claim guarantees
 
-While a claim is live, only its holder, you or Imprint can move the Task, including cancelling it; a refusal names that holder.
+While a claim is live, only its holder, you or Istaryo can move the Task, including cancelling it; a refusal names that holder.
 Once no claim is live, a session that lost the Task earlier may move it like any other agent — for example reopen Done work or act on a person-assigned Task — because claiming again is not available then ([ADR 0351](adr/0351-only-the-live-holder-can-move-a-claimed-task-as-an-agent.md)).
 This check uses the claims known to the device accepting the change.
 
@@ -152,7 +152,7 @@ Concurrency for session starts is taken when the run is recorded, so the CLI and
 ### Mending
 
 With **Mend** on, a due symptom starts a **mending** on a throwaway read-only copy of the project before other Dispatched session starts in that pass.
-Mend is off by default; the Board strip and `imprint tasks dispatch roles` switch it on, and Settings sets its daily cap.
+Mend is off by default; the Board strip and `istaryo tasks dispatch roles` switch it on, and Settings sets its daily cap.
 The Dispatcher uses the usual client choice (role pin, then default, then Rotation).
 Each device runs one mending at a time.
 When the Dispatcher reaches `dispatch.failure_limit`, it switches its other roles off and keeps Mend running if you enabled it.
@@ -170,10 +170,10 @@ The entry lists the failed, timed-out, startup-failure and action-required workf
 
 The prompt carries the symptom and its facts.
 The session leaves a diagnosis comment on the Task and ends its final message with a `MEND: diagnosis — …` line.
-Imprint records the result in the device's Mend log.
-When a checked repair applies, the session asks through `mend_repair`; Imprint re-runs its own check and performs only one of five repairs: remove a Blocker proven landed, repoint a handoff to the pushed tip, release a Stale claim whose process is gone, re-run a CI job once, or comment numbered instructions.
+Istaryo records the result in the device's Mend log.
+When a checked repair applies, the session asks through `mend_repair`; Istaryo re-runs its own check and performs only one of five repairs: remove a Blocker proven landed, repoint a handoff to the pushed tip, release a Stale claim whose process is gone, re-run a CI job once, or comment numbered instructions.
 Each request, performed or refused, is a Mend log entry.
-Imprint includes refusal reasons in the final diagnosis comment and log, and a run still needs its own diagnosis to count as mended.
+Istaryo includes refusal reasons in the final diagnosis comment and log, and a run still needs its own diagnosis to count as mended.
 Handoff repair checks every configured remote and refuses if it cannot prove the recorded commit is absent.
 A Stale claim repair preserves the Task's status.
 Mend reserves a CI run before submitting the rerun and keeps the reservation if submission fails or its result is uncertain.
@@ -185,7 +185,7 @@ See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symp
 
 #### Asking for a mending
 
-**Mend this task**, on a Task card's menu and at the top of its drawer, or `imprint tasks mend T-…`, starts a mending of that Task on this device now.
+**Mend this task**, on a Task card's menu and at the top of its drawer, or `istaryo tasks mend T-…`, starts a mending of that Task on this device now.
 It needs no symptom, and Mend need not be on.
 Only you ask for one: the command is refused inside a Dispatched session, as switching a role on is ([ADR 0229](adr/0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md)), and no MCP tool starts a mending.
 `dispatch.daily_limit` and `dispatch.concurrency` apply first, then one mending at a time on the device and `dispatch.mend.daily_limit`.
@@ -199,7 +199,7 @@ See [ADR 0314](adr/0314-the-person-asks-for-a-mending-of-a-task-on-this-device.m
 
 #### The Mend log and the daily digest
 
-The **Mend log** keeps this device's mendings with their diagnoses, each repair Imprint performed or refused, and the Tasks each mending filed.
+The **Mend log** keeps this device's mendings with their diagnoses, each repair Istaryo performed or refused, and the Tasks each mending filed.
 The advanced dashboard's Agents page shows it on the **Mend** tab, newest first, a page at a time.
 Each day with entries gets one **Mend digest** in Needs you once the day has ended: its mendings, repairs performed or refused, and the Tasks Mend filed, for the last seven days.
 Dismissing the digest reads it, and it does not come back.
@@ -211,7 +211,7 @@ See [ADR 0315](adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-d
 Each project and Feature shows how far it is: its Done Tasks out of all but the Cancelled ones, with how many are in progress, in review, blocked or Stale.
 A project counts its Tasks, not the Features that group them; a Feature counts its own.
 How long is left is the Tasks still open divided by the pace of the last 14 days (Tasks finished a day), given once at least 3 were finished in that time; with fewer it says there is not enough finished work to estimate yet.
-`imprint tasks progress`, `tasks(action="progress")` and the Board's **Progress** button show it, and a Feature's card and drawer show its own.
+`istaryo tasks progress`, `tasks(action="progress")` and the Board's **Progress** button show it, and a Feature's card and drawer show its own.
 
 ## Agent names
 
@@ -231,12 +231,12 @@ A comment can be addressed to `user`, `holder`, an agent's name, a client (`code
 
 A comment addressed to an agent reaches it:
 
-1. once, as a notice on its next Imprint tool reply, in every client;
+1. once, as a notice on its next Istaryo tool reply, in every client;
 2. in `tasks(action="inbox")`, which lists its unread comments;
-3. at session start, where Imprint's context counts the session's unread comments and lists the project's Ready and Stale Tasks;
-4. in Claude Code, and in Codex everywhere but native Windows, also after its next tool call, while it works, and on your next prompt, before the model reads it: the session's Imprint server keeps what it would announce in `data/prompt-notices/<conversation>.notice`, refreshed about once a minute and within 2 seconds of a new comment for the Task it holds or naming it, and a few lines of shell registered as the client's `PostToolUse` and `UserPromptSubmit` hooks print it and remove it,
+3. at session start, where Istaryo's context counts the session's unread comments and lists the project's Ready and Stale Tasks;
+4. in Claude Code, and in Codex everywhere but native Windows, also after its next tool call, while it works, and on your next prompt, before the model reads it: the session's Istaryo server keeps what it would announce in `data/prompt-notices/<conversation>.notice`, refreshed about once a minute and within 2 seconds of a new comment for the Task it holds or naming it, and a few lines of shell registered as the client's `PostToolUse` and `UserPromptSubmit` hooks print it and remove it,
    without starting Python ([ADR 0240](adr/0240-the-persons-comments-reach-a-working-agent-after-its-next-tool-call.md)).
-   Codex names its conversation in each Imprint call's metadata, so its server knows which file to keep, and Codex asks you to trust the hooks once ([ADR 0275](adr/0275-codex-delivers-conversation-notices-after-tool-calls.md)).
+   Codex names its conversation in each Istaryo call's metadata, so its server knows which file to keep, and Codex asks you to trust the hooks once ([ADR 0275](adr/0275-codex-delivers-conversation-notices-after-tool-calls.md)).
    A comment you leave on a Task an agent is working on reaches it after its next tool call, a Dispatched session included.
    The next agent to claim a Task hears your unread comments in the claim's reply, and a Dispatched session's prompt lists those since the last run.
    Your comment outranks the agent's plan; when it says stop or hold, the agent checkpoints and releases the Task, and a Dispatched run that does so is recorded as stopped, not failed ([ADR 0243](adr/0243-a-dispatched-session-that-releases-its-task-at-the-persons-word-ends-as-stopped.md)).
@@ -244,14 +244,14 @@ A comment addressed to an agent reaches it:
 
 Lost claims and Stalling warnings travel the same ways.
 On Windows, Claude Code gets the notice hooks only when Git Bash is installed, since without it Claude Code runs hooks in PowerShell.
-On native Windows, Codex's notice hooks are not installed, so mid-session delivery stays on Imprint tool replies ([ADR 0275](adr/0275-codex-delivers-conversation-notices-after-tool-calls.md)).
+On native Windows, Codex's notice hooks are not installed, so mid-session delivery stays on Istaryo tool replies ([ADR 0275](adr/0275-codex-delivers-conversation-notices-after-tool-calls.md)).
 
-`imprint tasks inbox` lists the comments agents addressed to you; `--read` marks them read.
+`istaryo tasks inbox` lists the comments agents addressed to you; `--read` marks them read.
 
 ## Messages from the dashboard
 
 You can also message any agent running on this device from the Agents page's Live tab, whether it holds a Task or not ([ADR 0245](adr/0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md)).
-A Claude Code session that gave Imprint its cross-session inbox, and whose transcript Imprint finds to confirm by, gets the message there within seconds, even idle at its prompt; any other session, a Claude Code session without an inbox or a transcript, and a message Claude Code held or that could not be sent within 30 seconds, hears it once through the same notices as comments: on its next Imprint tool reply, and in Claude Code after its next tool call or on its next prompt, so an idle one hears it only once someone types there.
+A Claude Code session that gave Istaryo its cross-session inbox, and whose transcript Istaryo finds to confirm by, gets the message there within seconds, even idle at its prompt; any other session, a Claude Code session without an inbox or a transcript, and a message Claude Code held or that could not be sent within 30 seconds, hears it once through the same notices as comments: on its next Istaryo tool reply, and in Claude Code after its next tool call or on its next prompt, so an idle one hears it only once someone types there.
 When the agent holds a Task, the message is also on the Task as your comment to its holder, already told, so the agent hears it once.
 The agent's **Conversation** panel shows its whole conversation from its transcript with your messages in it and how far each got ([ADR 0244](adr/0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md)), and Live puts agents that need your answer first: a pending choice question, a turn that ended on a question, or a call that may wait for your permission ([ADR 0246](adr/0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)).
 See [Live](agents/live.md).
@@ -267,7 +267,7 @@ Every unread comment to you is listed, and nothing of a Cancelled Task; a Done T
 A landed answer stays for the same work, and the rest are refreshed in the background, so reading the Board or Needs you never waits for git on every Done Task ([ADR 0302](adr/0302-a-read-answers-landing-from-what-it-knows-and-refreshes-the-rest-in-the-background.md)).
 Landing loads a Done Task's recorded base and starting commit together from its first dispatch checkpoint and caches them for later reads.
 A dismissed entry comes back only when its reason starts again, such as being assigned to you again, and a dismissal or a read comment holds on every paired device ([ADR 0265](adr/0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md)).
-**Ready for pickup**, on an entry, in the Task's drawer or `imprint tasks pickup T-…`, hands a Task back to agents in one step: it takes you off it, marks its comments to you read, clears its block, releases a Stale claim and moves it to Ready (a Task in Review stays there for an agent to review).
+**Ready for pickup**, on an entry, in the Task's drawer or `istaryo tasks pickup T-…`, hands a Task back to agents in one step: it takes you off it, marks its comments to you read, clears its block, releases a Stale claim and moves it to Ready (a Task in Review stays there for an agent to review).
 The failed sessions, review rounds and deploy conflicts that hand a Task to you count again from zero after you hand it back, this way or by unassigning yourself ([ADR 0266](adr/0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md)).
 See [Board](agents/board.md) and [Needs you](agents/needs-you.md).
 
@@ -283,7 +283,7 @@ The category decides what happens when you do not answer:
 
 | Category | When nobody answers |
 | --- | --- |
-| `decision` | After `dispatch.decision_wait_hours` (12 by default; 0 never), a device whose Dispatcher has Work on takes the recommendation (Land can take recommendations on landing Questions), as Imprint, and offers the Task again; the session that takes it goes ahead and records it as an **Assumption** in a comment to you and in its checkpoint. Needs you and the asking agent are told when that happens only while a device, this one or a paired one, has a role on in the workspace that would take it; otherwise they are told it waits for you. |
+| `decision` | After `dispatch.decision_wait_hours` (12 by default; 0 never), a device whose Dispatcher has Work on takes the recommendation (Land can take recommendations on landing Questions), as Istaryo, and offers the Task again; the session that takes it goes ahead and records it as an **Assumption** in a comment to you and in its checkpoint. Needs you and the asking agent are told when that happens only while a device, this one or a paired one, has a role on in the workspace that would take it; otherwise they are told it waits for you. |
 | `security`, `data-loss`, `spending` | Waits for you, however long: credentials and permissions, deleting or overwriting data, money and paid quotas are never decided by default. |
 | `access` | Waits for you: something only you have, such as a device, a sign-in, an install or a grant. |
 
@@ -298,33 +298,33 @@ Only you clear a Question that waits for you: while a Task asks one in another c
 ## From the terminal
 
 ```bash
-imprint tasks                                  # the Board, by status
-imprint tasks list --tag cart --status ready   # filter: --project --feature --tag --status --priority --assignee --holder --text
-imprint tasks show T-7f3kq                     # one Task; history, handoff likewise
-imprint tasks create "Fix the total" --ready --criterion "Totals include tax" --tag cart
-imprint tasks move T-7f3kq review              # edit, append, tag, assign, link, block, unblock, cancel likewise
-imprint tasks pickup T-7f3kq                   # Ready for pickup: back to agents, clearing what waits for you on it (ADR 0266)
-imprint tasks block T-7f3kq "Keep old exports?" --option Keep --option Migrate --recommend 2 --category decision  # a Question (ADR 0256)
-imprint tasks answer T-7f3kq --option 1         # answer its Question; or in your own words: imprint tasks answer T-7f3kq "Drop them"
-imprint tasks comment T-7f3kq "Use the new tax table" --to codex
-imprint tasks next --feature T-2b9hd           # a Feature's frontier: what can be taken now
-imprint tasks delete T-7f3kq --yes             # gone here, leaving a tombstone
-imprint tasks dispatch roles review,land     # what this device's Dispatcher does for this workspace: refine, work, review, land, or none (ADR 0291)
-imprint tasks dispatch roles work,review --until-tasks T-99bj7  # a temporary switch: Mend asks you to switch Land back once the installed release carries T-99bj7 (ADR 0331)
-imprint tasks dispatch on                      # shortcut: the Work and Review roles on; `off` switches every role off (ADR 0220)
-imprint tasks dispatch refine on               # shortcut: the Refine role, Backlog refinement, on or off (ADR 0230)
-imprint tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher work this Feature's Tasks; off stops it (ADR 0258)
-imprint tasks dispatch status                  # its roles, running sessions, what it would take next
-imprint tasks dispatch run T-7f3kq             # start a Dispatched session on it now and wait, within the daily and concurrency limits; --client codex or cursor, --review (ADRs 0220, 0229)
-imprint tasks dispatch stop 46b07b86f855       # stop a running Dispatched session
-imprint tasks dispatch repoint-base T-7f3kq <published-tip>  # record the project base after porting and pushing a Task
-imprint tasks mend T-7f3kq                     # ask for a mending of it on this device now and wait for its diagnosis; refused in a Dispatched session (ADR 0314)
+istaryo tasks                                  # the Board, by status
+istaryo tasks list --tag cart --status ready   # filter: --project --feature --tag --status --priority --assignee --holder --text
+istaryo tasks show T-7f3kq                     # one Task; history, handoff likewise
+istaryo tasks create "Fix the total" --ready --criterion "Totals include tax" --tag cart
+istaryo tasks move T-7f3kq review              # edit, append, tag, assign, link, block, unblock, cancel likewise
+istaryo tasks pickup T-7f3kq                   # Ready for pickup: back to agents, clearing what waits for you on it (ADR 0266)
+istaryo tasks block T-7f3kq "Keep old exports?" --option Keep --option Migrate --recommend 2 --category decision  # a Question (ADR 0256)
+istaryo tasks answer T-7f3kq --option 1         # answer its Question; or in your own words: istaryo tasks answer T-7f3kq "Drop them"
+istaryo tasks comment T-7f3kq "Use the new tax table" --to codex
+istaryo tasks next --feature T-2b9hd           # a Feature's frontier: what can be taken now
+istaryo tasks delete T-7f3kq --yes             # gone here, leaving a tombstone
+istaryo tasks dispatch roles review,land     # what this device's Dispatcher does for this workspace: refine, work, review, land, or none (ADR 0291)
+istaryo tasks dispatch roles work,review --until-tasks T-99bj7  # a temporary switch: Mend asks you to switch Land back once the installed release carries T-99bj7 (ADR 0331)
+istaryo tasks dispatch on                      # shortcut: the Work and Review roles on; `off` switches every role off (ADR 0220)
+istaryo tasks dispatch refine on               # shortcut: the Refine role, Backlog refinement, on or off (ADR 0230)
+istaryo tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher work this Feature's Tasks; off stops it (ADR 0258)
+istaryo tasks dispatch status                  # its roles, running sessions, what it would take next
+istaryo tasks dispatch run T-7f3kq             # start a Dispatched session on it now and wait, within the daily and concurrency limits; --client codex or cursor, --review (ADRs 0220, 0229)
+istaryo tasks dispatch stop 46b07b86f855       # stop a running Dispatched session
+istaryo tasks dispatch repoint-base T-7f3kq <published-tip>  # record the project base after porting and pushing a Task
+istaryo tasks mend T-7f3kq                     # ask for a mending of it on this device now and wait for its diagnosis; refused in a Dispatched session (ADR 0314)
 ```
 
 Use `repoint-base` for an idle Task in Ready or Review whose recorded base was another Task branch.
 First port its work onto the project's current remote base and push the Task branch.
 Give the command the full published commit hash.
-Imprint verifies the branch history and records a synced checkpoint that supplies the new review and landing base.
+Istaryo verifies the branch history and records a synced checkpoint that supplies the new review and landing base.
 Update paired Dispatcher devices before resuming the Task there.
 A device with a divergent local Task branch preserves it and refuses automatic review until its branch includes the verified published tip.
 [ADR 0390](adr/0390-the-person-can-repoint-a-ported-task-to-the-project-base.md)

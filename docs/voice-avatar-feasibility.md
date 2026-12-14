@@ -5,11 +5,11 @@ description: Proposed local voice pipeline, NVIDIA component choices, interrupti
 
 ## Assessment and scope
 
-Reviewed **2026-10-24**, against Imprint commit `bbbbb1f` and the upstream sources linked below. **Status: research proposal, not an accepted architecture or implemented feature.** Upstream default branches are moving references; implementation must pin revisions and model hashes.
+Reviewed **2026-10-24**, against Istaryo commit `bbbbb1f` and the upstream sources linked below. **Status: research proposal, not an accepted architecture or implemented feature.** Upstream default branches are moving references; implementation must pin revisions and model hashes.
 
 Implementation follow-up: the user subsequently selected [LFM2.5-Audio-1.5B](lfm-audio-prototype.md) and the **Echo** particle face. The [live voice pilot](live-voice.md) now implements the floating avatar, push-to-talk, optional hands-free VAD, streamed speech and both same-chat and small-model reasoning routes; [ADR 0043](adr/0043-live-voice-and-echo-companion.md) records that accepted pilot. This document preserves the original research assessment and broader proposed capabilities, including unvalidated full-duplex/acoustic/platform work.
 
-**Feasible:** an optional floating 3D head that listens, answers through the same local LLM and memory tools as dashboard chat, speaks incrementally, and stops when the user talks over it. The recommended first implementation is a streaming ASR → existing Imprint chat agent → streaming TTS pipeline, with local avatar rendering and optional NVIDIA Audio2Face animation.
+**Feasible:** an optional floating 3D head that listens, answers through the same local LLM and memory tools as dashboard chat, speaks incrementally, and stops when the user talks over it. The recommended first implementation is a streaming ASR → existing Istaryo chat agent → streaming TTS pipeline, with local avatar rendering and optional NVIDIA Audio2Face animation.
 
 **Conditional:** consistently fast responses with all models resident on a laptop GPU, robust speakerphone interruption, natural backchannels, Romanian speech output, and identical desktop behavior across platforms. These need measured prototypes. An interruptible cascade can listen during playback and cancel speech; it does not automatically reproduce a speech model's learned simultaneous dialogue, prosody or backchannels.
 
@@ -17,10 +17,10 @@ Confirmed language scope: **English first**, selected by the user on 2026-10-24.
 
 ## Which NVIDIA project fits?
 
-| Project | What it provides | Fit for Imprint |
+| Project | What it provides | Fit for Istaryo |
 | --- | --- | --- |
 | PersonaPlex | A full-duplex speech-to-speech conversational model | Likely the interruptible assistant the request refers to. It includes its own conversational model, rather than serving as interchangeable ears and a voice for Qwen. |
-| Nemotron Voice Agent Blueprint | A Pipecat-based streaming ASR/LLM/TTS reference pipeline with interruption handling and replaceable components | Closest architectural reference for retaining Imprint's existing chat agent. Adapt the media orchestration, rather than importing its entire deployment. |
+| Nemotron Voice Agent Blueprint | A Pipecat-based streaming ASR/LLM/TTS reference pipeline with interruption handling and replaceable components | Closest architectural reference for retaining Istaryo's existing chat agent. Adapt the media orchestration, rather than importing its entire deployment. |
 | NeMo-Speech.cpp | Native local speech inference, including separate ASR and TTS services | First runtime candidate for lightweight local NVIDIA speech components; benchmark a pinned release before adoption. |
 | Audio2Face-3D SDK | Audio-driven facial animation | Suitable optional animation backend. It does not supply the assistant's reasoning, speech recognition, speech synthesis, renderer or custom avatar asset. |
 
@@ -30,15 +30,15 @@ The current NVIDIA blueprint explicitly demonstrates a cascaded, interruptible p
 
 NeMo-Speech.cpp advertises standalone streaming recognition, Magpie synthesis, CPU/GPU execution and Apache-2.0 NVIDIA-authored code. Its integrated Nemotron Labs VoiceChat mode is another complete speech conversational model; its guide asks for at least 16 GB GPU-accessible memory for the recommended quantization. That mode also changes the conversational model and is outside the recommended first implementation. [Runtime](https://github.com/NVIDIA/NeMo-Speech.cpp), [VoiceChat guide](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/main/docs/s2s/README.md).
 
-### Using PersonaPlex with Imprint MCP
+### Using PersonaPlex with Istaryo MCP
 
-Imprint can supply memory independently of its dashboard chat LLM: an MCP client can call retrieval and explicit storage tools without passing through Qwen. That makes PersonaPlex plus Imprint memory conceptually possible, while changing the original requirement to retain the same chat model. [Imprint MCP](mcp.md).
+Istaryo can supply memory independently of its dashboard chat LLM: an MCP client can call retrieval and explicit storage tools without passing through Qwen. That makes PersonaPlex plus Istaryo memory conceptually possible, while changing the original requirement to retain the same chat model. [Istaryo MCP](mcp.md).
 
 However, stock PersonaPlex has no native tool-calling interface. LiveKit's current PersonaPlex integration explicitly lists no function/tool calling, no user transcription and no prior-history loading. The inspected NVIDIA server accepts a text prompt at connection setup and incoming audio frames; it has no live tool-result message handler. A generic MCP client alone does not solve that missing model interface. [LiveKit limitations](https://docs.livekit.io/agents/models/realtime/personaplex/#considerations), [NVIDIA server source](https://github.com/NVIDIA/personaplex/blob/main/moshi/moshi/server.py).
 
 Two different scopes follow. A bounded prototype can retrieve selected project memories through MCP **before** connecting, then include that evidence in PersonaPlex's initial text prompt. Dynamic search and saving during conversation require a custom bridge: separate speech transcription, a tool router or tool-capable model, and a validated way to deliver fresh evidence into PersonaPlex's conversation state. That last part needs runtime changes or another evaluated mechanism; reconnecting with a new prompt is not seamless live context injection. Do not promise grounded live memory answers or reliable writes from prompting alone. Keep this alternative in the research phase until an end-to-end demonstration succeeds.
 
-## What Imprint already has
+## What Istaryo already has
 
 Implementation follow-up, 2026-10-24: branch `feat/personaplex-voice` adds the experimental startup-snapshot adapter (removed, [ADR 0118](adr/0118-personaplex-prototype-removed.md)), recorded in [ADR 0041](adr/0041-personaplex-startup-memory-prototype.md). It does not implement the complete cascade/voice/avatar design below or establish real speech performance.
 
@@ -62,9 +62,9 @@ flowchart TD
     MIC[Microphone in Electron or browser] --> INPUT[Echo cancellation and voice activity detection]
     INPUT --> MEDIA[Optional local voice worker]
     MEDIA --> ASR[Streaming NVIDIA ASR]
-    ASR --> TURN[Imprint common chat turn service]
+    ASR --> TURN[Istaryo common chat turn service]
     TURN --> LLM[Existing configured local chat LLM]
-    LLM <--> TOOLS[Existing Imprint memory tools]
+    LLM <--> TOOLS[Existing Istaryo memory tools]
     LLM --> TEXT[Speech-safe text segments]
     TEXT --> MEDIA
     MEDIA --> TTS[Streaming NVIDIA TTS]
@@ -84,10 +84,10 @@ flowchart TD
 
 Recommended responsibilities:
 
-1. **Imprint remains the conversation authority.** Extract a reusable turn service from the existing API generator. It owns workspace binding, history, tool execution and the existing model instance. Voice submits finalized recognized turns to it and consumes its events. Do not instantiate another Qwen model in a voice worker or route only to a raw completion endpoint that bypasses Imprint's tools.
-2. **Use an optional media worker.** Evaluate Pipecat for turn detection, streaming, TTS buffering and interruption propagation, with a custom processor that bridges to Imprint's turn service. Keep Pipecat's media context subordinate to Imprint's authoritative transcript; it must not run a second tool loop. NVIDIA's blueprint is a reference, not a dependency on its default LLM or cloud endpoints. The spike must verify that cancellation crosses this custom bridge.
-3. **Keep speech and animation runtimes isolated.** First evaluate NeMo-Speech.cpp ASR/TTS as a local native service. Run Audio2Face in its own process with its required libraries. Neither should alter Imprint's base Python dependency environment. Reuse independently started services without assuming ownership; stop only workers Imprint started.
-4. **Start with local WebSocket media.** Use binary PCM frames, negotiated sample rates, bounded queues and JSON control events through an Imprint-controlled endpoint. Capture/playback stays in Chromium; prototype a small AudioWorklet buffer. WebRTC transport is a follow-up if measured echo, jitter or device behavior warrants its extra setup. Neither choice removes the need to test acoustic echo cancellation on real speakers.
+1. **Istaryo remains the conversation authority.** Extract a reusable turn service from the existing API generator. It owns workspace binding, history, tool execution and the existing model instance. Voice submits finalized recognized turns to it and consumes its events. Do not instantiate another Qwen model in a voice worker or route only to a raw completion endpoint that bypasses Istaryo's tools.
+2. **Use an optional media worker.** Evaluate Pipecat for turn detection, streaming, TTS buffering and interruption propagation, with a custom processor that bridges to Istaryo's turn service. Keep Pipecat's media context subordinate to Istaryo's authoritative transcript; it must not run a second tool loop. NVIDIA's blueprint is a reference, not a dependency on its default LLM or cloud endpoints. The spike must verify that cancellation crosses this custom bridge.
+3. **Keep speech and animation runtimes isolated.** First evaluate NeMo-Speech.cpp ASR/TTS as a local native service. Run Audio2Face in its own process with its required libraries. Neither should alter Istaryo's base Python dependency environment. Reuse independently started services without assuming ownership; stop only workers Istaryo started.
+4. **Start with local WebSocket media.** Use binary PCM frames, negotiated sample rates, bounded queues and JSON control events through an Istaryo-controlled endpoint. Capture/playback stays in Chromium; prototype a small AudioWorklet buffer. WebRTC transport is a follow-up if measured echo, jitter or device behavior warrants its extra setup. Neither choice removes the need to test acoustic echo cancellation on real speakers.
 5. **Make voice follow the selected chat provider explicitly.** The intended mode uses the existing local provider. If the user later selects a hosted chat provider, show that routing change before sending recognized speech text there; do not silently promise a fully local conversation.
 
 Proposed control events include `speech_started`, `transcript_partial`, `transcript_final`, `reply_delta`, `audio_chunk`, `face_frame`, `playback_ack`, `interrupt`, `turn_cancelled` and `error`. These are design names, not existing endpoints. Bind every event to an immutable workspace, session, turn and generation identifier, plus sequence numbers and audio timestamps. Changing workspace ends or explicitly rebinds the voice session. Only one window owns microphone capture and audible playback; other windows observe session state.
@@ -98,7 +98,7 @@ Proposed control events include `speech_started`, `transcript_partial`, `transcr
 
 Follow-up research, 2026-10-24: the user asked about smaller choices while the PersonaPlex runtime was being prepared. No alternative below has been benchmarked on this machine, and this shortlist does not change the accepted experimental adapter in ADR 0041.
 
-| Candidate | Size and role | Imprint tradeoff |
+| Candidate | Size and role | Istaryo tradeoff |
 | --- | --- | --- |
 | Existing chat model + Nemotron streaming ASR + Pocket TTS | Reuses the configured chat model; adds approximately 600M recognition and 100M synthesis components | Preferred product evaluation path for retaining chat behavior and memory tools. Interruption is implemented in the media pipeline; it does not imply learned PersonaPlex-style backchannels. |
 | LFM2.5-Audio-1.5B | Approximately 1.5B total, native English speech/text input and output | Strong smaller single-model research candidate. Uses its own conversational backbone and custom LFM Open License v1.0; live tool integration and simultaneous dialogue behavior need separate proof. |
@@ -118,7 +118,7 @@ For a future Romanian option, **Parakeet TDT 0.6B v3** includes Romanian recogni
 
 Render a licensed, rigged GLB head locally with Three.js, optionally through React Three Fiber. Authoring a recognizable custom head and its facial poses is a separate asset task. Begin with blinking, subtle idle movement and a simple jaw/viseme fallback. An image of a face alone is not a rigged 3D asset.
 
-Audio2Face's SDK is MIT, while its pretrained models have separate NVIDIA Open Model terms. It supports interactive processing on Windows/Linux using CUDA/TensorRT. The inspected SDK specifies CUDA `>=12.8,<13`, TensorRT `>=10.13,<11` and Python 3.8–3.10 for its tooling. Imprint uses Python 3.12 and a CUDA 13 ONNX GPU profile, so in-process installation is a poor default. Process isolation avoids forcing one library stack onto the other; compatibility still needs testing. [Audio2Face SDK](https://github.com/NVIDIA/Audio2Face-3D-SDK), [Imprint build/runtime policy](building.md), [ADR 0038](adr/0038-gpu-runtime-ships-cuda-libraries.md).
+Audio2Face's SDK is MIT, while its pretrained models have separate NVIDIA Open Model terms. It supports interactive processing on Windows/Linux using CUDA/TensorRT. The inspected SDK specifies CUDA `>=12.8,<13`, TensorRT `>=10.13,<11` and Python 3.8–3.10 for its tooling. Istaryo uses Python 3.12 and a CUDA 13 ONNX GPU profile, so in-process installation is a poor default. Process isolation avoids forcing one library stack onto the other; compatibility still needs testing. [Audio2Face SDK](https://github.com/NVIDIA/Audio2Face-3D-SDK), [Istaryo build/runtime policy](building.md), [ADR 0038](adr/0038-gpu-runtime-ships-cuda-libraries.md).
 
 Feed Audio2Face **assistant output audio**, not the microphone, and adapt its poses to the chosen head rig. The Mark v2.3 card describes facial-pose output and resampling to 16 kHz; do not assume every SDK/model path directly produces the avatar's exact ARKit morph-target names. Verify or build the retargeting/pose-to-blendshape mapping. Measure required audio lookahead and animation delay, and synchronize both streams to actual playback. If animation misses its deadline, fall back rather than stall speech. [Mark model card](https://huggingface.co/nvidia/Audio2Face-3D-v2.3-Mark).
 
@@ -126,13 +126,13 @@ Use a second, small Electron window for the desktop head: transparent, frameless
 
 ## Interruption is the main engineering contract
 
-Pipecat already describes cancellation of model/TTS work, flushing output audio and retaining spoken-so-far context. Those semantics are useful, but a custom Imprint processor must implement cancellation itself. [Pipecat interruptions](https://docs.pipecat.ai/pipecat/fundamentals/interruptions).
+Pipecat already describes cancellation of model/TTS work, flushing output audio and retaining spoken-so-far context. Those semantics are useful, but a custom Istaryo processor must implement cancellation itself. [Pipecat interruptions](https://docs.pipecat.ai/pipecat/fundamentals/interruptions).
 
 When user speech starts during a reply:
 
 1. Stop local playback immediately and invalidate the current generation identifier. Do this before waiting for final ASR text or a backend acknowledgment.
 2. Flush pending audio, unsent TTS text and queued facial animation. Return the mouth to a listening/neutral pose.
-3. Signal cancellation through the media worker and Imprint turn service. Check cancellation before generation, between output chunks, before starting a tool and before another tool iteration. Ensure nested generators close and inference locks are released on the owning worker thread.
+3. Signal cancellation through the media worker and Istaryo turn service. Check cancellation before generation, between output chunks, before starting a tool and before another tool iteration. Ensure nested generators close and inference locks are released on the owning worker thread.
 4. Continue capturing the new utterance, including a short preroll so its first syllable is preserved. Once the old worker releases the model, start the new finalized turn.
 5. Reject stale packets and late tool-driven speech. Do not replay discarded audio after reconnect.
 
@@ -170,9 +170,9 @@ Native Windows with an NVIDIA GPU is a sensible first desktop target for this ma
 
 ## Local boundaries and installation
 
-Voice adds microphone access and a bidirectional endpoint. Existing HTTP middleware in `api.py` does not automatically protect a new WebSocket handler: validate the connection peer, Host and exact allowed dashboard Origin during the handshake, then require a short-lived session capability. Apply limits to frame size, rate, session duration and buffering. Keep media services on loopback, authenticated to Imprint, with no automatic public binding or cloud fallback. Retain the existing container exception only through an explicit, documented design. [ADR 0024](adr/0024-enforce-local-service-boundaries.md).
+Voice adds microphone access and a bidirectional endpoint. Existing HTTP middleware in `api.py` does not automatically protect a new WebSocket handler: validate the connection peer, Host and exact allowed dashboard Origin during the handshake, then require a short-lived session capability. Apply limits to frame size, rate, session duration and buffering. Keep media services on loopback, authenticated to Istaryo, with no automatic public binding or cloud fallback. Retain the existing container exception only through an explicit, documented design. [ADR 0024](adr/0024-enforce-local-service-boundaries.md).
 
-Authorize microphone capture only for the expected Imprint renderer and an explicitly active session, retaining sandboxing, context isolation and narrow IPC sender validation. Show a persistent listening indicator and provide immediate mute. Default raw audio to transient memory; persist finalized chat text according to existing session behavior, with diagnostics/audio recording separately opt-in. Review OS microphone permission and packaging metadata on each supported platform. [Electron security guidance](https://www.electronjs.org/docs/latest/tutorial/security).
+Authorize microphone capture only for the expected Istaryo renderer and an explicitly active session, retaining sandboxing, context isolation and narrow IPC sender validation. Show a persistent listening indicator and provide immediate mute. Default raw audio to transient memory; persist finalized chat text according to existing session behavior, with diagnostics/audio recording separately opt-in. Review OS microphone permission and packaging metadata on each supported platform. [Electron security guidance](https://www.electronjs.org/docs/latest/tutorial/security).
 
 Make speech/animation an optional install with pinned downloads, hashes, license notices, progress, bounded model-cache ownership and recoverable setup. Check model access terms before provisioning; never bundle a personal token. Support repair, update and uninstall without disturbing other client settings or memories. Define whether closing the avatar ends voice; proposed default is yes, while hiding the main dashboard may leave an explicitly active avatar session running. Explicit Quit and renderer crashes must stop microphone capture and release owned media workers. [Desktop ownership](adr/0025-desktop-owned-background-service.md).
 

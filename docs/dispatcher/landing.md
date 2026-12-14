@@ -2,17 +2,17 @@
 title: Dispatcher pushing and Land
 ---
 
-When a session moves its Task to Review, Imprint itself (never the session) pushes the Task's branch to the remote the base branch tracks, without force, so another device can review or take it over; before reviewing or taking over, a device fetches that branch ([ADR 0238](../adr/0238-task-branches-travel-through-the-base-branchs-remote.md)).
+When a session moves its Task to Review, Istaryo itself (never the session) pushes the Task's branch to the remote the base branch tracks, without force, so another device can review or take it over; before reviewing or taking over, a device fetches that branch ([ADR 0238](../adr/0238-task-branches-travel-through-the-base-branchs-remote.md)).
 The push follows the move within seconds, while the session may still be writing, on a thread of its own so a stalled remote never holds the Dispatcher's watcher, and again when the session ends ([ADR 0339](../adr/0339-imprint-pushes-a-work-runs-branch-as-soon-as-its-session-moves-the-task-to-review.md)).
 A device whose review finds the Task's last commit missing even after fetching waits up to ten minutes from the move to Review, fetching again on each pass, before it comments that the work is not there; a Stale takeover, or a base that tracks no remote, comments at once ([ADR 0340](../adr/0340-a-review-waits-for-a-tasks-branch-for-ten-minutes-after-it-entered-review.md)).
 A Work or Review run that ends any other way (a Question, a release, a stop, its time limit or a failure) has its branch pushed the same way when the remote lacks its last commit ([ADR 0329](../adr/0329-a-dispatched-runs-commits-reach-the-remote-however-the-run-ends.md)).
 A project whose branch tracks no remote pushes nothing, and its work stays on the device that did it.
 
 The flow is **Work → Review → Land** ([ADR 0291](../adr/0291-work-review-land-are-the-dispatchers-flow.md)).
-With **Land** on, a device merges clean work a Dispatched review passed or that you moved to Done ([ADR 0295](../adr/0295-the-persons-done-means-land-it.md)) into its base and pushes it with Imprint's own Git commands: a fast-forward when that branch has not moved, else a merge commit with the repository's git identity, never forced, never touching your checkout, and never to the remote's default branch (usually `main`) unless `dispatch.deploy_branches` lists it.
-Land makes that merge in a repository of Imprint's own, `~/.imprint/merge/<project>.git`, which reads only objects whose content matches their id, never your repository's shared object store ([ADR 0395](../adr/0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md)).
+With **Land** on, a device merges clean work a Dispatched review passed or that you moved to Done ([ADR 0295](../adr/0295-the-persons-done-means-land-it.md)) into its base and pushes it with Istaryo's own Git commands: a fast-forward when that branch has not moved, else a merge commit with the repository's git identity, never forced, never touching your checkout, and never to the remote's default branch (usually `main`) unless `dispatch.deploy_branches` lists it.
+Land makes that merge in a repository of Istaryo's own, `~/.imprint/merge/<project>.git`, which reads only objects whose content matches their id, never your repository's shared object store ([ADR 0395](../adr/0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md)).
 When your repository signs its commits (`commit.gpgSign`), the merge is signed with its key by your own signing program.
-The same signing setting applies to the published ADR renumbering and landing commits Imprint makes with `commit-tree` ([ADR 0402](../adr/0402-adr-landing-commits-are-signed-like-the-projects-merges.md)).
+The same signing setting applies to the published ADR renumbering and landing commits Istaryo makes with `commit-tree` ([ADR 0402](../adr/0402-adr-landing-commits-are-signed-like-the-projects-merges.md)).
 A merge repository whose object format differs from the project's is refused with a note naming both formats and the folder to move.
 When the reviewed commit is missing here, Land tells you once and lands nothing, even if the branch tip would conflict.
 The Task stays Done with a "Deployed" note, and the remote Task branch is deleted.
@@ -49,7 +49,7 @@ Land holds a Task with a Blocked mark or an open Question, including an approved
 The CLI and the Board's Dispatcher strip show a reviewed Done Task under Waiting to land with `blocked: <reason>`.
 The hold adds no run, comment, or failure and clears when the block does ([ADR 0318](../adr/0318-a-tasks-own-block-holds-landing.md)).
 Land respects a Task's Blockers: a reviewed Task is merged only once each Blocker is Done and, for a Blocker in the same project whose checkpoint names a commit, that commit is in the branch the merge goes into, the same rule Work follows.
-Until then the Task waits with no run, comment or failure, and `imprint tasks dispatch status` and the Board's strip say it "waits for T-… to land"; the first pass that finds its Blockers there merges it.
+Until then the Task waits with no run, comment or failure, and `istaryo tasks dispatch status` and the Board's strip say it "waits for T-… to land"; the first pass that finds its Blockers there merges it.
 A Blocker this device deploys or fetches counts on the next pass, one merged elsewhere within five minutes, so linking one Task behind another sets the order they land in ([ADR 0282](../adr/0282-deploy-waits-for-a-tasks-blockers-to-land.md)).
 
 A Blocker must reach Done.
@@ -85,7 +85,7 @@ A temporary GitHub error or missing run does not change repository support or cl
 
 When Land can merge or open a pull request for a reviewed Task and finds conflicts or a stack of another Task's unlanded work, it starts a Dispatched landing session ([ADR 0292](../adr/0292-land-prepares-stacked-and-conflicting-work-in-a-dispatched-session.md)).
 The Task stays Done and retains its reviewed checkpoint.
-Imprint starts the session's Git operation on a fresh branch from the current upstream base.
+Istaryo starts the session's Git operation on a fresh branch from the current upstream base.
 It merges the reviewed commit for ordinary conflicts, or cherry-picks only commits naming the Task with `-x` for a stack.
 A stack without identifiable commits waits for you to identify the work.
 The session records conflict resolutions and project checks in checkpoints.

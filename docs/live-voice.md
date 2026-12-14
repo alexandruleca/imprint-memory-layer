@@ -5,7 +5,7 @@ description: Floating anime hologram, push-to-talk, optional hands-free voice de
 
 ## Current pilot
 
-Echo is a floating anime holographic head for Imprint. The user selected the
+Echo is a floating anime holographic head for Istaryo. The user selected the
 **Echo** particle treatment from the [concept sheet](assets/voice/holographic-studies.png),
 English first, LFM2.5-Audio-1.5B, push-to-talk and optional hands-free interruption.
 [ADR 0043](adr/0043-live-voice-and-echo-companion.md) records the implementation.
@@ -14,12 +14,12 @@ The dashboard's **Voice** page supplies a real modeled 3D anime head, streamed l
 audio, typed or microphone questions, transient transcripts and two reasoning
 routes:
 
-- **Same local model as Chat** (default): LFM recognizes the utterance; Imprint's
+- **Same local model as Chat** (default): LFM recognizes the utterance; Istaryo's
   existing local chat model reasons using its existing read tools; the selected
   speech backend synthesizes phrases as chat text arrives. Remote chat providers are rejected for this route.
-- **Small voice model · LFM 1.5B**: LFM recognizes the utterance, Imprint retrieves
+- **Small voice model · LFM 1.5B**: LFM recognizes the utterance, Istaryo retrieves
   compact evidence using the actual MCP search implementation, and LFM generates
-  interleaved text and audio. Retrieval is fixed by Imprint; the audio model does
+  interleaved text and audio. Retrieval is fixed by Istaryo; the audio model does
   not issue arbitrary MCP calls.
 
 Voice is **read-only** for memory. The chat adapter offers the model only the read tools,
@@ -37,7 +37,7 @@ log is kept. The text of each conversation is saved in Chat history on this devi
 unless you turn that off ([saved conversations](#saved-conversations)). Explicit
 offline exports from the [earlier CLI](lfm-audio-prototype.md) remain separate.
 
-## First-time setup in Imprint
+## First-time setup in Istaryo
 
 Open **Voice** or turn on **Floating Echo**. If the speech files are missing,
 **Set up Echo, once** shows the English model download size. It is approximately **1.8 GB** on Apple Silicon and **1.07 GB** on Windows and Linux.
@@ -71,7 +71,7 @@ leaving Voice does not cancel setup. Closing the API stops it. A connection erro
 keeps reconnecting to its status; retry joins an existing job rather than
 starting another download.
 
-With no `voice.runtime_dir` override, files live in `voice/` under Imprint's data
+With no `voice.runtime_dir` override, files live in `voice/` under Istaryo's data
 directory. An existing setting/environment override is respected; setup does not
 rewrite unrelated configuration. This dedicated optional cache is excluded from
 distributions. [ADR 0046](adr/0046-visible-echo-runtime-setup.md) records the
@@ -88,7 +88,7 @@ Once installed, speech runs offline and uses Echo's existing playback, avatar ef
 First complete standard Echo setup.
 Use the same runtime directory that Echo uses for LFM.
 Review the archived [Supertonic model terms](https://huggingface.co/supertone-oss-archive/supertonic-3).
-Run the following from the Imprint installation or checkout root using its Python executable.
+Run the following from the Istaryo installation or checkout root using its Python executable.
 The command verifies revision-pinned assets and prints the path where Supertonic expects its Python environment.
 Allow about 400 MB for model files plus space for the separate Python environment.
 
@@ -107,9 +107,9 @@ python3 -m venv /path/to/echo-voice-cache/supertonic-3/venv
 On Windows use the same commands with `py -3` for venv creation and the new environment's `Scripts\python.exe` for installation.
 Validation of the Supertonic path on native Windows and Apple silicon macOS is pending.
 
-In Settings select **Supertonic 3 (CPU)** for speech synthesis, or run `imprint config set voice.tts_backend supertonic`.
+In Settings select **Supertonic 3 (CPU)** for speech synthesis, or run `istaryo config set voice.tts_backend supertonic`.
 Set `voice.tts_language` to `en` or `ro` for an explicit pronunciation hint, or `auto` for the model's language-agnostic mode.
-To return to the default voice backend, run `imprint config reset voice.tts_backend` or select **LFM (default)**.
+To return to the default voice backend, run `istaryo config reset voice.tts_backend` or select **LFM (default)**.
 If an asset is missing or damaged, rerun the model install command.
 [The runtime decision](adr/0400-echo-can-speak-with-an-optional-cpu-model.md) records dependency and packaging details.
 
@@ -119,7 +119,7 @@ Echo uses MLX Audio on macOS 14+. **Set up voice** downloads a revision-pinned L
 
 ## Build the optional speech runtime manually
 
-Source builds of the private llama.cpp worker are available for Windows x64 and Linux x64, including WSL2. On Windows, use CMake and Visual Studio C++ Build Tools (x64). Apple Silicon installs the MLX checkpoint through the same command using its configured Imprint Python. [ADR 0044](adr/0044-native-desktop-voice-platforms.md)
+Source builds of the private llama.cpp worker are available for Windows x64 and Linux x64, including WSL2. On Windows, use CMake and Visual Studio C++ Build Tools (x64). Apple Silicon installs the MLX checkpoint through the same command using its configured Istaryo Python. [ADR 0044](adr/0044-native-desktop-voice-platforms.md)
 
 There is no PyTorch dependency and no implicit model download on Start conversation. For a Windows or Linux source build, install a C++ compiler and CMake. From the repository root run:
 
@@ -129,46 +129,46 @@ There is no PyTorch dependency and no implicit model download on Start conversat
 ```
 
 For example, in a Visual Studio Developer PowerShell (substitute the Python
-executable from your Imprint installation):
+executable from your Istaryo installation):
 
 ```powershell
 & 'C:\path\to\Imprint\.venv\Scripts\python.exe' -m imprint.voice_runtime --runtime-dir "$env:LOCALAPPDATA\Imprint\voice" --jobs 4
-imprint config set voice.runtime_dir "$env:LOCALAPPDATA\Imprint\voice"
+istaryo config set voice.runtime_dir "$env:LOCALAPPDATA\Imprint\voice"
 ```
 
 On macOS, use the installation's native Python and a private cache directory:
 
 ```bash
 /path/to/imprint/.venv/bin/python -m imprint.voice_runtime --runtime-dir "$HOME/Library/Caches/Imprint/voice" --jobs 4
-imprint config set voice.runtime_dir "$HOME/Library/Caches/Imprint/voice"
+istaryo config set voice.runtime_dir "$HOME/Library/Caches/Imprint/voice"
 ```
 
 `--cmake /path/to/cmake` selects an explicit CMake binary. The command reuses the
 verified 1.07 GB Q4 weights from the offline experiment, downloads a hash-pinned
-source archive, applies Imprint's private-worker patch and builds a static native
+source archive, applies Istaryo's private-worker patch and builds a static native
 speech server in a per-platform directory. It handles Windows `.exe`/Release
 output. Source patches always use UTF-8.
 Compiler/system-library requirements are local build dependencies,
-not additions to Imprint's base Python profile. The source/build cache can be
+not additions to Istaryo's base Python profile. The source/build cache can be
 several hundred MB. Notices remain in that cache. Model licensing remains Liquid
 AI's custom LFM Open License v1.0; this is not a claim of OSI-approved licensing.
 
 The source is pinned to `tdakhran/llama.cpp` commit
 `ec9d1fdd9cc18643c5e161b65b8053f6f6f34a4b`, the LFM audio integration linked by
 the [upstream integration PR](https://github.com/ggml-org/llama.cpp/pull/18641).
-Its streaming protocol differs from the older bundled executable. Imprint does
+Its streaming protocol differs from the older bundled executable. Istaryo does
 **not** launch that unmodified bundled HTTP server for browser sessions.
 
 Configure the API's runtime directory and rebuild the UI:
 
 ```bash
-imprint config set voice.runtime_dir /path/to/private/lfm-audio
+istaryo config set voice.runtime_dir /path/to/private/lfm-audio
 cd imprint/ui
 npm ci
 npm run build
 ```
 
-Restart Imprint's API/desktop shell, open **Voice**, and click **Start conversation**.
+Restart Istaryo's API/desktop shell, open **Voice**, and click **Start conversation**.
 For a disposable development session, set `IMPRINT_VOICE_RUNTIME_DIR` on the API
 process instead of changing saved configuration. The first conversation starts
 with typed questions; **Enable microphone** turns the microphone on and remembers
@@ -224,12 +224,12 @@ Speaker list.
   consent because the enclosing app lacks microphone purpose text. Reinstalling
   the same package does not fix it; a corrected installer is required
   ([ADR 0075](adr/0075-microphone-purpose-in-the-macos-installer-wrapper.md)). If access was
-  denied, use **Open microphone settings**, allow Imprint under **Privacy &
-  Security → Microphone**, then **Quit** and reopen Imprint; closing the
+  denied, use **Open microphone settings**, allow Istaryo under **Privacy &
+  Security → Microphone**, then **Quit** and reopen Istaryo; closing the
   dashboard only hides it. macOS asks again after each update, because each
   release has a new ad-hoc signature ([ADR 0055](adr/0055-ad-hoc-signed-macos-desktop-bundle.md)).
   A restriction set by a device policy needs your administrator.
-- **Windows:** Imprint reads the desktop microphone privacy setting; Windows has
+- **Windows:** Istaryo reads the desktop microphone privacy setting; Windows has
   no per-app prompt for desktop apps. **Open microphone settings** opens
   **Privacy & security → Microphone**; turn on **Microphone access** and **Let
   desktop apps access your microphone**, then try again.
@@ -307,7 +307,7 @@ finished answer aloud once more.
 **Echo can ask you back**
 ([ADR 0159](adr/0159-a-reply-can-ask-the-user-and-wait-for-the-answer.md)). When a question is ambiguous, the
 reasoning model may call `ask_user`: Echo says the question with its choices
-("You can say Imprint or Billing, or something else.") and shows it with a
+("You can say Istaryo or Billing, or something else.") and shows it with a
 button per choice. While it waits, the next thing you say or type, or the
 choice you tap, is the answer, not a new question; it shows on the question.
 Noise, Echo hearing itself (the question included) and a spoken "stop" behave
@@ -344,7 +344,7 @@ Every completed reply joins the bounded conversation history, whether or not it
 was played to the end; a reply stopped or failed partway joins it as far as it
 got, as in Chat.
 
-**The conversation outlives its window.** It belongs to Imprint's local service,
+**The conversation outlives its window.** It belongs to Istaryo's local service,
 not to the page: hiding, minimizing or folding Echo, closing it, floating it
 from the Voice page or a dropped connection releases the microphone and lets go
 of the conversation, and the reply goes on, its text kept and its speech
@@ -377,7 +377,7 @@ Echo saves each conversation in **Chat history**, as text on this device
 - **What is not.** Audio, the "Hey Echo" checks, noise, Echo hearing itself, a
   spoken "stop", and answers played again.
 - **Where.** Chat history lives in the workspace's database on this device. It is
-  not synced to paired devices, and Imprint does not learn memories from it.
+  not synced to paired devices, and Istaryo does not learn memories from it.
   Delete a chat on the Chat page; if Echo is still talking, the rest of that
   conversation is not saved.
 
@@ -424,7 +424,7 @@ computer runs on battery. The choice is kept by this desktop profile only: it
 is not a setting, a memory or synced data, and another device never starts
 listening because of it.
 
-**When it hears you.** Echo appears (beside the Imprint button while the
+**When it hears you.** Echo appears (beside the Istaryo button while the
 dashboard is hidden) without taking focus from the app you are in, the button
 pulses once, and the rest of your sentence becomes Echo's first question, shown
 in its transcript. That conversation is hands-free with the microphone on,
@@ -437,20 +437,20 @@ goodbye ends the conversation once the reply is answered. Click or type in Echo
 during it, and it stays an ordinary conversation.
 
 **While it listens.** A hidden window holds the microphone. Whenever it
-exists, the Imprint button shows a small dot at its lower left (hollow when
+exists, the Istaryo button shows a small dot at its lower left (hollow when
 paused, amber when it can't use the microphone), the dashboard's top bar shows
 **Listening for “Hey Echo”** with **1 hour** (pause) and **Off**, and the tray's
 tooltip and menu say so; the tray, the button's right-click menu and Companion
 settings also pause, resume and turn it off. The operating system's own
 microphone indicator stays on the whole time (on macOS the menu-bar dot and
-Control Center list Imprint; on Windows the notification area's microphone
+Control Center list Istaryo; on Windows the notification area's microphone
 icon). Listening pauses by itself during meeting recordings, while an Echo
 conversation has the microphone, while the screen is locked or the computer
 sleeps, and when macOS reports a critical temperature.
 
 **What leaves the window, and what is kept.** Silence never leaves the
 listener. For each burst of speech, only its first two seconds go over the
-loopback connection to Imprint's local service, where a low-priority helper
+loopback connection to Istaryo's local service, where a low-priority helper
 checks them with Silero voice detection and the speech model and answers yes or
 no. Nothing is written to disk or logged, and the words of anything that was not
 “Hey Echo” are never returned or kept. After a wake, the rest of that sentence
@@ -470,7 +470,7 @@ while listening and exits when listening stops.
 as “Hey, Eggo waffles”, and so can a video or a call participant saying it;
 use **1 hour** during calls you are not recording. A Bluetooth headset chosen
 as the microphone (AirPods included) switches to its lower-quality hands-free
-mode for as long as Imprint listens; choose the built-in microphone in
+mode for as long as Istaryo listens; choose the built-in microphone in
 Companion settings to avoid that. There is no sound when Echo wakes yet. The
 numbers above come from synthetic speech; real voices and rooms are not yet
 measured.
@@ -479,7 +479,7 @@ records the design, the alternatives measured and its limits.
 
 ## Floating companion and 3D asset
 
-The **Floating Echo** switch in Imprint's top bar opens or closes the companion
+The **Floating Echo** switch in Istaryo's top bar opens or closes the companion
 from any dashboard page, following manual close and error events. Off destroys
 the renderer and releases its microphone/session; on never enables the mic
 automatically. **Float Echo** can also open it. The face floats directly over the
@@ -569,14 +569,14 @@ No camera, face tracking, external avatar service or NVIDIA Audio2Face is needed
 [ADR 0048](adr/0048-anime-echo-and-desktop-recovery.md) records the design and controls; [ADR 0054](adr/0054-echo-looks-declare-their-motion.md) the looks' motion and pointer follow; [ADR 0097](adr/0097-echo-looks-fire-like-synapses.md) the synaptic networks; [ADR 0098](adr/0098-head-surfaces-take-light-and-generated-parts-glow.md) how the looks are lit; and [ADR 0103](adr/0103-echo-has-a-generated-eye-with-shared-morph-controls.md) the generated eye and shared morph controls.
 
 Closing or minimizing the dashboard hides it to the tray and leaves a small
-transparent floating Imprint icon. Drag it anywhere, click it to restore the
-dashboard, or right-click for **Show Echo** and **Quit Imprint**. Explicit Quit
+transparent floating Istaryo icon. Drag it anywhere, click it to restore the
+dashboard, or right-click for **Show Echo** and **Quit Istaryo**. Explicit Quit
 retains the existing owned-service shutdown policy. On Mac the menu-bar tray
 image is two-thirds of its previous size. The compact companion fits its viewport
 without a page scrollbar; long transcript text is bounded and full setup details
 remain on the Voice page.
 
-While the dashboard is closed, hidden or minimized, Imprint shows a floating
+While the dashboard is closed, hidden or minimized, Istaryo shows a floating
 button, the orb. Dragging it moves it; a click fans out **Dashboard**, **Echo**
 and **Record** toward the side of the screen with room; a double-click opens the
 dashboard; right-click (or a long press on touch) shows a menu with Quit. An open
@@ -622,7 +622,7 @@ the distinction between the raster concept and the real mesh/particle asset.
 
 ## Local boundaries and lifecycle
 
-The browser connects only to Imprint's API. HTTP session creation and WebSocket
+The browser connects only to Istaryo's API. HTTP session creation and WebSocket
 upgrade both validate the real loopback peer, Host and exact same-origin Origin;
 the WebSocket has its own checks because HTTP middleware does not cover it. A
 single-use capability expires in 30 seconds, is bound to origin/workspace/engine,

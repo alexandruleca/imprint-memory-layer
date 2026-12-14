@@ -23,8 +23,8 @@ Both Home and the Needs-you tab offer **Retry** after a failed request or a 30-s
 - **Dismiss all N** is one call too, also when the list holds comments from other workspaces.
   It says **Dismissed N entries** only when that call worked; otherwise it shows the error and the entries stay.
 - A **Workspace to approve** entry is an agent's `use_workspace` for a project folder this device has not approved for that workspace ([ADR 0386](../adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)).
-  It names the folder, the workspace and the client that asked; **Approve** does what `imprint workspace use` does in the folder, **Approve and share** when other workspaces' roots cover it.
-  **Decline**, or **×**, forgets the request and changes nothing; running `imprint workspace use` in the folder clears it too.
+  It names the folder, the workspace and the client that asked; **Approve** does what `istaryo workspace use` does in the folder, **Approve and share** when other workspaces' roots cover it.
+  **Decline**, or **×**, forgets the request and changes nothing; running `istaryo workspace use` in the folder clears it too.
   Requests are this device's own and are listed whatever workspace is on show.
 - A **Mend digest** sums up one ended day of this device's Mend log: its mendings, repairs performed or refused, its first entries and the Tasks Mend filed ([ADR 0315](../adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md)).
   Its title and **Open the Mend log** open the [Mend](mend.md) tab in the advanced dashboard; dismissing it reads it, and it does not come back.

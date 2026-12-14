@@ -5,18 +5,18 @@ description: Configure the shared optional Qwen3.5 helper for tags, session summ
 
 The default optional helper is [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B), Apache-2.0, using [Unsloth's Q4_K_M GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF). Text-only inference needs no vision projector. Its 2.74 GB file is pinned to revision `e87f176479d0855a907a41277aca2f8ee7a09523` with a source-controlled SHA256. First use needs internet; subsequent inference uses local files. Custom GGUF repositories retain their configured downloads and should be pinned/verified by their operator.
 
-Embeddings, ordinary search and explicit MCP stores do not require this helper. LLM tagging and session summaries remain opt-in, and their prompts are redacted before any provider sees them ([secret redaction](redaction.md#text-sent-to-models)). The dashboard loads the model only when chat is invoked. On Apple Silicon the helper runs on MLX with a pinned Qwen3.5-4B Safetensors checkpoint. Windows and Linux run the pinned GGUF through llama.cpp. The first local chat downloads the configured model and shows progress. Run `imprint bootstrap --non-interactive` to repair a failed runtime import. [ADR 0404](adr/0404-apple-silicon-models-run-on-mlx.md)
+Embeddings, ordinary search and explicit MCP stores do not require this helper. LLM tagging and session summaries remain opt-in, and their prompts are redacted before any provider sees them ([secret redaction](redaction.md#text-sent-to-models)). The dashboard loads the model only when chat is invoked. On Apple Silicon the helper runs on MLX with a pinned Qwen3.5-4B Safetensors checkpoint. Windows and Linux run the pinned GGUF through llama.cpp. The first local chat downloads the configured model and shows progress. Run `istaryo bootstrap --non-interactive` to repair a failed runtime import. [ADR 0404](adr/0404-apple-silicon-models-run-on-mlx.md)
 
 
 ## Enable the roles you want
 
 ```bash
-imprint config set chat.provider local
-imprint config set tagger.llm_provider local
-imprint config set tagger.llm true
-imprint config set summarizer.provider local
-imprint config set summarizer.enabled true
-imprint config set recall.llm true          # uses tagger.llm_provider when it is local
+istaryo config set chat.provider local
+istaryo config set tagger.llm_provider local
+istaryo config set tagger.llm true
+istaryo config set summarizer.provider local
+istaryo config set summarizer.enabled true
+istaryo config set recall.llm true          # uses tagger.llm_provider when it is local
 ```
 
 To replace previously persisted helper choices, set both `chat.model_repo` and `tagger.local.model_repo` to `unsloth/Qwen3.5-4B-GGUF`, both `chat.model_file` and `tagger.local.model_file` to `Qwen3.5-4B-Q4_K_M.gguf`, and both context settings (`chat.n_ctx`, `tagger.local.n_ctx`) to `8192`. Reset any explicit `chat.model_path` / `tagger.local.model_path` override if you want managed downloads. Existing user choices are preserved until explicitly changed. Restart processes after editing settings.
@@ -36,9 +36,9 @@ On Apple Silicon, use an absolute Safetensors model directory for `chat.model_pa
 Only chat changes: tagging, summaries and recall keep `tagger.local.*`. The next chat loads the new model and lets the previous one go unless the tagger uses the same file.
 
 ```bash
-imprint config set chat.local_model qwen3.5-35b-a3b
-imprint config set chat.local_model bartowski/Qwen3-14B-GGUF/Qwen3-14B-Q4_K_M.gguf
-imprint config reset chat.local_model
+istaryo config set chat.local_model qwen3.5-35b-a3b
+istaryo config set chat.local_model bartowski/Qwen3-14B-GGUF/Qwen3-14B-Q4_K_M.gguf
+istaryo config reset chat.local_model
 ```
 
 ## Bounded generation
@@ -87,7 +87,7 @@ Chat and Echo's chat route keep the whole conversation available to the model in
 ## Large chat questions and evidence
 
 `chat.analysis_workers` defaults to **2**. Change it under **Settings → Chat →
-Sequential analysis workers**, with the CLI (`imprint config set
+Sequential analysis workers**, with the CLI (`istaryo config set
 chat.analysis_workers 3`), or through `IMPRINT_CHAT_ANALYSIS_WORKERS`. Values
 **1–8** select logical workers, always run **one at a time**. **0 / Off** disables
 section analysis and restores the 4,000-character tool-result clipping policy;

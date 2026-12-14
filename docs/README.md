@@ -1,17 +1,18 @@
 ---
 title: Engineering documentation
-description: How Imprint works, how to use, build and operate it, and the decisions and evidence behind it.
+description: How Istaryo works, how to use, build and operate it, and the decisions and evidence behind it.
 ---
 
 This directory is the engineering source of truth. The documentation website reads it through `site/src/content/docs`, which is a symlink to this directory. Keep YAML front matter on new Markdown pages so the site can build them. Repository-relative documentation links remain readable on GitHub; the site maps them to Starlight routes (including custom slugs) and repository source links at build time.
 
-## How Imprint works
+## How Istaryo works
 
+**Istaryo Imprint** is the memory engine behind search, recall, ingest, learn, snapshots and restore; later mentions on a page may say Imprint for that engine alone.
 Start with the [architecture overview](architecture.md), then the subsystems: [indexing and retrieval](indexing-retrieval.md), [verifiable source memory](source-memory.md), [chunking](chunking.md), [tagging](tagging.md), [embeddings](embeddings.md), [workspaces](workspaces.md) (including [multi-project source links and the unassigned conversation inbox](workspaces.md#associate-one-source-with-several-projects)), the [queue](queue.md), [sync](sync.md), [devices and portable project paths](devices.md), [secret redaction](redaction.md), [skills and personas](skills.md) and [the Board](tasks.md).
 
 ## Using it
 
-[Installation](installation.md), the [dashboard](dashboard.md), [Artifacts](artifacts.md) that agents publish for you to look at, with [Comments](artifacts.md#comments) for you and the agents and [Public links](artifacts.md#public-links) for people without Imprint (and the [Public link channels](public-link-channels.md) behind [Presentations](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md), the [Demos](adr/0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) saved from them, and visitor Comments), [MCP tools](mcp.md), the [HTTP API](api.md), [client integrations](integrations.md), [configuration](configuration.md) and [local helper models](local-models.md). Audio files: [multilingual audio ingestion](audio-ingestion.md), with local Romanian/English transcription, timestamped source reading and queued imports. Voice: the [Echo voice companion](live-voice.md), a floating hologram with push-to-talk, optional hands-free listening, streamed local speech and the local chat model. Experimental browser capture: the [Chrome extension](browser-extension.md).
+[Installation](installation.md), the [dashboard](dashboard.md), [Artifacts](artifacts.md) that agents publish for you to look at, with [Comments](artifacts.md#comments) for you and the agents and [Public links](artifacts.md#public-links) for people without Istaryo (and the [Public link channels](public-link-channels.md) behind [Presentations](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md), the [Demos](adr/0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) saved from them, and visitor Comments), [MCP tools](mcp.md), the [HTTP API](api.md), [client integrations](integrations.md), [configuration](configuration.md) and [local helper models](local-models.md). Audio files: [multilingual audio ingestion](audio-ingestion.md), with local Romanian/English transcription, timestamped source reading and queued imports. Voice: the [Echo voice companion](live-voice.md), a floating hologram with push-to-talk, optional hands-free listening, streamed local speech and the local chat model. Experimental browser capture: the [Chrome extension](browser-extension.md).
 
 ## Building and operating
 
@@ -21,7 +22,7 @@ Start with the [architecture overview](architecture.md), then the subsystems: [i
 
 [Platform validation](platform-validation.md) records what was executed, on which platform, and what remains unverified. The measurements behind retrieval and model choices are in the [benchmark assessment and methodology](benchmarks.md), [local model selection](local-model-selection.md) and [context budgets and cost experiments](context-budgets.md).
 
-The 2026-12 evaluation scores production readiness in a [scorecard](evaluation/scorecard.md), from the [engineering baseline](evaluation/baseline.md), the [memory lifecycle evaluation](evaluation/memory-lifecycle.md) at up to 100,000 memories, an [agent pilot](evaluation/agent-pilot.md) with and without Imprint, and [reliability under faults](evaluation/reliability.md); its [log](evaluation/log.md) records every run.
+The 2026-12 evaluation scores production readiness in a [scorecard](evaluation/scorecard.md), from the [engineering baseline](evaluation/baseline.md), the [memory lifecycle evaluation](evaluation/memory-lifecycle.md) at up to 100,000 memories, an [agent pilot](evaluation/agent-pilot.md) with and without Istaryo, and [reliability under faults](evaluation/reliability.md); its [log](evaluation/log.md) records every run.
 
 ## Research and experiments
 

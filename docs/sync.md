@@ -1,6 +1,6 @@
 ---
 title: Peer Sync & Visualization
-description: Sync one Imprint workspace between two machines through a WebSocket relay — one share code, end-to-end encrypted (SPAKE2 + AES-GCM), device approval, receive-only joins unless you choose to send, deduplicated import of precomputed vectors.
+description: Sync one Istaryo workspace between two machines through a WebSocket relay — one share code, end-to-end encrypted (SPAKE2 + AES-GCM), device approval, receive-only joins unless you choose to send, deduplicated import of precomputed vectors.
 ---
 ## Device provenance
 
@@ -8,9 +8,9 @@ Memory and graph origins survive sync; imported paths are references until mappe
 
 ## Peer Sync
 
-Live sync copies one workspace between two machines through a relay that only pairs them by room and forwards frames. The serving machine prints a one-time share code; the other machine passes it to `imprint sync`. Sessions are end-to-end encrypted with the code's secret part, so the relay — including the default public one — never sees it, the devices or the memories. Joining only receives unless you add `--two-way` or `--send-only`, and then you see which machine gets your workspace and confirm before anything is sent.
+Live sync copies one workspace between two machines through a relay that only pairs them by room and forwards frames. The serving machine prints a one-time share code; the other machine passes it to `istaryo sync`. Sessions are end-to-end encrypted with the code's secret part, so the relay — including the default public one — never sees it, the devices or the memories. Joining only receives unless you add `--two-way` or `--send-only`, and then you see which machine gets your workspace and confirm before anything is sent.
 
-There is one implementation, [`imprint/sync_ws.py`](../imprint/sync_ws.py) (async-generator sessions that yield events). The CLI renders them in a terminal ([`imprint/cli_sync.py`](../imprint/cli_sync.py); `imprint sync` is a thin Go wrapper that runs it), and the dashboard streams the same events over SSE. The relay itself is Go ([`cmd/relay.go`](../cmd/relay.go)). See [ADR 0018](adr/0018-single-sync-implementation-and-end-to-end-encryption.md).
+There is one implementation, [`imprint/sync_ws.py`](../imprint/sync_ws.py) (async-generator sessions that yield events). The CLI renders them in a terminal ([`imprint/cli_sync.py`](../imprint/cli_sync.py); `istaryo sync` is a thin Go wrapper that runs it), and the dashboard streams the same events over SSE. The relay itself is Go ([`cmd/relay.go`](../cmd/relay.go)). See [ADR 0018](adr/0018-single-sync-implementation-and-end-to-end-encryption.md).
 
 ```mermaid
 sequenceDiagram
@@ -19,9 +19,9 @@ sequenceDiagram
     participant B as Machine B (joining)
 
     A->>R: connect (room=7f3a9c21, role=provider)
-    Note over A: imprint sync serve [--workspace W] [--send-only or --receive-only]<br/>share code 7f3a9c21-PIN, workspace and mode shown on screen
+    Note over A: istaryo sync serve [--workspace W] [--send-only or --receive-only]<br/>share code 7f3a9c21-PIN, workspace and mode shown on screen
     B->>R: connect (room=7f3a9c21, role=consumer)
-    Note over B: imprint sync 7f3a9c21-PIN [--workspace W] [--two-way or --send-only]
+    Note over B: istaryo sync 7f3a9c21-PIN [--workspace W] [--two-way or --send-only]
 
     B->>R: PAKE (SPAKE2 message bound to the room)
     R->>A: forward
@@ -57,10 +57,10 @@ Each room pairs one provider and one consumer. Frames sent before the other peer
 
 Each relay process accepts up to 128 rooms and 256 WebSocket connections, at most 64 of them from one client address.
 Behind a reverse proxy every connection comes from the proxy's address, so without more, the proxy's clients share one address's limits: 64 connections and 4 MiB of waiting data for all of them.
-`imprint relay --trusted-proxy <ranges>` (addresses or CIDR ranges, comma-separated) counts a connection from those addresses under the client its `X-Forwarded-For` names: the right-most address there that is not itself a trusted proxy.
+`istaryo relay --trusted-proxy <ranges>` (addresses or CIDR ranges, comma-separated) counts a connection from those addresses under the client its `X-Forwarded-For` names: the right-most address there that is not itself a trusted proxy.
 Trust only addresses that nothing but your proxies can connect from. When a CDN sits in front of your proxy, the proxy must trust the CDN's forwarded header and the relay must list the CDN's ranges too; [`docker-compose.relay.yml`](../docker-compose.relay.yml) trusts the private ranges of its overlay network, where only Traefik reaches the relay.
 From any other address the header is ignored.
-When the proxy in front of the relay cannot trust the CDN, for instance because other services share it, and the CDN is Cloudflare, `imprint relay --cloudflare <ranges>` (comma-separated, or `@FILE` with one range per line and `#` comments) counts a client the trusted proxies name at one of Cloudflare's ranges under the `CF-Connecting-IP` Cloudflare set ([ADR 0420](adr/0420-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md)).
+When the proxy in front of the relay cannot trust the CDN, for instance because other services share it, and the CDN is Cloudflare, `istaryo relay --cloudflare <ranges>` (comma-separated, or `@FILE` with one range per line and `#` comments) counts a client the trusted proxies name at one of Cloudflare's ranges under the `CF-Connecting-IP` Cloudflare set ([ADR 0420](adr/0420-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md)).
 From any other address that header is ignored too, so a visitor who reaches the server directly cannot name another address; refresh the file from https://www.cloudflare.com/ips/ when Cloudflare changes its ranges.
 A waiting room can hold up to 64 messages or 1 MiB. Up to 32 MiB is held across all rooms in a shared pool, with at most 4 MiB from one client address, and each room may always keep 16 KiB for its handshake outside those shared caps.
 A paired room passes each message on as it arrives, in 64 KiB pieces, so a connection holds one piece rather than the message (up to 80 MiB); each piece read or written re-arms a two-minute deadline, and a message the relay stops partway, too large or stalled, never reaches the other peer as a whole message.
@@ -69,7 +69,7 @@ HTTP headers have a ten-second deadline, and idle HTTP keep-alive connections cl
 
 Only WebSocket requests reach rooms, so protocol errors go to sync clients alone; a browser on any address of the relay gets a static page that explains it ([`cmd/relay.html`](../cmd/relay.html), 404 off the root). The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner: Google Analytics loads only after a visitor accepts, then reports page views as `/` or `/not-found`, never the address itself, since a path may carry a share code; `--privacy-url https://…` gives the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)). `GET /health` returns `{"status","version","rooms","sessions","since"}`: open rooms, rooms both peers joined since the relay started (paired devices reconnect about once a minute, and each reconnect counts), and that start time. Counters live in memory and reset on restart. Any origin may read it, so the website can show the public relay's status.
 
-`imprint relay --public-links <share host>` also serves Public links at `https://<id>.<share host>/` ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)), and `/health` then adds `"public_links": "<share host>"`.
+`istaryo relay --public-links <share host>` also serves Public links at `https://<id>.<share host>/` ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)), and `/health` then adds `"public_links": "<share host>"`.
 It also needs to know who may share through it ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)), and refuses to start with neither of these:
 
 - `--public-links-tokens <file>` lets only devices holding a token the file lists connect to `/_share`. Each line is `<label> <token>`: the label names the person, the token is at least 32 base64url characters, and lines starting with `#` are comments. A device sends its token as `Authorization: Bearer <token>`; without a listed one the upgrade gets 401 and no WebSocket. The relay compares tokens in constant time, keeps only their SHA-256, and logs labels, never tokens. It reads the file again when it changes, at each `/_share` upgrade and every 10 seconds, once it has not changed for 2 seconds (a file rewritten in place is empty for a moment), and then closes the connections made with a token the file no longer lists. A malformed line is logged by its line number and skipped; a file that cannot be read keeps the tokens last read, while one that cannot be read at start stops the relay.
@@ -81,7 +81,7 @@ A device sends its token only to the relay its `share.token` names, as `<relay h
 
 `--public-links-block <file>` takes links down ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)).
 The file lists link ids, the first label of a link's address, one per line and optionally followed by `# note`; `<id>-p`, its page's label, names the same link, and lines starting with `#` are comments.
-A listed link's `GET /bundle` answers 410 with `Imprint-Share-Ended: taken-down`, and the viewer says the relay's operator took it down and clears the page's origin as for any 410; no device is asked for it, and its visitors' running requests are cut.
+A listed link's `GET /bundle` answers 410 with `Istaryo-Share-Ended: taken-down`, and the viewer says the relay's operator took it down and clears the page's origin as for any 410; no device is asked for it, and its visitors' running requests are cut.
 The relay still remembers which device announced the link, so removing the id brings the link back at once, for as long as it has left.
 The relay reads the file again when it changes, at each `/bundle` request and every 10 seconds, once it has not changed for 2 seconds (a list rewritten in place is empty for a moment, and reading it then would lift every takedown); a malformed line is logged by its line number and skipped, a file that cannot be read keeps the ids last read, and one that cannot be read at start stops the relay.
 The share host takes the form devices accept: a DNS name of at least two labels, or `localhost`, with an optional port; links use `http` only under `localhost`, where browsers treat plain HTTP as secure.
@@ -115,10 +115,10 @@ A newcomer to a role whose holder answers is still refused with 1008, so nobody 
 It closes every client socket with 1012 "service restart", forwarded ones included, and ends once they have all closed or after 10 seconds; a second signal ends it at once.
 A client that arrives meanwhile gets 1012 on a WebSocket and 503 with `Retry-After` on any other request.
 After a 1012, and only then, a paired device's sync worker, a live link and the share provider connect again within 0 to 5 seconds, at random so they do not all arrive together, instead of after their usual wait; any other close keeps it, so a relay that keeps failing is not hammered.
-A paired sync cut by the close resumes from the chunks the other device already acknowledged (below), while a one-shot `imprint sync <code>` session has to be started again.
+A paired sync cut by the close resumes from the chunks the other device already acknowledged (below), while a one-shot `istaryo sync <code>` session has to be started again.
 Devices of earlier releases treat 1012 as any other close and come back at their usual pace.
 
-**Several instances act as one** with `imprint relay --peers <dns name> --peer-secret <file>` ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
+**Several instances act as one** with `istaryo relay --peers <dns name> --peer-secret <file>` ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
 The DNS name lists every instance, such as `tasks.<service>` on Docker Swarm or a headless Service on Kubernetes; each instance resolves it every 10 seconds, finds itself among the addresses, and asks the others whether they are there and draining.
 Instances talk to each other on `--peer-port` (8431 by default), which must differ from `--port` and which no proxy should reach.
 It listens on every network the instance joins, so those networks belong to the relay instances and their proxy alone; at most 32 connections may be proving themselves at once, 4 from one address, and one whose first bytes take more than 2 seconds is closed.
@@ -137,7 +137,7 @@ Every instance must read the same share tokens and block list, since each checks
 **What transfers** (from the selected workspace only):
 
 - Qdrant points — content, metadata **and the stored vector**, streamed in batches. Each record carries the sender's `embedding_identity`. The importer keeps the vector only when that identity is its own. A new memory from a device on another embedding profile, such as an Apple Silicon device on MLX, is embedded on arrival from its content (see [embedding profile compatibility](#embedding-profile-compatibility)). Imports dedup by the record's logical ID.
-- Tags follow the latest retag. A memory the receiver already has keeps its content and vector, but takes the sender's tags, type and LLM-tagged flag when they were set more recently (`tagged_at`, stamped by `imprint retag` and background LLM tagging). So a memory created on one machine and retagged on the other gets the new tags on both. Ties keep the local tags. A retag always stamps past the tags it replaced, so the order holds even when the devices' clocks disagree. Memories retagged before this existed carry no stamp and stay as they are until their next retag ([ADR 0051](adr/0051-synced-tags-follow-the-latest-retag.md)).
+- Tags follow the latest retag. A memory the receiver already has keeps its content and vector, but takes the sender's tags, type and LLM-tagged flag when they were set more recently (`tagged_at`, stamped by `istaryo retag` and background LLM tagging). So a memory created on one machine and retagged on the other gets the new tags on both. Ties keep the local tags. A retag always stamps past the tags it replaced, so the order holds even when the devices' clocks disagree. Memories retagged before this existed carry no stamp and stay as they are until their next retag ([ADR 0051](adr/0051-synced-tags-follow-the-latest-retag.md)).
 - Complete redacted source snapshots and character-span manifests, as bounded compressed checksummed frames after the point batches. Only complete validated transfers publish. Newer source update times win for heads; points still merge without deletions. Purge exclusions and project placement apply: a source a purge excluded is neither offered nor sent, even while an interrupted purge has left its snapshot here. Snapshot bundles include `source-snapshots.jsonl`. See [source memory](source-memory.md) for version compatibility and clock-skew limits.
 - Knowledge graph facts are streamed in batches and deduplicated by `(subject, predicate, object, valid_from)`. An open copy cannot reopen an ended fact. Capable paired devices propagate the latest end time. A pair with an older release exchanges missing facts by key until both devices support updating end times ([ADR 0350](adr/0350-fact-ends-sync-between-capable-peers.md)).
 - Project placement rules (moves), with when each last changed and moves back as removed rules, to a peer that offers them. The receiver takes a rule newer than its own and moves its own copies of the memories it governs, as a move made there; when a job holds the queue, an `apply-placements` job does it next. Rules stream before memories, so memories that follow are placed by them ([ADR 0134](adr/0134-placement-rules-and-organize-proposals-sync.md)).
@@ -145,7 +145,7 @@ Every instance must read the same share tokens and block list, since each checks
 - Memories that wait for LLM tagging, to a peer that offers them: the receiver marks those it has not classified as waiting too, so a device that runs LLM tagging tags them, and their tags come back like any classification. Each sync also says whether the device runs LLM tagging; with `tagger.llm` off and `tagger.peer` on (the default), a device paired with one that tags marks its new memories for it and never loads a tagging model itself ([ADR 0138](adr/0138-memories-that-wait-for-llm-tagging-travel-to-a-paired-device-that-tags.md)).
 - **Not** transferred: other workspaces, the WAL, config, the trust list, workspace roots and purge exclusions.
 - Moved memories travel with their origin project, and each device computes IDs from its own placement. A peer on an older version gets no rules and keeps its own layout; copies dedupe instead of undoing a move ([ADR 0036](adr/0036-move-memories-between-projects.md)).
-- Imported records are evidence, not authority: `imprint refresh-urls` (and the MCP refresh) re-fetch only URLs this device recorded, never URLs that arrived through sync.
+- Imported records are evidence, not authority: `istaryo refresh-urls` (and the MCP refresh) re-fetch only URLs this device recorded, never URLs that arrived through sync.
 
 ### Core memories
 
@@ -166,7 +166,7 @@ Skills and personas ([ADR 0168](adr/0168-skills-and-personas-are-kept-once-and-s
 
 An item whose origin is missing or unknown here is kept with the origin `agent`, not as yours ([ADR 0381](adr/0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md)).
 
-A workspace's [Board](tasks.md) travels with that workspace between paired devices, as the extra dataset `tasks`, sent only to a peer whose handshake offers it ([ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md)). Its manifest lists the Board's events, which never change and merge by union; each claim's latest lease renewal; the workspace's settings, such as what agents take unasked, where the newest change wins; and the comments you have read. Arriving text is redacted again, a deleted Task's events lose their content on every device, and two Tasks given the same id are told apart the same way everywhere ([ADR 0218](adr/0218-imprint-renames-a-task-whose-id-another-device-gave-out.md)). Agents' names and what each agent session has read stay on its device. A one-shot `imprint sync` session and snapshot files do not carry the Board.
+A workspace's [Board](tasks.md) travels with that workspace between paired devices, as the extra dataset `tasks`, sent only to a peer whose handshake offers it ([ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md)). Its manifest lists the Board's events, which never change and merge by union; each claim's latest lease renewal; the workspace's settings, such as what agents take unasked, where the newest change wins; and the comments you have read. Arriving text is redacted again, a deleted Task's events lose their content on every device, and two Tasks given the same id are told apart the same way everywhere ([ADR 0218](adr/0218-imprint-renames-a-task-whose-id-another-device-gave-out.md)). Agents' names and what each agent session has read stay on its device. A one-shot `istaryo sync` session and snapshot files do not carry the Board.
 
 A workspace's Artifacts travel with it too, as the extra dataset `artifacts`, while **`artifacts.sync`** is on, as it is by default, at both ends ([ADR 0408](adr/0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md)). Its manifest lists each Artifact event and each file a kept Version needs, with how many bytes of it the device holds. Events merge by union, as the Board's do, so Versions published at once on two devices both appear, with the same number, on both. A device sends the files the other device lacks and needs, and those of the new Versions it sends, end-to-end encrypted like the rest: at most 1 MiB of file bytes a stream, each stored and acknowledged before the next, into a partial file kept only once its size and SHA-256 match, so an interrupted transfer resumes where it stopped. No device asks for the files of a pruned Version or a deleted Artifact. A delete is an event and never expires: the Artifact and its files go on the other device, and one sync never deletes more than half of a workspace's Artifacts once that is 200 or more; a larger deletion is refused and reported like memories'. Two Artifacts given the same id on two devices are told apart as Tasks are. A device that turns `artifacts.sync` off keeps what it has and neither sends nor receives Artifacts; a one-shot session does not carry them.
 
@@ -181,11 +181,11 @@ The success note confirms when pairing has completed.
 
 ```bash
 # Device A: offer pairing for this workspace
-imprint sync serve --workspace team --remember
+istaryo sync serve --workspace team --remember
 # Device B: receive and send, after confirmation; workspace names may differ
-imprint sync <code> --workspace team-local --two-way --remember
+istaryo sync <code> --workspace team-local --two-way --remember
 # Keep this running on each device, or leave each dashboard/backend running
-imprint sync watch
+istaryo sync watch
 ```
 
 The backend reconnects through the same relay using a new, private pair capability,
@@ -219,7 +219,7 @@ nothing to change, and the last connection problem. While an attempt runs, the
 device shows what it is doing: waiting for the other device, comparing the
 workspaces, then sending, receiving or storing records, with how many of how
 many and a progress bar. Any process's worker keeps this on the pairing record,
-so the dashboard shows it whether the dashboard or `imprint sync watch` runs the
+so the dashboard shows it whether the dashboard or `istaryo sync watch` runs the
 sync. The Sync page has a tab each for paired devices, live sync and snapshots;
 the address keeps the open one (`/sync/#live`). Each device's actions
 menu (**⋯**) holds **Pause automatic sync**, which stops workspace transfers
@@ -227,18 +227,18 @@ from either side, **Resume automatic sync**, which needs no new code, **Forget
 on both devices…** and **Remove from this device…**. CLI equivalents:
 
 ```bash
-imprint sync peers
-imprint sync disable <pair-id>
-imprint sync enable <pair-id>
-imprint sync forget <pair-id>  # asks for confirmation; no implicit --yes
-imprint sync remove <pair-id>  # this device only, now; asks for confirmation
+istaryo sync peers
+istaryo sync disable <pair-id>
+istaryo sync enable <pair-id>
+istaryo sync forget <pair-id>  # asks for confirmation; no implicit --yes
+istaryo sync remove <pair-id>  # this device only, now; asks for confirmation
 ```
 
 **Forget on both devices…** requires confirmation and affects **all paired workspaces
 with that device**. It revokes automatic transfer locally and removes the device
 from the trust list earlier releases kept immediately. When both workers reconnect, an encrypted
 notification causes the other device to forget this one too. While it is offline,
-the interface says **remote removal pending**. Keep Imprint running on both to
+the interface says **remote removal pending**. Keep Istaryo running on both to
 finish; the relay does not store an offline revocation mailbox. A lost final
 acknowledgement may leave a pending notification rather than a false success.
 Existing memories remain on both machines; forgetting cannot retract knowledge
@@ -262,12 +262,12 @@ looks the same as this device being offline. Each of its attempts ends with
 have removed this pairing*, with the time of its last contact: after 30 seconds
 when it joins the room (the higher device id), after 10 minutes without an
 answer when it opens the room.
-**Paired devices** shows it as the last connection, and `imprint sync peers` as
+**Paired devices** shows it as the last connection, and `istaryo sync peers` as
 `last_error`. After 7 days without contact its **Paired devices** also
 highlights removal: remove the pairing there the same way. The protocol cannot
 tell a removed pairing from an offline device without that device answering,
 so the message names both. Stopping an attempt on purpose (pause, forget,
-remove, closing Imprint) records nothing. See
+remove, closing Istaryo) records nothing. See
 [ADR 0073](adr/0073-remove-a-pairing-from-one-device.md).
 
 Pause/forget control frames run before opening either index, so revocation also
@@ -282,7 +282,7 @@ The relay can correlate a stable opaque pair room but cannot read credentials,
 device names, workspace names or memories. Protocol-2 peers without this optional
 pairing extension can still perform one-time sync.
 
-Imprint checks the pairing database's integrity whenever it opens it and
+Istaryo checks the pairing database's integrity whenever it opens it and
 rebuilds its indexes when the check fails. Earlier Windows releases opened the
 file in text mode, and the C runtime then removed its last byte whenever that
 byte was 0x1A, which happened after about 26 automatic syncs. Sync stopped and
@@ -320,10 +320,10 @@ A sender on an older release ignores the refusal and keeps sending the memory, w
 
 | Deleted here by | Deleted on paired devices |
 | --- | --- |
-| You: the `delete` tool, deleting a recording, `imprint purge` | Yes, any memory; a deleted recording's folder too, where recordings sync |
+| You: the `delete` tool, deleting a recording, `istaryo purge` | Yes, any memory; a deleted recording's folder too, where recordings sync |
 | A newer version of a file, URL or inline source; an emptied file; a rewritten project profile | The chunks this device recorded; another device's chunks of its own version stay |
 | A file gone from disk (refresh) | No: its memories may still matter on the other device. This device keeps the file's snapshot for a while, marked missing; the mark does not travel ([ADR 0196](adr/0196-a-file-gone-from-disk-keeps-its-snapshot.md)) |
-| `imprint scrub` | No deletion record: the redacted version supersedes it as before, and no hash of the removed secret is kept |
+| `istaryo scrub` | No deletion record: the redacted version supersedes it as before, and no hash of the removed secret is kept |
 | Moves, wipes, removing a workspace | No: placement rules carry moves |
 
 One sync deletes at most half of a workspace (and at most 200 memories in a
@@ -340,7 +340,7 @@ While the dashboard server runs, it keeps a live link with each paired device it
 - **Which devices.** A link needs active, enabled pairs in both directions. A pair set to receive only or send only, a paused pair and a forgotten or removed one open none, and pausing, forgetting or removing closes a running link at once. Pausing one of several pairs keeps the link and hides that pair's workspace on both devices.
 - **What it carries.** A versioned hello naming each device's active, enabled pairs with the other, a new list when one is paused or resumed, requests that get an answer or a refusal within their timeout, and the device's Live report every 3 seconds while the other device watches. A report holds only the agents in workspaces of pairs both devices have on, in the direction they send; Board holders of other devices, prompts of sessions Live does not show and today's token totals stay on the device. A frame carries at most 4 MiB; a larger one, or one the device cannot read (not JSON, an id that is not a short string, an unknown kind), is refused and the link stays.
 - **Conversations on request.** Op `trail` asks for one agent's conversation page (`{agent, after?, before?}`). The agent's own device reads and redacts it as its own panel does, only for agents the pair shares; an unknown or unshared agent is refused. A hosted Cursor session uses that device's hosted record reader. The reply re-checks the agent's workspace under the send lock before it is written, so a pause while the reply waits refuses rather than sending. The dashboard's `GET /api/agents/remote/{fingerprint}/{id}/conversation` forwards it while the panel is open (every 2.5 seconds); an offline device is 503 with `offline: true` so the panel can keep what it already loaded, while the device's own refusal or failure is 404 or 502. A page that would not fit one frame comes in parts cut at a line, which the panel's next poll or "Load earlier" reads; a hosted session's page is cut by version, and the panel replaces an entry its record rewrote in place (a reply being written, a tool call that ends). A single line too large for a frame comes with its longest texts cut and marked, and paging goes on after it. The person's messages to the agent (up to 200 of up to 4,000 characters each on its device) take at most a quarter of a page: the newest that fit come, `messages_left_out` counts the older ones, and the panel says how many its device alone shows.
-- **Agent actions by permission.** On the device that runs the agents, turn on **Let `<device>` answer my agents** for a pair to let that peer answer prompts, message the agents it sees through that workspace, and stop their Dispatched runs ([ADR 0252](adr/0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)). The grant defaults off and stays in that device's pair record. The hello and later pair frames advertise the ids of sending pairs that allow actions. Missing grants count as off. The receiving end of an `answer`, `message` or `stop` request checks the live pair and reads its current local grant before it acts. The asking device's name comes from the authenticated pair and is recorded with the action. Hosted Cursor prompts and questions travel with their Live card even with the grant off. The host delivers the first accepted answer to Cursor as its own ACP option ids and names the answering device in Imprint's session record.
+- **Agent actions by permission.** On the device that runs the agents, turn on **Let `<device>` answer my agents** for a pair to let that peer answer prompts, message the agents it sees through that workspace, and stop their Dispatched runs ([ADR 0252](adr/0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)). The grant defaults off and stays in that device's pair record. The hello and later pair frames advertise the ids of sending pairs that allow actions. Missing grants count as off. The receiving end of an `answer`, `message` or `stop` request checks the live pair and reads its current local grant before it acts. The asking device's name comes from the authenticated pair and is recorded with the action. Hosted Cursor prompts and questions travel with their Live card even with the grant off. The host delivers the first accepted answer to Cursor as its own ACP option ids and names the answering device in Istaryo's session record.
 - **Reports and trail pages live in the dashboard server's memory.** Action results are recorded on the agent's device as for local actions. A link that drops reconnects within a second to a minute, and within 0 to 5 seconds when the relay closed it with 1012 for a restart; a device that speaks no common version is tried again after 10 minutes, and an older device without the link stays on the Board-derived line.
 
 Pushes and `live` answers are filtered against the current pair scope under the send lock, immediately before the frame is sealed and written. Pausing a workspace while its report waits behind another frame removes its agents from that queued report too; the peer's pause has the same effect once received.
@@ -349,7 +349,7 @@ The dashboard renews its watch for 15 seconds while the Agents page polls. A fai
 
 ### The share code
 
-`imprint sync serve` prints one argument for the other machine: `7f3a9c21-Ab3xY9Kq` on the default relay, or `wss://sync.example.com/7f3a9c21-Ab3xY9Kq` on any other. Before the dash is the room ID, which tells the relay which two connections to pair; after it is the 8-character PIN, generated per session, which only the two machines use. The joining side also accepts `<host>/<code>` and `ws://` addresses. A code works for one session; serve again for a new one.
+`istaryo sync serve` prints one argument for the other machine: `7f3a9c21-Ab3xY9Kq` on the default relay, or `wss://sync.example.com/7f3a9c21-Ab3xY9Kq` on any other. Before the dash is the room ID, which tells the relay which two connections to pair; after it is the 8-character PIN, generated per session, which only the two machines use. The joining side also accepts `<host>/<code>` and `ws://` addresses. A code works for one session; serve again for a new one.
 
 **Payload framing:** inside the sealed channel, data is newline-delimited JSON — `{"kind":"meta",...}`, `{"kind":"batch","dataset":"memories"|"facts","seq":N,"records":[...]}`, `{"kind":"done"}`, or `{"kind":"error","message":"..."}` when the sender cannot export. Batches hold 500 records; a frame may be up to 64 MiB.
 
@@ -364,19 +364,19 @@ Both machines turn the PIN in the share code into a shared key with **SPAKE2** (
 
 **What the relay can see:** the room ID, the two key-exchange messages, the number, sizes and timing of ciphertext frames, and the machines' IP addresses. Not the PIN, hostnames, users, fingerprints, memories, vectors or facts. A relay can always refuse to forward (deny service), and before the session is sealed it can send a plaintext notice that ends the handshake; notices are shown as fixed text, never as what the frame says. Text from the peer (device names, error messages) is stripped of control characters before it is shown. Run [your own relay](./docker.md) if metadata such as transfer size and timing matters to you.
 
-**Compatibility:** this is sync protocol 2. Versions before it sent the PIN and data in clear and are rejected on both sides — there is no unencrypted fallback a relay could force. Those versions took the PIN as a separate `--pin`, so given a share code they stop with *--pin is required* before connecting: an older joining machine cannot leak the PIN to the relay. A newer joining machine tells you when the serving one is older; an older joining machine that does connect gets *update Imprint on both machines: live sync is now end-to-end encrypted* (status 426). Update both machines before syncing.
+**Compatibility:** this is sync protocol 2. Versions before it sent the PIN and data in clear and are rejected on both sides — there is no unencrypted fallback a relay could force. Those versions took the PIN as a separate `--pin`, so given a share code they stop with *--pin is required* before connecting: an older joining machine cannot leak the PIN to the relay. A newer joining machine tells you when the serving one is older; an older joining machine that does connect gets *update Istaryo on both machines: live sync is now end-to-end encrypted* (status 426). Update both machines before syncing.
 
 ### Direction: who sends
 
 Each machine states what **it** is willing to do. The dashboard and API call this policy `direction`: `both`, `send` or `receive`.
 
-| Serving (`imprint sync serve`) | Dashboard | Served to the peer |
+| Serving (`istaryo sync serve`) | Dashboard | Served to the peer |
 |---|---|---|
 | _(none)_ | Two-way | the peer may pull and push |
 | `--send-only` | Send only | the peer may pull; pushes are refused |
 | `--receive-only` | Receive only | the peer may push; pulls are refused |
 
-| Joining (`imprint sync <code>`) | Dashboard | This machine |
+| Joining (`istaryo sync <code>`) | Dashboard | This machine |
 |---|---|---|
 | _(none)_ | Receive only | pulls; sends nothing |
 | `--two-way` | Two-way | pulls, then pushes after you confirm |
@@ -392,14 +392,14 @@ Joining defaults to receive-only because the code is all a machine needs to join
 
 ### Workspace selection
 
-`--workspace NAME` syncs that workspace without changing the active one. Without it, the session uses the active workspace, captured once at start so a later `imprint workspace switch` or dashboard switch cannot redirect it. The workspace is passed explicitly through export and import, and both front-ends show which one is being synced.
+`--workspace NAME` syncs that workspace without changing the active one. Without it, the session uses the active workspace, captured once at start so a later `istaryo workspace switch` or dashboard switch cannot redirect it. The workspace is passed explicitly through export and import, and both front-ends show which one is being synced.
 
 - **Serving** requires an existing workspace.
 - **Joining** may name a new workspace as the destination for the peer's memories. It is registered (not switched to) when the pull starts. A join that only pushes needs an existing workspace to send from.
 
 ### Resuming an interrupted download
 
-Every run downloads into a file of its own in the data directory (mode 0600 on Linux and macOS; on Windows the data directory's access rules apply) and stores from it, so concurrent runs never share a download. If storing fails, the CLI keeps the download as `data/sync-buffer.jsonl`, and re-running the same `imprint sync <code> --workspace W` stores it locally without the peer, whose room has closed by then. Every line of the stream is validated (one header with vectors, batches, then `done`) and written re-serialised, so a malformed or hostile stream is rejected instead of kept. The buffer records its destination workspace; a run for a different workspace is refused until you finish it (`--workspace <that one>`) or discard it (`--fresh`). Buffers from versions before `--workspace` carry no workspace and resume into the active one. A `--send-only` join leaves the buffer untouched. The dashboard stores pulls from a temporary file instead.
+Every run downloads into a file of its own in the data directory (mode 0600 on Linux and macOS; on Windows the data directory's access rules apply) and stores from it, so concurrent runs never share a download. If storing fails, the CLI keeps the download as `data/sync-buffer.jsonl`, and re-running the same `istaryo sync <code> --workspace W` stores it locally without the peer, whose room has closed by then. Every line of the stream is validated (one header with vectors, batches, then `done`) and written re-serialised, so a malformed or hostile stream is rejected instead of kept. The buffer records its destination workspace; a run for a different workspace is refused until you finish it (`--workspace <that one>`) or discard it (`--fresh`). Buffers from versions before `--workspace` carry no workspace and resume into the active one. A `--send-only` join leaves the buffer untouched. The dashboard stores pulls from a temporary file instead.
 
 ### Share part of your memory
 
@@ -407,16 +407,16 @@ Curate a workspace with [`migrate --copy`](workspaces.md#copy-move-and-share-a-w
 
 ```bash
 # Your machine: build a team workspace from selected projects/topics
-imprint migrate --from default --to team --project payments-api --copy
-imprint migrate --from default --to team --topic auth --copy
-imprint sync serve --workspace team --send-only
+istaryo migrate --from default --to team --project payments-api --copy
+istaryo migrate --from default --to team --topic auth --copy
+istaryo sync serve --workspace team --send-only
 #   Workspace:   team
 #   Mode:        send-only — peers can pull, pushes are refused
 
-#   imprint sync 7f3a9c21-Ab3xY9Kq
+#   istaryo sync 7f3a9c21-Ab3xY9Kq
 
 # Colleague's machine: receive it into a workspace of their own
-imprint sync 7f3a9c21-Ab3xY9Kq --workspace from-alice
+istaryo sync 7f3a9c21-Ab3xY9Kq --workspace from-alice
 #   Plan: pull only — push skipped (this machine is receive-only)
 ```
 
@@ -426,7 +426,7 @@ The colleague can read `team` but cannot write to it, and nothing outside `team`
 
 | Form | Example | Meaning |
 |------|---------|---------|
-| _(omit `--relay`)_ | `imprint sync serve` | Use default `wss://sync.quentistaryo.com` |
+| _(omit `--relay`)_ | `istaryo sync serve` | Use default `wss://sync.quentistaryo.com` |
 | Bare host | `--relay sync.example.com` | Auto-pick scheme (`wss` unless localhost/127.*) |
 | Explicit WSS | `--relay wss://sync.example.com` | Force `wss://` |
 | Plain WS | `--relay ws://localhost:8430` | Force `ws://` (useful for local testing) |
@@ -447,20 +447,20 @@ The dashboard surfaces the same gate: after the key exchange, the server emits a
 
 ```bash
 # Use the default public relay
-imprint sync serve
-# → prints: imprint sync 7f3a9c21-Ab3xY9Kq
+istaryo sync serve
+# → prints: istaryo sync 7f3a9c21-Ab3xY9Kq
 # → also prints: This device: hostname (id: a3f2c1d4)
 
-imprint sync 7f3a9c21-Ab3xY9Kq              # Machine B, default relay: receives only
-imprint sync 7f3a9c21-Ab3xY9Kq --two-way    # or receive, then send after confirming
+istaryo sync 7f3a9c21-Ab3xY9Kq              # Machine B, default relay: receives only
+istaryo sync 7f3a9c21-Ab3xY9Kq --two-way    # or receive, then send after confirming
 
 # Or self-host the relay
-imprint relay --port 8430
+istaryo relay --port 8430
 
-imprint sync serve --relay sync.yourdomain.com
-# → prints: imprint sync wss://sync.yourdomain.com/7f3a9c21-Ab3xY9Kq
+istaryo sync serve --relay sync.yourdomain.com
+# → prints: istaryo sync wss://sync.yourdomain.com/7f3a9c21-Ab3xY9Kq
 
-imprint sync wss://sync.yourdomain.com/7f3a9c21-Ab3xY9Kq --two-way
+istaryo sync wss://sync.yourdomain.com/7f3a9c21-Ab3xY9Kq --two-way
 # → Machine A sees hostname/user/os/fingerprint + prompts [y/N]
 # → Machine B sees Machine A's device and is asked before sending [y/N]
 # → on both yes: two-way merge of the active workspace, done
@@ -482,10 +482,10 @@ The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) li
 ## Dashboard
 
 ```bash
-imprint ui
+istaryo ui
 ```
 
-Opens the Imprint dashboard (FastAPI + Next.js) with memory browsing, search, stats, and chat.
+Opens the Istaryo dashboard (FastAPI + Next.js) with memory browsing, search, stats, and chat.
 
 ## Embedding profile compatibility
 
@@ -506,7 +506,7 @@ Redaction placeholders record the length of the text they replaced, so a device 
 
 Nothing besides the memories themselves travels, and nothing derived from a secret is kept. A scrub on one device therefore reaches every device that syncs with it, directly or through another device, and the strictest redaction any device applied wins. Facts follow the same rule, matched by their creation time.
 
-`imprint sync import <bundle>` restores storage byte for byte, then scrubs the restored workspace.
+`istaryo sync import <bundle>` restores storage byte for byte, then scrubs the restored workspace.
 
 ## Exchanging at once for the Dispatcher
 
