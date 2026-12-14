@@ -52,7 +52,7 @@ sequenceDiagram
 ```
 
 The public relay at `wss://sync.quentistaryo.com` is the default. Pass `--relay` to use your own.
-It answered at `sync.alexandruleca.com` and `imprint.alexandruleca.com` before; a pairing saved with either host, a `--relay` or code that names one and a `share.token` set for one all mean `sync.quentistaryo.com` now, so paired devices keep syncing without pairing again.
+It answered at `sync.alexandruleca.com` and `imprint.alexandruleca.com` before; a pairing saved with either host, a `--relay` or code that names one and a `share.token` set for one all mean `sync.quentistaryo.com` now, so paired devices keep syncing without pairing again ([ADR 0432](adr/0432-the-relay-and-public-links-move-to-quentistaryo-com.md)).
 Each room pairs one provider and one consumer. Frames sent before the other peer joins are delivered first and in order, so paired devices can reconnect in either order. Relays before v0.20.1 dropped those frames: when the consumer joined first, its key exchange was lost and automatic sync failed with "The other machine did not answer the key exchange" until one side's timing changed.
 
 Each relay process accepts up to 128 rooms and 256 WebSocket connections, at most 64 of them from one client address.
@@ -87,6 +87,8 @@ The relay reads the file again when it changes, at each `/bundle` request and ev
 The share host takes the form devices accept: a DNS name of at least two labels, or `localhost`, with an optional port; links use `http` only under `localhost`, where browsers treat plain HTTP as secure.
 It needs wildcard DNS and a wildcard TLS certificate for `*.<share host>`.
 Under the share host only a link id's two names, `<id>` and `<id>-p`, are a link's; the share host itself and every other name under it, such as `sync.<share host>`, are the relay's own, with its page, `/health` and the sync rooms, so one domain can carry both.
+The public relay does this on `quentistaryo.com` and accepts what it costs: a blocklist entry for one shared page could reach sync, and until the domain is on the list below, shared pages can read its cookies ([ADR 0432](adr/0432-the-relay-and-public-links-move-to-quentistaryo-com.md)).
+A relay of your own avoids both.
 Make the share host a domain of its own, such as `examplelinks.net`, used for nothing else and never a subdomain of a site with other uses, and list it on the [Public Suffix List](https://publicsuffix.org/submit/): each link's page runs its own scripts with its own origin, and until the list names the share host, a page can set a cookie for the whole domain that every other link's pages, and the relay's own page, then receive.
 A domain apart from the relay's also keeps a blocklist entry for one shared page from reaching sync.
 Every share response carries `Cache-Control: no-store, no-transform`, so a CDN in front of the share host, such as Cloudflare's proxy, keeps nothing and leaves the viewer's scripts, which its policy pins, as they are.

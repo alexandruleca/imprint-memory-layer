@@ -265,7 +265,7 @@ It forwards each visitor's encrypted request to the sharing person's device and 
    The list asks for at least two years of registration left and a `_psl` TXT record on the domain that holds the URL of your pull request.
 2. **Point a wildcard at the relay**: `*.examplelinks.net` to the relay's address.
    Each link uses two names, `<id>.examplelinks.net` (the viewer) and `<id>-p.examplelinks.net` (the page), both one label deep.
-   Every other name, the domain itself included, is the relay's own: a relay that syncs at `sync.examplelinks.net` serves its page, `/health` and the sync rooms there, though a sync host on another domain keeps a blocklist entry for one shared page from reaching sync.
+   Every other name, the domain itself included, is the relay's own: a relay that syncs at `sync.examplelinks.net` serves its page, `/health` and the sync rooms there, though a sync host on another domain keeps a blocklist entry for one shared page from reaching sync ([ADR 0432](adr/0432-the-relay-and-public-links-move-to-quentistaryo-com.md)).
 3. **Get a wildcard certificate** for `*.examplelinks.net`, which needs a DNS challenge.
 4. **Decide who may share** through it, since you answer for every page on the domain ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)).
    Give each person a token of their own, so you can withdraw one without re-issuing the others, and hand it out as `<relay host>/<token>`, such as `sync.yourdomain.com/q5Yv3Jx2…`, with the host your devices pair with (and its port, if it has one): devices send a token only to the relay it names, so another relay their workspaces sync through never sees it:
