@@ -28,6 +28,13 @@ async function mockApi(page: Page, queue: Record<string, unknown> = {}) {
 const history = (page: Page) => page.getByRole('region', { name: 'History' });
 
 test('history is grouped by when jobs ended, counted, and paged by cursor', async ({ page }) => {
+  // At noon today: jobs that ended a minute or two before are Today's at whatever hour the suite runs, even just
+  // after midnight, when they were yesterday's (CI on 14 December 2026 at 00:02).
+  const noon = new Date();
+  noon.setHours(12, 0, 0, 0);
+  await page.clock.setFixedTime(noon);
+  const ended = noon.getTime() / 1000;
+  const endedAt = (over: Record<string, unknown>, end: number) => job({ ...over, created_at: end - 60, started_at: end - 40, ended_at: end });
   await mockApi(page);
   const requests: URLSearchParams[] = [];
   await page.route('**/api/queue/history?**', route => {
@@ -35,9 +42,9 @@ test('history is grouped by when jobs ended, counted, and paged by cursor', asyn
     requests.push(query);
     const counts = [12, 0, 0, 0, 0, 0, 30];
     if (query.get('before') === 'cursor-2') {
-      return route.fulfill({ json: { jobs: [job({ id: 'old', label: 'Retag memories', ended_at: now - 400 * 86400 })], next: null, total: 42, counts } });
+      return route.fulfill({ json: { jobs: [endedAt({ id: 'old', label: 'Retag memories' }, ended - 400 * 86400)], next: null, total: 42, counts } });
     }
-    return route.fulfill({ json: { jobs: [job({ id: 'a' }), job({ id: 'b', ended_at: now - 120 })], next: 'cursor-2', total: 42, counts } });
+    return route.fulfill({ json: { jobs: [endedAt({ id: 'a' }, ended - 60), endedAt({ id: 'b' }, ended - 120)], next: 'cursor-2', total: 42, counts } });
   });
   await page.goto('/queue/');
   await expect(history(page).getByRole('group', { name: 'Today' })).toContainText('12');
@@ -46,7 +53,7 @@ test('history is grouped by when jobs ended, counted, and paged by cursor', asyn
   const bounds = requests[0].get('bounds')!.split(',').map(Number);
   expect(bounds).toHaveLength(6);
   expect(bounds).toEqual([...bounds].sort((x, y) => y - x));
-  expect(bounds[0]).toBe(new Date(new Date().setHours(0, 0, 0, 0)).getTime() / 1000);
+  expect(bounds[0]).toBe(new Date(new Date(noon).setHours(0, 0, 0, 0)).getTime() / 1000);
 
   await history(page).getByRole('button', { name: 'Older' }).click();
   await expect(history(page).getByRole('group', { name: 'Older' })).toContainText('Retag memories');
