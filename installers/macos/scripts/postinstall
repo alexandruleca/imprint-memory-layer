@@ -7,15 +7,22 @@
 #   2. chmod +x the launcher + binaries (imprint + bundled uv).
 #   3. Symlink /usr/local/bin/istaryo and its permanent alias
 #      /usr/local/bin/imprint for CLI access.
+#   4. Retire the Imprint.app and "Uninstall Imprint.command" that a release
+#      from before the rename installed in /Applications (ADR 0434).
 #
 # Everything else — profile choice, uv-provisioned venv, wheel install,
 # `imprint setup`, sentinel write — now happens on first .app launch via
-# Imprint-launcher + Terminal.app (see imprint-launcher script). This lets
+# imprint-launcher + Terminal.app (see imprint-launcher script). This lets
 # the Installer UI close promptly and gives the user a visible progress
 # window for the (potentially several-minute) Python + wheel download.
+#
+# IMPRINT_PKG_APPLICATIONS and IMPRINT_PKG_COMMANDS stand in for
+# /Applications and /usr/local/bin in tests/test_desktop_installers.py.
 set -eu
 
-APP="/Applications/Imprint.app"
+APPLICATIONS="${IMPRINT_PKG_APPLICATIONS:-/Applications}"
+COMMANDS="${IMPRINT_PKG_COMMANDS:-/usr/local/bin}"
+APP="$APPLICATIONS/Istaryo.app"
 IMPRINT_HOME="$APP/Contents/Resources/imprint"
 
 /usr/bin/xattr -cr "$APP" 2>/dev/null || true
@@ -25,9 +32,40 @@ chmod +x "$APP/Contents/MacOS/imprint-setup-helper"  2>/dev/null || true
 chmod +x "$IMPRINT_HOME/bin/imprint"                 2>/dev/null || true
 chmod +x "$IMPRINT_HOME/bin/uv"                      2>/dev/null || true
 
-mkdir -p /usr/local/bin
+mkdir -p "$COMMANDS"
 for COMMAND in istaryo imprint; do
-    ln -sf "$IMPRINT_HOME/bin/imprint" "/usr/local/bin/$COMMAND"
+    ln -sf "$IMPRINT_HOME/bin/imprint" "$COMMANDS/$COMMAND"
 done
+
+bundle_id() {
+    if [ -x /usr/libexec/PlistBuddy ]; then
+        /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1" 2>/dev/null || true
+    else
+        sed -n '/<key>CFBundleIdentifier<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$1" 2>/dev/null || true
+    fi
+}
+
+# Imprint.app is ours when it is this package's enclosing bundle: its
+# identifier, its launcher and the release tree inside. Anything else of
+# that name stays where it is.
+LEGACY_APP="$APPLICATIONS/Imprint.app"
+if [ -x "$IMPRINT_HOME/bin/imprint" ] && [ -d "$LEGACY_APP" ] && [ ! -L "$LEGACY_APP" ] \
+    && [ "$(bundle_id "$LEGACY_APP/Contents/Info.plist")" = com.alexandruleca.imprint ] \
+    && [ -f "$LEGACY_APP/Contents/MacOS/imprint-launcher" ] \
+    && [ -f "$LEGACY_APP/Contents/Resources/imprint/bin/imprint" ]; then
+    # That release's updater reads `<Imprint.app>/.../bin/imprint version`
+    # once Installer closes, then runs setup and restarts the dashboard
+    # through that path. A link to Istaryo.app keeps the path working; the
+    # app's launcher and setup remove it once nothing runs from it.
+    rm -rf "$LEGACY_APP"
+    ln -s Istaryo.app "$LEGACY_APP"
+fi
+
+# The uninstall command that release put beside its app.
+LEGACY_UNINSTALL="$APPLICATIONS/Uninstall Imprint.command"
+if [ -f "$LEGACY_UNINSTALL" ] && [ ! -L "$LEGACY_UNINSTALL" ] \
+    && grep -qx 'APP="/Applications/Imprint.app"' "$LEGACY_UNINSTALL"; then
+    rm -f "$LEGACY_UNINSTALL"
+fi
 
 exit 0

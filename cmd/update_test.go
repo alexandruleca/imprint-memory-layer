@@ -22,6 +22,8 @@ func TestInstallKindOf(t *testing.T) {
 	}{
 		{inno, "windows", installWindowsSetup},
 		{script, "windows", installArchive},
+		// The package's bundle since the rename, and before it (ADR 0434).
+		{"/Applications/Istaryo.app/Contents/Resources/imprint", "darwin", installMacPkg},
 		{"/Applications/Imprint.app/Contents/Resources/imprint", "darwin", installMacPkg},
 		{"/Users/me/.local/share/imprint", "darwin", installArchive},
 		{"/home/me/.local/share/imprint", "linux", installArchive},
@@ -30,6 +32,33 @@ func TestInstallKindOf(t *testing.T) {
 		if got := installKindOf(c.dir, c.goos); got != c.want {
 			t.Errorf("installKindOf(%q, %q) = %q, want %q", c.dir, c.goos, got, c.want)
 		}
+	}
+}
+
+// The package installs Istaryo.app. An installation that still runs from the
+// Imprint.app of a release before the rename finds the new binary there,
+// and one without Istaryo.app beside it keeps its own (ADR 0434).
+func TestInstalledPkgBinaryFollowsTheBundleToIstaryo(t *testing.T) {
+	applications := t.TempDir()
+	dir := func(app string) string { return filepath.Join(applications, app, "Contents", "Resources", "imprint") }
+	legacy, renamed := dir("Imprint.app"), dir("Istaryo.app")
+	if got, want := installedPkgBinary(legacy), filepath.Join(legacy, "bin", "imprint"); got != want {
+		t.Fatalf("no Istaryo.app yet: %q, want %q", got, want)
+	}
+	if err := os.MkdirAll(filepath.Join(renamed, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(renamed, "bin", "imprint"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{legacy, renamed} {
+		if got, want := installedPkgBinary(d), filepath.Join(renamed, "bin", "imprint"); got != want {
+			t.Errorf("installedPkgBinary(%q) = %q, want %q", d, got, want)
+		}
+	}
+	other := filepath.Join(t.TempDir(), "Imprint", "bin")
+	if got, want := installedPkgBinary(filepath.Dir(other)), filepath.Join(filepath.Dir(other), "bin", "imprint"); got != want {
+		t.Errorf("a folder that is no bundle: %q, want %q", got, want)
 	}
 }
 

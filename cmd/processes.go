@@ -119,7 +119,7 @@ func stopOwnedProcesses(roots []string, project string, except ...int) error {
 	for _, p := range procs {
 		names = append(names, fmt.Sprintf("%s (pid %d)", processLabel(p), p.PID))
 	}
-	return fmt.Errorf("these Imprint processes would not stop: %s", strings.Join(names, ", "))
+	return fmt.Errorf("these Istaryo processes would not stop: %s", strings.Join(names, ", "))
 }
 
 // withLauncher is pid and, when it also runs from one of roots, its parent:

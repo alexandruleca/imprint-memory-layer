@@ -100,7 +100,7 @@ function Invoke-Imprint {
 Remove-Item $ResultFile -Force -ErrorAction SilentlyContinue
 
 Write-Host ""
-Write-Host "=== Imprint first-run setup ===" -ForegroundColor Cyan
+Write-Host "=== Istaryo first-run setup ===" -ForegroundColor Cyan
 Write-Host ""
 Log-Line "InstallDir = $InstallDir"
 Log-Line "Profile    = $Profile"
@@ -131,7 +131,7 @@ Log-Line "Running: imprint $($BootstrapArgs -join ' ')"
 $bootstrapExit = Invoke-Imprint -Arguments $BootstrapArgs
 if ($bootstrapExit -ne 0) { Fail-Exit "imprint bootstrap failed (exit=$bootstrapExit) - see $Log" }
 
-Log-Line "Registering Imprint with detected Windows clients..."
+Log-Line "Registering Istaryo with detected Windows clients..."
 $setupExit = Invoke-Imprint -Arguments @('setup', '--non-interactive')
 if ($setupExit -ne 0) { Fail-Exit "imprint setup failed (exit=$setupExit)" }
 
@@ -160,11 +160,11 @@ Set-Content -Path $ResultFile -Value '0' -Encoding ascii
 # With no server running this does nothing; a failure leaves setup complete.
 Log-Line "Restarting a running dashboard server..."
 $restartExit = Invoke-Imprint -Arguments @('ui', 'restart')
-if ($restartExit -ne 0) { Log-Line "Dashboard restart failed (exit=$restartExit); close and reopen Imprint." }
+if ($restartExit -ne 0) { Log-Line "Dashboard restart failed (exit=$restartExit); close and reopen Istaryo." }
 
 if ($Interactive) {
     Write-Host ""
-    Write-Host "[+] Setup complete. You can close this window and launch Imprint." -ForegroundColor Green
+    Write-Host "[+] Setup complete. You can close this window and launch Istaryo." -ForegroundColor Green
     Write-Host "Press Enter to close..." -ForegroundColor Yellow
     [void][System.Console]::ReadLine()
 } elseif ($PauseOnFinish) {

@@ -3,7 +3,7 @@
 // Invoked by imprint-launcher via exec on first launch:
 //   imprint-setup-helper <bin> <writable_home> <profile>
 //
-// The helper replaces the launcher process (exec), so Imprint.app stays
+// The helper replaces the launcher process (exec), so Istaryo.app stays
 // active in the Dock while setup runs. Closing the window exits the app.
 // On success the sentinel (~/.local/share/imprint/.first-run.done) is
 // touched and the helper continues the launch the way every later launch
@@ -51,13 +51,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Imprint — First-run Setup"
+        window.title = "Istaryo — First-run Setup"
         window.center()
         window.delegate = self
 
         let content = window.contentView!
 
-        statusField = NSTextField(labelWithString: "Setting up Imprint (this may take a few minutes)…")
+        statusField = NSTextField(labelWithString: "Setting up Istaryo (this may take a few minutes)…")
         statusField.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(statusField)
 
@@ -126,7 +126,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func runSetup() {
         guard runCmd(gBin, gBootstrapArgs), runCmd(gBin, ["setup", "--non-interactive"]) else {
-            fail("Setup failed — see output above.", "Setup failed. Close this window and re-launch Imprint to retry.")
+            fail("Setup failed — see output above.", "Setup failed. Close this window and re-launch Istaryo to retry.")
             return
         }
         try? FileManager.default.createDirectory(
@@ -136,12 +136,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         FileManager.default.createFile(atPath: gSentinel, contents: nil, attributes: nil)
 
-        DispatchQueue.main.async { self.statusField.stringValue = "Setup complete — opening Imprint…" }
+        DispatchQueue.main.async { self.statusField.stringValue = "Setup complete — opening Istaryo…" }
         // `ui open` starts the desktop app detached and returns; its splash
         // takes over from this window.
         guard runCmd(gBin, ["ui", "open"]) else {
-            fail("Setup complete, but Imprint did not open — see output above.",
-                 "Setup is complete. Close this window and launch Imprint again.")
+            fail("Setup complete, but Istaryo did not open — see output above.",
+                 "Setup is complete. Close this window and launch Istaryo again.")
             return
         }
         DispatchQueue.main.async { NSApp.terminate(nil) }

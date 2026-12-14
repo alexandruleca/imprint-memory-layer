@@ -39,6 +39,8 @@ def architectures(path: Path) -> set[str]:
 _MACHO_CPU = {0x01000007: 'amd64', 0x0100000C: 'arm64'}
 # CodeDirectory hash types: SHA-1, SHA-256, SHA-256 truncated to 20 bytes, SHA-384.
 _CD_DIGESTS = {1: ('sha1', 20), 2: ('sha256', 32), 3: ('sha256', 20), 4: ('sha384', 48)}
+DESKTOP_APP_ID = 'com.alexandruleca.imprint.desktop'
+DESKTOP_APP_NAME = 'Istaryo'
 _INFO_SLOT, _RESOURCES_SLOT = 1, 3
 
 
@@ -110,6 +112,16 @@ def require_signed_bundle(bundle: Path, arch: str) -> None:
                 if hashes.get(slot) != hashlib.new(algorithm, sealed).digest()[:size]:
                     name = 'Info.plist' if slot == _INFO_SLOT else 'CodeResources'
                     raise ValueError(f'{slice_arch} signature of {executable} does not seal its {name}')
+
+
+def require_desktop_app_names(info: dict, app: Path) -> None:
+    """The desktop app shows the name Istaryo and keeps the identifier its
+    privacy grants and settings belong to (ADRs 0179, 0430, 0434)."""
+    if info.get('CFBundleIdentifier') != DESKTOP_APP_ID:
+        raise ValueError(f'macOS desktop app is {info.get("CFBundleIdentifier")!r}, not {DESKTOP_APP_ID}: {app}')
+    for key in ('CFBundleName', 'CFBundleDisplayName'):
+        if info.get(key) != DESKTOP_APP_NAME:
+            raise ValueError(f'macOS desktop app {key} is {info.get(key)!r}, not {DESKTOP_APP_NAME}: {app}')
 
 
 def require_alias_command(root: Path, os_name: str) -> None:
@@ -188,6 +200,7 @@ def validate(root: Path, platform: str, *, require_voice: bool = False) -> None:
             purpose = info.get(key)
             if not isinstance(purpose, str) or not purpose.strip():
                 raise ValueError(f'macOS desktop app has no {what} usage description: {app}')
+        require_desktop_app_names(info, app)
     forbidden = {'.git', '.venv', 'node_modules', '.next', '__pycache__', '.uv-cache'}
     for directory, dirs, files in os.walk(root):
         bad = forbidden.intersection(dirs)

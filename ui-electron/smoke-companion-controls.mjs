@@ -164,7 +164,7 @@ try {
   await dashboard.evaluate(() => window.electronAPI.close());
   let launcher;
   for (let i = 0; i < 100 && !launcher; i++) { launcher = app.windows().find(page => page.url().endsWith('/launcher/')); if (!launcher) await pause(100); }
-  assert.ok(launcher, 'closing the dashboard leaves the launcher'); await launcher.getByRole('button', { name: 'Open Imprint' }).waitFor();
+  assert.ok(launcher, 'closing the dashboard leaves the launcher'); await launcher.getByRole('button', { name: 'Istaryo' }).waitFor();
   const relative = value => ({ x: value.head.x - value.icon.x, y: value.head.y - value.icon.y });
   let before = await settledBounds();
   assert.ok(before.head.x === before.icon.x + before.icon.width + 10

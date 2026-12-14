@@ -65,17 +65,18 @@ STAGE="$(mktemp -d "${TMPDIR:-/tmp}/imprint-pkg.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
 ROOT="$STAGE/root"
-APP_DIR="$ROOT/Applications/Imprint.app"
+# The template keeps its folder name; the installed app is Istaryo.app (ADR 0434).
+APP_DIR="$ROOT/Applications/Istaryo.app"
 BUILD_RES="$STAGE/resources"
 
 info "Staging .app at $APP_DIR"
 mkdir -p "$APP_DIR"
 cp -R "$APP_TEMPLATE/" "$APP_DIR/"
 
-# Ship "Uninstall Imprint.command" alongside the .app so double-click works.
-if [ -f "$SCRIPT_DIR/Uninstall Imprint.command" ]; then
-    cp "$SCRIPT_DIR/Uninstall Imprint.command" "$ROOT/Applications/"
-    chmod +x "$ROOT/Applications/Uninstall Imprint.command"
+# Ship "Uninstall Istaryo.command" alongside the .app so double-click works.
+if [ -f "$SCRIPT_DIR/Uninstall Istaryo.command" ]; then
+    cp "$SCRIPT_DIR/Uninstall Istaryo.command" "$ROOT/Applications/"
+    chmod +x "$ROOT/Applications/Uninstall Istaryo.command"
 fi
 
 # Fill in version placeholders in Info.plist.
@@ -148,14 +149,14 @@ cat > "$BUILD_RES/welcome.html" <<HTML
   code { font-family: "SF Mono", Menlo, monospace; background: #f2f2f2; padding: 2px 4px; border-radius: 3px; }
   ul { line-height: 1.7; }
 </style></head><body>
-<h1>Imprint ${VERSION}</h1>
+<h1>Istaryo ${VERSION}</h1>
 <p>Persistent semantic memory for your AI coding tools. 100% local, MCP-native.</p>
 <p>This installer will:</p>
 <ul>
-  <li>Install <code>Imprint.app</code> into <code>/Applications</code>.</li>
+  <li>Install <code>Istaryo.app</code> into <code>/Applications</code>, in place of <code>Imprint.app</code> from an earlier release.</li>
   <li>Symlink the <code>istaryo</code> CLI, and <code>imprint</code>, which runs it too, into <code>/usr/local/bin</code>.</li>
 </ul>
-<p>On first launch, Imprint provisions its own Python (via the bundled <code>uv</code> binary) — no host Python install required.</p>
+<p>On first launch, Istaryo provisions its own Python (via the bundled <code>uv</code> binary) — no host Python install required.</p>
 <p>Integrates with detected MCP clients, including Claude Code, Codex and supported IDEs.</p>
 </body></html>
 HTML
@@ -168,8 +169,8 @@ cat > "$BUILD_RES/conclusion.html" <<HTML
   p { line-height: 1.5; }
   code { font-family: "SF Mono", Menlo, monospace; background: #f2f2f2; padding: 2px 4px; border-radius: 3px; }
 </style></head><body>
-<h1>Imprint is installed</h1>
-<p>Launch <strong>Imprint</strong> from Launchpad or Spotlight. The first launch sets up its runtime in a progress window, then opens Imprint.</p>
+<h1>Istaryo is installed</h1>
+<p>Launch <strong>Istaryo</strong> from Launchpad or Spotlight. The first launch sets up its runtime in a progress window, then opens Istaryo.</p>
 <p>From a terminal, the <code>istaryo</code> command is available on <code>PATH</code>; <code>imprint</code> runs it too.</p>
 <p>If setup did not finish automatically, open Terminal and run <code>istaryo setup</code>.</p>
 </body></html>
@@ -179,9 +180,24 @@ HTML
 COMPONENT_PKG="$STAGE/imprint-component.pkg"
 IDENT="com.alexandruleca.imprint"
 
+# pkgbuild makes bundles relocatable by default: Installer would then put the
+# payload wherever an app with the same identifier already is, such as an
+# earlier release's /Applications/Imprint.app, instead of Istaryo.app
+# (ADR 0434). The app is always /Applications/Istaryo.app.
+COMPONENT_PLIST="$STAGE/component.plist"
+pkgbuild --analyze --root "$ROOT" "$COMPONENT_PLIST"
+BUNDLES=0
+while /usr/libexec/PlistBuddy -c "Print :$BUNDLES:RootRelativeBundlePath" "$COMPONENT_PLIST" >/dev/null 2>&1; do
+    /usr/libexec/PlistBuddy -c "Delete :$BUNDLES:BundleIsRelocatable" "$COMPONENT_PLIST" >/dev/null 2>&1 || true
+    /usr/libexec/PlistBuddy -c "Add :$BUNDLES:BundleIsRelocatable bool false" "$COMPONENT_PLIST"
+    BUNDLES=$((BUNDLES + 1))
+done
+[ "$BUNDLES" -gt 0 ] || die "pkgbuild --analyze found no app bundle in $ROOT"
+
 info "Building component package..."
 pkgbuild \
     --root "$ROOT" \
+    --component-plist "$COMPONENT_PLIST" \
     --identifier "$IDENT" \
     --version "$VERSION" \
     --install-location "/" \

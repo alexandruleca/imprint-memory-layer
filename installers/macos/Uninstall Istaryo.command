@@ -1,23 +1,26 @@
 #!/bin/bash
-# Double-click to uninstall Imprint. Runs `imprint uninstall` to unwire the
-# MCP hooks, stop every Imprint process and remove the runtime and data
+# Double-click to uninstall Istaryo. Runs `imprint uninstall` to unwire the
+# MCP hooks, stop every Istaryo process and remove the runtime and data
 # (ADR 0028), then removes the launcher's first-run marker, the emptied
-# writable folder, /Applications/Imprint.app, /usr/local/bin/istaryo and
-# /usr/local/bin/imprint, and this command file itself.
+# writable folder, /Applications/Istaryo.app, the /Applications/Imprint.app
+# link an update from a release before the rename may have left (ADR 0434),
+# /usr/local/bin/istaryo and /usr/local/bin/imprint, and this command file
+# itself.
 set -eu
 
-APP="/Applications/Imprint.app"
+APP="/Applications/Istaryo.app"
+LEGACY_APP="/Applications/Imprint.app"
 IMPRINT="$APP/Contents/Resources/imprint/bin/imprint"
 WRITABLE_HOME="$HOME/.local/share/imprint"
 
 echo ""
-echo "================ Uninstall Imprint ================"
+echo "================ Uninstall Istaryo ================"
 echo ""
 echo "This will:"
-echo "  * Unregister Imprint's MCP server from Claude Code + other hosts"
-echo "  * Stop Imprint, its local service, MCP servers and Qdrant"
+echo "  * Unregister Istaryo's MCP server from Claude Code + other hosts"
+echo "  * Stop Istaryo, its local service, MCP servers and Qdrant"
 echo "  * Remove the Python runtime"
-echo "  * Delete /Applications/Imprint.app"
+echo "  * Delete /Applications/Istaryo.app"
 echo "  * Delete /usr/local/bin/istaryo and /usr/local/bin/imprint"
 echo ""
 read -r -p "Continue? [y/N] " ans
@@ -33,13 +36,13 @@ esac
 
 echo ""
 if [ -x "$IMPRINT" ]; then
-    echo "[*] Running 'imprint uninstall'..."
+    echo "[*] Running 'istaryo uninstall'..."
     if ! "$IMPRINT" uninstall -y "$DATA_FLAG"; then
         echo "[!] Cleanup failed. App preserved; resolve the error and retry."
         exit 1
     fi
 else
-    echo "[!] Imprint binary missing; repair the app before uninstalling."
+    echo "[!] Istaryo binary missing; repair the app before uninstalling."
     exit 1
 fi
 
@@ -56,11 +59,17 @@ for SYMLINK in /usr/local/bin/istaryo /usr/local/bin/imprint; do
     fi
 done
 
+if [ -L "$LEGACY_APP" ]; then
+    case "$(readlink "$LEGACY_APP")" in
+        Istaryo.app|"$APP") sudo rm -f "$LEGACY_APP" ;;
+    esac
+fi
+
 echo "[*] Removing $APP (needs sudo)..."
 sudo rm -rf "$APP"
 
 # Self-delete last so the user sees the success message.
 SELF="$0"
 echo ""
-echo "[+] Imprint has been removed. You can close this window."
+echo "[+] Istaryo has been removed. You can close this window."
 rm -f "$SELF" 2>/dev/null || true

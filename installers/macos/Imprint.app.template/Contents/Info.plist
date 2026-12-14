@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Imprint</string>
+    <string>Istaryo</string>
     <key>CFBundleDisplayName</key>
-    <string>Imprint</string>
+    <string>Istaryo</string>
     <key>CFBundleIdentifier</key>
     <string>com.alexandruleca.imprint</string>
     <key>CFBundleVersion</key>
@@ -23,9 +23,9 @@
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.developer-tools</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Imprint uses your microphone for conversations with your local voice companion when you enable it.</string>
+    <string>Istaryo uses your microphone for conversations with your local voice companion when you enable it.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Imprint records what this computer plays, such as the other people on a call, when you record a meeting with the computer's audio.</string>
+    <string>Istaryo records what this computer plays, such as the other people on a call, when you record a meeting with the computer's audio.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>LSUIElement</key>

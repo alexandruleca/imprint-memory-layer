@@ -30,23 +30,26 @@ func desktopEntry(project, bin, icon string) string {
 	return "[Desktop Entry]\n" +
 		"Type=Application\n" +
 		"Version=1.5\n" +
-		"Name=Imprint\n" +
+		"Name=Istaryo\n" +
 		"GenericName=AI memory\n" +
-		"Comment=Open the Imprint dashboard, starting Imprint if it is not running\n" +
+		"Comment=Open the Istaryo dashboard, starting Istaryo if it is not running\n" +
 		"Exec=\"" + strings.ReplaceAll(bin, "%", "%%") + "\" ui open\n" +
 		"TryExec=" + bin + "\n" +
 		"Icon=" + icon + "\n" +
 		"Terminal=false\n" +
 		"Categories=Utility;\n" +
-		"Keywords=memory;mcp;agent;ai;dashboard;echo;\n" +
+		"Keywords=imprint;memory;mcp;agent;ai;dashboard;echo;\n" +
 		"StartupNotify=false\n" +
 		"X-Imprint-Project=" + project + "\n"
 }
 
+// Only the macOS package leaves a link from before the rename (ADR 0434).
+func retirePackageAppLink() {}
+
 // installLauncher writes the desktop entry and icon when they differ.
 func installLauncher(project, bin string) {
 	if launcherPathUnsafe(project, bin) {
-		output.Warn("No application menu entry: the install path has characters a desktop entry cannot quote. Open Imprint with: istaryo ui open")
+		output.Warn("No application menu entry: the install path has characters a desktop entry cannot quote. Open Istaryo with: istaryo ui open")
 		return
 	}
 	entry, icon := launcherPaths()
@@ -54,7 +57,7 @@ func installLauncher(project, bin string) {
 	current, _ := os.ReadFile(entry)
 	currentIcon, _ := os.ReadFile(icon)
 	if string(current) == content && bytes.Equal(currentIcon, launcherIcon) {
-		output.Skip("Imprint in the application menu")
+		output.Skip("Istaryo in the application menu")
 		return
 	}
 	// The icon first: an entry is never left pointing at a missing icon.
@@ -63,11 +66,11 @@ func installLauncher(project, bin string) {
 		err = writeLauncherFile(entry, []byte(content))
 	}
 	if err != nil {
-		output.Warn("Could not add Imprint to the application menu: " + err.Error())
+		output.Warn("Could not add Istaryo to the application menu: " + err.Error())
 		return
 	}
 	refreshDesktopMenu(filepath.Dir(entry))
-	output.Success("Imprint in the application menu (" + entry + ")")
+	output.Success("Istaryo in the application menu (" + entry + ")")
 }
 
 func writeLauncherFile(path string, data []byte) error {

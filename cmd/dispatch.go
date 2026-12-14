@@ -242,5 +242,10 @@ func Setup(target string) bool {
 	if runtime.GOOS == "windows" && target == "all" {
 		addWSLAliasCommands(platform.FindProjectDir())
 	}
+	// Every client now names Istaryo.app, so the link to it that an update
+	// from a release before the rename left can go (ADR 0434).
+	if target == "all" {
+		retirePackageAppLink()
+	}
 	return true
 }

@@ -18,7 +18,7 @@ func launcherHome(t *testing.T) string {
 	return home
 }
 
-func TestLinuxLauncherOpensImprintFromTheApplicationMenu(t *testing.T) {
+func TestLinuxLauncherOpensIstaryoFromTheApplicationMenu(t *testing.T) {
 	home := launcherHome(t)
 	project := filepath.Join(home, "My Apps", "imprint")
 	bin := filepath.Join(project, "bin", "imprint")
@@ -30,7 +30,7 @@ func TestLinuxLauncherOpensImprintFromTheApplicationMenu(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"[Desktop Entry]\n", "\nType=Application\n", "\nName=Imprint\n",
+	for _, line := range []string{"[Desktop Entry]\n", "\nType=Application\n", "\nName=Istaryo\n",
 		"\nExec=\"" + bin + "\" ui open\n", "\nTryExec=" + bin + "\n", "\nIcon=" + icon + "\n",
 		"\nTerminal=false\n", "\nX-Imprint-Project=" + project + "\n"} {
 		if !strings.Contains(string(content), line) {
@@ -62,6 +62,31 @@ func TestLinuxLauncherOpensImprintFromTheApplicationMenu(t *testing.T) {
 	}
 	if err := removeLauncher(project); err != nil {
 		t.Fatal("removing an absent launcher:", err)
+	}
+}
+
+// Setup after an update rewrites the entry a release before the rename wrote,
+// in the same file, so the menu has one entry, named Istaryo (ADR 0434).
+func TestLinuxLauncherRenamesTheEntryOfAReleaseBeforeIstaryo(t *testing.T) {
+	home := launcherHome(t)
+	project := filepath.Join(home, ".local", "share", "imprint")
+	bin := filepath.Join(project, "bin", "imprint")
+	entry, icon := launcherPaths()
+	old := strings.Replace(desktopEntry(project, bin, icon), "Name=Istaryo\n", "Name=Imprint\n", 1)
+	if err := writeLauncherFile(entry, []byte(old)); err != nil {
+		t.Fatal(err)
+	}
+	installLauncher(project, bin)
+	content, err := os.ReadFile(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "\nName=Istaryo\n") || strings.Contains(string(content), "Name=Imprint") {
+		t.Fatalf("entry not renamed:\n%s", content)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(entry))
+	if len(entries) != 1 {
+		t.Fatalf("menu holds %d entries", len(entries))
 	}
 }
 

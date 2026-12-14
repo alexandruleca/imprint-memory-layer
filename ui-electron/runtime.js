@@ -18,8 +18,8 @@ function installedCLI({ platform, execPath, env }) {
 function desktopRuntime(named, { platform, execPath, env, execFile }) {
   if (named.projectDir && named.dataDir && named.python) return Promise.resolve(named);
   const cli = installedCLI({ platform, execPath, env });
-  const failed = reason => new Error(`Imprint could not locate its runtime (${reason}). `
-    + 'Open Imprint with its installed shortcut or “imprint ui open”.');
+  const failed = reason => new Error(`Istaryo could not locate its runtime (${reason}). `
+    + 'Open Istaryo with its installed shortcut or “istaryo ui open”.');
   return new Promise((resolve, reject) => {
     execFile(cli, ['ui', 'runtime'], { timeout: 15000, windowsHide: true }, (error, stdout) => {
       if (error) { reject(failed(`${cli}: ${error.message}`)); return; }

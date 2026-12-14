@@ -135,7 +135,7 @@ try {
   for (let i=0;i<50;i++) { launcher=app.windows().find(w=>w.url().endsWith('/launcher/')); if(launcher)break; await new Promise(resolve=>setTimeout(resolve,100)); }
   if (!launcher) throw Error('Minimizing did not open the floating launcher');
   await launcher.locator('.imprint-launcher[data-ready=true]').waitFor();
-  await launcher.getByRole('button', { name: 'Open Imprint' }).waitFor();
+  await launcher.getByRole('button', { name: 'Istaryo' }).waitFor();
   const launcherBounds = () => app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/launcher/')).getBounds());
   const oldLauncher = await launcherBounds();
   await launcher.mouse.move(28,28); await launcher.mouse.down(); await launcher.mouse.move(48,42,{steps:3}); await launcher.mouse.up();
@@ -144,10 +144,11 @@ try {
     await new Promise(resolve=>setTimeout(resolve,100)); newLauncher=await launcherBounds();
   }
   if(oldLauncher.x===newLauncher.x && oldLauncher.y===newLauncher.y) throw Error('Floating launcher did not drag');
-  await launcher.getByRole('button',{name:'Open Imprint'}).click();
+  // A double-click on the orb opens the dashboard; a click opens its ring (ADR 0135).
+  await launcher.getByRole('button',{name:'Istaryo'}).dblclick();
   await main.waitForTimeout(150);
   await main.evaluate(()=>window.electronAPI.close());
-  await launcher.getByRole('button',{name:'Open Imprint'}).click();
+  await launcher.getByRole('button',{name:'Istaryo'}).dblclick();
   const restored = await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/voice/')).isVisible());
   if(!restored) throw Error('Launcher did not restore the closed dashboard');
   const result = { platform: `${process.platform}/${process.arch}`, electron: await app.evaluate(() => process.versions.electron),

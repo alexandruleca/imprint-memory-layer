@@ -174,7 +174,7 @@ function applyTheme(choice) {
 }
 
 const windowOptions = {
-  title: 'Imprint',
+  title: 'Istaryo',
   icon: path.join(__dirname, 'assets', 'icon.png'),
   get backgroundColor() { return themeBackground(); },
   frame: false,
@@ -504,7 +504,7 @@ async function start() {
       }
       // Opening that server anyway would show a window whose actions it refuses.
       if (await ping()) {
-        throw new Error(`Another Imprint server still answers on port ${PORT} and could not be stopped. Run "imprint ui stop", then try again.`);
+        throw new Error(`Another Istaryo server still answers on port ${PORT} and could not be stopped. Run "istaryo ui stop", then try again.`);
       }
     }
     if (quitting || id !== attempt) return;
@@ -581,7 +581,7 @@ async function showLauncher() {
   // acceptFirstMouse (macOS): the orb answers the press that also takes focus
   // back from its ring, so a double-click reaches it.
   const window = new BrowserWindow({ ...windowOptions, ...fitLauncher(saved, companionArea(saved)),
-    title: 'Imprint launcher', transparent: true, backgroundColor: '#00000000', resizable: false,
+    title: 'Istaryo launcher', transparent: true, backgroundColor: '#00000000', resizable: false,
     hasShadow: false, alwaysOnTop: true, skipTaskbar: true, acceptFirstMouse: true, minWidth: 48, minHeight: 48 });
   // Above its ring and Echo, so the orb is never covered (macOS levels; elsewhere moveTop).
   window.setAlwaysOnTop(true, 'floating', 2);
@@ -620,7 +620,7 @@ ipcMain.on('launcher-menu', event => {
     { label: echo ? 'Collapse Echo' : 'Show Echo', accelerator: SHORTCUT, click: echo ? collapseCompanion : recoverCompanion },
     recorder.phase === 'recording' ? { label: 'Stop recording', click: stopRecorder }
       : { label: 'New recording…', enabled: recorder.phase === 'idle', click: () => void openHalo('record') },
-    { type: 'separator' }, ...wakeMenu(), { label: 'Quit Imprint', click: () => app.quit() }]).popup({ window: launcherWin });
+    { type: 'separator' }, ...wakeMenu(), { label: 'Quit Istaryo', click: () => app.quit() }]).popup({ window: launcherWin });
 });
 // Alt+arrow keys move the orb from the keyboard.
 ipcMain.on('launcher-nudge', (event, delta) => {
@@ -701,7 +701,7 @@ function haloPayload() {
 }
 function createHalo() {
   const window = new BrowserWindow({ ...windowOptions, width: 290, height: 173,
-    title: 'Imprint actions', transparent: true, backgroundColor: '#00000000', resizable: false,
+    title: 'Istaryo actions', transparent: true, backgroundColor: '#00000000', resizable: false,
     hasShadow: false, alwaysOnTop: true, skipTaskbar: true, acceptFirstMouse: true,
     // Hidden between uses; it must answer at once when shown.
     webPreferences: { ...windowOptions.webPreferences, backgroundThrottling: false } });
@@ -904,7 +904,7 @@ function reconcileWake() {
   notifyWake();
 }
 function openWakeListener() {
-  const window = new BrowserWindow({ ...windowOptions, width: 160, height: 90, title: 'Imprint listener', skipTaskbar: true, focusable: false,
+  const window = new BrowserWindow({ ...windowOptions, width: 160, height: 90, title: 'Istaryo listener', skipTaskbar: true, focusable: false,
     // Never shown: it must keep its audio running and start it without a click.
     webPreferences: { ...windowOptions.webPreferences, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' } });
   wake.win = window; wake.checking = false;
@@ -1043,7 +1043,7 @@ function trayMenu(activity) {
     { label: 'Floating button', type: 'checkbox', checked: orbEnabled, enabled: phase === 'ready',
       click: item => void setFloatingOrb(item.checked) },
     { type: 'separator' },
-    { label: 'Quit Imprint', click: () => app.quit() },
+    { label: 'Quit Istaryo', click: () => app.quit() },
   ]);
 }
 
@@ -1079,7 +1079,7 @@ function openAgents(task = null) {
   const saved = savedCompanionBounds(AGENTS_BOUNDS);
   const placed = saved && ['x', 'y', 'width', 'height'].every(key => Number.isFinite(saved[key])) && saved.width >= 420 && saved.height >= 480
     ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : {};
-  const window = new BrowserWindow({ ...windowOptions, title: 'Imprint · Agents', width: 1200, height: 820, minWidth: 420, minHeight: 480,
+  const window = new BrowserWindow({ ...windowOptions, title: 'Istaryo · Agents', width: 1200, height: 820, minWidth: 420, minHeight: 480,
     ...placed });
   agentsWin = window;
   window.on('close', () => saveCompanionBounds(window, AGENTS_BOUNDS));
@@ -1153,7 +1153,7 @@ function refreshTray(force = false) {
   const key = JSON.stringify([activity, listening, recorder.phase, wake.intent.enabled, orbEnabled, phase, waiting]);
   if (key === trayKey && force !== true) return;
   trayKey = key;
-  tray.setToolTip(['Imprint', activity, listening, waiting].filter(Boolean).join(' · '));
+  tray.setToolTip(['Istaryo', activity, listening, waiting].filter(Boolean).join(' · '));
   tray.setContextMenu(trayMenu(activity));
   if (process.platform === 'darwin') {
     tray.setTitle(record?.total > 0 ? ` ${Math.floor((100 * Math.min(record.processed, record.total)) / record.total)}%` : '');
@@ -1272,7 +1272,7 @@ async function openCompanion(recover = false, inactive = false) {
   const bounds = fitBounds(saved, companionArea(recover ? null : saved), recover);
   // acceptFirstMouse (macOS): a click on the floating window acts at once
   // instead of only activating it, so pin and the controls answer the first click.
-  const window = new BrowserWindow({ ...windowOptions, ...bounds, title: 'Imprint · Echo',
+  const window = new BrowserWindow({ ...windowOptions, ...bounds, title: 'Istaryo · Echo',
     minWidth: 280, minHeight: 360, transparent: true, backgroundColor: '#00000000',
     resizable: false, hasShadow: false, alwaysOnTop: false, acceptFirstMouse: true, skipTaskbar: true });
   companionWin = window;
@@ -1424,7 +1424,7 @@ app.on('window-all-closed', () => { if (!quitting) app.quit(); });
 let quitWhileRecording = false;
 async function confirmQuitWhileRecording() {
   const { response } = await dialog.showMessageBox({ type: 'question', buttons: ['Stop and quit', 'Cancel'], defaultId: 0, cancelId: 1,
-    message: 'Stop the recording and quit?', detail: 'Imprint saves what was recorded so far and transcribes it.' });
+    message: 'Stop the recording and quit?', detail: 'Istaryo saves what was recorded so far and transcribes it.' });
   if (response !== 0) return;
   quitWhileRecording = true;
   stopRecorder();
@@ -1451,7 +1451,21 @@ app.on('before-quit', event => {
   });
 });
 
+// Electron's own macOS app menu names the app after app.name, which stays
+// imprint-ui because the profile folder and other per-app state are named
+// after it (ADR 0434); this one says Istaryo, with the same roles.
+function setMacAppMenu() {
+  if (process.platform !== 'darwin') return;
+  app.setAboutPanelOptions({ applicationName: 'Istaryo' });
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'Istaryo', submenu: [{ role: 'about', label: 'About Istaryo' }, { type: 'separator' }, { role: 'services' },
+      { type: 'separator' }, { role: 'hide', label: 'Hide Istaryo' }, { role: 'hideOthers' }, { role: 'unhide' },
+      { type: 'separator' }, { role: 'quit', label: 'Quit Istaryo' }] },
+    { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]));
+}
+
 app.whenReady().then(() => {
+  setMacAppMenu();
   applyTheme(savedTheme());
   nativeTheme?.on?.('updated', () => applyTheme(nativeTheme.themeSource));
   try { shortcutAvailable = globalShortcut.register(SHORTCUT, () => { void recoverCompanion(); }); }

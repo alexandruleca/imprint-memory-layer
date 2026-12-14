@@ -1,5 +1,5 @@
 # Shortcut target for the Windows installer.
-# Responsibility: start Imprint's services and open the web UI. That's it.
+# Responsibility: start Istaryo's services and open the web UI. That's it.
 #
 # First-run setup (uv-provisioned venv + selected profile deps + MCP
 # registration) runs at install time via the Inno Setup [Run] section. The
@@ -18,7 +18,7 @@ $SetupScript = Join-Path $InstallDir "imprint-setup.ps1"
 function Show-Error {
     param([string]$Title, [string]$Message)
     Add-Type -AssemblyName PresentationFramework
-    [System.Windows.MessageBox]::Show($Message, "Imprint - $Title", 'OK', 'Error') | Out-Null
+    [System.Windows.MessageBox]::Show($Message, "Istaryo - $Title", 'OK', 'Error') | Out-Null
 }
 
 function Show-SetupError {
@@ -33,7 +33,7 @@ function Show-SetupError {
         } catch { $tail = "" }
     }
     $body = @"
-Imprint's first-run setup did not complete.
+Istaryo's first-run setup did not complete.
 
 What to do next:
   1. Click Yes below to re-run setup in a visible console window
@@ -42,7 +42,7 @@ What to do next:
        $Log
      and share the last ~20 lines when asking for help.
 
-Imprint ships its own Python via the bundled uv binary, so you do not
+Istaryo ships its own Python via the bundled uv binary, so you do not
 need to install Python yourself. If setup still fails, the most likely
 causes are: no internet connection (uv needs to download Python on first
 run) or a broken download (re-run the installer).
@@ -52,7 +52,7 @@ run) or a broken download (re-run the installer).
     }
     $choice = [System.Windows.MessageBox]::Show(
         $body,
-        "Imprint - Setup required",
+        "Istaryo - Setup required",
         [System.Windows.MessageBoxButton]::YesNoCancel,
         [System.Windows.MessageBoxImage]::Warning
     )
@@ -101,7 +101,7 @@ function Invoke-Bootstrap {
 }
 
 if (-not (Test-Path $Bin)) {
-    Show-Error "Missing binary" "Imprint binary not found at $Bin. Reinstall from https://imprintmcp.alexandruleca.com/download."
+    Show-Error "Missing binary" "Istaryo binary not found at $Bin. Reinstall from https://istaryo.com/download."
     exit 1
 }
 

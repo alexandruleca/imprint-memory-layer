@@ -456,6 +456,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0335](0335-releases-start-only-by-hand.md) **Releases start only by hand.** `release.yml` runs only from `workflow_dispatch`: on `main` for a stable release, on `dev` for a prerelease; the push-time CI wait is gone, so whoever starts one checks CI first.
 - [ADR 0108](0108-installations-opt-in-to-dev-builds-in-settings.md) **Installations opt in to dev builds in Settings.** `update.channel` (stable or dev) chooses the releases offered; `imprint update` resolves it unless `--stable` or `--dev` is passed, so the dashboard and the terminal follow the same channel.
 - [ADR 0433](0433-the-istaryo-command-is-a-link-to-imprint-on-linux-and-macos-and-a-copy-on-windows.md) **The istaryo command is a link to imprint on Linux and macOS and a copy on Windows.** Releases carry `bin/istaryo` beside `bin/imprint`, a relative link or, on Windows, a byte-identical copy; installers, setup and WSL registrations put both names on `PATH`, a WSL home's `istaryo` follows its `imprint`, updates by older releases bring the alias along, uninstall removes both, and `version` names the command that ran.
+- [ADR 0434](0434-the-desktop-app-is-named-istaryo-and-keeps-its-identity.md) **The desktop app is named Istaryo and keeps its identity.** Windows, the tray, menus, `Istaryo.app` and the Windows shortcuts say Istaryo, while the app ids, the `imprint-ui` profile folder, the Windows AppId and `Programs\Imprint` stay; an update from a release named Imprint turns `/Applications/Imprint.app` into a link to `Istaryo.app`, removed once nothing runs from it, and removes the Windows shortcuts that open this installation.
 - [ADR 0074](0074-uninstall-removes-the-shared-desktop-profile.md) **Uninstall removes the shared desktop profile.** An uninstall that deletes data also deletes the desktop shell's Electron profile, which every installation on the account shares.
 
 - [ADR 0075](0075-microphone-purpose-in-the-macos-installer-wrapper.md) **Microphone purpose in the macOS installer wrapper.** The enclosing `.pkg` app declares microphone usage as well as the nested Electron shell.
@@ -941,6 +942,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0431](0431-the-website-moves-to-istaryo-com.md) | 2026-12-14 | Proposed | The website moves to istaryo.com |
 | [0432](0432-the-relay-and-public-links-move-to-quentistaryo-com.md) | 2026-12-14 | Proposed | The relay and Public links move to quentistaryo.com |
 | [0433](0433-the-istaryo-command-is-a-link-to-imprint-on-linux-and-macos-and-a-copy-on-windows.md) | 2026-12-14 | Accepted | The istaryo command is a link to imprint on Linux and macOS and a copy on Windows |
+| [0434](0434-the-desktop-app-is-named-istaryo-and-keeps-its-identity.md) | 2026-12-14 | Accepted | The desktop app is named Istaryo and keeps its identity |
 
 ## How to write and maintain ADRs
 

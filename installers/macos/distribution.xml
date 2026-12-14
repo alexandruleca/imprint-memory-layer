@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  productbuild distribution definition for Imprint.
+  productbuild distribution definition for Istaryo.
   __VERSION__ and __ARCH__ are replaced by build-pkg.sh at build time.
 -->
 <installer-gui-script minSpecVersion="2">
-    <title>Imprint __VERSION__</title>
+    <title>Istaryo __VERSION__</title>
     <organization>com.alexandruleca</organization>
     <welcome    file="welcome.html"   mime-type="text/html"/>
     <license    file="LICENSE.txt"    mime-type="text/plain"/>
@@ -20,7 +20,7 @@
         </line>
     </choices-outline>
     <choice id="default"/>
-    <choice id="com.alexandruleca.imprint" title="Imprint" visible="false">
+    <choice id="com.alexandruleca.imprint" title="Istaryo" visible="false">
         <pkg-ref id="com.alexandruleca.imprint"/>
     </choice>
     <pkg-ref id="com.alexandruleca.imprint" version="__VERSION__" onConclusion="none">imprint-component.pkg</pkg-ref>

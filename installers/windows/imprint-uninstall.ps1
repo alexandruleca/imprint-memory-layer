@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 $log = Join-Path $InstallDir 'uninstall-cleanup.log'
 try {
     $binary = Join-Path $InstallDir 'bin/imprint.exe'
-    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw "Missing CLI: $binary. Repair Imprint, then retry uninstall." }
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw "Missing CLI: $binary. Repair Istaryo, then retry uninstall." }
     $arguments = @('uninstall', '-y')
     if ($KeepData) { $arguments += '--keep-data' }
     # PowerShell 5.1 turns redirected native stderr into ErrorRecords. Ordinary
