@@ -107,13 +107,13 @@ func allowUserNamespaces(bin string) {
 	manual := "sudo install -m 0644 " + staged + " " + path + " && sudo apparmor_parser -r " + path
 	tty, err := os.Open("/dev/tty")
 	if nonInteractiveInstall || err != nil {
-		output.Warn("AppArmor keeps the desktop app from starting, so `imprint ui open` uses the browser. Allow it with:\n  " + manual)
+		output.Warn("AppArmor keeps the desktop app from starting, so `istaryo ui open` uses the browser. Allow it with:\n  " + manual)
 		return
 	}
 	tty.Close()
 	output.Info("Ubuntu's AppArmor lets the desktop app sandbox itself only with a profile, as it does for VS Code and Slack.")
 	if !confirm("Install " + path + " with sudo?") {
-		output.Skip("AppArmor profile: `imprint ui open` uses the browser. Allow the app later with:\n  " + manual)
+		output.Skip("AppArmor profile: `istaryo ui open` uses the browser. Allow the app later with:\n  " + manual)
 		return
 	}
 	err = runner.Run("sudo", "install", "-m", "0644", staged, path)

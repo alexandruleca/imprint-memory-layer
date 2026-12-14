@@ -21,7 +21,7 @@ func Migrate(args []string) {
 	dataDir := platform.DataDir(projectDir)
 
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 
 	pyArgs := []string{"-m", "imprint.cli_migrate"}

@@ -23,6 +23,13 @@ rsync -a --exclude-from=.releaseignore ./ "$STAGE/"
 mkdir -p "$STAGE/bin"
 cp "$SOURCE_BIN" "$STAGE/bin/imprint$EXT"
 chmod +x "$STAGE/bin/imprint$EXT"
+# The istaryo command runs the same binary: a relative link where tar keeps
+# links, a copy in the Windows zip, which older updaters overlay as it is.
+if [ "$OS" = windows ]; then
+    cp "$SOURCE_BIN" "$STAGE/bin/istaryo$EXT"
+else
+    ln -s "imprint$EXT" "$STAGE/bin/istaryo$EXT"
+fi
 bash scripts/fetch-uv.sh "$OS" "$ARCH" "$STAGE"
 VOICE_TARGET=""
 case "$PLATFORM" in

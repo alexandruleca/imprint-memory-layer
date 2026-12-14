@@ -105,7 +105,7 @@ func superviseUI(pyArgs []string) {
 	venvPython := platform.VenvPython(projectDir)
 	dataDir := platform.DataDir(projectDir)
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 
 	// Hold the secret in this supervisor's memory and hand each Python start a
@@ -183,7 +183,7 @@ func uiStart(args []string, dashboardSecret string) {
 	venvPython := platform.VenvPython(projectDir)
 	dataDir := platform.DataDir(projectDir)
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 
 	port := parsePort(args, defaultUIPort)
@@ -235,7 +235,7 @@ func uiStart(args []string, dashboardSecret string) {
 		}
 		output.Success(fmt.Sprintf("UI server running at http://127.0.0.1:%d (pid %d)", port, pid))
 		output.Info("Log: " + logPath)
-		output.Info("Open it with: imprint ui open")
+		output.Info("Open it with: istaryo ui open")
 	} else {
 		output.Warn(fmt.Sprintf("Spawned pid %d but /api/ping didn't answer in 20s", pid))
 		printLogTail(logPath, 30)
@@ -301,7 +301,7 @@ func restartRegisteredUI(dataDir string, timeout time.Duration) (*uiState, error
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return nil, fmt.Errorf("the UI server (pid %d) stopped and did not start again within %s; reopen Imprint or run `imprint ui start` (`imprint ui log` has details)", old.PID, timeout)
+	return nil, fmt.Errorf("the UI server (pid %d) stopped and did not start again within %s; reopen Imprint or run `istaryo ui start` (`istaryo ui log` has details)", old.PID, timeout)
 }
 
 // requestUIRestart asks the registered server to exit for a restart and
@@ -337,7 +337,7 @@ func uiStatus(_ []string) {
 		output.Success(fmt.Sprintf("UI server: running — http://127.0.0.1:%d (pid %d)", st.Port, st.PID))
 	} else {
 		output.Warn(fmt.Sprintf("UI server: stale state (pid %d, port %d did not respond)", st.PID, st.Port))
-		output.Info("Run `imprint ui stop` then `imprint ui start` to recover")
+		output.Info("Run `istaryo ui stop` then `istaryo ui start` to recover")
 	}
 }
 
@@ -393,11 +393,11 @@ func uiOpen(args []string) {
 	uiStart(args, secret)
 	st, ok = readUIState(dataDir)
 	if !ok {
-		output.Fail("UI server failed to start; run `imprint ui log` for details")
+		output.Fail("UI server failed to start; run `istaryo ui log` for details")
 	}
 
 	if !uiHealthy(st.Port) {
-		output.Fail(fmt.Sprintf("Server state says pid %d on port %d but it isn't answering — check `imprint ui log`", st.PID, st.Port))
+		output.Fail(fmt.Sprintf("Server state says pid %d on port %d but it isn't answering — check `istaryo ui log`", st.PID, st.Port))
 	}
 
 	open = dashboardOpenURL(fmt.Sprintf("http://127.0.0.1:%d", st.Port), secret)
@@ -674,7 +674,7 @@ func startDesktopApp(bin string, args []string, logPath string) bool {
 		}
 		logged, _ := os.ReadFile(logPath)
 		output.Warn("The desktop app exited at startup (" + err.Error() + "): " + lastNonBlankLines(string(logged), 2) +
-			"\n  Run imprint setup to prepare it; opening the browser instead")
+			"\n  Run istaryo setup to prepare it; opening the browser instead")
 		return false
 	case <-time.After(desktopAppStartup):
 		return true

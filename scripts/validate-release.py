@@ -112,6 +112,22 @@ def require_signed_bundle(bundle: Path, arch: str) -> None:
                     raise ValueError(f'{slice_arch} signature of {executable} does not seal its {name}')
 
 
+def require_alias_command(root: Path, os_name: str) -> None:
+    """bin/istaryo is the command, and bin/imprint its permanent alias, under
+    which older releases find and update the binary (ADR 0433): a relative
+    link to imprint on Linux and macOS, a byte-identical copy on Windows."""
+    if os_name == 'windows':
+        alias, binary = root / 'bin/istaryo.exe', root / 'bin/imprint.exe'
+        if alias.is_symlink() or not alias.is_file():
+            raise ValueError(f'Missing istaryo command: {alias} must be a copy of {binary.name}')
+        if hashlib.sha256(alias.read_bytes()).digest() != hashlib.sha256(binary.read_bytes()).digest():
+            raise ValueError(f'{alias} is not a copy of {binary.name}')
+        return
+    alias = root / 'bin/istaryo'
+    if not alias.is_symlink() or os.readlink(alias) != 'imprint':
+        raise ValueError(f'Missing istaryo command: {alias} must be a relative link to imprint')
+
+
 def validate(root: Path, platform: str, *, require_voice: bool = False) -> None:
     os_name, arch = platform.split('/')
     ext = '.exe' if os_name == 'windows' else ''
@@ -155,6 +171,7 @@ def validate(root: Path, platform: str, *, require_voice: bool = False) -> None:
             raise ValueError(f'Wrong architecture for {platform}: {path}')
         if os_name != 'windows' and not os.access(path, os.X_OK):
             raise ValueError(f'Not executable: {path}')
+    require_alias_command(root, os_name)
     if os_name == 'linux' and (root / 'bin/imprint-ui').exists():
         if architectures(root / 'bin/imprint-ui') != {arch}:
             raise ValueError('Electron AppImage architecture does not match release')

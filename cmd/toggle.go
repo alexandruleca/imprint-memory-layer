@@ -11,7 +11,7 @@ import (
 // Disable disconnects all managed clients while preserving runtime and memories.
 func Disable(args []string) {
 	if len(args) != 0 {
-		output.Fail("Usage: imprint disable")
+		output.Fail("Usage: istaryo disable")
 	}
 	project := platform.FindProjectDir()
 	if err := disconnectClients(clients, project); err != nil {
@@ -25,7 +25,7 @@ func Disable(args []string) {
 			output.Fail("Could not stop Qdrant: " + err.Error() + ": " + out)
 		}
 	}
-	output.Success("Disabled Imprint. Runtime and memories preserved; run imprint enable to reconnect.")
+	output.Success("Disabled Imprint. Runtime and memories preserved; run istaryo enable to reconnect.")
 }
 
 // Enable re-runs setup — idempotent install path that re-registers the MCP

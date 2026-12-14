@@ -46,7 +46,7 @@ func desktopEntry(project, bin, icon string) string {
 // installLauncher writes the desktop entry and icon when they differ.
 func installLauncher(project, bin string) {
 	if launcherPathUnsafe(project, bin) {
-		output.Warn("No application menu entry: the install path has characters a desktop entry cannot quote. Open Imprint with: imprint ui open")
+		output.Warn("No application menu entry: the install path has characters a desktop entry cannot quote. Open Imprint with: istaryo ui open")
 		return
 	}
 	entry, icon := launcherPaths()

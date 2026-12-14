@@ -153,7 +153,7 @@ cat > "$BUILD_RES/welcome.html" <<HTML
 <p>This installer will:</p>
 <ul>
   <li>Install <code>Imprint.app</code> into <code>/Applications</code>.</li>
-  <li>Symlink the <code>imprint</code> CLI into <code>/usr/local/bin</code>.</li>
+  <li>Symlink the <code>istaryo</code> CLI, and <code>imprint</code>, which runs it too, into <code>/usr/local/bin</code>.</li>
 </ul>
 <p>On first launch, Imprint provisions its own Python (via the bundled <code>uv</code> binary) — no host Python install required.</p>
 <p>Integrates with detected MCP clients, including Claude Code, Codex and supported IDEs.</p>
@@ -170,8 +170,8 @@ cat > "$BUILD_RES/conclusion.html" <<HTML
 </style></head><body>
 <h1>Imprint is installed</h1>
 <p>Launch <strong>Imprint</strong> from Launchpad or Spotlight. The first launch sets up its runtime in a progress window, then opens Imprint.</p>
-<p>From a terminal, the <code>imprint</code> command is available on <code>PATH</code>.</p>
-<p>If setup did not finish automatically, open Terminal and run <code>imprint setup</code>.</p>
+<p>From a terminal, the <code>istaryo</code> command is available on <code>PATH</code>; <code>imprint</code> runs it too.</p>
+<p>If setup did not finish automatically, open Terminal and run <code>istaryo setup</code>.</p>
 </body></html>
 HTML
 

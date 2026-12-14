@@ -10,9 +10,9 @@ import (
 	"github.com/hunter/imprint/internal/runner"
 )
 
-const restoreUsage = `Usage: imprint restore <dir> [--to <out>] [--all] [--overwrite] [--apply] [--workspace NAME]
-       imprint restore --project NAME --to <out> [--all] [--overwrite] [--apply] [--workspace NAME]
-       imprint restore --notes [--apply] [--workspace NAME]
+const restoreUsage = `Usage: istaryo restore <dir> [--to <out>] [--all] [--overwrite] [--apply] [--workspace NAME]
+       istaryo restore --project NAME --to <out> [--all] [--overwrite] [--apply] [--workspace NAME]
+       istaryo restore --notes [--apply] [--workspace NAME]
 
 Writes indexed files back from their source snapshots, or re-embeds journaled notes.
 Previews unless --apply.
@@ -40,7 +40,7 @@ func Restore(args []string) {
 	dataDir := platform.DataDir(projectDir)
 
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 
 	child := runner.CommandWithEnv(venvPython, append([]string{"-m", "imprint.cli_restore"}, restoreArgs(args)...),

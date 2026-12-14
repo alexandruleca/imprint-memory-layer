@@ -77,8 +77,8 @@ func SetupClaudeDesktop(backend func() backendPaths) {
 	output.Info("Next steps:")
 	output.Info("  1. Fully quit and relaunch Claude Desktop (tray → Quit, then reopen)")
 	output.Info("  2. Verify the 'imprint' server appears in Settings → Developer → MCP")
-	output.Info("  3. `imprint ingest <dir>` on the CLI to index your projects")
-	output.Info("  4. Auto-sync past conversations: request a data export in claude.ai (Settings → Privacy → Export), then run `imprint learn --desktop`. Re-runs are cheap — already-indexed zips are skipped.")
+	output.Info("  3. `istaryo ingest <dir>` on the CLI to index your projects")
+	output.Info("  4. Auto-sync past conversations: request a data export in claude.ai (Settings → Privacy → Export), then run `istaryo learn --desktop`. Re-runs are cheap — already-indexed zips are skipped.")
 }
 
 // buildClaudeDesktopSpec returns the MCP server spec appropriate for the
@@ -100,7 +100,7 @@ func buildClaudeDesktopSpec(bp backendPaths) map[string]any {
 
 	distro := os.Getenv("WSL_DISTRO_NAME")
 	if distro == "" {
-		output.Warn("Could not determine WSL distro (WSL_DISTRO_NAME env var is empty). Skipping Claude Desktop wire-in — open a WSL shell and re-run `imprint setup claude-desktop`.")
+		output.Warn("Could not determine WSL distro (WSL_DISTRO_NAME env var is empty). Skipping Claude Desktop wire-in — open a WSL shell and re-run `istaryo setup claude-desktop`.")
 		return nil
 	}
 

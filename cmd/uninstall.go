@@ -62,8 +62,10 @@ func Uninstall(args []string) {
 			output.Fail("Cleanup incomplete: " + err.Error())
 		}
 	}
-	if err := removeOwnedSymlink(filepath.Join(home, ".local", "bin", "imprint"), project); err != nil {
-		output.Fail(err.Error())
+	for _, name := range []string{LegacyCommandName, CommandName} {
+		if err := removeOwnedSymlink(filepath.Join(home, ".local", "bin", name), project); err != nil {
+			output.Fail(err.Error())
+		}
 	}
 	if err := removeLauncher(project); err != nil {
 		output.Fail("Could not remove the app launcher: " + err.Error())
@@ -123,7 +125,8 @@ func removeManagedAlias(file, project string) error {
 	var kept strings.Builder
 	changed := false
 	for i := 0; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "# imprint CLI alias" && i+1 < len(lines) && belongsToRuntime(strings.TrimSpace(lines[i+1]), project) {
+		marker := strings.TrimSpace(lines[i])
+		if (marker == "# "+LegacyCommandName+" CLI alias" || marker == "# "+CommandName+" CLI alias") && i+1 < len(lines) && belongsToRuntime(strings.TrimSpace(lines[i+1]), project) {
 			i++
 			changed = true
 			continue

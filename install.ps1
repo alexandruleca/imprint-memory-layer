@@ -127,6 +127,11 @@ try {
 
     $ImprintBin = Join-Path $InstallDir "bin\imprint.exe"
     if (-not (Test-Path $ImprintBin)) { Write-Fail "Binary missing after extract: $ImprintBin" }
+    # The command is istaryo; imprint stays a permanent alias. Releases ship
+    # bin\istaryo.exe as a copy of imprint.exe; copying it again also covers
+    # an older pinned release, which has none, without leaving a newer one.
+    $IstaryoBin = Join-Path $InstallDir "bin\istaryo.exe"
+    Copy-Item -Path $ImprintBin -Destination $IstaryoBin -Force
 } finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }
@@ -154,4 +159,4 @@ Write-Info "Running imprint setup..."
 & $ImprintBin setup --non-interactive
 if ($LASTEXITCODE -ne 0) { Write-Fail "imprint setup failed (exit=$LASTEXITCODE)" }
 
-Write-Success "Installation complete! 'imprint' is available now (open a new terminal if the current one was already open)."
+Write-Success "Installation complete! 'istaryo' is available now, and 'imprint' runs it too (open a new terminal if the current one was already open)."

@@ -32,14 +32,14 @@ func Learn(args []string) {
 	pinWorkspace(dataDir)
 
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 
 	repair := slices.Contains(args, "--repair-worktrees")
 	if repair {
 		for _, arg := range args {
 			if arg != "--repair-worktrees" && arg != "--apply" {
-				output.Fail("Use imprint learn --repair-worktrees [--apply]")
+				output.Fail("Use istaryo learn --repair-worktrees [--apply]")
 			}
 		}
 	} else if slices.Contains(args, "--apply") {

@@ -338,6 +338,12 @@ jobs:
             if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
             if (-not (Test-Path "$dest/.setup-result")) { throw 'Installer produced no setup result' }
             if ((Get-Content "$dest/.setup-result").Trim() -ne '0') { throw 'First-run setup failed' }
+            # istaryo is imprint.exe under its own name; each names itself.
+            if ((Get-FileHash "$dest/bin/istaryo.exe").Hash -ne (Get-FileHash "$dest/bin/imprint.exe").Hash) { throw 'istaryo.exe is not imprint.exe' }
+            foreach ($command in 'istaryo', 'imprint') {
+              $line = & "$dest/bin/$command.exe" version
+              if ($LASTEXITCODE -ne 0 -or $line -notlike "$command v*") { throw "$command version printed: $line" }
+            }
           } finally {
             foreach ($file in @($log, "$dest/first-run.log")) {
               if (Test-Path $file) { Write-Host "Log: $file"; Get-Content $file -Tail 100 }
@@ -481,6 +487,11 @@ jobs:
           "$ROOT/bin/imprint" bootstrap --profile cpu --non-interactive
           PYTHONPATH="$ROOT" "$HOME/.local/share/imprint/.venv/bin/python" scripts/smoke-runtime.py --with-embeddings --with-mlx-chat
           test -x /Applications/Imprint.app/Contents/MacOS/imprint-setup-helper
+          # The package links istaryo and its alias imprint to the bundle's binary.
+          for COMMAND in istaryo imprint; do
+            test "$(readlink "/usr/local/bin/$COMMAND")" = "$ROOT/bin/imprint"
+            case "$("/usr/local/bin/$COMMAND" version)" in "$COMMAND v"*) ;; *) exit 1 ;; esac
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: installer-macos-${{ matrix.arch }}
@@ -511,6 +522,7 @@ jobs:
           set -euo pipefail
           tar -xzf "dist/imprint-linux-${ARCH}.tar.gz" -C dist
           ROOT="$PWD/dist/imprint-linux-${ARCH}"
+          case "$("$ROOT/bin/istaryo" version)" in "istaryo v"*) ;; *) exit 1 ;; esac
           "$ROOT/bin/imprint" bootstrap --profile cpu --non-interactive
           PYTHONPATH="$ROOT" "$ROOT/.venv/bin/python" scripts/smoke-runtime.py --with-embeddings
 

@@ -39,7 +39,7 @@ func SetupChatGPTDesktop(backend func() backendPaths) {
 	output.Info("For versions without local MCP support, upgrade the app. See docs/integrations.md for compatibility details.")
 	output.Info("Optional usage guidance for Custom Instructions:")
 	printIndentedBlock(instructions.DesktopProfileSnippet)
-	output.Info("Auto-sync past conversations: request a data export in chat.openai.com (Settings → Data controls → Export), then run `imprint learn --desktop`. The scanner picks up the zip from your Downloads folder.")
+	output.Info("Auto-sync past conversations: request a data export in chat.openai.com (Settings → Data controls → Export), then run `istaryo learn --desktop`. The scanner picks up the zip from your Downloads folder.")
 }
 
 // The checks ChatGPT Desktop's setup and registrations make, swapped by tests.

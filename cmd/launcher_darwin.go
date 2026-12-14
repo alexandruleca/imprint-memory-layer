@@ -63,7 +63,7 @@ func installLauncher(project, bin string) {
 		return // the package's /Applications/Imprint.app already opens Imprint
 	}
 	if launcherPathUnsafe(project, bin) {
-		output.Warn("No Imprint app in ~/Applications: the install path has characters a launcher cannot quote. Open Imprint with: imprint ui open")
+		output.Warn("No Imprint app in ~/Applications: the install path has characters a launcher cannot quote. Open Imprint with: istaryo ui open")
 		return
 	}
 	app := launcherApp()
@@ -75,7 +75,7 @@ func installLauncher(project, bin string) {
 		return
 	}
 	if (err == nil && !strings.Contains(string(current), "\n"+launcherMarker)) || (os.IsNotExist(err) && platform.DirExists(app)) {
-		output.Warn("Left " + app + " alone: it was not made by imprint setup. Open Imprint with: imprint ui open")
+		output.Warn("Left " + app + " alone: it was not made by istaryo setup. Open Imprint with: istaryo ui open")
 		return
 	}
 	err = os.MkdirAll(filepath.Join(app, "Contents", "Resources"), 0755)

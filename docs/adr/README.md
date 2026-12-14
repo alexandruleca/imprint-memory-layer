@@ -455,6 +455,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0293](0293-dev-prereleases-are-published-on-demand.md) **Dev prereleases are published on demand.** `release.yml` runs on pushes to `main` only; a dev prerelease comes from a manual run of the Release workflow on `dev`, once CI has passed on that commit. Amended by [ADR 0335](0335-releases-start-only-by-hand.md) (stable releases start by hand too).
 - [ADR 0335](0335-releases-start-only-by-hand.md) **Releases start only by hand.** `release.yml` runs only from `workflow_dispatch`: on `main` for a stable release, on `dev` for a prerelease; the push-time CI wait is gone, so whoever starts one checks CI first.
 - [ADR 0108](0108-installations-opt-in-to-dev-builds-in-settings.md) **Installations opt in to dev builds in Settings.** `update.channel` (stable or dev) chooses the releases offered; `imprint update` resolves it unless `--stable` or `--dev` is passed, so the dashboard and the terminal follow the same channel.
+- [ADR 0433](0433-the-istaryo-command-is-a-link-to-imprint-on-linux-and-macos-and-a-copy-on-windows.md) **The istaryo command is a link to imprint on Linux and macOS and a copy on Windows.** Releases carry `bin/istaryo` beside `bin/imprint`, a relative link or, on Windows, a byte-identical copy; installers, setup and WSL registrations put both names on `PATH`, a WSL home's `istaryo` follows its `imprint`, updates by older releases bring the alias along, uninstall removes both, and `version` names the command that ran.
 - [ADR 0074](0074-uninstall-removes-the-shared-desktop-profile.md) **Uninstall removes the shared desktop profile.** An uninstall that deletes data also deletes the desktop shell's Electron profile, which every installation on the account shares.
 
 - [ADR 0075](0075-microphone-purpose-in-the-macos-installer-wrapper.md) **Microphone purpose in the macOS installer wrapper.** The enclosing `.pkg` app declares microphone usage as well as the nested Electron shell.
@@ -939,6 +940,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0430](0430-the-product-is-named-istaryo-and-its-internal-names-stay-imprint.md) | 2026-12-14 | Proposed | The product is named Istaryo, and its internal names stay imprint |
 | [0431](0431-the-website-moves-to-istaryo-com.md) | 2026-12-14 | Proposed | The website moves to istaryo.com |
 | [0432](0432-the-relay-and-public-links-move-to-quentistaryo-com.md) | 2026-12-14 | Proposed | The relay and Public links move to quentistaryo.com |
+| [0433](0433-the-istaryo-command-is-a-link-to-imprint-on-linux-and-macos-and-a-copy-on-windows.md) | 2026-12-14 | Accepted | The istaryo command is a link to imprint on Linux and macOS and a copy on Windows |
 
 ## How to write and maintain ADRs
 

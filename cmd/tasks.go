@@ -15,7 +15,7 @@ func Tasks(args []string) {
 	projectDir := platform.FindProjectDir()
 	venvPython := platform.VenvPython(projectDir)
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 	child := runner.CommandWithEnv(venvPython, append([]string{"-m", "imprint.cli_tasks"}, args...),
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+platform.DataDir(projectDir))
@@ -24,7 +24,7 @@ func Tasks(args []string) {
 		if exit, ok := err.(interface{ ExitCode() int }); ok && exit.ExitCode() > 0 {
 			os.Exit(exit.ExitCode())
 		}
-		output.Fail("imprint tasks failed: " + err.Error())
+		output.Fail("istaryo tasks failed: " + err.Error())
 	}
 }
 

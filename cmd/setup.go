@@ -281,7 +281,7 @@ func installCoreRuntime(uv, venvPython, venvPip, projectDir, profile string) {
 			return
 		}
 		output.Info("Installing ONNX Runtime's " + build.Name + " build so the Privacy Filter can run on " + build.Reason +
-			" (imprint profile set cpu keeps the CPU build)...")
+			" (istaryo profile set cpu keeps the CPU build)...")
 		if !installOrtBuild(uv, venvPython, venvPip, projectDir, build) {
 			continue
 		}
@@ -522,7 +522,7 @@ func resolveInstallProfile(stored profileState) profileState {
 		profile, chosen = stored.Profile, true
 	}
 	if !chosen && stored.Profile == "cpu" {
-		output.Info("The cpu profile was an installer default — switching to auto (imprint profile set cpu keeps the CPU profile)")
+		output.Info("The cpu profile was an installer default — switching to auto (istaryo profile set cpu keeps the CPU profile)")
 	}
 	if profile == "" {
 		profile = "auto"
@@ -755,8 +755,11 @@ func setupBackend() backendPaths {
 		imprintBin, _ = os.Executable()
 		imprintBin, _ = filepath.EvalSymlinks(imprintBin)
 		imprintBin, _ = filepath.Abs(imprintBin)
+		imprintBin = canonicalBinary(imprintBin)
 	}
-	setupShellAlias("imprint", imprintBin)
+	setupShellAlias(LegacyCommandName, imprintBin)
+	setupShellAlias(CommandName, aliasBinary(imprintBin))
+	setupCommandLinks(imprintBin)
 	installLauncher(projectDir, imprintBin)
 
 	// ── Dashboard UI (pre-built static export) ─────────────────
@@ -786,7 +789,7 @@ func installedBackend() backendPaths {
 	projectDir := platform.FindProjectDir()
 	bp := backendPaths{ProjectDir: projectDir, VenvPython: platform.VenvPython(projectDir), DataDir: platform.DataDir(projectDir)}
 	if !platform.FileExists(bp.VenvPython) {
-		output.Fail("Imprint's runtime is not installed (" + bp.VenvPython + " is missing). Run imprint setup first.")
+		output.Fail("Imprint's runtime is not installed (" + bp.VenvPython + " is missing). Run istaryo setup first.")
 	}
 	return bp
 }
@@ -850,7 +853,7 @@ func SetupClaudeCode(backend func() backendPaths) {
 	output.Info("Next steps:")
 	fmt.Println("  1. Restart Claude Code to load the MCP server")
 	fmt.Println("  2. Run /mcp in a session to verify imprint tools are available")
-	fmt.Println("  3. Use 'imprint ingest <dir>' to index your project directories")
+	fmt.Println("  3. Use 'istaryo ingest <dir>' to index your project directories")
 }
 
 const (
@@ -980,9 +983,9 @@ if bool(resolve("ingest.ocr_enabled")[0]):
     if available(lang):
         print("OCR: enabled (local models + PDF renderer installed)")
     else:
-        print("OCR: enabled BUT runtime missing — run imprint bootstrap; custom languages need Tesseract language data")
+        print("OCR: enabled BUT runtime missing — run istaryo bootstrap; custom languages need Tesseract language data")
 else:
-    print("OCR: disabled (imprint config set ingest.ocr_enabled true to enable)")
+    print("OCR: disabled (istaryo config set ingest.ocr_enabled true to enable)")
 
 from imprint.optional_tools import health_lines
 for line in health_lines():

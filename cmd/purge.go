@@ -22,7 +22,7 @@ func runWorkspacePolicy(args []string, lock bool) {
 	pinWorkspace(dataDir)
 	python := platform.VenvPython(projectDir)
 	if !platform.FileExists(python) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 	if lock {
 		handle := acquireOrFail(dataDir, "purge")

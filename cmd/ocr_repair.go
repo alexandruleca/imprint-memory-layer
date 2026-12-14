@@ -44,7 +44,7 @@ func runOcrRepair(worker *exec.Cmd, held **queuelock.Handle, bootstrap func(*exe
 	}
 	(*held).Release()
 	if err := bootstrap(worker); err != nil {
-		return fmt.Errorf("OCR automatic bootstrap failed: %w; run imprint bootstrap --non-interactive and retry", err)
+		return fmt.Errorf("OCR automatic bootstrap failed: %w; run istaryo bootstrap --non-interactive and retry", err)
 	}
 	*held = acquireOrFail(dataDir, command)
 	// Start a fresh interpreter; do not reuse imported native modules. The
@@ -60,7 +60,7 @@ func bootstrapOcrRuntime(worker *exec.Cmd) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, "OCR runtime missing; attempting imprint bootstrap once…")
+	fmt.Fprintln(os.Stderr, "OCR runtime missing; attempting istaryo bootstrap once…")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	bootstrap := exec.CommandContext(ctx, self, "bootstrap", "--non-interactive")

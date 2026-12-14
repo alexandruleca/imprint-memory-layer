@@ -7,7 +7,7 @@ import (
 )
 
 func TestWorkspaceUseNeedsANameOrATerminal(t *testing.T) {
-	if _, _, err := parseWorkspaceUse(nil, false); err == nil || !strings.Contains(err.Error(), "usage: imprint workspace use") {
+	if _, _, err := parseWorkspaceUse(nil, false); err == nil || !strings.Contains(err.Error(), "usage: istaryo workspace use") {
 		t.Fatalf("no name without a terminal = %v, want the usage", err)
 	}
 	if name, overlap, err := parseWorkspaceUse(nil, true); err != nil || name != "" || overlap {

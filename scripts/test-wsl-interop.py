@@ -48,7 +48,9 @@ def main():
             assert b'keep-me' in original, 'Other MCP servers must survive'
         launcher = str(home / '.codex/imprint-wsl')
         command = home / '.local/bin/imprint'
+        alias = home / '.local/bin/istaryo'
         assert os.access(command, os.X_OK), 'Registration must put the imprint command in the home'
+        assert os.access(alias, os.X_OK), 'Registration must put the istaryo command in the home'
         cwd = str(home / 'project')
         for action, code in [('session-start', 0), ('pre-read', 2), ('post-search', 0), ('pre-read', 0), ('stop', 0)]:
             result = subprocess.run([launcher, 'hook', action], input='{"session_id":"fixture"}',
@@ -70,16 +72,20 @@ def main():
         refused = subprocess.run([str(command), 'update'], capture_output=True, text=True, cwd=cwd)
         assert refused.returncode == 2 and 'In WSL, imprint runs' in refused.stderr, refused.stderr
         # A Linux installation's imprint is a symlink, which Windows reads
-        # through \\wsl.localhost as missing; registration must keep it.
+        # through \\wsl.localhost as missing; registration must keep it, and
+        # istaryo there is that installation's to provide (ADR 0433), so
+        # registration neither writes one nor keeps an earlier run's.
         native = home / 'native profile'
         (native / '.codex').mkdir(parents=True)
         (native / '.local/bin').mkdir(parents=True)
         (native / 'linux-imprint').write_text('#!/bin/sh\n')
         (native / '.local/bin/imprint').symlink_to(native / 'linux-imprint')
+        (native / '.local/bin/istaryo').write_bytes(alias.read_bytes())
         for verb in ('setup', 'remove'):
             subprocess.run([args.windows_cli, 'wsl', verb, '--distribution', args.distribution, '--home', str(native),
                             '--target', 'codex'] + (['--python', args.windows_python] if verb == 'setup' else []), check=True, env=env)
             assert os.readlink(native / '.local/bin/imprint') == str(native / 'linux-imprint'), 'Kept the Linux imprint'
+            assert not os.path.lexists(native / '.local/bin/istaryo'), "No istaryo of this runtime's beside the Linux imprint"
 
         async def handshake(working=cwd, expected_roots=None):
             from mcp import ClientSession, StdioServerParameters
@@ -114,6 +120,7 @@ def main():
             '--home', str(drive_home), '--target', 'codex'], check=True, env=env)
         assert 'keep-drive-model' in (drive_home / '.codex/config.toml').read_text()
         assert not (drive_home / '.local/bin/imprint').exists()
+        assert not (drive_home / '.local/bin/istaryo').exists()
         for target in ('claude-code', 'codex'):
             assert command.exists(), 'The imprint command stays while a client in the home is registered'
             subprocess.run([args.windows_cli, 'wsl', 'remove', '--distribution', args.distribution,
@@ -123,6 +130,7 @@ def main():
         assert not (home / '.codex/imprint-wsl').exists()
         assert not (home / '.claude/imprint-wsl').exists()
         assert not command.exists(), "The imprint command leaves with the home's last registration"
+        assert not alias.exists(), "The istaryo command leaves with the home's last registration"
     # Keep failed-run data for diagnosis. Only this successful fixture's
     # uniquely allocated data directory is removed, never an installed store.
     import shutil

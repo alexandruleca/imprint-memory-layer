@@ -10,7 +10,7 @@ import (
 	"github.com/hunter/imprint/internal/runner"
 )
 
-const upkeepUsage = `Usage: imprint upkeep [--dry-run]
+const upkeepUsage = `Usage: istaryo upkeep [--dry-run]
 
 Brings what is already stored up to date now, as the dashboard does while its
 queue is idle (ADR 0201): memories synced from paired devices are dated to
@@ -37,7 +37,7 @@ func Upkeep(args []string) {
 	dataDir := platform.DataDir(projectDir)
 
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 
 	lock := acquireOrEnqueue(dataDir, "upkeep", args)
