@@ -12,7 +12,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { PortalContainer } from "@/components/ui/portal-container";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -280,7 +279,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   const panel = chosen === undefined ? (layout === "wide" ? "comments" : null) : chosen;
   const [frameWidth, setFrameWidth] = useState<FrameWidth>("full");
   const escapeRef = useRef(false);
-  const fullscreen = useFullscreen<HTMLDivElement>(() => escapeRef.current);
+  // The page, not the box that shows the Artifact: that box is made again when another Version opens (ADR 0428).
+  const fullscreen = useFullscreen(root, () => escapeRef.current);
   const [editing, setEditing] = useState<Editing>(null);
   const [comparing, setComparing] = useState<ComparePair | null>(null);
   const [busy, setBusy] = useState(false);
@@ -473,7 +473,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
         )}
 
         <div className="relative flex min-h-0 flex-1 gap-3">
-          <StageBox mode={fullscreen.mode} boxRef={fullscreen.ref} presenter={parts.presenter} hint={comment.hint}
+          <StageBox mode={fullscreen.mode} presenter={parts.presenter} hint={comment.hint}
             bar={fullscreen.mode && (
               <FullscreenBar title={artifact.title} version={shown.number} mode={fullscreen.mode} open={parts.open ?? 0}
                 onComments={() => { fullscreen.exit(); setPanel("comments"); }}
@@ -512,9 +512,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
     );
   };
 
-  // In the browser's own full screen only the box's content shows: dialogs mount inside it (ADR 0427).
   return frame(
-    <PortalContainer.Provider value={fullscreen.host}>
+    <>
       <CommentedArtifact key={shown.id} artifact={artifact} shown={shown} workspace={workspace} now={now}
         presentable={presentsLinks && live.some((l) => l.version === shown.id)}
         presenting={presenting?.version === shown.id ? presenting : null}
@@ -541,19 +540,19 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
         <LinksDialog artifact={artifact} urls={urls} workspace={workspace} now={now} onAnswer={tookLinks} onClose={() => setListing(false)}
           onPresent={presenting || !presentsLinks ? undefined : present} />
       )}
-    </PortalContainer.Provider>,
+    </>,
   );
 }
 
-/** The box that holds the frame and goes full screen: the presenter's bar
- * above the frame, Comment mode's hint, and while full, the bar to leave it.
- * That bar sits over the frame's top, below the presenter's bar so it covers
- * none of its tools, with the hint below it. */
-function StageBox({ mode, boxRef, presenter, hint, bar, children }: {
-  mode: FullscreenMode; boxRef: RefObject<HTMLDivElement | null>; presenter: ReactNode; hint: string | null; bar: ReactNode; children: ReactNode;
+/** The box that holds the frame and covers the screen while full: the
+ * presenter's bar above the frame, Comment mode's hint, and while full, the
+ * bar to leave it. That bar sits over the frame's top, below the presenter's
+ * bar so it covers none of its tools, with the hint below it. */
+function StageBox({ mode, presenter, hint, bar, children }: {
+  mode: FullscreenMode; presenter: ReactNode; hint: string | null; bar: ReactNode; children: ReactNode;
 }) {
   return (
-    <div ref={boxRef} data-tour="artifacts-frame" data-fullscreen={mode ?? undefined}
+    <div data-tour="artifacts-frame" data-fullscreen={mode ?? undefined}
       className={cn("relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-muted/50 shadow-sm",
         mode && "bg-background", fullscreenClass(mode))}>
       <div className="shrink-0 p-2 pb-0 empty:hidden">{presenter}</div>

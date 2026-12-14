@@ -5,7 +5,7 @@ description: The dashboard asks for full screen on the box that holds an Artifac
 
 - Status: Amended
 - Date: 2026-12-13
-- Amended by: [ADR 0428](0428-an-artifacts-full-screen-takes-clicks-offers-present-and-ends-with-a-presentation.md) — the window's drag areas stand down in full screen, the full screen bar offers Present with dialogs shown inside, and a Presentation that ran leaves full screen when it ends
+- Amended by: [ADR 0428](0428-an-artifacts-full-screen-takes-clicks-offers-present-and-ends-with-a-presentation.md) — the browser's own full screen goes to the page holding the Artifact, with the box covering it, the window's drag areas stand down in full screen, the full screen bar offers Present with dialogs and toasts shown inside, and a Presentation that ran leaves full screen when it ends
 - Related: [ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md) (the Artifact origin and its sandbox), [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) (Presentations), [ADR 0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) (visitors' pointers drawn over the frame), [ADR 0232](0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md) (the Agents window), [Artifacts](../artifacts.md#the-artifacts-page)
 
 ## Context
