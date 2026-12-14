@@ -603,7 +603,11 @@ async def link_addresses(artifact: str, request: Request, workspace: str = ""):
 
 @router.post("/{artifact}/links/{link}/revoke")
 async def revoke(artifact: str, link: str, request: Request, workspace: str = ""):
-    """End a link now, on every device."""
+    """Stop serving the link on this device now.
+
+    Other devices stop when they receive the revocation through Artifact
+    sync or the link expires.
+    """
     def change(body, ws):
         return {'artifact': L.revoke(artifact, link, actor=USER, workspace=ws)['id']}
     return await _linked(request, workspace, change)

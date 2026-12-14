@@ -224,7 +224,8 @@ The dashboard posts a batch at least every 10 seconds, an empty one when nothing
 While at least one events stream of a Presentation is open, the Presentation does not end for want of posts, since a browser slows the timers of a tab hidden for minutes, such as while the person shows their slides.
 Once no stream is open, it ends 30 seconds after the last stream closed or the last post, whichever came later, as when the person's tab closes.
 The stream starts and changes nothing else, and only the dashboard may open it, with its secret.
-It also ends when its link ends (expired, revoked or taken down); the stream then sends `end`, and the relay tells every visitor.
+The Presentation also ends when the presenting device sees the [revocation](artifacts.md#public-links), the link expires or the relay's operator takes it down.
+The stream then sends `end`, and the relay tells every visitor.
 
 ## The presented page
 

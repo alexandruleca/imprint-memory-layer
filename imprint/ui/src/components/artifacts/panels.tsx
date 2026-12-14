@@ -289,7 +289,7 @@ export function SharePanel({ artifact, shown, workspace, now, presentable, prese
           {!shown.pruned && <Button size="sm" onClick={onShare}><Share2 /> New link to v{shown.number}</Button>}
         </div>
         <p className="text-xs text-muted-foreground">
-          Anyone with a link opens its Version, without signing in, until it expires or you revoke it.
+          Anyone with a live link can open its Version without signing in.
         </p>
         {links.length === 0 ? (
           <p className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">Not shared yet.</p>
