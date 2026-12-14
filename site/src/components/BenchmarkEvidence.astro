@@ -31,7 +31,7 @@ const points = (values: number[]) => `${(values[0]*100).toFixed(1)} to ${(values
       Same frozen evidence, task suite, model and repeat count. These runs were collected sequentially,
       with provider-managed caches and service variation. Each row compares matched ON/OFF trials within
       its run; this table is descriptive and does not isolate a causal version effect or establish answer quality.
-      <a href={`https://github.com/alexandruleca/imprint-memory-layer/tree/main/benchmark/published/${benchmarks.previous.runId}`} class="underline">Previous trial evidence</a>.
+      <a href={`https://github.com/alexandruleca/istaryo/tree/main/benchmark/published/${benchmarks.previous.runId}`} class="underline">Previous trial evidence</a>.
     </p>
   </>}
   {retrieval && <>
@@ -68,6 +68,6 @@ const points = (values: number[]) => `${(values[0]*100).toFixed(1)} to ${(values
     frozen evidence: <code>{measurement.corpusRevision.slice(0, 12)}</code>.
     {' '}
     <a href="/docs/benchmarks/" class="underline underline-offset-2">Methodology, corpus and limitations</a>
-    {' · '}<a href={`https://github.com/alexandruleca/imprint-memory-layer/tree/main/benchmark/published/${benchmarks.runId}`} class="underline underline-offset-2">Trial evidence and manifest</a>
+    {' · '}<a href={`https://github.com/alexandruleca/istaryo/tree/main/benchmark/published/${benchmarks.runId}`} class="underline underline-offset-2">Trial evidence and manifest</a>
   </p>
 </section>

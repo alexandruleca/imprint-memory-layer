@@ -1,7 +1,7 @@
 # One-line installer for Imprint Memory Layer
 #
 # Usage:
-#   irm https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.ps1 | iex
 #
 # Pin to a specific release (env var):
 #   $env:IMPRINT_VERSION="v0.2.0"; irm .../install.ps1 | iex
@@ -21,7 +21,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$Repo = "alexandruleca/imprint-memory-layer"
+$Repo = "alexandruleca/istaryo"
 $InstallDir = Join-Path $env:USERPROFILE ".local\share\imprint"
 $BinDir     = Join-Path $InstallDir "bin"
 

@@ -94,7 +94,7 @@ tool is safe for idempotent retries. `format` accepts `text`, `markdown`,
 
 ### `docker compose`
 
-The [`docker-compose.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.yml)
+The [`docker-compose.yml`](https://github.com/alexandruleca/istaryo/blob/main/docker-compose.yml)
 at the repo root defines both services. Default `docker compose up` starts
 only the Istaryo runtime:
 
@@ -205,7 +205,7 @@ Caddy auto-provisions a Let's Encrypt certificate for the relay domain.
 
 ### Docker Swarm + Traefik (relay)
 
-For swarm deployments of just the relay, [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml)
+For swarm deployments of just the relay, [`docker-compose.relay.yml`](https://github.com/alexandruleca/istaryo/blob/main/docker-compose.relay.yml)
 includes Traefik labels with a `letsencrypt` cert resolver:
 
 ```bash
@@ -282,7 +282,7 @@ It forwards each visitor's encrypted request to the sharing person's device and 
    maria Zk8_Ue2-Wq5Lr1Xc9Vb3Nm7Ah0Sd4Fg6Jh2Kl8Pt1Qy
    ```
 
-   Keep the file out of the command line and the image: mount it as a Docker secret, as [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml) shows commented out, and pass `--public-links-tokens /run/secrets/share-tokens`.
+   Keep the file out of the command line and the image: mount it as a Docker secret, as [`docker-compose.relay.yml`](https://github.com/alexandruleca/istaryo/blob/main/docker-compose.relay.yml) shows commented out, and pass `--public-links-tokens /run/secrets/share-tokens`.
    The relay runs as the image's `imprint` user, so the file must be readable by it; Swarm secrets are, by default.
    Each person sets it on every device that should answer for their links: `istaryo config set share.token sync.yourdomain.com/<token>`, or Settings → Public links.
    Devices send it only over TLS, so pair them through `wss://`.
@@ -351,7 +351,7 @@ server {
 }
 ```
 
-With Traefik, [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml) carries the share router commented out: uncomment it, set your domain in its rule and in `--public-links`, and give it a certificate resolver that uses a DNS challenge.
+With Traefik, [`docker-compose.relay.yml`](https://github.com/alexandruleca/istaryo/blob/main/docker-compose.relay.yml) carries the share router commented out: uncomment it, set your domain in its rule and in `--public-links`, and give it a certificate resolver that uses a DNS challenge.
 For a domain on Cloudflare, that resolver takes `dnschallenge.provider=cloudflare` and an API token from the "Edit zone DNS" template, limited to the share domain's zone, as `CF_DNS_API_TOKEN` (or a Swarm secret through `CF_DNS_API_TOKEN_FILE`).
 
 **Behind Cloudflare.** The simplest setup leaves the wildcard record DNS-only: Cloudflare answers DNS and the relay's own certificate serves visitors.
@@ -365,7 +365,7 @@ Every share response says `Cache-Control: no-store, no-transform`, so Cloudflare
 Several relay instances can act as one, so the relay can grow past one process's limits and an update or a node's failure cuts only the clients of one instance ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
 Each instance forwards every connection, byte for byte, to the instance where its sync room or Public link lives, so the proxy can send each client to any instance.
 [sync.md](./sync.md) explains how they share the work.
-With Docker Swarm and [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml):
+With Docker Swarm and [`docker-compose.relay.yml`](https://github.com/alexandruleca/istaryo/blob/main/docker-compose.relay.yml):
 
 1. **Make a secret every instance shares**, at least 16 bytes, which the instances prove they hold without sending it:
 
@@ -384,7 +384,7 @@ With Docker Swarm and [`docker-compose.relay.yml`](https://github.com/alexandrul
    A connection that cannot prove it holds the secret is closed, and the relay logs it at most every 10 seconds.
    The peer port listens on every network the relay joins, so put the relay on a network that only its instances and the proxy share.
    On it, nothing without the secret gets past the challenge, but anything can connect: the relay lets at most 32 connections prove themselves at once, 4 from one address, and closes one whose first bytes take more than 2 seconds, so a container that only knocks cannot keep the instances from reaching each other.
-   [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml) uses `traefik-public`; when other stacks' containers share that network too, give the relay and Traefik an overlay network of their own instead, and name it in the `traefik.docker.network` label.
+   [`docker-compose.relay.yml`](https://github.com/alexandruleca/istaryo/blob/main/docker-compose.relay.yml) uses `traefik-public`; when other stacks' containers share that network too, give the relay and Traefik an overlay network of their own instead, and name it in the `traefik.docker.network` label.
    Adding the network to Traefik's service restarts Traefik; with its ports published in host mode, every site it serves pauses for a few seconds.
    Keep to one label family on a service: Traefik v3 skips a service that carries both `traefik.docker.*` and `traefik.swarm.*` labels ("both Docker and Swarm labels are defined"), and its routers disappear.
    A second network beside `traefik-public` only for the peer traffic would not help, since the peer port would still listen on `traefik-public`.
@@ -418,7 +418,7 @@ Keep `stop_grace_period` above 10 seconds, as the compose file's 15 do, so Docke
 
 ```bash
 # Keep the folder name imprint-memory-layer: it is the project's name in memories and on the Board.
-git clone https://github.com/alexandruleca/imprint-memory-layer.git imprint-memory-layer
+git clone https://github.com/alexandruleca/istaryo.git imprint-memory-layer
 cd imprint-memory-layer
 
 # Full Istaryo runtime: its base (Python, system packages and the dependency
@@ -433,7 +433,7 @@ docker build --build-arg VERSION=dev -f Dockerfile -t imprint-relay:local .
 
 ## Release pipeline
 
-Both images are built by [`image.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/.github/workflows/image.yml)
+Both images are built by [`image.yml`](https://github.com/alexandruleca/istaryo/blob/main/.github/workflows/image.yml)
 — a dedicated workflow that fires **after** the release workflow succeeds via
 `workflow_run`. The relay and the imprint image build in separate jobs, so
 the relay is deployed as soon as its own image is ready, without waiting for
@@ -443,7 +443,7 @@ release.
 
 Before them, the `base` job looks up the imprint image's base,
 `ghcr.io/alexandruleca/imprint-base:<hash>`. The hash covers `Dockerfile.base`
-and the lock files it installs ([`scripts/base-image-tag.sh`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/scripts/base-image-tag.sh)),
+and the lock files it installs ([`scripts/base-image-tag.sh`](https://github.com/alexandruleca/istaryo/blob/main/scripts/base-image-tag.sh)),
 so the base is built only when one of them changed, which takes about 35
 minutes for arm64 under emulation; every other release reuses it and builds
 the imprint image in minutes. Moving the pinned Python digest in

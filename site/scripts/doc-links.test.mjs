@@ -13,7 +13,7 @@ test('repository Markdown links become actual routes including custom slugs and 
 });
 
 test('source references point to GitHub; external URLs, page anchors and absent files stay intact', () => {
-  assert.equal(rewriteDocLink('../imprint/sync_ws.py', source('sync.md')), 'https://github.com/alexandruleca/imprint-memory-layer/blob/main/imprint/sync_ws.py');
+  assert.equal(rewriteDocLink('../imprint/sync_ws.py', source('sync.md')), 'https://github.com/alexandruleca/istaryo/blob/main/imprint/sync_ws.py');
   for (const url of ['https://example.com/docs.md', '/benchmarks/', '#section', 'missing.md']) {
     assert.equal(rewriteDocLink(url, source('sync.md')), url);
   }

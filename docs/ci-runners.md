@@ -66,7 +66,7 @@ macOS jobs run in throwaway Tart VMs that a LaunchAgent starts one per job; see
 
 - Slots: `systemctl --user list-units 'imprint-jit-runner@*'`, and their logs with `journalctl --user -u 'imprint-jit-runner@*'`. Add one, once the owner agrees ([ADR 0341](adr/0341-bedrock-runs-one-ci-runner-per-lane.md)), with `systemctl --user enable --now imprint-jit-runner@pr-x64-2:linux-amd64:imprint-pr`.
 - macOS: `tail -f ~/Library/Logs/tech.imprint.vm-runner/supervise.log`, and `tart list` for the VMs. Re-run `prepare-image.sh` after GitHub deprecates the baked runner.
-- Registered runners: `gh api repos/alexandruleca/imprint-memory-layer/actions/runners --jq '.runners[] | [.name, .status, .busy] | @tsv'`.
+- Registered runners: `gh api repos/alexandruleca/istaryo/actions/runners --jq '.runners[] | [.name, .status, .busy] | @tsv'`.
 - Windows: `docker compose -f .github/runners/windows/compose.yml stop|start`. Windows 11 runs unactivated, and Windows Update runs inside the VMs.
 - A VM whose `install.log` never appears installed Windows without the OEM files. dockur adds them only while installing, and a bind mount whose host folder was deleted and recreated, for example by `git stash -u`, shows the container an empty `/oem`. Instead of reinstalling, copy `oem/install.ps1` into `shared/<vm>/`, open the VM's screen, and in an administrator PowerShell run:
   ```powershell

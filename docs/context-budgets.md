@@ -68,7 +68,7 @@ intervals still cross zero. These sequential studies are subject to provider
 cache/service variation: the table does not establish a causal version effect,
 a guaranteed saving, or better answers. Source-ranking metrics stayed identical;
 they do not validate excerpt completeness or factual correctness. Full-precision
-comparison and accounting are in the [published follow-up bundle](https://github.com/alexandruleca/imprint-memory-layer/tree/main/benchmark/published/20261023T140134777248Z-fdea98ae-s1729).
+comparison and accounting are in the [published follow-up bundle](https://github.com/alexandruleca/istaryo/tree/main/benchmark/published/20261023T140134777248Z-fdea98ae-s1729).
 
 ## Proposed follow-up experiments
 

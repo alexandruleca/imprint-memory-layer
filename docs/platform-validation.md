@@ -110,15 +110,15 @@ and then connects to its fixture. A delayed-startup fixture reproduced the
 original release failure locally before the fix. Archive/native packaging now
 also waits for the Chrome ZIP gate, avoiding downstream work when it fails.
 
-Final source `5fe4118` passed the complete [dev CI](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40003625421)
-and [production CI](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40003630925),
+Final source `5fe4118` passed the complete [dev CI](https://github.com/alexandruleca/istaryo/actions/runs/40003625421)
+and [production CI](https://github.com/alexandruleca/istaryo/actions/runs/40003630925),
 including native Linux x64/ARM, macOS Intel/ARM and Windows backend checks. The
-[v0.18.0 release](https://github.com/alexandruleca/imprint-memory-layer/releases/tag/v0.18.0)
-passed [release validation](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40003631152)
+[v0.18.0 release](https://github.com/alexandruleca/istaryo/releases/tag/v0.18.0)
+passed [release validation](https://github.com/alexandruleca/istaryo/actions/runs/40003631152)
 and published the Chrome ZIP with the complete native installer/archive set.
 The public 14,157-byte ZIP contains 12 runtime/guide/license files, matches the
 hosted Chromium-tested artifact byte for byte, and verifies against the release's
-`SHA256SUMS`. The [post-release Pages deployment](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40005752646)
+`SHA256SUMS`. The [post-release Pages deployment](https://github.com/alexandruleca/istaryo/actions/runs/40005752646)
 passed; the public Chrome page's download points to that exact v0.18.0 asset and
 shows the install guide and seven Coming soon labels. Native installer/backend
 validation does not replace interactive Chrome validation on macOS/Windows.
@@ -265,9 +265,9 @@ The service now moves the lifetime pipe to a private descriptor and points stand
 
 ## Native release validation
 
-Follow-up 2026-10-23: release run `39910991520` established successful Linux x64/ARM and macOS ARM native execution, then exposed the Intel ONNX wheel failure and silent Windows installer hang. The obsolete run was cancelled after logs were retained. [Replacement build 39923142177](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39923142177) is build-only: both macOS installers and both Linux runtime jobs pass, including real default-model inference. Its Windows job now terminates and preserves logs, exposing a separate Windows PowerShell 5.1 native-stderr handling error. That helper path is corrected and covered by `scripts/test-windows-setup.ps1`; subsequent native results are recorded below when complete. See ADR 0012. The following table is the original validation baseline, not the current run status.
+Follow-up 2026-10-23: release run `39910991520` established successful Linux x64/ARM and macOS ARM native execution, then exposed the Intel ONNX wheel failure and silent Windows installer hang. The obsolete run was cancelled after logs were retained. [Replacement build 39923142177](https://github.com/alexandruleca/istaryo/actions/runs/39923142177) is build-only: both macOS installers and both Linux runtime jobs pass, including real default-model inference. Its Windows job now terminates and preserves logs, exposing a separate Windows PowerShell 5.1 native-stderr handling error. That helper path is corrected and covered by `scripts/test-windows-setup.ps1`; subsequent native results are recorded below when complete. See ADR 0012. The following table is the original validation baseline, not the current run status.
 
-The shared release workflow builds installers before publication. Following the main-only packaging decision (ADR 0014), further native installer validation runs on main; branch CI compiles and tests without packaging. [Branch CI 39926994202](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39926994202) passes on all five native targets, including Windows PowerShell stderr/exit-code regression, Go/Python tests and MCP/API/Qdrant smoke. The frontend/browser and workflow jobs pass too.
+The shared release workflow builds installers before publication. Following the main-only packaging decision (ADR 0014), further native installer validation runs on main; branch CI compiles and tests without packaging. [Branch CI 39926994202](https://github.com/alexandruleca/istaryo/actions/runs/39926994202) passes on all five native targets, including Windows PowerShell stderr/exit-code regression, Go/Python tests and MCP/API/Qdrant smoke. The frontend/browser and workflow jobs pass too.
 
 | Target | Native check | Current evidence |
 | --- | --- | --- |
@@ -281,15 +281,15 @@ Branch CI runs native Go/Python tests and a lighter MCP/API/Qdrant smoke across 
 
 The first remediation CI run exposed two additional native differences: macOS `/var` provenance needed the same canonicalization as scanned roots for missing-source pruning, and the Windows hook execution fixture needed raw `cmd.exe` command-line syntax instead of Go's default CRT argument quoting. Pruning now normalizes both sides with a symlink-boundary regression; the Windows fixture invokes the generated hook using cmd's native quoting. The updated local Python suite passes 59 tests; native rerun results follow below.
 
-Workspace/purge milestone: [CI 39930880817](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39930880817) passes across all five native targets, dashboard/browser and container checks. [Release 39930880913](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39930880913) passes all native installer/runtime gates and publishes v0.8.1. [Default-branch security scan 39930881366](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39930881366) passes with only the documented medium diskcache advisory. These supersede the pending/failure status in the historical narrative. Interactive GUI checks below still remain.
+Workspace/purge milestone: [CI 39930880817](https://github.com/alexandruleca/istaryo/actions/runs/39930880817) passes across all five native targets, dashboard/browser and container checks. [Release 39930880913](https://github.com/alexandruleca/istaryo/actions/runs/39930880913) passes all native installer/runtime gates and publishes v0.8.1. [Default-branch security scan 39930881366](https://github.com/alexandruleca/istaryo/actions/runs/39930881366) passes with only the documented medium diskcache advisory. These supersede the pending/failure status in the historical narrative. Interactive GUI checks below still remain.
 
 ### Portable shared knowledge follow-up
 
-[Main CI 39937355570](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39937355570), commit `2560116`, passes all five native Go/Python and MCP/API/Qdrant targets, dashboard/browser checks and both container checks. The isolated local suite passes 83 Python tests, Go tests/vet, dashboard lint/export and seven Chromium scenarios. Tests cover device A → B conversation/vector/fact transfer with searchable shared content and unchanged origin, legacy imports, concurrent Go/Python identity creation, approved local mappings and foreign-path pruning exclusion. Windows short paths and macOS `/var` aliases are canonicalized in expected paths.
+[Main CI 39937355570](https://github.com/alexandruleca/istaryo/actions/runs/39937355570), commit `2560116`, passes all five native Go/Python and MCP/API/Qdrant targets, dashboard/browser checks and both container checks. The isolated local suite passes 83 Python tests, Go tests/vet, dashboard lint/export and seven Chromium scenarios. Tests cover device A → B conversation/vector/fact transfer with searchable shared content and unchanged origin, legacy imports, concurrent Go/Python identity creation, approved local mappings and foreign-path pruning exclusion. Windows short paths and macOS `/var` aliases are canonicalized in expected paths.
 
-[Release 39937355749](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39937355749) passes native installer/runtime gates on Windows x64, macOS Intel/ARM and Linux x64/ARM and publishes [v0.9.0](https://github.com/alexandruleca/imprint-memory-layer/releases/tag/v0.9.0). Each target verifies the 16-tool MCP handshake, API/static dashboard, native Qdrant and actual default-model semantic/hybrid retrieval with filters, IDs and workspace isolation. [Branch CI 39937355045](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39937355045) also passes while skipping release packaging. The updated documentation builds as 48 pages locally.
+[Release 39937355749](https://github.com/alexandruleca/istaryo/actions/runs/39937355749) passes native installer/runtime gates on Windows x64, macOS Intel/ARM and Linux x64/ARM and publishes [v0.9.0](https://github.com/alexandruleca/istaryo/releases/tag/v0.9.0). Each target verifies the 16-tool MCP handshake, API/static dashboard, native Qdrant and actual default-model semantic/hybrid retrieval with filters, IDs and workspace isolation. [Branch CI 39937355045](https://github.com/alexandruleca/istaryo/actions/runs/39937355045) also passes while skipping release packaging. The updated documentation builds as 48 pages locally.
 
-The first container run exposed a Next/Google Fonts import failure. Roboto is now a pinned local asset with its OFL license in the static export; the replacement container build and runtime smoke pass. [Security scan 39937924930](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39937924930) passes on this commit with zero high/critical findings and the same unsuppressed medium diskcache advisory. This establishes automated behavior, not interactive desktop or retrieval-quality certification.
+The first container run exposed a Next/Google Fonts import failure. Roboto is now a pinned local asset with its OFL license in the static export; the replacement container build and runtime smoke pass. [Security scan 39937924930](https://github.com/alexandruleca/istaryo/actions/runs/39937924930) passes on this commit with zero high/critical findings and the same unsuppressed medium diskcache advisory. This establishes automated behavior, not interactive desktop or retrieval-quality certification.
 
 ## Installer corrections and remaining checks
 
@@ -303,7 +303,7 @@ Linux: archive/bootstrap/dashboard and actual semantic retrieval pass on x64 and
 
 Before compatible updates, the dashboard audit reported 30 advisories (including two critical) and Electron tooling 20 (including one critical). The first audit follow-up still had nine high dashboard advisories through development tooling (`braces`/`micromatch`/`fast-glob`, shadcn/ts-morph and Next ESLint). The 2026-10-23 Trivy remediation removes those unused generator/glob dependency chains, preserves the attributed static styles, and retains explicit lint checks. Dashboard, website and Electron npm audits now each report **zero advisories**. Website dependencies move together to compatible Astro 7/Starlight/MDX/Sharp versions.
 
-The [hosted Trivy remediation scan](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39924890504) passes with zero high/critical findings. Its branch's GitHub Security results retain only the medium `CVE-2025-69872` in optional diskcache 5.6.3, which has no patched upstream release; disk caching is explicitly disabled and the finding is not suppressed. See [security scanning](security-scanning.md) and ADR 0013. The relay's non-root user and health probe pass the hosted container check, alongside the full runtime container smoke.
+The [hosted Trivy remediation scan](https://github.com/alexandruleca/istaryo/actions/runs/39924890504) passes with zero high/critical findings. Its branch's GitHub Security results retain only the medium `CVE-2025-69872` in optional diskcache 5.6.3, which has no patched upstream release; disk caching is explicitly disabled and the finding is not suppressed. See [security scanning](security-scanning.md) and ADR 0013. The relay's non-root user and health probe pass the hosted container check, alongside the full runtime container smoke.
 
 Electron 45.0.0 and its locked builder dependencies report **zero advisories** in the current npm audit. Both Linux AppImages build. The desktop macOS floor is explicitly 13, consistent with [Electron's platform changes](https://www.electronjs.org/docs/latest/breaking-changes#removed-macos-12-support) and [ADR 0007](adr/0007-verified-runtime-and-desktop-baseline.md). This does not establish native GUI, Windows or macOS runtime success. Audits are a dated snapshot, not a guarantee against future advisories.
 
@@ -313,17 +313,17 @@ Before calling a platform fully supported, retain logs from native jobs and manu
 
 ## Automatic pairing, response budgets and native recovery
 
-The [paired-sync native CI](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39968166828) passed Go vet/tests/build, all 161 Python tests and MCP/dashboard/native-Qdrant smoke on Linux x64/ARM, Windows and both macOS architectures. Frontend production build, lint and the full browser suite passed; seven local sync browser scenarios additionally cover explicit pairing, pause/resume and confirmed forget. Final control framing also passed pairing, reconnect, unchanged-data and mutual-forget checks through the native Go relay with separate temporary device profiles.
+The [paired-sync native CI](https://github.com/alexandruleca/istaryo/actions/runs/39968166828) passed Go vet/tests/build, all 161 Python tests and MCP/dashboard/native-Qdrant smoke on Linux x64/ARM, Windows and both macOS architectures. Frontend production build, lint and the full browser suite passed; seven local sync browser scenarios additionally cover explicit pairing, pause/resume and confirmed forget. Final control framing also passed pairing, reconnect, unchanged-data and mutual-forget checks through the native Go relay with separate temporary device profiles.
 
 Two complete public studies recorded 360 successful Claude trials and 920 retrieval searches in total. The follow-up's 180 trials, 90 pairs, 460 retrieval searches and 60 explicit boundary checks all passed. Published sanitized rows independently reproduce usage, latency and ranking aggregates; no answer-quality improvement is claimed. The presentation site builds 56 pages, passes five Node adapter/link tests and browser checks at 390/1280 pixels. Its methodology has a separate route and Markdown links resolve to actual documentation pages.
 
-Release [39969601759](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39969601759) built all desktop payloads and passed Windows, Apple Silicon macOS and both Linux package/runtime gates, but failed the Intel macOS runtime store. A leftover embedded-era idle timer closed an HTTP client during cold embedding work. This is a real application race, not evidence that the package passed. The isolated regression reproduces the failure before the fix; ADR 0022 retains HTTP clients until cleanup and exercises slow single, batch and query operations. The corrected-source native rebuild passed as recorded below; the failed artifact was not published.
+Release [39969601759](https://github.com/alexandruleca/istaryo/actions/runs/39969601759) built all desktop payloads and passed Windows, Apple Silicon macOS and both Linux package/runtime gates, but failed the Intel macOS runtime store. A leftover embedded-era idle timer closed an HTTP client during cold embedding work. This is a real application race, not evidence that the package passed. The isolated regression reproduces the failure before the fix; ADR 0022 retains HTTP clients until cleanup and exercises slow single, batch and query operations. The corrected-source native rebuild passed as recorded below; the failed artifact was not published.
 
 Manual graphical installation/upgrade/uninstall, two physical devices and public-relay reconnection were not newly executed for these changes; automated native runners and isolated relay profiles provide the recorded evidence. Client profiles and existing user memories were not used as test fixtures.
 
-The corrected source passed [CI 39972913971](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39972913971) on all five native targets, including all 162 Python tests, the complete frontend checks and both container smokes. A separate Linux check used the real Qwen model and Qdrant, deliberately held embedding for 35 seconds, then durably stored and retrieved the note successfully. Source-level benchmark audits also verified that all 612 filesystem tool calls in the first study and 622 in the follow-up stayed within their frozen public corpus.
+The corrected source passed [CI 39972913971](https://github.com/alexandruleca/istaryo/actions/runs/39972913971) on all five native targets, including all 162 Python tests, the complete frontend checks and both container smokes. A separate Linux check used the real Qwen model and Qdrant, deliberately held embedding for 35 seconds, then durably stored and retrieved the note successfully. Source-level benchmark audits also verified that all 612 filesystem tool calls in the first study and 622 in the follow-up stayed within their frozen public corpus.
 
-The [corrected release run 39972914308](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/39972914308) passed every native package/runtime gate, including Intel macOS, and published [v0.13.0](https://github.com/alexandruleca/imprint-memory-layer/releases/tag/v0.13.0) on 2026-10-23 at 15:10 UTC. Its nine release assets include both macOS `.pkg` installers, the Windows setup installer, all five platform archives and `SHA256SUMS`. The successful rebuild validates the HTTP-client lifetime correction on native installed runtimes rather than merely retrying the old failure.
+The [corrected release run 39972914308](https://github.com/alexandruleca/istaryo/actions/runs/39972914308) passed every native package/runtime gate, including Intel macOS, and published [v0.13.0](https://github.com/alexandruleca/istaryo/releases/tag/v0.13.0) on 2026-10-23 at 15:10 UTC. Its nine release assets include both macOS `.pkg` installers, the Windows setup installer, all five platform archives and `SHA256SUMS`. The successful rebuild validates the HTTP-client lifetime correction on native installed runtimes rather than merely retrying the old failure.
 
 ## Windows installer → WSL clients — 2026-10-23
 
@@ -570,10 +570,10 @@ natively for Windows x64, macOS Intel/Apple Silicon and Linux x64. Its model/cac
 is external to distributions; no release or installer was published for this work.
 
 Source `b21e0db` passed the complete
-[native voice workflow](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40085535980).
+[native voice workflow](https://github.com/alexandruleca/istaryo/actions/runs/40085535980).
 [Raw platform evidence](evidence/2026-10-24-echo-native-platforms.json) preserves
 the target/build fingerprints and separate speech/desktop summaries.
-The [general CI run](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40085535959)
+The [general CI run](https://github.com/alexandruleca/istaryo/actions/runs/40085535959)
 also passed its five native backend targets, frontend and workflow checks.
 
 | Native runner | Speech and desktop | First audio | Whole speech turn | Cancel acknowledgement | Desktop renderer |
@@ -659,11 +659,11 @@ reuse use small hash-verified network fixtures in unit tests; first-run UI state
 use API fixtures. This does not establish a fresh 1.07 GB UI-driven download or
 fresh compiler installation on a user's machine. Native Windows/macOS execution
 of this new setup/cancellation path passed on source `1980545`: the
-[native setup/speech/desktop run](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40087296414)
+[native setup/speech/desktop run](https://github.com/alexandruleca/istaryo/actions/runs/40087296414)
 passed Windows x64, Intel Mac, Apple Silicon and Linux x64, including 25 voice
 checks and the real setup owner/descendant shutdown test. Each graphical job
 also invoked the managed setup child against its verified native cache and
-reached ready. The [general CI](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40087296430)
+reached ready. The [general CI](https://github.com/alexandruleca/istaryo/actions/runs/40087296430)
 passed all five native backend targets, frontend and workflow checks. This
 establishes cached setup and native process lifecycle, not a fresh full UI
 download/build or real microphone/TCC validation.
@@ -689,7 +689,7 @@ shutdown check. Native graphical evidence records this cap and asserts it for
 the test's forced software-WebGL backend.
 
 Final source `5536d39` passed the complete
-[native voice/setup/desktop matrix](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40088910339)
+[native voice/setup/desktop matrix](https://github.com/alexandruleca/istaryo/actions/runs/40088910339)
 on all four targets. [Raw setup and desktop evidence](evidence/2026-10-24-echo-visible-setup.json)
 records ready/cached state, owned session shutdown, transparent PNG checks and
 renderer limits: 10 fps software WebGL on Windows/Linux and 15 fps canvas on both
@@ -698,7 +698,7 @@ owner/descendant termination. The Windows graphical run completed with the new
 cap; its verification stage took 3.12 seconds on that runner. This is an observed
 run, not a controlled performance comparison.
 
-The [general CI for `56ed4dd`](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40088136624)
+The [general CI for `56ed4dd`](https://github.com/alexandruleca/istaryo/actions/runs/40088136624)
 also passed all five native backend targets, 321 Python tests and 58 browser
 scenarios. The subsequent software-rendering fix passed the final frontend CI
 and native graphical matrix above. No release or installer was published.
@@ -706,8 +706,8 @@ and native graphical matrix above. No release or installer was published.
 ## Anime Echo and desktop refinement (2026-10-24)
 
 Source `f4d157f` passed the complete [native bundled-engine, speech and desktop
-matrix](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40117167378).
-[General CI](https://github.com/alexandruleca/imprint-memory-layer/actions/runs/40117167402)
+matrix](https://github.com/alexandruleca/istaryo/actions/runs/40117167378).
+[General CI](https://github.com/alexandruleca/istaryo/actions/runs/40117167402)
 also passed on Linux x64/ARM64, Windows x64 and both Mac architectures. The
 [evidence JSON](evidence/2026-10-24-echo-anime-refinement.json) retains engine
 fingerprints, actual setup states, speech checks and desktop results.

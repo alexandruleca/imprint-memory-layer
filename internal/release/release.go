@@ -67,7 +67,7 @@ func VerifyReleaseArchive(release *Release, asset, path string) error {
 
 // Repo is the canonical GitHub repo path. Kept in one spot so install.sh
 // and the updater stay in sync.
-const Repo = "alexandruleca/imprint-memory-layer"
+const Repo = "alexandruleca/istaryo"
 
 // Channel selects stable (main's releases) or dev (dev's prereleases and
 // main's releases, whichever is newest).

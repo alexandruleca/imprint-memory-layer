@@ -10,7 +10,7 @@ Thank you for helping improve Istaryo’s security. Please read the rest of this
 
 **Please do not open a public GitHub issue** for undisclosed security problems.
 
-Use **[GitHub private vulnerability reporting](https://github.com/alexandruleca/imprint-memory-layer/security/advisories/new)** for this repository so maintainers can review details privately.
+Use **[GitHub private vulnerability reporting](https://github.com/alexandruleca/istaryo/security/advisories/new)** for this repository so maintainers can review details privately.
 
 Include as much of the following as you can:
 

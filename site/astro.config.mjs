@@ -83,7 +83,7 @@ export default defineConfig({
       description: 'The independent intelligence platform. Persistent MCP memory for Claude Code, Cursor, Copilot, Codex and Cline — shared across tools, machines and teammates. Local retrieval and end-to-end encrypted workspace sync.',
       logo: { light: './public/logo-lockup.svg', dark: './public/logo-lockup-dark.svg', replacesTitle: true },
       social: [
-        { icon: 'github', label: 'GitHub', href: 'https://github.com/alexandruleca/imprint-memory-layer' },
+        { icon: 'github', label: 'GitHub', href: 'https://github.com/alexandruleca/istaryo' },
       ],
       // The consent snippet first, before every other script, as Volenti asks.
       head: [...analyticsHead, ...anchorHead, ...fontHead, ...mermaidHead],

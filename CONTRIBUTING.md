@@ -10,8 +10,8 @@ Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first. We expect participa
 
 ## Ways to contribute
 
-- **Bug reports** — reproducible steps and environment details save everyone time. Use the [Bug report](https://github.com/alexandruleca/imprint-memory-layer/issues/new/choose) issue form. **Security-sensitive bugs** — follow [SECURITY.md](SECURITY.md); do not use the public bug form.
-- **Feature ideas** — describe the problem and proposed behavior. Use the [Feature request](https://github.com/alexandruleca/imprint-memory-layer/issues/new/choose) form, or start a [Discussion](https://github.com/alexandruleca/imprint-memory-layer/discussions) for open-ended design chat.
+- **Bug reports** — reproducible steps and environment details save everyone time. Use the [Bug report](https://github.com/alexandruleca/istaryo/issues/new/choose) issue form. **Security-sensitive bugs** — follow [SECURITY.md](SECURITY.md); do not use the public bug form.
+- **Feature ideas** — describe the problem and proposed behavior. Use the [Feature request](https://github.com/alexandruleca/istaryo/issues/new/choose) form, or start a [Discussion](https://github.com/alexandruleca/istaryo/discussions) for open-ended design chat.
 - **Documentation** — fixes and clarifications in `README.md` and `docs/` are always welcome.
 - **Code** — follow the workflow below.
 
@@ -38,7 +38,7 @@ To exercise the full stack (Python venv, models, local Qdrant, MCP), use the ins
 
 ## Branches & pull requests
 
-- **Default integration branch** is [`dev`](https://github.com/alexandruleca/imprint-memory-layer/tree/dev). Open PRs against `dev` unless a maintainer asks otherwise (for example an urgent hotfix agreed for `main`).
+- **Default integration branch** is [`dev`](https://github.com/alexandruleca/istaryo/tree/dev). Open PRs against `dev` unless a maintainer asks otherwise (for example an urgent hotfix agreed for `main`).
 - **`main`** carries stable releases. The release workflow uses **Conventional Commits** on the commits that land on `main`. See [Release channels (CI)](docs/building.md#release-channels-ci) in `docs/building.md`.
 - **Merge strategy note:** merging `dev` → `main` should preserve per-commit prefixes (`feat:`, `fix:`, …). A squash merge to `main` only works if the **squashed commit message / PR title** is itself conventional.
 
@@ -82,8 +82,8 @@ The default embedding model has **separate** upstream terms (Gemma); see the [Li
 
 ## Getting help
 
-- [GitHub Issues](https://github.com/alexandruleca/imprint-memory-layer/issues)
-- [GitHub Discussions](https://github.com/alexandruleca/imprint-memory-layer/discussions)
+- [GitHub Issues](https://github.com/alexandruleca/istaryo/issues)
+- [GitHub Discussions](https://github.com/alexandruleca/istaryo/discussions)
 - Maintainer on X: [@AlexandruLeca](https://x.com/AlexandruLeca) (from the README [Contact](README.md#contact) section)
 
 Thanks again for helping improve Istaryo.
