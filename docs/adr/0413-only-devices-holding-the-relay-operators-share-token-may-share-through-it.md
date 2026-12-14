@@ -3,9 +3,10 @@ title: ADR 0413 — Only devices holding the relay operator's share token may sh
 description: A relay serving Public links accepts a device's share connection only with a share token its operator listed, one per person, unless the operator explicitly opens it to every device; devices keep the token as a secret setting of their own, bound to the relay that issued it.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-12
 - Amends: [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) — who may connect to `/_share` and answer for links: devices holding a share token the operator listed, unless the operator passes `--public-links-open`
+- Amended by: [ADR 0432](0432-the-relay-and-public-links-move-to-quentistaryo-com.md) — the host a share token is bound to: a token saved for an old public relay host is read as bound to the new one
 - Related: [ADR 0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) (the relay's connection limits), [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) (clients behind a trusted proxy), [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (pairs are rooms keyed by secrets the relay never sees)
 
 ## Context
