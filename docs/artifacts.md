@@ -105,7 +105,7 @@ The panel sits beside the Artifact where the window has room, with Comments open
 
 **Full screen** fills the screen with the Artifact and a small bar: its open Comments, **Present** while a live link may be presented, and **Exit full screen** (or Escape). Visitors' pointers and the presenter's bar stay over the page while you present, and a Presentation you stop takes the Artifact out of full screen with it.
 When the browser refuses full screen, has none (as on an iPhone), or has not answered within 0.7 seconds, the Artifact fills the window instead, and Escape or the same bar leaves it.
-The desktop app allows full screen to the dashboard and Agents windows' own page, never to an Artifact's frame, and while the Artifact fills the screen the window's drag areas stand down so the bar takes clicks ([ADR 0427](adr/0427-an-artifacts-full-screen-is-the-dashboards-to-ask-and-falls-back-to-the-window.md)).
+The desktop app allows full screen to the dashboard and Agents windows' own page, never to an Artifact's frame, and while the Artifact fills the screen the window's drag areas stand down so the bar takes clicks ([ADR 0427](adr/0427-an-artifacts-full-screen-is-the-dashboards-to-ask-and-falls-back-to-the-window.md), [ADR 0428](adr/0428-an-artifacts-full-screen-takes-clicks-offers-present-and-ends-with-a-presentation.md)).
 
 Home shows the four newest Artifacts.
 
