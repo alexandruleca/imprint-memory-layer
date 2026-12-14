@@ -120,7 +120,7 @@ func linkAliasCommand(dir, bin string) (aliasLink, error) {
 		if err != nil {
 			return aliasAbsent, err
 		}
-		if !strings.Contains(string(content), wslBridgeMarker) {
+		if !isIstaryoBridge(string(content)) {
 			return aliasForeign, nil
 		}
 		if err := os.Remove(alias); err != nil {

@@ -295,6 +295,15 @@ const wslDriveMounts = "while read -r source target kind rest; do\n" +
 // replace them and remove takes out only these.
 const wslBridgeMarker = "# Imprint managed Windows runtime bridge"
 
+// isIstaryoBridge reports whether content is the istaryo bridge this release
+// writes (installWSLAlias): its first lines, not the marker anywhere, since
+// every imprint binary carries the marker among its strings and a copy of one
+// must not read as a bridge. Only this release writes istaryo bridges, so no
+// older form needs matching; imprint bridges keep the looser test.
+func isIstaryoBridge(content string) bool {
+	return strings.HasPrefix(content, "#!/bin/sh\n"+wslBridgeMarker+" ("+CommandName+").\n")
+}
+
 // wslLauncher is the script, called name, that runs the Windows bridge with
 // action before its own arguments: a client profile's imprint-wsl leaves the
 // action to the client, the imprint command is the bridge's "cli".
@@ -403,12 +412,12 @@ func installWSLAlias(project string, p wslProfile, local func(string) string, ma
 		return f.regular && strings.Contains(f.content, wslBridgeMarker) && strings.Contains(f.content, shellQuote(wslBridge(project)))
 	}
 	if !runs(legacy) {
-		if legacy.exists && runs(alias) {
+		if legacy.exists && runs(alias) && isIstaryoBridge(alias.content) {
 			return aliasAbsent, os.Remove(local(command))
 		}
 		return aliasAbsent, nil
 	}
-	if alias.exists && !strings.Contains(alias.content, wslBridgeMarker) {
+	if alias.exists && !isIstaryoBridge(alias.content) {
 		return aliasForeign, nil
 	}
 	want := strings.Replace(legacy.content, wslBridgeMarker+" ("+LegacyCommandName+").", wslBridgeMarker+" ("+CommandName+").", 1)
