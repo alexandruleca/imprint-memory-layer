@@ -379,7 +379,11 @@ def _wake_provider() -> None:
 
 
 def revoke(artifact: str, link: str, *, actor: dict | None = USER, workspace: str | None = None) -> dict:
-    """End a link now, on every device; its Version may be pruned again."""
+    """Stop serving the link on this device now, allowing its Version to be pruned again.
+
+    Other devices stop when they receive the ``unshared`` event through
+    Artifact sync or the link expires.
+    """
     return _end(artifact, link, 'revoked', _person(actor), workspace)
 
 
