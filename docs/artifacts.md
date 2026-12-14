@@ -3,8 +3,8 @@ title: Artifacts
 description: How agents publish pages, documents, diagrams, mockups and code as versioned Artifacts, how you browse them and share a Version through a temporary Public link, and how they stay sandboxed and in step across your devices.
 ---
 
-For the walkthrough (publish, comment, share, present, Demo), the trust story and common questions, see [Artifacts and Presentations](/artifacts-and-presentations/).
-Start at [How it goes](/artifacts-and-presentations/#how-it-goes), [Under your control](/artifacts-and-presentations/#under-your-control) or [Questions](/artifacts-and-presentations/#questions).
+For the walkthrough (publish, comment, share, present, Demo), the trust story and common questions, see [Artifacts and Presentations](https://istaryo.com/artifacts-and-presentations/).
+Start at [How it goes](https://istaryo.com/artifacts-and-presentations/#how-it-goes), [Under your control](https://istaryo.com/artifacts-and-presentations/#under-your-control) or [Questions](https://istaryo.com/artifacts-and-presentations/#questions).
 
 An **Artifact** is something an agent made for you to look at rather than to keep in a codebase: a page, a report, a diagram, a mockup, a picture or a piece of code.
 Agents publish Artifacts through Istaryo's MCP tools, and you open them on the dashboard's **Artifacts** page, on every device you pair.
