@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/hunter/imprint/internal/release"
 )
 
 func TestInvokedNameIsIstaryoOnlyThroughItsAlias(t *testing.T) {
@@ -246,6 +248,9 @@ func TestTheIstaryoCommandSurvivesAnArchiveUpdate(t *testing.T) {
 	}
 
 	t.Run("tar.gz link", func(t *testing.T) {
+		if release.ArchiveIsZip() {
+			t.Skip("this platform's updater unpacks only zip archives")
+		}
 		install := t.TempDir()
 		os.MkdirAll(filepath.Join(install, "bin"), 0o755)
 		os.WriteFile(filepath.Join(install, "bin", "imprint"), []byte("old"), 0o755)
