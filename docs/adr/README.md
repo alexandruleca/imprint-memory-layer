@@ -38,6 +38,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0031](0031-website-analytics-and-public-relay-status.md) **Website analytics events and public relay status.** GA4 events for website actions, a live public-relay status from a CORS-readable `/health`, and opt-in analytics on the relay page. Amended by [ADR 0194](0194-website-and-relay-analytics-load-only-after-consent.md) (analytics only after consent).
 - [ADR 0194](0194-website-and-relay-analytics-load-only-after-consent.md) **Website and relay analytics load only after consent.** Google Analytics loads only after the visitor accepts a banner; no answer, declining or Global Privacy Control loads nothing, and withdrawing deletes its cookies. Amended by [ADR 0231](0231-the-website-asks-for-consent-with-volenti.md) (the website asks with Volenti).
 - [ADR 0231](0231-the-website-asks-for-consent-with-volenti.md) **The website asks for consent with Volenti.** Volenti's snippet first on every page; Google Analytics tagged for its Basic mode runs only once the visitor allows Statistics; events only while it is allowed; the relay page keeps its own banner.
+- [ADR 0429](0429-the-website-deploys-by-hand-from-main-or-dev-without-ci.md) **The website deploys by hand from main or dev, without waiting for CI.** `gh workflow run pages.yml --ref dev` (or `--ref main`) builds and publishes that branch's site at any time, with no CI run, test or Release in between; the `github-pages` environment admits `main` and `dev` only, and pushes to `main` and its Releases still redeploy.
 
 ### Storage and retrieval
 
@@ -931,6 +932,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0426](0426-presentation-followers-see-their-own-copy-at-the-persons-place.md) | 2026-12-13 | Accepted | Presentation followers see their own copy at the person's place; the exact replica is a choice |
 | [0427](0427-an-artifacts-full-screen-is-the-dashboards-to-ask-and-falls-back-to-the-window.md) | 2026-12-13 | Amended by [ADR 0428](0428-an-artifacts-full-screen-takes-clicks-offers-present-and-ends-with-a-presentation.md) | An Artifact's full screen is the dashboard's to ask for, and falls back to the window |
 | [0428](0428-an-artifacts-full-screen-takes-clicks-offers-present-and-ends-with-a-presentation.md) | 2026-12-14 | Accepted | An Artifact's full screen takes clicks in the desktop window, offers Present and ends with a Presentation |
+| [0429](0429-the-website-deploys-by-hand-from-main-or-dev-without-ci.md) | 2026-12-14 | Accepted | The website deploys by hand from main or dev, without waiting for CI |
 
 ## How to write and maintain ADRs
 

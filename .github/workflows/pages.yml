@@ -1,5 +1,11 @@
 name: Deploy website to GitHub Pages
 
+# The website deploys on its own: no CI run, test or Release has to pass
+# first (ADR 0429). It runs on pushes to main that touch the site or docs,
+# after main's Releases (below), and by hand from main or dev at any time:
+#   gh workflow run pages.yml --ref dev    # publish dev's site now
+# The github-pages environment lets main and dev deploy, nothing else.
+
 on:
   push:
     branches: [main]
@@ -37,6 +43,12 @@ jobs:
     if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') }}
     runs-on: [self-hosted, linux, x64]
     steps:
+      - name: Deploy only main or dev
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
+        run: |
+          echo "::error::The website deploys from main or dev only (ADR 0429); this run is on ${GITHUB_REF_NAME}. Run: gh workflow run pages.yml --ref dev"
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@v4
 

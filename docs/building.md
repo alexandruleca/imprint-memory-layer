@@ -178,7 +178,18 @@ Electron is pinned to 45.0.0. The Apple Silicon app/pkg requires macOS 14 for ML
 
 `Dockerfile.base` holds the Python 3.12 image (pinned by digest), system packages and a venv from the hashed base, CPU and `llm` (llama.cpp CPU build) locks; `Dockerfile.imprint` adds the CLI and a fresh dashboard on top of it (`BASE_IMAGE`, by default `imprint-base:local`). Build them in that order: `docker build -f Dockerfile.base -t imprint-base:local .`, then `docker build -f Dockerfile.imprint -t imprint-local .`. The Image workflow publishes the base as `ghcr.io/alexandruleca/imprint-base:<hash>`, tagged by [`scripts/base-image-tag.sh`](../scripts/base-image-tag.sh) from `Dockerfile.base` and the three lock files, and builds it only when that tag is new: the arm64 dependency install runs under emulation for about 35 minutes, while a release on an existing base needs minutes. CI's `container` job uses the published base or builds this commit's. `.dockerignore` excludes local state and build caches. Runtime requirements include the checksum manifest; Go/Python share `IMPRINT_DATA_DIR`. Publish `-p 127.0.0.1:8420:8420` and the Artifact origin's `-p 127.0.0.1:8421:8421`, mount `/data`, and use `docker exec <container> imprint doctor --json --probe-mcp` to diagnose it. Container ARM and GPU execution remain separate validation targets.
 
-## Website deployment setting
+## Website deployment
+
+`pages.yml` builds `site/` and deploys it to GitHub Pages on its own: no CI run, test or Release has to pass first ([ADR 0429](adr/0429-the-website-deploys-by-hand-from-main-or-dev-without-ci.md)).
+It runs on pushes to `main` that touch `site/`, `docs/`, `README.md` or `BENCHMARK.md`, after each completed Release on `main` (so the download page lists the new assets), and by hand from `main` or `dev` at any time:
+
+```bash
+gh workflow run pages.yml --ref dev     # publish dev's site now
+gh workflow run pages.yml --ref main    # publish main's site again
+```
+
+The newest run wins: a later deploy from `main` replaces one from `dev`.
+A run started on any other branch stops in its first step, and the `github-pages` environment's deployment branches are `main` and `dev` only.
 
 GitHub Pages must use **GitHub Actions** (`build_type=workflow`), matching `pages.yml`. The old branch-root/Jekyll mode ran a second failing `pages-build-deployment` job alongside successful Astro deployments. The repository setting was corrected on 2026-10-23; the existing custom domain was retained.
 
