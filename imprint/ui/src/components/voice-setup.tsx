@@ -8,16 +8,16 @@ import { Spinner } from "@/components/loaders";
 import { formatDownloadBytes, setupLabels, useVoiceSetup } from "@/lib/voice-setup";
 import type { VoicePreparation } from "@/lib/voice-client";
 
-const guide = "https://github.com/alexandruleca/imprint-memory-layer/blob/main/docs/live-voice.md#first-time-setup-in-imprint";
+const guide = "https://github.com/alexandruleca/imprint-memory-layer/blob/main/docs/live-voice.md#first-time-setup-in-istaryo";
 const problems: Record<string, string> = {
-  cmake: "Install CMake, then check again. Imprint checks your build tools before downloading the voice models.",
+  cmake: "Install CMake, then check again. Istaryo checks your build tools before downloading the voice models.",
   compiler: "A C++ build tool is missing. Install the tools for your computer below, then check again.",
   disk: "Free at least 4 GB on the setup drive, then try again. This includes temporary space for preparing Echo.",
-  in_use: "Another Imprint process is setting up this voice cache. Wait for it to finish, then check again.",
+  in_use: "Another Istaryo process is setting up this voice cache. Wait for it to finish, then check again.",
   build: "The speech engine could not be prepared. Check the build tools below, then retry. Verified model files are kept.",
   download: "Setup couldn't finish. Check your connection and free disk space, then retry. Verified downloads are kept.",
-  setup: "Echo setup couldn't start. Restart Imprint and try again. Your existing downloads are kept.",
-  engine: "The included speech engine is missing or damaged. Update or reinstall Imprint, then try setup again. Your saved voice models are kept.",
+  setup: "Echo setup couldn't start. Restart Istaryo and try again. Your existing downloads are kept.",
+  engine: "The included speech engine is missing or damaged. Update or reinstall Istaryo, then try setup again. Your saved voice models are kept.",
 };
 const steps = ["Download", "Prepare", "Ready"];
 
@@ -53,7 +53,7 @@ export function VoiceSetup({ setup, compact = false }: { setup: ReturnType<typeo
     </div>
     {supported && <>
       <p className="echo-setup-description">{busy
-        ? phase === 0 ? "Downloading and checking the files Echo needs. You can keep using Imprint." : "Preparing Echo for your computer. This can take a few minutes; you can keep using Imprint."
+        ? phase === 0 ? "Downloading and checking the files Echo needs. You can keep using Istaryo." : "Preparing Echo for your computer. This can take a few minutes; you can keep using Istaryo."
         : "Download the English voice models and prepare Echo for this computer. Future conversations use the saved files."}</p>
       {!compact && <ol className="echo-setup-steps" aria-label="Echo setup stages">{steps.map((step, index) => <li key={step} data-current={index === phase && busy} data-done={index < phase}>
         <span>{index < phase ? <Check size={12} aria-hidden/> : index + 1}</span>{step}

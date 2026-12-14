@@ -106,7 +106,7 @@ class DetectionTests(ClientsCase):
         (self.home / '.codex' / 'config.toml').write_text('[mcp_servers.other]\ncommand = "x"\n')
         codex = next(c for c in clients.detected(refresh=True) if c['client'] == 'codex')
         self.assertFalse(codex['available'])
-        self.assertIn('imprint connect codex', codex['reason'])
+        self.assertIn('istaryo connect codex', codex['reason'])
 
     def test_a_missing_client_says_it_is_not_installed(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CODEX_COMMAND': ''}), \
@@ -709,7 +709,7 @@ class CursorDetectionTests(CursorCase):
         self.mcp.unlink()
         found = self.cursor_found()
         self.assertFalse(found['available'])
-        self.assertIn('Imprint is not connected to Cursor CLI: run `imprint connect cursor`', found['reason'])
+        self.assertIn('Istaryo is not connected to Cursor CLI: run `istaryo connect cursor`', found['reason'])
         self.assertNotIn('cursor', clients.allowed())
 
     def test_in_a_distribution_it_says_to_enroll_the_distribution(self):
@@ -721,8 +721,8 @@ class CursorDetectionTests(CursorCase):
              patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': ''}):
             found = self.cursor_found('Ubuntu-26.04')
         self.assertFalse(found['available'])
-        self.assertIn('Imprint is not connected to Cursor CLI in Ubuntu-26.04: run '
-                      '`imprint wsl setup --distribution Ubuntu-26.04 --target cursor`', found['reason'])
+        self.assertIn('Istaryo is not connected to Cursor CLI in Ubuntu-26.04: run '
+                      '`istaryo wsl setup --distribution Ubuntu-26.04 --target cursor`', found['reason'])
 
     def test_an_older_cursor_cli_without_the_flags_it_needs_is_refused(self):
         self.write_cursor('-p, --print --output-format <format> stream-json --sandbox <mode>')

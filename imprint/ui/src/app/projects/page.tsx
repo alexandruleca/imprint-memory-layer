@@ -48,8 +48,8 @@ const INFO = (
 const SIMPLE_INFO = (
   <div className="space-y-2">
     <p className="font-medium">What the Library shows</p>
-    <p>Everything Imprint remembers, by project. Open a project to see what it is about and read the documents and conversations in it.</p>
-    <p>If something is in the wrong project, move it. Imprint keeps it there from then on.</p>
+    <p>Everything Istaryo remembers, by project. Open a project to see what it is about and read the documents and conversations in it.</p>
+    <p>If something is in the wrong project, move it. Istaryo keeps it there from then on.</p>
   </div>
 );
 

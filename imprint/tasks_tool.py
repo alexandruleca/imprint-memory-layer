@@ -275,8 +275,8 @@ def _board_section(me: dict, workspace: str | None):
     if not board_exists(workspace or ''):
         return None
     keys, lines = _pending(me, workspace)
-    return registry.Section('From the Imprint Board:', keys, lines,
-                            more='More waits on the Imprint Board: tasks(action="inbox").') if keys else None
+    return registry.Section('From the Istaryo Board:', keys, lines,
+                            more='More waits on the Istaryo Board: tasks(action="inbox").') if keys else None
 
 
 def _board_settle(keys: list[str], session: str, via: str, at: float, *, workspace: str | None = None) -> list[str]:
@@ -437,7 +437,7 @@ def session_start(cwd: str, workspace: str, conversation: str | None, project_na
         ('in progress', lambda s: s['status'] == 'in_progress' and not s.get('stale')),
         ('in review', lambda s: s['status'] == 'review'))}
     summary = ', '.join(f'{n} {label}' for label, n in counts.items() if n) or 'nothing open'
-    lines = [f"Imprint Board, workspace {workspace}, project {project_name}: {summary}."]
+    lines = [f"Istaryo Board, workspace {workspace}, project {project_name}: {summary}."]
     lines += [f'- {line(state)}' for state in open_ones[:SESSION_START_LINES]]
     me = tasks.sessions.conversation(conversation) if conversation else None
     name = tasks.name_of(me, workspace=workspace) if me else None
@@ -470,7 +470,7 @@ def _who(person: dict) -> str:
     if person.get('kind') == 'user':
         return 'the user'
     if person.get('kind') == 'system':
-        return 'Imprint'
+        return 'Istaryo'
     name = person.get('name') or 'an agent'
     client = person.get('client')
     return f'{name} ({client})' if client else name
@@ -537,7 +537,7 @@ def question_note(state: dict, workspace: str | None = None) -> str:
         roles = ' or '.join(sorted(role.capitalize() for role in questions.assumers(asked)))
         return (f"It waits for the person's answer: no device's Dispatcher has {roles} on in this workspace, so "
                 'nothing assumes your recommendation. End your run, or work on what does not depend on it.')
-    return (f'If nobody answers within {hours:g} hours, Imprint assumes your recommendation and offers the Task '
+    return (f'If nobody answers within {hours:g} hours, Istaryo assumes your recommendation and offers the Task '
             'again; the session that takes it goes ahead and records it as an Assumption.')
 
 
@@ -583,7 +583,7 @@ def detail(state: dict) -> str:
         lines.append(f"Blocked: {indented(state['blocked']['reason'])} ({_who(state['blocked']['by'])})")
     assumed = tasks.assumption(state)
     if assumed and not asked:
-        lines.append(f"Assumption: nobody answered \"{one_line(assumed['text'])}\" in time, so Imprint assumed "
+        lines.append(f"Assumption: nobody answered \"{one_line(assumed['text'])}\" in time, so Istaryo assumed "
                      f"\"{one_line(assumed['answer']['text'])}\" (the recommendation); the person may still answer")
     if state.get('generation'):
         lines.append(generation_text(state['generation']))
@@ -658,7 +658,7 @@ def list_text(states: list[dict]) -> str:
 def history_text(events: list[dict]) -> str:
     lines = []
     for event in events:
-        who = ('the user' if event['actor'] == 'user' else 'Imprint' if event['actor'] == 'system'
+        who = ('the user' if event['actor'] == 'user' else 'Istaryo' if event['actor'] == 'system'
                else (event.get('agent') or event.get('client') or 'an agent'))
         data = {k: v for k, v in event['data'].items() if k != 'id'}
         lines.append(f"{_when(event['recorded_at'])} {event['kind']} by {who}" + (f': {data}' if data else ''))
@@ -756,7 +756,7 @@ def handoff_text(handoff: dict) -> str:
         lines.extend(f"- {_when(c['at'])}: {indented(c['text'])}" for c in earlier)
     if handoff['conversation']:
         lines.append(f'Conversation: read_source(source="{handoff["conversation"]}", project="{state["project"]}"), '
-                     'if Imprint has learned it')
+                     'if Istaryo Imprint has learned it')
     lines.append(f'Take it over with task_edit(action="claim", task="{state["id"]}").')
     lines.extend(['', detail(state)])
     return '\n'.join(lines)

@@ -28,7 +28,7 @@ import { readVoicePreferences } from "@/lib/voice-preferences";
 import { useProjectNames } from "@/lib/use-projects";
 import { useCached } from "@/lib/use-cached";
 
-const DESCRIPTION = "Record a call or meeting: your microphone and, if you choose, what this computer plays (the other people). Imprint keeps the audio on this device, transcribes it locally with who said what, and makes the transcript searchable like any memory.";
+const DESCRIPTION = "Record a call or meeting: your microphone and, if you choose, what this computer plays (the other people). Istaryo keeps the audio on this device, transcribes it locally with who said what, and makes the transcript searchable like any memory.";
 const STATUS: Record<Recording["status"], { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
   recording: { label: "Recording", variant: "destructive" },
   stopped: { label: "Waiting to transcribe", variant: "secondary" },

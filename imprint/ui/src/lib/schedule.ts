@@ -176,7 +176,7 @@ export function alertDescription(alert: Pick<Alert, "kind" | "message" | "late" 
   const parts: string[] = [];
   if (alert.message && alert.kind === "reminder") parts.push(alert.message);
   if (alert.outcome.error) parts.push(`Failed: ${alert.outcome.error}`);
-  else if (alert.missed) parts.push(`Missed (was due ${alert.when}) while Imprint was not running; not run late.`);
+  else if (alert.missed) parts.push(`Missed (was due ${alert.when}) while Istaryo was not running; not run late.`);
   else if (alert.kind === "job") parts.push(alert.outcome.merged ? "Joined the same job already waiting." : "Queued.");
   else if (alert.kind === "prompt") parts.push("The answer is in a new chat.");
   if (alert.late && !alert.missed) parts.push(`Late: was due ${alert.when}.`);

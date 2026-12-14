@@ -33,7 +33,7 @@ ACTORS = ('user', 'agent', 'system')
 def _actor(actor: dict | None) -> dict:
     actor = dict(actor or USER)
     if actor.get('kind') not in ACTORS:
-        raise ValueError('actor must be the user, an agent or Imprint')
+        raise ValueError('actor must be the user, an agent or Istaryo')
     if actor['kind'] == 'agent' and not actor.get('session'):
         raise ValueError('an agent actor needs its session')
     actor.setdefault('device', _device())

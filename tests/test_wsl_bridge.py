@@ -33,7 +33,7 @@ class WSLPathTests(unittest.TestCase):
             for refused in ([], ['--help'], ['update']):
                 with patch.object(wsl_bridge.sys, 'stderr', io.StringIO()) as stderr:
                     self.assertEqual(wsl_bridge.main(bridge + refused), 2)
-                self.assertIn('In WSL, imprint runs: status, doctor, ingest', stderr.getvalue())
+                self.assertIn('In WSL, istaryo runs: status, doctor, ingest', stderr.getvalue())
                 self.assertNotIn('usage:', stderr.getvalue())
             call.assert_not_called()
 

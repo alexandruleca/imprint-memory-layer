@@ -1,7 +1,9 @@
-# Imprint Memory Layer
+# Istaryo
 
-Custom lightweight MCP memory server for Claude Code.
+Istaryo is the product: the app, the dashboard, the CLI and the MCP server.
+**Istaryo Imprint** is its local memory engine for Claude Code and the other connected clients.
 The local Qdrant daemon stores Qwen3-Embedding-0.6B GGUF vectors computed by llama.cpp, with verifiable source spans and structured tag payloads.
+The command is `istaryo`; `imprint` stays as a permanent alias of the same binary.
 
 ## Working agreement
 
@@ -19,7 +21,7 @@ Use explicit workspace/project filters when context must stay isolated.
 ## MCP Tools
 
 Coding-client sessions list **twelve core tools** by default (`mcp.tools=core`): `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`, `artifacts`, `artifact_edit`.
-`imprint config set mcp.tools full` and a reconnect expose all 24; Dispatched sessions and Claude Desktop / OpenClaw registrations keep the full list ([ADR 0393](docs/adr/0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), amended by [ADR 0401](docs/adr/0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md)).
+`istaryo config set mcp.tools full` and a reconnect expose all 24; Dispatched sessions and Claude Desktop / OpenClaw registrations keep the full list ([ADR 0393](docs/adr/0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), amended by [ADR 0401](docs/adr/0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md)).
 
 | Tool | Purpose |
 |------|---------|
@@ -39,7 +41,7 @@ Coding-client sessions list **twelve core tools** by default (`mcp.tools=core`):
 Full profile also lists `graph_scope`, `neighbors`, `delete`, `kg_query`, `kg_edit`, `status`, `list_sources`, `file_summary`, `file_chunks`, `ingest_url`, `ingest_content`, `purge_sources`, `use_workspace` and `mend_repair`.
 
 `wake_up` is internal — `search` auto-loads session context on first call.
-`refresh_urls` is CLI-only (`imprint refresh-urls`).
+`refresh_urls` is CLI-only (`istaryo refresh-urls`).
 
 ## Cross-Project Knowledge
 
@@ -89,9 +91,9 @@ Store cross-project findings with `type: "pattern"`.
   The person shares one Version for up to 7 days through a Public link: the relay that devices sync through, started with `--public-links`, forwards each visitor's request to a paired device whose dashboard server holds the Version ([`share_provider.py`](imprint/artifacts/share_provider.py)), which answers with a bundle encrypted under the key in the link's fragment ([`bundle.py`](imprint/artifacts/bundle.py), [`links.py`](imprint/artifacts/links.py), ADR 0412).
   A relay started with `--public-links-tokens <file>` takes a device's share connection only with a token its operator listed there, which the person sets on each device as the secret setting `share.token` (`<relay host>/<token>`: sent to that relay alone, over TLS, when it asks); `--public-links-open` takes every device ([`relay_share_tokens.go`](cmd/relay_share_tokens.go), ADR 0413); `--public-links-block <file>` takes down the link ids it lists ([`relay_share_block.go`](cmd/relay_share_block.go), ADR 0414).
   A device presents a link it announced by sending sealed pieces the relay fans out, at the link's home, to at most `--presentation-visitors` (50) visitors on `/.imprint/present` ([`relay_present.go`](cmd/relay_present.go), [`presentations.py`](imprint/artifacts/presentations.py), ADR 0418).
-  See [Artifacts](docs/artifacts.md) for Versions, the sandbox, sync, thumbnails, search, Public links, the MCP tools and `imprint artifacts`.
+  See [Artifacts](docs/artifacts.md) for Versions, the sandbox, sync, thumbnails, search, Public links, the MCP tools and `istaryo artifacts`.
 
-- **The sync relay** (`imprint relay`, [`cmd/relay.go`](cmd/relay.go)) pairs devices in rooms and passes on ciphertext it cannot read.
+- **The sync relay** (`istaryo relay`, [`cmd/relay.go`](cmd/relay.go)) pairs devices in rooms and passes on ciphertext it cannot read.
   Instances started with `--peers <dns name> --peer-secret <file>` act as one, each forwarding a connection byte for byte to the instance where its room or Public link lives ([`relay_cluster.go`](cmd/relay_cluster.go), ADR 0415); a relay told to stop drains, closing every socket with 1012, after which devices reconnect within 0 to 5 seconds, and pings free the role of a room member that stopped answering ([`relay_drain.go`](cmd/relay_drain.go), ADR 0416).
   See [sync](docs/sync.md) and [Docker](docs/docker.md#several-relay-instances).
 
@@ -133,9 +135,9 @@ Store cross-project findings with `type: "pattern"`.
 
 ## Configuration
 
-`imprint config set <key> <value>` — persists to `data/config.json`.
+`istaryo config set <key> <value>` — persists to `data/config.json`.
 Precedence: env var > config.json > default.
-`imprint config` shows all.
+`istaryo config` shows all.
 
 See [configuration](docs/configuration.md#all-settings) for key settings and [environment-only settings](docs/configuration.md#env-only-settings), including `IMPRINT_QDRANT_BIN` and `IMPRINT_DATA_DIR`.
 
@@ -147,34 +149,34 @@ Same project on different machines = same identity.
 ## CLI
 
 ```bash
-imprint setup              # install deps, register MCP, configure Claude Code
-imprint status             # enabled/disabled, server pid, memory stats
-imprint enable [target]    # re-wire MCP + hooks + start server
-imprint disable            # stop server, unregister MCP, strip hooks
-imprint clients [--json]   # clients Imprint connects to, and whether each is connected
-imprint connect [client]   # register the installed runtime with clients; installs and starts nothing
-imprint disconnect [client]  # unregister clients (incl. their recorded WSL profiles); stops nothing
-imprint skills [list|show|add|found|adopt|enable|disable|remove|fork|reset|apply]  # skills and personas in every client; fork/reset a built-in (ADR 0213)
-imprint tasks [board|list|show|create|move|comment|pickup|next|handoff|inbox|autonomy|dispatch|...]  # the workspace's Board; pickup: ADR 0266; dispatch roles|on|off|refine|feature|status|run|stop
-imprint ingest <dir>       # index project source files
-imprint learn              # index Claude Code, Codex, Cursor, Copilot, Cline + OpenCode conversations (incl. WSL profiles) + memory files
-imprint learn --desktop    # also index Claude Desktop / ChatGPT Desktop export zips
-imprint refresh <dir>      # re-index changed files only
-imprint refresh-urls       # re-fetch stored URLs by ETag/Last-Modified
-imprint move <project> <target> [--source KEY]... [--apply]  # move memories between projects (ADR 0036)
-imprint scrub [--workspace NAME] [--apply]  # count stored secrets; --apply redacts + re-embeds (ADR 0060)
-imprint restore <dir> [--to <out>] [--all] [--overwrite] [--apply]  # write this device's indexed files back from snapshots (ADR 0197)
-imprint restore --project NAME --to <out> [--apply]  # every file of a project, from any device
-imprint restore --notes [--apply]  # re-embed journaled notes the collection lacks (ADR 0399)
-imprint upkeep [--dry-run] # bring stored memories up to date now, as the idle queue does (ADR 0201)
-imprint config [set|get|reset] ...
-imprint server <cmd>       # Qdrant daemon: start | stop | status | log
-imprint ui [start|stop|status|open|restart|log|runtime]
-imprint workspace [list|switch|delete]
-imprint workspace use [name] [--allow-overlap]  # this project's workspace: approve + write .imprint/workspace.json (ADR 0072)
-imprint wipe [--force|--all]
-imprint sync serve --relay <host> | <host>/<id>
-imprint sync peers | forget <id> | remove <id>  # paired devices: forget on both, or remove from this one now (ADR 0073)
-imprint update [--check [--json]]  # install the latest release the way this install was set up (ADR 0023)
-imprint version
+istaryo setup              # install deps, register MCP, configure Claude Code
+istaryo status             # enabled/disabled, server pid, memory stats
+istaryo enable [target]    # re-wire MCP + hooks + start server
+istaryo disable            # stop server, unregister MCP, strip hooks
+istaryo clients [--json]   # clients Istaryo connects to, and whether each is connected
+istaryo connect [client]   # register the installed runtime with clients; installs and starts nothing
+istaryo disconnect [client]  # unregister clients (incl. their recorded WSL profiles); stops nothing
+istaryo skills [list|show|add|found|adopt|enable|disable|remove|fork|reset|apply]  # skills and personas in every client; fork/reset a built-in (ADR 0213)
+istaryo tasks [board|list|show|create|move|comment|pickup|next|handoff|inbox|autonomy|dispatch|...]  # the workspace's Board; pickup: ADR 0266; dispatch roles|on|off|refine|feature|status|run|stop
+istaryo ingest <dir>       # index project source files
+istaryo learn              # index Claude Code, Codex, Cursor, Copilot, Cline + OpenCode conversations (incl. WSL profiles) + memory files
+istaryo learn --desktop    # also index Claude Desktop / ChatGPT Desktop export zips
+istaryo refresh <dir>      # re-index changed files only
+istaryo refresh-urls       # re-fetch stored URLs by ETag/Last-Modified
+istaryo move <project> <target> [--source KEY]... [--apply]  # move memories between projects (ADR 0036)
+istaryo scrub [--workspace NAME] [--apply]  # count stored secrets; --apply redacts + re-embeds (ADR 0060)
+istaryo restore <dir> [--to <out>] [--all] [--overwrite] [--apply]  # write this device's indexed files back from snapshots (ADR 0197)
+istaryo restore --project NAME --to <out> [--apply]  # every file of a project, from any device
+istaryo restore --notes [--apply]  # re-embed journaled notes the collection lacks (ADR 0399)
+istaryo upkeep [--dry-run] # bring stored memories up to date now, as the idle queue does (ADR 0201)
+istaryo config [set|get|reset] ...
+istaryo server <cmd>       # Qdrant daemon: start | stop | status | log
+istaryo ui [start|stop|status|open|restart|log|runtime]
+istaryo workspace [list|switch|delete]
+istaryo workspace use [name] [--allow-overlap]  # this project's workspace: approve + write .imprint/workspace.json (ADR 0072)
+istaryo wipe [--force|--all]
+istaryo sync serve --relay <host> | <host>/<id>
+istaryo sync peers | forget <id> | remove <id>  # paired devices: forget on both, or remove from this one now (ADR 0073)
+istaryo update [--check [--json]]  # install the latest release the way this install was set up (ADR 0023)
+istaryo version
 ```

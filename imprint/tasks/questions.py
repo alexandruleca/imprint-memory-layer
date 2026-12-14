@@ -178,7 +178,7 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
         acted = changed and _acted_on(conn, uid, asked['id'])
         said = f'Answer to the Question "{_short(asked["text"])}": {reply}'
         if changed:
-            said += (f' (Imprint had assumed "{held["text"]}"' +
+            said += (f' (Istaryo had assumed "{held["text"]}"' +
                      ('; change what was done on that assumption)' if acted else ')'))
         _append(conn, uid, 'comment', {'text': said, 'to': ['holder']}, actor)
         landed = not asked.get('landing') or _landed_since_asked(conn, uid, asked['id'])
@@ -213,7 +213,7 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
         title = _text(f'Change "{_short(held["text"])}" to "{_short(reply)}"'[:TITLE_CHARS], 'title', TITLE_CHARS)
         made = create(
             title, project=state['project'], status='ready', priority=state['priority'],
-            description=(f"{state['id']} was finished on an assumption Imprint made when nobody answered its "
+            description=(f"{state['id']} was finished on an assumption Istaryo made when nobody answered its "
                          f"Question (ADR 0256). The person has answered since.\n\n- Question: {asked['text']}\n"
                          f"- Assumed: {held['text']}\n- The person's answer: {reply}"),
             acceptance=[f"What {state['id']} did on the assumption \"{_short(held['text'])}\" follows the "
@@ -268,7 +268,7 @@ def assume_due(workspace: str | None = None, *, hours: float | None = None, now:
             _append(conn, uid, 'answered', {'question': asked['id'], 'answer': choice,
                                             'option': asked['recommendation'], 'assumed': True}, system)
             _append(conn, uid, 'comment', {'text': (
-                f'Nobody answered the Question "{_short(asked["text"])}" within {hours:g} hours, so Imprint assumes '
+                f'Nobody answered the Question "{_short(asked["text"])}" within {hours:g} hours, so Istaryo assumes '
                 f'its recommendation: {choice}. The next session goes ahead with it and records it as an '
                 'Assumption; an answer from the person that differs sends the work back.'), 'to': ['holder']}, system)
             _project(conn, uid)

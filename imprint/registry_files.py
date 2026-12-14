@@ -223,7 +223,7 @@ def _text(data: bytes, name: str) -> str:
     try:
         return data.decode('utf-8')
     except UnicodeDecodeError:
-        raise ValueError(f'{name} is not UTF-8 text: Imprint keeps text files only') from None
+        raise ValueError(f'{name} is not UTF-8 text: Istaryo keeps text files only') from None
 
 
 def _read_bytes(path: Path, fs: UserFS | None) -> bytes:
@@ -350,9 +350,9 @@ def _load(kind: str, folder, fs: UserFS | None = None) -> dict:
     except ValueError as error:
         raise ValueError(f'{path} cannot be read ({error})') from None
     if not isinstance(doc, dict) or not isinstance(doc.get('items'), dict):
-        raise ValueError(f'{path} is not an Imprint manifest')
+        raise ValueError(f'{path} is not an Istaryo manifest')
     if doc.get('runtime') != _runtime():
-        raise ValueError(f'{folder} is managed by another Imprint installation ({doc.get("runtime")})')
+        raise ValueError(f'{folder} is managed by another Istaryo installation ({doc.get("runtime")})')
     items = {}
     for name, entry in doc['items'].items():
         # A name is a path segment here: only valid item names are kept.
@@ -434,7 +434,7 @@ class _FileLock:
         deadline = time.monotonic() + LOCK_WAIT
         while (fd := try_lock(self.path)) is None:
             if time.monotonic() > deadline:
-                raise RuntimeError('Another Imprint process is writing skills; try again shortly')
+                raise RuntimeError('Another Istaryo process is writing skills; try again shortly')
             time.sleep(0.2)
         self.fd = fd
         return self
@@ -558,7 +558,7 @@ def apply(clients: list[dict] | None = None) -> dict:
                     del doc['items'][name]  # Its item is unknown here: the folder is the user's now.
                 except (OSError, ValueError) as error:
                     held.add((key[1], name))
-                    report['problems'].append({'path': str(path), 'problem': f'{error}. Imprint leaves it as it is '
+                    report['problems'].append({'path': str(path), 'problem': f'{error}. Istaryo leaves it as it is '
                                                                              'until it is valid.'})
 
         # 2. Then each folder gets what its clients should have.
@@ -625,7 +625,7 @@ def _settle(kind: str, folder: str, fmt: str, doc: dict, items: list[dict], held
                     if same:
                         managed[name] = _entry(item['id'], digest, builtin)
                         continue
-                    report['problems'].append({'path': str(path), 'problem': f'Imprint did not write this {kind}, so it '
+                    report['problems'].append({'path': str(path), 'problem': f'Istaryo did not write this {kind}, so it '
                                                'is left as it is: adopt it, or rename one of the two'})
                     continue
             _write(kind, path, want, fs)

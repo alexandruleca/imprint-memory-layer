@@ -400,7 +400,7 @@ export function VoiceSurface({ compact = false }: { compact?: boolean }) {
     }}
     onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={() => endDrag()}>
     <header className="voice-header">
-      <div className="voice-wordmark"><AudioLines size={17} aria-hidden="true"/><span>IMPRINT <b>/ ECHO</b></span></div>
+      <div className="voice-wordmark"><AudioLines size={17} aria-hidden="true"/><span>ISTARYO <b>/ ECHO</b></span></div>
       <div className="voice-window-actions">
         {!compact && <Button variant="ghost" onClick={popout} className="voice-popout" data-tour="voice-float"><ArrowUpRight size={15}/> Float Echo</Button>}
         <Popover open={optionsOpen} onOpenChange={setOptionsOpen}>
@@ -424,7 +424,7 @@ export function VoiceSurface({ compact = false }: { compact?: boolean }) {
               {voice.mode === "handsfree" && <label>Speech threshold <input type="range" aria-label="Speech detection threshold" min="8" max="60" defaultValue="16" onChange={event => { if (client.current) client.current.sensitivity = +event.target.value / 1000; }}/><small>Raise if room noise interrupts</small></label>}
               <label className="voice-check voice-wake-switch"><Switch checked={!!wake?.enabled} disabled={!desktop || !ready || wakeBusy !== null}
                 onCheckedChange={on => { if (!on) { void window.electronAPI?.setWake?.({ enabled: false }); return; } setOptionsOpen(false); setWakeError(""); setWakeSheet(true); }}/>Listen for “Hey Echo”</label>
-              <small className="voice-wake-status" role="status">{!desktop ? "“Hey Echo” needs the Imprint desktop app." : !ready ? "Set up Echo first."
+              <small className="voice-wake-status" role="status">{!desktop ? "“Hey Echo” needs the Istaryo desktop app." : !ready ? "Set up Echo first."
                 : wake?.enabled ? wakeSummary(wake) : "Off. Turn it on to wake Echo by voice."}</small>
               {desktop && wake?.enabled && <div className="voice-option-actions">
                 {wake.reason === "paused" ? <Button variant="ghost" onClick={() => window.electronAPI?.controlWake?.("resume")}>Resume listening</Button>
@@ -442,14 +442,14 @@ export function VoiceSurface({ compact = false }: { compact?: boolean }) {
               {desktop && <Button variant="ghost" aria-label={pinned ? "Unpin companion" : "Keep companion on top"} aria-pressed={pinned} className="voice-pin" onClick={() => window.electronAPI?.pinCompanion(!pinned)}><Pin size={14} fill={pinned ? "currentColor" : "none"}/> {pinned ? "On top" : "Keep on top"}</Button>}
               <Button variant="ghost" aria-label="Close companion" onClick={() => { client.current?.detach(); if (window.electronAPI?.closeCompanion) window.electronAPI.closeCompanion(); else window.close(); }}><X size={14}/> Close</Button>
             </div>}
-            {compact && desktop && <small className="voice-hint">Drag Echo to move it; with the dashboard hidden, Echo and the Imprint button move together, and Echo can fold into the button. {shortcutAvailable ? `${shortcut} recalls Echo.` : "Recall Echo from the Imprint tray menu."}</small>}
+            {compact && desktop && <small className="voice-hint">Drag Echo to move it; with the dashboard hidden, Echo and the Istaryo button move together, and Echo can fold into the button. {shortcutAvailable ? `${shortcut} recalls Echo.` : "Recall Echo from the Istaryo tray menu."}</small>}
           </PopoverContent>
         </Popover>
-        {compact && desktop && docked && <Button variant="ghost" size="icon-sm" aria-label="Collapse Echo into the Imprint button" title="Collapse into the Imprint button"
+        {compact && desktop && docked && <Button variant="ghost" size="icon-sm" aria-label="Collapse Echo into the Istaryo button" title="Collapse into the Istaryo button"
           onClick={() => { client.current?.detach(); window.electronAPI?.collapseCompanion?.(); }}><ArrowDownToDot size={16}/></Button>}
       </div>
     </header>
-    {!compact && <div className="voice-intro"><span className="voice-eyebrow">A LITTLE PRESENCE. A FAMILIAR VOICE.</span><h1>Your thoughts,<br/> <em>in conversation.</em></h1><p>A quiet companion for your local Imprint memory.</p></div>}
+    {!compact && <div className="voice-intro"><span className="voice-eyebrow">A LITTLE PRESENCE. A FAMILIAR VOICE.</span><h1>Your thoughts,<br/> <em>in conversation.</em></h1><p>A quiet companion for your local Istaryo memory.</p></div>}
     {!ready && !compact && <VoiceSetup setup={setup}/>}
     {!ready && !compact && picker && <div className="echo-look"><p className="echo-setup-eyebrow">CHOOSE HOW ECHO LOOKS AND SOUNDS</p>{picker(false)}</div>}
     {!compact && <VoiceChatSetup preparation={voice.preparation}/>}
@@ -512,7 +512,7 @@ export function VoiceSurface({ compact = false }: { compact?: boolean }) {
         {/* Only this part scrolls: in Echo's small window the title and the buttons stay in view. */}
         <div className="voice-wake-body">
           <ul className="voice-wake-points">
-            <li>The microphone stays on while the Imprint app runs. The Imprint button shows a dot, and your system shows its microphone indicator, the whole time.</li>
+            <li>The microphone stays on while the Istaryo app runs. The Istaryo button shows a dot, and your system shows its microphone indicator, the whole time.</li>
             <li>When you speak, the first two seconds are checked on this computer by a small speech model, then discarded. Nothing is stored or sent anywhere.</li>
             <li>After “Hey Echo”, the rest of what you say becomes your question. Echo listens hands-free until {idleSeconds} seconds of quiet or until you say “stop”. Like any conversation with Echo, it is saved as text in Chat history unless you turn that off in Companion settings.</li>
             <li>Listening pauses during recordings, Echo conversations, screen lock and sleep. Pause it or turn it off from the button, the tray or the top bar.</li>

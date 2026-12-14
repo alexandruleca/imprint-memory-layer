@@ -303,9 +303,9 @@ def _workspace(args) -> tuple[str, str]:
 def _notes_collection_repair(detail: str) -> str:
     """How to recover when the notes collection folder is damaged and unloaded."""
     return (
-        f'{detail} Stop Qdrant (`imprint server stop`), move the damaged collection '
-        'folder under data/qdrant_set_aside, start Qdrant again (`imprint server start`), '
-        'then re-run `imprint restore --notes --apply`.')
+        f'{detail} Stop Qdrant (`istaryo server stop`), move the damaged collection '
+        'folder under data/qdrant_set_aside, start Qdrant again (`istaryo server start`), '
+        'then re-run `istaryo restore --notes --apply`.')
 
 
 def _notes_qdrant_error(error: BaseException) -> str:
@@ -324,7 +324,7 @@ def _notes_qdrant_error(error: BaseException) -> str:
         return (f'Qdrant returned {status} while reading the notes collection ({error}). '
                 'Check the Qdrant server log (data/qdrant.log) for the cause.')
     return (f'Could not compare the notes journal with Qdrant ({error}). '
-            'Check that Qdrant is running (`imprint server status`) and reachable.')
+            'Check that Qdrant is running (`istaryo server status`) and reachable.')
 
 
 def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
@@ -465,7 +465,7 @@ def _report_notes(result: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog='imprint restore',
+        prog='istaryo restore',
         description='Write indexed files back from their source snapshots, or re-embed journaled notes. '
                     'Previews unless --apply.')
     parser.add_argument('dir', nargs='?', help='Folder whose files this device indexed')
@@ -508,7 +508,7 @@ def main(argv: list[str] | None = None) -> int:
     print(report(result))
     if args.dir and not result['entries'] and not result['counts']['not_files']:
         print('  This device indexed no files there. Files indexed on another device: '
-              'imprint restore --project NAME --to <folder>')
+              'istaryo restore --project NAME --to <folder>')
     return 1 if result['errors'] else 0
 
 

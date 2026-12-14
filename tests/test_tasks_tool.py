@@ -645,7 +645,7 @@ class QuestionToolTests(unittest.TestCase):
             ('tasks', {'action': 'get', 'task': made}))
         self.assertFalse(failed, asked)
         self.assertIn('Asked the person.', asked)
-        self.assertIn('If nobody answers within 12 hours, Imprint assumes your recommendation', asked)
+        self.assertIn('If nobody answers within 12 hours, Istaryo assumes your recommendation', asked)
         for text in ('Question for the person (decision', 'Which format?', '1. CSV', '2. JSON (recommended)'):
             self.assertIn(text, got)
 
@@ -664,7 +664,7 @@ class QuestionToolTests(unittest.TestCase):
             tasks.announce_dispatching('device-b', 'Bedrock', True, workspace='default', roles=['work'])
         self.assertIn("It waits for the person's answer: no device's Dispatcher has Work on", asked[0])
         self.assertNotIn('If nobody answers within', asked[0])
-        self.assertIn('If nobody answers within 12 hours, Imprint assumes your recommendation', asked[1])
+        self.assertIn('If nobody answers within 12 hours, Istaryo assumes your recommendation', asked[1])
 
     def test_a_question_that_must_wait_says_so_and_a_bad_one_is_refused(self):
         made = tasks.create('Grant access', project='imprint', workspace='default')['id']

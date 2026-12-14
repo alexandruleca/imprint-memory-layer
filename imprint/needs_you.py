@@ -51,7 +51,7 @@ def _comments(workspaces: list[str]) -> list[dict]:
     found = []
     for workspace in workspaces:
         for item in tasks.user_inbox(mark=False, workspace=workspace):
-            who = tasks.label(item['by']) if item.get('by', {}).get('kind') != 'system' else 'Imprint'
+            who = tasks.label(item['by']) if item.get('by', {}).get('kind') != 'system' else 'Istaryo'
             found.append(_row('comment', item['id'], item['task'], item['title'],
                               _short(f"{who} wrote to you: {item['text']}"), item['at'], workspace,
                               item.get('project')))
@@ -132,14 +132,14 @@ def _question_rows(open_states: list[dict], workspace: str) -> list[dict]:
         if asked:
             hours = _assumption_hours(workspace, asked, memo)
             kind = asked['by'].get('kind')
-            who = tasks.label(asked['by']) if kind == 'agent' else 'You' if kind == 'user' else 'Imprint'
+            who = tasks.label(asked['by']) if kind == 'agent' else 'You' if kind == 'user' else 'Istaryo'
             row = _row('question', f"question:{state['id']}:{asked['id']}", state['id'], state['title'],
                        _short(f"{who} {'ask' if who == 'You' else 'asks'}: {asked['text']}"), asked['at'], workspace, state.get('project'))
             row['question'] = _question(asked, hours)
             found.append(row)
         elif assumed:
             row = _row('question', f"assumed:{state['id']}:{assumed['id']}", state['id'], state['title'],
-                       _short(f"Nobody answered in time, so Imprint assumed \"{assumed['answer']['text']}\" for: "
+                       _short(f"Nobody answered in time, so Istaryo assumed \"{assumed['answer']['text']}\" for: "
                               f"{assumed['text']}"), assumed['answer']['at'], workspace, state.get('project'))
             row['question'] = _question(assumed, 0.0)
             found.append(row)
@@ -350,7 +350,7 @@ def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
         if PASSED_NOTE in note['text']:
             reason = f"{note['text']} No device has Land on: merge it yourself."
         else:
-            reason = 'Reviewed and ready to merge, but Imprint ' + note['text'].replace('The Dispatcher on this device ', '', 1)
+            reason = 'Reviewed and ready to merge, but Istaryo ' + note['text'].replace('The Dispatcher on this device ', '', 1)
         row = _row('merge', f"merge:{state['id']}:{note['id']}", state['id'], state['title'], _short(reason),
                    note['at'], workspace, state.get('project'))
         row['links'] = [{'label': 'Pull request' if '/pull/' in url else 'Compare and merge', 'url': url}

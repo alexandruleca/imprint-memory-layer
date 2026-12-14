@@ -25,7 +25,7 @@ import subprocess
 import sys
 import uuid
 
-PREFIX = "From the user, via Imprint's dashboard:"
+PREFIX = "From the user, via Istaryo's dashboard:"
 TIMEOUT = 5.0
 # Writes the bytes on stdin to the Unix socket named in argv[1]: the relay
 # a Windows server runs inside the session's WSL distribution.

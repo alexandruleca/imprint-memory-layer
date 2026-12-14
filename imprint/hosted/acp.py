@@ -143,7 +143,7 @@ class Connection:
                 try:
                     self._on_request(message['id'], method, params)
                 except Exception as error:  # noqa: BLE001 - an answer, never a dead reader
-                    self.respond(message['id'], error=(-32603, f'Imprint could not handle {method}: {error}'))
+                    self.respond(message['id'], error=(-32603, f'Istaryo could not handle {method}: {error}'))
             else:
                 try:
                     self._on_notification(method, params)

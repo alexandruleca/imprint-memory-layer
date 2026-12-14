@@ -204,7 +204,7 @@ def _git_isolation(*, now: float, workspace: str) -> list[dict]:
     change git."""
     from .. import git_private
     device = current()
-    title = f"Imprint's git on {device.get('name') or 'this device'}"
+    title = f"Istaryo's git on {device.get('name') or 'this device'}"
     found = git_private.problems()
     rows = []
     for place, failure in sorted(found['failures'].items()):
@@ -214,8 +214,8 @@ def _git_isolation(*, now: float, workspace: str) -> list[dict]:
                              device=device['id'], now=now))
     for kept in found['kept']:
         where = f" in {kept['distro']}" if kept.get('distro') else ''
-        facts = (f"Imprint's git kept {kept['folder']}{where}: after git {kept.get('command') or 'a command'} that "
-                 'private settings folder held what Imprint had not put there, and the command failed. '
+        facts = (f"Istaryo's git kept {kept['folder']}{where}: after git {kept.get('command') or 'a command'} that "
+                 'private settings folder held what Istaryo had not put there, and the command failed. '
                  'Look at it, then delete it.')
         rows.append(_row(kind=GIT_ISOLATION, key=f"symptom:git_isolation:{device['id']}:{kept['folder']}",
                          title=title, facts=facts, since=kept.get('at'), workspace=workspace,

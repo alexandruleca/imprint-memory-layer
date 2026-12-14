@@ -508,7 +508,7 @@ class StoringPathTests(BacklogCase):
         self.store(['one'])
         with patch('builtins.print') as printed:
             tag_backlog.report(1)
-        self.assertIn('imprint retag --pending', printed.call_args.args[0])
+        self.assertIn('istaryo retag --pending', printed.call_args.args[0])
         with patch.dict(os.environ, {'IMPRINT_LLM_TAGS': '0'}), patch('builtins.print') as printed:
             tag_backlog.report(1)
         printed.assert_not_called()

@@ -99,7 +99,7 @@ class ListTests(CliArtifactsTestCase):
         self.assertEqual(self.cli('list')[0], 'No Artifacts in workspace default.\n')
         self.assertIn('1 Artifact in workspace work:', self.cli('list', '--workspace', 'work')[0])
         _, err = self.cli('list', '--workspace', 'elsewhere', code=1)
-        self.assertIn('imprint artifacts: Unknown or invalid workspace: elsewhere', err)
+        self.assertIn('istaryo artifacts: Unknown or invalid workspace: elsewhere', err)
         _, err = self.cli('list', '--workspace', '../etc', code=1)
         self.assertIn('Unknown or invalid workspace', err)
 
@@ -152,7 +152,7 @@ class ShowTests(CliArtifactsTestCase):
                          (state['id'], first['id'], artifacts.link(state, first)))
         self.assertEqual(len(shown['versions']), 2)
         _, err = self.cli('show', state['id'], '--version', 'v9', code=1)
-        self.assertIn(f"imprint artifacts: {state['id']} has no Version v9", err)
+        self.assertIn(f"istaryo artifacts: {state['id']} has no Version v9", err)
         _, err = self.cli('show', 'A-zzzzz', code=1)
         self.assertIn('No Artifact A-zzzzz', err)
 
@@ -297,7 +297,7 @@ class ProcessTests(CliArtifactsTestCase):
         self.assertIn('Pass --yes', refused.stderr)
         self.process('delete', state['id'], '--yes')
         self.assertEqual(json.loads(self.process('list', '--json').stdout), [])
-        self.assertIn('usage: imprint artifacts', self.process('--help').stdout)
+        self.assertIn('usage: istaryo artifacts', self.process('--help').stdout)
 
 
 if __name__ == '__main__':

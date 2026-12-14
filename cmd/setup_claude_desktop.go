@@ -67,7 +67,7 @@ func SetupClaudeDesktop(backend func() backendPaths) {
 
 	output.Success("Usage guidance delivered via MCP handshake — Claude Desktop will call `search` before Read/Grep automatically (no manual instruction paste needed).")
 
-	output.Header("═══ Imprint → Claude Desktop setup complete ═══")
+	output.Header("═══ Istaryo → Claude Desktop setup complete ═══")
 	venvPythonVer, _ := runner.RunCapture(bp.VenvPython, "--version")
 	if venvPythonVer != "" {
 		output.Info("Python:     " + venvPythonVer + " (" + bp.VenvPython + ")")

@@ -47,7 +47,7 @@ STRATEGY = ("\n11. When the user refers to something earlier in this conversatio
             "conversation_history, not search. Say what you found, quoting it briefly.")
 LOOKUP = " Look up their exact words with conversation_history."
 
-SUMMARY_SYSTEM = """You keep the running summary of a conversation between a user and Imprint, their memory assistant. The assistant will see the summary instead of the messages, so it must keep what later turns may need: decisions and conclusions; facts, names, numbers and paths; the user's preferences and corrections; open questions and what the assistant offered to do; material the user pasted or provided, with what it is.
+SUMMARY_SYSTEM = """You keep the running summary of a conversation between a user and Istaryo Echo, their memory assistant. The assistant will see the summary instead of the messages, so it must keep what later turns may need: decisions and conclusions; facts, names, numbers and paths; the user's preferences and corrections; open questions and what the assistant offered to do; material the user pasted or provided, with what it is.
 
 You are given the summary so far and the new messages. Write one bullet per exchange (a user message and the reply to it), in order: what the user asked or said and the key facts of the reply, in one sentence, ending with the exchange's message numbers. When a new message corrects or changes a point of the summary so far, say so. For example:
 - Asked which database billing uses: Postgres 16 on the shared db host (#7–#9).

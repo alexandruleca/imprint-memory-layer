@@ -109,7 +109,7 @@ export function RunningJob({ job, children, plain }: {
 
 /** What a job is called where it is named in a sentence. */
 export function jobTitle(job: Pick<QueueJob, "label" | "command">) {
-  return job.label ?? `imprint ${job.command}`;
+  return job.label ?? `istaryo ${job.command}`;
 }
 
 /** Cancels a running job or removes a queued one. Cancelling a running job

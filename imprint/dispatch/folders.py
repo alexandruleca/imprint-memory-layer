@@ -159,7 +159,7 @@ def _resolve(project: str, workspace: str | None = None) -> dict:
         path, source = _from_sessions(project), 'session'
     if path is None:
         return _unavailable(project, f'No folder is known for {project} on this device: '
-                                     f'map one with `imprint workspace map {project} <dir>`', missing=True)
+                                     f'map one with `istaryo workspace map {project} <dir>`', missing=True)
     if not os.path.isdir(path):
         return _unavailable(project, f'{path} is not a folder on this device', path, source)
     try:

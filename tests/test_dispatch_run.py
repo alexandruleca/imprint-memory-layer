@@ -187,7 +187,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
             tasks.checkpoint(task, 'Resolved the base merge', branch=branch, commit=commit, actor=me)
             verdict = 'pass'
         if verdict == 'pass':
-            if 'Imprint could not publish the integrated Task branch.' in prompt:
+            if 'Istaryo could not publish the integrated Task branch.' in prompt:
                 import subprocess
                 tip = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
                 branch = subprocess.check_output(['git', 'branch', '--show-current'], text=True).strip()
@@ -596,7 +596,7 @@ class RefGuardTests(DispatchCase):
 
     def notes(self):
         return [e['data']['text'] for e in tasks.history(self.task)
-                if e['kind'] == 'comment' and 'Imprint did not make these changes' in e['data']['text']]
+                if e['kind'] == 'comment' and 'Istaryo did not make these changes' in e['data']['text']]
 
     def test_a_run_that_moves_another_branch_and_the_main_head_is_reported_to_the_person(self):
         _git(self.repo, 'branch', 'feature')
@@ -783,10 +783,10 @@ class PromptTests(unittest.TestCase):
         self.assertIn('- Landability: not pushed — push task/abc12-fix-it so others and Land can see it.', text)
         self.assertIn('- Landability: stacked on T-other — the branch carries another Task\'s commits '
                       'that are not on the base.', text)
-        self.assertIn('- Landability: base merge unclean — Imprint could not take the base in cleanly', text)
+        self.assertIn('- Landability: base merge unclean — Istaryo could not take the base in cleanly', text)
         clean = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
                                   worktree=self.WORKTREE, token='t', role='review', base='abc1234')
-        self.assertIn('- Landability: base merge clean — Imprint took dev at abc1234 into the Task branch '
+        self.assertIn('- Landability: base merge clean — Istaryo took dev at abc1234 into the Task branch '
                       'without conflict', clean)
         self.assertNotIn('Landability: not pushed', clean)
         self.assertNotIn('Landability: stacked', clean)

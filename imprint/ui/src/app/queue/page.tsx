@@ -27,7 +27,7 @@ import { useFollowOutput } from "@/lib/use-follow-output";
 import { cn } from "@/lib/utils";
 import type { BackgroundTagging, BackgroundTaggingState, QueueHistory, QueueJob, QueueJobStatus } from "@/lib/types";
 
-const DESCRIPTION = "Imprint runs one job at a time, in the order they were asked for. Background work (LLM tagging, then Organize, then upkeep) fills the time in between and steps aside for anything else.";
+const DESCRIPTION = "Istaryo runs one job at a time, in the order they were asked for. Background work (LLM tagging, then Organize, then upkeep) fills the time in between and steps aside for anything else.";
 const PAGE_SIZE = 25;
 
 const STATUS: Record<QueueJobStatus, { label: string; icon: React.ElementType; className: string }> = {
@@ -547,7 +547,7 @@ function JobDetails({ job, onRetried }: { job: QueueJob; onRetried: (jobId: stri
           <dt className="text-muted-foreground">Started</dt><dd className="tabular-nums">{time(job.started_at)}</dd>
           <dt className="text-muted-foreground">Ended</dt><dd className="tabular-nums">{time(job.ended_at)}</dd>
           {job.pid != null && <><dt className="text-muted-foreground">Process</dt><dd className="tabular-nums">{job.pid}</dd></>}
-          <dt className="text-muted-foreground">Command</dt><dd className="font-mono text-xs leading-5 break-all">imprint {job.command}</dd>
+          <dt className="text-muted-foreground">Command</dt><dd className="font-mono text-xs leading-5 break-all">istaryo {job.command}</dd>
         </dl>
         <div className="flex min-h-0 flex-1 flex-col gap-1.5">
           <div className="flex items-center justify-between">

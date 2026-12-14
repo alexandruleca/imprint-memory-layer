@@ -40,7 +40,7 @@ test('connects the chosen client and shows its new state', async ({ page }) => {
   const catalog = await mockCatalog(page, state);
   await page.goto('/commands/');
   await nav(page).getByRole('button', { name: /Connect clients/ }).click();
-  await expect(page.getByText('imprint connect', { exact: true })).toBeVisible();
+  await expect(page.getByText('istaryo connect', { exact: true })).toBeVisible();
   const select = page.getByRole('combobox', { name: 'Client' });
   await expect(select).toHaveText('All clients');
   await select.click();
@@ -93,7 +93,7 @@ test('switches and fixed arguments reach the queued body', async ({ page }) => {
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.getByText('Succeeded')).toBeVisible();
   await nav(page).getByRole('button', { name: /Export snapshot/ }).click();
-  await expect(page.getByText('imprint sync export', { exact: true })).toBeVisible();
+  await expect(page.getByText('istaryo sync export', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect.poll(() => posts.length).toBe(2);
   expect(posts).toEqual([

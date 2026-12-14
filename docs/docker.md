@@ -1,6 +1,6 @@
 ---
 title: Docker
-description: Deploy Imprint with Docker — full runtime (dashboard + API + auto-Qdrant) and stateless sync relay. Pinned tags, compose files, TLS termination, and health checks.
+description: Deploy Istaryo with Docker — full runtime (dashboard + API + auto-Qdrant) and stateless sync relay. Pinned tags, compose files, TLS termination, and health checks.
 ---
 The lightweight relay image runs as the unprivileged `imprint` user and probes `/health` with a Docker healthcheck. Hosted CI verifies both effective user and HTTP health. The all-in-one image has its own non-root user and API health probe.
 
@@ -8,7 +8,7 @@ Two images are published to GHCR on every release:
 
 | Image | What it runs | When to use |
 |---|---|---|
-| `ghcr.io/alexandruleca/imprint` | Dashboard UI + API on :8420, auto-Qdrant, CLI baked in | You want a containerized Imprint dev environment, with local loopback access |
+| `ghcr.io/alexandruleca/imprint` | Dashboard UI + API on :8420, auto-Qdrant, CLI baked in | You want a containerized Istaryo dev environment, with local loopback access |
 | `ghcr.io/alexandruleca/imprint-relay` | Stateless WebSocket forwarder for peer sync on :8430 | You want to self-host the sync relay behind your own domain |
 
 Both are multi-arch (`linux/amd64`, `linux/arm64`). Same tag scheme: `latest`,
@@ -16,7 +16,7 @@ pinned `vX.Y.Z` and floating `vX.Y`. Images are published after stable releases
 only; dev prereleases publish none ([ADR 0066](adr/0066-dev-prereleases-from-the-dev-branch.md)).
 The `dev` and `vX.Y.Z-dev.N` tags that remain come from earlier dev releases.
 
-## Quick start — full Imprint runtime
+## Quick start — full Istaryo runtime
 
 ```bash
 docker run -d \
@@ -44,7 +44,7 @@ Anyone who can read the container's logs or environment can act as you on the
 dashboard.
 
 The first request takes
-longer than subsequent ones — Imprint downloads the Qwen3-Embedding-0.6B model
+longer than subsequent ones — Istaryo downloads the Qwen3-Embedding-0.6B model
 (~800 MB) and the Qdrant binary (a 33–35 MB download, 96 MB unpacked on
 x86-64) into `/data` on first use, then everything is local. Mount `/data` as a volume so the cache + Qdrant storage
 survives container restarts.
@@ -64,10 +64,10 @@ docker run -d \
   ghcr.io/alexandruleca/imprint:latest
 
 # Ingest the mounted repo:
-docker exec -it imprint imprint ingest /workspace
+docker exec -it imprint istaryo ingest /workspace
 
 # Check status:
-docker exec -it imprint imprint status
+docker exec -it imprint istaryo status
 ```
 
 ### Ingest content from an API
@@ -96,7 +96,7 @@ tool is safe for idempotent retries. `format` accepts `text`, `markdown`,
 
 The [`docker-compose.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.yml)
 at the repo root defines both services. Default `docker compose up` starts
-only the Imprint runtime:
+only the Istaryo runtime:
 
 ```bash
 docker compose up -d                  # imprint on :8420
@@ -120,7 +120,7 @@ services:
 
 ### What ships inside the image
 
-- Imprint Go CLI (`imprint ingest`, `imprint status`, `imprint workspace`, …)
+- Istaryo Go CLI (`istaryo ingest`, `istaryo status`, `istaryo workspace`, …)
 - Python package (`imprint.api` dashboard, `python -m imprint` MCP server)
 - The base requirements with the CPU ONNX Runtime (OCR, privacy filter), plus
   `llama-cpp-python` from upstream's prebuilt Linux CPU wheel (ADR 0035), which
@@ -148,13 +148,13 @@ docker exec -i imprint python -m imprint
 ```
 
 Point your IDE's MCP config at that command. Most users prefer to install
-Imprint locally via [install.sh](./installation.md) for the MCP side and use
+Istaryo locally via [install.sh](./installation.md) for the MCP side and use
 the container only for the dashboard / API / bulk ingest from external
 services.
 
 ## Quick start — sync relay only
 
-If you just want to self-host the sync relay (not the full Imprint runtime),
+If you just want to self-host the sync relay (not the full Istaryo runtime),
 use the smaller relay-only image:
 
 ```bash
@@ -171,8 +171,8 @@ peers authenticate through it.
 Point clients at your host:
 
 ```bash
-imprint sync serve --relay ws://your-host:8430
-imprint sync ws://your-host:8430/<code>   # the line serve prints
+istaryo sync serve --relay ws://your-host:8430
+istaryo sync ws://your-host:8430/<code>   # the line serve prints
 ```
 
 ## Tags
@@ -229,7 +229,7 @@ healthy, so an automated redeploy (below) cannot leave the relay down. Rooms
 live in the relay's memory. The old relay drains when it stops: it closes every
 connection with 1012, devices of this release connect again within 0 to 5
 seconds and a paired sync resumes where it was cut, while a one-shot
-`imprint sync <code>` session has to be started again. The compose file gives
+`istaryo sync <code>` session has to be started again. The compose file gives
 it 15 seconds (`stop_grace_period`) for its 10-second drain.
 
 ### Nginx (relay)
@@ -256,7 +256,7 @@ server {
 
 ### Public links on your relay
 
-A relay can also serve [Public links](artifacts.md#public-links), which show one Artifact Version to people without Imprint ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)).
+A relay can also serve [Public links](artifacts.md#public-links), which show one Artifact Version to people without Istaryo ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)).
 It forwards each visitor's encrypted request to the sharing person's device and keeps nothing.
 
 1. **Use a domain of its own** for links, such as `examplelinks.net`: a separate registrable domain, never a subdomain of a site with other uses.
@@ -284,7 +284,7 @@ It forwards each visitor's encrypted request to the sharing person's device and 
 
    Keep the file out of the command line and the image: mount it as a Docker secret, as [`docker-compose.relay.yml`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/docker-compose.relay.yml) shows commented out, and pass `--public-links-tokens /run/secrets/share-tokens`.
    The relay runs as the image's `imprint` user, so the file must be readable by it; Swarm secrets are, by default.
-   Each person sets it on every device that should answer for their links: `imprint config set share.token sync.yourdomain.com/<token>`, or Settings → Public links.
+   Each person sets it on every device that should answer for their links: `istaryo config set share.token sync.yourdomain.com/<token>`, or Settings → Public links.
    Devices send it only over TLS, so pair them through `wss://`.
    To let every device that syncs through the relay share instead, pass `--public-links-open`; with neither flag the relay refuses to start.
 5. **Start the relay with `--public-links examplelinks.net`** and the access flag; `/health` then reports `"public_links": "examplelinks.net"` and `"public_links_access": "token"` (or `"open"`), and devices that sync through the relay, with a token it lists when it asks for one, offer Public links.
@@ -421,8 +421,8 @@ Keep `stop_grace_period` above 10 seconds, as the compose file's 15 do, so Docke
 git clone https://github.com/alexandruleca/imprint-memory-layer.git imprint-memory-layer
 cd imprint-memory-layer
 
-# Full Imprint runtime: its base (Python, system packages and the dependency
-# venv) first, then Imprint on top. Rebuild the base only after a lock file or
+# Full Istaryo runtime: its base (Python, system packages and the dependency
+# venv) first, then Istaryo on top. Rebuild the base only after a lock file or
 # Dockerfile.base changed; or use the published one: --build-arg BASE_IMAGE=$(scripts/base-image-tag.sh)
 docker build -f Dockerfile.base -t imprint-base:local .
 docker build --build-arg VERSION=dev -f Dockerfile.imprint -t imprint:local .

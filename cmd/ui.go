@@ -301,7 +301,7 @@ func restartRegisteredUI(dataDir string, timeout time.Duration) (*uiState, error
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return nil, fmt.Errorf("the UI server (pid %d) stopped and did not start again within %s; reopen Imprint or run `istaryo ui start` (`istaryo ui log` has details)", old.PID, timeout)
+	return nil, fmt.Errorf("the UI server (pid %d) stopped and did not start again within %s; reopen Istaryo or run `istaryo ui start` (`istaryo ui log` has details)", old.PID, timeout)
 }
 
 // requestUIRestart asks the registered server to exit for a restart and

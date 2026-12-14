@@ -96,7 +96,7 @@ def clean(pin, kind: str) -> dict | None:
     elif pin.get('type') == 'passage':
         pin = {'type': 'passage', **{key: collapse(str(pin.get(key) or '')) for key in ('quote', 'prefix', 'suffix')}}
     if not valid(pin):
-        raise ValueError('pin is not a spot Imprint knows: an element path with fractions of its box, a point as '
+        raise ValueError('pin is not a spot Istaryo knows: an element path with fractions of its box, a point as '
                          f'fractions of the picture, or a quoted passage of at most {QUOTE_CHARS} characters')
     if pin['type'] == 'point' and kind not in PICTURES:
         raise ValueError(f'a point pin is on a picture; this Version is a {kind}')

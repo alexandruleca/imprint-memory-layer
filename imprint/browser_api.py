@@ -34,7 +34,7 @@ async def boundary(request, call_next):
             raise ValueError('Extension origin does not match extension ID')
         pairing = None if local else browser.grant(extension_id)
         if not local and not pairing:
-            raise ValueError('Extension is not paired with this Imprint')
+            raise ValueError('Extension is not paired with this Istaryo')
         if origin:
             cors = {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'}
         if request.method == 'OPTIONS':

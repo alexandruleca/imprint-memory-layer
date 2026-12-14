@@ -334,7 +334,7 @@ func Relay(args []string, version string) {
 
 	addr := fmt.Sprintf("0.0.0.0:%d", port)
 	fmt.Println()
-	output.Header("═══ Imprint Relay ═══")
+	output.Header("═══ Istaryo Relay ═══")
 	fmt.Printf("  Listening on %s\n", addr)
 	fmt.Printf("  Unpaired rooms expire after 1 hour\n")
 	if ga4ID != "" {

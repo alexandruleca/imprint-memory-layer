@@ -22,7 +22,7 @@ def _onnx_runtime_check() -> tuple[str, bool, str, str]:
     intact distribution provides ``onnxruntime`` and its bindings load."""
     from . import onnx_runtime
     providers = onnx_runtime.providers()
-    action = 'Run imprint bootstrap --non-interactive; it reinstalls ONNX Runtime.'
+    action = 'Run istaryo bootstrap --non-interactive; it reinstalls ONNX Runtime.'
     if not providers:
         return 'runtime:onnxruntime', False, 'Missing', action
     detail = ', '.join(f"{name} {importlib.metadata.version(name)}{'' if intact else ' (files missing)'}"
@@ -47,7 +47,7 @@ def _embedding_device_check() -> tuple[str, bool, str, str]:
         try:
             metal = mlx_runtime.check()
         except (ImportError, OSError, RuntimeError) as error:
-            return key, False, f'MLX does not load: {error}', 'Run imprint bootstrap --non-interactive.'
+            return key, False, f'MLX does not load: {error}', 'Run istaryo bootstrap --non-interactive.'
         if config.DEVICE == 'cpu':
             return key, True, 'MLX CPU (model.device cpu)', ''
         if metal:
@@ -58,7 +58,7 @@ def _embedding_device_check() -> tuple[str, bool, str, str]:
         gpu = llama_runtime.choose(str(config.GPU_DEVICE), available)
     except Exception as error:
         return ('runtime:embedding-device', False, f'llama.cpp does not load: {type(error).__name__}: {error}',
-                'Run imprint bootstrap --non-interactive; it reinstalls llama.cpp.')
+                'Run istaryo bootstrap --non-interactive; it reinstalls llama.cpp.')
     if config.DEVICE == 'cpu':
         return 'runtime:embedding-device', True, 'CPU (model.device cpu)', ''
     if gpu:
@@ -66,11 +66,11 @@ def _embedding_device_check() -> tuple[str, bool, str, str]:
     detail = 'CPU: ' + llama_runtime.why_cpu(str(config.GPU_DEVICE), available,
                                              "the cpu install profile installed llama.cpp's CPU build")
     if llama_runtime.cpu_profile():
-        action = 'Run imprint profile set auto to use a GPU when llama.cpp finds one.'
+        action = 'Run istaryo profile set auto to use a GPU when llama.cpp finds one.'
     elif available:
-        action = 'Pick a GPU in Settings → GPU, or run imprint config set model.gpu_device auto.'
+        action = 'Pick a GPU in Settings → GPU, or run istaryo config set model.gpu_device auto.'
     else:
-        action = 'Update the GPU driver (Vulkan on Windows and Linux) and run imprint setup, or set model.device to auto.'
+        action = 'Update the GPU driver (Vulkan on Windows and Linux) and run istaryo setup, or set model.device to auto.'
     if config.DEVICE == 'gpu':
         return 'runtime:embedding-device', False, detail, action
     return 'runtime:embedding-device', True, detail, ''
@@ -80,8 +80,8 @@ def _config_check() -> tuple[str, bool, str, str]:
     """Whether every setting Imprint looks up is readable (config_schema.problems)."""
     from . import config_schema
     found = config_schema.problems()
-    action = ('Fix the values named, or run imprint config reset <key>; '
-              'imprint config reset --all starts over and clears every setting.')
+    action = ('Fix the values named, or run istaryo config reset <key>; '
+              'istaryo config reset --all starts over and clears every setting.')
     return 'config', not found, '; '.join(found) or 'Every setting reads', action
 
 
@@ -136,7 +136,7 @@ def _collections_check(client) -> tuple[str, bool, str, str]:
         if not finished:
             break
     action = (f'Check {qdrant_runner._log_file()} for why, and back up {folder} before repairing it. '
-              'Ingested files come back with imprint restore; stored notes have no other copy on this device.')
+              'Ingested files come back with istaryo restore; stored notes have no other copy on this device.')
     loaded = f'{len(listed)} collection loads' if len(listed) == 1 else f'{len(listed)} collections load'
     reads = (f'all {read:,} points read' if finished
              else f'the first {read:,} points read in {READ_BUDGET_S:.0f} s; the rest were not checked')
@@ -154,7 +154,7 @@ def _artifact_origin_check() -> tuple[str, bool, str, str]:
     served = registered.get('artifacts') or {}
     if served.get('error'):
         return ('artifacts:origin', False, served['error'],
-                'Free the port, or set another with imprint config set artifacts.port <port>, then imprint ui restart.')
+                'Free the port, or set another with istaryo config set artifacts.port <port>, then istaryo ui restart.')
     port = served.get('port')
     return 'artifacts:origin', True, f'Serving on 127.0.0.1:{port}' if port else 'Not reported by this dashboard', ''
 
@@ -167,19 +167,19 @@ def _artifact_thumbnails_check() -> tuple[str, bool, str, str]:
     found, detail = browser_setting()
     named = resolve('artifacts.thumbnail_browser')[0] not in ('auto', 'off')
     return ('artifacts:thumbnails', found is not None or not named, detail,
-            'Name a Chromium browser that exists, or imprint config reset artifacts.thumbnail_browser.')
+            'Name a Chromium browser that exists, or istaryo config reset artifacts.thumbnail_browser.')
 
 
 def report(project_dir: Path, probe_mcp: bool = False) -> dict:
     checks = []
     def check(name, ok, detail, action=''):
         checks.append({'name': name, 'status': 'ok' if ok else 'attention', 'detail': detail, 'action': action if not ok else ''})
-    check('python', sys.version_info >= (3, 12), '.'.join(map(str, sys.version_info[:3])), 'Run imprint bootstrap to provision managed Python 3.12.')
+    check('python', sys.version_info >= (3, 12), '.'.join(map(str, sys.version_info[:3])), 'Run istaryo bootstrap to provision managed Python 3.12.')
     for package in ('fastmcp', 'qdrant-client', 'fastapi', 'python-multipart'):
         try:
             check('dependency:' + package, True, importlib.metadata.version(package))
         except importlib.metadata.PackageNotFoundError:
-            check('dependency:' + package, False, 'Missing', 'Run imprint bootstrap --profile cpu --non-interactive.')
+            check('dependency:' + package, False, 'Missing', 'Run istaryo bootstrap --profile cpu --non-interactive.')
     check(*_onnx_runtime_check())
     check(*_embedding_device_check())
     check(*_config_check())
@@ -189,14 +189,14 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
         if optional_tools.enabled(tool):  # Turned on, so Imprint installs it (ADR 0121).
             reason = optional_tools.status(tool)
             check('tool:' + tool, not reason, reason or 'Installed',
-                  'Run imprint bootstrap --non-interactive; it installs the optional tools that are turned on.')
+                  'Run istaryo bootstrap --non-interactive; it installs the optional tools that are turned on.')
     check('dashboard', (project_dir / 'imprint/ui/out/index.html').is_file(), str(project_dir / 'imprint/ui/out'), 'Reinstall a complete release or run make dashboard-build in a checkout.')
     codex = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'config.toml'
     if codex.exists():
         try:
             import tomllib
             entry = tomllib.loads(codex.read_text()).get('mcp_servers', {}).get('imprint')
-            check('integration:codex', bool(entry and entry.get('enabled', True)), 'Registered' if entry else 'Not registered', 'Run imprint setup codex, then reload the client and trust its hooks.')
+            check('integration:codex', bool(entry and entry.get('enabled', True)), 'Registered' if entry else 'Not registered', 'Run istaryo setup codex, then reload the client and trust its hooks.')
         except (ValueError, OSError) as error:
             check('integration:codex', False, f'Invalid config: {type(error).__name__}', 'Repair the config syntax before running setup. Existing content was not changed.')
     else:
@@ -208,9 +208,9 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
     if running and not qdrant_runner.DISABLE_SPAWN:
         # A daemon an earlier release started requires no key until it restarts (ADR 0345).
         access = qdrant_runner.access()
-        check('qdrant:key', access == 'key', {'key': 'Requires Imprint\'s key', 'open': 'Requires no key',
-                                               'refused': 'Refuses Imprint\'s key'}.get(access, 'Did not answer'),
-              'Run imprint server stop; the next Imprint command starts Qdrant with its key.')
+        check('qdrant:key', access == 'key', {'key': 'Requires Istaryo\'s key', 'open': 'Requires no key',
+                                               'refused': 'Refuses Istaryo\'s key'}.get(access, 'Did not answer'),
+              'Run istaryo server stop; the next Istaryo command starts Qdrant with its key.')
     if running:
         try:
             check(*_collections_check(qdrant_runner.client(timeout=10)))
@@ -240,7 +240,7 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
             count = asyncio.run(asyncio.wait_for(probe(), timeout=15))
             check('mcp', True, f'Initialized stdio and discovered {count} tools')
         except Exception as error:
-            check('mcp', False, f'Initialization failed: {type(error).__name__}', 'Run imprint bootstrap and inspect the backend dependencies and paths.')
+            check('mcp', False, f'Initialization failed: {type(error).__name__}', 'Run istaryo bootstrap and inspect the backend dependencies and paths.')
     return {'ok': all(item['status'] != 'attention' for item in checks), 'checks': checks}
 
 

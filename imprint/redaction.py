@@ -205,7 +205,7 @@ def redact_all(texts: list[str], filtered: list[bool] | None = None) -> list[str
     except Exception as error:
         raise RuntimeError(
             f"Privacy Filter is on (redact.privacy_filter) but could not run: {error}. Nothing was stored. "
-            "Fix the model download, or turn it off: imprint config set redact.privacy_filter false") from error
+            "Fix the model download, or turn it off: istaryo config set redact.privacy_filter false") from error
 
 
 def redact(text: str) -> str:

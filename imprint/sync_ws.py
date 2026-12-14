@@ -83,7 +83,7 @@ _approvals: dict[str, asyncio.Future] = {}
 REFUSED_PULL = "provider is serving receive-only: pulls are refused"
 REFUSED_PUSH = "provider is serving send-only: pushes are refused"
 
-OUTDATED = "update Imprint on both machines: live sync is now end-to-end encrypted"
+OUTDATED = "update Istaryo on both machines: live sync is now end-to-end encrypted"
 UNFINISHED = "The other device disconnected before the sync finished; it runs again shortly"
 STOPPED_ANSWERING = "The other device stopped answering"
 TAMPERED = ("Sync stopped: a frame failed authentication (altered, dropped or replayed between the machines); "
@@ -226,7 +226,7 @@ def parse_code(raw: str) -> tuple[Relay, str, str]:
         relay = Relay(scheme or "wss", DEFAULT_RELAY_HOST)
     match = _CODE_RE.fullmatch(code)
     if not match:
-        raise ValueError("expected the code shown by `imprint sync serve`, e.g. 7f3a9c21-Ab3xY9Kq "
+        raise ValueError("expected the code shown by `istaryo sync serve`, e.g. 7f3a9c21-Ab3xY9Kq "
                          "or wss://<host>/7f3a9c21-Ab3xY9Kq")
     return relay, match.group(1), match.group(2)
 
@@ -537,7 +537,7 @@ async def _accept(ws, room_id: str, pin: str) -> tuple[_Channel, dict]:
         raise HandshakeError("Peer skipped the handshake")
     if opening.get("method") == "HELLO" or opening.get("version") != PROTOCOL:
         await _notify(ws, 426, OUTDATED)
-        raise HandshakeError("The other machine runs an older Imprint without encrypted sync; " + OUTDATED)
+        raise HandshakeError("The other machine runs an older Istaryo without encrypted sync; " + OUTDATED)
     exchange = KeyExchange("provider", pin, room_id)
     try:
         cipher = exchange.finish(opening.get("msg"))
@@ -572,7 +572,7 @@ async def _join(ws, room_id: str, pin: str, identity: dict, wait: float | None =
     if reply is None or reply.get("method") != "PAKE":
         if reply is not None and reply.get("version") == PROTOCOL:
             raise HandshakeError(f"Handshake rejected: {_notice(frame)}")
-        raise HandshakeError("The other machine runs an older Imprint without encrypted sync; " + OUTDATED)
+        raise HandshakeError("The other machine runs an older Istaryo without encrypted sync; " + OUTDATED)
     try:
         cipher = exchange.finish(reply.get("msg"))
     except KeyExchangeError as e:

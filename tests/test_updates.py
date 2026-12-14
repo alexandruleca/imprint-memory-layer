@@ -100,7 +100,7 @@ class UpdateModuleTests(unittest.TestCase):
                     (chat_replies, 'writing', True, 'a chat reply is being written'),
                     (updates, '_echo_talking', True, 'an Echo conversation is open'),
                     (dispatched, 'under_way', [{'id': 'r1'}], 'a Dispatched session is running'),
-                    (agent_activity, 'last_call_at', now - 60, 'an agent used Imprint in the last 15 minutes'),
+                    (agent_activity, 'last_call_at', now - 60, 'an agent used Istaryo in the last 15 minutes'),
                     (updates, 'user_idle_seconds', 30.0, 'the computer is in use')]:
                 with patch.object(target, name, return_value=value):
                     self.assertEqual(updates.busy(), reason)

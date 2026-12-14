@@ -285,7 +285,7 @@ def summary(*, now: float | None = None) -> dict:
     notes = []
     stops = [stop for stop in _stops() if stop['until'] > at]
     for stop in stops:
-        notes.append(f"GitHub asked Imprint to make no {LABELS[stop['resource']]} calls until "
+        notes.append(f"GitHub asked Istaryo to make no {LABELS[stop['resource']]} calls until "
                      f"{_hhmm(stop['until'])} ({stop['reason']}).")
     held = {stop['resource'] for stop in stops}
     for kind, row in budget.items():

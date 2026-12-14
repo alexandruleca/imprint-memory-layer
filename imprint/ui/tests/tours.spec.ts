@@ -10,7 +10,7 @@ const seen = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem
 test('a new installation is welcomed, chooses its dashboard and is shown around', async ({ page }) => {
   const writes = await base(page, { mode: 'simple', tutorials: true });
   await page.goto('/search/');
-  await expect(card(page).getByRole('heading', { name: 'Welcome to Imprint' })).toBeVisible();
+  await expect(card(page).getByRole('heading', { name: 'Welcome to Istaryo' })).toBeVisible();
   await expect(card(page).getByRole('button', { name: 'Next' })).toBeFocused();
   await expect(card(page).getByRole('button', { name: /^Simple/ })).toHaveAttribute('aria-pressed', 'true');
 
@@ -39,7 +39,7 @@ test('a new installation is welcomed, chooses its dashboard and is shown around'
   await page.reload();
   await expect(page.getByRole('button', { name: 'Help and tutorials' })).toBeVisible();
   await page.waitForTimeout(800);
-  await expect(card(page).getByRole('heading', { name: 'Welcome to Imprint' })).toHaveCount(0);
+  await expect(card(page).getByRole('heading', { name: 'Welcome to Istaryo' })).toHaveCount(0);
 });
 
 test('a step sits beside the control it points at and the page stays usable', async ({ page }) => {
@@ -81,7 +81,7 @@ test('Skip all tutorials turns them off, and the help menu replays and turns the
   await help.click();
   await expect(page.getByRole('menuitemcheckbox', { name: 'Start tutorials by themselves' })).toHaveAttribute('aria-checked', 'false');
   await page.getByRole('menuitem', { name: 'Show the welcome again' }).click();
-  await expect(card(page).getByRole('heading', { name: 'Welcome to Imprint' })).toBeVisible();
+  await expect(card(page).getByRole('heading', { name: 'Welcome to Istaryo' })).toBeVisible();
   // Replayed while tutorials are off: there is nothing to turn off.
   await expect(card(page).getByRole('button', { name: 'Skip all tutorials' })).toHaveCount(0);
   await card(page).getByRole('button', { name: 'Skip this tutorial' }).click();
@@ -90,7 +90,7 @@ test('Skip all tutorials turns them off, and the help menu replays and turns the
   await page.getByRole('menuitem', { name: 'Show every tutorial again' }).click();
   expect(writes.at(-1)).toEqual({ key: 'ui.tutorials', value: true });
   expect(await seen(page)).toEqual([]);
-  await expect(card(page).getByRole('heading', { name: 'Welcome to Imprint' })).toBeVisible();
+  await expect(card(page).getByRole('heading', { name: 'Welcome to Istaryo' })).toBeVisible();
 });
 
 test('with tutorials off nothing starts by itself', async ({ page }) => {

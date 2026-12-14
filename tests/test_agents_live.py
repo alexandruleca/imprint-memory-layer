@@ -110,8 +110,8 @@ class ClassifyTests(unittest.TestCase):
             ('Grep', {'pattern': 'def live'}, 'reading', 'Reading code'),
             ('WebFetch', {'url': 'https://example.com'}, 'web', 'Searching the web'),
             ('Task', {'description': 'Find callers'}, 'delegating', 'Delegating'),
-            ('mcp__imprint__search', {'query': 'x'}, 'imprint', 'Searching Imprint'),
-            ('mcp__imprint__store', {'content': 'x'}, 'imprint', 'Saving to Imprint'),
+            ('mcp__imprint__search', {'query': 'x'}, 'imprint', 'Searching Istaryo Imprint'),
+            ('mcp__imprint__store', {'content': 'x'}, 'imprint', 'Saving to Istaryo Imprint'),
             ('mcp__imprint__task_edit', {'action': 'claim'}, 'board', 'Updating the Board'),
             ('AskUserQuestion', {}, 'asking', 'Asking you'),
             ('TodoWrite', {}, 'other', 'Planning'),
@@ -314,7 +314,7 @@ class CursorStateTests(unittest.TestCase):
                       cursor_step(call('imprint', 'search', {'query': 'auth'}), call('imprint', 'task_edit', {'action': 'claim'}),
                                   call('github', 'list_prs', {}))], 'cursor', read_at=t + 9)
         self.assertEqual([(a['label'], a['detail']) for a in state.actions(t + 10)],
-                         [('Using github', 'list_prs'), ('Updating the Board', 'task_edit'), ('Searching Imprint', 'search')])
+                         [('Using github', 'list_prs'), ('Updating the Board', 'task_edit'), ('Searching Istaryo Imprint', 'search')])
         self.assertEqual(lt.classify('GetDynamicTools', {'namespace': 'imprint'})['label'], 'Loading tools')
 
     def test_cursor_tools_get_the_existing_labels(self):
@@ -527,7 +527,7 @@ class LiveTests(LiveCase):
                   (sid, 'search', now - 10, 5, 1))
         with patch.object(agents_live, '_runs', return_value=[]):
             [agent] = agents_live.live(now)['agents']
-            self.assertEqual((agent['state'], agent['activity']['label'], agent['transcript']), ('working', 'Searching Imprint', False))
+            self.assertEqual((agent['state'], agent['activity']['label'], agent['transcript']), ('working', 'Searching Istaryo Imprint', False))
             [agent] = agents_live.live(now + 600)['agents']
         self.assertEqual(agent['state'], 'idle')
 

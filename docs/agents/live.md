@@ -11,7 +11,7 @@ The page has six tabs, **Live** (the first), **Needs you**, **Board**, **Feature
 The simple dashboard leaves History and [Mend](mend.md) out.
 Older `#sessions` addresses open History, a `?task=T-…` link without a tab opens the Task on the Board, and a `?needs=<reason>` link opens Needs you filtered to that reason.
 **Live** shows what each agent on this device is doing right now ([ADR 0233](../adr/0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md)), and on each paired device linked to it ([ADR 0251](../adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md)).
-It reads Imprint's session records, the Board, the Dispatcher and the tail of each agent's own transcript every 3 seconds while open, and asks no model.
+It reads Istaryo's session records, the Board, the Dispatcher and the tail of each agent's own transcript every 3 seconds while open, and asks no model.
 
 - A strip counts the agents that need your answer, waiting for you, working, idle and on other devices, linked devices' agents included; a count of none is left out, and clicking a count shows only those agents (**Show every agent** goes back).
   "On other devices" counts linked devices' agents and the Board-derived lines below.
@@ -19,7 +19,7 @@ It reads Imprint's session records, the Board, the Dispatcher and the tail of ea
   **Cards** and **List** switch between a card per agent and a row per agent, kept in this browser.
 - A card per agent, grouped by project, those that need your answer first, then those waiting for you:
   - its name, client and model, and how long it has run;
-  - what it is doing and for how long: Editing *file*, Building, Testing, Running *command*, Reading code, Searching the web, Searching or Saving to Imprint, Updating the Board, Delegating or Thinking, else Waiting for you (15 minutes after its turn ends), then Idle;
+  - what it is doing and for how long: Editing *file*, Building, Testing, Running *command*, Reading code, Searching the web, Searching or Saving to Istaryo, Updating the Board, Delegating or Thinking, else Waiting for you (15 minutes after its turn ends), then Idle;
   - the Task it holds, as Working on, Reviewing or Taking over, with its last checkpoint's next step;
   - its context in use (with a bar where the client reports its window, as Codex does), its tokens in one line (all input with its cached share, and output; the split and thinking in the tooltip), and its last three actions.
 - A row in **List** shows the agent, what it is doing (or what it asks you), its Task, its context in use, and **Message**, **Conversation**, its menu and **Stop**, for many agents at a glance.
@@ -30,7 +30,7 @@ It reads Imprint's session records, the Board, the Dispatcher and the tail of ea
 - **Cursor CLI** sessions read the same way from Cursor's transcripts ([ADR 0262](../adr/0262-live-reads-cursor-transcripts-by-when-their-steps-were-written.md)).
   Cursor writes a step only once its tools have run, so a Cursor card shows Thinking while a turn runs, with the finished steps among its last actions, then Waiting for you.
   It shows no model and no tokens, which Cursor does not record.
-  Imprint pairs Cursor sessions with hook records by folder and start time.
+  Istaryo pairs Cursor sessions with hook records by folder and start time.
   A paired record stays with its session through disconnect and across midnight while it is still in the matching window.
   A guess made before a session's own record arrives can give way to it.
 - A Claude Code permission prompt or question is answered on the card itself ([ADR 0249](../adr/0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md)): **Allow**, **Allow always** (Claude Code's own suggestion, named below the buttons), **Deny** with an optional reason the agent reads; a question's options, several where it allows, or your own typed answer.
@@ -42,10 +42,10 @@ It reads Imprint's session records, the Board, the Dispatcher and the tail of ea
   Calls Cursor runs by itself (allowlisted, sandboxed, Run Everything, Auto-review), print-mode runs and Dispatched sessions are not held.
 - **Message** writes to any running agent on this device, with or without a Task ([ADR 0245](../adr/0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md)).
   The message is kept redacted with the session on this device and never synced.
-  A Claude Code session whose client gave Imprint its cross-session inbox, and whose transcript Imprint finds on this device, gets it there within seconds, even mid-turn or idle at its prompt, framed as a message from another session; it counts as delivered once the transcript shows Claude Code queued it.
-  A session without an inbox or a transcript, a message the transcript has not shown after 30 seconds (Claude Code held or refused it) or that could not be sent, and every message to another client, is told once on the agent's next Imprint call, and in Claude Code also after its next tool call or on its next prompt: an agent idle at its prompt hears it only once someone types there.
+  A Claude Code session whose client gave Istaryo its cross-session inbox, and whose transcript Istaryo finds on this device, gets it there within seconds, even mid-turn or idle at its prompt, framed as a message from another session; it counts as delivered once the transcript shows Claude Code queued it.
+  A session without an inbox or a transcript, a message the transcript has not shown after 30 seconds (Claude Code held or refused it) or that could not be sent, and every message to another client, is told once on the agent's next Istaryo call, and in Claude Code also after its next tool call or on its next prompt: an agent idle at its prompt hears it only once someone types there.
   An agent holding a Task also gets the message there as your comment, already told, so the Task's history and your paired devices see it.
-  The card lists your last messages with how far each got: waiting for its next Imprint call, delivered (as a peer message, after its next tool call, with its next prompt or on its next Imprint reply), held, refused or failed.
+  The card lists your last messages with how far each got: waiting for its next Istaryo call, delivered (as a peer message, after its next tool call, with its next prompt or on its next Istaryo reply), held, refused or failed.
   A message does not answer a permission prompt or close a choice dialog.
 - **Conversation** opens a side panel with the agent's whole conversation, read from its client's transcript on this device while the panel is open ([ADR 0244](../adr/0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md)): your prompts and its replies in full, each tool call as one line that opens to its input and result (cut at 2,000 characters), what the client added (another session's message, injected context) folded and named, and no thinking; everything redacted.
   It shows the end first, **Load earlier** reads further back, and every 2.5 seconds it adds the complete lines written since.
@@ -55,7 +55,7 @@ It reads Imprint's session records, the Board, the Dispatcher and the tail of ea
   - A **Cursor CLI** session's panel ([ADR 0276](../adr/0276-the-conversation-panel-reads-cursor-cli-sessions-without-tool-results-or-seen-marks.md)) shows your words from Cursor's `<user_query>`, without its `<timestamp>`, and a line at each turn's end, in red with its status when the turn did not succeed.
     Cursor records no tool results, so a tool row opens to its input and says so, and is never shown as running.
     Cursor records no times either: a prompt shows when Cursor says it was sent (to the minute), what Cursor writes while the panel is open shows about when it was written, and the rest shows no time.
-    Your messages show their state, but never **seen**: Cursor's transcript does not record the Imprint reply that told them.
+    Your messages show their state, but never **seen**: Cursor's transcript does not record the Istaryo reply that told them.
 - **Message** and **Conversation** sit on the card's one row of actions; its **⋯** menu has **Open Task**, which opens it in the Board's drawer, and **History**, which opens the session in History.
   **Stop** appears only on a Dispatched session and asks first.
 - Agents idle for over 30 minutes (a client left open) fold under a line per project, dimmed.

@@ -183,7 +183,7 @@ test('marks a built-in read-only and forks it', async ({ page }) => {
   await expect(nav.getByText('Built-in skills')).toBeVisible();
   await nav.getByRole('button', { name: /^imprint-tasks/ }).click();
   await expect(page.getByText('Built-in', { exact: true })).toBeVisible();
-  await expect(page.getByText('Ships with this Imprint release, read-only')).toBeVisible();
+  await expect(page.getByText('Ships with this Istaryo release, read-only')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'SKILL.md' })).toHaveAttribute('readonly', '');
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(0);
@@ -209,7 +209,7 @@ test('shows how the release changed a forked built-in and resets it', async ({ p
   await page.getByRole('button', { name: 'Reset to built-in' }).first().click();
   await expect.poll(() => state.resets).toEqual(['h'.repeat(32)]);
   // The built-in is selected again, and no fork replaces it.
-  await expect(page.getByText('Ships with this Imprint release, read-only')).toBeVisible();
+  await expect(page.getByText('Ships with this Istaryo release, read-only')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Fork', exact: true })).toBeVisible();
   await expect(page.getByText('This release changed the built-in imprint')).toHaveCount(0);
 });

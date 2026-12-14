@@ -558,7 +558,7 @@ def _merge_entry_amendments(base: str, ours: str, theirs: str, allowed: set[str]
 def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
          env: dict | None = None) -> tuple[int, bytes]:
     if (foreign := git_isolation.foreign_pack_option(args)) is not None:
-        raise _error(f'{path}: refusing {foreign!r}: only Imprint names the program at the other end '
+        raise _error(f'{path}: refusing {foreign!r}: only Istaryo names the program at the other end '
                      'of a fetch or push')
     args = git_isolation.out_of_submodules(args)
     private = None

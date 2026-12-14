@@ -228,7 +228,7 @@ class RegistryFilesTests(unittest.TestCase):
         registry.create('skill', skill())
         report = self.apply()
         self.assertFalse((self.claude_skills / 'deploy').exists())
-        self.assertIn('another Imprint installation', report['problems'][0]['problem'])
+        self.assertIn('another Istaryo installation', report['problems'][0]['problem'])
         self.assertTrue((self.shared / 'deploy').exists())
 
     def test_a_manifest_cannot_point_outside_its_folder(self):

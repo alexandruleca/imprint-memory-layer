@@ -678,8 +678,8 @@ class Link:
     def _outdated(self, theirs: dict) -> Outdated:
         version = theirs.get('live')
         if type(version) is int and version < self.speaks[1]:
-            return Outdated(f'{self.name} runs an older Imprint; update it to see its agents')
-        return Outdated(f'{self.name} runs a newer Imprint; update this device to see its agents')
+            return Outdated(f'{self.name} runs an older Istaryo; update it to see its agents')
+        return Outdated(f'{self.name} runs a newer Istaryo; update this device to see its agents')
 
     async def _read(self, ws, channel) -> None:
         while True:

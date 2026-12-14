@@ -93,7 +93,7 @@ def _extract_transcript_text(path: Path, max_tokens: int) -> str:
         fmt = _detect_format(first_line)
         fp.seek(0)
         if fmt != "claude":
-            print(f"imprint cli_summarize: transcript format detected as '{fmt}'", file=sys.stderr)
+            print(f"istaryo cli_summarize: transcript format detected as '{fmt}'", file=sys.stderr)
         for line in fp:
             try:
                 rec = json.loads(line)
@@ -202,7 +202,7 @@ def _call_summarizer_llm(full_input: str) -> str:
     is_remote = provider in ("anthropic", "openai", "gemini")
     if is_remote:
         print(
-            f"imprint summarizer: using REMOTE provider '{provider}' — this spends API tokens.",
+            f"istaryo summarizer: using REMOTE provider '{provider}' — this spends API tokens.",
             file=sys.stderr,
         )
 

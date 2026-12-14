@@ -55,7 +55,7 @@ function Approval({ request }: { request: Pending }) {
             Approve {root} as a root of workspace {workspace}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            Imprint only ingests files inside a workspace&apos;s approved roots. Approving this folder lets the job
+            Istaryo only ingests files inside a workspace&apos;s approved roots. Approving this folder lets the job
             run now, and later ingests of it too.
           </AlertDialogDescription>
         </AlertDialogHeader>

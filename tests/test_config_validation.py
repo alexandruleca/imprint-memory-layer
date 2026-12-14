@@ -126,7 +126,7 @@ class ConfigValidationTests(unittest.TestCase):
         self.write(json.dumps({"chunker": {"hardmax": 9000, "size_prose": 6000}, "modle": {"name": "x"}}))
         found = config_schema.problems()
         self.assertEqual(len(found), 2, found)
-        self.assertIn(f"chunker.hardmax in {self.path} is no setting, so Imprint ignores it", found[0])
+        self.assertIn(f"chunker.hardmax in {self.path} is no setting, so Istaryo ignores it", found[0])
         self.assertIn("did you mean chunker.hard_max?", found[0])
         self.assertIn(f"modle in {self.path} is no setting", found[1])
         self.assertEqual(config_schema.resolve("chunker.size_prose"), (6000, "config"))

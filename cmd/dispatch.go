@@ -236,9 +236,10 @@ func Setup(target string) bool {
 	if !connectClients(target, setupBackend) {
 		return false
 	}
-	// Every update and repair runs setup, which gives the WSL homes this
-	// runtime registered the istaryo command too (ADR 0433).
-	if runtime.GOOS == "windows" {
+	// Every update and repair runs setup for all clients, which gives the
+	// WSL homes this runtime registered the istaryo command too (ADR 0433);
+	// setup for one client leaves WSL homes alone.
+	if runtime.GOOS == "windows" && target == "all" {
 		addWSLAliasCommands(platform.FindProjectDir())
 	}
 	return true

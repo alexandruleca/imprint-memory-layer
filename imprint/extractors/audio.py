@@ -14,7 +14,7 @@ def extract_file(path: str, *, force=False):
             "speaker": None,
         }) for segment in segments]
     except ImportError as error:
-        raise ExtractorUnavailable("Audio runtime unavailable; run imprint bootstrap and retry") from error
+        raise ExtractorUnavailable("Audio runtime unavailable; run istaryo bootstrap and retry") from error
     except Exception as error:
         raise ExtractionError(f"Audio transcription failed: {error}") from error
 

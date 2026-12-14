@@ -153,7 +153,7 @@ class DirectoryWorkspaceTests(Fixture):
                 resolution = policy.resolve(repo, session=True)
                 self.assertEqual((resolution['reason'], resolution['proposal']), ('default', None))
                 self.assertIn('was ignored', resolution['note'])
-                self.assertTrue(policy.notice(resolution).startswith('Imprint: '))
+                self.assertTrue(policy.notice(resolution).startswith('Istaryo: '))
 
     def test_an_untrusted_file_proposes_and_confirming_approves_its_root(self):
         clone = self.repo('clone')
@@ -269,9 +269,9 @@ class SessionTests(Fixture):
             self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'default')
             first, second, asked = self.call(('device_context', {}), ('device_context', {}),
                                              ('use_workspace', {'name': 'gamma'}))
-            self.assertTrue(first.content[0].text.startswith('Imprint: No workspace is assigned'))
-            self.assertTrue(first.structured_content['result'].startswith('Imprint: '))
-            self.assertNotIn('Imprint:', second.content[0].text)
+            self.assertTrue(first.content[0].text.startswith('Istaryo: No workspace is assigned'))
+            self.assertTrue(first.structured_content['result'].startswith('Istaryo: '))
+            self.assertNotIn('Istaryo:', second.content[0].text)
             self.assertIn("Workspace 'gamma' was created", asked.content[0].text)
             # The person approves the new folder; the agent's next call switches the running session.
             [request] = policy.use_requests()
@@ -298,7 +298,7 @@ class SessionTests(Fixture):
             self.assertFalse((repo / '.imprint').exists())
             self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'default')
             self.assertIn('Needs you', text)
-            self.assertIn('imprint workspace use beta', text)
+            self.assertIn('istaryo workspace use beta', text)
             self.assertIn("workspace='beta'", text)
             # Asked again, it is still one request, with who asked and when.
             self.call(('use_workspace', {'name': 'beta'}))
@@ -411,7 +411,7 @@ class SessionTests(Fixture):
         workspace, error = server._validate_ws('nowhere')
         self.assertIsNone(workspace)
         self.assertIn("Unknown workspace 'nowhere'", error)
-        self.assertIn('`imprint workspace` lists', error)
+        self.assertIn('`istaryo workspace` lists', error)
         for name in ('alpha', 'beta'):
             self.assertNotIn(name, error)
 
@@ -422,7 +422,7 @@ class SessionTests(Fixture):
             server.start_session(str(repo / '.git'))
             self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'beta')
             (result,) = self.call(('device_context', {}))
-        self.assertNotIn('Imprint:', result.content[0].text)
+        self.assertNotIn('Istaryo:', result.content[0].text)
 
     def test_a_first_use_workspace_call_consumes_the_question(self):
         repo = self.repo('app')
@@ -442,9 +442,9 @@ class SessionTests(Fixture):
                 server.start_session(directory)
                 self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'alpha')
                 first, used = self.call(('device_context', {}), ('use_workspace', {'name': 'personal'}))
-                self.assertNotIn('Imprint:', first.content[0].text)
+                self.assertNotIn('Istaryo:', first.content[0].text)
                 text = used.content[0].text
-                self.assertIn("Pass workspace='personal' on every Imprint call", text)
+                self.assertIn("Pass workspace='personal' on every Istaryo call", text)
                 self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'alpha')
                 self.assertIn('personal', config.get_known_workspaces())
         self.assertFalse(any(self.home.rglob('workspace.json')))
@@ -455,7 +455,7 @@ class SessionTests(Fixture):
         self.assertTrue(tool.annotations.destructive_hint)
         self.assertEqual(set(tool.parameters['properties']), {'name', 'allow_overlap'})
         self.assertIn('use_workspace', server._MCP_INSTRUCTIONS)
-        self.assertIn('Use Imprint workspace <name>', server._MCP_INSTRUCTIONS)
+        self.assertIn('Use Istaryo workspace <name>', server._MCP_INSTRUCTIONS)
 
     def test_an_unresolvable_directory_is_reported_not_fatal(self):
         with patch.dict(os.environ), patch.object(policy, 'resolve', side_effect=ValueError('broken policy')):
@@ -507,8 +507,8 @@ class HookTests(Fixture):
         result = self.hook('session-start', {'cwd': str(repo), 'source': 'startup'})
         self.assertEqual(result.returncode, 0, result.stderr)
         context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
-        self.assertIn('Imprint memory is available', context)
-        self.assertIn('imprint workspace use', context)
+        self.assertIn('Istaryo Imprint memory is available', context)
+        self.assertIn('istaryo workspace use', context)
         self.assertNotIn('call use_workspace', context)
         with patch.dict(os.environ, {'IMPRINT_MCP_TOOLS': 'full'}):
             full = self.hook('session-start', {'cwd': str(repo), 'source': 'startup'})

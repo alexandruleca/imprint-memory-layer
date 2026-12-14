@@ -71,7 +71,7 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(name, 'config')
             self.assertFalse(ok)
             self.assertIn('chunker.hard_max', detail)
-            self.assertIn('imprint config reset', action)
+            self.assertIn('istaryo config reset', action)
             (Path(directory) / 'config.json').write_text('{}')
             self.assertTrue(doctor._config_check()[1])
             usage = shutil.disk_usage(directory)

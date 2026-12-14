@@ -73,8 +73,8 @@ def _list(as_json: bool) -> int:
         _say(json.dumps(items, indent=2))
         return 0
     if not items:
-        _say('No skills or personas yet. Add one with `imprint skills add <folder>`, '
-             'or adopt one a client already has: `imprint skills found`.')
+        _say('No skills or personas yet. Add one with `istaryo skills add <folder>`, '
+             'or adopt one a client already has: `istaryo skills found`.')
         return 0
     for item in items:
         flags = registry.marks(item)
@@ -113,9 +113,9 @@ def _fork(name: str) -> int:
     try:
         registry.fork(name)
     except KeyError:
-        raise SystemExit(f'No built-in skill named {name}: `imprint skills` lists them') from None
+        raise SystemExit(f'No built-in skill named {name}: `istaryo skills` lists them') from None
     _say(f"Forked {name}: your own copy now replaces the built-in in every client and on every paired device. "
-         f"Change it on the Skills page or in a client's folder; `imprint skills reset {name}` brings the built-in back.")
+         f"Change it on the Skills page or in a client's folder; `istaryo skills reset {name}` brings the built-in back.")
     return _apply(quiet=True)
 
 
@@ -123,10 +123,10 @@ def _reset(name: str) -> int:
     try:
         item = registry.reset(name)
     except KeyError:
-        raise SystemExit(f'No built-in skill named {name}: `imprint skills` lists them') from None
+        raise SystemExit(f'No built-in skill named {name}: `istaryo skills` lists them') from None
     _say(f'Reset {name}: your fork is removed here and on every paired device, and the clients get the built-in again.')
     if item['state'] == 'disabled':
-        _say(f'The built-in is disabled: `imprint skills enable {name}` gives it to the clients.')
+        _say(f'The built-in is disabled: `istaryo skills enable {name}` gives it to the clients.')
     return _apply(quiet=True)
 
 
@@ -135,7 +135,7 @@ def _found(as_json: bool) -> list[dict]:
     if as_json:
         _say(json.dumps(items, indent=2))
     elif not items:
-        _say("The connected clients' folders hold no skill or persona Imprint does not already keep.")
+        _say("The connected clients' folders hold no skill or persona Istaryo does not already keep.")
     for item in [] if as_json else items:
         state = f"  ! {item['problem']}" if item['problem'] else f"  {item['description']}"
         _say(f"{item['kind']:<8} {item['name']}  ({', '.join(item['clients'])})\n         {item['path']}\n       {state}")
@@ -147,7 +147,7 @@ def _adopt(path: str | None, every: bool) -> int:
     chosen = [c for c in candidates if not c['problem']] if every else [
         c for c in candidates if path and (Path(c['path']) == Path(path).expanduser() or c['name'] == path)]
     if not chosen:
-        raise SystemExit('Nothing to adopt: see `imprint skills found`')
+        raise SystemExit('Nothing to adopt: see `istaryo skills found`')
     failed = 0
     for candidate in chosen:
         try:
@@ -165,7 +165,7 @@ _CHANGES = frozenset(('add', 'adopt', 'enable', 'disable', 'remove', 'fork', 're
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog='imprint skills', description='Your skills and personas, on every device.')
+    parser = argparse.ArgumentParser(prog='istaryo skills', description='Your skills and personas, on every device.')
     commands = parser.add_subparsers(dest='command')
     listing = commands.add_parser('list', help='List skills and personas')
     listing.add_argument('--json', action='store_true')
@@ -175,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     add = commands.add_parser('add', help="Keep a skill's folder or a persona's .md file")
     add.add_argument('path')
     add.add_argument('--persona', action='store_true', help='The path is a persona file')
-    found = commands.add_parser('found', help="Skills and personas in the clients' folders Imprint does not keep")
+    found = commands.add_parser('found', help="Skills and personas in the clients' folders Istaryo does not keep")
     found.add_argument('--json', action='store_true')
     adopt = commands.add_parser('adopt', help='Keep one found in a client folder')
     adopt.add_argument('path', nargs='?', help='Its path or name, as `found` lists it')
@@ -196,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     _utf8_output()
     if args.command in _CHANGES and os.environ.get('IMPRINT_DISPATCH_RUN'):
-        print(f'imprint skills: `imprint skills {args.command}` is refused inside a Dispatched session: the '
+        print(f'istaryo skills: `istaryo skills {args.command}` is refused inside a Dispatched session: the '
               "person's skills and personas change only with the person (ADR 0342)", file=sys.stderr)
         return 1
 
@@ -235,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             return _apply(args.quiet)
     except ValueError as error:
-        print(f'imprint skills: {error}', file=sys.stderr)
+        print(f'istaryo skills: {error}', file=sys.stderr)
         return 1
     return 0
 

@@ -62,7 +62,7 @@ export default function DashboardPage() {
     <div className="pb-12">
       <PageHeader
         title={simple ? "Home" : "Dashboard"}
-        description={simple ? "What Imprint remembers for you, and what is waiting for you." : "What your AI tools remember, and where it came from."}
+        description={simple ? "What Istaryo remembers for you, and what is waiting for you." : "What your AI tools remember, and where it came from."}
         actions={summary && <Freshness builtAt={summary.built_at || null} updating={updating} failed={!!error} onRefresh={() => void refresh()} />}
       />
       <div className="space-y-6 px-4 sm:px-8">
@@ -76,10 +76,10 @@ export default function DashboardPage() {
                 {profileConflict
                   ? <>Use the workspace menu to create and switch to a new workspace, then reindex your sources. Your old workspace is preserved; its memories are not copied automatically.</>
                   : simple
-                  ? <>Imprint reconnects by itself. If this stays, quit Imprint and start it again.</>
+                  ? <>Istaryo reconnects by itself. If this stays, quit Istaryo and start it again.</>
                   : serverResponded
-                  ? <>The API server responded with an error. Check its log with <code>imprint ui log</code>, then try again.</>
-                  : <>Reconnecting automatically. Check the server with <code>imprint ui status</code>. If it is stopped, run <code>imprint ui start</code>.</>}
+                  ? <>The API server responded with an error. Check its log with <code>istaryo ui log</code>, then try again.</>
+                  : <>Reconnecting automatically. Check the server with <code>istaryo ui status</code>. If it is stopped, run <code>istaryo ui start</code>.</>}
               </p>
               <Button className="mt-4" variant="outline" onClick={() => void refresh()}>
                 Try again
@@ -102,7 +102,7 @@ export default function DashboardPage() {
               <EmptyMedia variant="icon"><Database aria-hidden /></EmptyMedia>
               <EmptyTitle><h2 className="font-semibold">Build your first memory</h2></EmptyTitle>
               {simple
-                ? <EmptyDescription>1. Add a folder, a document or your AI conversations below. 2. Imprint reads it; the top of the window shows how far it is. 3. Ask about it in Chat, or look it up in Search.</EmptyDescription>
+                ? <EmptyDescription>1. Add a folder, a document or your AI conversations below. 2. Istaryo reads it; the top of the window shows how far it is. 3. Ask about it in Chat, or look it up in Search.</EmptyDescription>
                 : <EmptyDescription>1. Index a project folder or document below. 2. Check its progress in Queue. 3. Search what was indexed, or connect your AI client from Settings.</EmptyDescription>}
               <EmptyDescription className="text-xs">{simple
                 ? "Only what you choose is added. Passwords and keys are removed before anything is stored."

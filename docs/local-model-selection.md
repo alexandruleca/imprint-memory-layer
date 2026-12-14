@@ -5,11 +5,11 @@ description: Embedding and local LLM recommendations, licensing, hardware profil
 
 ## Recommendation and evidence
 
-Reviewed 2026-10-23 against commit `ca60bbe`. For Imprint's mixed code, documentation, decisions and conversation retrieval, my first evaluation choice is **Qwen3-Embedding-0.6B**, initially at 1024 dimensions. Pair it with **Qwen3.5-4B**, quantized to a tested Q4 GGUF, as a shared optional helper for tagging, summaries and dashboard tool use. On a 12 GB GPU, compare **Qwen3.5-9B** as the higher-quality option once memory and latency are measured. This research proposed those defaults without claiming application-benchmark wins; subsequent adoption is documented below. The Qwen upstream cards declare Apache-2.0. [Embedding card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B), [4B LLM card](https://huggingface.co/Qwen/Qwen3.5-4B), [9B LLM card](https://huggingface.co/Qwen/Qwen3.5-9B).
+Reviewed 2026-10-23 against commit `ca60bbe`. For Istaryo's mixed code, documentation, decisions and conversation retrieval, my first evaluation choice is **Qwen3-Embedding-0.6B**, initially at 1024 dimensions. Pair it with **Qwen3.5-4B**, quantized to a tested Q4 GGUF, as a shared optional helper for tagging, summaries and dashboard tool use. On a 12 GB GPU, compare **Qwen3.5-9B** as the higher-quality option once memory and latency are measured. This research proposed those defaults without claiming application-benchmark wins; subsequent adoption is documented below. The Qwen upstream cards declare Apache-2.0. [Embedding card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B), [4B LLM card](https://huggingface.co/Qwen/Qwen3.5-4B), [9B LLM card](https://huggingface.co/Qwen/Qwen3.5-9B).
 
 The strongest smaller embedding challenger is **Voyage-4-nano**. For code-heavy CPU installations, include **CodeRankEmbed**. **BGE-M3** is the conservative baseline closest to an explicitly supported alternative in the current wrapper. **EmbeddingGemma 2** is a compelling small-model candidate, but its export contract and conflicting licensing language need resolution before selection.
 
-This review reads upstream cards, conversion artifacts and repository source. No candidate quality, throughput, RAM/VRAM or native-platform benchmark was run. Only small ONNX graph metadata was inspected; model weights were not loaded. Published benchmark suites, versions and evaluation harnesses differ, so their scores are not a direct Imprint ranking. Full open training reproducibility is a separate property from permissive model-weight licensing.
+This review reads upstream cards, conversion artifacts and repository source. No candidate quality, throughput, RAM/VRAM or native-platform benchmark was run. Only small ONNX graph metadata was inspected; model weights were not loaded. Published benchmark suites, versions and evaluation harnesses differ, so their scores are not a direct Istaryo ranking. Full open training reproducibility is a separate property from permissive model-weight licensing.
 
 ## Implementation follow-up
 
@@ -34,7 +34,7 @@ candidates, establish answer correctness or validate the optional helper LLM.
 | Metadata tagging | Short, valid schema; stable vocabulary; respect opt-out | Deterministic tags first, optional small LLM for enrichment |
 | Session summarization/facts | Extract supported decisions and reasons without inventing durable memories | Stronger instruction following, source evidence, JSON schema validation, explicit negation/contradiction cases |
 | Dashboard chat/tools | Correct tool and arguments, grounded answers, bounded iteration | Small general instruct model with tested templates and tool parsing |
-| Large autonomous code generation | Broader planning/coding capability | A separate optional client/model choice; Imprint's helper does not replace the model used by Claude Code or Codex |
+| Large autonomous code generation | Broader planning/coding capability | A separate optional client/model choice; Istaryo's helper does not replace the model used by Claude Code or Codex |
 
 Keeping these roles separate matters more than choosing one large model for everything. Search and explicit MCP memory writes should work with the helper LLM disabled. Embedding-based topic prototypes are another task: validate their prompt mode and thresholds rather than assume a search model's similarity scores are calibrated classification confidence.
 
@@ -42,12 +42,12 @@ Keeping these roles separate matters more than choosing one large model for ever
 
 The licensing column reports upstream declarations as checked on the review date. Every conversion needs its own provenance and redistribution review.
 
-| Model | Size; native vector; advertised context | License declaration | Assessment for Imprint |
+| Model | Size; native vector; advertised context | License declaration | Assessment for Istaryo |
 | --- | --- | --- | --- |
 | [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) | 0.6B; 1024d with Matryoshka dimensions; 32K | Apache-2.0 | First mixed-workload evaluation choice: code plus multilingual prose, instruction-aware retrieval and multiple serving formats. More compute/weight memory than the smaller challengers. |
 | [Voyage-4-nano](https://huggingface.co/voyageai/voyage-4-nano) | 340M total; 2048d native, supports 1024/512/256; about 32K | Apache-2.0 | First efficiency challenger. A 180M non-embedding backbone plus 160M embedding parameters suggests an attractive CPU profile; actual latency must be measured. Evaluate 1024d and 512d. |
 | [CodeRankEmbed](https://huggingface.co/nomic-ai/CodeRankEmbed) | 137M; 768d; 8192 | MIT | Code-specialized candidate for small CPU machines or an optional code index. Its code benchmark strength does not establish conversation/ADR retrieval quality. Review custom implementation/export support. |
-| [BGE-M3](https://huggingface.co/BAAI/bge-m3) | About 568M; 1024d; 8192 | MIT | Conservative multilingual baseline; CLS pooling and no query instruction. Imprint already recognizes its family. Its learned sparse/multi-vector capabilities are not enabled by the current dense ONNX wrapper. |
+| [BGE-M3](https://huggingface.co/BAAI/bge-m3) | About 568M; 1024d; 8192 | MIT | Conservative multilingual baseline; CLS pooling and no query instruction. Istaryo already recognizes its family. Its learned sparse/multi-vector capabilities are not enabled by the current dense ONNX wrapper. |
 | [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) | 270M text component; 740M with all encoders; 768d; 8192 | Card declares Apache-2.0; also contains mandatory prohibited-use-policy language | Strong compact code/text challenger, with optional multimodal expansion. Resolve the contradictory card language and adapt graph inputs/output selection before adopting under a strict permissive-OSS policy. |
 | [Qwen3-Embedding-4B](https://huggingface.co/Qwen/Qwen3-Embedding-4B) | 4B; 2560d with Matryoshka; 32K | Apache-2.0 | Quality-tier experiment for a dedicated GPU. Large embedding weights compete with helper/chat memory; do not make this the laptop default. |
 | [Nomic Embed Text v2 MoE](https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe) | 475M total/305M active; 768d down to 256d; 512 | Apache-2.0 | Useful open-training-data alternative, but its 512-token cap is awkward for current code/prose chunks. Active parameters describe compute, not all resident weights. |
@@ -56,7 +56,7 @@ The current **EmbeddingGemma-300M** remains the regression baseline, but its [up
 
 Voyage's API documentation and model card disagree about some default dimensions. For a local adapter, use the pinned checkpoint's config, documented local encoding contract and shape tests. The inspected upstream card describes 2048d native with truncation to 1024, 512 or 256. Do not infer settings from a hosted API model alias.
 
-EmbeddingGemma 2's public card reports code-suite improvements over its predecessor, but that comparison is not proof it beats Qwen or Voyage on Imprint. Its [ONNX conversion](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX) documents roughly 314 MB for q8 text weights, excluding runtime/activations; that is an artifact size, not peak RAM. This makes it worth evaluating after the licensing and adapter issues are resolved.
+EmbeddingGemma 2's public card reports code-suite improvements over its predecessor, but that comparison is not proof it beats Qwen or Voyage on Istaryo. Its [ONNX conversion](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX) documents roughly 314 MB for q8 text weights, excluding runtime/activations; that is an artifact size, not peak RAM. This makes it worth evaluating after the licensing and adapter issues are resolved.
 
 ## Integration defects to resolve before comparing quality
 
@@ -123,7 +123,7 @@ Planning estimates below are not measured memory promises. A model file is only 
 
 Before the interruption, the environment exposed a 12 GB RTX 4080 Laptop GPU, a separate 6 GB GTX 1060, an i9-13900HX and about 15 GiB RAM to WSL. This is not a measurement of total physical laptop RAM. Swap was heavily used at that snapshot; that alone does not establish why the laptop crashed. Do not assume the two GPU capacities form one fast 18 GB pool. Keep the 4080 as the primary supported accelerator.
 
-Embedding runtime follow-up, 2026-10-27: on this laptop under Windows, llama.cpp's Vulkan build embedded at 7,316 tokens/s on the 4080 alone, 1,763 when llama.cpp split the model over both GPUs as it does by default, 632 on the 1060 alone and 438 on the CPU; the earlier int8 ONNX export ran at 291 on the CPU (WSL, 16 threads). Imprint therefore runs each model whole on one GPU, by default the discrete GPU with the most memory ([ADR 0087](adr/0087-llama-cpp-runs-each-model-on-one-gpu.md)), and embeds there when llama.cpp finds one ([ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)).
+Embedding runtime follow-up, 2026-10-27: on this laptop under Windows, llama.cpp's Vulkan build embedded at 7,316 tokens/s on the 4080 alone, 1,763 when llama.cpp split the model over both GPUs as it does by default, 632 on the 1060 alone and 438 on the CPU; the earlier int8 ONNX export ran at 291 on the CPU (WSL, 16 threads). Istaryo therefore runs each model whole on one GPU, by default the discrete GPU with the most memory ([ADR 0087](adr/0087-llama-cpp-runs-each-model-on-one-gpu.md)), and embeds there when llama.cpp finds one ([ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)).
 
 The [TEI upstream requirements](https://github.com/huggingface/text-embeddings-inference#cuda) exclude CUDA compute capabilities below 7.5, including the GTX 1000 series. The 1060 therefore is not a supported TEI CUDA target. Other legacy runtimes may work but need separate builds/testing; do not base the default on that assumption. `model.gpu_device` now places embeddings and the helper alike: each model runs whole on the GPU it selects.
 

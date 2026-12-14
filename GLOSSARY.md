@@ -1,6 +1,34 @@
-# Imprint
+# Istaryo
 
-Imprint keeps a person's project knowledge, decisions and agent work in one local memory that every connected agent client and every paired device shares.
+Istaryo keeps a person's project knowledge, decisions and agent work in one local memory that every connected agent client and every paired device shares.
+
+## Product and umbrellas
+
+**Istaryo**:
+The product: the app, the dashboard, the CLI and the MCP server as a whole.
+_Avoid_: Imprint (for the product; that name is the memory umbrella), Hive Mind
+
+**Imprint**:
+Istaryo's memory umbrella: search and recall, ingest and learn, snapshots and restore, tagging, Organize, core memories, facts, URL ingest and the Capture extension.
+The memory engine is **Istaryo Imprint** on first mention in a text, then Imprint.
+_Avoid_: calling the whole product Imprint
+
+**Echo**:
+Istaryo's assistant umbrella: Chat, voice, "Hey Echo", Reminders, Recordings and transcription, and the orb.
+_Avoid_: treating Echo as a separate product
+
+**Forge**:
+Istaryo's work umbrella: the Board and Tasks, the Dispatcher and its roles, the Agents page, hosted Cursor sessions, and skills and personas.
+Formerly called Hive Mind.
+_Avoid_: Hive Mind, treating Forge as a separate product
+
+**Mesh**:
+Istaryo's sync and sharing umbrella: pairing and sync, the live link, the relay, Artifacts, Public links, Presentations and Comments.
+_Avoid_: treating Mesh as a separate product
+
+**Core**:
+Istaryo's runtime umbrella: local models and the GPU, the vector store, workspaces, redaction and the privacy filter, client connections, the queue and upkeep, install, updates and the CLI.
+_Avoid_: treating Core as a separate product
 
 ## Language
 
@@ -15,11 +43,11 @@ A codebase or body of work under its canonical name, the same on every device.
 _Avoid_: repo, folder
 
 **Client**:
-An application an agent runs in and that connects to Imprint, such as Claude Code, Codex or Cursor.
+An application an agent runs in and that connects to Istaryo, such as Claude Code, Codex or Cursor.
 _Avoid_: harness, tool, app
 
 **Agent session**:
-One conversation of an agent in a Client, identified by the Client's own conversation id where the Client reports one, otherwise by its Imprint server process.
+One conversation of an agent in a Client, identified by the Client's own conversation id where the Client reports one, otherwise by its Istaryo server process.
 _Avoid_: MCP session, process
 
 **Agent name**:
@@ -113,7 +141,7 @@ _Avoid_: hijack, steal, reassignment
 ### Dispatching
 
 **Dispatcher**:
-The part of Imprint on one device that takes Board Tasks through the roles the person switches on for a workspace. Its flow for a Task is Work → Review → Land.
+The part of Istaryo on one device that takes Board Tasks through the roles the person switches on for a workspace. Its flow for a Task is Work → Review → Land.
 _Avoid_: loop agent, orchestrator, scheduler, runner
 
 **Role** (of a Dispatcher):
@@ -129,7 +157,7 @@ A sign, checked by the Dispatcher without an agent, that the flow has stopped mo
 _Avoid_: alert, alarm, incident, stuck signal
 
 **Mend log**:
-One device's record of what Mend did there: each mending with its diagnosis, each repair Imprint performed or refused, and the Tasks a mending filed. The Agents page's Mend tab shows it, and Needs you sums up each ended day of it in one Mend digest.
+One device's record of what Mend did there: each mending with its diagnosis, each repair Istaryo performed or refused, and the Tasks a mending filed. The Agents page's Mend tab shows it, and Needs you sums up each ended day of it in one Mend digest.
 _Avoid_: mend history, audit log, report
 
 **Dispatched session**:
@@ -148,14 +176,14 @@ _Avoid_: depth, level, lineage
 The order in which a device's Dispatcher hands new work to the Clients allowed there, one after another.
 _Avoid_: round robin, load balancing
 
-**Imprint clone**:
+**Istaryo clone**:
 A Project's repository that a device's Dispatcher cloned because the device had no folder for the Project.
 _Avoid_: mirror, managed checkout
 
 ### Skills
 
 **Built-in skill**:
-A skill that ships with an Imprint release, read-only, the same on every device running that release.
+A skill that ships with an Istaryo release, read-only, the same on every device running that release.
 _Avoid_: system skill, default skill, bundled skill
 
 **Fork**:
@@ -181,7 +209,7 @@ An address anyone can open, for a limited time, that shows one Version of an Art
 _Avoid_: share link, share code, permalink
 
 **Visitor**:
-Someone who opens a Public link, with or without Imprint; Imprint knows a Visitor only by the display name they type, if any.
+Someone who opens a Public link, with or without Istaryo; Istaryo knows a Visitor only by the display name they type, if any.
 _Avoid_: viewer (the relay's page that shows a link), guest, user
 
 **Comment**:

@@ -103,7 +103,7 @@ test("a page's tutorial starts on the first visit, steps through its controls an
   await page.route('**/api/schedule**', route => route.fulfill({ json: { entries: [], total: 0, next: null } }));
   await page.goto('/reminders/');
   await expect(card(page).getByRole('heading', { name: 'Set a reminder' })).toBeVisible();
-  await expect(card(page)).toContainText('a question for Imprint to answer later');
+  await expect(card(page)).toContainText('a question for Istaryo to answer later');
   await expect(card(page)).not.toContainText('scheduled job');
   // The step sits by the button it describes.
   const button = (await page.getByRole('button', { name: 'New' }).boundingBox())!;

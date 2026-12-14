@@ -55,7 +55,7 @@ export function WorkspaceApproval({ request, onAnswered, className }: {
         <span className="font-medium text-foreground">{request.workspace}</span> on this device and writes{" "}
         <span className="font-mono">.imprint/workspace.json</span> there
         {shared && <>, shared with <span className="font-medium text-foreground">{request.overlaps.join(", ")}</span></>}.
-        You can also run <code className="font-mono">imprint workspace use {request.workspace}</code> in the folder.
+        You can also run <code className="font-mono">istaryo workspace use {request.workspace}</code> in the folder.
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
         <Button size="sm" disabled={sending} onClick={() => void answer(true)}>

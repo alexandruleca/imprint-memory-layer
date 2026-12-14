@@ -70,10 +70,10 @@ class CollectionUnavailableError(RuntimeError):
     def __init__(self, collection: str, path: Path):
         super().__init__(
             f"Qdrant did not load collection {collection!r}, but its files are at {path}. "
-            f"Imprint will not create a new one over them. Check {qdrant_runner._log_file()} "
-            "for why Qdrant skipped it. Stop Qdrant (`imprint server stop`), move that folder "
+            f"Istaryo will not create a new one over them. Check {qdrant_runner._log_file()} "
+            "for why Qdrant skipped it. Stop Qdrant (`istaryo server stop`), move that folder "
             "under data/qdrant_set_aside, start Qdrant again, then for notes run "
-            "`imprint restore --notes --apply`.")
+            "`istaryo restore --notes --apply`.")
         self.collection = collection
         self.path = path
 
@@ -102,7 +102,7 @@ def _set_aside(path: Path) -> Path:
     shutil.move(str(path), str(target))
     logging.getLogger(__name__).warning(
         "Qdrant skipped collection %r, whose creation stopped before it held anything: "
-        "its folder is now %s, and Imprint creates the collection again", path.name, target)
+        "its folder is now %s, and Istaryo creates the collection again", path.name, target)
     return target
 
 

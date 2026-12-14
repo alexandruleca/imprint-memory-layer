@@ -161,7 +161,7 @@ def _pinned(path: Path, sha256: str) -> str:
 def _inline(text: str, closing: str) -> str:
     """Text to put inside an inline element that ``closing`` ends."""
     if closing in text.lower() or '<!--' in text:
-        raise RuntimeError(f'Imprint cannot inline a file holding {closing} or <!--')
+        raise RuntimeError(f'Istaryo cannot inline a file holding {closing} or <!--')
     return text
 
 

@@ -68,9 +68,9 @@ export default function Launcher() {
   const rim = recording ? "recording" : warning ? "warning" : busy || (activity && activity.percent === null) ? "spinning" : activity ? "progress" : "";
   // The name changes once a minute, so a screen reader is not interrupted every second.
   const minutes = Math.floor(elapsed / 60);
-  const name = recording ? `Imprint. Recording, ${minutes ? spokenDuration(minutes * 60).replace(/ 0 seconds$/, "") : "under a minute"}`
-    : warning ? "Imprint. Recording stopped, open for details"
-    : activity ? `Imprint. ${activity.text}${activity.percent === null ? "" : `, ${activity.percent} percent`}` : "Imprint";
+  const name = recording ? `Istaryo. Recording, ${minutes ? spokenDuration(minutes * 60).replace(/ 0 seconds$/, "") : "under a minute"}`
+    : warning ? "Istaryo. Recording stopped, open for details"
+    : activity ? `Istaryo. ${activity.text}${activity.percent === null ? "" : `, ${activity.percent} percent`}` : "Istaryo";
   // Agents waiting for you (ADR 0232): a count at the orb's upper-left, opposite the warning badge.
   const waiting = state?.waiting ?? 0;
   // Beyond the agents, rows of the dashboard's Needs-you list count too (ADR 0241).
@@ -80,7 +80,7 @@ export default function Launcher() {
   const label = [ear === "listening" ? `${name}. Listening for Hey Echo` : name, waitingText].filter(Boolean).join(". ");
   const tooltip = recording ? `Recording ${clock(elapsed)} · click to stop or see levels`
     : warning ? `Recording stopped: ${error}`
-    : `Imprint${activity ? ` · ${activity.text}` : ""}${ear === "listening" ? " · listening for “Hey Echo”" : ear ? " · “Hey Echo” paused" : ""}${waitingText ? ` · ${waitingText}` : ""} · click for actions · double-click for the dashboard · drag to move`;
+    : `Istaryo${activity ? ` · ${activity.text}` : ""}${ear === "listening" ? " · listening for “Hey Echo”" : ear ? " · “Hey Echo” paused" : ""}${waitingText ? ` · ${waitingText}` : ""} · click for actions · double-click for the dashboard · drag to move`;
 
   function endPress() {
     start.current = null;

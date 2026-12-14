@@ -119,7 +119,7 @@ if loaded:
 
         self.assertFalse(found['ok'])
         self.assertIsNone(found['path'])
-        self.assertIn('imprint workspace map nowhere <dir>', found['reason'])
+        self.assertIn('istaryo workspace map nowhere <dir>', found['reason'])
 
     def test_a_folder_outside_any_git_repository_is_unavailable_with_the_reason(self):
         plain = self.root / 'plain'

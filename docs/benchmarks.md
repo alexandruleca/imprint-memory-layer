@@ -6,7 +6,7 @@ slug: docs/benchmarks
 
 ## Assessment of the original experiment
 
-The previous `BENCHMARK.md` describes Imprint 0.5.1, Sonnet and a 5,427-memory
+The previous `BENCHMARK.md` describes Istaryo 0.5.1, Sonnet and a 5,427-memory
 personal index. This checkout contains its tables but no original raw trials.
 The website regenerated today's timestamp while reusing those old numbers.
 That timestamp was a build time, not a measurement date.
@@ -38,7 +38,7 @@ debugging, cross-project patterns, synthetic session recall and code generation.
 Both modes see exactly the same public source snapshot and synthetic reference
 project. Both have Read/Grep/Glob, with no shell, network, writes, subagents,
 personal memory, auto-discovered client instructions or hooks. ON additionally
-has read-only Imprint MCP tools and a brief memory-first instruction matching
+has read-only Istaryo MCP tools and a brief memory-first instruction matching
 the intended integration workflow, with file fallback. This measures guided
 memory use, not whether an unguided model elects to use an available MCP server. Their schema,
 context and model startup costs are part of the treatment. Code is returned,
@@ -171,11 +171,11 @@ Both token/cost and retrieval aggregates were recalculated independently from th
 
 ## Retrieval with the llama.cpp embedder
 
-On 2026-12-05 the retrieval half was measured again with the embedder Imprint ships, `Qwen3-Embedding-0.6B-Q8_0.gguf` on llama.cpp (ADR 0086). The corpus, queries and seed were unchanged. The task study was not rerun, so `BENCHMARK.md` keeps its token tables from 2026-10-23, and only its retrieval section now cites this bundle. Evidence: `benchmark/published/retrieval-20261205T145304Z/`.
+On 2026-12-05 the retrieval half was measured again with the embedder Istaryo ships, `Qwen3-Embedding-0.6B-Q8_0.gguf` on llama.cpp (ADR 0086). The corpus, queries and seed were unchanged. The task study was not rerun, so `BENCHMARK.md` keeps its token tables from 2026-10-23, and only its retrieval section now cites this bundle. Evidence: `benchmark/published/retrieval-20261205T145304Z/`.
 
 Two protocol changes:
 
-- **Every timed search embeds its query anew.** Since `dda2e954`, Imprint keeps a repeated query's vector. Without clearing it, four of the five repeats per mode would have timed a dictionary lookup.
+- **Every timed search embeds its query anew.** Since `dda2e954`, Istaryo keeps a repeated query's vector. Without clearing it, four of the five repeats per mode would have timed a dictionary lookup.
 - **The report times the embedding apart.** Each row has `embedMs`, and the summary gives embedding and ranking percentiles. The manifest records the model file, llama.cpp's threads and the device it ran on.
 
 | Mode | Recall@5 | MRR@10 | nDCG@10 | p50 | p95 | p99 | Ranking p50 |

@@ -83,7 +83,7 @@ func freeRuntime() {
 		server = withLauncher(st.PID, roots)
 	}
 	if runtime.GOOS == "windows" {
-		output.Info("Stopping Imprint's processes so their files can be replaced; AI clients reconnect Imprint afterwards")
+		output.Info("Stopping Istaryo's processes so their files can be replaced; AI clients reconnect Istaryo afterwards")
 		if err := stopOwnedProcesses(roots, "", server...); err != nil {
 			output.Fail(err.Error() + " — close them and run setup again")
 		}
@@ -94,10 +94,10 @@ func freeRuntime() {
 	if _, err := requestUIRestart(dataDir); errors.Is(err, errNoUIServer) {
 		return
 	} else if err != nil {
-		output.Fail(err.Error() + " — close Imprint and run setup again")
+		output.Fail(err.Error() + " — close Istaryo and run setup again")
 	}
 	output.Info("Restarting the dashboard server; it starts again once setup is done")
 	if !waitForExit(server, 30*time.Second) {
-		output.Fail(fmt.Sprintf("The dashboard server (pid %d) did not exit for its restart — close Imprint and run setup again", server[0]))
+		output.Fail(fmt.Sprintf("The dashboard server (pid %d) did not exit for its restart — close Istaryo and run setup again", server[0]))
 	}
 }

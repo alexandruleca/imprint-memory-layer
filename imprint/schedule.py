@@ -856,7 +856,7 @@ def default_act(run_prompt: Callable[[dict], dict] | None = None) -> Act:
     or timer is only its alert."""
     def act(entry: dict, firing: dict) -> dict:
         if firing["missed"]:
-            return {"skipped": "missed while Imprint was not running"}
+            return {"skipped": "missed while Istaryo was not running"}
         if entry["kind"] == "job":
             from . import queue as job_queue
             body = {k: v for k, v in entry["payload"].items() if k != "command"}

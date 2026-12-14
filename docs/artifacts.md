@@ -3,15 +3,18 @@ title: Artifacts
 description: How agents publish pages, documents, diagrams, mockups and code as versioned Artifacts, how you browse them and share a Version through a temporary Public link, and how they stay sandboxed and in step across your devices.
 ---
 
+For the walkthrough (publish, comment, share, present, Demo), the trust story and common questions, see [Artifacts and Presentations](/artifacts-and-presentations/).
+Start at [How it goes](/artifacts-and-presentations/#how-it-goes), [Under your control](/artifacts-and-presentations/#under-your-control) or [Questions](/artifacts-and-presentations/#questions).
+
 An **Artifact** is something an agent made for you to look at rather than to keep in a codebase: a page, a report, a diagram, a mockup, a picture or a piece of code.
-Agents publish Artifacts through Imprint's MCP tools, and you open them on the dashboard's **Artifacts** page, on every device you pair.
+Agents publish Artifacts through Istaryo's MCP tools, and you open them on the dashboard's **Artifacts** page, on every device you pair.
 Every change is a new **Version**, so you can open, compare, keep, restore or link to any Version an Artifact had.
 [ADR 0406](adr/0406-artifacts-are-versioned-records-each-workspace-keeps.md) records how Artifacts and their Versions are kept,
 [ADR 0407](adr/0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md) the sandbox they run in,
 [ADR 0408](adr/0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md) how they sync,
 [ADR 0409](adr/0409-each-artifact-version-gets-a-thumbnail-one-device-renders.md) their thumbnails,
 [ADR 0410](adr/0410-agents-publish-artifacts-through-two-core-mcp-tools.md) the MCP tools,
-[ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Imprint Artifacts first,
+[ADR 0411](adr/0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) why agents use Istaryo Artifacts first,
 [ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md) Public links,
 [ADR 0417](adr/0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) Comments,
 [ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) Presentations,
@@ -25,12 +28,12 @@ Each Artifact has one **Kind**, which says how it is shown:
 | Kind | What it holds | How it is shown |
 | --- | --- | --- |
 | `page` | HTML, with its CSS, scripts, data and images as further files | As a web page, in a sandbox |
-| `document` | Markdown | Rendered by Imprint, with tables and strikethrough |
+| `document` | Markdown | Rendered by Istaryo, with tables and strikethrough |
 | `diagram` | Mermaid | Drawn with Mermaid, or shown as source while Mermaid cannot load |
 | `svg` | An SVG drawing | As an image, so it runs no script |
 | `image` | PNG, JPEG, GIF, WebP or AVIF | As an image |
-| `code` | Source code in any language | Highlighted by Imprint |
-| `demo` | A saved Presentation: `demo.json` and the recorded events | Replayed by Imprint's player, with a timeline and Chapters ([Demos](#demos)) |
+| `code` | Source code in any language | Highlighted by Istaryo |
+| `demo` | A saved Presentation: `demo.json` and the recorded events | Replayed by Istaryo's player, with a timeline and Chapters ([Demos](#demos)) |
 
 The Kind follows from the entry file's name unless the agent names one.
 Only you make a `demo`, by saving a Presentation; agents never publish one.
@@ -40,7 +43,7 @@ Every Artifact has a title and a description of two to four sentences, and may b
 ## Versions
 
 A Version never changes: an edit publishes a new one, numbered one higher, with a one-line note on what changed and who made it (the agent, its client, its device and the Task it worked on).
-A publish names the Version it was made from, and Imprint refuses it when a newer one exists, so one agent never overwrites another's change without reading it.
+A publish names the Version it was made from, and Istaryo refuses it when a newer one exists, so one agent never overwrites another's change without reading it.
 Two devices that publish from the same Version while apart both keep their Version and its number; the history shows them side by side, and the latest is the higher number, then the later one.
 Restoring an old Version publishes a copy of it as the newest, so nothing is lost.
 An Artifact keeps its 50 newest Versions; a Version you mark **Keep** is never pruned, and a pruned Version keeps its line in the history.
@@ -54,10 +57,10 @@ The dashboard server also listens on a second loopback port, `artifacts.port` (8
 An Artifact's page runs there in a sandbox at an opaque origin: it cannot read the dashboard, its API, cookies or storage, nor another Artifact's files, and it cannot submit forms.
 Its scripts, styles and fonts load from its own files and from cdnjs, jsDelivr, unpkg and Google Fonts; links open in a new tab of your browser.
 Each address holds a token drawn when the dashboard server starts, so only the dashboard and the pages it shows know them, and they change when the server restarts.
-A Version that is not a page is shown through a viewer page Imprint renders, so a document, code or picture reads offline.
-The Artifacts page asks for a Version with `?pin`, and the origin then adds Imprint's pin tool to its entry page as an inline script, which takes the spot of a Comment and draws the pins; every other response is served as stored.
+A Version that is not a page is shown through a viewer page Istaryo renders, so a document, code or picture reads offline.
+The Artifacts page asks for a Version with `?pin`, and the origin then adds Istaryo's pin tool to its entry page as an inline script, which takes the spot of a Comment and draws the pins; every other response is served as stored.
 The dashboard takes the pin tool's messages only from the frame's own window and only in their documented shapes, and never sends the frame a Comment's text.
-When another program holds the port, the Artifacts page and `imprint doctor` say so; choose another with `imprint config set artifacts.port <port>`.
+When another program holds the port, the Artifacts page and `istaryo doctor` say so; choose another with `istaryo config set artifacts.port <port>`.
 In the container image, publish the port next to the dashboard's, `-p 127.0.0.1:8421:8421` (see [Docker](docker.md)).
 
 ## Thumbnails
@@ -111,22 +114,22 @@ Home shows the four newest Artifacts.
 
 ## Public links
 
-A **Public link** shows one Version to people without Imprint, for a time you choose, without uploading it anywhere.
+A **Public link** shows one Version to people without Istaryo, for a time you choose, without uploading it anywhere.
 
 - **Share** on a Version in **Versions**, or **New link** in the **Share** panel, asks how long the link lasts: 1 hour, 6 hours, 24 hours (the default), 3 days or 7 days, at most.
   It says plainly that anyone with the link can open it; **Create the link** gives the address to copy.
 - **Public links** in the **Share** panel lists the Artifact's links: the Version each shows, live, revoked or expired, its views, when it ends, and which device made it.
   **Copy** gives a live link's address again; **Revoke** ends it at once, on every device.
 - Only you share, from the dashboard.
-  Agents cannot: the MCP tools and `imprint artifacts show` only say that a Version is shared and until when, and never give its address.
+  Agents cannot: the MCP tools and `istaryo artifacts show` only say that a Version is shared and until when, and never give its address.
 
 The link is `https://<id>.<share host>/#<key>`.
 The share host belongs to the relay your devices sync through, which serves Public links only when its operator starts it with `--public-links` (see [Docker](docker.md#public-links-on-your-relay)); otherwise Share says why it cannot make a link.
 A relay whose operator lets only the people they give a share token share through it ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)) needs yours on each device that should answer for your links.
-The operator gives it as `<relay host>/<token>`, the relay's host as your devices pair with it (with its port, if it has one): `imprint config set share.token sync.example.com/<token>`, or Settings → Public links.
+The operator gives it as `<relay host>/<token>`, the relay's host as your devices pair with it (with its port, if it has one): `istaryo config set share.token sync.example.com/<token>`, or Settings → Public links.
 The host binds the token to the relay that issued it. Your devices send it to that relay alone, only over TLS (`wss://`, or plain `ws://` to a relay on this computer under `localhost`), and only when its `/health` asks for a token.
 Another relay you sync a workspace through never sees it: relays are untrusted ([ADR 0018](adr/0018-single-sync-implementation-and-end-to-end-encryption.md)), and one that collected your token could share under your name.
-The token stays on that device: it is never synced, and Imprint shows only its last four characters.
+The token stays on that device: it is never synced, and Istaryo shows only its last four characters.
 Share says when the relay asks for a token and none is set for it, naming the relay; when this device reaches it without TLS; and when it refused the one set.
 A device whose token the relay refuses tries again once a minute, so a token the operator lists again works without a restart.
 
@@ -157,19 +160,19 @@ A **Comment** is a remark you pin to a spot in a Version, or to the whole Artifa
   It filters by Version, and there you **Resolve**, **Reopen** or **Delete** one; a deleted Comment is gone on every device.
 - A Comment's pin shows on the Version it was made on, and on each later Version where its element, point or passage is still there.
   Otherwise the panel lists it as on its own Version.
-  Imprint looks for the spot in the later Version as the browser first reads it, so on a page its scripts build, a pin moves forward only while the page's entry file stays the same.
+  Istaryo looks for the spot in the later Version as the browser first reads it, so on a page its scripts build, a pin moves forward only while the page's entry file stays the same.
 
 A Comment's text is plain, at most 2,000 characters, and redacted like every write.
 Comments are Artifact events, so they sync with the Artifact to your paired devices.
 A device on a release without Comments keeps their events unread, and shows them once it updates.
 
-When you comment on a Version an agent published, that agent's session hears of it while it runs, after its next tool call or with its next Imprint reply, each Comment once.
+When you comment on a Version an agent published, that agent's session hears of it while it runs, after its next tool call or with its next Istaryo reply, each Comment once.
 Agents read the open Comments with the Artifact, and a new Version can name the Comments it addresses; the panel then shows **Addressed in v4**.
 Agents never resolve or delete a Comment: only you do, from the dashboard.
 
 ### Comments from a Public link's visitors
 
-Visitors of a [Public link](#public-links) comment too, without Imprint or an account.
+Visitors of a [Public link](#public-links) comment too, without Istaryo or an account.
 
 - **Comment** in the link's banner asks for a name the first time, then works as yours does: a spot on the page, a point on a picture, a passage of a document or code, or **On the whole page**.
   The name and a random visitor id stay in that browser, with the visitor's own Comments, listed under **Your Comments**.
@@ -193,7 +196,7 @@ They see the page itself, as usual at their own window's size, kept at the part 
 
 - **Present** in the toolbar presents a live link of the Version shown, and each live link in the **Share** panel and in **Public links** has its own **Present**.
   Any Kind can be presented, and the Artifacts page opens the link's Version first.
-- The first time, Imprint asks for the name visitors see beside your pointer, and keeps it in `share.presenter_name`.
+- The first time, Istaryo asks for the name visitors see beside your pointer, and keeps it in `share.presenter_name`.
 - The page reloads once, and from then on what you do in it streams to everyone following: scrolling, clicks, typing, selections and your pointer.
   Password fields are masked, also once the page shows one as text, and canvases are sent about twice a second.
   Everything else you type is sent as you type it, text in an editable area of the page (contenteditable) included.
@@ -225,7 +228,7 @@ When you follow a link to another page of the Version, visitors follow you there
 Comments are pinned to the page the Version opens on, so they show, and Comment mode works, only there.
 A site outside the Version that you open in the frame is not presented, nor is a file of the Version that is no page or another Artifact's page: the bar says so, the frame's page gets none of your Annotations or Comment pins, and visitors keep seeing the last page of the Version you showed until you come back.
 
-Nothing Imprint adds to the page, such as Comment pins and Annotation markers, is recorded: visitors see the Annotations and pins drawn by their own viewer.
+Nothing Istaryo adds to the page, such as Comment pins and Annotation markers, is recorded: visitors see the Annotations and pins drawn by their own viewer.
 The stream is sealed with the link's key before it leaves your device, so the relay passes on what it cannot read ([public link channels](public-link-channels.md)).
 The address your dashboard shows the Version at, which holds the Artifact origin's token, is replaced before anything is sent.
 
@@ -246,7 +249,7 @@ While you present, you see everyone at the Presentation, and they see each other
   It never turns Follow on for them, and you can ask again after 5 seconds.
 
 Names, pointers and pings are drawn above the page by your dashboard and the visitors' viewers, never inside it, so the Artifact's own scripts cannot read who is there, and a Demo saved from the Presentation holds none of it.
-A visitor's name is what they typed: Imprint adds "(visitor)" to one that reads like yours, and cannot check who anyone is.
+A visitor's name is what they typed: Istaryo adds "(visitor)" to one that reads like yours, and cannot check who anyone is.
 What visitors send is sealed with the link's key like the rest; the relay passes it to your device alone, which shares it with everyone at most ten times a second.
 
 ## Demos
@@ -261,13 +264,13 @@ Past 25 MB the events go on in `events-2.jsonl`, `events-3.jsonl` and onward, cu
   Until you choose, the Presentation waits under the bar; the next one you stop replaces it.
   Saving sends every batch at once with `POST /api/artifacts/<presented>/demos` and `{batches, link, version?, title?, demo?}`: without `demo` that makes a new Demo, with a Demo's id a new Version of it.
   Only you save one: the request needs the dashboard's secret, and agents and their tools cannot.
-  Imprint keeps the events in the shape the channel defines and leaves out the rest, and redacts what it takes for a credential in their text, as every write does; pictures and canvases are kept as recorded.
+  Istaryo keeps the events in the shape the channel defines and leaves out the rest, and redacts what it takes for a credential in their text, as every write does; pictures and canvases are kept as recorded.
 - **Its size.** A Demo's events and the presented files it carries may hold 49 MB together, so a Version with `demo.json` stays under the 50 MB every Version may hold; the presented files take at most half of it.
   The presenter bar shows how much of the events' room the recording uses (`GET /api/artifacts/demos/usage?bytes=<n>&presented=<bytes of the presented Version>`, or the same measure in the dashboard's `demo-recording.ts`) and warns from 80%. The first batch that would cross the limit is not kept, nor any after it, while the Presentation goes on; the bar says the Demo is full, and saving keeps what came before.
   Each event counts as its line of compact JSON in UTF-8 and the line's end.
-- **Playing.** The dashboard shows a Demo through Imprint's player: **Play** and **Pause** (or Space), a timeline to scrub (or the arrow keys, five seconds a press) and the Chapters to jump to.
+- **Playing.** The dashboard shows a Demo through Istaryo's player: **Play** and **Pause** (or Space), a timeline to scrub (or the arrow keys, five seconds a press) and the Chapters to jump to.
   Your Annotations and the Comments appear at their moments, at their spots on the replayed page, and your cursor carries your name.
-  The player is rrweb's replayer 2.4.0, shipped with Imprint and pinned by its hash, so a Demo plays offline.
+  The player is rrweb's replayer 2.4.0, shipped with Istaryo and pinned by its hash, so a Demo plays offline.
   A Demo is not presented itself: its page has no **Present**.
 - **What it presents.** A Demo carries the presented Version's files under `presented/`, where its player loads them beside its own page, for every page you showed.
   They are the same stored files, kept once by their hash, so they take no second copy; a Demo plays on after the presented Artifact is deleted.
@@ -299,20 +302,20 @@ A visitor's spot is described inside that quote too, and a passage they pin is k
 
 A text file is sent inline; any other file is a path the MCP server reads inside the session's project folder or the temp folder, never a hidden folder or a file named like a secret.
 A file may hold 25 MB, a Version 50 MB and up to 200 files.
-A publish whose text holds what Imprint's redaction takes for a credential is refused, naming the file; nothing is stored.
-The rules block and the MCP handshake tell agents to publish work meant to be looked at as an Imprint Artifact and to give its link, unless you ask for another place, and the built-in `imprint-artifacts` skill says how to write one.
+A publish whose text holds what Istaryo's redaction takes for a credential is refused, naming the file; nothing is stored.
+The rules block and the MCP handshake tell agents to publish work meant to be looked at as an Istaryo Artifact and to give its link, unless you ask for another place, and the built-in `imprint-artifacts` skill says how to write one.
 A Version shared through a [Public link](#public-links) is marked as shared until its link ends; agents cannot share one.
 
 ## Command line
 
-`imprint artifacts` lists the workspace's Artifacts, and `show`, `open`, `export` and `delete` act on one:
+`istaryo artifacts` lists the workspace's Artifacts, and `show`, `open`, `export` and `delete` act on one:
 
 ```bash
-imprint artifacts --project site --kind page   # list, pinned first
-imprint artifacts show A-7k2pq --version v3    # one Version, the history (shared ones marked) and the Comments
-imprint artifacts open A-7k2pq                 # in the dashboard
-imprint artifacts export A-7k2pq --to plans.zip
-imprint artifacts delete A-7k2pq               # asks first; --yes to skip
+istaryo artifacts --project site --kind page   # list, pinned first
+istaryo artifacts show A-7k2pq --version v3    # one Version, the history (shared ones marked) and the Comments
+istaryo artifacts open A-7k2pq                 # in the dashboard
+istaryo artifacts export A-7k2pq --to plans.zip
+istaryo artifacts delete A-7k2pq               # asks first; --yes to skip
 ```
 
 Every command takes `--workspace` and `--json`; `delete` is refused inside a Dispatched session.

@@ -370,7 +370,7 @@ Triggered by a Windows GPU install that aborted on a `first-run.log` sharing vio
 | --- | --- | --- |
 | First-run log sharing (native Windows PowerShell 5.1) | Passed | `Out-File -Append` fails against a share-read poller (Inno `LoadStringFromFile`, the original wizard) and never against a read/write-sharing one. `scripts/test-windows-setup.ps1` now polls concurrently and checks UTF-8 decoding and the absence of ANSI escapes; each new check fails on the defect it guards. |
 | Wizard page compile (Inno Setup 6 ISCC) | Passed | The real `ProfilePage.iss`, `WSLPage.iss` and `SetupOutputPage.iss` compile in a minimal wrapper script. A full installer was not built. |
-| `imprint bootstrap` end to end (Linux x64, uv 0.5.11, locked wheels) | Passed | Scratch install tree with an isolated HOME and a fake `nvidia-smi`. Cases: fresh CPU install, the damaged Windows state (GPU dist-info with only `capi/`), unchanged rerun (audit only), auto→CPU, CPU→GPU, both builds installed, auto without a GPU, damaged CPU build. Each ended with one complete provider and a loadable `InferenceSession`. |
+| `istaryo bootstrap` end to end (Linux x64, uv 0.5.11, locked wheels) | Passed | Scratch install tree with an isolated HOME and a fake `nvidia-smi`. Cases: fresh CPU install, the damaged Windows state (GPU dist-info with only `capi/`), unchanged rerun (audit only), auto→CPU, CPU→GPU, both builds installed, auto without a GPU, damaged CPU build. Each ended with one complete provider and a loadable `InferenceSession`. |
 | Lock split | Passed | ONNX Runtime and its exclusive dependencies moved from `base.lock.txt` to `cpu.lock.txt` with identical pins, markers and hashes; `llm.lock.txt` unchanged. pip 24.3 accepts the identical hashed pins repeated across base and overlay. |
 | Go, Python, workflow | Passed | `go test ./...`, full Python suite (232 tests), actionlint. |
 
@@ -383,7 +383,7 @@ See [ADR 0038](adr/0038-gpu-runtime-ships-cuda-libraries.md).
 | Check | Result | Notes |
 | --- | --- | --- |
 | GPU lock on native Windows (RTX 4080 Laptop, driver 581.80) | Passed | `gpu.lock.txt` installs with `--require-hashes` into a fresh venv in 39 s (1.86 GB). The setup smoke script prints `OK`; a 512×512 MatMul runs on `CUDAExecutionProvider` (onnxruntime-gpu 1.31.0). |
-| `imprint bootstrap` on Linux (WSL2, same GPU) | Passed | A pre-0038 "broken" verdict is retried and passes; a driver reporting CUDA 12.8 makes `auto` and `gpu` install the CPU runtime with the driver message; the real driver switches `auto` back to the GPU runtime. |
+| `istaryo bootstrap` on Linux (WSL2, same GPU) | Passed | A pre-0038 "broken" verdict is retried and passes; a driver reporting CUDA 12.8 makes `auto` and `gpu` install the CPU runtime with the driver message; the real driver switches `auto` back to the GPU runtime. |
 | First-start collection race (native Windows, scratch Qdrant 1.17.1) | Passed | 8 threads × 10 fresh collections: the previous code failed 48 of 80 calls with Qdrant's "0 of 0 read operations failed" 500; the locked creation succeeded on all 80, one create per collection. |
 
 Not run: Linux aarch64 GPU hosts, and pre-R580 drivers on real hardware.
@@ -399,8 +399,8 @@ See [ADR 0062](adr/0062-cuda-only-for-gpu-embedding-on-a-supported-nvidia-gpu.md
 | New CUDA check (native Windows) | Passed | `python -m imprint.gpu_runtime check` passed on the trimmed set; without cuDNN it failed on the Conv node, where the old Identity check would have passed. |
 | Replacing a loaded runtime (native Windows) | Passed | uv uninstalled and reinstalled ONNX Runtime, and installed the GPU build over the CPU one, while another process had it loaded; that process kept working. Deleting a loaded DLL's last link (in uv's cache) fails with "Access is denied"; `uv cache clean` drops the entry first, and `uv cache prune` freed the files after the process exited. |
 | Migration with the real CLI (native Windows) | Passed | A venv from ADR 0038's lock with `model.device=cpu` (venv 2,108 MB, cache 2,178 MB, shared links) moved to the CPU build in 40 s while a process held ONNX Runtime: venv 306 MB, cache 381 MB, 1,773 MB freed at once, 25 MB more at the next setup. Download: one 15 MB wheel. |
-| Enabling GPU embedding (native Windows) | Passed | `imprint config set model.device gpu` named the GPU and the download. `imprint bootstrap` installed 7 packages (venv 1,753 MB, NVIDIA 1,239 MB) and passed the check. |
-| Dashboard provisioning (native Windows, `imprint ui start`) | Passed | `DELETE` then `PUT` of `model.device` queued bootstrap jobs (10 s and 68 s); the server restarted with a new pid after each, and Settings then showed the GPU without the download note. |
+| Enabling GPU embedding (native Windows) | Passed | `istaryo config set model.device gpu` named the GPU and the download. `istaryo bootstrap` installed 7 packages (venv 1,753 MB, NVIDIA 1,239 MB) and passed the check. |
+| Dashboard provisioning (native Windows, `istaryo ui start`) | Passed | `DELETE` then `PUT` of `model.device` queued bootstrap jobs (10 s and 68 s); the server restarted with a new pid after each, and Settings then showed the GPU without the download note. |
 | Migration and dashboard flow (Linux, WSL2) | Passed | 2.8 GB of venv and cache down to 485 MB; GPU and back through queued jobs with restarts; unusable configurations (`CUDA_VISIBLE_DEVICES=`, `model.gpu_device=1`) kept the CPU build with the reason in setup, `config set` and `doctor`. |
 
 Not run: Windows 10, Linux arm64 GPU hosts, drivers older than R580, a real installer update from a release with the old runtime, and machines with only AMD or Intel GPUs.
@@ -417,7 +417,7 @@ See [ADR 0037](adr/0037-learn-every-integrated-client-store.md). These checks ra
 | Listing and identity through `\\wsl.localhost` | Passed | 114 Claude Code transcripts in 5.8 s and 32 Codex rollouts in 1.2 s, each with a distinct source key. Projects named from the recorded cwd matched the folder-derived names. Codex sessions got the same names for the same directories. |
 | Ownership read of every WSL conversation | Passed after a fix | Resolving the cwd on every record cost about 20 ms per record: a 0.52 MB transcript took 2.1 s, of which 1.97 s was 98 resolutions of 2 distinct directories, and a full pass did not finish in 25 minutes. With one resolution per distinct cwd, the same transcript takes 0.1 s, and all 146 conversations (1.8 GB) take 407 s. All 146 belong to the default workspace, whose only root is a Windows folder. |
 
-Not run: a complete `imprint learn` that embeds and stores into the installation's data directory, and the dashboard **Learn** action on Windows. Every Claude Code project folder on this machine has auto-memory files, and their ownership rule rereads every transcript beside them on each run: about 3 minutes for these 1.2 GB through `\\wsl.localhost`.
+Not run: a complete `istaryo learn` that embeds and stores into the installation's data directory, and the dashboard **Learn** action on Windows. Every Claude Code project folder on this machine has auto-memory files, and their ownership rule rereads every transcript beside them on each run: about 3 minutes for these 1.2 GB through `\\wsl.localhost`.
 
 ## Learn from Cursor stores (2026-10-25)
 
@@ -432,7 +432,7 @@ See [ADR 0052](adr/0052-learn-cursor-conversations-from-their-folder-names.md). 
 | Profile probe (cross-compiled CLI, `wsl list`) | Passed | The real Ubuntu profile reported `cursor_home` beside its Claude Code and Codex profiles. |
 | Go learn, WSL and cleanup tests (cross-compiled Windows test binary) | Passed | |
 
-Not run: registering Cursor in the installation (`imprint wsl setup --target cursor` writes its journal), the installer wizard with a Cursor selection, and a complete `imprint learn` that stores Cursor conversations.
+Not run: registering Cursor in the installation (`istaryo wsl setup --target cursor` writes its journal), the installer wizard with a Cursor selection, and a complete `istaryo learn` that stores Cursor conversations.
 
 ## Cursor CLI inside WSL (2026-11-28)
 
@@ -444,8 +444,8 @@ See [ADR 0235](adr/0235-cursor-cli-inside-wsl-gets-imprints-mcp-entry-and-rule.m
 | `wsl setup --distribution Ubuntu-26.04 --target cursor` | Passed | Wrote `~/.cursor/imprint-wsl` (mode 700), `~/.cursor/mcp.json` with the `imprint` entry, and `~/.cursor/rules/imprint.mdc` (the short block); journaled `cursor_cli`. The launcher's `probe` ran the Windows interpreter. |
 | `agent mcp list`, `agent mcp list-tools imprint` | Passed | `imprint: ready`, 23 tools. |
 | `agent -p --approve-mcps --trust` calling `search` | Passed | Returned a stored memory's id once `Mcp(imprint:search)` was allowed in the workspace's `.cursor/cli.json`. Without that, print mode rejected the call ("User rejected MCP: imprint-search"). |
-| Interactive `agent` calling `search` (pseudo-terminal) | Passed | With the request typed 25 s after start. With the request passed on the command line, the session looked for Imprint's tools about 5 s after start and called it "in an error state". |
-| Rules from `~/.cursor/rules` | Passed for workspaces under the home | A probe rule and Imprint's rule were applied from a git repository under the home folder; from `/tmp` the probe rule was not. |
+| Interactive `agent` calling `search` (pseudo-terminal) | Passed | With the request typed 25 s after start. With the request passed on the command line, the session looked for Istaryo's tools about 5 s after start and called it "in an error state". |
+| Rules from `~/.cursor/rules` | Passed for workspaces under the home | A probe rule and Istaryo's rule were applied from a git repository under the home folder; from `/tmp` the probe rule was not. |
 | `disconnect cursor` | Passed | `mcpServers` left empty; launcher, rule and journal record removed; the Claude Code and Codex registrations stayed. |
 | Go WSL, connect and disconnect tests (cross-compiled Windows test binary) | Passed | |
 
@@ -458,7 +458,7 @@ See [ADR 0236](adr/0236-cursor-gets-imprints-hooks-wherever-it-runs-and-one-hook
 | Check | Result | Notes |
 | --- | --- | --- |
 | Which hooks Cursor CLI runs (capture hooks for every event) | Recorded | Claude Code's `~/.claude/settings.json` hooks run with Cursor's payloads (camelCase events, `session_id` = `conversation_id`, `workspace_roots`, no `cwd`); an identical command in both files ran once; print mode fires no `stop`. |
-| Native Linux: `SetupCursor` and Claude Code's hooks in one home, print run | Passed | Each Imprint hook ran once, Claude Code's identical copies did not run; one reminder in the model's context, naming the folder's workspace; one learner from sessionEnd. |
+| Native Linux: `SetupCursor` and Claude Code's hooks in one home, print run | Passed | Each Istaryo hook ran once, Claude Code's identical copies did not run; one reminder in the model's context, naming the folder's workspace; one learner from sessionEnd. |
 | Native Linux, interactive turn and `/compact` | Passed | session-start and pre-compact once each; stop for each turn and for sessionEnd. |
 | WSL: Claude Code's and Cursor's registrations (`applyWSLProfile`), print run | Passed | session-start ran through both launchers; the model's context held one reminder, naming the workspace of the folder from its translated root. |
 | WSL, interactive turn and `/compact` | Passed | Five events, each through both launchers where both had it, left one claim each. |
@@ -474,14 +474,14 @@ See [ADR 0056](adr/0056-learn-cline-sessions-from-their-manifests.md). No Cline 
 | --- | --- | --- |
 | Go Cline, WSL, learn, cleanup and client tests (cross-compiled Windows test binary) | Passed | Includes setup in a disposable home with `CLINE_DIR`, `CLINE_DATA_DIR` and `CLINE_MCP_SETTINGS_PATH`, disconnect of old and new registrations, and the Cline WSL layout. The jsonutil tests passed too. |
 | Profile probe (cross-compiled CLI, `wsl list --json`) | Passed | The real Ubuntu profile listed the new `cline` target with no profile, since `~/.cline` does not exist, beside its Claude Code, Cursor and Codex profiles. |
-| `imprint wsl setup --target cline` into a disposable home (`--home /tmp/…`, `--python` the installed interpreter) | Passed | Wrote `<home>/.cline/imprint-wsl` (mode 700), the `imprint` entry beside an existing server in `data/settings/cline_mcp_settings.json` with a backup, and `rules/imprint.md` beside a user rule. The launcher's probe ran the Windows interpreter from WSL. The journal recorded `cline_home`. |
-| `imprint wsl remove --target cline` | Passed | Removed the entry, the rule and the launcher; kept the other server and the user rule; emptied the journal. |
-| Unknown target | Passed | `imprint wsl setup --target vim` failed with `target must be claude-code, cursor, codex or cline` before probing. |
+| `istaryo wsl setup --target cline` into a disposable home (`--home /tmp/…`, `--python` the installed interpreter) | Passed | Wrote `<home>/.cline/imprint-wsl` (mode 700), the `imprint` entry beside an existing server in `data/settings/cline_mcp_settings.json` with a backup, and `rules/imprint.md` beside a user rule. The launcher's probe ran the Windows interpreter from WSL. The journal recorded `cline_home`. |
+| `istaryo wsl remove --target cline` | Passed | Removed the entry, the rule and the launcher; kept the other server and the user rule; emptied the journal. |
+| Unknown target | Passed | `istaryo wsl setup --target vim` failed with `target must be claude-code, cursor, codex or cline` before probing. |
 | WSL Cline store through the installed Windows interpreter | Passed | With the Ubuntu path context, the sessions directory resolved to `\\wsl.localhost\Ubuntu\tmp\…\.cline\data\sessions`. The session was found, keyed by its full id, named `imprint-memory-layer` from the manifest's Linux cwd, owned by the default workspace, and parsed into the two typed questions. |
 | Windows PowerShell 5.1 setup regression (WSL interop) | Passed | Saved selections including `cline` were replayed to the CLI. |
 | Installer wizard pages (portable Inno Setup compiler) | Passed | |
 
-Not run: a real Cline on any surface loading the settings and rule, real Cline sessions, the installer wizard with a Cline selection, a complete `imprint learn` storing Cline sessions, and macOS.
+Not run: a real Cline on any surface loading the settings and rule, real Cline sessions, the installer wizard with a Cline selection, a complete `istaryo learn` storing Cline sessions, and macOS.
 
 ## GitHub Copilot setup and learn (2026-10-25)
 
@@ -493,12 +493,12 @@ See [ADR 0057](adr/0057-copilot-home-as-store-config-and-hook-root.md). No Copil
 | Go client, WSL, learn and cleanup tests (cross-compiled Windows test binary) | Passed | Includes Copilot setup and disconnect in a disposable home and the Copilot WSL layout. |
 | Copilot hook commands in Windows PowerShell (cross-compiled hooks test, installed interpreter) | Passed | Paths with spaces and apostrophes. `SessionStart` printed a top-level `additionalContext`; `Stop` printed `{}`. |
 | Profile probe (cross-compiled CLI, `wsl list`) | Passed | The real Ubuntu profile reported `GitHub Copilot  not enrolled  /home/<user>/.copilot`. |
-| `imprint wsl setup --target copilot` into a disposable home | Passed | Wrote the launcher, the `imprint` entry beside an existing server in `mcp-config.json`, the managed block after the user's text in `copilot-instructions.md`, and `hooks/imprint.json` beside a user hook file, with backups of the changed files. |
+| `istaryo wsl setup --target copilot` into a disposable home | Passed | Wrote the launcher, the `imprint` entry beside an existing server in `mcp-config.json`, the managed block after the user's text in `copilot-instructions.md`, and `hooks/imprint.json` beside a user hook file, with backups of the changed files. |
 | Registered hooks run as Copilot runs them (`bash -c`, PascalCase payloads) | Passed | `SessionStart` returned `additionalContext` from the Windows interpreter through the bridge. `Stop`, with a transcript that records no context, was skipped by the bridge's ownership check and printed `{}`. |
 | WSL Copilot home through the installed Windows interpreter | Passed | The home resolved to `\\wsl.localhost\Ubuntu\tmp\…\.copilot`. A session with a context was keyed by its id, named `imprint-memory-layer`, owned and parsed into the two typed questions; the session without one was not owned. |
-| `imprint wsl remove --target copilot` | Passed | Removed the entry, the block, the hooks file and the launcher; kept the other server, the user's text and the user's hook file; emptied the journal. |
+| `istaryo wsl remove --target copilot` | Passed | Removed the entry, the block, the hooks file and the launcher; kept the other server, the user's text and the user's hook file; emptied the journal. |
 
-Needs a live, logged-in Copilot: that Copilot honors the SessionStart context and the instructions file, that `Stop` payloads carry `transcript_path` in VS Code's harness and the CLI, that the WSL Agent Host runs the distribution's hooks and MCP server, and real sessions. Not run: VS Code, the CLI or JetBrains loading `mcp-config.json`, the installer wizard with a Copilot selection, a complete `imprint learn` storing Copilot sessions, and macOS.
+Needs a live, logged-in Copilot: that Copilot honors the SessionStart context and the instructions file, that `Stop` payloads carry `transcript_path` in VS Code's harness and the CLI, that the WSL Agent Host runs the distribution's hooks and MCP server, and real sessions. Not run: VS Code, the CLI or JetBrains loading `mcp-config.json`, the installer wizard with a Copilot selection, a complete `istaryo learn` storing Copilot sessions, and macOS.
 
 ## PersonaPlex startup memory prototype (2026-10-24)
 
@@ -511,7 +511,7 @@ See [ADR 0041](adr/0041-personaplex-startup-memory-prototype.md) and the prototy
 | NVIDIA source contract | Passed | A temporary clean checkout at `3428dfd95309a7f3c84fd93259ded0f810d1ff91` passes revision, tracked-file cleanliness and server SHA256 checks; this does not import the model stack. |
 | Test dependency distribution boundary | Passed | The actual rsync release exclusion filter retains runtime locks and excludes both PersonaPlex test-overlay files; validator fixtures reject either file if included. No release archive or installer was produced. |
 | Documentation | Passed | Site production build, repository-link checks and whitespace checks. |
-| Pinned model access | Unavailable | A metadata-only request using the available Imprint/Hugging Face credentials returned `GatedRepoError`; no weights were downloaded. |
+| Pinned model access | Unavailable | A metadata-only request using the available Istaryo/Hugging Face credentials returned `GatedRepoError`; no weights were downloaded. |
 
 Not run: real PersonaPlex model import/load, microphone capture, audible responses, speech grounding, Opus decoding, interruption/echo tests, GPU latency/VRAM benchmarks, native Windows/macOS/Linux desktop execution, floating-head rendering or installer/update behavior. CI now installs the hashed adapter-test overlay on its native matrix; those jobs have not been executed for this branch in this session.
 
@@ -542,8 +542,8 @@ hands-free/VAD. The same-local-chat route is implemented alongside LFM reasoning
 
 | Check | Result | Evidence and limits |
 | --- | --- | --- |
-| Private live worker build | Passed, Linux x64 CPU/WSL2 | Built pinned `tdakhran/llama.cpp` source `ec9d1fdd9cc18643c5e161b65b8053f6f6f34a4b` with Imprint's loopback/auth/origin/cancellation patch. Source archive and weights verified; executable/patch fingerprints checked at launch. |
-| Native listener boundary | Passed | Authenticated health succeeds; incorrect bearer or any browser Origin returns 403. No wildcard CORS. Browser traffic uses Imprint's separately checked HTTP/WebSocket boundary. |
+| Private live worker build | Passed, Linux x64 CPU/WSL2 | Built pinned `tdakhran/llama.cpp` source `ec9d1fdd9cc18643c5e161b65b8053f6f6f34a4b` with Istaryo's loopback/auth/origin/cancellation patch. Source archive and weights verified; executable/patch fingerprints checked at launch. |
+| Native listener boundary | Passed | Authenticated health succeeds; incorrect bearer or any browser Origin returns 403. No wildcard CORS. Browser traffic uses Istaryo's separately checked HTTP/WebSocket boundary. |
 | Real synthetic speech question | Passed, two runs | Native TTS generated a question, ASR recognized it, retrieval-conditioned LFM streaming returned Nimbus. First audio 1.911–2.197 s after submitting the completed utterance, whole generation 3.374–3.622 s, output audio 3.02 s. Warm worker; input recording/endpoint time and real retrieval embedding cost excluded. Storage retrieval is a disposable fixture. |
 | Warm native streaming probe | Observed | Separate short TTS/interleaved native requests first emitted audio at approximately 0.259/0.319 s after request, respectively. These exclude ASR, retrieval and chat reasoning and are not user-perceived end-to-end latency. |
 | Workspace ownership | Passed | A lease for `default` still retrieved `default` after the disposable dashboard workspace switched to `other`. |
@@ -760,7 +760,7 @@ connection banners and overlays must not mount in floating routes: a focused
 wait for React readiness and asynchronous native position changes.
 
 The head is adapted from pixiv's explicitly CC0 beta Sendagaya Shino model, with
-Imprint modifications under Apache-2.0, a reproducible head-only glTF pipeline,
+Istaryo modifications under Apache-2.0, a reproducible head-only glTF pipeline,
 mouth/blink expressions, holographic shading and fine animated wire contours.
 It is an adapted anime model, not an original sculpt or a licensed Haruhi asset.
 
@@ -778,10 +778,10 @@ the real desktop service registering, unregistering and exiting with 75 after a
 restart request), Go tests and vet (with Windows and macOS cross-vet), 22
 Electron unit tests, dashboard type-check/lint and the full Playwright suite (59
 scenarios, including reloading after the installer handover). The real CLI and
-Python server were also run end to end from a disposable tree. `imprint ui
+Python server were also run end to end from a disposable tree. `istaryo ui
 start` → `restart` → `status` → `stop` replaced the server under the same
 supervisor and left nothing behind. The real `DesktopService` was driven by
-`imprint ui status/restart/stop`: it was reported, replaced without a failure,
+`istaryo ui status/restart/stop`: it was reported, replaced without a failure,
 then stopped with the app notified.
 
 Executed natively on Windows through WSL interop: `scripts/test-windows-setup.ps1`
@@ -789,9 +789,9 @@ under Windows PowerShell 5.1, which fails against the previous setup script, and
 the cross-compiled Go supervisor, restart and windowless-console tests.
 
 Pending native runs: a real Inno Setup update between two releases, an
-interactive installer upgrade over a running Imprint, the macOS `.pkg` handover,
-and the packaged desktop app on each platform after `imprint ui restart` and
-`imprint ui stop`.
+interactive installer upgrade over a running Istaryo, the macOS `.pkg` handover,
+and the packaged desktop app on each platform after `istaryo ui restart` and
+`istaryo ui stop`.
 
 ## Desktop microphone, relaunch and companion fixes (2026-10-25)
 
@@ -802,7 +802,7 @@ have no `_CodeSignature/CodeResources`. The main executable's x86_64 slice has
 no code signature, and its arm64 slice has only the linker's ad-hoc signature
 (identifier `Electron`, no Info.plist or resources binding, no entitlements, no
 hardened runtime). `NSMicrophoneUsageDescription` is in `Info.plist` but not
-sealed to the code. `imprint ui open` starts the app through `open -a`, so the
+sealed to the code. `istaryo ui open` starts the app through `open -a`, so the
 app is its own TCC-responsible process. [ADR 0055](adr/0055-ad-hoc-signed-macos-desktop-bundle.md)
 signs it ad hoc as a bundle, and release validation now rejects this artifact.
 Pending on a Mac: a release built with the change, `codesign --verify --deep
@@ -810,7 +810,7 @@ Pending on a Mac: a release built with the change, `codesign --verify --deep
 report (`Termination Reason` namespace) to confirm the diagnosis.
 
 **Relaunch without arguments.** The desktop app asks the CLI beside it
-(`imprint ui runtime`) when the OS starts it without `imprint ui open`'s
+(`istaryo ui runtime`) when the OS starts it without `istaryo ui open`'s
 arguments. Covered by Go and Electron fixture tests. Pending native runs: macOS
 Reopen after a crash and a Dock launch, a pinned Windows taskbar icon and an
 AppImage started directly.
@@ -824,7 +824,7 @@ component. `acceptFirstMouse` (macOS only) still needs a native check.
 from the reporting Windows install: the running v0.22.1 dashboard server serves
 `/audio/imprint-capture.js` as `text/javascript`, but its log has no request for
 that file in any desktop session. The `ConsentStore\microphone\NonPackaged` key
-has no entry for `Imprint.exe` (Chrome and Discord have one). So `getUserMedia`
+has no entry for `Istaryo.exe` (Chrome and Discord have one). So `getUserMedia`
 rejected before any device opened, and not with `NotAllowedError` (a request
 handler refusal, `PERMISSION_DENIED` in Electron). The running shell was an
 earlier build, extracted before the update: the v0.22.1 shell had yielded to it
@@ -846,11 +846,11 @@ Electron unit tests, dashboard type-check/lint and the full Playwright suite
 
 | Check | Result | Scope |
 | --- | --- | --- |
-| Python unittest suite | Passed, 436 tests (1 skipped: the real-model smoke without its data directory) | Adds `tests/test_redaction.py`: rule formats and a false-positive corpus, idempotence, linear matching, version recognition, the setting, Privacy Filter with a stand-in model, every write path against an in-memory Qdrant (ingest, learn, MCP `store`/`ingest_content`, summaries, facts, sync import with re-embedding), scrub propagation across three workspaces standing in for devices (including differing Privacy Filter settings and a looser device re-indexing), redacted prompts for all six tagger and summarizer providers through stand-ins, `imprint scrub` and snapshot import. |
+| Python unittest suite | Passed, 436 tests (1 skipped: the real-model smoke without its data directory) | Adds `tests/test_redaction.py`: rule formats and a false-positive corpus, idempotence, linear matching, version recognition, the setting, Privacy Filter with a stand-in model, every write path against an in-memory Qdrant (ingest, learn, MCP `store`/`ingest_content`, summaries, facts, sync import with re-embedding), scrub propagation across three workspaces standing in for devices (including differing Privacy Filter settings and a looser device re-indexing), redacted prompts for all six tagger and summarizer providers through stand-ins, `istaryo scrub` and snapshot import. |
 | Version queries against a real Qdrant 1.17.1 | Passed | A private server on a spare port: three workspaces, one scrub, the result reaching the other two through the import buffer, an unscrubbed copy skipped, the old text written again storing nothing. Exercises the full-text and keyword filters that the in-memory client only approximates. |
 | Real Privacy Filter smoke, Linux x86_64 | Passed | Pinned q4f16 export from `data/models/privacy-filter/`, offline, ONNX Runtime 1.31 CPU: names and email kept, password and IBAN redacted, idempotent. |
 | Real Privacy Filter, native Windows x64 | Passed | The installed runtime's Python and onnxruntime-gpu 1.31 (CPU provider), from a temporary copy of `imprint/` and a temporary data directory: first-use download and SHA-256 verification, then redaction and per-chunk timing. The installation's config and data were not touched. |
-| `go build`, `go vet ./cmd/`, `go test ./...` | Passed | `imprint scrub` and the import lock. In the first round, one `cmd` run failed transiently while other sessions held dashboard test ports; four reruns passed. |
+| `go build`, `go vet ./cmd/`, `go test ./...` | Passed | `istaryo scrub` and the import lock. In the first round, one `cmd` run failed transiently while other sessions held dashboard test ports; four reruns passed. |
 | Dashboard `tsc --noEmit`, ESLint on the Settings page | Passed | The Redaction settings group. Not rendered in a browser. |
 
 Not run: macOS (Intel macOS pins ONNX Runtime 1.23.2, whose support for the model's `QMoE` kernel is unverified), Linux ARM, physical devices syncing over a relay, real tagger/summarizer provider endpoints, and the Commands page in a browser.
@@ -911,13 +911,13 @@ See [ADR 0084](adr/0084-setup-frees-the-runtime-before-replacing-its-files.md). 
 | Check | Result | Notes |
 | --- | --- | --- |
 | Field failure (installed Windows runtime) | Reproduced | Setup's `uv cache prune` had removed every archive the fresh venv was linked to (15,626 files, 438 MiB), leaving loaded DLLs with one link; switching to GPU from Settings then failed with "Access is denied". Prune on scratch caches with the same uv, locks and bootstrap kept every archive; the trigger was not reproduced. |
-| Swap with a held, single-link runtime (native Windows) | Passed | The old install command failed exactly as in the field. `imprint bootstrap` then stopped the holding process, restarted an `imprint ui start` server, installed `onnxruntime-gpu` alone and passed the CUDA check in 12 s; the server came back under the same supervisor. |
+| Swap with a held, single-link runtime (native Windows) | Passed | The old install command failed exactly as in the field. `istaryo bootstrap` then stopped the holding process, restarted an `istaryo ui start` server, installed `onnxruntime-gpu` alone and passed the CUDA check in 12 s; the server came back under the same supervisor. |
 | Settings switch back to CPU (native Windows) | Passed | `PUT /api/config/model.device` started bootstrap detached; it stopped a holding process, restarted the server that started it, installed the CPU build and removed the CUDA libraries, and the server came back with nothing pending. |
 | Go tests natively on Windows | Passed | `cmd` (run with `-test.v`) and `queuelock`, including Python waiting while Go holds `runtime.lock`. |
 
-Not run: the desktop app restarted by setup, the Windows installer, `imprint update`, macOS and an archive update.
+Not run: the desktop app restarted by setup, the Windows installer, `istaryo update`, macOS and an archive update.
 
-## The imprint command in WSL homes (2026-10-27)
+## The `imprint` command in WSL homes (2026-10-27)
 
 See [ADR 0091](adr/0091-wsl-homes-with-a-connected-client-get-the-imprint-command.md). Machine: Windows 11 with WSL2 Ubuntu. Windows runs used a cross-compiled `imprint.exe` and the checkout's `imprint/` in `%TEMP%`, the installed venv's Python reused read-only, disposable Linux homes and Windows data. No real client profile was registered.
 
@@ -973,7 +973,7 @@ Intel Macs are no longer a supported platform
 ([ADR 0111](adr/0111-intel-macs-are-not-supported.md)). Earlier sections that
 record Intel macOS results are kept as history; they no longer describe a target.
 Releases, packages, voice engines, llama.cpp wheels, dependency pins and CI jobs
-for darwin/amd64 are gone, and `install.sh` and `imprint update` refuse an Intel
+for darwin/amd64 are gone, and `install.sh` and `istaryo update` refuse an Intel
 Mac.
 
 Executed on Linux x64: `go vet ./...`, `go test ./...` and the touched Python

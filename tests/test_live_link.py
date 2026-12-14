@@ -584,7 +584,7 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         a, b = self.link(A, B), self.link(B, A)
         b.speaks = (0, 0)
         self.assertTrue(await until(lambda: a.error and b.error), (a.error, b.error))
-        self.assertIn('device-b runs an older Imprint', a.error)
+        self.assertIn('device-b runs an older Istaryo', a.error)
         self.assertIn('update this device', b.error)
         self.assertFalse(a.online or b.online)
         connections = self.relay.connections

@@ -942,7 +942,7 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(upkeep.main(['--force']), 2)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(upkeep.main(['--help']), 0)
-        self.assertIn('imprint upkeep [--dry-run]', out.getvalue())
+        self.assertIn('istaryo upkeep [--dry-run]', out.getvalue())
 
 
 if __name__ == '__main__':

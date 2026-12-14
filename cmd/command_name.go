@@ -120,7 +120,7 @@ func linkAliasCommand(dir, bin string) (aliasLink, error) {
 		if err != nil {
 			return aliasAbsent, err
 		}
-		if !strings.Contains(string(content), wslBridgeMarker) {
+		if !isIstaryoBridge(string(content)) {
 			return aliasForeign, nil
 		}
 		if err := os.Remove(alias); err != nil {
@@ -173,6 +173,6 @@ func setupCommandLinks(bin string) {
 	case state == aliasPresent:
 		output.Skip(CommandName + " command in " + dir)
 	case state == aliasForeign:
-		output.Warn("Left " + alias + " as it is: it does not run Imprint")
+		output.Warn("Left " + alias + " as it is: it does not run Istaryo")
 	}
 }

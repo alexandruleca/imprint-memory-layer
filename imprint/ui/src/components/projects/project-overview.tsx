@@ -47,7 +47,7 @@ export function ProjectOverview({ detail, sources, profile, onTopic, onSources, 
           <p className="text-sm leading-relaxed whitespace-pre-line">{profileText(profile.text)}</p>
           <p className="text-xs text-muted-foreground">
             {simple
-              ? <>Written {ago(profile.updated)} by Imprint from what this project holds. It can be wrong.</>
+              ? <>Written {ago(profile.updated)} by Istaryo from what this project holds. It can be wrong.</>
               : <>Written {ago(profile.updated)} by the local helper from this project&apos;s memories: evidence about the project, not fact.</>}
           </p>
         </section>
@@ -77,7 +77,7 @@ export function ProjectOverview({ detail, sources, profile, onTopic, onSources, 
               {!simple && <FacetBars title="Domains" items={detail.domains} />}
               {!simple && <FacetBars title="Languages" items={detail.langs} />}
             </div>
-          ) : <p className="text-sm text-muted-foreground">{simple ? "Imprint has not worked out this project's topics yet." : "No tags yet: retag this project's memories from Commands to see its topics."}</p>
+          ) : <p className="text-sm text-muted-foreground">{simple ? "Istaryo has not worked out this project's topics yet." : "No tags yet: retag this project's memories from Commands to see its topics."}</p>
         ) : <div className="grid gap-4 @min-[620px]/page:grid-cols-2" aria-busy="true">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-32 w-full" />)}</div>}
       </section>
     </div>

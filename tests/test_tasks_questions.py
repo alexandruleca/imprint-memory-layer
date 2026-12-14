@@ -253,7 +253,7 @@ class LateAnswerTests(QuestionsTestCase):
         asked = done['task']['questions'][0]
         self.assertEqual((asked['answer']['text'], asked['assumption']['text']), ('Keep the old format', 'Migrate on read'))
         comment = [e for e in tasks.history(task, workspace='default') if e['kind'] == 'comment'][-1]
-        self.assertIn('Imprint had assumed "Migrate on read"', comment['data']['text'])
+        self.assertIn('Istaryo had assumed "Migrate on read"', comment['data']['text'])
 
     def test_a_differing_answer_while_in_progress_ends_the_claim_so_the_holder_cannot_submit(self):
         # Race: person answers after a session claimed the assumption but before

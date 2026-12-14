@@ -25,7 +25,7 @@ func SetupChatGPTDesktop(backend func() backendPaths) {
 
 	output.Success("ChatGPT Desktop detected at " + marker)
 	if onWSL() {
-		output.Warn("ChatGPT Desktop runs on Windows. Run the native Windows Imprint setup to register its local runtime; the Linux Codex profile is separate.")
+		output.Warn("ChatGPT Desktop runs on Windows. Run the native Windows Istaryo setup to register its local runtime; the Linux Codex profile is separate.")
 		return
 	}
 	setupHostsRan++

@@ -42,7 +42,7 @@ def watch_parent(stream, parent_closed, finished, grace_seconds=10):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Desktop-owned Imprint service")
+    parser = argparse.ArgumentParser(description="Desktop-owned Istaryo service")
     parser.add_argument("--port", type=int, default=8420)
     args = parser.parse_args()
 

@@ -114,7 +114,7 @@ def _param(kind: str, description: str) -> dict:
 
 
 # Added after the user's question in the request, never stored with it.
-TIME_NOTE = "[Current time, added by Imprint] "
+TIME_NOTE = "[Current time, added by Istaryo] "
 
 
 # The model's tag filters are guesses: a memory not tagged with the guessed
@@ -389,7 +389,7 @@ TOOLS |= {
     ),
     "schedule_job": Tool(
         _schedule.tool_schedule_job,
-        "Run an Imprint job later or on a schedule: ingest or refresh (re-index) a folder, learn, organize, "
+        "Run an Istaryo job later or on a schedule: ingest or refresh (re-index) a folder, learn, organize, "
         "refresh-urls or retag.",
         {"command": _param("string", "ingest, refresh, learn, organize, refresh-urls or retag"),
          "folder": _param("string", "Absolute folder path, for ingest and refresh"),
@@ -398,7 +398,7 @@ TOOLS |= {
     ),
     "schedule_prompt": Tool(
         _schedule.tool_schedule_prompt,
-        "Ask Imprint a question at a later time; the answer is written into a new chat and the user is notified.",
+        "Ask Istaryo Echo a question at a later time; the answer is written into a new chat and the user is notified.",
         {"question": _param("string", "The question, self-contained"), "at": _AT, "in": _IN, "recurrence": _REPEAT},
         required=("question",), writes=True, personal=True,
     ),
@@ -538,7 +538,7 @@ def _answer_result(answer: str | None) -> str:
     return f"The user answered: {answer}"
 
 
-SYSTEM_PROMPT = """You are Imprint, a local AI memory assistant. You help users explore, query, and manage their Imprint knowledge base — a semantic index of code, decisions, patterns, conversations, and structured facts. Everything runs locally and offline."""
+SYSTEM_PROMPT = """You are Istaryo Echo, a local AI memory assistant. You help users explore, query, and manage their Istaryo Imprint knowledge base — a semantic index of code, decisions, patterns, conversations, and structured facts. Everything runs locally and offline."""
 
 # Guidance for using the tools; sent only when tools are offered.
 TOOL_STRATEGY = """
@@ -737,7 +737,7 @@ def _release_chat_model(path: Path | None) -> None:
 # every chat stream that needs it follows the job's events. A stream that
 # closes never interrupts the job, which other chats may be following.
 
-_BINDING_BROKEN = "The local model runtime does not load ({}). Run: imprint bootstrap --non-interactive"
+_BINDING_BROKEN = "The local model runtime does not load ({}). Run: istaryo bootstrap --non-interactive"
 
 class _Provisioning:
     def __init__(self) -> None:
@@ -885,7 +885,7 @@ def _local_format(llm: Any) -> tuple[tool_formats.Format | None, str | None]:
         eos = llm.tokenizer.eos_token or ""
     fmt = tool_formats.detect(lambda messages, tools: formatter(messages=messages, tools=tools).prompt, eos)
     if fmt is None:
-        return None, ("This model's chat template writes tool calls in no format Imprint recognizes, so this chat "
+        return None, ("This model's chat template writes tool calls in no format Istaryo recognizes, so this chat "
                       "runs without memory tools. If the model can call tools, choose its format in Settings, "
                       "Chat, Tool-call format (chat.tool_format).")
     return fmt, None

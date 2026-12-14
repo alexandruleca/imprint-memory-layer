@@ -452,9 +452,10 @@ func TestWindowsSetupGivesRegisteredWSLHomesIstaryoBesideTheirImprint(t *testing
 	os.WriteFile(local("/home/linux/.local/bin/imprint"), []byte("#!/bin/sh\nexec linux-imprint\n"), 0700)
 	gone := wslProfile{Distribution: "Gone", Home: "/home/gone", CodexHome: "/home/gone/.codex"}
 	for _, r := range []wslRegistration{
+		// The unreachable distribution comes first: the pass goes on past it.
+		{Profile: gone, Target: "codex"},
 		{Profile: ours, User: "alex", Target: "claude-code", CustomProfile: true},
 		{Profile: ours, User: "alex", Target: "codex", CustomProfile: true},
-		{Profile: gone, Target: "codex"},
 		{Profile: linux, Target: "codex"},
 	} {
 		if err := saveWSLRegistration(project, r, false); err != nil {

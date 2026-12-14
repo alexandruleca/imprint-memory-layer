@@ -354,7 +354,7 @@ func installOrtBuild(uv, venvPython, venvPip, projectDir string, build ortBuild)
 	if len(stale) > 0 {
 		output.Info("Removing " + strings.Join(stale, ", ") + " so " + build.Distribution + " is installed alone and complete...")
 		if err := pipUninstall(uv, venvPython, venvPip, stale...); err != nil {
-			return fail("Removing the previous ONNX Runtime failed (stop Imprint and run setup again): " + err.Error())
+			return fail("Removing the previous ONNX Runtime failed (stop Istaryo and run setup again): " + err.Error())
 		}
 		if err := install(); err != nil {
 			return fail("Installing dependencies failed: " + err.Error())
@@ -399,7 +399,7 @@ func unusedDistributions(venvPython, projectDir string, query ...string) []strin
 		err = json.Unmarshal([]byte(lastLine(out)), &names)
 	}
 	if err != nil {
-		output.Warn("Could not tell which packages Imprint no longer uses, so none are removed: " + lastNonBlankLines(out, 2))
+		output.Warn("Could not tell which packages Istaryo no longer uses, so none are removed: " + lastNonBlankLines(out, 2))
 		return nil
 	}
 	return names
@@ -412,7 +412,7 @@ func removeDistributions(uv, venvPython, venvPip string, names, removed []string
 	if len(names) == 0 {
 		return
 	}
-	output.Info("Removing packages Imprint no longer uses: " + strings.Join(names, ", "))
+	output.Info("Removing packages Istaryo no longer uses: " + strings.Join(names, ", "))
 	var remove []string
 	for _, name := range names {
 		if !slices.ContainsFunc(removed, func(r string) bool { return normalizeDistribution(r) == name }) {
@@ -454,7 +454,7 @@ func installModelRuntime(uv, venvPython, venvPip, projectDir, profile string) {
 		freeRuntime()
 		roots := []string{platform.VenvDir(projectDir), platform.UvPythonInstallDir(projectDir)}
 		if err := stopOwnedProcesses(roots, ""); err != nil {
-			output.Fail(err.Error() + " — close the old Imprint sessions and run setup again")
+			output.Fail(err.Error() + " — close the old Istaryo sessions and run setup again")
 		}
 		if err := pipUninstall(uv, venvPython, venvPip, "llama-cpp-python"); err != nil {
 			output.Fail("Removing the previous llama.cpp binding failed: " + err.Error())
@@ -789,7 +789,7 @@ func installedBackend() backendPaths {
 	projectDir := platform.FindProjectDir()
 	bp := backendPaths{ProjectDir: projectDir, VenvPython: platform.VenvPython(projectDir), DataDir: platform.DataDir(projectDir)}
 	if !platform.FileExists(bp.VenvPython) {
-		output.Fail("Imprint's runtime is not installed (" + bp.VenvPython + " is missing). Run istaryo setup first.")
+		output.Fail("Istaryo's runtime is not installed (" + bp.VenvPython + " is missing). Run istaryo setup first.")
 	}
 	return bp
 }
@@ -844,7 +844,7 @@ func SetupClaudeCode(backend func() backendPaths) {
 	output.Info("Checking global CLAUDE.md...")
 	setupGlobalClaudeMD(bp.DataDir)
 
-	output.Header("═══ Imprint → Claude Code setup complete ═══")
+	output.Header("═══ Istaryo → Claude Code setup complete ═══")
 	venvPythonVer, _ := runner.RunCapture(bp.VenvPython, "--version")
 	fmt.Printf("  Python:      %s (%s)\n", venvPythonVer, bp.VenvPython)
 	fmt.Printf("  Data:        %s\n", bp.DataDir)

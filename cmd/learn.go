@@ -90,7 +90,7 @@ func Learn(args []string) {
 	}
 
 	fmt.Println()
-	output.Header("═══ Imprint Learn ═══")
+	output.Header("═══ Istaryo Learn ═══")
 	fmt.Println()
 
 	// Normal learning reads the client stores. --desktop is additive: on top of them,

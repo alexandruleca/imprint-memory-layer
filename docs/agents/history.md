@@ -3,21 +3,21 @@ title: Agents History
 ---
 
 History reads a finished session's model and token counts once and saves them in the session ledger.
-Every AI client that uses Imprint starts its own MCP server, and each one is a session here ([ADR 0117](../adr/0117-the-dashboard-shows-each-agent-session-and-its-calls.md)).
+Every AI client that uses Istaryo starts its own MCP server, and each one is a session here ([ADR 0117](../adr/0117-the-dashboard-shows-each-agent-session-and-its-calls.md)).
 A session that used the Board shows the name its agent chose, which **Rename** in its panel changes ([ADR 0216](../adr/0216-agents-choose-their-own-names.md)).
 
 - **Clients** totals every recorded session by client: sessions, how many run now, calls, errors and last activity, one compact button each.
   Clicking a client shows only its sessions; clicking it again shows all.
   On a phone the clients scroll sideways.
-- Sessions under a minute that called nothing and have no agent name, such as a hook or a command that started Imprint's server and left, are left out of History; **Show empty sessions** (kept in this browser) shows them.
+- Sessions under a minute that called nothing and have no agent name, such as a hook or a command that started Istaryo's server and left, are left out of History; **Show empty sessions** (kept in this browser) shows them.
   Running sessions always show.
 - **Filter** narrows the sessions to a folder, client or workspace name; Escape clears it.
 - **Running now** keeps connected sessions on top, with a pulsing dot, how long each has run and when it last called a tool.
-- **Searching first**, once a client got the short rules block, shows for each such client the share of its sessions that searched Imprint first in the 14 days before and after the switch, and what Imprint decided: still measuring (with the date it compares), the short block kept, or the full block restored.
+- **Searching first**, once a client got the short rules block, shows for each such client the share of its sessions that searched Istaryo first in the 14 days before and after the switch, and what Istaryo decided: still measuring (with the date it compares), the short block kept, or the full block restored.
   A restore is also told once in a toast on any page ([ADR 0214](../adr/0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md)).
 - **History** lists finished sessions by when they were last active, under Today, Yesterday, This week, Last week, This month, Last month and then each earlier month, in this computer's time zone and week.
   Each heading counts its sessions and stays at the top while its sessions scroll.
-  A row shows the agent's name, the folder, client, model, calls, errors, how long the session ran, its tokens, a Dispatched run's outcome, the Tasks it claimed (each opens in the Board's drawer; past six, the rest under **+N more**) and **Read its conversation** once Imprint has learned it.
+  A row shows the agent's name, the folder, client, model, calls, errors, how long the session ran, its tokens, a Dispatched run's outcome, the Tasks it claimed (each opens in the Board's drawer; past six, the rest under **+N more**) and **Read its conversation** once Istaryo has learned it.
   A finished session's model and tokens are read once from its transcript, the first time History shows it, and kept; one whose transcript is gone shows none.
   History reserves running sessions’ transcripts first and considers a finished session’s inferred match only within its lifespan, with up to a minute of allowance for timestamp rounding at the end.
   Times are short within a group and full on hover.

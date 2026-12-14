@@ -1,6 +1,6 @@
 ---
 title: LFM2.5-Audio local voice experiment
-description: Install a verified small CPU speech runtime, prepare an Imprint memory snapshot and test English speech replies.
+description: Install a verified small CPU speech runtime, prepare an Istaryo memory snapshot and test English speech replies.
 ---
 
 ## Current implementation
@@ -11,26 +11,26 @@ page documents the earlier offline CLI, which remains available independently.
 
 The user selected **LFM2.5-Audio-1.5B** as the primary voice experiment on 2026-10-24, after asking for a smaller alternative to PersonaPlex. Work continues on `feat/local-voice-avatar`. [ADR 0042](adr/0042-lfm-audio-cpu-experiment.md) records the runtime decision; the earlier PersonaPlex adapter (removed, [ADR 0118](adr/0118-personaplex-prototype-removed.md)) remains a separate experiment.
 
-This implementation performs **offline English turns** with Liquid AI's official Q4 artifacts and specialized native audio CLI. It supports speech synthesis, recognition, typed questions with spoken answers, and WAV questions with spoken answers. Replies can use a bounded read-only Imprint MCP memory snapshot. The snapshot builder is shared with the earlier prototype, while backend identity validation keeps their session files distinct.
+This implementation performs **offline English turns** with Liquid AI's official Q4 artifacts and specialized native audio CLI. It supports speech synthesis, recognition, typed questions with spoken answers, and WAV questions with spoken answers. Replies can use a bounded read-only Istaryo MCP memory snapshot. The snapshot builder is shared with the earlier prototype, while backend identity validation keeps their session files distinct.
 
 The offline CLI does not supply a live microphone UI, streaming playback, barge-in, echo cancellation, live MCP tool calls, conversation history or the floating head. Its selected model supplies its own conversational backbone; the separate live adapter offers the existing local chat reasoner as well.
 
 ## Install explicitly
 
-Use Imprint's provisioned Python from the repository root:
+Use Istaryo's provisioned Python from the repository root:
 
 ```bash
 /path/to/imprint-python -m imprint.lfm_audio install \
   --runtime-dir /path/to/private/lfm-audio
 ```
 
-The enabled native target is **Linux x64, including WSL2**, using CPU inference. Windows, macOS, Linux ARM and GPU execution are not enabled or validated by this prototype. Official assets for other platforms do not by themselves establish Imprint support.
+The enabled native target is **Linux x64, including WSL2**, using CPU inference. Windows, macOS, Linux ARM and GPU execution are not enabled or validated by this prototype. Official assets for other platforms do not by themselves establish Istaryo support.
 
 The four required weight files total **1,074,794,688 bytes**, about 1.07 GB, plus a 13.2 MB native runner archive. All downloads use revision `7d525f883a077e20afb782f2ff618edcae0e39e4` of [Liquid AI's official GGUF repository](https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B-GGUF). Sizes and SHA256 digests are checked against the source-controlled runtime manifest; model files and unpacked native files are verified again before execution. Install is serialized, reuses verified files, repairs managed damaged artifacts and validates archive paths before extraction. License notices from the runner archive are preserved. The model declares the custom LFM Open License v1.0; the native runner has its own bundled notices.
 
-No PyTorch environment is needed, no model is downloaded implicitly during a reply, and Imprint's base/GPU profile is unchanged. Keep this explicitly selected cache outside the repository and distributions. The prototype does not register the cache with the main installer/uninstaller; remove that dedicated directory deliberately when no longer needed, preserving any response exports you want to keep.
+No PyTorch environment is needed, no model is downloaded implicitly during a reply, and Istaryo's base/GPU profile is unchanged. Keep this explicitly selected cache outside the repository and distributions. The prototype does not register the cache with the main installer/uninstaller; remove that dedicated directory deliberately when no longer needed, preserving any response exports you want to keep.
 
-## Prepare an Imprint memory snapshot
+## Prepare an Istaryo memory snapshot
 
 ```bash
 /path/to/imprint-python -m imprint.lfm_audio prepare \
@@ -64,7 +64,7 @@ Standalone synthesis and recognition are also available:
 ```bash
 /path/to/imprint-python -m imprint.lfm_audio tts \
   --runtime-dir /path/to/private/lfm-audio \
-  --text "Hello, I am Imprint." \
+  --text "Hello, I am Istaryo." \
   --voice us_female \
   --output-dir /path/to/private/greeting-001
 
@@ -88,7 +88,7 @@ PYTHONPATH=. /path/to/imprint-python scripts/smoke-lfm-audio.py \
   --output-dir /path/to/private/lfm-smoke-001
 ```
 
-This uses the real native runner and model for TTS, ASR and two speech-to-speech replies. MCP discovery/calls use Imprint's actual tool registry with a disposable retrieval fixture at the storage boundary. The same synthesized question is answered using two snapshots whose mascot names differ. The generated transcripts must select the current name and omit an unrelated distractor. It uses no real user memories, microphone or client profile.
+This uses the real native runner and model for TTS, ASR and two speech-to-speech replies. MCP discovery/calls use Istaryo's actual tool registry with a disposable retrieval fixture at the storage boundary. The same synthesized question is answered using two snapshots whose mascot names differ. The generated transcripts must select the current name and omit an unrelated distractor. It uses no real user memories, microphone or client profile.
 
 The observed CPU result is promising for a smaller assistant, while remaining a functional smoke rather than a grounding or voice-quality benchmark. See [platform validation](platform-validation.md#lfm25-audio-cpu-experiment-2026-10-24) for recorded measurements and limits. Continuous voice transport, first-audio latency, cancellation during playback, speaker echo, live memory tools and native desktop behavior remain the next gates.
 

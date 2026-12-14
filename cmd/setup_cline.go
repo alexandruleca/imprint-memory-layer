@@ -49,7 +49,7 @@ func SetupCline(backend func() backendPaths) {
 		output.Success("Wrote Cline rule to " + rule)
 	}
 
-	output.Header("═══ Imprint → Cline setup complete ═══")
+	output.Header("═══ Istaryo → Cline setup complete ═══")
 	venvPythonVer, _ := runner.RunCapture(bp.VenvPython, "--version")
 	if venvPythonVer != "" {
 		output.Info("Python:     " + venvPythonVer + " (" + bp.VenvPython + ")")

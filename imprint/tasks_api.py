@@ -281,7 +281,7 @@ def mend(task_id: str):
 
 @router.post("/dispatch/{run_id}/stop")
 def dispatch_stop(run_id: str):
-    """Stop a running Dispatched session, as `imprint tasks dispatch stop` does."""
+    """Stop a running Dispatched session, as `istaryo tasks dispatch stop` does."""
     from .dispatch import dispatched
     try:
         return {'run': dispatched.request_stop(run_id)}

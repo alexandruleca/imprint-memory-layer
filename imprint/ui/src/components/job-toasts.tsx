@@ -46,7 +46,7 @@ function announce(job: QueueJob, openQueue: () => void, simple: boolean) {
   // The simple dashboard (ADR 0182) says what was being done, in its words.
   if (simple) {
     const what = [plainJob(job), target(job)].filter(Boolean).join(" · ");
-    if (job.status === "done") toast.success("Imprint finished", { description: what });
+    if (job.status === "done") toast.success("Istaryo finished", { description: what });
     else if (job.status === "cancelled") toast("Stopped", { description: what });
     else toast.error(`${plainJob(job)} did not finish`, {
       description: reason(job),

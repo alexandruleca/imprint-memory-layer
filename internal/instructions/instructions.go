@@ -5,9 +5,9 @@ import "strings"
 // ImprintBase is the shared usage guidance installed for every supported
 // AI tool target (Claude Code CLAUDE.md, Cursor rules, etc.). One source of
 // truth so the contract stays consistent across tools.
-const ImprintBase = `# Imprint Memory — Check Memory First
+const ImprintBase = `# Istaryo Imprint — Check Memory First
 
-An Imprint MCP server is registered globally. It contains indexed code chunks, decisions, patterns, and project knowledge from past sessions.
+An Istaryo MCP server is registered globally. It contains indexed code chunks, decisions, patterns, and project knowledge from past sessions.
 
 ## Every conversation
 1. Call mcp__imprint__search with your first question — it auto-loads session context (wake_up) on the first call
@@ -32,7 +32,7 @@ An Imprint MCP server is registered globally. It contains indexed code chunks, d
 // ArtifactRule makes Imprint's Artifacts the agents' first pick for work
 // made to be looked at (ADR 0411). Every rules block carries it, and the
 // MCP handshake carries the same sentence (imprint/server.py ARTIFACT_RULE).
-const ArtifactRule = "Anything made to be looked at rather than kept in the codebase (a page, report, document, diagram, mockup or deck) is published as an Imprint Artifact, and you give its link. Use another artifact service or a plain file only when the person asks for it."
+const ArtifactRule = "Anything made to be looked at rather than kept in the codebase (a page, report, document, diagram, mockup or deck) is published as an Istaryo Artifact, and you give its link. Use another artifact service or a plain file only when the person asks for it."
 
 // ClaudeCodeCLAUDE wraps the shared block with the Claude Code global header.
 const ClaudeCodeCLAUDE = "# Global Instructions\n\n" + ImprintBase
@@ -40,7 +40,7 @@ const ClaudeCodeCLAUDE = "# Global Instructions\n\n" + ImprintBase
 // CursorRule wraps the shared block with Cursor MDC frontmatter so the rule
 // is always applied (no glob restriction).
 const CursorRule = `---
-description: Imprint MCP — check memory first before reading files
+description: Istaryo MCP — check memory first before reading files
 alwaysApply: true
 ---
 
@@ -51,12 +51,12 @@ alwaysApply: true
 // there as an always-on rule, so no frontmatter is needed — just a header to
 // keep it distinguishable in Cline's UI when multiple rule files are
 // installed.
-const ClineRule = "# Imprint Memory\n\n" + ImprintBase
+const ClineRule = "# Istaryo Imprint\n\n" + ImprintBase
 
 // OpenCodeRule is Imprint's OpenCode instructions file, listed in the
 // global opencode.json "instructions". OpenCode names MCP tools
 // <server>_<tool>, so the search tool is imprint_search there.
-var OpenCodeRule = "# Imprint Memory\n\n" + strings.Replace(ImprintBase, "mcp__imprint__search", "imprint_search", 1)
+var OpenCodeRule = "# Istaryo Imprint\n\n" + strings.Replace(ImprintBase, "mcp__imprint__search", "imprint_search", 1)
 
 // CodexRule is merged into ~/.codex/AGENTS.md via managed markers so
 // existing user-authored content is preserved. No frontmatter — AGENTS.md
@@ -71,9 +71,9 @@ const CopilotRule = ImprintBase
 // ShortBase is the always-on block for clients that load skills (ADR
 // 0214): the full guidance is in the built-in imprint skill, so the block
 // only keeps "search first" in every session and names the skills.
-const ShortBase = `# Imprint Memory
-Imprint is connected: it holds this project's past work, decisions and its Board of Tasks.
-Search it first with Imprint's search tool, before reading files or guessing.
+const ShortBase = `# Istaryo Imprint
+Istaryo is connected: it holds this project's past work, decisions and its Board of Tasks.
+Search it first with Istaryo's search tool, before reading files or guessing.
 Load the ` + "`imprint`" + ` skill for how to use it, and ` + "`imprint-tasks`" + ` to track work.
 ` + ArtifactRule + " Load `imprint-artifacts` to write one.\n"
 
@@ -82,7 +82,7 @@ Load the ` + "`imprint`" + ` skill for how to use it, and ` + "`imprint-tasks`" 
 var rules = map[string][2]string{
 	"claude-code": {ClaudeCodeCLAUDE, "# Global Instructions\n\n" + ShortBase},
 	"codex":       {CodexRule, ShortBase},
-	"cursor":      {CursorRule, "---\ndescription: Imprint MCP — check memory first before reading files\nalwaysApply: true\n---\n\n" + ShortBase},
+	"cursor":      {CursorRule, "---\ndescription: Istaryo MCP — check memory first before reading files\nalwaysApply: true\n---\n\n" + ShortBase},
 	"copilot":     {CopilotRule, ShortBase},
 	"opencode":    {OpenCodeRule, ShortBase},
 	"cline":       {ClineRule, ""},
@@ -107,7 +107,7 @@ func Rule(client string, full bool) string {
 // consumer desktop apps (Claude Desktop "Styles", ChatGPT Desktop "Custom
 // Instructions"). Kept tight (<700 chars) so it fits in per-profile input
 // boxes that clip long text.
-const DesktopProfileSnippet = `Imprint MCP is connected. It's a semantic memory index over my prior projects, decisions, bugs, and patterns.
+const DesktopProfileSnippet = `Istaryo Imprint is connected. It's a semantic memory index over my prior projects, decisions, bugs, and patterns.
 
 For any non-trivial question:
 1. Call ` + "`search`" + ` from the imprint server FIRST — before reading files or guessing.

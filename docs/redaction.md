@@ -1,15 +1,15 @@
 ---
 title: Secret redaction
-description: How Imprint replaces credentials with placeholders before memories and facts are stored or synced and before text is sent to background models, the opt-in Privacy Filter model, and imprint scrub, whose result reaches every synced device.
+description: How Istaryo replaces credentials with placeholders before memories and facts are stored or synced and before text is sent to background models, the opt-in Privacy Filter model, and istaryo scrub, whose result reaches every synced device.
 ---
 
-Imprint replaces credentials with placeholders before text is stored, embedded or synced, and before it is sent to a model for tagging or session summaries. A secret becomes `[REDACTED:<kind>:<length>]`, for example `export OPENAI_API_KEY=[REDACTED:openai-key:164]`. The length is that of the text it replaced. Neither the value nor a hash of it is kept. [ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md) records the design and its trade-offs.
+Istaryo replaces credentials with placeholders before text is stored, embedded or synced, and before it is sent to a model for tagging or session summaries. A secret becomes `[REDACTED:<kind>:<length>]`, for example `export OPENAI_API_KEY=[REDACTED:openai-key:164]`. The length is that of the text it replaced. Neither the value nor a hash of it is kept. [ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md) records the design and its trade-offs.
 
 ## Where it applies
 
 Every write passes through one redaction step before the memory's ID and embedding are computed:
 
-- `imprint ingest`, `refresh`, `learn` (conversations, auto-memory files, desktop exports), `ingest-url`, `refresh-urls`;
+- `istaryo ingest`, `refresh`, `learn` (conversations, auto-memory files, desktop exports), `ingest-url`, `refresh-urls`;
 - the MCP `store`, `ingest_url`, `ingest_content` and `kg_edit` tools, and the dashboard chat's tools;
 - session summaries and their facts, browser captures;
 - sync imports, live or from a snapshot bundle, whatever the sending device did.
@@ -56,32 +56,32 @@ A credential-named key followed by a reference instead of a value, such as `pass
 ## Privacy Filter (opt-in)
 
 ```bash
-imprint config set redact.privacy_filter true
+istaryo config set redact.privacy_filter true
 ```
 
-The setting is also on the dashboard's Settings page, under Redaction. It adds [OpenAI Privacy Filter](https://huggingface.co/openai/privacy-filter), an Apache-2.0 token-classification model, after the rules. Imprint redacts only its `secret` (kind `secret`) and `account_number` (kind `account-number`) categories. Names, emails, addresses, phone numbers, dates and URLs stay, because they are useful memory content.
+The setting is also on the dashboard's Settings page, under Redaction. It adds [OpenAI Privacy Filter](https://huggingface.co/openai/privacy-filter), an Apache-2.0 token-classification model, after the rules. Istaryo redacts only its `secret` (kind `secret`) and `account_number` (kind `account-number`) categories. Names, emails, addresses, phone numbers, dates and URLs stay, because they are useful memory content.
 
 - The first write after enabling it downloads the pinned q4 ONNX export: 917 MB of weights plus a 28 MB tokenizer, into `data/models/privacy-filter/`. Every file is checked against a pinned SHA-256. A gated download uses `huggingface.token` like the embedding model. Releases before [ADR 0122](adr/0122-the-sending-device-filters-on-its-gpu.md) used the q4f16 export (809 MB); its files stay in that folder and can be deleted.
 - It runs with ONNX Runtime on the CPU with `model.threads` threads (by default half the logical CPUs). On an i9-13900HX with 4 threads it takes about 2 s for a 1,000-character chunk and 5.5–6 s for a 4,000-character one, and adds about 1.4 GB of memory.
 - It runs on a GPU where setup installed ONNX Runtime's build for it: CUDA on NVIDIA (Linux and Windows x64), MIGraphX on AMD with ROCm (Linux x64), DirectML on Windows; Apple silicon's standard build includes Core ML ([installation](installation.md#privacy-filter-on-a-gpu)). The first time the model loads on such a device it labels a few fixed texts on the GPU and on the CPU, and keeps the GPU only when the labels are identical and the GPU is at least 1.5 times faster; some providers run only part of the model and hand the rest to the CPU, which can be slower. The verdict is kept in `data/models/privacy-filter/<revision>/providers.json`, per model, provider and ONNX Runtime version; delete the file to check again. A GPU that fails later falls back to the CPU until the process restarts. OCR and audio stay on the CPU. Long-running processes, such as the MCP server and the dashboard, keep the model loaded after their first write. Ingest and learn become noticeably slower. Each new process verifies and loads the model once, which takes a few seconds; the Stop hook pays that on every run.
-- If it is enabled and cannot download, verify, load or run, the write fails with an error naming the setting, and nothing is stored. Imprint never stores text less redacted than you chose. Fix the download, or turn the setting off: `imprint config set redact.privacy_filter false`.
-- The model reads context, so it catches credentials the rules cannot name. It can also mark a hash or an identifier as a secret: in Imprint's tests it marked a UUID and a SHA-256 digest that the rules leave alone. On ordinary code it rarely marks anything.
+- If it is enabled and cannot download, verify, load or run, the write fails with an error naming the setting, and nothing is stored. Istaryo never stores text less redacted than you chose. Fix the download, or turn the setting off: `istaryo config set redact.privacy_filter false`.
+- The model reads context, so it catches credentials the rules cannot name. It can also mark a hash or an identifier as a secret: in Istaryo's tests it marked a UUID and a SHA-256 digest that the rules leave alone. On ordinary code it rarely marks anything.
 - Devices that share a workspace may differ: a device with it on wins (see below).
 - A device whose filter runs on a GPU filters the memories it sends to paired devices and marks the ones the filter leaves unchanged. A receiver with the same filter on skips the model for those and still applies the rules ([sync](sync.md#secret-redaction)).
 
-## Data stored before: `imprint scrub`
+## Data stored before: `istaryo scrub`
 
 Memories and facts stored before redaction existed, or under fewer rules, keep their secrets until they are scrubbed:
 
 ```bash
-imprint scrub                  # count memories and facts with secrets, by kind; changes nothing
-imprint scrub --apply          # redact them; changed memories are embedded again
-imprint scrub --workspace team --apply
+istaryo scrub                  # count memories and facts with secrets, by kind; changes nothing
+istaryo scrub --apply          # redact them; changed memories are embedded again
+istaryo scrub --workspace team --apply
 ```
 
 A scrubbed memory moves to the ID of its redacted content and keeps its project, source, tags, type, timestamps, `tagged_at` and device provenance. Facts are updated in place. The output lists counts and kinds, never values. Scrub takes the queue lock like `retag`; the dashboard offers it under Commands → Maintain, as a dry run unless **Redact them** is on. With Privacy Filter enabled, scrub runs it over every memory, which takes the per-chunk time above for the whole workspace.
 
-`imprint sync import <bundle>` scrubs the restored workspace automatically, because a snapshot bundle is a raw copy of storage that may predate redaction. It holds the queue lock while it restores and scrubs.
+`istaryo sync import <bundle>` scrubs the restored workspace automatically, because a snapshot bundle is a raw copy of storage that may predate redaction. It holds the queue lock while it restores and scrubs.
 
 ## Scrubs reach every device
 

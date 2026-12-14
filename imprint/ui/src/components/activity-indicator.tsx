@@ -28,12 +28,12 @@ export function ActivityIndicator() {
   const percent = job.total ? Math.floor((100 * Math.min(job.processed ?? 0, job.total)) / job.total) : null;
   return (
     <Popover>
-      <PopoverTrigger data-tour="activity" className={PILL} aria-label={`${plainJob(job)}. Show what Imprint is doing`}>
+      <PopoverTrigger data-tour="activity" className={PILL} aria-label={`${plainJob(job)}. Show what Istaryo is doing`}>
         <Spinner className="size-3"/><span className="truncate">{plainJob(job)}{percent !== null ? ` · ${percent}%` : ""}</span>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 gap-3 p-3">
         <PopoverHeader>
-          <PopoverTitle>Imprint is working</PopoverTitle>
+          <PopoverTitle>Istaryo is working</PopoverTitle>
           <PopoverDescription>It does one thing at a time. You can keep using everything meanwhile.</PopoverDescription>
         </PopoverHeader>
         <div className="space-y-1.5">

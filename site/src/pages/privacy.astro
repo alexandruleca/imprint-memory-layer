@@ -132,24 +132,50 @@ const contents = [
           until you delete it. A file you upload is kept in the local queue only while a job can use it: until it
           is indexed, or for a week after its job failed or was cancelled, so you can retry it.
         </p>
-        <p>The app connects to the internet only for these things:</p>
+        <p>These features can connect to the internet.</p>
         <ul>
-          <li><strong>Downloads and updates.</strong> Setup and first use download models and components (from Hugging Face and the projects that publish them), and the app checks GitHub for new releases. These requests send nothing of yours.</li>
+          <li><strong>Downloads and updates.</strong> Setup and first use download models and components (from Hugging Face and the projects that publish them), and the app checks GitHub for new releases. These requests don’t include your memories.</li>
           <li><strong>Pages you ask it to fetch</strong>, such as a captured <strong>Link</strong> or <code>imprint ingest-url</code>, and their later refreshes.</li>
-          <li><strong>Sync</strong>, only between devices you pair (see <a href="#relay">Sync relay</a>).</li>
-          <li><strong>Public links</strong>, only for a Version of an Artifact you share: one of your devices answers the link’s visitors through your relay until the link expires, after at most 7 days, or you revoke it (see <a href="#relay">Sync relay</a>).</li>
-          <li><strong>Your git remotes</strong>, only when you switch on Dispatcher roles: Imprint fetches and pushes Task branches there, and asks GitHub about pull requests through your own <code>gh</code>.</li>
-          <li><strong>Cloud model providers</strong>, only if you choose one (Anthropic, OpenAI, Gemini or your own server) for tagging, summaries or chat. Credentials are redacted from what is sent, but the content you send is handled under that provider’s own privacy policy.</li>
+          <li>
+            <strong>One-time sync</strong> sends the selected workspace’s memories, facts and saved sources to a device you approve through the <a href="#relay">sync relay</a>.
+            The recipient keeps a copy.
+          </li>
+          <li>
+            <strong>Automatic sync</strong> between paired devices can also send the workspace’s Board and Artifacts, plus device-wide core memories (including preferences), skills and personas.
+            Meeting audio syncs only when both devices enable recording sync.
+            Indexed transcripts sync like other workspace memories.
+          </li>
+          <li>
+            <strong>Public links</strong> let anyone with the link view one Version of an Artifact through the <a href="#relay">relay</a>.
+            You choose when the link expires, up to 7 days.
+            Revoking it ends access through that link and leaves any saved copies intact.
+          </li>
+          <li>
+            <strong>Background Git fetches.</strong> To check whether a Done Task has merged, the Board can fetch an updated base branch from your Git remote, even with all Dispatcher roles off.
+            This check does not push your changes.
+          </li>
+          <li>
+            <strong>Git pushes and pull requests.</strong> Dispatcher roles you enable can push branches to your Git remote.
+            Imprint uses your <code>gh</code> to check GitHub pull requests.
+            When Land opens a pull request on GitHub, it publishes the Task title and may include an excerpt from the review.
+          </li>
+          <li>
+            <strong>Remote models.</strong> Imprint runs models locally by default.
+            You can choose Anthropic, OpenAI, Google Gemini or your own Ollama or vLLM server separately for Chat, tagging and summaries.
+            Chat can send your messages and retrieved memories to that provider.
+            Tagging and summaries send text after Imprint redacts secrets it detects.
+            The provider’s privacy policy applies to what it receives.
+          </li>
         </ul>
+        <p>Your coding agent can also send files and memories it reads to its own model provider.</p>
       </section>
 
       <section id="relay">
         <h2>Sync relay</h2>
         <p>
-          When you pair devices, they meet through a relay: the public one at <code>sync.quentistaryo.com</code>,
-          run by the maintainer, or one you run yourself. Each session is end-to-end encrypted with a key derived
-          from its one-time code, which never crosses the relay, so the relay cannot read your memories, facts,
-          files, device names or recordings.
+          One-time and paired sync use the public relay at <code>sync.quentistaryo.com</code>, run by the maintainer, or one you run yourself.
+          Both use end-to-end encryption.
+          The relay sees your content only as ciphertext and cannot read your memories, facts, files, device names or recordings.
         </p>
         <p>
           While it forwards a session the relay sees the session’s room ID, the two devices’ IP addresses, and the
@@ -223,7 +249,7 @@ const contents = [
         <p>
           We do not sell or rent personal data, do not use it for advertising, and do not share it with anyone
           except as described above: Google for this website’s fonts and, if you allow it, its analytics, Volenti for
-          the consent banner and its records, GitHub for hosting, and the
+          the consent banner and its records, GitHub for hosting and pull requests, your Git remotes, and the
           model providers or relays you choose yourself. Imprint is not directed at children under 13.
         </p>
       </section>
@@ -231,9 +257,14 @@ const contents = [
       <section id="choices">
         <h2>Your choices</h2>
         <ul>
-          <li><strong>Delete captures.</strong> Remove a captured source from the dashboard or with Imprint’s purge workflow. Deletions reach your paired devices.</li>
+          <li>
+            <strong>Delete captures.</strong> Remove a captured source from the dashboard or with Imprint’s purge workflow.
+            Memory deletions follow active pairings only in the approved sending direction.
+            Deleting on a receive-only device leaves the sender’s copy intact.
+          </li>
+          <li><strong>Stop syncing.</strong> Forget stops future sync with a device and leaves existing copies on both devices.</li>
           <li><strong>Remove the extension.</strong> Removing it from the browser deletes its settings.</li>
-          <li><strong>Keep content local.</strong> Leave sync and cloud providers off, which is the default, or run your own relay.</li>
+          <li><strong>Limit sharing.</strong> Use local models, check your coding agent’s provider and leave sync, Public links and Dispatcher roles off.</li>
           <li><strong>Analytics.</strong> Reject in the banner, or withdraw later with <strong>Cookie settings</strong> in the site’s footer or in <a href="#website">This website</a>. Global Privacy Control counts as rejecting. Blocking cookies, tracking protection or the <a href="https://tools.google.com/dlpage/gaoptout">Google Analytics opt-out add-on</a> also work.</li>
         </ul>
       </section>

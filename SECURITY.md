@@ -4,7 +4,7 @@
 
 This document is **informational only**. It is **not** legal advice and does **not** create a contract, warranty, or enforceable obligation of any kind. Maintainers may change, pause, or withdraw this policy at any time. **The software is provided on an “AS IS” basis**; there is **no** warranty that it is free of vulnerabilities or that reports will receive a response, assessment, or fix. See the project [LICENSE](LICENSE) for license terms and applicable disclaimers. Nothing here limits those disclaimers or any rights or remedies available under applicable law.
 
-Thank you for helping improve Imprint’s security. Please read the rest of this page before discussing security-sensitive issues in public.
+Thank you for helping improve Istaryo’s security. Please read the rest of this page before discussing security-sensitive issues in public.
 
 ## Reporting a vulnerability
 
@@ -35,7 +35,7 @@ Coordinated disclosure is **preferred when practical**: maintainers may work tow
 
 **Generally in scope**
 
-- Remote or local code execution, path traversal, or unsafe deserialization in Imprint’s own code (Go or Python), default or documented configurations.
+- Remote or local code execution, path traversal, or unsafe deserialization in Istaryo’s own code (Go or Python), default or documented configurations.
 - Issues in bundled or documented install/update paths that could lead to compromise of the user’s machine or data directory.
 - Authentication, authorization, or transport flaws in the **sync / relay** surfaces that ship in this repo, when used as documented.
 

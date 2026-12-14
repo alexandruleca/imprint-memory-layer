@@ -403,7 +403,7 @@ def conversation(session_id: str, *, after: int | None = None, before: int | Non
 
 def _imprint_activity(tool: str | None) -> dict:
     action = live_transcripts.classify(f'mcp__imprint__{tool}', None) if tool else {}
-    return {'kind': action.get('kind', 'imprint'), 'label': action.get('label', 'Using Imprint'), 'detail': action.get('detail', '')}
+    return {'kind': action.get('kind', 'imprint'), 'label': action.get('label', 'Using Istaryo'), 'detail': action.get('detail', '')}
 
 
 ANSWER_HINTS = {'choice': 'Answer it in its terminal', 'permission': 'May be waiting for your permission in its terminal',

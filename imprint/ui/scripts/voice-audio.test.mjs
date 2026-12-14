@@ -140,7 +140,7 @@ test('a microphone the OS refused names its recovery; restricted and unknown ans
   assert.equal(microphoneAccessAllows('unmanaged', 'linux'), true);
   for (const status of ['denied', 'restricted', 'error']) assert.equal(microphoneAccessAllows(status, 'win32'), false);
   const denied = new MicrophoneAccessError('denied');
-  assert.match(microphoneProblem('permission', denied, 'darwin'), /quit and reopen Imprint/);
+  assert.match(microphoneProblem('permission', denied, 'darwin'), /quit and reopen Istaryo/);
   assert.equal(microphoneSettingsHelp('permission', denied, 'win32'), true);
   assert.equal(microphoneSettingsHelp('permission', denied, 'linux'), false);
   assert.match(microphoneProblem('permission', new MicrophoneAccessError('restricted'), 'win32'), /system policy/);

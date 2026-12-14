@@ -86,7 +86,7 @@ class DeliveryTests(MessagesCase):
         sent = agent_messages.send(BOARD, 'Stop and summarize where you are.')
         with self.claude():
             told = tasks_tool.notices(client='claude-code')
-            self.assertIn("From the user, sent from Imprint's dashboard:", told)
+            self.assertIn("From the user, sent from Istaryo's dashboard:", told)
             self.assertIn('Stop and summarize where you are.', told)
             self.assertEqual(tasks_tool.notices(client='claude-code'), '')
         [kept] = agent_messages.messages(BOARD)

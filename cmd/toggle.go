@@ -25,7 +25,7 @@ func Disable(args []string) {
 			output.Fail("Could not stop Qdrant: " + err.Error() + ": " + out)
 		}
 	}
-	output.Success("Disabled Imprint. Runtime and memories preserved; run istaryo enable to reconnect.")
+	output.Success("Disabled Istaryo. Runtime and memories preserved; run istaryo enable to reconnect.")
 }
 
 // Enable re-runs setup — idempotent install path that re-registers the MCP
@@ -37,7 +37,7 @@ func Enable(args []string) {
 	}
 
 	fmt.Println()
-	output.Header("═══ Enabling Imprint ═══")
+	output.Header("═══ Enabling Istaryo ═══")
 	fmt.Printf("  Target: %s\n", target)
 	fmt.Println()
 

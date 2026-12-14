@@ -203,11 +203,11 @@ Usage:
   istaryo status             Show enabled/disabled state, server pid, hook count, memory stats
   istaryo disable            Disconnect managed clients and stop services (data preserved)
   istaryo enable [target]    Re-wire MCP + hooks + start server (target: %[1]s)
-  istaryo clients [--json]   List the AI clients Imprint connects to and whether each is connected
+  istaryo clients [--json]   List the AI clients Istaryo connects to and whether each is connected
   istaryo connect [client]   Register the installed runtime with clients (MCP server, hooks, instructions);
                                installs and starts nothing (client: %[1]s)
   istaryo disconnect [client]
-                             Remove Imprint from clients, including their recorded WSL profiles; stops nothing
+                             Remove Istaryo from clients, including their recorded WSL profiles; stops nothing
   istaryo skills [list|show|add|found|adopt|enable|disable|remove|fork|reset|apply]
                              Your skills and personas, written into the connected clients and synced to paired devices;
                              fork a built-in skill to change it, reset to bring the built-in back
@@ -217,7 +217,7 @@ Usage:
                              What agents made for you to look at: list them, show one's Versions,
                              open one in the dashboard, export a Version's files (folder or .zip), delete one
   istaryo uninstall [-y] [--keep-data]
-                             Disconnect clients, stop Imprint processes, remove runtime and memories (--keep-data keeps memories)
+                             Disconnect clients, stop Istaryo processes, remove runtime and memories (--keep-data keeps memories)
   istaryo workspace          List workspaces and show active
   istaryo workspace switch <n>  Switch to workspace (create if new)
   istaryo workspace delete <n>  Delete a workspace and its data

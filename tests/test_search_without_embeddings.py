@@ -124,7 +124,7 @@ class SearchWithoutEmbeddingsTests(unittest.TestCase):
             vs.search('rotate_refresh_token', workspace='default', mode='semantic')
         self.assertEqual(server.search('rotate_refresh_token', mode='semantic'),
                          'Error: The embedding model model.gguf is not downloaded on this device, and search does '
-                         'not download it; storing a memory, `imprint ingest` or `imprint learn` does.')
+                         'not download it; storing a memory, `istaryo ingest` or `istaryo learn` does.')
         text = server.search('rotate_refresh_token')
         self.assertIn('Semantic channel unavailable: The embedding model model.gguf is not downloaded', text)
         self.assertIn(f'id:{0:016x}', text)

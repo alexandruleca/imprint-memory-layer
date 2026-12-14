@@ -154,7 +154,7 @@ def load(path: str, n_gpu_layers: int, *, cpu_options: dict | None = None, **opt
     try:
         return _construct(path, **options, **place), True
     except Exception as error:
-        print(f"imprint: {Path(path).name} runs on the CPU; the GPU could not load it ({error})", file=sys.stderr)
+        print(f"istaryo: {Path(path).name} runs on the CPU; the GPU could not load it ({error})", file=sys.stderr)
         return _construct(path, **on_cpu, n_gpu_layers=0), False
 
 

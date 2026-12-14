@@ -113,7 +113,7 @@ function Ring({ layout, recorder, levels }: { layout: HaloLayout; recorder: Laun
   const stopFocused = named === 2 && recording;
 
   return (
-    <div ref={menu} role="menu" aria-label="Imprint actions" tabIndex={-1} className="halo-ring" onKeyDown={move} onPointerMove={stillHere}
+    <div ref={menu} role="menu" aria-label="Istaryo actions" tabIndex={-1} className="halo-ring" onKeyDown={move} onPointerMove={stillHere}
       style={{ "--orb-x": `${orb.x}px`, "--orb-y": `${orb.y}px` } as React.CSSProperties}>
       <svg className="halo-orbit" width={layout.bounds.width} height={layout.bounds.height} aria-hidden="true">
         <path d={`M ${arc(from)} A ${radius} ${radius} 0 0 ${side > 0 ? 1 : 0} ${arc(to)}`} />
@@ -173,7 +173,7 @@ function usePanelSize(panel: React.RefObject<HTMLElement | null>) {
 
 function Collapse() {
   return (
-    <button type="button" className="halo-collapse" aria-label="Collapse into the Imprint button" title="Collapse (Esc)"
+    <button type="button" className="halo-collapse" aria-label="Collapse into the Istaryo button" title="Collapse (Esc)"
       onClick={() => window.electronAPI?.haloAction?.("close")}>
       <ArrowDownToDot size={16} aria-hidden="true" />
     </button>

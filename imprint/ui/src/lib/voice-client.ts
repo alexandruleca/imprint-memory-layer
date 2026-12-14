@@ -86,20 +86,20 @@ export function microphoneProblem(step: MicrophoneStep, error: unknown, platform
   const name = error instanceof Error ? error.name : "";
   const message = error instanceof Error ? error.message : String(error);
   if (refused(step, error)) {
-    if (platform === "darwin") return "Microphone permission denied. Allow Imprint in System Settings → Privacy & Security → Microphone, then quit and reopen Imprint.";
+    if (platform === "darwin") return "Microphone permission denied. Allow Istaryo in System Settings → Privacy & Security → Microphone, then quit and reopen Istaryo.";
     if (platform === "win32") return "Microphone permission denied. In Windows Settings → Privacy & security → Microphone, turn on Microphone access and Let desktop apps access your microphone, then try again.";
     if (platform === "linux") return "Microphone permission denied. Check your desktop's microphone privacy settings and audio input, then try again.";
     return "Microphone permission denied. Allow microphone access for this page in your browser's site settings, then try again.";
   }
   if (step === "permission") {
     if (error instanceof MicrophoneAccessError && error.status === "restricted") return "Microphone access is restricted by a system policy. Ask your device administrator; you can still type.";
-    return `Imprint couldn't check microphone permission. Quit and reopen Imprint, then try again. (${message})`;
+    return `Istaryo couldn't check microphone permission. Quit and reopen Istaryo, then try again. (${message})`;
   }
   const plain = step === "worklet" ? "Microphone audio processing failed to load."
     : step === "graph" ? "Microphone audio processing failed to start."
     : name === "NotFoundError" || name === "OverconstrainedError" ? "No microphone found. Connect or turn on a microphone, then try again."
     : name === "NotReadableError" || name === "AbortError" ? "The microphone couldn't start. Another app may be using it; close that app or choose another input in sound settings."
-    : name === "NotSupportedError" ? "This page can't use a microphone. Open Imprint on this computer (127.0.0.1) or over HTTPS."
+    : name === "NotSupportedError" ? "This page can't use a microphone. Open Istaryo on this computer (127.0.0.1) or over HTTPS."
     : "The microphone couldn't start.";
   return `${plain} (${[name, message].filter(Boolean).join(": ") || "no details"})`;
 }

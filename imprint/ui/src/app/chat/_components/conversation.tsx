@@ -69,7 +69,7 @@ function Reply({ turn, last, onRetry, onAnswer }: { turn: AssistantTurn; last: b
       || (lastStep.kind === "question" && lastStep.answer !== undefined));
   const text = replyText(turn);
   return (
-    <article aria-label="Imprint's reply" className="group/reply space-y-3 text-sm">
+    <article aria-label="Istaryo's reply" className="group/reply space-y-3 text-sm">
       {turn.setup && <SetupProgress setup={turn.setup} />}
       {turn.notice && (
         <Alert role="status">
@@ -131,7 +131,7 @@ function SummaryDivider({ summary }: { summary: ChatSummary }) {
       <CollapsibleContent>
         <section aria-label="Summary of earlier conversation" className="mt-3 rounded-lg border border-border bg-muted/40 p-3 text-xs">
           <p className="mb-2 text-muted-foreground">
-            Imprint reads this summary in place of {above} the model&apos;s context. It can still look up what
+            Istaryo reads this summary in place of {above} the model&apos;s context. It can still look up what
             was said there.
           </p>
           <Markdown text={summary.text} className="leading-relaxed break-words" />

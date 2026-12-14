@@ -39,8 +39,8 @@ def export_engine(root: Path, destination: Path) -> None:
         shutil.copyfile(notice, target)
         target.chmod(0o644)
     (destination / "NOTICE.md").write_text(
-        "Imprint private LFM speech engine\n\n"
-        f"Built from tdakhran/llama.cpp {runtime.SOURCE_REVISION} with Imprint's private-listener patch.\n"
+        "Istaryo private LFM speech engine\n\n"
+        f"Built from tdakhran/llama.cpp {runtime.SOURCE_REVISION} with Istaryo's private-listener patch.\n"
         "llama.cpp and ggml use the MIT license. Full pinned upstream source and third-party notices,\n"
         "including cpp-httplib and json.hpp, are provided in live-source.tar.gz.\n"
         "Linux builds statically link GCC runtime libraries under GPLv3 with the GCC Runtime Library Exception 3.1.\n"
