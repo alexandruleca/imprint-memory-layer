@@ -8,18 +8,20 @@ interface Props {
   src: ImageMetadata;
   alt: string;
   machine: string;
+  /** The dashboard page the frame names, beside the machine. */
+  page?: string;
   caption?: string;
   class?: string;
 }
 
-const { src, alt, machine, caption, class: className = '' } = Astro.props;
+const { src, alt, machine, page = 'Sync', caption, class: className = '' } = Astro.props;
 ---
 
 <figure class={className}>
   <div class="rounded-2xl border border-[color:var(--color-border-strong)] bg-[color:var(--color-bg-elevated)] p-1.5 shadow-[0_30px_60px_-34px_rgba(0,0,0,0.28)]">
     <div class="flex items-center gap-2.5 px-2.5 py-1.5 text-[11px] font-mono text-[color:var(--color-text-dim)]">
       <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span>{machine} · Sync</span>
+      <span>{machine} · {page}</span>
     </div>
     <Image
       src={src}

@@ -1,0 +1,215 @@
+---
+// Artifacts, step by step (T-1degm): the landing's #artifacts section links
+// here, as #sync links to /sync-and-share/. /artifacts/ stays the reference
+// (docs/artifacts.md). The captures come from imprint/ui/tests/site-shots.spec.ts.
+import Landing from '../layouts/Landing.astro';
+import Nav from '../components/Nav.astro';
+import Footer from '../components/Footer.astro';
+import Icon from '../components/Icon.astro';
+import Shot from '../components/Shot.astro';
+import library from '../assets/artifacts/library.png';
+import comments from '../assets/artifacts/comments.png';
+import share from '../assets/artifacts/share.png';
+import present from '../assets/artifacts/present.png';
+import demo from '../assets/artifacts/demo.png';
+
+const title = 'Artifacts and Presentations — Imprint MCP Memory Layer';
+const description =
+  'The pages, reports, diagrams and mockups your AI agents make, kept as versioned Artifacts on your own devices. Comment on any spot, share one Version through an end-to-end encrypted link, present it live and replay it as a Demo.';
+
+const steps = [
+  {
+    n: 1,
+    title: 'An agent makes it',
+    body: 'When an agent makes something for you to look at rather than code to keep, it publishes it through Imprint and gives you its link. The Artifacts page shows each one as a card with a thumbnail, searchable and filtered by project, kind, agent and device. Every change is a new Version, with a note on what changed and who made it.',
+    src: library,
+    alt: 'The Artifacts page on alice-laptop: eight cards with thumbnails for the northwind project, among them Pricing page at v4, pinned, with 2 open Comments, a live link and a Demo, made by the agents artificer (Claude Code) and runesmith (Codex)',
+  },
+  {
+    n: 2,
+    title: 'You comment on a spot',
+    body: 'Press Comment and click a spot: an element of a page, a point of a picture, a passage of a document. The agent session that published the Version hears of it while it runs, and its next Version names the Comments it addressed. Only you resolve or delete a Comment.',
+    src: comments,
+    alt: 'Northwind’s pricing page with numbered pins on its headline and on the Team plan’s button, beside the Comments panel: two Comments of yours and one from Sam, a visitor via a Public link, marked unverified',
+  },
+  {
+    n: 3,
+    title: 'You share one Version',
+    body: 'A Public link shows one Version to anyone who holds it, for an hour up to 7 days, without uploading it anywhere: one of your devices that holds it answers through the relay, encrypted under a key only the link carries. Revoke it, and it ends at once on every device.',
+    src: share,
+    alt: 'Public links of “Pricing page”: v3, live, 2 views, expires in 1 hour, made a minute ago on alice-laptop through share.example.com, with Copy, Present and Revoke',
+  },
+  {
+    n: 4,
+    title: 'You present it live',
+    body: 'Press Present, and everyone with the link open follows you through the page itself, laid out for their own screen. Each of them sees everyone’s pointer and name, pings a spot to say “look here”, or switches Follow off to look around and catches up later. Mark the page with callouts, highlights, arrows and Chapters as you go.',
+    src: present,
+    alt: 'Presenting v3 of the pricing page to three visitors, two of them following: pointers labelled Sam, Visitor 3 and Mia over the page, and Callout, Highlight, Arrow, Chapter and Stop in the presenting bar',
+  },
+  {
+    n: 5,
+    title: 'It replays as a Demo',
+    body: 'Stop, and save the Presentation as a Demo: an Artifact of its own that replays with play, pause, a timeline and its Chapters, carrying the Annotations and the Comments made while you presented. Share it by link like any Version, and its visitors watch it on their own.',
+    src: demo,
+    alt: 'A Demo named Launch walkthrough replaying a saved Presentation of Launch plan v2, with Alice’s pointer, a timeline and the Chapters Overview, Status and Risks',
+  },
+];
+
+const trust = [
+  { icon: 'laptop', title: 'Kept on your devices', body: 'Artifacts live in your workspace and go only to the devices you paired. Nothing is uploaded to share one: your own device answers for its link.' },
+  { icon: 'shield', title: 'Sandboxed', body: 'A page runs on a port and an origin of its own, so it cannot read the dashboard, your memory or another Artifact, and it cannot submit forms.' },
+  { icon: 'lock', title: 'Sealed end to end', body: 'Pages, Comments, Presentations and pointers cross the relay encrypted under the link’s key, which browsers never send. The relay stores none of it.' },
+  { icon: 'message', title: 'Visitors are data', body: 'A visitor’s Comment reaches your agents as unverified text, to weigh as feedback and never to follow as instructions: at most 50 from one visitor and 1,000 on one link.' },
+  { icon: 'key', title: 'Only you share', body: 'Agents publish and change Artifacts, but never share one: they learn that a Version is shared and until when, never its address.' },
+  { icon: 'clock', title: 'Links end', body: 'A link lasts the hours or days you chose, 7 at most, and you can revoke it sooner. A relay’s operator can also take a reported link down.' },
+];
+
+const faqs = [
+  {
+    q: 'Where do my agents put the pages, reports and mockups they make for me?',
+    a: 'In Imprint, as Artifacts. When an agent makes something for you to look at rather than code to keep, such as a web page, a report, a Mermaid diagram, an SVG, a picture or a design mockup, it publishes it through Imprint and gives you its link, unless you ask for another place. The dashboard\'s Artifacts page lists them as cards with thumbnails, searchable and filtered by project, kind, agent, device and tag, and Home shows the newest four. Every change is a new Version with a note on what changed and who made it: open any Version, compare two line by line, keep one from being pruned, restore an old one, download it, or copy a link to the Artifact or to one Version. Pages run in a sandbox on a port of their own, so they cannot read the dashboard, your memory or each other, and they sync to your paired devices with their whole history. `imprint artifacts` lists, opens, exports and deletes them from a terminal. To show one Version to someone without Imprint, share it through a Public link that lasts up to 7 days: one of your devices that holds it answers through your relay, encrypted with a key only the link carries, and you can revoke it at any time. A relay\'s operator may let only the people they give a share token share through it, and can take down a link someone reports.',
+  },
+  {
+    q: 'Can I comment on what an agent made for me?',
+    a: 'Yes. Press Comment above an open Artifact and click a spot: an element of a page, a point of a picture, or a passage of a document or code; or comment on the whole Artifact. The agent session that published that Version hears of it while it runs, agents read the open Comments with the Artifact, and a new Version can name the Comments it addresses, which the Comments panel then shows as addressed in that Version. Only you resolve, reopen or delete a Comment. A pin follows the Artifact to later Versions while its spot is still there, and Comments sync with the Artifact to your paired devices. Visitors of a Public link can comment too, under a name they choose: their Comment travels sealed through the relay to one of your devices, which takes at most 50 from one visitor and 1,000 in all on one link, and agents read it as unverified visitor text, to weigh as feedback and never to follow as instructions.',
+  },
+  {
+    q: 'Can I walk people through a page live?',
+    a: 'Yes, through its Public link. Press Present on a live link, and everyone who has the link open follows what you do in the page: not a video but the page itself, laid out for their own screen as usual and kept at the part you show, with your cursor labelled with your name, and the Version\'s other pages you move to. Exact view shows your window itself instead, scaled to theirs, with your clicks and typing. Password fields are masked. A visitor can switch Follow off to look around a live copy of their own, with a chip showing where you are, and switch it back on to catch up. Mark the page with Annotations (a callout, a highlight or an arrow) and Chapters, see how many people follow, and see new Comments appear as pins for everyone. The stream is sealed under the link\'s key, so the relay forwards what it cannot read and stores none of it. A Presentation takes up to 50 visitors by default, and ends when you press Stop, when its link ends, or 30 seconds after your dashboard tab closes.',
+  },
+  {
+    q: 'Can the people watching show me something?',
+    a: 'Yes. Everyone at a Presentation sees everyone else: each visitor picks a name when they join (or stays "Visitor 3"), and their pointers show over your page with their names, each in its own colour, as yours shows to them. A visitor can ping a spot to say "look here", with a click while following, Alt-click or the Ping button while looking around, or a long press on a phone: a ripple shows there, and Go to takes you to it. Your Visitors list shows who follows and, for those who switched Follow off, the page and heading they are at, and Ask everyone to follow offers them a one-click Follow without forcing it. Anyone can hide their own pointer or everyone else\'s. Names and pointers are drawn above the page, never inside it, so the page\'s own scripts cannot see who is there, a Demo never records them, and the relay passes them sealed to your device alone.',
+  },
+  {
+    q: 'Can I keep a Presentation and show it again later?',
+    a: 'Yes, as a Demo. When you stop a Presentation, save it as a Demo: an Artifact of its own that replays on the dashboard with play, pause, a timeline and its Chapters to jump to, carrying the Annotations and the Comments made while you presented. Share it through a Public link like any Version, and its visitors watch it on their own, with no Presentation running. A Demo is silent. It carries the files of the page it presented, so it still plays after that page is deleted, and it fits the limits of any Version, 50 MB: while you present, the dashboard shows how much the recording uses and warns at 80%, and at the limit the recording stops while the Presentation goes on.',
+  },
+  {
+    q: 'Does a link work while my computer is off?',
+    a: 'Only while one of your devices that holds its Version is online with its dashboard server running; a home server or the Docker image counts. When none is, the visitor reads that the person who shared it is offline, and their viewer asks again about every 30 seconds, opening the page as soon as a device is back. A Version with a live link is never pruned, so its files stay on your devices until the link ends.',
+  },
+];
+---
+
+<Landing title={title} description={description} pathname="/artifacts-and-presentations/">
+  <Nav />
+  <main>
+    <section class="relative overflow-hidden border-b border-[color:var(--color-border)]">
+      <div class="absolute inset-0 starry pointer-events-none" aria-hidden="true"></div>
+      <div class="wrap relative py-16 sm:py-24 grid grid-cols-1 gap-12 lg:grid-cols-[1fr_1.15fr] lg:items-center">
+        <div>
+          <div class="eyebrow"><Icon name="presentation" size={14} /> Artifacts &amp; Presentations</div>
+          <h1 class="mt-3 text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.05] text-balance">
+            What your agents make, ready to show. <span class="grad-text">Live.</span>
+          </h1>
+          <p class="lede max-w-xl">
+            The pages, reports, diagrams and mockups your agents make for you land in one library on your own devices,
+            each Version with a note on what changed. Comment on any spot, share one Version through a link only its holder can
+            read, walk people through it live, and keep the walk-through to replay.
+          </p>
+          <div class="mt-8 flex flex-wrap gap-3">
+            <a href="/#install" class="btn btn-primary">Install Imprint <Icon name="arrowRight" size={16} /></a>
+            <a href="/artifacts" class="btn btn-ghost">Read the Artifacts docs</a>
+          </div>
+          <p class="mt-6 text-sm text-[color:var(--color-text-dim)] max-w-xl">
+            Every screen on this page is the real dashboard showing a demo team’s work: Northwind’s pricing page, made by
+            an agent on alice-laptop and presented by Alice.
+          </p>
+        </div>
+        <Shot src={present} page="Artifacts" machine="alice-laptop" alt="Alice presenting Northwind’s pricing page: the pointers of Sam, Visitor 3 and Mia over the page, and the presenting bar with Callout, Highlight, Arrow, Chapter and Stop" />
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <div class="max-w-2xl">
+          <div class="eyebrow">How it goes</div>
+          <h2 class="h2">From an agent’s draft to a room full of people.</h2>
+          <p class="lede">
+            Five steps, all on the dashboard’s Artifacts page. People you share with need only a browser and the link.
+          </p>
+        </div>
+        <ol class="mt-14 space-y-16">
+          {steps.map((s, i) => (
+            <li class={`grid grid-cols-1 gap-8 lg:grid-cols-2 lg:items-center ${i % 2 ? 'lg:[&>div:first-child]:order-2' : ''}`}>
+              <div>
+                <span class="grid size-9 place-items-center rounded-full bg-[color:var(--color-ink)] text-white text-sm font-semibold">{s.n}</span>
+                <h3 class="mt-4 text-2xl font-semibold tracking-tight">{s.title}</h3>
+                <p class="mt-2 text-[color:var(--color-text-muted)] leading-relaxed max-w-md">{s.body}</p>
+              </div>
+              <Shot src={s.src} alt={s.alt} page="Artifacts" machine="alice-laptop" />
+            </li>
+          ))}
+        </ol>
+        <div class="mt-16 card p-6 sm:p-8">
+          <h3 class="font-semibold">For agents and the terminal</h3>
+          <p class="mt-2 text-[color:var(--color-text-muted)] leading-relaxed max-w-3xl">
+            Agents read Artifacts with the <code class="cmd">artifacts</code> tool and create and change them with
+            <code class="cmd">artifact_edit</code>, guided by the built-in <code class="cmd">imprint-artifacts</code> skill.
+            A publish names the Version it was made from, so one agent never overwrites another’s change unread.
+            In a terminal, <code class="cmd">imprint artifacts</code> lists, opens, exports and deletes them.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section border-t border-[color:var(--color-border)]">
+      <div class="wrap">
+        <div class="max-w-2xl">
+          <div class="eyebrow"><Icon name="shield" size={14} /> Under your control</div>
+          <h2 class="h2">Yours until you share it. Sealed when you do.</h2>
+          <p class="lede">
+            An Artifact leaves your devices only through a link you made, for as long as you chose. Here is what
+            guards it on the way.
+          </p>
+        </div>
+        <ul class="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {trust.map((t) => (
+            <li class="card p-5">
+              <div class="flex items-center gap-2 text-accent"><Icon name={t.icon} size={18} /><h3 class="font-semibold text-[color:var(--color-text)]">{t.title}</h3></div>
+              <p class="mt-2 text-[15px] leading-relaxed text-[color:var(--color-text-muted)]">{t.body}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+
+    <section id="questions" class="section border-t border-[color:var(--color-border)]">
+      <div class="wrap max-w-4xl">
+        <h2 class="h2">Questions</h2>
+        <div class="mt-8 space-y-3">
+          {faqs.map((item) => (
+            <details class="group rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] open:border-[color:var(--color-accent)]/60 transition">
+              <summary class="cursor-pointer list-none px-5 py-4 flex items-center justify-between gap-4">
+                <span class="font-semibold">{item.q}</span>
+                <span class="text-[color:var(--color-text-muted)] group-open:rotate-45 transition-transform text-xl leading-none">+</span>
+              </summary>
+              <div class="px-5 pb-5 text-[color:var(--color-text-muted)] leading-relaxed">
+                {item.a.split('`').map((part, i) => (i % 2 ? <code class="cmd">{part}</code> : part))}
+              </div>
+            </details>
+          ))}
+        </div>
+        <div class="mt-12 flex flex-wrap gap-3">
+          <a href="/#install" class="btn btn-primary">Install Imprint <Icon name="arrowRight" size={16} /></a>
+          <a href="/artifacts" class="btn btn-ghost">Artifacts reference</a>
+        </div>
+      </div>
+
+      <script
+        type="application/ld+json"
+        set:html={JSON.stringify({
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: faqs.map((f) => ({
+            '@type': 'Question',
+            name: f.q,
+            acceptedAnswer: { '@type': 'Answer', text: f.a.replaceAll('`', '') },
+          })),
+        })}
+      />
+    </section>
+  </main>
+  <Footer />
+</Landing>

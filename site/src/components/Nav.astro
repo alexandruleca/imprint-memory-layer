@@ -1,10 +1,18 @@
 ---
 import Icon from './Icon.astro';
 
-const links = [
+type NavLink = { href: string; label: string; children?: { href: string; label: string }[] };
+const links: NavLink[] = [
   { href: '/#benefits', label: 'Why Imprint' },
   { href: '/#hive-mind', label: 'Hive Mind' },
-  { href: '/#sync', label: 'Share & collaborate' },
+  {
+    href: '/#sync',
+    label: 'Share & collaborate',
+    children: [
+      { href: '/#sync', label: 'Sync & share' },
+      { href: '/#artifacts', label: 'Artifacts' },
+    ],
+  },
   { href: '/chrome-extension/', label: 'Browser extension' },
   { href: '/installation', label: 'Docs' },
   { href: '/faq', label: 'FAQ' },
@@ -19,7 +27,21 @@ const repo = 'https://github.com/alexandruleca/imprint-memory-layer';
     </a>
 
     <div class="hidden md:flex items-center gap-1">
-      {links.map((l) => (
+      {links.map((l) => l.children ? (
+        <div class="relative group">
+          <a href={l.href} class="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-md text-[color:var(--color-text-muted)] hover:text-ink group-focus-within:text-ink transition">
+            {l.label}
+            <Icon name="chevronDown" size={14} class="transition-transform group-hover:rotate-180 group-focus-within:rotate-180" />
+          </a>
+          <div class="absolute left-0 top-full pt-2 invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100 transition">
+            <div class="w-48 card p-1.5 shadow-2xl shadow-black/10">
+              {l.children.map((c) => (
+                <a href={c.href} class="block px-3 py-2 text-sm rounded-lg text-[color:var(--color-text-muted)] hover:text-ink hover:bg-fill focus-visible:text-ink">{c.label}</a>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : (
         <a href={l.href} class="px-3 py-1.5 text-sm rounded-md text-[color:var(--color-text-muted)] hover:text-ink transition">
           {l.label}
         </a>
@@ -42,7 +64,16 @@ const repo = 'https://github.com/alexandruleca/imprint-memory-layer';
           <Icon name="x" size={18} class="hidden group-open:block" />
         </summary>
         <div class="absolute right-0 mt-2 w-56 card p-2 shadow-2xl shadow-black/10">
-          {links.map((l) => (
+          {links.map((l) => l.children ? (
+            <>
+              <div class="px-3 pt-2.5 pb-1 text-xs font-semibold uppercase tracking-[0.12em] text-[color:var(--color-text-dim)]">{l.label}</div>
+              {l.children.map((c) => (
+                <a href={c.href} class="block pl-6 pr-3 py-2 text-sm rounded-lg text-[color:var(--color-text-muted)] hover:text-ink hover:bg-fill">
+                  {c.label}
+                </a>
+              ))}
+            </>
+          ) : (
             <a href={l.href} class="block px-3 py-2.5 text-sm rounded-lg text-[color:var(--color-text-muted)] hover:text-ink hover:bg-fill">
               {l.label}
             </a>

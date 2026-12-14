@@ -14,7 +14,7 @@ const title = 'FAQ — Imprint MCP Memory Layer';
 const description =
   'What is an MCP memory layer? How is Imprint different from built-in IDE memory? Does my code leave my machine? Common questions answered.';
 
-const faqs = [
+const faqs: { q: string; a: string; link?: { href: string; text: string } }[] = [
   {
     q: 'What is an MCP memory layer?',
     a: 'MCP (Model Context Protocol) is the open standard Anthropic, OpenAI, and others use to expose tools to coding agents. An MCP memory layer is a server that speaks MCP and stores prior context — code chunks, decisions, bug fixes, architectural notes — so the agent can recall it instead of re-reading the whole repo every session. Imprint is a local-first implementation: vectors in Qdrant, facts in SQLite, embeddings via on-device llama.cpp.',
@@ -45,23 +45,8 @@ const faqs = [
   },
   {
     q: 'Where do my agents put the pages, reports and mockups they make for me?',
-    a: 'In Imprint, as Artifacts. When an agent makes something for you to look at rather than code to keep, such as a web page, a report, a Mermaid diagram, an SVG, a picture or a design mockup, it publishes it through Imprint and gives you its link, unless you ask for another place. The dashboard\'s Artifacts page lists them as cards with thumbnails, searchable and filtered by project, kind, agent, device and tag, and Home shows the newest four. Every change is a new Version with a note on what changed and who made it: open any Version, compare two line by line, keep one from being pruned, restore an old one, download it, or copy a link to the Artifact or to one Version. Pages run in a sandbox on a port of their own, so they cannot read the dashboard, your memory or each other, and they sync to your paired devices with their whole history. `imprint artifacts` lists, opens, exports and deletes them from a terminal. To show one Version to someone without Imprint, share it through a Public link that lasts up to 7 days: one of your devices that holds it answers through your relay, encrypted with a key only the link carries, and you can revoke it at any time. A relay\'s operator may let only the people they give a share token share through it, and can take down a link someone reports.',
-  },
-  {
-    q: 'Can I comment on what an agent made for me?',
-    a: 'Yes. Press Comment above an open Artifact and click a spot: an element of a page, a point of a picture, or a passage of a document or code; or comment on the whole Artifact. The agent session that published that Version hears of it while it runs, agents read the open Comments with the Artifact, and a new Version can name the Comments it addresses, which the Comments panel then shows as addressed in that Version. Only you resolve, reopen or delete a Comment. A pin follows the Artifact to later Versions while its spot is still there, and Comments sync with the Artifact to your paired devices. Visitors of a Public link can comment too, under a name they choose: their Comment travels sealed through the relay to one of your devices, which takes at most 50 from one visitor and 1,000 in all on one link, and agents read it as unverified visitor text, to weigh as feedback and never to follow as instructions.',
-  },
-  {
-    q: 'Can I walk people through a page live?',
-    a: 'Yes, through its Public link. Press Present on a live link, and everyone who has the link open follows what you do in the page: not a video but the page itself, laid out for their own screen as usual and kept at the part you show, with your cursor labelled with your name, and the Version\'s other pages you move to. Exact view shows your window itself instead, scaled to theirs, with your clicks and typing. Password fields are masked. A visitor can switch Follow off to look around a live copy of their own, with a chip showing where you are, and switch it back on to catch up. Mark the page with Annotations (a callout, a highlight or an arrow) and Chapters, see how many people follow, and see new Comments appear as pins for everyone. The stream is sealed under the link\'s key, so the relay forwards what it cannot read and stores none of it. A Presentation takes up to 50 visitors by default, and ends when you press Stop, when its link ends, or 30 seconds after your dashboard tab closes.',
-  },
-  {
-    q: 'Can the people watching show me something?',
-    a: 'Yes. Everyone at a Presentation sees everyone else: each visitor picks a name when they join (or stays "Visitor 3"), and their pointers show over your page with their names, each in its own colour, as yours shows to them. A visitor can ping a spot to say "look here", with a click while following, Alt-click or the Ping button while looking around, or a long press on a phone: a ripple shows there, and Go to takes you to it. Your Visitors list shows who follows and, for those who switched Follow off, the page and heading they are at, and Ask everyone to follow offers them a one-click Follow without forcing it. Anyone can hide their own pointer or everyone else\'s. Names and pointers are drawn above the page, never inside it, so the page\'s own scripts cannot see who is there, a Demo never records them, and the relay passes them sealed to your device alone.',
-  },
-  {
-    q: 'Can I keep a Presentation and show it again later?',
-    a: 'Yes, as a Demo. When you stop a Presentation, save it as a Demo: an Artifact of its own that replays on the dashboard with play, pause, a timeline and its Chapters to jump to, carrying the Annotations and the Comments made while you presented. Share it through a Public link like any Version, and its visitors watch it on their own, with no Presentation running. A Demo is silent. It carries the files of the page it presented, so it still plays after that page is deleted, and it fits the limits of any Version, 50 MB: while you present, the dashboard shows how much the recording uses and warns at 80%, and at the limit the recording stops while the Presentation goes on.',
+    a: 'In Imprint, as Artifacts. A web page, a report, a Mermaid diagram, an SVG, a picture or a design mockup an agent makes for you to look at lands on the dashboard\'s Artifacts page, with every Version and its note, in a sandbox that cannot read the dashboard or your memory, and on your paired devices. Pin a Comment to any spot and the agent that made it hears of it; share one Version through an end-to-end encrypted Public link for up to 7 days, present it live to everyone who opens the link, and save the Presentation as a Demo that replays.',
+    link: { href: '/artifacts-and-presentations/#questions', text: 'More questions about Artifacts and Presentations' },
   },
   {
     q: 'Can I share memory across my machines or with my team?',
@@ -124,6 +109,7 @@ const faqs = [
           </summary>
           <div class="px-5 pb-5 text-[color:var(--color-text-muted)] leading-relaxed">
             {item.a.split('`').map((part, i) => (i % 2 ? <code class="cmd">{part}</code> : part))}
+            {item.link && <> <a class="underline underline-offset-2 hover:text-ink" href={item.link.href}>{item.link.text}</a>.</>}
           </div>
         </details>
       ))}

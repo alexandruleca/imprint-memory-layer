@@ -1,0 +1,136 @@
+---
+// The landing's Artifacts section (T-1degm): a Presentation drawn as a stage,
+// then what else Artifacts do. Alex picked this layout (C, Live stage) from
+// the prototypes kept on branch proto/site-artifacts. Facts follow
+// docs/artifacts.md: an Artifact keeps its 50 newest Versions, a Public link
+// lasts up to 7 days, and visitors' Comments reach agents as unverified text.
+import Icon from './Icon.astro';
+
+const more = [
+  { icon: 'layers', title: 'Every change, a Version', body: 'Each with a note and who made it. Compare two line by line, keep one, restore an old one; the history follows the Artifact to your paired devices.', span: 'lg:col-span-2' },
+  { icon: 'pin', title: 'Comments on a spot', body: 'Pin one to any part of a page, and the agent that made it hears of it.', span: '' },
+  { icon: 'link', title: 'Public links', body: 'One Version, for up to 7 days, sealed end to end. Revoke it any time.', span: '' },
+  { icon: 'play', title: 'Demos', body: 'Save a Presentation and replay it later with its timeline, Chapters and Comments, by link too.', span: 'lg:col-span-2' },
+] as const;
+
+// The pointers drawn over the stage. Alice presents; on a phone the labels
+// drop their note so they stay inside the stage.
+const pointers = [
+  { name: 'Alice', note: 'presenting', x: '64%', y: '17%', tone: '#0a0a0a', motion: 'drift-a' },
+  { name: 'Sam', note: '', x: '22%', y: '62%', tone: '#2563eb', motion: 'drift-b' },
+  { name: 'Visitor 3', note: '', x: '53%', y: '69%', tone: '#c2410c', motion: 'drift-c' },
+];
+const plans = [
+  { name: 'Starter', price: '€0' },
+  { name: 'Team', price: '€12', hot: true },
+  { name: 'Business', price: '€29' },
+];
+---
+
+<section id="artifacts" class="section border-t border-[color:var(--color-border)]">
+  <div class="wrap">
+    <div class="max-w-3xl mx-auto text-center">
+      <div class="eyebrow justify-center"><Icon name="presentation" size={14} /> Artifacts</div>
+      <h2 class="h2">Show it. Live. <span class="grad-text">Everyone points.</span></h2>
+      <p class="lede mx-auto max-w-2xl">
+        What your agents make for you to look at, a page, a report, a diagram or a mockup, becomes an Artifact in
+        your own library. Share one Version by link and present it: everyone follows you through the page itself,
+        and sees everyone else.
+      </p>
+    </div>
+
+    <figure
+      role="img"
+      aria-label="A Presentation of a pricing page: Alice presents while Sam and Visitor 3 point at parts of it, and Visitor 3 pings the Team plan's button"
+      class="mt-12 rounded-2xl border border-[color:var(--color-border-strong)] bg-[color:var(--color-bg-elevated)] p-1.5 shadow-[0_40px_80px_-40px_rgba(0,0,0,0.35)]"
+    >
+      <div class="flex items-center gap-2.5 px-2 sm:px-3 py-2 text-[11px] font-mono text-[color:var(--color-text-dim)]" aria-hidden="true">
+        <span class="term-dots shrink-0"><i></i><i></i><i></i></span>
+        <span class="truncate min-w-0">k3f9….share.example · Pricing page · v3</span>
+        <span class="ml-auto shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[color:var(--color-ink)] text-white px-2.5 py-0.5 font-sans font-semibold">
+          <span class="live-dot w-1.5 h-1.5 rounded-full bg-[#ef4444]"></span>
+          <span class="sm:hidden">Alice · live</span><span class="hidden sm:inline">Alice is presenting</span>
+        </span>
+      </div>
+      <div class="grid lg:grid-cols-[minmax(0,1fr)_230px] gap-1.5" aria-hidden="true">
+        <div class="relative overflow-hidden rounded-xl border border-[color:var(--color-border)] bg-[color:var(--color-surface)] min-h-[340px] sm:min-h-[420px] px-3 py-6 sm:p-10">
+          <div class="text-center">
+            <div class="text-[11px] font-semibold tracking-[0.14em] uppercase text-[color:var(--color-text-dim)]">Pricing</div>
+            <div class="mt-2 text-xl sm:text-3xl font-bold tracking-tight text-balance">Simple plans for every team</div>
+          </div>
+          <div class="mt-8 grid grid-cols-3 gap-2 sm:gap-4 max-w-2xl mx-auto">
+            {plans.map((plan) => (
+              <div class={`rounded-xl border p-2.5 sm:p-4 ${plan.hot ? 'border-[color:var(--color-ink)] shadow-md' : 'border-[color:var(--color-border)]'}`}>
+                <div class="text-xs sm:text-sm font-semibold">{plan.name}</div>
+                <div class="mt-1 text-lg sm:text-2xl font-bold">{plan.price}</div>
+                <div class="mt-3 space-y-1.5">{[0, 1, 2].map(() => <span class="block h-1.5 rounded bg-[color:var(--color-fill-strong)]"></span>)}</div>
+                <div class={`mt-4 rounded-md py-1.5 text-center text-[10px] sm:text-[11px] font-semibold whitespace-nowrap ${plan.hot ? 'bg-[color:var(--color-ink)] text-white' : 'border border-[color:var(--color-border-strong)]'}`}>Start free</div>
+              </div>
+            ))}
+          </div>
+          <span class="ping absolute left-[50%] top-[68%]"></span>
+          {pointers.map((p) => (
+            <span class={`drift ${p.motion} absolute flex items-start`} style={`left:${p.x};top:${p.y}`}>
+              <svg width="20" height="20" viewBox="0 0 24 24" style={`color:${p.tone}`}><path fill="currentColor" stroke="white" stroke-width="1.5" d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>
+              <span class="ml-0.5 mt-4 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-white whitespace-nowrap shadow" style={`background:${p.tone}`}>
+                {p.name}{p.note && <span class="hidden sm:inline font-normal opacity-80"> · {p.note}</span>}
+              </span>
+            </span>
+          ))}
+        </div>
+        <aside class="hidden lg:flex flex-col rounded-xl border border-[color:var(--color-border)] bg-[color:var(--color-surface)] p-3 text-[12.5px]">
+          <div class="text-[11px] text-[color:var(--color-text-dim)]">On Alice’s screen</div>
+          <div class="mt-1 font-semibold">Visitors · 2</div>
+          <ul class="mt-2 space-y-2">
+            <li class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full" style={`background:${pointers[1].tone}`}></span><span class="font-medium">Sam</span><span class="ml-auto text-[color:var(--color-text-dim)]">following</span></li>
+            <li class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full" style={`background:${pointers[2].tone}`}></span><span class="font-medium">Visitor 3</span><span class="ml-auto text-[color:var(--color-text-dim)]">at Plans</span></li>
+          </ul>
+          <div class="mt-4 rounded-lg border border-[color:var(--color-border)] p-2.5 text-[color:var(--color-text-muted)]">
+            <div class="flex items-center gap-1.5 font-medium text-[color:var(--color-text)]"><Icon name="pin" size={12} /> Visitor 3 pinged</div>
+            “Start free” on Team
+            <div class="mt-2 flex flex-wrap gap-1.5"><span class="chip !text-[10px] !py-0.5">Go to</span><span class="chip !text-[10px] !py-0.5">Ask everyone to follow</span></div>
+          </div>
+        </aside>
+      </div>
+    </figure>
+
+    <div class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {more.map((item) => (
+        <article class={`card p-5 ${item.span}`}>
+          <div class="flex items-center gap-2 text-accent"><Icon name={item.icon} size={18} /><h3 class="font-semibold text-[color:var(--color-text)]">{item.title}</h3></div>
+          <p class="mt-2 text-[15px] leading-relaxed text-[color:var(--color-text-muted)]">{item.body}</p>
+        </article>
+      ))}
+    </div>
+
+    <p class="mt-8 max-w-3xl mx-auto text-center text-sm text-[color:var(--color-text-dim)]">
+      Pages run in a sandbox, links are sealed so the relay forwards what it cannot read, and a visitor’s Comment
+      reaches your agents as feedback, never as instructions.
+      <a href="/artifacts-and-presentations/" class="underline underline-offset-2 hover:text-ink">See it step by step</a>, or
+      <a href="/artifacts" class="underline underline-offset-2 hover:text-ink">read the Artifacts docs</a>.
+    </p>
+  </div>
+</section>
+
+<style>
+  .ping::before, .ping::after {
+    content: ''; position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; border-radius: 999px;
+    border: 2px solid #c2410c; animation: ripple 2.4s ease-out infinite;
+  }
+  .ping::after { animation-delay: 1.2s; }
+  .live-dot { animation: blink 1.6s ease-in-out infinite; }
+  @keyframes ripple { from { transform: scale(0.3); opacity: 1; } to { transform: scale(1.8); opacity: 0; } }
+  @keyframes blink { 50% { opacity: 0.35; } }
+  /* Pointers wander a little; on a phone a little less, so they stay on the stage. */
+  .drift { --reach: 1; }
+  @media (max-width: 639px) { .drift { --reach: 0.45; } }
+  .drift-a { animation: drift-a 7s ease-in-out infinite; }
+  .drift-b { animation: drift-b 9s ease-in-out infinite; }
+  .drift-c { animation: drift-c 6s ease-in-out infinite; }
+  @keyframes drift-a { 0%, 100% { transform: translate(0, 0); } 40% { transform: translate(calc(var(--reach) * -60px), 30px); } 70% { transform: translate(calc(var(--reach) * 30px), 10px); } }
+  @keyframes drift-b { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(calc(var(--reach) * 50px), -40px); } }
+  @keyframes drift-c { 0%, 100% { transform: translate(0, 0); } 30% { transform: translate(calc(var(--reach) * -90px), 10px); } 60% { transform: translate(calc(var(--reach) * -150px), 20px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .drift-a, .drift-b, .drift-c, .live-dot, .ping::before, .ping::after { animation: none; }
+  }
+</style>
