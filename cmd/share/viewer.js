@@ -35,7 +35,7 @@
       'The device sharing it stopped answering, or the connection broke. Try again.'],
     decrypt: ['This page could not be decrypted',
       'The link may be incomplete or mistyped, or what arrived was altered on the way. Nothing of it was shown.'],
-    format: ['This page needs a newer viewer', 'It was shared by a newer release of Imprint than this relay serves.'],
+    format: ['This page needs a newer viewer', 'It was shared by a newer release of Istaryo than this relay serves.'],
     frame: ['The page could not start',
       'Your browser refused to run it in its own sandbox. Try a regular window or another browser.'],
   };
@@ -235,7 +235,7 @@
 
   function showHeader(header) {
     if (typeof header.title === 'string' && header.title) {
-      document.title = header.title.slice(0, 200) + ' · shared with Imprint';
+      document.title = header.title.slice(0, 200) + ' · shared with Istaryo';
     }
     if (typeof header.expires_at === 'number' && Number.isFinite(header.expires_at)) {
       const when = new Date(header.expires_at * 1000);

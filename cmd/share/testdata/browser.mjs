@@ -185,9 +185,9 @@ try {
     const color = await frame.$eval('h1', (el) => getComputedStyle(el).color);
     check('its stylesheet loaded', color === 'rgb(119, 170, 51)', color);
     const banner = await page.textContent('.banner');
-    check('the banner says who shared it and warns', /Shared by an Imprint user/.test(banner) &&
+    check('the banner says who shared it and warns', /Shared by an Istaryo user/.test(banner) &&
       /Don't enter passwords or personal details here/.test(banner) && /Available until/.test(banner), banner.replace(/\s+/g, ' ').trim());
-    check('the tab shows the title', (await page.title()) === 'Pricing plans — test vector · shared with Imprint', await page.title());
+    check('the tab shows the title', (await page.title()) === 'Pricing plans — test vector · shared with Istaryo', await page.title());
     const csp = entryHeaders[`${pageOrigin('page')}/index.html`]?.['content-security-policy'] || '';
     check('the entry carries the Artifact policy', csp.includes("connect-src 'self'") && csp.includes('https://cdn.jsdelivr.net') &&
       csp.includes(`frame-ancestors http://${links.page.id}.${host}`) && csp.includes('sandbox allow-scripts allow-same-origin'), csp);
@@ -227,7 +227,7 @@ try {
     check('the page gets no referrer', probe.referrer === '', JSON.stringify(probe.referrer));
     check('the page runs on its own origin under the worker', probe.origin === pageOrigin('probe') && probe.controlled === true, probe.origin);
     check('the page cannot replace itself with an error', (await page.$('.state')) === null && (await page.$('iframe')) !== null);
-    check('the banner is still there', /Shared by an Imprint user/.test(await page.textContent('.banner')));
+    check('the banner is still there', /Shared by an Istaryo user/.test(await page.textContent('.banner')));
     await page.screenshot({path: join(out, 'probe.png')});
     await page.close();
   }

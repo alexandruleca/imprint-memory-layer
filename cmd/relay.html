@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Imprint sync relay</title>
-<meta name="description" content="This server relays Imprint peer sync and Public links: it pairs machines and forwards end-to-end encrypted frames it cannot read.">
+<title>Istaryo sync relay</title>
+<meta name="description" content="This server relays Istaryo peer sync and Public links: it pairs machines and forwards end-to-end encrypted frames it cannot read.">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><style>.m path{stroke:%23fff}.m circle{fill:%23fff}@media (prefers-color-scheme:dark){.t{fill:%23fff}.m path{stroke:%230a0a0a}.m circle{fill:%230a0a0a}}</style><rect class='t' width='64' height='64' rx='14' fill='%230a0a0a'/><g class='m' transform='translate(32 32) scale(0.9) translate(-32 -32)'><path d='M3.1 56V37.85A28.9 28.9 0 0 1 60.9 37.85V38 M17.55 47V37.85A14.45 14.45 0 0 1 46.45 37.85V56 M32 53.4V56' fill='none' stroke-width='8.4' stroke-linecap='round'/><circle cx='32' cy='38.85' r='5.21'/></g></svg>">
 <style>
 /* Same tokens as the Imprint site (site/src/styles/global.css): true
@@ -284,10 +284,10 @@ footer nav a:first-child { padding-left: 0; }
 <header>
   <div class="wrap">
     <a class="brand" href="https://imprintmcp.alexandruleca.com/">
-      <svg viewBox="0 -50.23 272.03 63.23" role="img" aria-label="Imprint"><g transform="translate(0 -50.23) scale(0.92) translate(-2.48 -4.75)"><path d="M6.08 56V34.27A25.92 25.92 0 0 1 57.92 34.27V38 M19.04 47V34.27A12.96 12.96 0 0 1 44.96 34.27V56 M32 48.09V56" fill="none" stroke="currentColor" stroke-width="7.2" stroke-linecap="round"/><circle cx="32" cy="35.13" r="4.46" fill="currentColor"/></g><g transform="translate(69.07 0)"><path d="M3.25 -3.25V-32.75M15.95 -3.25V-22.35A10.4 10.4 0 0 1 36.75 -22.35V-3.25M36.75 -22.35A10.4 10.4 0 0 1 57.55 -22.35V-3.25M70.25 -32.75V9.75M70.25 -18A14.75 14.75 0 1 1 99.75 -18A14.75 14.75 0 1 1 70.25 -18M112.45 -3.25V-21.75A11 11 0 0 1 123.45 -32.75h3M137.91 -3.25V-32.75M150.61 -3.25V-20.55A12.2 12.2 0 0 1 175.01 -20.55V-3.25M189.71 -41.75V-11.25A8 8 0 0 0 197.71 -3.25h2M182.71 -32.75H200.71" fill="none" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/><g fill="currentColor"><circle cx="3.25" cy="-46.2" r="4.03"/><circle cx="137.91" cy="-46.2" r="4.03"/></g></g></svg>
+      <svg viewBox="0 -50.23 275.12 63.23" role="img" aria-label="Istaryo"><g transform="translate(0 -50.23) scale(0.92) translate(-2.48 -4.75)"><path d="M6.08 56V34.27A25.92 25.92 0 0 1 57.92 34.27V38 M19.04 47V34.27A12.96 12.96 0 0 1 44.96 34.27V56 M32 48.09V56" fill="none" stroke="currentColor" stroke-width="7.2" stroke-linecap="round"/><circle cx="32" cy="35.13" r="4.46" fill="currentColor"/></g><g transform="translate(69.07 0)"><path d="M3.25 -3.25V-32.75M33.91 -29.06A10 7.375 0 1 0 25.25 -18A10 7.375 0 1 1 16.59 -6.94M53.75 -41.75V-11.25A8 8 0 0 0 61.75 -3.25h2M46.75 -32.75H64.75M68.5 -18A14.75 14.75 0 1 1 98 -18A14.75 14.75 0 1 1 68.5 -18M98 -32.75V-3.25M110.7 -3.25V-21.75A11 11 0 0 1 121.7 -32.75h3M136.2 -32.75V-15.45A12.2 12.2 0 0 0 160.6 -15.45M160.6 -32.75V1.75A8 8 0 0 1 152.6 9.75h-2M173.3 -18A14.75 14.75 0 1 1 202.8 -18A14.75 14.75 0 1 1 173.3 -18" fill="none" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="3.25" cy="-46.2" r="4.03" fill="currentColor"/></g></svg>
       <span>Relay</span>
     </a>
-    <nav aria-label="Imprint">
+    <nav aria-label="Istaryo">
       <a class="wide" href="https://imprintmcp.alexandruleca.com/sync/">Sync docs</a>
       <a href="https://github.com/alexandruleca/imprint-memory-layer">GitHub</a>
     </nav>
@@ -297,15 +297,15 @@ footer nav a:first-child { padding-left: 0; }
 <main>
   <section class="hero">
     <div class="wrap">
-      <span class="chip"><i></i>Imprint sync relay</span>
+      <span class="chip"><i></i>Istaryo sync relay</span>
       <h1>Two machines meet here. <span class="grad">Their memories stay sealed.</span></h1>
       <p class="lede">
-        This server pairs two machines running Imprint and forwards the end-to-end encrypted frames between them.
-        Sync starts from the Imprint CLI or dashboard, not from this page.
+        This server pairs two machines running Istaryo and forwards the end-to-end encrypted frames between them.
+        Sync starts from the Istaryo CLI or dashboard, not from this page.
       </p>
       <div class="actions">
         <a class="btn btn-primary" href="https://imprintmcp.alexandruleca.com/">
-          What is Imprint
+          What is Istaryo
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
         </a>
         <a class="btn btn-ghost" href="https://imprintmcp.alexandruleca.com/sync-and-share/">How sync works</a>
@@ -366,7 +366,7 @@ footer nav a:first-child { padding-left: 0; }
       <p class="public">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
         <strong>Public links, Presentations and Demos.</strong>
-        If its operator turns them on, it also carries pages shared from Imprint, viewed, presented live or replayed, sealed with a key it never gets: it sees only ciphertext and keeps none of it.
+        If its operator turns them on, it also carries pages shared from Istaryo, viewed, presented live or replayed, sealed with a key it never gets: it sees only ciphertext and keeps none of it.
       </p>
     </div>
   </section>
@@ -376,7 +376,7 @@ footer nav a:first-child { padding-left: 0; }
   <div class="wrap">
     <p>Run your own: <code class="long">docker run -d -p 8430:8430 ghcr.io/alexandruleca/imprint-relay</code></p>
     <nav aria-label="More">
-      <a href="https://imprintmcp.alexandruleca.com/">Imprint</a>
+      <a href="https://imprintmcp.alexandruleca.com/">Istaryo</a>
       <a href="https://imprintmcp.alexandruleca.com/docker/">Self-hosting</a>
       <a href="https://github.com/alexandruleca/imprint-memory-layer">GitHub</a>
     </nav>

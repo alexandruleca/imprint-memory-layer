@@ -51,7 +51,9 @@ sequenceDiagram
     Note over A,B: a request outside the grant gets 403 and ends the session<br/>a frame that fails authentication ends the session, nothing from it is stored
 ```
 
-The public relay at `wss://sync.alexandruleca.com` is the default. Pass `--relay` to use your own. Each room pairs one provider and one consumer. Frames sent before the other peer joins are delivered first and in order, so paired devices can reconnect in either order. Relays before v0.20.1 dropped those frames: when the consumer joined first, its key exchange was lost and automatic sync failed with "The other machine did not answer the key exchange" until one side's timing changed.
+The public relay at `wss://sync.quentistaryo.com` is the default. Pass `--relay` to use your own.
+It answered at `sync.alexandruleca.com` and `imprint.alexandruleca.com` before; a pairing saved with either host, a `--relay` or code that names one and a `share.token` set for one all mean `sync.quentistaryo.com` now, so paired devices keep syncing without pairing again.
+Each room pairs one provider and one consumer. Frames sent before the other peer joins are delivered first and in order, so paired devices can reconnect in either order. Relays before v0.20.1 dropped those frames: when the consumer joined first, its key exchange was lost and automatic sync failed with "The other machine did not answer the key exchange" until one side's timing changed.
 
 Each relay process accepts up to 128 rooms and 256 WebSocket connections, at most 64 of them from one client address.
 Behind a reverse proxy every connection comes from the proxy's address, so without more, the proxy's clients share one address's limits: 64 connections and 4 MiB of waiting data for all of them.
@@ -84,6 +86,7 @@ The relay still remembers which device announced the link, so removing the id br
 The relay reads the file again when it changes, at each `/bundle` request and every 10 seconds, once it has not changed for 2 seconds (a list rewritten in place is empty for a moment, and reading it then would lift every takedown); a malformed line is logged by its line number and skipped, a file that cannot be read keeps the ids last read, and one that cannot be read at start stops the relay.
 The share host takes the form devices accept: a DNS name of at least two labels, or `localhost`, with an optional port; links use `http` only under `localhost`, where browsers treat plain HTTP as secure.
 It needs wildcard DNS and a wildcard TLS certificate for `*.<share host>`.
+Under the share host only a link id's two names, `<id>` and `<id>-p`, are a link's; the share host itself and every other name under it, such as `sync.<share host>`, are the relay's own, with its page, `/health` and the sync rooms, so one domain can carry both.
 Make the share host a domain of its own, such as `examplelinks.net`, used for nothing else and never a subdomain of a site with other uses, and list it on the [Public Suffix List](https://publicsuffix.org/submit/): each link's page runs its own scripts with its own origin, and until the list names the share host, a page can set a cookie for the whole domain that every other link's pages, and the relay's own page, then receive.
 A domain apart from the relay's also keeps a blocklist entry for one shared page from reaching sync.
 Every share response carries `Cache-Control: no-store, no-transform`, so a CDN in front of the share host, such as Cloudflare's proxy, keeps nothing and leaves the viewer's scripts, which its policy pins, as they are.
@@ -421,7 +424,7 @@ The colleague can read `team` but cannot write to it, and nothing outside `team`
 
 | Form | Example | Meaning |
 |------|---------|---------|
-| _(omit `--relay`)_ | `imprint sync serve` | Use default `wss://sync.alexandruleca.com` |
+| _(omit `--relay`)_ | `imprint sync serve` | Use default `wss://sync.quentistaryo.com` |
 | Bare host | `--relay sync.example.com` | Auto-pick scheme (`wss` unless localhost/127.*) |
 | Explicit WSS | `--relay wss://sync.example.com` | Force `wss://` |
 | Plain WS | `--relay ws://localhost:8430` | Force `ws://` (useful for local testing) |

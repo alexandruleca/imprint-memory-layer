@@ -561,6 +561,20 @@ class ShareTokenTests(LinksTestCase):
                 config_schema.set_value('share.token', f'sync.example.com/{TOKEN}')
                 self.assertEqual(links.token_for(sync_ws.Relay('wss', host), 'token'), given)
 
+    def test_a_token_set_for_a_host_the_default_relay_moved_from_goes_to_it_where_it_is_now(self):
+        """The default relay moved to sync.quentistaryo.com: a token its
+        operator gave for an earlier host is the default relay's, as pairings
+        saved with that host are."""
+        moved = sync_ws.parse_relay('wss://sync.alexandruleca.com')
+        for old in ('sync.alexandruleca.com', 'imprint.alexandruleca.com', 'Sync.Alexandruleca.com'):
+            with self.subTest(old=old):
+                config_schema.set_value('share.token', f'{old}/{TOKEN}')
+                self.assertEqual(links.token_for(moved, 'token'), TOKEN)
+                self.assertEqual(links.token_for(sync_ws.Relay('wss', 'sync.quentistaryo.com'), 'token'), TOKEN)
+                self.assertEqual(links.token_for(sync_ws.Relay('wss', 'sync.example.com'), 'token'), '')
+        config_schema.set_value('share.token', f'sync.alexandruleca.com.evil/{TOKEN}')
+        self.assertEqual(links.token_for(sync_ws.Relay('wss', 'sync.quentistaryo.com'), 'token'), '')
+
     def test_an_unprotected_relay_never_gets_the_token(self):
         plain = self.serve({'ok': True, 'public_links': HOST, 'public_links_access': 'token'})  # ws://127.0.0.1
         config_schema.set_value('share.token', f'{plain.host}/{TOKEN}')

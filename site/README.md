@@ -61,7 +61,7 @@ The [privacy policy](src/pages/privacy.astro) describes these events and cookies
 
 Every event also carries `placement`: the id of the nearest `section[id]`, or the nearest `header`, `footer`, `nav`, `aside` or `main`. To give an element its own event, add `data-track="<event>"` and `data-track-<param>` attributes; `data-track-ignore` on an element or an ancestor sends nothing. `link_text`, `link_url`, `file_name`, `file_extension` and `outbound` fill GA's built-in dimensions; register `placement`, `command`, `tab_group`, `tab`, `label`, `option` and `version` as event-scoped custom dimensions to report on them.
 
-The landing page's Sync section shows the public relay's live status (`src/components/RelayStatus.astro`): the browser reads `https://sync.alexandruleca.com/health` on load and every 30 seconds while the tab is visible, and links to the relay in a new tab.
+The landing page's Sync section shows the public relay's live status (`src/components/RelayStatus.astro`): the browser reads `https://sync.quentistaryo.com/health` on load and every 30 seconds while the tab is visible, and links to the relay in a new tab.
 
 ## Build
 

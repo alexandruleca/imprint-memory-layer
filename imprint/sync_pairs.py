@@ -33,8 +33,21 @@ def _database():
         conn.close()
 
 
+def _loaded(body):
+    """A stored pairing as it applies now: a relay saved at a host the default
+    relay has since moved from reads as the default relay where it is now
+    (sync_ws.MOVED_RELAY_HOSTS), so the pairing syncs and shows through it.
+    Nothing rewrites rows for it; a change to a pairing stores what it read."""
+    from . import sync_ws
+    record = json.loads(body)
+    if isinstance(record.get('relay'), str):
+        with contextlib.suppress(ValueError):  # one it cannot read fails where it is used, as before
+            record['relay'] = str(sync_ws.parse_relay(record['relay']))
+    return record
+
+
 def _all(conn):
-    return [json.loads(row[0]) for row in conn.execute('SELECT body FROM pairs ORDER BY id')]
+    return [_loaded(row[0]) for row in conn.execute('SELECT body FROM pairs ORDER BY id')]
 
 
 def pairs(*, public=False):
@@ -52,7 +65,7 @@ def get(pair_id):
         row = conn.execute('SELECT body FROM pairs WHERE id = ?', (pair_id,)).fetchone()
     if row is None:
         raise ValueError('Unknown pairing')
-    return json.loads(row[0])
+    return _loaded(row[0])
 
 
 def _put(conn, record):
@@ -90,7 +103,7 @@ def update(pair_id, **changes):
         row = conn.execute('SELECT body FROM pairs WHERE id = ?', (pair_id,)).fetchone()
         if row is None:
             raise ValueError('Unknown pairing')
-        record = json.loads(row[0])
+        record = _loaded(row[0])
         record.update(changes)
         _put(conn, record)
     return record
@@ -171,7 +184,7 @@ def set_lets_peer_answer(pair_id, allowed):
         row = conn.execute('SELECT body FROM pairs WHERE id = ?', (pair_id,)).fetchone()
         if row is None:
             raise ValueError('Unknown pairing')
-        record = json.loads(row[0])
+        record = _loaded(row[0])
         if record['state'] != 'active':
             raise ValueError('A forgotten device must be paired again with a new code')
         record['lets_peer_answer'] = allowed

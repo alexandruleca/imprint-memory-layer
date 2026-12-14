@@ -403,10 +403,13 @@ func (s *shareRelay) announcedLinks() []string {
 	return ids
 }
 
-// nameOf reads the Host header: share is whether it is under the share host,
-// valid whether it is a link's viewer or page name. The share host itself is
-// not under it and keeps the relay's own page. The port is not compared: a
-// proxy in front of the relay may pass it on or not.
+// nameOf reads the Host header: share is whether it is a link's name, one
+// label under the share host that is a link id, alone (the viewer) or with
+// -p (the page); valid whether the link's pages can use it. Every other name
+// is the relay's own and keeps its page, /health and the sync rooms: the
+// share host itself and any other name under it, such as sync.<share host>,
+// so one domain can carry the relay and its links. The port is not
+// compared: a proxy in front of the relay may pass it on or not.
 func (s *shareRelay) nameOf(host string) (name shareName, share, valid bool) {
 	if h, port, err := net.SplitHostPort(host); err == nil {
 		if !shareRequestPort.MatchString(port) {
@@ -420,13 +423,13 @@ func (s *shareRelay) nameOf(host string) (name shareName, share, valid bool) {
 	if !under {
 		return shareName{}, false, false
 	}
+	id, page := strings.CutSuffix(label, "-p")
+	if !shareIDPattern.MatchString(id) {
+		return shareName{}, false, false
+	}
 	// A trailing dot names another origin than the one the link's pages
 	// expect each other at.
 	if fqdn {
-		return shareName{}, true, false
-	}
-	id, page := strings.CutSuffix(label, "-p")
-	if !shareIDPattern.MatchString(id) {
 		return shareName{}, true, false
 	}
 	return shareName{id: id, page: page}, true, true
