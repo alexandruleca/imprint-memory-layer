@@ -37,6 +37,7 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
   app.whenReady = () => Promise.resolve();
   app.getPath = () => '/disposable-profile';
   app.focus = () => {};
+  app.setAboutPanelOptions = options => { calls.about = options; };
   if (platform === 'darwin') app.dock = { show() { calls.push('dock-show'); }, hide() { calls.push('dock-hide'); } };
   app.quit = () => {
     const e = { prevented: false, preventDefault() { this.prevented = true; } };
@@ -108,7 +109,7 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
     show() { calls.push(['notification', this.options.title, this.options.body]); calls.notification = this; }
   }
   const electron = {
-    app, BrowserWindow: Window, Tray, Notification, Menu: { buildFromTemplate: menu => menu },
+    app, BrowserWindow: Window, Tray, Notification, Menu: { buildFromTemplate: menu => menu, setApplicationMenu: menu => { calls.appMenu = menu; } },
     nativeImage: { createFromPath: () => ({ isEmpty: () => false, getSize: () => ({ width: 32, height: 32 }), resize: size => { calls.traySize = size; return { isEmpty: () => false }; } }) },
     shell: { openExternal(url) { calls.push(['open-external', url]); }, openPath() {} }, ipcMain,
     systemPreferences: { getMediaAccessStatus() { calls.push('media-status'); return mediaStatus; },
@@ -208,7 +209,7 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
     require: name => { assert.ok(name in modules, name); return modules[name]; },
     process: { argv: ['electron', ...packaged ? [] : ['main.js'], ...runtimeArgs], platform, env: {},
       kill: pid => { calls.push(['kill', pid]); if (pid === 4242 && !stubborn) daemonUp = false; },
-      execPath: '/opt/imprint/bin/imprint-ui.app/Contents/MacOS/Imprint' },
+      execPath: '/opt/imprint/bin/imprint-ui.app/Contents/MacOS/Istaryo' },
     __dirname, console: { warn() {}, error() {} }, setTimeout, clearTimeout, Promise, URL, Date,
     setInterval: tick => { intervals.add(tick); return tick; }, clearInterval: tick => intervals.delete(tick),
   });
@@ -312,7 +313,7 @@ test('a server that keeps answering after the stop is reported, not opened read-
   await settle();
   assert.equal(h.services.length, 0);
   assert.equal(h.calls.includes('dashboard'), false);
-  assert.match(await h.invoke('startup-state', h.windows[0]).message, /could not be stopped.*imprint ui stop/);
+  assert.match(await h.invoke('startup-state', h.windows[0]).message, /could not be stopped.*istaryo ui stop/);
 });
 
 test('development launch also retains the first runtime option', async () => {
@@ -341,7 +342,7 @@ test('takes over an independent server, and Quit stops the one it started', asyn
   await settle();
   assert.ok(h.calls.some(call => Array.isArray(call) && call.join(' ') === 'kill 4242'));
   assert.equal(h.services.length, 1);
-  h.calls.menu.find(item => item.label === 'Quit Imprint').click();
+  h.calls.menu.find(item => item.label === 'Quit Istaryo').click();
   await settle();
   assert.ok(h.calls.includes('quit'));
   assert.equal(h.services[0].stopped, true);
@@ -381,7 +382,25 @@ test('Echo stays off the taskbar like the launcher', async () => {
   assert.equal(h.windows[2].options.skipTaskbar, true);
   h.emit('win-close', dashboard);
   await settle();
-  assert.equal(h.windows.find(w => w.options.title === 'Imprint launcher').options.skipTaskbar, true);
+  assert.equal(h.windows.find(w => w.options.title === 'Istaryo launcher').options.skipTaskbar, true);
+});
+
+test('windows, the tray and the macOS menu bar say Istaryo', async () => {
+  const mac = harness();
+  await settle();
+  assert.equal(mac.windows[0].options.title, 'Istaryo');
+  assert.equal(mac.calls.tooltip, 'Istaryo');
+  assert.equal(mac.calls.menu.at(-1).label, 'Quit Istaryo');
+  // Electron's own app menu would say imprint-ui, the app's name (ADR 0434).
+  const [appMenu, ...menus] = mac.calls.appMenu;
+  assert.equal(appMenu.label, 'Istaryo');
+  assert.equal(JSON.stringify(appMenu.submenu.filter(item => item.label).map(item => [item.role, item.label])),
+    JSON.stringify([['about', 'About Istaryo'], ['hide', 'Hide Istaryo'], ['quit', 'Quit Istaryo']]));
+  assert.equal(menus.map(item => item.role).join(), 'fileMenu,editMenu,viewMenu,windowMenu');
+  assert.equal(JSON.stringify(mac.calls.about), JSON.stringify({ applicationName: 'Istaryo' }));
+  const linux = harness({ platform: 'linux' });
+  await settle();
+  assert.equal(linux.calls.appMenu, undefined);
 });
 
 test('the tray shows the running job: tooltip, first menu line and, on macOS, the percentage', async () => {
@@ -390,13 +409,13 @@ test('the tray shows the running job: tooltip, first menu line and, on macOS, th
   await settle();
   h.tick();
   const line = 'retag: llm tagging (340 of 1,200 memories, 28%)';
-  assert.equal(h.calls.tooltip, `Imprint · ${line}`);
+  assert.equal(h.calls.tooltip, `Istaryo · ${line}`);
   assert.equal(h.calls.menu[0].label, line);
   assert.equal(h.calls.menu[0].enabled, false);
   assert.equal(h.calls.title, ' 28%');
   record = null;
   h.tick();
-  assert.equal(h.calls.tooltip, 'Imprint');
+  assert.equal(h.calls.tooltip, 'Istaryo');
   assert.equal(h.calls.menu[0].label, 'Open Dashboard');
   assert.equal(h.calls.title, '');
 });
@@ -997,7 +1016,7 @@ test('quitting during a recording asks first, then stops it and quits once it is
   h.emit('recorder-state', dashboard, report('recording'));
   h.app.quit(); await settle();
   assert.deepEqual(h.calls.filter(call => call[0] === 'dialog'), [['dialog', 'Stop the recording and quit?']]);
-  assert.equal(h.calls.includes('quit'), false, 'Cancel keeps Imprint running');
+  assert.equal(h.calls.includes('quit'), false, 'Cancel keeps Istaryo running');
   h.app.quit(); await settle();
   assert.equal(JSON.stringify(commands), '[{"type":"stop"}]');
   assert.equal(h.calls.includes('quit'), false, 'waits for the last audio');
@@ -1025,7 +1044,7 @@ test('a chosen wake word listens from a hidden, unthrottled window, and the tray
   assert.equal(ear.options.skipTaskbar, true);
   assert.equal(h.invoke('voice-wake-state', dashboard).listening, true);
   assert.equal(dashboard.sent.filter(([name]) => name === 'wake-state').at(-1)[1].listening, true);
-  assert.equal(h.calls.tooltip, 'Imprint · Listening for “Hey Echo”');
+  assert.equal(h.calls.tooltip, 'Istaryo · Listening for “Hey Echo”');
   assert.deepEqual(plain(h.calls.menu.slice(0, 3).map(item => item.label)), ['Listening for “Hey Echo”', 'Pause listening for 1 hour', 'Turn off “Hey Echo”']);
   // Only the listener window's /wake page gets the microphone, and its consent step.
   const allowed = contents => new Promise(resolve => h.calls.request(contents, 'media', resolve, { mediaType: 'audio' }));
@@ -1078,7 +1097,7 @@ test('listening stops for recordings, Echo conversations, lock, sleep and a paus
   h.emit('wake-control', dashboard, 'resume'); expect(true, 'resumed');
   h.emit('wake-control', dashboard, 'off'); expect(false, 'off');
   assert.equal(wakeWrites(h).at(-1).enabled, false);
-  assert.equal(h.calls.tooltip, 'Imprint');
+  assert.equal(h.calls.tooltip, 'Istaryo');
 });
 
 test('on battery it keeps listening unless the user chose to pause there, and tells the listener', async () => {
@@ -1139,7 +1158,7 @@ test('a refused microphone waits for the user; only a voice page turns listening
   const h = harness({ alreadyUp: true }); await settle();
   const dashboard = h.windows[1];
   assert.equal(listener(h), undefined, 'off by default');
-  assert.equal(h.calls.tooltip, 'Imprint');
+  assert.equal(h.calls.tooltip, 'Istaryo');
   dashboard.url = `${ORIGIN}/chat/`;
   assert.equal(await h.invoke('voice-wake-set', dashboard, { enabled: true }), null);
   h.emit('wake-control', dashboard, 'resume'); assert.equal(listener(h), undefined, 'controls cannot turn it on');
@@ -1223,7 +1242,7 @@ test('the tray opens the Agents window once, on Live, where the size and place i
   const agents = h.windows.at(-1);
   assert.equal(h.windows.length, count + 1);
   assert.equal(agents.url, `${ORIGIN}/agents/?window=agents#live`);
-  assert.equal(agents.options.title, 'Imprint · Agents');
+  assert.equal(agents.options.title, 'Istaryo · Agents');
   assert.deepEqual([agents.options.x, agents.options.y, agents.options.width, agents.options.height], [40, 30, 900, 700]);
   assert.equal(agents.visible, true);
   agents.minimize(); agents.focused = false;
@@ -1407,11 +1426,11 @@ test('the orb, its Agents action and the tray count the agents waiting for you; 
   const dashboard = h.windows[1];
   const notes = () => h.calls.filter(call => call[0] === 'notification');
   const poll = async () => { h.tick(); await settle(); };
-  assert.equal(h.calls.tooltip, 'Imprint');
+  assert.equal(h.calls.tooltip, 'Istaryo');
   // Already waiting when the app starts: counted, not told.
   agents = [{ id: 'a1', name: 'quill', client: 'claude-code', project: 'shop', task: { id: 'T-aaaa1', title: 'Fix the total' }, since: 100 }];
   await poll();
-  assert.equal(h.calls.tooltip, 'Imprint · 1 agent waiting for you');
+  assert.equal(h.calls.tooltip, 'Istaryo · 1 agent waiting for you');
   assert.equal(h.calls.menu.find(item => item.label.startsWith('Open Agents')).label, 'Open Agents (1 waiting)');
   // The first poll ran at start with none waiting, so this one is new: told once.
   assert.deepEqual(notes(), [['notification', 'quill is waiting for you', 'T-aaaa1 · Fix the total']]);
@@ -1420,7 +1439,7 @@ test('the orb, its Agents action and the tray count the agents waiting for you; 
   // A malformed agent is left out; a new one is told.
   agents = [...agents, { id: '../x', name: 'bad' }, { id: 'b2', name: '', client: 'codex', project: 'site', task: null, since: 200 }];
   await poll();
-  assert.equal(h.calls.tooltip, 'Imprint · 2 agents waiting for you');
+  assert.equal(h.calls.tooltip, 'Istaryo · 2 agents waiting for you');
   assert.deepEqual(notes().at(-1), ['notification', 'codex is waiting for you', 'site']);
   h.calls.notification.emit('click'); await settle();
   assert.equal(h.windows.at(-1).url, `${ORIGIN}/agents/?window=agents#live`);
@@ -1430,7 +1449,7 @@ test('the orb, its Agents action and the tray count the agents waiting for you; 
   assert.equal((await h.invoke('launcher-state', orb)).waiting, 2);
   agents = [];
   await poll();
-  assert.equal(h.calls.tooltip, 'Imprint');
+  assert.equal(h.calls.tooltip, 'Istaryo');
 });
 
 test('the Needs-you rows beyond the waiting agents count too, and the count opens the list on the Board (ADR 0241)', async () => {
@@ -1442,7 +1461,7 @@ test('the Needs-you rows beyond the waiting agents count too, and the count open
   agents = [{ id: 'a1', name: 'quill', client: 'claude-code', project: 'shop', task: null, since: 100 }];
   rows = 2;  // the server counts an agent asking for an answer once: in agents, not in rows
   await poll();
-  assert.equal(h.calls.tooltip, 'Imprint · 3 things need you');
+  assert.equal(h.calls.tooltip, 'Istaryo · 3 things need you');
   const entry = h.calls.menu.find(item => item.label.startsWith('Open Agents'));
   assert.equal(entry.label, 'Open Agents (3 need you)');
   entry.click(); await settle();
@@ -1454,7 +1473,7 @@ test('the Needs-you rows beyond the waiting agents count too, and the count open
   // Malformed counts are read as none.
   rows = -4;
   await poll();
-  assert.equal(h.calls.tooltip, 'Imprint · 1 agent waiting for you');
+  assert.equal(h.calls.tooltip, 'Istaryo · 1 agent waiting for you');
 });
 
 test('an agent asking a question, alone on the Needs-you list, counts once and its count opens the list (ADR 0248)', async () => {
@@ -1467,7 +1486,7 @@ test('an agent asking a question, alone on the Needs-you list, counts once and i
   agents = [{ id: 'a1', name: 'grimforge', client: 'claude-code', project: 'shop', task: null, since: 100 }];
   listed = 1;  // its question is the list's one entry, left out of needs_you so that it counts once
   await poll();
-  assert.equal(h.calls.tooltip, 'Imprint · 1 agent waiting for you');
+  assert.equal(h.calls.tooltip, 'Istaryo · 1 agent waiting for you');
   assert.equal(h.calls.menu.find(item => item.label.startsWith('Open Agents')).label, 'Open Agents (1 waiting)');
   let window = await open();
   assert.equal(window.url, `${ORIGIN}/agents/?window=agents#needs-you`);
@@ -1490,7 +1509,7 @@ test('with the notification setting off, the default, waiting agents are counted
   const h = harness({ alreadyUp: true, waiting: () => ({ count: agents.length, agents }) }); await settle();
   agents = [{ id: 'a1', name: 'quill', client: 'claude-code', project: 'shop', task: null, since: 100 }];
   h.tick(); await settle();
-  assert.equal(h.calls.tooltip, 'Imprint · 1 agent waiting for you');
+  assert.equal(h.calls.tooltip, 'Istaryo · 1 agent waiting for you');
   assert.deepEqual(h.calls.filter(call => call[0] === 'notification'), []);
 });
 

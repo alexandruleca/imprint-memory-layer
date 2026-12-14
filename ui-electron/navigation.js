@@ -4,7 +4,7 @@ function dashboardURL(value) {
   const url = new URL(value);
   if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
       || url.username || url.password) {
-    throw new Error('The Imprint dashboard URL must use HTTP on loopback.');
+    throw new Error('The Istaryo dashboard URL must use HTTP on loopback.');
   }
   return url;
 }

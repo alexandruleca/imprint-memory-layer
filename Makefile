@@ -134,8 +134,8 @@ ui-dist-mac: $(UI_DIR)/node_modules
 	cd $(UI_DIR) && npx electron-builder --mac dir --arm64 --publish never
 	@mkdir -p build/electron
 	@rm -rf build/electron/imprint-ui.app
-	@test -d dist/electron/mac-arm64/Imprint.app
-	@cp -R dist/electron/mac-arm64/Imprint.app build/electron/imprint-ui.app
+	@test -d dist/electron/mac-arm64/Istaryo.app
+	@cp -R dist/electron/mac-arm64/Istaryo.app build/electron/imprint-ui.app
 	@echo "[+] build/electron/imprint-ui.app"
 
 ui-dist-win: $(UI_DIR)/node_modules

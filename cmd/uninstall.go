@@ -32,8 +32,8 @@ func Uninstall(args []string) {
 	project := platform.FindProjectDir()
 	data := platform.DataDir(project)
 	profile := platform.DesktopProfileDir()
-	output.Header("Uninstalling Imprint")
-	fmt.Println("  Disconnect managed clients, stop every Imprint process and remove this installation's runtime.")
+	output.Header("Uninstalling Istaryo")
+	fmt.Println("  Disconnect managed clients, stop every Istaryo process and remove this installation's runtime.")
 	if keepData {
 		fmt.Println("  Memories preserved at " + data)
 	} else {

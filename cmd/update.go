@@ -44,8 +44,9 @@ const (
 	// installWindowsSetup: the Inno Setup installer. Run the new setup.exe,
 	// which closes the app, replaces its files and reopens it.
 	installWindowsSetup installKind = "windows-setup"
-	// installMacPkg: the root-owned /Applications/Imprint.app. Open the new
-	// .pkg so Installer asks for permission.
+	// installMacPkg: the root-owned /Applications/Istaryo.app, or the
+	// Imprint.app of a release before the rename. Open the new .pkg so
+	// Installer asks for permission.
 	installMacPkg installKind = "macos-pkg"
 )
 
@@ -323,7 +324,7 @@ func updateWithWindowsSetup(inst installation, target *release.Release, currentV
 	if !spawnDetached(installer, args) {
 		output.Fail("Could not start the installer: " + installer)
 	}
-	output.Success("Installer started: it updates Imprint to " + target.TagName + " and restarts the dashboard.")
+	output.Success("Installer started: it updates Istaryo to " + target.TagName + " and restarts the dashboard.")
 	output.Info("Installer log: " + logPath)
 }
 
@@ -356,10 +357,25 @@ func updateWithMacPkg(inst installation, target *release.Release, currentVersion
 		output.Fail("Could not open the installer: " + err.Error())
 	}
 
-	binPath := filepath.Join(inst.dir, "bin", "imprint")
+	binPath := installedPkgBinary(inst.dir)
 	if err := finishMacPkgUpdate(systemCommands, binPath, target.TagName, lock.Release); err != nil {
 		output.Fail(err.Error())
 	}
+}
+
+// installedPkgBinary is the binary the macOS package installed for the
+// installation in dir. The package installs Istaryo.app (ADR 0434): when dir
+// is inside an Imprint.app, the bundle a release before the rename installed,
+// the new binary is in the Istaryo.app beside it once that exists.
+func installedPkgBinary(dir string) string {
+	bundle := filepath.Dir(filepath.Dir(filepath.Dir(dir)))
+	if filepath.Base(bundle) == legacyMacAppName {
+		renamed := filepath.Join(filepath.Dir(bundle), macAppName, "Contents", "Resources", "imprint", "bin", "imprint")
+		if platform.FileExists(renamed) {
+			return renamed
+		}
+	}
+	return filepath.Join(dir, "bin", "imprint")
 }
 
 // commands runs programs for the update steps that tests replace.
@@ -386,7 +402,7 @@ func finishMacPkgUpdate(cmds commands, binPath, tag string, releaseLock func()) 
 	releaseLock()
 	output.Info("Running setup with the new binary...")
 	if err := cmds.run(binPath, "setup", "--non-interactive"); err != nil {
-		return fmt.Errorf("setup of %s failed: %v — run `istaryo setup`, or quit and reopen Imprint, which runs it", tag, err)
+		return fmt.Errorf("setup of %s failed: %v — run `istaryo setup`, or quit and reopen Istaryo, which runs it", tag, err)
 	}
 	output.Success("Updated to " + tag)
 	restartUI(cmds, binPath)
@@ -424,7 +440,7 @@ func downloadVerified(target *release.Release, asset *release.ReleaseAsset, dir 
 func restartUI(cmds commands, binPath string) {
 	output.Info("Restarting the dashboard server...")
 	if err := cmds.run(binPath, "ui", "restart"); err != nil {
-		output.Warn("Dashboard restart failed: " + err.Error() + " — close and reopen Imprint")
+		output.Warn("Dashboard restart failed: " + err.Error() + " — close and reopen Istaryo")
 	}
 }
 
@@ -495,11 +511,11 @@ Usage:
   istaryo update --check --json    # the same as JSON, for the dashboard
   istaryo update -y | --yes        # skip confirmation prompt
 
-How it installs depends on how Imprint was installed:
+How it installs depends on how Istaryo was installed:
   install.sh / install.ps1   replace the install tree, re-run setup and
                              restart a running dashboard server
   Windows installer          run the new setup.exe silently; it restarts a
-                             running dashboard server and reopens Imprint
+                             running dashboard server and reopens Istaryo
   macOS .pkg                 open the new .pkg in Installer, then restart a
                              running dashboard server
 
@@ -542,7 +558,7 @@ func unsupportedPlatform(goos, goarch string, translated func() bool) error {
 		return errors.New("this is the Intel build running under Rosetta, and Intel Macs are no longer supported: " +
 			"install the Apple silicon build from https://github.com/" + release.Repo + "/releases (your data is kept)")
 	}
-	return errors.New("Intel Macs are no longer supported: Imprint runs on Apple silicon Macs, Linux and Windows")
+	return errors.New("Intel Macs are no longer supported: Istaryo runs on Apple silicon Macs, Linux and Windows")
 }
 
 // rosettaTranslated reports whether this process runs under Rosetta 2.
@@ -553,7 +569,8 @@ func rosettaTranslated() bool {
 
 // installKindOf tells an installer-managed tree from an install.sh /
 // install.ps1 one. Inno Setup leaves its uninstaller in the install
-// directory; the macOS .pkg installs into the app bundle.
+// directory; the macOS .pkg installs into the app bundle, Istaryo.app or,
+// before the rename, Imprint.app.
 func installKindOf(dir, goos string) installKind {
 	switch {
 	case goos == "windows" && platform.FileExists(filepath.Join(dir, "unins000.exe")):

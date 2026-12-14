@@ -1,4 +1,4 @@
-; Inno Setup 6 script for the Imprint installer.
+; Inno Setup 6 script for the Istaryo installer.
 ;
 ; Build locally:
 ;   iscc installers\windows\imprint.iss /DImprintVersion=0.6.4 ^
@@ -15,9 +15,12 @@
   #define ImprintSource "..\..\dist\imprint-windows-amd64"
 #endif
 
-#define AppName        "Imprint"
+#define AppName        "Istaryo"
+; The product before the rename (ADR 0430): the install folder keeps its
+; name, and updates remove the shortcuts that release made (ADR 0434).
+#define LegacyAppName  "Imprint"
 #define AppPublisher   "Alexandru Leca"
-#define AppURL         "https://imprintmcp.alexandruleca.com"
+#define AppURL         "https://istaryo.com"
 #define AppExeName     "imprint.exe"
 #define AppMutex       "ImprintLauncherSingleton"
 
@@ -39,9 +42,13 @@ AppPublisher={#AppPublisher}
 AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}
 AppUpdatesURL={#AppURL}/download
-DefaultDirName={localappdata}\Programs\{#AppName}
+; The same AppId updates an installation in place; the folder stays
+; Programs\Imprint, which the WSL bridge and installed clients name.
+DefaultDirName={localappdata}\Programs\{#LegacyAppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
+; An update would otherwise keep the Start menu folder Imprint.
+UsePreviousGroup=no
 DisableDirPage=auto
 PrivilegesRequired=lowest
 OutputBaseFilename=imprint-windows-amd64-setup
@@ -65,7 +72,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon";  Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "addtopath";    Description: "Add Imprint to the user PATH"; GroupDescription: "Integration:"; Flags: unchecked
+Name: "addtopath";    Description: "Add Istaryo to the user PATH"; GroupDescription: "Integration:"; Flags: unchecked
 
 [Files]
 ; Ship the whole release tree. The launcher script + binaries + python sources
@@ -101,14 +108,14 @@ Name: "{userdesktop}\{#AppName}";     Filename: "powershell.exe"; Parameters: "-
 ; persisted profile on an update (ADR 0023).
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NonInteractive -File ""{app}\imprint-setup.ps1"" -InstallDir ""{app}"" {code:SilentProfileArgs}"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; Check: WizardSilent
 ; `imprint update` runs this installer with /RELAUNCH=1 and has closed
-; Imprint; reopen it once the update is provisioned.
+; Istaryo; reopen it once the update is provisioned.
 Filename: "powershell.exe"; \
     Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\imprint-launcher.ps1"""; \
     WorkingDir: "{app}"; \
     Flags: nowait runhidden; Check: WizardSilent and RelaunchRequested
-; Bootstrap now runs on the inline "Setting up Imprint" wizard page (SetupOutputPage.iss)
+; Bootstrap now runs on the inline "Setting up Istaryo" wizard page (SetupOutputPage.iss)
 ; so users see live output without a separate PowerShell window.
-; Offer to launch Imprint on install finish (unchecked in silent mode).
+; Offer to launch Istaryo on install finish (unchecked in silent mode).
 Filename: "powershell.exe"; \
     Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\imprint-launcher.ps1"""; \
     WorkingDir: "{app}"; \
@@ -190,6 +197,58 @@ begin
   Result := Pos(';' + Lowercase(Dir) + ';', ';' + Lowercase(ExistingPath) + ';') = 0;
 end;
 
+// The shortcuts a release before the rename made (ADR 0434): the Imprint
+// Start menu folder with Imprint, Repair Imprint and Uninstall Imprint, and
+// the desktop's Imprint. A shortcut is this installation's when it starts a
+// file in {app}: the launcher, the setup script or the uninstaller.
+function ShortcutOpensThisInstall(const Path: string): Boolean;
+var
+  Shell, Link: Variant;
+  App, Target: string;
+begin
+  Result := False;
+  if not FileExists(Path) then Exit;
+  App := Lowercase(AddBackslash(ExpandConstant('{app}')));
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(Path);
+    Target := Lowercase(Link.TargetPath + ' ' + Link.Arguments);
+    Result := Pos(App, Target) > 0;
+  except
+    Log('Kept ' + Path + ': could not read it: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure RemoveLegacyShortcut(const Path: string);
+begin
+  if not ShortcutOpensThisInstall(Path) then Exit;
+  if DeleteFile(Path) then
+    Log('Removed ' + Path)
+  else
+    Log('Could not remove ' + Path);
+end;
+
+// Shortcuts of the same name that start anything else stay, and so does the
+// folder while anything is left in it.
+procedure RemoveLegacyShortcuts();
+var
+  Group: string;
+begin
+  Group := ExpandConstant('{autoprograms}\{#LegacyAppName}');
+  RemoveLegacyShortcut(Group + '\{#LegacyAppName}.lnk');
+  RemoveLegacyShortcut(Group + '\Repair {#LegacyAppName}.lnk');
+  RemoveLegacyShortcut(Group + '\Uninstall {#LegacyAppName}.lnk');
+  RemoveDir(Group);
+  RemoveLegacyShortcut(ExpandConstant('{userdesktop}\{#LegacyAppName}.lnk'));
+end;
+
+// After the new shortcuts exist, so an update always leaves one way to start it.
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    RemoveLegacyShortcuts();
+end;
+
 var
   KeepData: Boolean;
 
@@ -212,8 +271,8 @@ begin
   begin
     Log('bin\imprint.exe is missing; uninstall cancelled.');
     if not UninstallSilent then
-      MsgBox('Imprint is incomplete: ' + ExpandConstant('{app}\bin\imprint.exe') + ' is missing.' + #13#10 +
-        'Run the Imprint installer to repair it, then uninstall.', mbError, MB_OK);
+      MsgBox('Istaryo is incomplete: ' + ExpandConstant('{app}\bin\imprint.exe') + ' is missing.' + #13#10 +
+        'Run the Istaryo installer to repair it, then uninstall.', mbError, MB_OK);
   end;
 end;
 
@@ -256,7 +315,7 @@ begin
       begin
         KeepData := HasSwitch('/KEEPDATA');
         if not UninstallSilent then
-          case MsgBox('Also delete your Imprint memories, workspaces and settings?' + #13#10#13#10 +
+          case MsgBox('Also delete your Istaryo memories, workspaces and settings?' + #13#10#13#10 +
               'Yes deletes everything. No keeps them in ' + ExpandConstant('{app}\data') + ' for a later reinstall.',
               mbConfirmation, MB_YESNOCANCEL) of
             IDNO: KeepData := True;
@@ -269,15 +328,15 @@ begin
           ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then Code := -1;
         if Code <> 0 then
         begin
-          Log('Imprint cleanup failed; uninstall cancelled.');
+          Log('Istaryo cleanup failed; uninstall cancelled.');
           if not UninstallSilent then
-            MsgBox('Imprint could not finish cleaning up. No program files were removed.' + #13#10 +
+            MsgBox('Istaryo could not finish cleaning up. No program files were removed.' + #13#10 +
               'Check ' + ExpandConstant('{app}\uninstall-cleanup.log') + ', close any process it names or make recorded WSL distributions available, then retry uninstall.', mbError, MB_OK);
           Abort;
         end;
         if not RemovePathEntry() then
         begin
-          Log('Could not remove Imprint from the user PATH; uninstall cancelled.');
+          Log('Could not remove Istaryo from the user PATH; uninstall cancelled.');
           Abort;
         end;
       end;

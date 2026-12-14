@@ -6,10 +6,14 @@ const { installedCLI, desktopRuntime } = require('./runtime');
 
 test('the CLI is found beside each release format of the desktop app', () => {
   assert.equal(installedCLI({ platform: 'darwin', env: {},
+    execPath: '/Applications/Istaryo.app/Contents/Resources/imprint/bin/imprint-ui.app/Contents/MacOS/Istaryo' }),
+  '/Applications/Istaryo.app/Contents/Resources/imprint/bin/imprint');
+  // A shell still running from a release before the rename (ADR 0434).
+  assert.equal(installedCLI({ platform: 'darwin', env: {},
     execPath: '/Applications/Imprint.app/Contents/Resources/imprint/bin/imprint-ui.app/Contents/MacOS/Imprint' }),
   '/Applications/Imprint.app/Contents/Resources/imprint/bin/imprint');
   // Portable Windows and AppImage builds run from a temporary copy.
-  assert.equal(installedCLI({ platform: 'win32', execPath: 'C:\\Users\\a\\AppData\\Local\\Temp\\3L9g\\Imprint.exe',
+  assert.equal(installedCLI({ platform: 'win32', execPath: 'C:\\Users\\a\\AppData\\Local\\Temp\\3L9g\\Istaryo.exe',
     env: { PORTABLE_EXECUTABLE_FILE: 'C:\\Users\\a\\AppData\\Local\\Programs\\Imprint\\bin\\imprint-ui.exe' } }),
   'C:\\Users\\a\\AppData\\Local\\Programs\\Imprint\\bin\\imprint.exe');
   assert.equal(installedCLI({ platform: 'linux', execPath: '/tmp/.mount_imprintX/imprint-ui',
@@ -21,7 +25,7 @@ function cli(stdout, error = null) {
   const execFile = (file, args, options, callback) => { calls.push({ file, args, options }); queueMicrotask(() => callback(error, stdout)); };
   return { calls, execFile };
 }
-const darwin = { platform: 'darwin', env: {}, execPath: '/opt/imprint/bin/imprint-ui.app/Contents/MacOS/Imprint' };
+const darwin = { platform: 'darwin', env: {}, execPath: '/opt/imprint/bin/imprint-ui.app/Contents/MacOS/Istaryo' };
 
 test('a runtime named by the launcher is used without asking the CLI', async () => {
   const fake = cli('');

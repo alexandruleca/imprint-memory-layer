@@ -32,7 +32,7 @@ test('the listener runs only while chosen, ready and nothing else holds the micr
   assert.equal(pauseReason({ ...base, intent: { ...base.intent, pausedUntil: 900 } }), '', 'an ended pause');
 });
 
-test('the tray and the orb say whether Imprint listens', () => {
+test('the tray and the orb say whether Istaryo listens', () => {
   assert.equal(wakeLabel({ enabled: false, listening: false }), '');
   assert.equal(wakeLabel({ enabled: true, listening: true, reason: 'conversation' }), 'Listening for “Hey Echo”');
   assert.equal(wakeLabel({ enabled: true, listening: false, reason: 'recording' }), '“Hey Echo” paused while recording');

@@ -16,8 +16,8 @@ begin
   ProfilePage := CreateInputOptionPage(
     wpSelectDir,
     'Install profile',
-    'Pick where Imprint''s local models run.',
-    'GPU runs embeddings and the local LLM (tagging, chat) on an NVIDIA, AMD or Intel GPU through Vulkan when one is found, and on the CPU otherwise. No CUDA or other toolkit is needed. You can switch with "imprint profile set gpu/cpu".',
+    'Pick where Istaryo''s local models run.',
+    'GPU runs embeddings and the local LLM (tagging, chat) on an NVIDIA, AMD or Intel GPU through Vulkan when one is found, and on the CPU otherwise. No CUDA or other toolkit is needed. You can switch with "istaryo profile set gpu/cpu".',
     True, False);
   ProfilePage.Add('CPU (local models on the processor)');
   ProfilePage.Add('GPU (local models on the GPU when one is found)');

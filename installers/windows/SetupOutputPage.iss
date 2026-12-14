@@ -62,7 +62,7 @@ begin
     if GBootOk then
       GOutputLabel.Caption := 'Setup complete — click Next to finish installation.'
     else
-      GOutputLabel.Caption := 'Setup failed — use Repair Imprint from the Start menu to retry.';
+      GOutputLabel.Caption := 'Setup failed — use Repair Istaryo from the Start menu to retry.';
     WizardForm.NextButton.Enabled := True;
     Exit;
   end;
@@ -76,7 +76,7 @@ begin
     GBootDone := True;
     GBootOk   := False;
     GOutputLabel.Caption :=
-      'Setup failed — see output above. Use "Repair Imprint" from the Start menu to retry.';
+      'Setup failed — see output above. Use "Repair Istaryo" from the Start menu to retry.';
     WizardForm.NextButton.Enabled := True;
   end;
 end;
@@ -85,7 +85,7 @@ procedure CreateSetupOutputPage();
 begin
   GOutputPage := CreateCustomPage(
     GWslPage.ID,
-    'Setting up Imprint',
+    'Setting up Istaryo',
     'Downloading Python and packages — first install only, may take a few minutes.'
   );
 
@@ -139,7 +139,7 @@ begin
   if not Exec('powershell.exe', PsArgs, AppDir, SW_HIDE, ewNoWait, ResultCode) then
   begin
     GBootDone := True;
-    GOutputLabel.Caption := 'Could not start setup script — reinstall Imprint.';
+    GOutputLabel.Caption := 'Could not start setup script — reinstall Istaryo.';
     WizardForm.NextButton.Enabled := True;
     Exit;
   end;

@@ -163,6 +163,8 @@ jobs:
           grep -Fx /startup.html /tmp/asar-files
           grep -Fx /startup.css /tmp/asar-files
           grep -Fx /startup.js /tmp/asar-files
+          # The app shows Istaryo; Electron keeps naming it, and its profile folder, imprint-ui (ADR 0434).
+          node ui-electron/verify-package.js "dist/electron/$UNPACKED/resources/app.asar"
       - uses: actions/upload-artifact@v4
         with:
           name: electron-linux-${{ matrix.arch }}
@@ -178,6 +180,16 @@ jobs:
           node-version: '22'
       - name: Build macOS Apple silicon app
         run: make ui-dist-mac
+      - name: Verify the app's name, identifier and profile folder
+        # Istaryo where people see it; the identifier and the profile stay (ADR 0434).
+        run: |
+          set -euo pipefail
+          INFO=build/electron/imprint-ui.app/Contents/Info.plist
+          for KEY in CFBundleName CFBundleDisplayName; do
+            test "$(/usr/libexec/PlistBuddy -c "Print :$KEY" "$INFO")" = Istaryo
+          done
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO")" = com.alexandruleca.imprint.desktop
+          node ui-electron/verify-package.js build/electron/imprint-ui.app/Contents/Resources/app.asar
       - name: Archive .app bundle (tar preserves symlinks)
         # Do not serialize AppleDouble/xattrs into the Linux packaging job.
         run: COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf build/electron/imprint-ui.app.tar.gz -C build/electron imprint-ui.app
@@ -203,6 +215,14 @@ jobs:
           mkdir -p ../build/electron
           EXE=$(find ../dist/electron -maxdepth 1 -name '*.exe' | head -1)
           cp "$EXE" ../build/electron/imprint-ui.exe
+      - name: Verify the app's name and profile folder
+        # Istaryo where people see it; the profile folder stays imprint-ui (ADR 0434).
+        shell: pwsh
+        run: |
+          $app = Get-Item dist\electron\win-unpacked\Istaryo.exe
+          if ($app.VersionInfo.ProductName -ne 'Istaryo') { throw "The desktop app's product name is $($app.VersionInfo.ProductName)" }
+          node ui-electron\verify-package.js dist\electron\win-unpacked\resources\app.asar
+          if ($LASTEXITCODE -ne 0) { throw 'The packaged app would move its profile folder' }
       - uses: actions/upload-artifact@v4
         with:
           name: electron-windows
@@ -321,7 +341,41 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with $LASTEXITCODE" }
           Get-ChildItem dist\*.exe | Format-Table Name, Length
 
-      - name: Smoke test silent install in a path with spaces
+      - name: Install the last release named Imprint, which the smoke then updates
+        # An update from v0.75.x names the app Istaryo, removes the shortcuts
+        # that release made and keeps the folder, data and profile (ADR 0434).
+        timeout-minutes: 30
+        shell: pwsh
+        env:
+          LEGACY_RELEASE: v0.75.1
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'Imprint install smoke'
+          $base = "https://github.com/alexandruleca/imprint-memory-layer/releases/download/$env:LEGACY_RELEASE"
+          $installer = Join-Path $env:RUNNER_TEMP 'imprint-legacy-setup.exe'
+          $sums = Join-Path $env:RUNNER_TEMP 'imprint-legacy-SHA256SUMS'
+          Invoke-WebRequest "$base/imprint-windows-amd64-setup.exe" -OutFile $installer
+          Invoke-WebRequest "$base/SHA256SUMS" -OutFile $sums
+          $want = (Get-Content $sums | Where-Object { $_ -match '\s\*?imprint-windows-amd64-setup\.exe$' }) -replace '\s.*$', ''
+          if (-not $want -or (Get-FileHash $installer -Algorithm SHA256).Hash -ne $want.ToUpper()) { throw "Checksum mismatch for $env:LEGACY_RELEASE" }
+          $log = Join-Path $env:RUNNER_TEMP 'imprint-legacy-installer.log'
+          $process = Start-Process $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS="desktopicon"', "/LOG=`"$log`"", "/DIR=`"$dest`"") -PassThru
+          if (-not $process.WaitForExit(900000)) { taskkill /PID $process.Id /T /F; throw 'The legacy installer exceeded the 15 minute deadline' }
+          $process.Refresh()
+          if ($process.ExitCode -ne 0) { Get-Content $log -Tail 100; throw "The legacy installer failed: $($process.ExitCode)" }
+          $programs = [Environment]::GetFolderPath('Programs')
+          $desktop = [Environment]::GetFolderPath('Desktop')
+          foreach ($shortcut in "$programs\Imprint\Imprint.lnk", "$programs\Imprint\Repair Imprint.lnk", "$programs\Imprint\Uninstall Imprint.lnk", "$desktop\Imprint.lnk") {
+            if (-not (Test-Path $shortcut)) { throw "$env:LEGACY_RELEASE made no $shortcut" }
+          }
+          # A shortcut someone else put in that folder, which the update keeps.
+          $other = (New-Object -ComObject WScript.Shell).CreateShortcut("$programs\Imprint\Imprint notes.lnk")
+          $other.TargetPath = "$env:WINDIR\notepad.exe"
+          $other.Save()
+          # The desktop app's profile, which the update leaves where it is.
+          $desktopProfile = Join-Path $env:APPDATA 'imprint-ui'
+          New-Item -ItemType Directory -Path $desktopProfile -Force | Out-Null
+          '{"enabled":true,"battery":"listen"}' | Set-Content "$desktopProfile/wake.json" -Encoding utf8NoBOM
+      - name: Smoke test silent update in a path with spaces
         timeout-minutes: 60
         shell: pwsh
         run: |
@@ -344,7 +398,22 @@ jobs:
               $line = & "$dest/bin/$command.exe" version
               if ($LASTEXITCODE -ne 0 -or $line -notlike "$command v*") { throw "$command version printed: $line" }
             }
+            # The release named Imprint is now Istaryo, in place (ADR 0434).
+            $programs = [Environment]::GetFolderPath('Programs')
+            $desktop = [Environment]::GetFolderPath('Desktop')
+            foreach ($gone in "$programs\Imprint\Imprint.lnk", "$programs\Imprint\Repair Imprint.lnk", "$programs\Imprint\Uninstall Imprint.lnk", "$desktop\Imprint.lnk") {
+              if (Test-Path $gone) { throw "The update left $gone" }
+            }
+            if (-not (Test-Path "$programs\Imprint\Imprint notes.lnk")) { throw 'The update removed a shortcut it did not make' }
+            foreach ($made in "$programs\Istaryo\Istaryo.lnk", "$programs\Istaryo\Repair Istaryo.lnk", "$programs\Istaryo\Uninstall Istaryo.lnk", "$desktop\Istaryo.lnk") {
+              if (-not (Test-Path $made)) { throw "The update made no $made" }
+            }
+            $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8B6DFB4E-2C6B-4F1B-9E9D-6D6D2A7A2B71}_is1'
+            if ($entry.DisplayName -notlike 'Istaryo *') { throw "Apps & features shows $($entry.DisplayName)" }
+            if ($entry.InstallLocation.TrimEnd('\') -ne $dest) { throw "The update moved the installation to $($entry.InstallLocation)" }
+            if ((Get-Content "$env:APPDATA\imprint-ui\wake.json" -Raw).Trim() -ne '{"enabled":true,"battery":"listen"}') { throw 'The update changed the desktop profile' }
           } finally {
+            Remove-Item "$([Environment]::GetFolderPath('Programs'))\Imprint" -Recurse -Force -ErrorAction SilentlyContinue
             foreach ($file in @($log, "$dest/first-run.log")) {
               if (Test-Path $file) { Write-Host "Log: $file"; Get-Content $file -Tail 100 }
             }
@@ -388,6 +457,9 @@ jobs:
             throw 'Uninstall left files behind'
           }
           if (Test-Path $desktopProfile) { throw 'Uninstall left the desktop profile behind' }
+          foreach ($shortcut in "$([Environment]::GetFolderPath('Programs'))\Istaryo", "$([Environment]::GetFolderPath('Desktop'))\Istaryo.lnk") {
+            if (Test-Path $shortcut) { throw "Uninstall left $shortcut" }
+          }
           $config = Get-Content "$env:CODEX_HOME/config.toml" -Raw
           if ($config -match 'mcp_servers.imprint' -or $config -notmatch 'keep-other') { throw 'MCP cleanup failed' }
           $rules = Get-Content "$env:CODEX_HOME/AGENTS.md" -Raw
@@ -400,6 +472,7 @@ jobs:
         with:
           name: windows-install-logs
           path: |
+            ${{ runner.temp }}/imprint-legacy-installer.log
             ${{ runner.temp }}/imprint-installer.log
             ${{ runner.temp }}/imprint-uninstaller.log
             ${{ runner.temp }}/Imprint install smoke/uninstall-cleanup.log
@@ -462,19 +535,29 @@ jobs:
           EXPANDED="$RUNNER_TEMP/imprint-pkg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           pkgutil --expand-full "dist/imprint-darwin-${ARCH}.pkg" "$EXPANDED"
           trap 'rm -rf "$EXPANDED"' EXIT
-          APP=$(find "$EXPANDED" -type d -name Imprint.app -print -quit)
+          APP=$(find "$EXPANDED" -type d -name Istaryo.app -print -quit)
           test -n "$APP"
           test -x "$APP/Contents/MacOS/imprint-setup-helper"
+          # Istaryo.app under the identifier of the Imprint.app it replaces (ADR 0434).
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$APP/Contents/Info.plist")" = Istaryo
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = com.alexandruleca.imprint
+          test -x "$(dirname "$APP")/Uninstall Istaryo.command"
+          test -z "$(find "$EXPANDED" -name Imprint.app -print -quit)"
+          # A relocatable bundle would go into an earlier release's Imprint.app.
+          PACKAGE_INFO=$(find "$EXPANDED" -name PackageInfo -path '*imprint-component.pkg*' -print -quit)
+          test -n "$PACKAGE_INFO"
+          if grep -q '<relocate' "$PACKAGE_INFO"; then echo "::error::the package relocates its app"; exit 1; fi
           # The validator imports imprint modules, which need Python 3.11+. The
           # runner VM's Homebrew python@3.12 is baked into its image; setup-python's
           # macOS build needs /Users/runner.
           python3.12 scripts/validate-release.py "$APP/Contents/Resources/imprint" "darwin/$ARCH"
 
-      - name: Smoke test native package and writable runtime
+      - name: Smoke test native package update and writable runtime
         # The Apple silicon runner is a disposable VM per job (ADR 0115).
         timeout-minutes: 60
         env:
           ARCH: ${{ matrix.arch }}
+          LEGACY_RELEASE: v0.75.1
         run: |
           set -euo pipefail
           # Never install into a persistent machine's /Applications.
@@ -482,11 +565,38 @@ jobs:
             echo "::error::refusing to install the package on a persistent self-hosted runner"
             exit 1
           fi
+          # The last release named Imprint first: this package updates it (ADR 0434).
+          BASE="https://github.com/alexandruleca/imprint-memory-layer/releases/download/$LEGACY_RELEASE"
+          LEGACY_PKG="$RUNNER_TEMP/imprint-legacy.pkg"
+          curl -fsSL -o "$LEGACY_PKG" "$BASE/imprint-darwin-${ARCH}.pkg"
+          curl -fsSL -o "$RUNNER_TEMP/imprint-legacy-SHA256SUMS" "$BASE/SHA256SUMS"
+          WANT=$(awk -v f="imprint-darwin-${ARCH}.pkg" '$2 == f || $2 == "*" f { print $1 }' "$RUNNER_TEMP/imprint-legacy-SHA256SUMS")
+          test -n "$WANT"
+          test "$(shasum -a 256 "$LEGACY_PKG" | cut -d' ' -f1)" = "$WANT"
+          sudo installer -pkg "$LEGACY_PKG" -target /
+          test -d /Applications/Imprint.app && test ! -L /Applications/Imprint.app
+          test -f "/Applications/Uninstall Imprint.command"
+          DESKTOP_PROFILE="$HOME/Library/Application Support/imprint-ui"
+          mkdir -p "$DESKTOP_PROFILE"
+          echo '{"enabled":true,"battery":"listen"}' > "$DESKTOP_PROFILE/wake.json"
+
           sudo installer -pkg "dist/imprint-darwin-${ARCH}.pkg" -target /
-          ROOT=/Applications/Imprint.app/Contents/Resources/imprint
+          APP=/Applications/Istaryo.app
+          ROOT=$APP/Contents/Resources/imprint
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$APP/Contents/Info.plist")" = Istaryo
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = com.alexandruleca.imprint
+          # Imprint.app is a link for the updater of the release before, which
+          # reads the new version through its old path; the rest of it is gone.
+          test "$(readlink /Applications/Imprint.app)" = Istaryo.app
+          LEGACY_VERSION=$(/Applications/Imprint.app/Contents/Resources/imprint/bin/imprint version)
+          case "$LEGACY_VERSION" in "imprint $LEGACY_RELEASE") exit 1 ;; "imprint v"*) ;; *) exit 1 ;; esac
+          test ! -e "/Applications/Uninstall Imprint.command"
+          test -x "/Applications/Uninstall Istaryo.command"
+          test "$(cat "$DESKTOP_PROFILE/wake.json")" = '{"enabled":true,"battery":"listen"}'
+
           "$ROOT/bin/imprint" bootstrap --profile cpu --non-interactive
           PYTHONPATH="$ROOT" "$HOME/.local/share/imprint/.venv/bin/python" scripts/smoke-runtime.py --with-embeddings --with-mlx-chat
-          test -x /Applications/Imprint.app/Contents/MacOS/imprint-setup-helper
+          test -x "$APP/Contents/MacOS/imprint-setup-helper"
           # The package links istaryo and its alias imprint to the bundle's binary.
           for COMMAND in istaryo imprint; do
             test "$(readlink "/usr/local/bin/$COMMAND")" = "$ROOT/bin/imprint"

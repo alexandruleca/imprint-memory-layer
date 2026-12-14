@@ -27,7 +27,7 @@ class DesktopService {
     const secretFile = path.join(this.dataDir, `dashboard-secret.${process.pid}.${Date.now()}`);
     fs.writeFileSync(secretFile, this.secret, { mode: 0o600 });
     try {
-      fs.writeSync(log, `\n--- Imprint desktop start @ ${new Date().toISOString()} ---\n`);
+      fs.writeSync(log, `\n--- Istaryo desktop start @ ${new Date().toISOString()} ---\n`);
       this.proc = this.spawnProcess(
         this.python,
         ['-m', 'imprint.desktop_server', '--port', String(this.port)],

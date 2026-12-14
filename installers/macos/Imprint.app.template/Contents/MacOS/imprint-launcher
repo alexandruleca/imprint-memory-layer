@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shortcut target for /Applications/Imprint.app.
+# Shortcut target for /Applications/Istaryo.app.
 #
 # Responsibility: on first launch, run `imprint bootstrap` +
 # `imprint setup` in a progress window (the native helper, or Terminal.app as
@@ -24,7 +24,7 @@ UV="$INSTALL_DIR/bin/uv"
 show_error() {
     local title="$1"; shift
     local msg="$*"
-    osascript -e "display dialog \"$msg\" with title \"Imprint — $title\" buttons {\"OK\"} default button \"OK\" with icon stop" >/dev/null 2>&1 || true
+    osascript -e "display dialog \"$msg\" with title \"Istaryo — $title\" buttons {\"OK\"} default button \"OK\" with icon stop" >/dev/null 2>&1 || true
     echo "[x] $title: $msg" >&2
 }
 
@@ -36,7 +36,7 @@ run_bootstrap_in_window() {
     local helper="$APP_DIR/MacOS/imprint-setup-helper"
 
     if [ -x "$helper" ]; then
-        # exec replaces this launcher process with the helper, so Imprint.app
+        # exec replaces this launcher process with the helper, so Istaryo.app
         # stays active in the Dock while the setup window is shown.
         exec "$helper" "$BIN" "$WRITABLE_HOME" "$profile"
         # exec only returns on failure — fall through to Terminal fallback.
@@ -52,7 +52,7 @@ set imprintBin to quoted form of item 1 of argv
 set writableHome to quoted form of item 2 of argv
 set profileArg to quoted form of item 3 of argv
 set sentinelPath to quoted form of ((item 2 of argv) & "/.first-run.done")
-set setupCommand to imprintBin & " bootstrap --profile " & profileArg & " --non-interactive && " & imprintBin & " setup --non-interactive && mkdir -p " & writableHome & " && touch " & sentinelPath & " && " & imprintBin & " ui open && echo '[+] Imprint is open. You can close this window.'"
+set setupCommand to imprintBin & " bootstrap --profile " & profileArg & " --non-interactive && " & imprintBin & " setup --non-interactive && mkdir -p " & writableHome & " && touch " & sentinelPath & " && " & imprintBin & " ui open && echo '[+] Istaryo is open. You can close this window.'"
 tell application "Terminal"
     activate
     do script setupCommand
@@ -63,18 +63,30 @@ APPLESCRIPT
         show_error "Setup failed" "Could not open a Terminal window to run first-run setup.
 
 Open Terminal.app manually and run:
-  imprint bootstrap --profile $profile --non-interactive
-  imprint setup"
+  istaryo bootstrap --profile $profile --non-interactive
+  istaryo setup"
     fi
 }
 
 if [ ! -x "$BIN" ]; then
-    show_error "Missing binary" "Imprint binary not found at $BIN. Reinstall from https://imprintmcp.alexandruleca.com/download."
+    show_error "Missing binary" "Istaryo binary not found at $BIN. Reinstall from https://istaryo.com/download."
     exit 1
 fi
 if [ ! -x "$UV" ]; then
-    show_error "Missing uv" "Bundled uv not found at $UV. Reinstall from https://imprintmcp.alexandruleca.com/download."
+    show_error "Missing uv" "Bundled uv not found at $UV. Reinstall from https://istaryo.com/download."
     exit 1
+fi
+
+# An update from a release before the rename leaves /Applications/Imprint.app
+# as a link to this app, for that release's updater, which runs the new
+# binary through it (ADR 0434). It goes once nothing runs from it; without
+# the right to change /Applications it stays, and setup tries again.
+LEGACY_APP="/Applications/Imprint.app"
+if [ -L "$LEGACY_APP" ] && [ "$APP_DIR" = "/Applications/Istaryo.app/Contents" ]; then
+    case "$(readlink "$LEGACY_APP")" in
+        Istaryo.app|/Applications/Istaryo.app)
+            pgrep -if "$LEGACY_APP/" >/dev/null 2>&1 || rm -f "$LEGACY_APP" 2>/dev/null || true ;;
+    esac
 fi
 
 # A stale sentinel (e.g. left over from a prior install whose venv got

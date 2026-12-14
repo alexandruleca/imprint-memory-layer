@@ -78,9 +78,9 @@ try {
   assert.equal(orbBounds.width, 72); assert.equal(orbBounds.height, 72);
 
   // A click opens the ring in its own window beside the orb, toward free space.
-  await orb.getByRole('button', { name: 'Imprint' }).click();
+  await orb.getByRole('button', { name: 'Istaryo' }).click();
   const halo = await page('/launcher/halo/');
-  const menu = halo.getByRole('menu', { name: 'Imprint actions' });
+  const menu = halo.getByRole('menu', { name: 'Istaryo actions' });
   await menu.getByRole('menuitem', { name: 'New recording' }).waitFor();
   // The fourth action opens the Agents window (ADR 0232).
   await menu.getByRole('menuitem', { name: 'Open Agents' }).waitFor();
@@ -98,11 +98,11 @@ try {
     .catch(async error => { console.error('Echo at', JSON.stringify((await windowAt('/companion/'))?.bounds), 'orb at', JSON.stringify(orbBounds)); throw error; });
   await orb.locator('.orb-rim-notch').waitFor({ state: 'attached' });
   const companion = await page('/companion/');
-  await companion.getByRole('button', { name: 'Collapse Echo into the Imprint button' }).click();
+  await companion.getByRole('button', { name: 'Collapse Echo into the Istaryo button' }).click();
   await until(async () => !(await windowAt('/companion/'))?.visible, 'Echo to fold into the orb');
 
   // A recording starts from the orb's panel only after consent, in the hidden dashboard.
-  await orb.getByRole('button', { name: 'Imprint' }).click();
+  await orb.getByRole('button', { name: 'Istaryo' }).click();
   await menu.getByRole('menuitem', { name: 'New recording' }).click();
   const dialog = halo.getByRole('dialog', { name: 'New recording' });
   await dialog.waitFor();
@@ -133,7 +133,7 @@ try {
   await orb.locator('.orb-timer').waitFor({ state: 'detached' });
 
   // A double-click opens the dashboard and hides the orb.
-  await orb.getByRole('button', { name: 'Imprint' }).dblclick();
+  await orb.getByRole('button', { name: 'Istaryo' }).dblclick();
   await until(async () => (await windows()).some(window => window.url.startsWith(origin) && new URL(window.url).pathname === '/recordings/' && window.visible), 'the dashboard');
   await until(async () => !(await windowAt('/launcher/'))?.visible, 'the orb to hide');
   console.log('orb smoke passed');
