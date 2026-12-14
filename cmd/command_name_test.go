@@ -151,13 +151,18 @@ func TestIstaryoJoinsImprintsLinkAndLeavesOtherCommandsAlone(t *testing.T) {
 		t.Fatalf("a Windows installation's WSL bridge: %v %v", state, err)
 	}
 
-	// Someone else's istaryo, a file or a working link, keeps its place.
+	// Someone else's istaryo, a file or a working link, keeps its place: a
+	// copy of an imprint binary too, which carries the bridge's marker among
+	// its strings without being a bridge.
 	other := filepath.Join(root, "other", "istaryo")
 	os.MkdirAll(filepath.Dir(other), 0o755)
 	os.WriteFile(other, []byte("not imprint"), 0o755)
 	for _, place := range []func() error{
 		func() error { return os.WriteFile(alias, []byte("#!/bin/sh\necho mine\n"), 0o755) },
 		func() error { return os.Symlink(other, alias) },
+		func() error {
+			return os.WriteFile(alias, []byte("\x7fELF\x02\x01binary "+wslBridgeMarker+" (istaryo).\n strings"), 0o755)
+		},
 	} {
 		os.Remove(alias)
 		if err := place(); err != nil {

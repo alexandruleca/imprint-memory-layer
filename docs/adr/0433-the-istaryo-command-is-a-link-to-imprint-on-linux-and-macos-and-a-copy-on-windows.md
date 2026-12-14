@@ -56,6 +56,8 @@ Older releases' updaters copy the alias in with the archive.
 `setup` links `~/.local/bin/istaryo` beside a `~/.local/bin/imprint` link that runs this binary, since older updaters refresh only `imprint`'s link; a file or working link there that is not Imprint's keeps its place.
 This release's updater adds `bin/istaryo` when the release it installed has none.
 Windows `setup`, which every update and repair runs, adds `istaryo` to each WSL home in `.wsl-registrations.json` whose `imprint` runs this runtime's bridge, as a copy of that `imprint` under its own name, so it keeps the interpreter that registration chose.
+Only `setup` for all clients does this, as every update and repair runs it; setup for one client leaves WSL homes alone.
+An `istaryo` file counts as a bridge only when it opens with the bridge's first lines, since every `imprint` binary carries the marker among its strings.
 Uninstall removes `istaryo`'s link and shell alias as it removes `imprint`'s: only those that point into the installation.
 
 In a WSL home, `istaryo` follows `imprint`, so both names reach the same store:
