@@ -20,9 +20,9 @@ const oneLiners = [
 ];
 
 const proof = [
-  { value: 'Local', label: 'on your machine' },
-  { value: 'Yours', label: 'shared only by you' },
-  { value: 'Encrypted', label: 'when it travels' },
+  { value: 'Local', label: 'by default' },
+  { value: 'Yours', label: 'you control sharing' },
+  { value: 'Encrypted', label: 'sync and Public links' },
   { value: String(hosts.length), label: 'agent hosts' },
 ];
 ---
@@ -46,10 +46,11 @@ const proof = [
       </h1>
 
       <p class="mt-6 text-lg text-[color:var(--color-text-muted)] max-w-xl leading-relaxed">
-        Istaryo gives your AI coding agents one persistent memory. The decisions, fixes and context they
-        learn come back in every session and every tool, sync to your other machines, and can be handed
-        to a teammate in one command. Everything it keeps stays on your machine, and nothing leaves
-        unless you share it.
+        Istaryo gives your coding agents one memory across tools.
+        Your memory, models and Artifacts stay on your devices by default.
+        If you choose a remote model, it can receive text from your memory.
+        You decide what to share and with whom.
+        You set when each Public link expires and can revoke it early.
       </p>
 
       <div class="mt-8 flex flex-wrap gap-3">
