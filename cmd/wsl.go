@@ -422,6 +422,54 @@ func installWSLAlias(project string, p wslProfile, local func(string) string, ma
 	return state, makeExecutable(command)
 }
 
+// addWSLAliasCommands puts istaryo beside the imprint command of every WSL
+// home this runtime registered (installWSLAlias). Windows setup runs it, so
+// an update or repair brings istaryo to homes registered before it existed,
+// from the CLI and the dashboard as well as from the installer's saved
+// choices (ADR 0430). A home it cannot reach is reported and skipped.
+func addWSLAliasCommands(project string) {
+	records, err := readWSLRegistrations(project)
+	if err != nil {
+		output.Warn("Could not read the WSL registrations to add the " + CommandName + " command: " + err.Error())
+		return
+	}
+	done := map[string]bool{}
+	for _, r := range records {
+		// The command belongs to the home, as in releaseWSLCommand.
+		home := wslProfile{Distribution: r.Profile.Distribution, Home: r.Profile.Home}
+		if done[home.Distribution+"\x00"+home.Home] {
+			continue
+		}
+		done[home.Distribution+"\x00"+home.Home] = true
+		command := wslCommand(home, CommandName)
+		state, err := addWSLAliasCommand(project, home, r.User)
+		switch {
+		case err != nil:
+			output.Warn(fmt.Sprintf("Could not add %s in WSL %s: %v", command, home.Distribution, err))
+		case state == aliasLinked:
+			output.Success(fmt.Sprintf("WSL %s runs this Imprint as %s", home.Distribution, command))
+		case state == aliasPresent:
+			output.Skip(fmt.Sprintf("%s in WSL %s", command, home.Distribution))
+		case state == aliasForeign:
+			output.Warn(fmt.Sprintf("Left %s in WSL %s as it is: it is not Imprint's WSL command", command, home.Distribution))
+		}
+	}
+}
+
+func addWSLAliasCommand(project string, home wslProfile, user string) (aliasLink, error) {
+	if !validDistro(home.Distribution) || !validLinuxPath(home.Home) {
+		return aliasAbsent, fmt.Errorf("invalid saved WSL profile")
+	}
+	local, err := wslProfileMapper(home, user)
+	if err != nil {
+		return aliasAbsent, err
+	}
+	return installWSLAlias(project, home, local, func(value string) error {
+		_, err := runWSL(wslArgs(home.Distribution, user, "chmod", "700", value)...)
+		return err
+	})
+}
+
 // releaseWSLCommand removes the commands from record's home before record is
 // dropped, unless another recorded registration still uses that home; a
 // command that runs another installation's bridge stays.

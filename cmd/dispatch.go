@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -232,5 +233,13 @@ func connectClients(target string, backend func() backendPaths) bool {
 // Setup provisions the runtime (venv and dependencies) and connects the
 // target's clients to it. It returns false for an unknown target.
 func Setup(target string) bool {
-	return connectClients(target, setupBackend)
+	if !connectClients(target, setupBackend) {
+		return false
+	}
+	// Every update and repair runs setup, which gives the WSL homes this
+	// runtime registered the istaryo command too (ADR 0430).
+	if runtime.GOOS == "windows" {
+		addWSLAliasCommands(platform.FindProjectDir())
+	}
+	return true
 }

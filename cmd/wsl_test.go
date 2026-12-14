@@ -423,6 +423,75 @@ func TestWSLIstaryoFollowsTheHomesImprint(t *testing.T) {
 	}
 }
 
+// Every update and repair runs Windows setup, which gives each recorded WSL
+// home istaryo beside its imprint, also homes registered from the CLI or the
+// dashboard, which the installer's saved choices do not replay (ADR 0430).
+func TestWindowsSetupGivesRegisteredWSLHomesIstaryoBesideTheirImprint(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "runtime")
+	local := func(value string) string {
+		return filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(value, "/")))
+	}
+	var calls [][]string
+	old := runWSL
+	t.Cleanup(func() { runWSL = old })
+	runWSL = func(args ...string) (string, error) {
+		calls = append(calls, args)
+		if args[1] == "Gone" {
+			return "", errors.New("distribution unavailable")
+		}
+		return local(args[len(args)-1]), nil
+	}
+	bp := backendPaths{ProjectDir: project, VenvPython: `D:\Custom\python.exe`, DataDir: "/data"}
+	ours := wslProfile{Distribution: "Ubuntu", Home: "/home/ours", ClaudeHome: "/home/ours/.claude", CodexHome: "/home/ours/.codex"}
+	if _, err := installWSLCommand(ours, bp, local, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	linux := wslProfile{Distribution: "Ubuntu", Home: "/home/linux", CodexHome: "/home/linux/.codex"}
+	os.MkdirAll(local("/home/linux/.local/bin"), 0700)
+	os.WriteFile(local("/home/linux/.local/bin/imprint"), []byte("#!/bin/sh\nexec linux-imprint\n"), 0700)
+	gone := wslProfile{Distribution: "Gone", Home: "/home/gone", CodexHome: "/home/gone/.codex"}
+	for _, r := range []wslRegistration{
+		{Profile: ours, User: "alex", Target: "claude-code", CustomProfile: true},
+		{Profile: ours, User: "alex", Target: "codex", CustomProfile: true},
+		{Profile: gone, Target: "codex"},
+		{Profile: linux, Target: "codex"},
+	} {
+		if err := saveWSLRegistration(project, r, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	addWSLAliasCommands(project)
+	if content, _ := os.ReadFile(local("/home/ours/.local/bin/istaryo")); string(content) != wslLauncher(ours, bp, "istaryo", "cli") {
+		t.Fatalf("istaryo beside this runtime's imprint: %q", content)
+	}
+	if _, err := os.Lstat(local("/home/linux/.local/bin/istaryo")); !os.IsNotExist(err) {
+		t.Fatal("istaryo written beside a Linux installation's imprint")
+	}
+	var chmods [][]string
+	for _, c := range calls {
+		if slices.Contains(c, "chmod") {
+			chmods = append(chmods, c)
+		}
+	}
+	// One home, as its registration's user, however many clients it has.
+	want := wslArgs("Ubuntu", "alex", "chmod", "700", "/home/ours/.local/bin/istaryo")
+	if len(chmods) != 1 || !slices.Equal(chmods[0], want) {
+		t.Fatalf("made executable as %v", chmods)
+	}
+
+	// The next setup finds it in place.
+	calls = nil
+	addWSLAliasCommands(project)
+	if content, _ := os.ReadFile(local("/home/ours/.local/bin/istaryo")); string(content) != wslLauncher(ours, bp, "istaryo", "cli") {
+		t.Fatalf("istaryo changed: %q", content)
+	}
+	if backups, _ := filepath.Glob(local("/home/ours/.local/bin/istaryo.*")); len(backups) != 0 {
+		t.Fatal("rewrote an unchanged istaryo:", backups)
+	}
+}
+
 func TestWSLRegistrationDoesNotOverwriteForeignLauncherOrMalformedConfig(t *testing.T) {
 	root := t.TempDir()
 	p := wslProfile{Distribution: "Ubuntu", Home: "/fixture", CodexHome: "/fixture/.codex"}
