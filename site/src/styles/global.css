@@ -208,6 +208,12 @@ code, pre, kbd, samp {
   white-space: nowrap;
 }
 
+/* FAQ answers: long inline commands wrap instead of widening the page. */
+.faq-answer .cmd {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
 /* ── Buttons ────────────────────────────────────────────── */
 .btn {
   display: inline-flex;

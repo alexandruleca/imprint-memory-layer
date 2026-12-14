@@ -4,7 +4,7 @@ set -euo pipefail
 # One-line installer for Imprint Memory Layer
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.sh | bash
 #
 # Pin to a specific release:
 #   IMPRINT_VERSION=v0.2.0 curl -fsSL .../install.sh | bash
@@ -21,7 +21,7 @@ set -euo pipefail
 # No host Python required — the release archive ships a statically-linked
 # `uv` binary (Astral) that downloads its own Python via python-build-standalone.
 
-REPO="alexandruleca/imprint-memory-layer"
+REPO="alexandruleca/istaryo"
 INSTALL_DIR="$HOME/.local/share/imprint"
 BIN_DIR="$HOME/.local/bin"
 

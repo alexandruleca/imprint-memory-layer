@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { base, mockUi } from './ui-fixtures';
+import { slack } from './slack';
 import { FOLDER, SANDBOX, marksAt, mockDemo, playerOf, ready, replayOf, twoPages } from './demo-fixtures';
 
 // A Demo (ADR 0419) on the dashboard: its frame shows Imprint's player, which
@@ -79,16 +80,32 @@ test('play runs the recording, pause holds it, and the timeline moves through it
   const callout = player.locator('[data-annotation="a1"]');
   await expect(callout).toHaveAttribute('data-shape', 'callout');
   await expect(callout).toContainText('Our launch');
-  // Its text reads on one line, not a letter a line in its point's box of no width.
-  const said = await callout.locator('.demo-callout-text').boundingBox();
-  expect(said!.width).toBeGreaterThan(said!.height * 2);
   const comment = player.locator('[data-comment="C-7k2pq"]');
   await expect(comment).toHaveAttribute('data-author', 'visitor');
   await expect(comment).toContainText('Dana (visitor)');
   await expect(comment).toContainText('Is Monday firm?');
-  // Each at its spot: the Comment on the status line, below the heading the callout points at.
-  const [pinned, heading] = [await comment.boundingBox(), await callout.boundingBox()];
-  expect(pinned!.y).toBeGreaterThan(heading!.y);
+  // The player draws every mark anew as the page's pictures and styles settle after the jump,
+  // so their boxes are read in one pass in its frame, again until all are there and in place.
+  const boxes = () => frame.evaluate(() => {
+    const box = (selector: string) => {
+      const node = document.querySelector(selector);
+      if (!node) return null;
+      const { y, width, height } = node.getBoundingClientRect();
+      return { y, width, height };
+    };
+    return { said: box('[data-annotation="a1"] .demo-callout-text'), heading: box('[data-annotation="a1"]'),
+      pinned: box('[data-comment="C-7k2pq"]') };
+  });
+  await expect(async () => {
+    const { said, heading, pinned } = await boxes();
+    expect(said, 'the callout text').not.toBeNull();
+    expect(heading, 'the callout').not.toBeNull();
+    expect(pinned, 'the Comment').not.toBeNull();
+    // Its text reads on one line, not a letter a line in its point's box of no width.
+    expect(said!.width).toBeGreaterThan(said!.height * 2);
+    // Each at its spot: the Comment on the status line, below the heading the callout points at.
+    expect(pinned!.y).toBeGreaterThan(heading!.y);
+  }).toPass({ timeout: slack(5_000) });
   // The canvas's picture is the one sampled at 1.5 s.
   await expect.poll(picture).not.toBe(before);
   await timeline.fill('1200');

@@ -159,6 +159,8 @@ class SimpleSettingsAPITests(unittest.IsolatedAsyncioTestCase):
         import httpx
         from imprint.api import app
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"IMPRINT_DATA_DIR": directory}):
+            os.environ.pop("IMPRINT_DISPATCH_RUN", None)
+            os.environ.pop("IMPRINT_WORKSPACE", None)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
                                          base_url="http://127.0.0.1:8420", headers=person_headers(app)) as client:
                 groups = (await client.get("/api/settings/simple")).json()["groups"]

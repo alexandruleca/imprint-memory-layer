@@ -201,6 +201,8 @@ class WorkerSettingAPITests(unittest.IsolatedAsyncioTestCase):
         import httpx
         from imprint.api import app
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"IMPRINT_DATA_DIR": directory}):
+            os.environ.pop("IMPRINT_DISPATCH_RUN", None)
+            os.environ.pop("IMPRINT_WORKSPACE", None)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
                                          base_url="http://127.0.0.1:8420", headers=person_headers(app)) as client:
                 settings = (await client.get("/api/config")).json()["settings"]
@@ -216,6 +218,12 @@ class WorkerSettingAPITests(unittest.IsolatedAsyncioTestCase):
 
 
 class AnalysisChatIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"IMPRINT_DATA_DIR": directory}))
+        os.environ.pop("IMPRINT_DISPATCH_RUN", None)
+        os.environ.pop("IMPRINT_WORKSPACE", None)
+
     def test_remote_large_tool_result_uses_same_provider_and_keeps_tail_evidence(self):
         from unittest.mock import MagicMock
         from imprint.chat_research import ResearchBudget

@@ -350,7 +350,7 @@ jobs:
           LEGACY_RELEASE: v0.75.1
         run: |
           $dest = Join-Path $env:RUNNER_TEMP 'Imprint install smoke'
-          $base = "https://github.com/alexandruleca/imprint-memory-layer/releases/download/$env:LEGACY_RELEASE"
+          $base = "https://github.com/alexandruleca/istaryo/releases/download/$env:LEGACY_RELEASE"
           $installer = Join-Path $env:RUNNER_TEMP 'imprint-legacy-setup.exe'
           $sums = Join-Path $env:RUNNER_TEMP 'imprint-legacy-SHA256SUMS'
           Invoke-WebRequest "$base/imprint-windows-amd64-setup.exe" -OutFile $installer
@@ -575,7 +575,7 @@ jobs:
             exit 1
           fi
           # The last release named Imprint first: this package updates it (ADR 0434).
-          BASE="https://github.com/alexandruleca/imprint-memory-layer/releases/download/$LEGACY_RELEASE"
+          BASE="https://github.com/alexandruleca/istaryo/releases/download/$LEGACY_RELEASE"
           LEGACY_PKG="$RUNNER_TEMP/imprint-legacy.pkg"
           curl -fsSL -o "$LEGACY_PKG" "$BASE/imprint-darwin-${ARCH}.pkg"
           curl -fsSL -o "$RUNNER_TEMP/imprint-legacy-SHA256SUMS" "$BASE/SHA256SUMS"

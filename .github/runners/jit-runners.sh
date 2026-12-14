@@ -17,7 +17,7 @@ set -euo pipefail
 SLOT="${1:?slot name}"
 PLATFORM="${2:?platform, linux/amd64 or linux/arm64}"
 LABELS="${3:?comma-separated custom labels}"
-REPO="${IMPRINT_RUNNER_REPO:-alexandruleca/imprint-memory-layer}"
+REPO="${IMPRINT_RUNNER_REPO:-alexandruleca/istaryo}"
 # The image the trusted runners use, which has git and build tools as hosted
 # runners do, with CI's dependencies baked in (build-ci-runner.sh); without
 # that build, the upstream image. Its entrypoint is bypassed, since it

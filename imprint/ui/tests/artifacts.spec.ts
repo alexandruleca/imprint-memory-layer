@@ -481,7 +481,9 @@ test('revoking a link asks first, and the revoked link can no longer be copied',
   await list.getByLabel('Link to v3, live').getByRole('button', { name: 'Revoke' }).click();
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText('Revoke the link to v3?');
-  await expect(confirm).toContainText('can no longer open');
+  const details = 'Your other devices stop when the revocation reaches them or the link expires. People keep any copies they saved.';
+  await expect(confirm).toContainText('This device stops serving the link now.');
+  await expect(confirm).toContainText(details);
   await confirm.getByRole('button', { name: 'Cancel' }).click();
   await expect(confirm).toHaveCount(0);
   expect(state.revokes).toEqual([]);
@@ -490,6 +492,9 @@ test('revoking a link asks first, and the revoked link can no longer be copied',
   await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click();
   await expect.poll(() => state.revokes).toEqual([linkId(3)]);
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  const notice = page.locator('[data-sonner-toast]').filter({ hasText: 'This device has stopped serving the link to v3' });
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText(details);
   const revoked = list.getByLabel('Link to v3, revoked');
   await expect(revoked).toContainText('Revoked');
   await expect(revoked).toContainText('7 views');

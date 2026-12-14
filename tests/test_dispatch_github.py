@@ -60,6 +60,8 @@ class GateCase(unittest.TestCase):
         env = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(Path(temp.name) / 'data')})
         env.start()
         self.addCleanup(env.stop)
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_WORKSPACE', None)
         github._said_held.clear()
         self.addCleanup(github._said_held.clear)
         prs.reset()

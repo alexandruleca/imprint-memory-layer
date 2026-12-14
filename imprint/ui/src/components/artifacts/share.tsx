@@ -35,6 +35,8 @@ const EXPIRIES = [
   { hours: 168, label: "7 days" },
 ];
 
+const REVOCATION_DETAILS = "Your other devices stop when the revocation reaches them or the link expires. People keep any copies they saved.";
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The relay's answer, or why it could not be asked, as an unavailable host. */
@@ -146,7 +148,7 @@ export function ShareDialog({ artifact, version, workspace, now, onAnswer, onSho
           <DialogTitle>{created ? `v${created.number} is shared` : `Share v${version.number} of “${artifact.title}”`}</DialogTitle>
           <DialogDescription>
             {created
-              ? "Anyone with this link can open it until it expires or you revoke it."
+              ? "Anyone with this link can open the Version without signing in."
               : "A Public link shows this Version to people without Istaryo, served from one of your devices that is online and holds it."}
           </DialogDescription>
         </DialogHeader>
@@ -294,7 +296,9 @@ export function LinksDialog({ artifact, urls, workspace, now, onAnswer, onClose,
     setEnding(true);
     try {
       onAnswer(await revokeArtifactLink(artifact.id, link.link, workspace));
-      toast.success(`The link to v${link.number ?? "?"} is revoked`);
+      toast.success(`This device has stopped serving the link to v${link.number ?? "?"}`, {
+        description: REVOCATION_DETAILS,
+      });
       revoked.current = true;
       setRevoking(null);
     } catch (e) {
@@ -310,7 +314,9 @@ export function LinksDialog({ artifact, urls, workspace, now, onAnswer, onClose,
       <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Public links of “{artifact.title}”</DialogTitle>
-          <DialogDescription>Each shows one Version to anyone who holds it, until it expires or you revoke it.</DialogDescription>
+          <DialogDescription>
+            Anyone with a live link can open its Version. Each device stops serving the link when it receives the revocation or the link expires.
+          </DialogDescription>
         </DialogHeader>
         {error && <p role="alert" className="text-sm text-destructive">Could not read the links: {error}</p>}
         {links.length
@@ -332,7 +338,7 @@ export function LinksDialog({ artifact, urls, workspace, now, onAnswer, onClose,
             <AlertDialogHeader>
               <AlertDialogTitle>Revoke the link to v{revoking?.number ?? "?"}?</AlertDialogTitle>
               <AlertDialogDescription>
-                Whoever holds it can no longer open the Version, on any of your devices. This cannot be undone; you can share it again with a new link.
+                This device stops serving the link now. {REVOCATION_DETAILS} You can’t undo this, but you can create a new link.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

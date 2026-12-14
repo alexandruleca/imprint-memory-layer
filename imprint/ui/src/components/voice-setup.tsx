@@ -8,7 +8,7 @@ import { Spinner } from "@/components/loaders";
 import { formatDownloadBytes, setupLabels, useVoiceSetup } from "@/lib/voice-setup";
 import type { VoicePreparation } from "@/lib/voice-client";
 
-const guide = "https://github.com/alexandruleca/imprint-memory-layer/blob/main/docs/live-voice.md#first-time-setup-in-istaryo";
+const guide = "https://github.com/alexandruleca/istaryo/blob/main/docs/live-voice.md#first-time-setup-in-istaryo";
 const problems: Record<string, string> = {
   cmake: "Install CMake, then check again. Istaryo checks your build tools before downloading the voice models.",
   compiler: "A C++ build tool is missing. Install the tools for your computer below, then check again.",

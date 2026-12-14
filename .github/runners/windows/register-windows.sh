@@ -19,7 +19,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-REPO="${IMPRINT_RUNNER_REPO:-alexandruleca/imprint-memory-layer}"
+REPO="${IMPRINT_RUNNER_REPO:-alexandruleca/istaryo}"
 [ -f "$HERE/.env" ] && . "$HERE/.env"
 : "${IMPRINT_WINDOWS_PASSWORD:?set it in $HERE/.env}"
 

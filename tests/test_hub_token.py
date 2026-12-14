@@ -28,7 +28,7 @@ class HubTokenTests(unittest.TestCase):
         environment = patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory.name})
         environment.start()
         self.addCleanup(environment.stop)
-        for name in ('HF_TOKEN', 'HUGGING_FACE_HUB_TOKEN'):
+        for name in ('HF_TOKEN', 'HUGGING_FACE_HUB_TOKEN', 'IMPRINT_DISPATCH_RUN', 'IMPRINT_WORKSPACE'):
             os.environ.pop(name, None)
 
     def test_stored_token_applies_until_reset_and_environment_wins(self):
@@ -85,7 +85,8 @@ class HubTokenAPITests(unittest.IsolatedAsyncioTestCase):
         environment = patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory.name})
         environment.start()
         self.addCleanup(environment.stop)
-        os.environ.pop('HF_TOKEN', None)
+        for name in ('HF_TOKEN', 'HUGGING_FACE_HUB_TOKEN', 'IMPRINT_DISPATCH_RUN', 'IMPRINT_WORKSPACE'):
+            os.environ.pop(name, None)
 
     async def request(self, method, path, **kwargs):
         from imprint.api import app

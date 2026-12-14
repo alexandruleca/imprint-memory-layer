@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fetch GitHub Releases for alexandruleca/imprint-memory-layer at build time
+// Fetch GitHub Releases for alexandruleca/istaryo at build time
 // and write a normalized manifest to site/src/data/releases.json. Astro pages
 // import the JSON and render statically — no runtime API calls.
 //
@@ -24,7 +24,7 @@ import { amoListing, firefoxAddonId } from '../src/lib/chrome-extension.mjs';
 marked.setOptions({ gfm: true, breaks: false });
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const REPO = process.env.IMPRINT_REPO || 'alexandruleca/imprint-memory-layer';
+const REPO = process.env.IMPRINT_REPO || 'alexandruleca/istaryo';
 const OUT = resolve(__dirname, '../src/data/releases.json');
 const CACHE = resolve(__dirname, '.release-cache.json');
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour

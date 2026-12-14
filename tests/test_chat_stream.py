@@ -13,12 +13,21 @@ from emulation import slack
 from dashboard_client import person_headers
 
 
+class ChatCase(unittest.TestCase):
+    def setUp(self):
+        # Building a reply opens the core memories store and creates a device ID.
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.tmp)}))
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_WORKSPACE', None)
+
+
 @patch("imprint.mlx_runtime.enabled", new=lambda: False)
-class ProvisioningTests(unittest.TestCase):
+class ProvisioningTests(ChatCase):
     """The first local chat downloads the model; every installation already
     has the binding (ADR 0086)."""
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        super().setUp()
         self.model = self.tmp / 'model.gguf'
         replacements = {
             'llama_cpp': None, '_llm': None, '_provisioning': None,
@@ -98,10 +107,9 @@ class ProvisioningTests(unittest.TestCase):
         """chat.enabled was removed; a config.json still holding it loads and changes nothing."""
         from imprint import config_schema
         (self.tmp / 'config.json').write_text(json.dumps({'chat': {'enabled': False, 'provider': 'local'}}))
-        with patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.tmp)}):
-            self.assertNotIn('chat.enabled', [row[0] for row in config_schema.resolve_all()])
-            self.assertEqual(config_schema.resolve('chat.provider'), ('local', 'config'))
-            status = chat.status()
+        self.assertNotIn('chat.enabled', [row[0] for row in config_schema.resolve_all()])
+        self.assertEqual(config_schema.resolve('chat.provider'), ('local', 'config'))
+        status = chat.status()
         self.assertNotIn('enabled', status)
         self.assertEqual(status['provider'], 'local')
 
@@ -202,7 +210,7 @@ class RegistryTests(unittest.TestCase):
             self.assertLessEqual(set(entry.required), set(entry.params), name)
 
 
-class LocalProtocolTests(unittest.TestCase):
+class LocalProtocolTests(ChatCase):
     def _reply(self, model, prior=(), tools=None, tool_format='qwen-xml'):
         with patch.object(chat, '_is_remote_provider', return_value=False), \
              patch.object(chat, '_llama', return_value=object()), \
@@ -350,7 +358,7 @@ class LocalProtocolTests(unittest.TestCase):
         self.assertIn('project.md', output)
 
 
-class RemoteProtocolTests(unittest.TestCase):
+class RemoteProtocolTests(ChatCase):
     def _reply(self, *turns, tools=None, prior=()):
         client, patches = remote_provider(*turns)
         with patches[0], patches[1], patches[2], patch.dict(chat.TOOLS, tools or {}):
@@ -601,7 +609,7 @@ class RemoteProtocolTests(unittest.TestCase):
         self.assertNotIn('error', [event['type'] for event in events])
 
 
-class ApiRecordingTests(unittest.TestCase):
+class ApiRecordingTests(ChatCase):
     def test_stopped_reply_keeps_what_was_streamed(self):
         from imprint import api
         replies = iter([{'type': 'token', 'text': 'Half an '}, {'type': 'token', 'text': 'answer'},
@@ -640,6 +648,8 @@ class ToolBudgetSettingTests(unittest.IsolatedAsyncioTestCase):
         from imprint import config_schema
         from imprint.api import app
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory}):
+            os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+            os.environ.pop('IMPRINT_WORKSPACE', None)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420', headers=person_headers(app)) as client:
                 settings = {row['key']: row for row in (await client.get('/api/config')).json()['settings']}
                 self.assertNotIn('chat.max_tool_iters', settings)

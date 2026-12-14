@@ -7,7 +7,7 @@ import Icon from '../components/Icon.astro';
 const title = 'Privacy policy — Istaryo';
 const description = 'What the Istaryo app, the Istaryo Capture browser extension, the sync relay and this website collect, where it goes and how to remove it.';
 const updated = '14 December 2026';
-const repo = 'https://github.com/alexandruleca/imprint-memory-layer';
+const repo = 'https://github.com/alexandruleca/istaryo';
 // Volenti's consent banner exists only in builds with analytics (Analytics.astro).
 const analytics = Boolean(import.meta.env.PUBLIC_GA4_ID);
 
@@ -139,6 +139,7 @@ const contents = [
           <li>
             <strong>One-time sync</strong> sends the selected workspace’s memories, facts and saved sources to a device you approve through the <a href="#relay">sync relay</a>.
             The recipient keeps a copy.
+            A single transfer does not pair the devices for automatic sync; both must opt in for that.
           </li>
           <li>
             <strong>Automatic sync</strong> between paired devices can also send the workspace’s Board and Artifacts, plus device-wide core memories (including preferences), skills and personas.
@@ -148,7 +149,8 @@ const contents = [
           <li>
             <strong>Public links</strong> let anyone with the link view one Version of an Artifact through the <a href="#relay">relay</a>.
             You choose when the link expires, up to 7 days.
-            Revoking it ends access through that link and leaves any saved copies intact.
+            Revoking it stops this device serving the link at once; your other devices stop when the revocation reaches them, or when the link expires.
+            Revoking leaves any saved copies intact.
           </li>
           <li>
             <strong>Background Git fetches.</strong> To check whether a Done Task has merged, the Board can fetch an updated base branch from your Git remote, even with all Dispatcher roles off.
@@ -162,8 +164,9 @@ const contents = [
           <li>
             <strong>Remote models.</strong> Istaryo runs models locally by default.
             You can choose Anthropic, OpenAI, Google Gemini or your own Ollama or vLLM server separately for Chat, tagging and summaries.
-            Chat can send your messages and retrieved memories to that provider.
-            Tagging and summaries send text after Istaryo redacts secrets it detects.
+            What you type into dashboard Chat goes to that provider as written; credentials typed there are not removed.
+            Memories Chat retrieves are redacted first.
+            Tagging and summaries send their prompts after Istaryo redacts secrets it detects.
             The provider’s privacy policy applies to what it receives.
           </li>
         </ul>

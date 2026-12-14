@@ -32,6 +32,8 @@ class SkillsToolTests(unittest.TestCase):
                         patch.dict(os.environ, {'IMPRINT_WSL_DISTRO': ''})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_WORKSPACE', None)
 
     def test_nothing_is_listed_and_no_store_is_made_without_items(self):
         self.assertEqual(skills_tool.index(), '')
@@ -155,6 +157,8 @@ class ServerTests(unittest.TestCase):
                         patch.dict(os.environ, {'IMPRINT_WSL_DISTRO': ''})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_WORKSPACE', None)
 
     def test_the_handshake_fits_the_client_and_the_tools_read_and_write(self):
         from fastmcp import Client

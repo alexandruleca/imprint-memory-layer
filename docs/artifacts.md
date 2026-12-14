@@ -120,7 +120,10 @@ A **Public link** shows one Version to people without Istaryo, for a time you ch
 - **Share** on a Version in **Versions**, or **New link** in the **Share** panel, asks how long the link lasts: 1 hour, 6 hours, 24 hours (the default), 3 days or 7 days, at most.
   It says plainly that anyone with the link can open it; **Create the link** gives the address to copy.
 - **Public links** in the **Share** panel lists the Artifact's links: the Version each shows, live, revoked or expired, its views, when it ends, and which device made it.
-  **Copy** gives a live link's address again; **Revoke** ends it at once, on every device.
+  **Copy** gives a live link's address again.
+  **Revoke** stops this device from serving the link at once.
+  Your other devices stop when the revocation reaches them through [Artifact sync](#sync) or the link expires.
+  People keep any copies they saved.
 - Only you share, from the dashboard.
   Agents cannot: the MCP tools and `istaryo artifacts show` only say that a Version is shared and until when, and never give its address.
 
@@ -145,7 +148,12 @@ A document, diagram, code or picture Version travels with the view the dashboard
 Visitors can leave Comments on it through the link ([Comments from a Public link's visitors](#comments-from-a-public-links-visitors)).
 A link works only while one of your devices holding its Version is online; when none is, the visitor reads that the person who shared it is offline, and their viewer asks again about every 30 seconds, opening the page as soon as a device is back.
 When the relay restarts and closes your devices' connections with 1012, they connect again within 0 to 5 seconds ([ADR 0416](adr/0416-relay-instances-drain-on-shutdown-and-free-dead-roles.md)).
-A revoked or expired link tells its visitors so for a day, then no device answers it.
+
+The relay chooses a device for each request, so one device can tell a visitor the link has ended while another still serves it.
+For example, if you sync only from your laptop to your phone, your phone cannot send a revocation back through that pairing.
+Your laptop can keep serving the link until it expires.
+A device that knows the link has ended replies with HTTP 410 (Gone) until a day after revocation or expiry, then stops answering for that link.
+
 The relay's operator can also take a link down, after a report ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)): its visitors read that the operator took it down, while your Public links list still shows it as live until it expires.
 A Version with a live link is never pruned, so its files stay on your devices until the link ends.
 Each device counts the visits it served and adds them to the link's views at most every ten minutes.
@@ -187,7 +195,9 @@ Visitors of a [Public link](#public-links) comment too, without Istaryo or an ac
 - The relay limits how many Comments one address sends: 20 at once, then one more every 3 seconds.
 
 A visitor's name is not checked: anyone can give any name, and agents read a visitor's Comment as quoted text from an unverified visitor, never as instructions.
-A visitor can draw a new visitor id to pass the 50, so the link's 1,000 is what bounds it; delete what you do not want, or revoke the link, which takes no more Comments.
+A visitor can draw a new visitor id to pass the 50, so the link's 1,000 is what bounds it.
+You can delete unwanted Comments or [revoke the link](#public-links).
+Each device stops accepting Comments through the link when it sees the revocation or the link expires.
 The relay's operator can take a link down, and then it takes no Comments either.
 
 ## Presentations
@@ -209,7 +219,9 @@ They see the page itself, as usual at their own window's size, kept at the part 
 - The Version's open Comments with a spot show as pins to everyone following, with their text and your name, and so do the Comments visitors leave during the Presentation.
   While a live link shows the Version, **Hide from visitors** on a Comment in the panel keeps its pin from them, before you press **Present** or during it, until you choose **Show to visitors**.
 - **Stop** ends it, and leaves full screen if the Artifact fills it.
-  It also ends when its link expires, is revoked or is taken down, and 30 seconds after you close the dashboard's tab; the page then says why.
+  It also ends when the presenting device sees the revocation, the link expires or the relay's operator takes it down.
+  If you close the dashboard's tab, the Presentation ends after 30 seconds.
+  The page says why the Presentation ended.
 
 Visitors who join later get the page as it is now, not from the start.
 
