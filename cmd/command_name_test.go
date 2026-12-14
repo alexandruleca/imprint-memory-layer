@@ -143,6 +143,14 @@ func TestIstaryoJoinsImprintsLinkAndLeavesOtherCommandsAlone(t *testing.T) {
 		t.Fatalf("dangling Imprint link: %v %v", state, err)
 	}
 
+	// In a WSL home, a Windows installation's bridge istaryo, written while
+	// imprint ran that installation too, follows imprint to this one.
+	os.Remove(alias)
+	os.WriteFile(alias, []byte("#!/bin/sh\n"+wslBridgeMarker+" (istaryo).\nexec python bridge\n"), 0o755)
+	if state, err := linkAliasCommand(dir, bin); err != nil || state != aliasLinked || !sameFile(alias, bin) {
+		t.Fatalf("a Windows installation's WSL bridge: %v %v", state, err)
+	}
+
 	// Someone else's istaryo, a file or a working link, keeps its place.
 	other := filepath.Join(root, "other", "istaryo")
 	os.MkdirAll(filepath.Dir(other), 0o755)

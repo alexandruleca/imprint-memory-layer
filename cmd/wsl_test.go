@@ -214,18 +214,27 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 	command := local("/fixture/.local/bin/imprint")
 	alias := local("/fixture/.local/bin/istaryo")
 	var executable []string
-	install := func(bp backendPaths, name string) bool {
+	makeExecutable := func(value string) error {
+		executable = append(executable, value)
+		return nil
+	}
+	install := func(bp backendPaths) bool {
 		t.Helper()
-		installed, err := installWSLCommand(p, bp, name, local, func(value string) error {
-			executable = append(executable, value)
-			return nil
-		})
+		installed, err := installWSLCommand(p, bp, local, makeExecutable)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return installed
 	}
-	if !install(bp, "imprint") || !install(bp, "imprint") || !install(bp, "istaryo") {
+	installAlias := func() aliasLink {
+		t.Helper()
+		state, err := installWSLAlias(project, p, local, makeExecutable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	if !install(bp) || !install(bp) || installAlias() != aliasLinked {
 		t.Fatal("the commands were not installed")
 	}
 	content, _ := os.ReadFile(command)
@@ -247,7 +256,7 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 	if err := os.Symlink(native, command); err != nil {
 		t.Log("symlinks unavailable:", err)
 	} else {
-		if install(bp, "imprint") {
+		if install(bp) {
 			t.Fatal("replaced a Linux installation's imprint")
 		}
 		if target, err := os.Readlink(command); err != nil || target != native {
@@ -256,19 +265,22 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 		os.Remove(command)
 	}
 	os.WriteFile(command, []byte("#!/bin/sh\necho mine\n"), 0700)
-	if install(bp, "imprint") {
+	if install(bp) {
 		t.Fatal("replaced a user's imprint")
 	}
 	os.Remove(command)
 	os.WriteFile(alias, []byte("#!/bin/sh\necho mine\n"), 0700)
-	if install(bp, "istaryo") {
+	if !install(bp) || installAlias() != aliasForeign {
 		t.Fatal("replaced a user's istaryo")
+	}
+	if content, _ := os.ReadFile(alias); string(content) != "#!/bin/sh\necho mine\n" {
+		t.Fatal("changed a user's istaryo")
 	}
 	os.Remove(alias)
 
 	// The commands stay while any registration in the home remains.
-	install(bp, "imprint")
-	install(bp, "istaryo")
+	install(bp)
+	installAlias()
 	claude := wslRegistration{Profile: p, Target: "claude-code"}
 	codex := wslRegistration{Profile: p, Target: "codex"}
 	elsewhere := wslRegistration{Profile: wslProfile{Distribution: "Debian", Home: "/fixture", CodexHome: "/fixture/.codex"}, Target: "codex"}
@@ -288,7 +300,7 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 	// one's istaryo leaves on its own.
 	other := bp
 	other.ProjectDir = filepath.Join(root, "other-runtime")
-	install(other, "imprint")
+	install(other)
 	if err := releaseWSLCommand(project, claude, local); err != nil {
 		t.Fatal(err)
 	}
@@ -298,8 +310,8 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 	if _, err := os.Stat(alias); !os.IsNotExist(err) {
 		t.Fatal("this installation's istaryo outlived the home's last registration")
 	}
-	install(bp, "imprint")
-	install(bp, "istaryo")
+	install(bp)
+	installAlias()
 	if err := releaseWSLCommand(project, claude, local); err != nil {
 		t.Fatal(err)
 	}
@@ -310,6 +322,104 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 	}
 	if err := releaseWSLCommand(project, claude, local); err != nil {
 		t.Fatal("releasing an absent command:", err)
+	}
+}
+
+// istaryo in a WSL home runs what the home's imprint runs (ADR 0430): beside
+// a Linux installation's imprint it is that installation's, so registration
+// neither writes it nor leaves an earlier run's bridge there.
+func TestWSLIstaryoFollowsTheHomesImprint(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "runtime")
+	p := wslProfile{Distribution: "Ubuntu", Home: "/fixture", CodexHome: "/fixture/.codex"}
+	local := func(value string) string {
+		return filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(value, "/")))
+	}
+	// imprint wsl setup --python: istaryo must keep that interpreter.
+	bp := backendPaths{ProjectDir: project, VenvPython: `D:\Custom\python.exe`, DataDir: "/data"}
+	command := local("/fixture/.local/bin/imprint")
+	alias := local("/fixture/.local/bin/istaryo")
+	var executable []string
+	installAlias := func() aliasLink {
+		t.Helper()
+		state, err := installWSLAlias(project, p, local, func(value string) error {
+			executable = append(executable, value)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	exists := func(file string) bool {
+		_, err := os.Lstat(file)
+		return err == nil
+	}
+	ourAlias := wslLauncher(p, bp, "istaryo", "cli")
+
+	if _, err := installWSLCommand(p, bp, local, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if state := installAlias(); state != aliasLinked {
+		t.Fatal("istaryo beside this runtime's imprint:", state)
+	}
+	if content, _ := os.ReadFile(alias); string(content) != ourAlias || !slices.Equal(executable, []string{"/fixture/.local/bin/istaryo"}) {
+		t.Fatalf("istaryo %q made executable as %v", content, executable)
+	}
+	if state := installAlias(); state != aliasPresent || len(executable) != 2 {
+		t.Fatal("second run:", state, executable)
+	}
+
+	// A Linux installation from before istaryo links only imprint; a user's
+	// imprint script and another runtime's bridge are as foreign.
+	os.MkdirAll(local("/opt/imprint/bin"), 0700)
+	os.WriteFile(local("/opt/imprint/bin/imprint"), []byte("native binary"), 0700)
+	other := bp
+	other.ProjectDir = filepath.Join(root, "other-runtime")
+	foreign := map[string]func() error{
+		"a user's script": func() error { return os.WriteFile(command, []byte("#!/bin/sh\necho mine\n"), 0700) },
+		"another runtime's bridge": func() error {
+			return os.WriteFile(command, []byte(wslLauncher(p, other, "imprint", "cli")), 0700)
+		},
+	}
+	if err := os.Symlink(local("/opt/imprint/bin/imprint"), local("/fixture/probe")); err != nil {
+		t.Log("symlinks unavailable:", err)
+	} else {
+		os.Remove(local("/fixture/probe"))
+		foreign["a Linux installation's link"] = func() error { return os.Symlink(local("/opt/imprint/bin/imprint"), command) }
+	}
+	for name, place := range foreign {
+		os.Remove(command)
+		if err := place(); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(alias)
+		if state := installAlias(); state != aliasAbsent || exists(alias) {
+			t.Fatalf("istaryo written beside %s: %v", name, state)
+		}
+		// An earlier run's istaryo, written before the home's imprint
+		// changed hands, leaves.
+		os.WriteFile(alias, []byte(ourAlias), 0700)
+		if state := installAlias(); state != aliasAbsent || exists(alias) {
+			t.Fatalf("this runtime's istaryo kept beside %s: %v", name, state)
+		}
+		// Whatever else is there stays.
+		for _, kept := range []string{"#!/bin/sh\necho mine\n", wslLauncher(p, other, "istaryo", "cli")} {
+			os.WriteFile(alias, []byte(kept), 0700)
+			if state := installAlias(); state != aliasAbsent {
+				t.Fatalf("beside %s: %v", name, state)
+			}
+			if content, _ := os.ReadFile(alias); string(content) != kept {
+				t.Fatalf("changed an istaryo beside %s", name)
+			}
+		}
+	}
+
+	// A home whose imprint the person removed keeps its istaryo.
+	os.Remove(command)
+	os.WriteFile(alias, []byte(ourAlias), 0700)
+	if state := installAlias(); state != aliasAbsent || !exists(alias) {
+		t.Fatal("istaryo removed from a home without imprint:", state)
 	}
 }
 

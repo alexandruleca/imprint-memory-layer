@@ -85,20 +85,22 @@ func ensureAliasBinary(bin, goos string) error {
 	return out.Close()
 }
 
-// aliasLink is what linkAliasCommand found or did.
+// aliasLink is what linkAliasCommand, or installWSLAlias in a WSL home,
+// found or did.
 type aliasLink int
 
 const (
-	aliasAbsent  aliasLink = iota // no imprint link to bin in dir
+	aliasAbsent  aliasLink = iota // no imprint of this installation's beside it
 	aliasForeign                  // istaryo there does not run Imprint, and stays
-	aliasPresent                  // istaryo there already runs bin
-	aliasLinked                   // istaryo now runs bin
+	aliasPresent                  // istaryo there already runs this installation
+	aliasLinked                   // istaryo now runs this installation
 )
 
 // linkAliasCommand puts istaryo beside an imprint link in dir that runs bin:
 // install.sh links both into ~/.local/bin, and an older release's update
-// refreshes only imprint's link before it runs this release's setup. A file
-// there, or a working link to something else, keeps its place.
+// refreshes only imprint's link before it runs this release's setup. A
+// Windows installation's WSL bridge there follows imprint to bin (ADR 0430);
+// another file, or a working link to something else, keeps its place.
 func linkAliasCommand(dir, bin string) (aliasLink, error) {
 	legacy := filepath.Join(dir, LegacyCommandName)
 	if info, err := os.Lstat(legacy); err != nil || info.Mode()&os.ModeSymlink == 0 || !sameFile(legacy, bin) {
@@ -110,6 +112,20 @@ func linkAliasCommand(dir, bin string) (aliasLink, error) {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return aliasAbsent, err
+	case info.Mode().IsRegular():
+		// A Windows installation's WSL bridge, written while imprint here
+		// ran that installation too (installWSLAlias), follows imprint to
+		// this one; any other file stays.
+		content, err := os.ReadFile(alias)
+		if err != nil {
+			return aliasAbsent, err
+		}
+		if !strings.Contains(string(content), wslBridgeMarker) {
+			return aliasForeign, nil
+		}
+		if err := os.Remove(alias); err != nil {
+			return aliasAbsent, err
+		}
 	case info.Mode()&os.ModeSymlink == 0:
 		return aliasForeign, nil
 	case sameFile(alias, bin):

@@ -29,6 +29,8 @@ So what an older release does during an update is fixed: it brings whatever the 
 On Windows a per-user installation (`PrivilegesRequired=lowest`) cannot count on creating symbolic links, which need Developer Mode or an elevated process.
 The Windows binary built from `e7380a86` with `go1.26.12` and `-s -w` is 9,784,320 bytes, 3,944,952 compressed with `gzip -9` (measured 2026-12-14).
 
+A WSL home can also hold a Linux installation of Imprint: registration keeps that installation's `imprint` link in `~/.local/bin` ([ADR 0091](0091-wsl-homes-with-a-connected-client-get-the-imprint-command.md)), and a Linux release from before this record links no `istaryo` there.
+
 ## Decision
 
 Releases carry the `istaryo` command beside `bin/imprint`:
@@ -43,7 +45,7 @@ Every installation puts both names on `PATH`:
 - the macOS `postinstall` links `/usr/local/bin/istaryo` and `/usr/local/bin/imprint`, and its uninstall command removes both;
 - on Windows both are in the same `bin` folder, and `install.ps1` copies `imprint.exe` to `istaryo.exe` again after extracting, which also covers a pinned release from before this record;
 - the container links both into `/usr/local/bin`;
-- a WSL registration writes the bridge script under both names in `~/.local/bin` and removes both with the home's last registration;
+- a WSL registration writes the bridge script as `imprint` in `~/.local/bin` and, beside an `imprint` that runs this runtime's bridge, the same script as `istaryo`; both leave with the home's last registration;
 - setup writes a shell alias for each name, `istaryo`'s to `bin/istaryo` when the release has it.
 
 Updates keep both names.
@@ -51,6 +53,12 @@ Older releases' updaters copy the alias in with the archive.
 `setup` links `~/.local/bin/istaryo` beside a `~/.local/bin/imprint` link that runs this binary, since older updaters refresh only `imprint`'s link; a file or working link there that is not Imprint's keeps its place.
 This release's updater adds `bin/istaryo` when the release it installed has none.
 Uninstall removes `istaryo`'s link and shell alias as it removes `imprint`'s: only those that point into the installation.
+
+In a WSL home, `istaryo` follows `imprint`, so both names reach the same store:
+
+- beside an `imprint` that is not this runtime's bridge, such as a Linux installation's link, `istaryo` is that installation's to provide: registration writes none there and removes one this runtime wrote earlier;
+- `setup` on Linux replaces an `istaryo` that is a Windows installation's WSL bridge, recognized by its managed-bridge marker, with its own link when `~/.local/bin/imprint` links to its binary;
+- any other `istaryo` there keeps its place.
 
 Usage, help and the CLI's hints name `istaryo`, and both names run the same code.
 The one difference is `version`, which names the command that ran: `istaryo <tag>` through `istaryo`, `imprint <tag>` under every other name.
@@ -62,6 +70,7 @@ What setup records (the `imprint` shell alias, launchers, the WSL bridge's CLI p
 - **A hard link on Windows.** It costs no space, but both the Windows installer and the updater replace `imprint.exe` with a new file: the link would keep running the previous build, or vanish with the `.prev` rename, until something linked it again, and the installer's uninstaller would not know a file it never installed.
 - **A symbolic link on Windows.** A per-user installation cannot rely on the privilege it needs.
 - **A small launcher program on Windows.** It would be a second build that has to pass on arguments, the exit code and Ctrl-C, and keep its child in the console; a copy is the program itself.
+- **Writing `istaryo` in a WSL home whatever its `imprint` is.** In a home whose `imprint` is a Linux installation's link, `istaryo` became the Windows bridge, so the two names ran two runtimes with different memory stores, and the Linux installation's next `setup` left the file and warned that it did not run Imprint (found in review of this record's first implementation, 2026-12-14).
 - **A copy on Linux and macOS.** Tar, rsync, the package's payload and the updater all keep links, and a link cannot fall out of step with the binary.
 - **`version` printing `istaryo <tag>` under every name.** An older release's macOS update would read it from `bin/imprint` after installing this release, find no `imprint <tag>`, and report that the installer did not install it.
 - **`version` printing `imprint <tag>` under every name.** `istaryo version` would introduce the command under its old name.
@@ -69,7 +78,8 @@ What setup records (the `imprint` shell alias, launchers, the WSL bridge's CLI p
 
 ## Consequences
 
-- Both names work after a fresh install, an update by this or an older release, and a repair, on every platform and in the container.
+- Both names work after a fresh install, an update by this or an older release, and a repair, on every platform and in the container; in a WSL home, wherever `imprint` is this runtime's bridge.
+- In a WSL home whose `imprint` is a Linux installation's, `istaryo` is that installation's; one from before this record has none until it updates to a release that links it.
 - The Windows zip grows by one copy of the binary, about 4 MB compressed and 10 MB on disk.
 - Shell rc files and PowerShell profiles gain a second managed block, `# istaryo CLI alias`.
 - `istaryo version` and `imprint version` differ only in the command's name.
@@ -91,6 +101,9 @@ Run in WSL2 (Ubuntu) on 2026-12-14:
 - `go build ./...` and `go test -p 2 ./...` with Go 1.26.12, including `cmd/command_name_test.go`: the invoked name, the version line under either name, setup recording `imprint.exe` when run as `istaryo.exe`, the alias's link or copy after an archive update by the updater's own extract and overlay code (a tar.gz with the link, a zip with the copy, a zip of an older release without it), the `~/.local/bin` link beside `imprint`'s and its refusal to replace another program, and both shell aliases leaving with uninstall; `cmd/wsl_test.go` and `cmd/cleanup_test.go` cover both WSL commands.
 - `tests/test_release_validation.py` checks that a release tree needs the link on Linux and macOS and the identical copy on Windows.
 - `tests/test_install_commands.py` runs `install.sh` end to end, twice, against a fixture release served by a fake `curl`, and checks both links and that each name runs the release's binary.
+- `cmd/wsl_test.go` checks that `istaryo` in a WSL home follows its `imprint`: written beside this runtime's bridge as that script under its own name, with an interpreter `--python` chose; written nowhere beside a Linux installation's link, a user's script or another runtime's bridge, where an earlier run's `istaryo` is removed and anything else kept; kept in a home without `imprint`.
+  `cmd/command_name_test.go` checks that `setup` on Linux replaces a Windows installation's bridge `istaryo` beside its own `imprint` link.
+- The same `cmd` tests of both WSL commands and the `~/.local/bin` link also ran natively on Windows 11 from a cross-compiled test binary; the symbolic-link cases were skipped there for lack of the privilege.
 
-Not run here: the Windows installer and `install.ps1`, the macOS package, a real update from an older release, the container build, and the opt-in WSL interop smoke (`scripts/test-wsl-interop.py`, extended to check `istaryo`).
+Not run here: the Windows installer and `install.ps1`, the macOS package, a real update from an older release, the container build, and the opt-in WSL interop smoke (`scripts/test-wsl-interop.py`, extended to check `istaryo`, also that none of this runtime's stays beside a Linux installation's `imprint`).
 The release workflow's Windows smoke now checks that the installed `istaryo.exe` is `imprint.exe` and that each prints its own name, its macOS smoke checks both `/usr/local/bin` links and their version lines, and its Linux smoke runs the archive's `bin/istaryo version`.

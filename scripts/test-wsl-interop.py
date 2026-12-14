@@ -72,17 +72,20 @@ def main():
         refused = subprocess.run([str(command), 'update'], capture_output=True, text=True, cwd=cwd)
         assert refused.returncode == 2 and 'In WSL, imprint runs' in refused.stderr, refused.stderr
         # A Linux installation's imprint is a symlink, which Windows reads
-        # through \\wsl.localhost as missing; registration must keep it.
+        # through \\wsl.localhost as missing; registration must keep it, and
+        # istaryo there is that installation's to provide (ADR 0430), so
+        # registration neither writes one nor keeps an earlier run's.
         native = home / 'native profile'
         (native / '.codex').mkdir(parents=True)
         (native / '.local/bin').mkdir(parents=True)
         (native / 'linux-imprint').write_text('#!/bin/sh\n')
         (native / '.local/bin/imprint').symlink_to(native / 'linux-imprint')
+        (native / '.local/bin/istaryo').write_bytes(alias.read_bytes())
         for verb in ('setup', 'remove'):
             subprocess.run([args.windows_cli, 'wsl', verb, '--distribution', args.distribution, '--home', str(native),
                             '--target', 'codex'] + (['--python', args.windows_python] if verb == 'setup' else []), check=True, env=env)
             assert os.readlink(native / '.local/bin/imprint') == str(native / 'linux-imprint'), 'Kept the Linux imprint'
-        assert not (native / '.local/bin/istaryo').exists(), "This runtime's istaryo leaves with the registration"
+            assert not os.path.lexists(native / '.local/bin/istaryo'), "No istaryo of this runtime's beside the Linux imprint"
 
         async def handshake(working=cwd, expected_roots=None):
             from mcp import ClientSession, StdioServerParameters
