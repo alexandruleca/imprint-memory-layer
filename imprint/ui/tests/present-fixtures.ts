@@ -127,6 +127,8 @@ export async function mockPresent(page: Page, options: {
   name?: string; comments?: ReturnType<typeof comment>[]; refuse?: boolean;
   /** Holds the server's answer to the start until it settles. */
   hold?: Promise<void>;
+  /** Serves this page as A-plans' entry page instead of the test page (the website's screenshots). */
+  entry?: string;
 } = {}) {
   const queue: Record<string, unknown>[] = [];
   let wake: (() => void) | null = null;
@@ -205,7 +207,7 @@ export async function mockPresent(page: Page, options: {
     if (state.hold?.path === path) await state.hold.until;
     const file = files?.[path];
     if (!file) return route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' }).catch(() => {});
-    let html = file.body;
+    let html = options.entry && files === FILES && path === 'index.html' ? options.entry : file.body;
     const at = () => html.toLowerCase().lastIndexOf('</body');
     // As origin.py adds them: inline, before the last </body>; the pin tool on the entry page when asked, and
     // both tools on every page under the presented folder.

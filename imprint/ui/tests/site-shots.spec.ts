@@ -2,7 +2,9 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { base } from './ui-fixtures';
-import { dashboardSummary, overviewGraph, qdrantTopic, SEARCH_HITS, SEARCH_QUERY } from './site-shots-data';
+import { comment, detail, LINK, mockPresent, startPresenting } from './present-fixtures';
+import { mockDemo, ready, recording } from './demo-fixtures';
+import { dashboardSummary, overviewGraph, PRICING, qdrantTopic, SEARCH_HITS, SEARCH_QUERY, THUMBS } from './site-shots-data';
 
 // Writes the website's dashboard screenshots (site/src/assets) from the
 // dashboard as built in out/, with demo data only: devices alice-laptop and
@@ -10,6 +12,8 @@ import { dashboardSummary, overviewGraph, qdrantTopic, SEARCH_HITS, SEARCH_QUERY
 // the projects in site-shots-data.ts. Build the dashboard first
 // (npx next build --webpack), then run it on purpose:
 //   SITE_SHOTS=1 npx playwright test site-shots --workers=1
+// The Artifacts screenshots (site/src/assets/artifacts) show Northwind's
+// pricing page, made by alice-laptop's agent and presented by Alice.
 
 test.skip(!process.env.SITE_SHOTS, 'Writes the website screenshots; run with SITE_SHOTS=1');
 test.use({
@@ -262,4 +266,149 @@ test('sync: paired devices, paused, forgotten', async ({ page }) => {
   await page.reload();
   await expect(card.getByText('Automatic sync paused on this device · last sync just now')).toBeVisible();
   await cropShot(page, card, 'sync/paired-paused.png');
+});
+
+// ── Artifacts: the Artifacts and Presentations page ────────────
+
+const ALICE_AGENT = { kind: 'agent', name: 'artificer', client: 'claude-code', device: 'dev-a', device_name: ALICE.hostname };
+const SAM_AGENT = { kind: 'agent', name: 'runesmith', client: 'codex', device: 'dev-b', device_name: SAM.hostname };
+const PLAN_BUTTON = { type: 'element', path: 'section:nth-of-type(1) > div:nth-of-type(2) > button:nth-of-type(1)', x: 0.5, y: 0.5 };
+const HEADLINE = { type: 'element', path: 'header:nth-of-type(1) > h1:nth-of-type(1)', x: 0.8, y: 0.3 };
+
+/** The dashboard's content beside its sidebar, which every page shares. */
+async function contentShot(page: Page, name: string) {
+  await settle(page);
+  const box = await page.locator('main').first().boundingBox();
+  if (!box) throw new Error('No main element to capture');
+  const path = join(ASSETS, name);
+  mkdirSync(dirname(path), { recursive: true });
+  const size = page.viewportSize()!;
+  await page.screenshot({ path, animations: 'disabled', caret: 'hide', clip: { x: box.x, y: 0, width: size.width - box.x, height: size.height } });
+}
+
+/** present-fixtures' Artifact, made on alice-laptop for the northwind project. */
+async function northwind(page: Page) {
+  const ours = () => JSON.parse(JSON.stringify(detail()).replaceAll('Workbench', ALICE.hostname).replaceAll('"project":"site"', '"project":"northwind"'));
+  await page.route(/\/api\/artifacts\/A-plans(\?.*)?$/, route => route.fulfill({ json: ours() }));
+  await page.route(/\/api\/artifacts\/A-plans\/links(\?.*)?$/, route => {
+    const now = ours();
+    return route.fulfill({ json: { ...now, links: now.links.map((link: Record<string, unknown>) => ({ ...link, url: `https://${LINK}.share.example.com/#key` })) } });
+  });
+}
+
+const artifactComments = (now: number) => [
+  comment('C-7k2pq', 'Make the Team plan say “Most popular”', { pin: PLAN_BUTTON, here: PLAN_BUTTON, at: now - 1800 }),
+  comment('C-3fd8m', 'Shorter headline? “Plans for every team”', { pin: HEADLINE, here: HEADLINE, at: now - 5400 }),
+  comment('C-9xq2a', 'Can we show yearly prices too?', { author: { kind: 'visitor', name: 'Sam' }, pin: null, here: null, where: 'whole', at: now - 600 }),
+];
+
+test('artifacts: the library, as cards with thumbnails', async ({ page, context }) => {
+  await shell(page);
+  const now = Date.now() / 1000;
+  const thumbs: Record<string, Buffer> = {};
+  const painter = await context.newPage();
+  await painter.setViewportSize({ width: 960, height: 600 });
+  for (const [id, html] of Object.entries(THUMBS)) {
+    await painter.setContent(html);
+    thumbs[id] = await painter.screenshot();
+  }
+  await painter.close();
+  const card = (id: string, title: string, kind: string, ago: number, extra: Record<string, unknown> = {}) => ({
+    id, title, description: `${title}.`, kind, project: 'northwind', tags: [], pinned: false, created_at: now - 86400 * 3,
+    updated_at: now - ago, number: 1, latest: `${id}-v`, by: ALICE_AGENT, created_by: ALICE_AGENT, thumbnail: true,
+    link: `http://127.0.0.1:8420/artifacts/?id=${id}`, ...extra,
+  });
+  const cards = [
+    card('A-plans', 'Pricing page', 'page', 3600, { pinned: true, number: 4, latest_note: 'Team plan stands out', comments_open: 2, links_live: 1, demos: 1 }),
+    card('A-dash', 'Q3 metrics', 'page', 1200, { by: SAM_AGENT, number: 2 }),
+    card('A-launch', 'Launch plan', 'document', 5400, { comments_open: 1 }),
+    card('A-flow', 'Checkout flow', 'diagram', 7200, { number: 3 }),
+    card('A-onboard', 'Onboarding mockup', 'page', 86400, { by: SAM_AGENT, links_live: 1 }),
+    card('A-arch', 'Architecture', 'diagram', 86400 * 2),
+    card('A-notes', 'Release notes 2.4', 'document', 86400 * 2, { by: SAM_AGENT }),
+    card('A-logo', 'Logo', 'svg', 86400 * 3),
+  ];
+  await page.route(/\/api\/artifacts(\?.*)?$/, route => route.fulfill({ json: {
+    workspace: 'default', artifacts: cards, total: cards.length, search: '',
+    options: { projects: ['northwind'], kinds: ['diagram', 'document', 'page', 'svg'], tags: [], clients: ['claude-code', 'codex'],
+      agents: ['artificer', 'runesmith'], devices: [{ id: 'dev-a', name: ALICE.hostname }, { id: 'dev-b', name: SAM.hostname }] },
+    origin: { port: 8421, url: 'http://127.0.0.1:8421/tok/', error: null },
+  } }));
+  await page.route('**/api/artifacts/*/versions/*/thumbnail**', route => {
+    const id = new URL(route.request().url()).pathname.split('/')[3];
+    return route.fulfill({ contentType: 'image/png', body: thumbs[id] });
+  });
+  await page.goto('/artifacts/');
+  await expect(page.getByText('Release notes 2.4')).toBeVisible();
+  await expect(page.locator('img[src*="/thumbnail"]').first()).toBeVisible();
+  await contentShot(page, 'artifacts/library.png');
+});
+
+test('artifacts: Comments pinned to spots of the pricing page', async ({ page }) => {
+  await shell(page);
+  await mockPresent(page, { name: 'Alice', comments: artifactComments(Date.now() / 1000), entry: PRICING });
+  await northwind(page);
+  await page.goto('/artifacts/?id=A-plans');
+  await expect(page.getByRole('button', { name: 'Close the panel' })).toBeVisible();
+  await expect(page.getByText('Make the Team plan say')).toBeVisible();
+  await expect(page.frameLocator('iframe').first().getByText('Simple plans for every team')).toBeVisible();
+  await contentShot(page, 'artifacts/comments.png');
+});
+
+test('artifacts: the Share panel with a live Public link', async ({ page }) => {
+  await shell(page);
+  await mockPresent(page, { name: 'Alice', comments: artifactComments(Date.now() / 1000), entry: PRICING });
+  await northwind(page);
+  await page.goto('/artifacts/?id=A-plans');
+  await page.getByRole('button', { name: /^Share/ }).first().click();
+  await expect(page.getByRole('list', { name: 'Links at a glance' })).toBeVisible();
+  // The dialog opens in the middle of the window: one this tall puts it over
+  // the empty end of the page, so its rounded corners show no text from behind.
+  await page.setViewportSize({ width: 1600, height: 2600 });
+  // Unfold the links list: the Version each shows, its views and when it ends.
+  await page.getByRole('button', { name: /^Public links/ }).click();
+  const dialog = page.getByRole('dialog', { name: /^Public links of/ });
+  await expect(dialog.getByRole('button', { name: /^Revoke/ })).toBeVisible();
+  await cropShot(page, dialog, 'artifacts/share.png');
+});
+
+test('artifacts: presenting, with three visitors pointing and one pinging', async ({ page }) => {
+  await shell(page);
+  const state = await mockPresent(page, { name: 'Alice', entry: PRICING });
+  await northwind(page);
+  const frame = await startPresenting(page, state);
+  const visitor = (id: number, name: string, extra = {}) => ({ id, name, following: false, hidden: false, touch: false, where: null, ...extra });
+  const sam = visitor(9, 'Sam', { following: true });
+  const third = visitor(12, 'Visitor 3', { where: { page: 'index.html', heading: 'Plans' } });
+  const mia = visitor(21, 'Mia', { following: true });
+  await page.getByRole('button', { name: 'Close the panel' }).click();
+  // Sam and Mia follow; Visitor 3 looks around on their own.
+  state.push({ type: 'visitors', count: 2 });
+  state.push({ type: 'presence', visitors: [sam, third, mia] });
+  const box = await frame.evaluate(() => {
+    const r = document.querySelector('.plan.hot button')!.getBoundingClientRect();
+    return { x: r.x + r.width * 0.7, y: r.y + r.height * 0.5 };
+  });
+  state.push({ type: 'pointers', p: [
+    { id: sam.id, at: { page: 'index.html', spot: HEADLINE, view: { x: 420, y: 205 } } },
+    { id: third.id, at: { page: 'index.html', spot: PLAN_BUTTON } },
+    { id: mia.id, at: { page: 'index.html', spot: { type: 'element', path: 'section:nth-of-type(1) > div:nth-of-type(3)', x: 0.6, y: 0.3 }, view: { x: box.x + 230, y: box.y - 120 } } },
+  ] });
+  state.push({ type: 'ping', id: third.id, at: { page: 'index.html', spot: PLAN_BUTTON } });
+  await expect(page.locator('[data-presence-pointer]')).toHaveCount(3, { timeout: 10_000 });
+  await contentShot(page, 'artifacts/present.png');
+});
+
+test('artifacts: a Demo replaying with its Chapters', async ({ page }) => {
+  await shell(page);
+  // The recording's presenter is Alice, as on the rest of the site.
+  const demo = recording();
+  await mockDemo(page, {
+    manifest: { ...demo.manifest, presenter: 'Alice' },
+    events: demo.events.replaceAll('"name":"Alex"', '"name":"Alice"'),
+  });
+  await page.goto('/artifacts/?id=A-demo1');
+  await ready(page);
+  await page.getByRole('button', { name: 'Close the panel' }).click();
+  await contentShot(page, 'artifacts/demo.png');
 });

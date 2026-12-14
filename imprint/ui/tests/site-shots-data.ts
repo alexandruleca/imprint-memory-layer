@@ -180,3 +180,47 @@ export function dashboardSummary(now: number) {
     built_at: now, age: 0, stale: false, refreshing: false,
   };
 }
+
+// ── Artifacts: a demo team's pages ─────────────────────────────
+
+/** Northwind's pricing page, the Artifact the comments, share and present
+ * screenshots show. */
+export const PRICING = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pricing</title><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+*{box-sizing:border-box} body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#18181b;background:#fff}
+nav{display:flex;justify-content:space-between;align-items:center;padding:18px 40px;border-bottom:1px solid #eee}
+nav b{font-size:18px;letter-spacing:-.01em} nav a{color:#52525b;text-decoration:none;margin-left:22px;font-size:14px}
+header{text-align:center;padding:56px 24px 8px} .eyebrow{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#71717a;font-weight:600}
+h1{font-size:42px;letter-spacing:-.025em;margin:12px 0 10px;line-height:1.1} header p{color:#52525b;font-size:17px;margin:0}
+h2{text-align:center;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#71717a;margin:36px 0 0}
+.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;max-width:900px;margin:20px auto;padding:0 24px}
+.plan{border:1px solid #e4e4e7;border-radius:16px;padding:22px} .plan.hot{border:2px solid #18181b;box-shadow:0 20px 40px -24px rgba(0,0,0,.35)}
+.plan h3{margin:0;font-size:15px} .price{font-size:34px;font-weight:700;margin:8px 0;letter-spacing:-.02em} .price small{font-size:13px;color:#71717a;font-weight:500}
+.plan ul{padding:0;list-style:none;margin:14px 0;color:#52525b;font-size:14px;line-height:2}
+.plan button{width:100%;padding:10px;border-radius:10px;border:1px solid #d4d4d8;background:#fff;font-weight:600;font-size:14px;font-family:inherit}
+.plan.hot button{background:#18181b;color:#fff;border-color:#18181b}
+.faq{max-width:640px;margin:8px auto 0;padding:0 24px;color:#52525b;font-size:15px;line-height:1.7;text-align:center}
+</style></head><body>
+<nav><b>Northwind</b><span><a href="docs/about.html">About us</a><a href="#">Docs</a><a href="#">Sign in</a></span></nav>
+<header><div class="eyebrow">Pricing</div><h1>Simple plans for every team</h1><p>Start free. Upgrade when your team grows.</p></header>
+<h2>Plans</h2>
+<section class="plans">
+<div class="plan"><h3>Starter</h3><div class="price">€0 <small>/ month</small></div><ul><li>3 projects</li><li>Community support</li><li>1 GB storage</li></ul><button>Start free</button></div>
+<div class="plan hot"><h3>Team</h3><div class="price">€12 <small>/ seat</small></div><ul><li>Unlimited projects</li><li>Priority support</li><li>100 GB storage</li></ul><button>Start free trial</button></div>
+<div class="plan"><h3>Business</h3><div class="price">€29 <small>/ seat</small></div><ul><li>SSO and audit log</li><li>A dedicated manager</li><li>1 TB storage</li></ul><button>Talk to sales</button></div>
+</section>
+<h2>Questions</h2><p class="faq">Can I change plans later? Yes, any time, and we prorate the difference.</p>
+<div style="height:600px"></div>
+</body></html>`;
+
+/** Small pages the library's thumbnails are rendered from. */
+export const THUMBS: Record<string, string> = {
+  'A-plans': PRICING,
+  'A-launch': `<body style="margin:0;font:15px system-ui;padding:96px 40px 40px;background:#fff"><h1 style="font-size:34px;margin:0 0 12px">Launch plan</h1><p style="color:#555">Week 1: beta invites. Week 2: pricing goes live. Week 3: public launch.</p><ul style="color:#555;line-height:2"><li>Email the waitlist</li><li>Ship the pricing page</li><li>Record the walkthrough</li></ul></body>`,
+  'A-flow': `<body style="margin:0;display:grid;place-items:center;height:100vh;background:#fff;font:600 15px system-ui"><div style="display:flex;gap:28px;align-items:center">${['Cart','Details','Pay','Done'].map(s=>`<div style="border:2px solid #222;border-radius:12px;padding:18px 22px">${s}</div>`).join('<span style="font-size:26px">→</span>')}</div></body>`,
+  'A-dash': `<body style="margin:0;font:14px system-ui;padding:84px 32px 32px;background:#fafafa"><h2 style="margin:0 0 18px">Q3 metrics</h2><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px">${['Signups 4,210','Paid 612','Churn 1.8%'].map(s=>`<div style="background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:16px;font-weight:600">${s}</div>`).join('')}</div><div style="margin-top:16px;height:200px;background:#fff;border:1px solid #e5e5e5;border-radius:12px;display:flex;align-items:flex-end;gap:10px;padding:16px">${[40,55,48,70,82,76,95].map(h=>`<div style="flex:1;height:${h}%;background:#222;border-radius:4px"></div>`).join('')}</div></body>`,
+  'A-onboard': `<body style="margin:0;display:grid;place-items:center;height:100vh;background:#f4f4f5;font:14px system-ui"><div style="background:#fff;border-radius:18px;padding:36px;width:420px;box-shadow:0 20px 40px -20px rgba(0,0,0,.25)"><h2 style="margin:0">Welcome aboard</h2><p style="color:#666">Name your first project.</p><div style="border:1px solid #ddd;border-radius:10px;padding:12px;color:#999">My project</div><div style="margin-top:16px;background:#111;color:#fff;border-radius:10px;padding:12px;text-align:center;font-weight:600">Continue</div></div></body>`,
+  'A-arch': `<body style="margin:0;display:grid;place-items:center;height:100vh;background:#fff;font:600 14px system-ui"><div style="display:grid;grid-template-columns:repeat(3,auto);gap:22px 40px;align-items:center">${['Web app','API','Queue','Workers','Postgres','Object store'].map(s=>`<div style="border:2px dashed #444;border-radius:10px;padding:16px 20px;text-align:center">${s}</div>`).join('')}</div></body>`,
+  'A-notes': `<body style="margin:0;font:15px Georgia,serif;padding:96px 40px 40px;background:#fff"><h1 style="font:700 30px system-ui;margin:0 0 10px">Release notes 2.4</h1><p style="color:#444;line-height:1.7">Teams can now share a workspace. Exports are twice as fast, and the new pricing page is live.</p><p style="color:#444;line-height:1.7">Fixed: invoices in the wrong currency.</p></body>`,
+  'A-logo': `<body style="margin:0;display:grid;place-items:center;height:100vh;background:#fff"><svg width="220" height="220" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="none" stroke="#111" stroke-width="8"/><path d="M30 60 L50 30 L70 60 Z" fill="#111"/></svg></body>`,
+};
