@@ -8,7 +8,7 @@ const stores = [
 ] as const;
 
 const optIn = [
-  { icon: 'sync', title: 'Sync relay', detail: 'only for sessions you start, devices you pair and links you share; end-to-end encrypted, sees ciphertext only' },
+  { icon: 'sync', title: 'Sync relay', detail: 'for one-time sync, paired devices and Public links. The relay sees your content only as ciphertext.' },
   { icon: 'cloud', title: 'Cloud models', detail: 'off by default; tagging, summaries and chat can each use Anthropic, OpenAI or Gemini, or your own Ollama / vLLM' },
 ] as const;
 ---
@@ -19,9 +19,10 @@ const optIn = [
       <div class="eyebrow"><Icon name="shield" size={14} /> How it works</div>
       <h2 class="h2">Private by default. Shared only when you say so.</h2>
       <p class="lede">
-        Your agent talks MCP to a local Imprint server. Storage, embeddings and tagging all run on your
-        machine, with no paid API calls. Data leaves only when you sync or share an Artifact by link, encrypted
-        end to end both times, or when you pick a cloud model for tagging, summaries or chat.
+        Your agent talks to Imprint on your machine through MCP.
+        Storage and embeddings are local.
+        Chat, tagging and summaries run locally by default.
+        A remote provider you choose can receive text from your memory, and your agent can send what it reads to its own provider.
       </p>
     </div>
 

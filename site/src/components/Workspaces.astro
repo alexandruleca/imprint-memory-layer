@@ -16,12 +16,12 @@ const steps = [
   },
   {
     title: 'Share one way',
-    body: 'Serve only that workspace. Your active workspace doesn’t change, and anything pushed back is refused.',
+    body: 'Send that workspace once. Leave automatic sync off so your device-wide preferences, skills and personas stay out of the transfer.',
     cmd: 'imprint sync serve --workspace team --send-only',
   },
   {
     title: 'Receive',
-    body: 'Your teammate runs the code it prints, into the workspace they work in or a separate one with --workspace. Nothing of theirs is sent back.',
+    body: 'Your teammate uses the code to receive a copy in the workspace they choose. Their memories stay on their device.',
     cmd: 'imprint sync <code> --workspace from-you',
   },
 ];
@@ -33,9 +33,8 @@ const steps = [
       <div class="eyebrow"><Icon name="folder" size={14} /> Workspaces</div>
       <h2 class="h2">Share only the pieces you choose.</h2>
       <p class="lede">
-        A workspace is a separate memory with its own vector collection and fact graph. Keep client work, side
-        projects and team knowledge apart. When you want to share, copy exactly what belongs into its own
-        workspace and sync only that, one way if you prefer.
+        Keep client work, side projects and team knowledge in separate workspaces.
+        To share one project with a teammate, copy it into a new workspace and send it in a one-time sync.
       </p>
     </div>
 

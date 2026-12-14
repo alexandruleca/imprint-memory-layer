@@ -5,12 +5,12 @@ import RelayStatus from './RelayStatus.astro';
 const steps = [
   {
     title: 'Serve',
-    body: 'One machine runs the command below and prints a one-time share code.',
+    body: 'Choose a workspace to share. Add --workspace team --send-only to offer a one-way copy of the team workspace. Imprint gives you a one-time code.',
     cmd: 'imprint sync serve',
   },
   {
     title: 'Join',
-    body: 'The other side passes the code: your desktop, a cloud VPS, or a teammate’s laptop. Joining receives; add --two-way to send back too.',
+    body: 'The other device joins with the code and receives a copy by default. The example shows a two-way exchange where both sides agree to send.',
     cmd: 'imprint sync <code>',
   },
   {
@@ -19,7 +19,7 @@ const steps = [
   },
   {
     title: 'Merge',
-    body: 'Memories and facts stream across and are deduplicated on arrival; between paired devices, deletions, skills and personas follow. The serving side can be --send-only or --receive-only; the joining side sends only with --two-way or --send-only.',
+    body: 'A one-time sync copies the workspace’s memories, facts and saved sources. Deleting a memory later won’t remove that copy.',
   },
 ];
 
@@ -27,7 +27,7 @@ const details = [
   {
     icon: 'lock',
     title: 'End-to-end encrypted',
-    body: 'Each session’s code becomes the key (SPAKE2) without crossing the relay; every frame is AES-256-GCM. The relay only ever sees ciphertext.',
+    body: 'Your devices use SPAKE2 to agree on a key and AES-256-GCM to encrypt the data. The relay sees your content only as ciphertext.',
   },
   {
     icon: 'merge',
@@ -36,8 +36,8 @@ const details = [
   },
   {
     icon: 'arrowRight',
-    title: 'Nothing leaves unasked',
-    body: 'Joining only receives unless you add --two-way, and you see which machine gets your workspace before anything is sent. The serving side enforces its own one-way choice.',
+    title: 'Choose the direction',
+    body: 'Joining receives by default. Use --two-way or --send-only to send memories after you confirm the other device. The serving device can limit what it sends or accepts.',
   },
   {
     icon: 'archive',
@@ -52,11 +52,11 @@ const details = [
   <div class="relative wrap">
     <div class="max-w-2xl">
       <div class="eyebrow"><Icon name="sync" size={14} /> Sync & share</div>
-      <h2 class="h2">Share what your agent has learned, across devices and colleagues.</h2>
+      <h2 class="h2">Send a copy or keep devices in sync.</h2>
       <p class="lede">
-        Pair two machines through a relay and Imprint merges their memories, both ways or just one, end-to-end
-        encrypted. Keep your laptop and workstation in step, or give a new teammate's agent the project's history
-        on day one.
+        To give a teammate a copy of one workspace, leave automatic sync off.
+        Pair only devices you trust with your personal preferences, skills and personas.
+        Recordings sync too if both devices enable recording sync.
       </p>
     </div>
 
@@ -130,15 +130,14 @@ const details = [
     <RelayStatus class="mt-6" />
 
     <p class="mt-5 text-sm text-[color:var(--color-text-muted)] max-w-3xl">
-      Keep your own devices in step: enable automatic pairing on both sides, or add <code class="font-mono">--remember</code>
-      to both commands. While both dashboards or <code class="font-mono">imprint sync watch</code> processes run,
-      Imprint reconnects with the same workspace and approved direction. Pause anytime, or confirm forgetting
-      the device on both sides. Offline removal remains pending until they reconnect.
+      To pair devices, enable automatic sync on both or add <code class="font-mono">--remember</code> to both commands.
+      Memory deletions follow active pairings only in the approved sending direction.
+      Forget stops future sync and leaves existing copies on both devices.
     </p>
 
     <p class="mt-5 text-sm text-[color:var(--color-text-dim)] max-w-3xl">
-      The code’s secret never crosses the relay, and the relay — including the default one — never sees your
-      devices or your memories; a wrong code or an altered frame ends the session. Vectors travel with each record, so a
+      The relay sees IP addresses and timing, but it can’t read device names or your memories.
+      Vectors travel with each record, so a
       receiving machine on the same embedding model re-embeds nothing; one on another model, such as a Mac on MLX, embeds what it receives.
       <a href="/sync-and-share/" class="underline underline-offset-2 hover:text-ink">See it step by step</a>, or
       <a href="/sync" class="underline underline-offset-2 hover:text-ink">read the sync docs</a>.
