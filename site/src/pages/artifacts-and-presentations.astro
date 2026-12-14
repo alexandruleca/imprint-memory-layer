@@ -35,7 +35,7 @@ const steps = [
   {
     n: 3,
     title: 'You share one Version',
-    body: 'A Public link shows one Version to anyone who holds it, for an hour up to 7 days, without uploading it anywhere: one of your devices that holds it answers through the relay, encrypted under a key only the link carries. Revoke it, and it ends at once on every device.',
+    body: 'A Public link shows one Version to anyone who holds it, for an hour up to 7 days, without uploading it anywhere: one of your devices that holds it answers through the relay, encrypted under a key only the link carries. Revoke it, and this device stops serving it at once; your other devices stop when the revocation reaches them, or when the link expires.',
     src: share,
     alt: 'Public links of “Pricing page”: v3, live, 2 views, expires in 1 hour, made a minute ago on alice-laptop through share.example.com, with Copy, Present and Revoke',
   },
@@ -79,7 +79,7 @@ const faqs = [
   },
   {
     q: 'Can the people watching show me something?',
-    a: 'Yes. Everyone at a Presentation sees everyone else: each visitor picks a name when they join (or stays "Visitor 3"), and their pointers show over your page with their names, each in its own colour, as yours shows to them. A visitor can ping a spot to say "look here", with a click while following, Alt-click or the Ping button while looking around, or a long press on a phone: a ripple shows there, and Go to takes you to it. Your Visitors list shows who follows and, for those who switched Follow off, the page and heading they are at, and Ask everyone to follow offers them a one-click Follow without forcing it. Anyone can hide their own pointer or everyone else\'s. Names and pointers are drawn above the page, never inside it, so the page\'s own scripts cannot see who is there, a Demo never records them, and the relay passes them sealed to your device alone.',
+    a: 'Yes. Everyone at a Presentation sees everyone else: each visitor picks a name when they join (or stays "Visitor 3"), and their pointers show over your page with their names, each in its own colour, as yours shows to them. A visitor can ping a spot to say "look here": Alt-click or Ping in the default Follow view, a plain click in Exact view, or a long press on a phone; a ripple shows there, and Go to takes you to it. Your Visitors list shows who follows and, for those who switched Follow off, the page and heading they are at, and Ask everyone to follow offers them a one-click Follow without forcing it. Anyone can hide their own pointer or everyone else\'s. Names and pointers are drawn above the page, never inside it, so the page\'s own scripts cannot see who is there, a Demo never records them, and the relay passes them sealed to your device alone.',
   },
   {
     q: 'Can I keep a Presentation and show it again later?',
@@ -92,7 +92,7 @@ const faqs = [
 ];
 ---
 
-<Landing title={title} description={description} pathname="/artifacts-and-presentations/">
+<Landing title={title} description={description} pathname="/artifacts-and-presentations/" followsTheme>
   <Nav />
   <main>
     <section class="relative overflow-hidden border-b border-[color:var(--color-border)]">
@@ -121,7 +121,7 @@ const faqs = [
       </div>
     </section>
 
-    <section class="section">
+    <section id="how-it-goes" class="section">
       <div class="wrap">
         <div class="max-w-2xl">
           <div class="eyebrow">How it goes</div>
@@ -134,7 +134,7 @@ const faqs = [
           {steps.map((s, i) => (
             <li class={`grid grid-cols-1 gap-8 lg:grid-cols-2 lg:items-center ${i % 2 ? 'lg:[&>div:first-child]:order-2' : ''}`}>
               <div>
-                <span class="grid size-9 place-items-center rounded-full bg-[color:var(--color-ink)] text-white text-sm font-semibold">{s.n}</span>
+                <span class="grid size-9 place-items-center rounded-full bg-[color:var(--color-ink)] text-[color:var(--color-bg)] text-sm font-semibold">{s.n}</span>
                 <h3 class="mt-4 text-2xl font-semibold tracking-tight">{s.title}</h3>
                 <p class="mt-2 text-[color:var(--color-text-muted)] leading-relaxed max-w-md">{s.body}</p>
               </div>
@@ -154,7 +154,7 @@ const faqs = [
       </div>
     </section>
 
-    <section class="section border-t border-[color:var(--color-border)]">
+    <section id="under-your-control" class="section border-t border-[color:var(--color-border)]">
       <div class="wrap">
         <div class="max-w-2xl">
           <div class="eyebrow"><Icon name="shield" size={14} /> Under your control</div>

@@ -8,6 +8,8 @@ interface Props {
   pathname?: string;
   noindex?: boolean;
   keywords?: string;
+  /** Follow the docs' theme choice (starlight-theme), light by default. Pages opt in once they read well in dark. */
+  followsTheme?: boolean;
 }
 
 const {
@@ -15,6 +17,7 @@ const {
   description,
   pathname = '/',
   noindex = false,
+  followsTheme = false,
   keywords = 'MCP memory layer, Claude Code memory, Cursor memory, Copilot memory, shared AI memory, team memory for AI agents, sync AI memory across devices, semantic code search, vector memory for AI agents, Qdrant, local embeddings, local AI memory, encrypted workspace sync, cross-device project context',
 } = Astro.props;
 const siteOrigin = 'https://imprintmcp.alexandruleca.com';
@@ -34,8 +37,100 @@ const ogImage = new URL('/og.png', Astro.site ?? siteOrigin).toString();
     <meta name="keywords" content={keywords} />
     <meta name="author" content="Alexandru Leca" />
     <meta name="theme-color" content="#fafafa" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content={followsTheme ? 'light dark' : 'light'} />
     <meta name="generator" content={Astro.generator} />
+    {/* Same key and defaults as Starlight's ThemeProvider: light unless dark or auto+system-dark. */}
+    {followsTheme && (
+      <script is:inline>
+        (() => {
+          const stored = typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme');
+          const choice = stored === 'dark' || stored === 'auto' ? stored : 'light';
+          const theme =
+            choice === 'auto'
+              ? window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+              : choice;
+          document.documentElement.dataset.theme = theme;
+          const color = theme === 'dark' ? '#0a0a0a' : '#fafafa';
+          const meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', color);
+          const apply = () => {
+            const again = typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme');
+            const next =
+              again === 'auto'
+                ? window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+                : again === 'dark' ? 'dark' : 'light';
+            document.documentElement.dataset.theme = next;
+            const m = document.querySelector('meta[name="theme-color"]');
+            if (m) m.setAttribute('content', next === 'dark' ? '#0a0a0a' : '#fafafa');
+          };
+          window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+            if ((typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme')) === 'auto') apply();
+          });
+          window.addEventListener('storage', (e) => {
+            if (e.key === 'starlight-theme') apply();
+          });
+        })();
+      </script>
+    )}
+    {/* Dark tokens apply only once a page that follows the theme sets data-theme="dark"; they match .island / dark docs. */}
+    <style is:global>
+      /* Landing pages share Starlight's theme choice; tokens match .island / dark docs. */
+      html[data-theme='dark'] {
+        --color-bg: #0a0a0a;
+        --color-bg-elevated: #111111;
+        --color-surface: #141414;
+        --color-surface-2: #1a1a1a;
+        --color-border: #262626;
+        --color-border-strong: #333333;
+        --color-ink: #ffffff;
+        --color-text: #ededed;
+        --color-text-muted: #a3a3a3;
+        --color-text-dim: #8a8a8a;
+        --color-fill: rgba(255, 255, 255, 0.05);
+        --color-fill-strong: rgba(255, 255, 255, 0.1);
+        --color-accent: #ffffff;
+        --color-accent-soft: rgba(255, 255, 255, 0.08);
+        --color-accent-line: rgba(255, 255, 255, 0.22);
+        --color-success: #34d399;
+        --color-success-soft: rgba(52, 211, 153, 0.08);
+        --color-success-line: rgba(52, 211, 153, 0.3);
+        --color-warning: #fbbf24;
+        --color-danger: #f87171;
+        color-scheme: dark;
+      }
+      html[data-theme='dark'] .grad-text {
+        background: linear-gradient(95deg, #ffffff 0%, #d4d4d4 55%, #737373 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      html[data-theme='dark'] .starry {
+        background-image:
+          radial-gradient(ellipse 70% 45% at 50% -8%, rgba(255, 255, 255, 0.06), transparent 65%),
+          radial-gradient(ellipse 45% 35% at 92% 6%, rgba(255, 255, 255, 0.04), transparent 60%);
+        background-repeat: no-repeat;
+      }
+      html[data-theme='dark'] .btn-primary {
+        color: #0a0a0a;
+        background: #ffffff;
+        box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08) inset, 0 8px 22px -12px rgba(0, 0, 0, 0.55);
+      }
+      html[data-theme='dark'] .btn-primary:hover {
+        background: #e5e5e5;
+      }
+      .logo-dark {
+        display: none;
+      }
+      html[data-theme='dark'] .logo-light {
+        display: none;
+      }
+      html[data-theme='dark'] .logo-dark {
+        display: inline;
+      }
+      html[data-theme='dark'] ::selection {
+        background: rgba(255, 255, 255, 0.18);
+      }
+    </style>
     {noindex ? (
       <meta name="robots" content="noindex, nofollow" />
     ) : (
