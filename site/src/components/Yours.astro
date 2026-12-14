@@ -31,7 +31,7 @@ const promises = [
 const leaves = [
   { what: 'One-time sync', when: 'You choose a workspace, approve the other device and pick one-way or two-way sync.', how: 'The recipient gets a copy of that workspace’s memories, facts and saved sources.' },
   { what: 'Paired devices', when: 'You enable automatic sync on both devices. It can also send the workspace’s Board and Artifacts.', how: 'Pairing can send device-wide core memories, skills and personas even when the workspace is empty. Recordings sync only if both devices enable recording sync.' },
-  { what: 'Public links', when: 'You share one Version of an Artifact for up to 7 days. Anyone with the link can open it.', how: 'Revoking the link ends access through it. People keep any copies they saved.' },
+  { what: 'Public links', when: 'You share one Version of an Artifact for up to 7 days. Anyone with the link can open it.', how: 'Revoke it, and this device stops serving it at once; your other devices stop when the revocation reaches them, or when the link expires. People keep any copies they saved.' },
   { what: 'Remote models', when: 'For each feature, you can choose Anthropic, OpenAI, Google Gemini or your own Ollama or vLLM server.', how: 'Remote Chat can send your messages and memories it retrieves. Remote tagging and summaries send redacted text.' },
 ] as const;
 ---
