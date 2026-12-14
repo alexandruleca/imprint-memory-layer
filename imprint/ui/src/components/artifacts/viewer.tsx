@@ -402,10 +402,13 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
       <SidePanel layout={layout} value={panel} tabs={tabs} onChange={setPanel} onClose={() => setPanel(null)} />
     );
     const controls = panel ? PANEL_ID : undefined;
+    // While the Artifact fills the screen the keyboard cannot reach the controls the box covers either: they are in
+    // the page that is in the browser's full screen with the box (ADR 0428), or under the window-filling view.
+    const covered = !!fullscreen.mode;
     return (
       <>
         <EscapeOwner taken={parts.escapeTaken} escapeRef={escapeRef} />
-        <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
+        <div inert={covered} className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
           <Pill className="max-w-[min(100%,34rem)] min-w-0 pr-2">
             <Button size="icon-sm" variant="ghost" className="shrink-0 rounded-full" aria-label="All Artifacts" title="All Artifacts" onClick={onBack}>
               <ArrowLeft />
@@ -446,7 +449,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
         </div>
 
         {(!latest || shown.presents) && (
-          <div className="flex shrink-0 flex-wrap justify-center gap-2">
+          <div inert={covered} className="flex shrink-0 flex-wrap justify-center gap-2">
             {!latest && (
               <div role="status"
                 className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-amber-500/30 bg-amber-50 px-3 py-1 text-xs text-amber-950 shadow-sm dark:bg-amber-950/50 dark:text-amber-100">
@@ -487,7 +490,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
 
         {layout === "phone" && (
           <>
-            <div className="flex shrink-0 justify-center">
+            <div inert={covered} className="flex shrink-0 justify-center">
               <Pill role="toolbar" aria-label="Artifact" data-tour="artifacts-actions" className="max-w-full overflow-x-auto rounded-3xl">
                 {comment.can && (
                   <DockButton icon={MessageSquarePlus} label="Comment" short="Comment" pressed={comment.on} disabled={comment.disabled}
