@@ -8,7 +8,7 @@ import {
   type PresenceVisitor, type StreamEvent,
 } from '../src/lib/present-protocol';
 import { withPinTool } from '../src/lib/pin-protocol';
-import { drawnOn, PING_MS, PresenceStore, targetOf, wantedSpots } from '../src/lib/presence-store';
+import { drawnOn, PresenceStore, targetOf, wantedSpots } from '../src/lib/presence-store';
 
 // Presence (ADR 0425), the person's side: the visitors the person's server
 // names on the events stream (mocked here as docs/public-link-channels.md
@@ -230,30 +230,34 @@ test('the Visitors list shows who is there, and the switch hides visitors\' poin
 });
 
 test('a ping ripples for 3 seconds where it is and offers Go to', async ({ page }) => {
+  await page.clock.install();
   const state = await mockPresent(page, { name: 'Alex' });
   const frame = await startPresenting(page, state);
+  // Freeze time before delivery: the store starts the timer when it receives the ping.
+  await page.clock.pauseAt(Date.now() + 5_000);
   state.push({ type: 'presence', visitors: [ANA, BEN] });
-  // Ben pings the page's first heading, in view; Ana, who follows, pings a point of the person's view.
+  // Ana pings a point of the person's view. Ben pings the heading last so his notice is on top.
+  state.push({ type: 'ping', id: ANA.id, at: at('index.html', H1, { x: 320, y: 40 }) });
   state.push({ type: 'ping', id: BEN.id, at: at('index.html', H1) });
   await expect(ripple(page, BEN.id)).toHaveCount(1);
-  const shown = Date.now();
   await expect.poll(async () => distance(page, `[data-presence-ping="${BEN.id}"]`, await spotIn(frame, H1))).toBeLessThan(1);
+  await expect.poll(() => distance(page, `[data-presence-ping="${ANA.id}"]`, { x: 320, y: 40 })).toBeLessThan(1);
+
+  await page.clock.fastForward(2_999);
+  await expect(ripple(page, BEN.id)).toHaveCount(1);
+  await page.clock.fastForward(1);
+  await expect(ripple(page, BEN.id)).toHaveCount(0);
+
   const notice = page.locator('[data-sonner-toast]').filter({ hasText: 'Ben pinged' });
   await expect(notice).toBeVisible();
   await expect(notice).toContainText('On the page you show.');
   await expect(notice.getByRole('button', { name: 'Go to' })).toBeVisible();
-  state.push({ type: 'ping', id: ANA.id, at: at('index.html', H1, { x: 320, y: 40 }) });
-  await expect.poll(() => distance(page, `[data-presence-ping="${ANA.id}"]`, { x: 320, y: 40 })).toBeLessThan(1);
-  // Still there two seconds on, gone after three.
-  await page.waitForTimeout(Math.max(0, 2_000 - (Date.now() - shown)));
-  await expect(ripple(page, BEN.id)).toHaveCount(1);
-  await expect(ripple(page, BEN.id)).toHaveCount(0, { timeout: PING_MS });
-  expect(Date.now() - shown).toBeGreaterThanOrEqual(PING_MS - 100);
+  await page.clock.resume();
 
   // A ping below the view is a tag at the bottom edge, and Go to from its notice scrolls there.
   state.push({ type: 'ping', id: BEN.id, at: at('index.html', H2) });
   await expect(tag(page, BEN.id)).toHaveAttribute('data-edge', 'below');
-  await page.locator('[data-sonner-toast]').filter({ hasText: 'Ben pinged' }).getByRole('button', { name: 'Go to' }).click();
+  await notice.getByRole('button', { name: 'Go to' }).click();
   await expect.poll(async () => {
     const spot = await spotIn(frame, H2);
     return spot.y > 0 && spot.y < (await frame.evaluate(() => innerHeight));
@@ -425,6 +429,12 @@ test('the bridge finds and scrolls to spots only for the dashboard, with the key
   expectNothingOfPresencePosted(state);
 });
 
+// Compare whole values so a timestamp containing the same digits as a coordinate is harmless.
+function demoValues(value: unknown): string[] {
+  if (value && typeof value === 'object') return Object.values(value).flatMap(demoValues);
+  return [String(value)];
+}
+
 test('a Demo saved from the Presentation holds nothing of the visitors', async ({ page }) => {
   const state = await mockPresent(page, { name: 'Alex' });
   const saves: Record<string, unknown>[] = [];
@@ -437,9 +447,11 @@ test('a Demo saved from the Presentation holds nothing of the visitors', async (
   const frame = await startPresenting(page, state);
   // A visitor's spot no recording of the page names.
   const theirs: Spot = { type: 'element', path: 'form:nth-of-type(1) > input:nth-of-type(2)', x: 0.123, y: 0.456 };
+  const view = { x: 222, y: 111 };
   state.push({ type: 'presence', visitors: [ANA, BEN, CY] });
-  state.push({ type: 'pointers', p: [{ id: ANA.id, at: at('index.html', H1, { x: 222, y: 111 }) }, { id: BEN.id, at: at('index.html', theirs) }] });
+  state.push({ type: 'pointers', p: [{ id: ANA.id, at: at('index.html', H1, view) }, { id: BEN.id, at: at('index.html', theirs) }] });
   state.push({ type: 'ping', id: BEN.id, at: at('index.html', theirs) });
+  await expect(pointer(page, ANA.id)).toHaveCount(1);
   await expect(pointer(page, BEN.id)).toHaveCount(1);
   await expect(ripple(page, BEN.id)).toHaveCount(1);
   await frameOf(page).locator('#who').fill('Typed while visitors watched');
@@ -452,7 +464,11 @@ test('a Demo saved from the Presentation holds nothing of the visitors', async (
   await expect.poll(() => saves.length).toBe(1);
   const saved = JSON.stringify(saves[0]);
   expect(saved).toContain('Typed while visitors watched');
-  for (const visitorThing of [...NAMES, '0.123', '0.456', '"presence"', '"pointers"', '"ping"', '222']) expect(saved, visitorThing).not.toContain(visitorThing);
+  for (const visitorThing of [...NAMES, theirs.path, '"presence"', '"visitors"', '"pointers"', '"ping"', '"follow"']) {
+    expect(saved, visitorThing).not.toContain(visitorThing);
+  }
+  const values = demoValues(saves[0]);
+  for (const coordinate of [view.x, view.y, theirs.x, theirs.y]) expect(values).not.toContain(String(coordinate));
   expectNothingOfPresencePosted(state, '0.123', '0.456');
   expect(frame.url()).toContain(`${ORIGIN}/default/A-plans/p3/index.html`);
 });
