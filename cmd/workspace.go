@@ -107,12 +107,12 @@ func Workspace(args []string) {
 		workspaceUse(projectDir, dataDir, args[1:])
 	case "switch":
 		if len(args) < 2 {
-			output.Fail("usage: imprint workspace switch <name>")
+			output.Fail("usage: istaryo workspace switch <name>")
 		}
 		workspaceSwitch(dataDir, args[1])
 	case "delete":
 		if len(args) < 2 {
-			output.Fail("usage: imprint workspace delete <name>")
+			output.Fail("usage: istaryo workspace delete <name>")
 		}
 		workspaceDelete(projectDir, dataDir, args[1])
 	default:
@@ -169,7 +169,7 @@ func workspaceSwitch(dataDir string, name string) {
 
 func workspaceDelete(projectDir, dataDir, name string) {
 	if name == "default" {
-		output.Fail("cannot delete the default workspace — use 'imprint wipe' instead")
+		output.Fail("cannot delete the default workspace — use 'istaryo wipe' instead")
 	}
 
 	cfg := readWorkspaceConfig(dataDir)
@@ -194,7 +194,7 @@ func workspaceDelete(projectDir, dataDir, name string) {
 	// Delete Qdrant collection via Python
 	venvPython := platform.VenvPython(projectDir)
 	if platform.FileExists(filepath.Join(dataDir, "source-snapshots.sqlite3")) && !platform.FileExists(venvPython) {
-		output.Fail("cannot delete source snapshots without the Python runtime; run imprint bootstrap and retry")
+		output.Fail("cannot delete source snapshots without the Python runtime; run istaryo bootstrap and retry")
 	}
 	if platform.FileExists(venvPython) {
 		envVars := []string{
@@ -279,7 +279,7 @@ type directoryWorkspace struct {
 func workspacePython(projectDir, dataDir string, args ...string) ([]byte, error) {
 	python := platform.VenvPython(projectDir)
 	if !platform.FileExists(python) {
-		return nil, errors.New("Python venv not found — run 'imprint setup' first")
+		return nil, errors.New("Python venv not found — run 'istaryo setup' first")
 	}
 	child := runner.CommandWithEnv(python, append([]string{"-m", "imprint.cli_workspace"}, args...),
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+dataDir)
@@ -317,7 +317,7 @@ func pinDirectoryWorkspace(projectDir, dataDir, dir string) {
 	}
 	if ws.Proposal != "" && ws.Proposal != ws.Workspace && ws.Reason != "env" {
 		output.Warn(ws.File + " asks for workspace " + ws.Proposal + ", which this device has not approved for it. " +
-			"Run `imprint workspace use " + ws.Proposal + "` there to approve it.")
+			"Run `istaryo workspace use " + ws.Proposal + "` there to approve it.")
 	}
 	output.Info("Workspace: " + ws.Workspace + " (" + ws.Why + ")")
 	if err := os.Setenv("IMPRINT_WORKSPACE", ws.Workspace); err != nil {
@@ -325,7 +325,7 @@ func pinDirectoryWorkspace(projectDir, dataDir, dir string) {
 	}
 }
 
-const workspaceUseUsage = "usage: imprint workspace use [<name>] [--allow-overlap]\n" +
+const workspaceUseUsage = "usage: istaryo workspace use [<name>] [--allow-overlap]\n" +
 	"  Without a name, run it in a terminal to pick a workspace."
 
 // parseWorkspaceUse reads `workspace use` arguments. Without a name the
@@ -410,7 +410,7 @@ func workspaceUse(projectDir, dataDir string, args []string) {
 		output.Info("Shared with " + strings.Join(result.Overlaps, ", ") + ".")
 	}
 	output.Info("Wrote " + result.File + ". Committing it, or ignoring it in git, is your choice.")
-	output.Info("Agent sessions started here use " + result.Workspace + "; `imprint workspace switch` still selects the global one.")
+	output.Info("Agent sessions started here use " + result.Workspace + "; `istaryo workspace switch` still selects the global one.")
 }
 
 // pickWorkspace asks which workspace the project at dir should use: one of

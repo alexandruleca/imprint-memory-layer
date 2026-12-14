@@ -5,7 +5,8 @@
 #   1. Strip the quarantine xattr so the unsigned .app opens from Launchpad
 #      without the "damaged and can't be opened" dialog.
 #   2. chmod +x the launcher + binaries (imprint + bundled uv).
-#   3. Symlink /usr/local/bin/imprint for CLI access.
+#   3. Symlink /usr/local/bin/istaryo and its permanent alias
+#      /usr/local/bin/imprint for CLI access.
 #
 # Everything else — profile choice, uv-provisioned venv, wheel install,
 # `imprint setup`, sentinel write — now happens on first .app launch via
@@ -25,6 +26,8 @@ chmod +x "$IMPRINT_HOME/bin/imprint"                 2>/dev/null || true
 chmod +x "$IMPRINT_HOME/bin/uv"                      2>/dev/null || true
 
 mkdir -p /usr/local/bin
-ln -sf "$IMPRINT_HOME/bin/imprint" /usr/local/bin/imprint
+for COMMAND in istaryo imprint; do
+    ln -sf "$IMPRINT_HOME/bin/imprint" "/usr/local/bin/$COMMAND"
+done
 
 exit 0

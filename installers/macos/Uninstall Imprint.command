@@ -2,12 +2,11 @@
 # Double-click to uninstall Imprint. Runs `imprint uninstall` to unwire the
 # MCP hooks, stop every Imprint process and remove the runtime and data
 # (ADR 0028), then removes the launcher's first-run marker, the emptied
-# writable folder, /Applications/Imprint.app, /usr/local/bin/imprint, and
-# this command file itself.
+# writable folder, /Applications/Imprint.app, /usr/local/bin/istaryo and
+# /usr/local/bin/imprint, and this command file itself.
 set -eu
 
 APP="/Applications/Imprint.app"
-SYMLINK="/usr/local/bin/imprint"
 IMPRINT="$APP/Contents/Resources/imprint/bin/imprint"
 WRITABLE_HOME="$HOME/.local/share/imprint"
 
@@ -19,7 +18,7 @@ echo "  * Unregister Imprint's MCP server from Claude Code + other hosts"
 echo "  * Stop Imprint, its local service, MCP servers and Qdrant"
 echo "  * Remove the Python runtime"
 echo "  * Delete /Applications/Imprint.app"
-echo "  * Delete /usr/local/bin/imprint"
+echo "  * Delete /usr/local/bin/istaryo and /usr/local/bin/imprint"
 echo ""
 read -r -p "Continue? [y/N] " ans
 case "$ans" in
@@ -50,10 +49,12 @@ rm -f "$WRITABLE_HOME/.first-run.done"
 rmdir "$WRITABLE_HOME" 2>/dev/null || true
 
 echo ""
-echo "[*] Removing /usr/local/bin/imprint (needs sudo)..."
-if [ -L "$SYMLINK" ] && [ "$(readlink "$SYMLINK")" = "$IMPRINT" ]; then
-    sudo rm -f "$SYMLINK"
-fi
+echo "[*] Removing /usr/local/bin/istaryo and /usr/local/bin/imprint (needs sudo)..."
+for SYMLINK in /usr/local/bin/istaryo /usr/local/bin/imprint; do
+    if [ -L "$SYMLINK" ] && [ "$(readlink "$SYMLINK")" = "$IMPRINT" ]; then
+        sudo rm -f "$SYMLINK"
+    fi
+done
 
 echo "[*] Removing $APP (needs sudo)..."
 sudo rm -rf "$APP"

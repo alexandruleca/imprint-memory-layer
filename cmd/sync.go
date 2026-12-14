@@ -23,7 +23,7 @@ func Sync(args []string) {
 	projectDir := platform.FindProjectDir()
 	venvPython := platform.VenvPython(projectDir)
 	if !platform.FileExists(venvPython) {
-		output.Fail("Run 'imprint setup' first")
+		output.Fail("Run 'istaryo setup' first")
 	}
 	// Importing a bundle restores a workspace and then scrubs it (ADR 0060),
 	// so it holds the queue lock like other commands that rewrite memories.

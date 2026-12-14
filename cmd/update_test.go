@@ -169,7 +169,7 @@ func TestMacPkgUpdateRunsSetupWithoutTheLockBeforeRestartingTheDashboard(t *test
 func TestMacPkgUpdateStopsWhenSetupFails(t *testing.T) {
 	var log []string
 	err := finishMacPkgUpdate(recordingCommands("imprint v0.74.0", "setup", &log), "/x/bin/imprint", "v0.74.0", func() {})
-	if err == nil || !strings.Contains(err.Error(), "run `imprint setup`") {
+	if err == nil || !strings.Contains(err.Error(), "run `istaryo setup`") {
 		t.Fatalf("err = %v, want a failure that says to run setup", err)
 	}
 	for _, step := range log {

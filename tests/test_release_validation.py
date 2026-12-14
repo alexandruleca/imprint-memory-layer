@@ -19,6 +19,16 @@ def executable(machine):
     return header
 
 
+def portable_executable(machine=0x8664, payload=b''):
+    """A PE image header for the given machine, then payload."""
+    header = bytearray(128)
+    header[:2] = b'MZ'
+    struct.pack_into('<I', header, 60, 64)
+    header[64:68] = b'PE\0\0'
+    struct.pack_into('<H', header, 68, machine)
+    return bytes(header) + payload
+
+
 def macho(cpu, identifier=None, specials=()):
     """A 64-bit Mach-O slice; with an identifier it carries a SHA-256
     CodeDirectory whose special slots hold `specials` (slot 1 first)."""
@@ -94,6 +104,7 @@ class ReleaseValidationTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(executable(machine))
             path.chmod(0o755)
+        (root / 'bin/istaryo').symlink_to('imprint')
 
     def test_required_payload_and_architecture(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -105,6 +116,43 @@ class ReleaseValidationTests(unittest.TestCase):
             (root / 'imprint/ui/out/index.html').unlink()
             with self.assertRaisesRegex(ValueError, 'Missing/empty'):
                 VALIDATOR.validate(root, 'linux/amd64')
+
+    def test_istaryo_command_is_a_relative_link_to_imprint(self):
+        # bin/imprint stays for older releases' updaters; istaryo runs it (ADR 0430).
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            VALIDATOR.validate(root, 'linux/amd64')
+            alias = root / 'bin/istaryo'
+            alias.unlink()
+            with self.assertRaisesRegex(ValueError, 'Missing istaryo command'):
+                VALIDATOR.validate(root, 'linux/amd64')
+            alias.symlink_to(root / 'bin/imprint')
+            with self.assertRaisesRegex(ValueError, 'relative link to imprint'):
+                VALIDATOR.validate(root, 'linux/amd64')
+            alias.unlink()
+            alias.write_bytes((root / 'bin/imprint').read_bytes())
+            alias.chmod(0o755)
+            with self.assertRaisesRegex(ValueError, 'relative link to imprint'):
+                VALIDATOR.validate(root, 'linux/amd64')
+
+    def test_windows_istaryo_command_is_a_copy_of_imprint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            for name in ('imprint', 'istaryo', 'uv'):
+                (root / 'bin' / name).unlink()
+            binary = portable_executable(payload=b'imprint build')
+            (root / 'bin/imprint.exe').write_bytes(binary)
+            (root / 'bin/uv.exe').write_bytes(portable_executable())
+            alias = root / 'bin/istaryo.exe'
+            with self.assertRaisesRegex(ValueError, 'Missing istaryo command'):
+                VALIDATOR.validate(root, 'windows/amd64')
+            alias.write_bytes(portable_executable(payload=b'another build'))
+            with self.assertRaisesRegex(ValueError, 'not a copy of imprint.exe'):
+                VALIDATOR.validate(root, 'windows/amd64')
+            alias.write_bytes(binary)
+            VALIDATOR.validate(root, 'windows/amd64')
 
     def test_desktop_service_entry_point_is_required(self):
         with tempfile.TemporaryDirectory() as directory:

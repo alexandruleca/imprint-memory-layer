@@ -265,6 +265,10 @@ func updateArchive(inst installation, target *release.Release, currentVersion st
 	} else {
 		output.Fail("Binary missing after update: " + binPath)
 	}
+	// A release from before the istaryo command has no bin/istaryo.
+	if err := ensureAliasBinary(binPath, runtime.GOOS); err != nil {
+		output.Warn("Could not add the " + CommandName + " command beside " + binPath + ": " + err.Error())
+	}
 
 	// Refresh ~/.local/bin/imprint symlink so `which imprint` still resolves.
 	userBin := filepath.Join(platform.HomeDir(), ".local", "bin", "imprint")
@@ -274,6 +278,7 @@ func updateArchive(inst installation, target *release.Release, currentVersion st
 			output.Success("Symlink refreshed: " + userBin + " → " + binPath)
 		}
 	}
+	setupCommandLinks(binPath)
 
 	output.Success("Updated to " + target.TagName)
 
@@ -374,18 +379,30 @@ var systemCommands = commands{run: runner.Run, capture: runner.RunCapture}
 // new code would start without its packages.
 func finishMacPkgUpdate(cmds commands, binPath, tag string, releaseLock func()) error {
 	installed, err := cmds.capture(binPath, "version")
-	if err != nil || strings.TrimSpace(strings.TrimPrefix(installed, "imprint ")) != tag {
+	if err != nil || versionTag(installed) != tag {
 		return fmt.Errorf("installer closed without installing %s", tag)
 	}
 	output.Success("Installed " + tag)
 	releaseLock()
 	output.Info("Running setup with the new binary...")
 	if err := cmds.run(binPath, "setup", "--non-interactive"); err != nil {
-		return fmt.Errorf("setup of %s failed: %v — run `imprint setup`, or quit and reopen Imprint, which runs it", tag, err)
+		return fmt.Errorf("setup of %s failed: %v — run `istaryo setup`, or quit and reopen Imprint, which runs it", tag, err)
 	}
 	output.Success("Updated to " + tag)
 	restartUI(cmds, binPath)
 	return nil
+}
+
+// versionTag is the tag a `version` line names after the command's name,
+// imprint or istaryo (InvokedName).
+func versionTag(line string) string {
+	line = strings.TrimSpace(line)
+	for _, name := range []string{LegacyCommandName, CommandName} {
+		if rest, ok := strings.CutPrefix(line, name+" "); ok {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return line
 }
 
 // downloadVerified downloads a release asset into dir and checks it against
@@ -465,18 +482,18 @@ func parseUpdateFlags(args []string) (updateFlags, error) {
 }
 
 func printUpdateHelp() {
-	fmt.Print(`imprint update — upgrade to a newer release
+	fmt.Print(`istaryo update — upgrade to a newer release
 
 Usage:
-  imprint update                   # latest release on the update.channel setting,
+  istaryo update                   # latest release on the update.channel setting,
                                    # stable unless set to dev (prompts for confirmation)
-  imprint update --version vX.Y.Z  # pin a specific release tag
-  imprint update --stable          # latest stable release, whatever the setting
-  imprint update --dev             # latest dev build: the newest dev prerelease,
+  istaryo update --version vX.Y.Z  # pin a specific release tag
+  istaryo update --stable          # latest stable release, whatever the setting
+  istaryo update --dev             # latest dev build: the newest dev prerelease,
                                    # or the stable release once it is newer
-  imprint update --check           # show current + latest and exit
-  imprint update --check --json    # the same as JSON, for the dashboard
-  imprint update -y | --yes        # skip confirmation prompt
+  istaryo update --check           # show current + latest and exit
+  istaryo update --check --json    # the same as JSON, for the dashboard
+  istaryo update -y | --yes        # skip confirmation prompt
 
 How it installs depends on how Imprint was installed:
   install.sh / install.ps1   replace the install tree, re-run setup and
@@ -572,7 +589,7 @@ func resolveInstallDir() (string, error) {
 	installDir := filepath.Dir(filepath.Dir(exe))
 	if filepath.Base(filepath.Dir(exe)) != "bin" {
 		return "", fmt.Errorf(
-			"imprint update is only supported for installs laid out like ~/.local/share/imprint/bin/imprint; "+
+			"istaryo update is only supported for installs laid out like ~/.local/share/imprint/bin/imprint; "+
 				"your binary is at %s — rebuild from source instead", exe)
 	}
 	if !platform.FileExists(filepath.Join(installDir, "requirements.txt")) {

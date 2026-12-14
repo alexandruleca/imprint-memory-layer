@@ -75,7 +75,7 @@ func SetupCopilot(backend func() backendPaths) {
 	output.Info("Next steps:")
 	output.Info("  1. Reload VS Code (Developer: Reload Window) or restart the copilot CLI")
 	output.Info("  2. Confirm the imprint tools are listed in Copilot's agent tools")
-	output.Info("  3. Use 'imprint ingest <dir>' to index your project directories")
+	output.Info("  3. Use 'istaryo ingest <dir>' to index your project directories")
 }
 
 // copilotInstalled: the Copilot home exists once any Copilot surface has

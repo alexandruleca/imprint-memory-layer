@@ -32,7 +32,7 @@ func Bootstrap(args []string) {
 	}
 	SetNonInteractive(*nonInteractive)
 
-	fmt.Fprintln(os.Stderr, "→ imprint bootstrap: provisioning venv + selected profile…")
+	fmt.Fprintln(os.Stderr, "→ istaryo bootstrap: provisioning venv + selected profile…")
 	_ = setupBackend()
-	fmt.Fprintln(os.Stderr, "→ imprint bootstrap: done. Run `imprint setup` to wire the MCP server into your AI tools.")
+	fmt.Fprintln(os.Stderr, "→ istaryo bootstrap: done. Run `istaryo setup` to wire the MCP server into your AI tools.")
 }

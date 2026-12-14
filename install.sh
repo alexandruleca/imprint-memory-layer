@@ -212,11 +212,14 @@ IMPRINT_BIN="$INSTALL_DIR/bin/imprint"
 chmod +x "$IMPRINT_BIN"
 success "Binary ready at $IMPRINT_BIN"
 
-# --- Symlink into PATH (do this before bootstrap so `imprint` is reachable) ---
-info "Linking imprint into $BIN_DIR..."
+# --- Symlink into PATH (do this before bootstrap so the command is reachable) ---
+# The command is istaryo; imprint stays a permanent alias of the same binary.
+info "Linking istaryo and imprint into $BIN_DIR..."
 mkdir -p "$BIN_DIR"
-ln -sf "$IMPRINT_BIN" "$BIN_DIR/imprint"
-success "Symlinked $BIN_DIR/imprint → $IMPRINT_BIN"
+for COMMAND in istaryo imprint; do
+    ln -sf "$IMPRINT_BIN" "$BIN_DIR/$COMMAND"
+    success "Symlinked $BIN_DIR/$COMMAND → $IMPRINT_BIN"
+done
 
 # --- Verify bundled uv is present ---
 UV_BIN="$INSTALL_DIR/bin/uv"
@@ -264,7 +267,7 @@ info "Running imprint setup (MCP registration)..."
 
 if [ "$EXISTING_INSTALL" = "1" ]; then
     success "Update complete. Preserved: data/ (workspaces, qdrant, sqlite, config, profile.json), .venv/"
-    info "Future updates can use 'imprint update' directly — no curl required."
+    info "Future updates can use 'istaryo update' directly — no curl required."
 else
-    success "Installation complete! Restart your terminal to use the 'imprint' command."
+    success "Installation complete! Restart your terminal to use the 'istaryo' command ('imprint' runs it too)."
 fi

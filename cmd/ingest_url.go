@@ -19,11 +19,11 @@ func IngestURL(args []string) {
 	dataDir := platform.DataDir(projectDir)
 
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 
 	if len(args) == 0 {
-		fmt.Println("Usage: imprint ingest-url <url> [<url>...] [--project NAME] [--from-file urls.txt] [--force] [--no-follow] [--follow-depth N]")
+		fmt.Println("Usage: istaryo ingest-url <url> [<url>...] [--project NAME] [--from-file urls.txt] [--force] [--no-follow] [--follow-depth N]")
 		os.Exit(1)
 	}
 
@@ -79,7 +79,7 @@ func RefreshURLs(args []string) {
 	dataDir := platform.DataDir(projectDir)
 
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 
 	lock := acquireOrEnqueue(dataDir, "refresh-urls", args)

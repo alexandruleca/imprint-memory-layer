@@ -14,12 +14,12 @@ func Doctor(args []string) {
 	project := platform.FindProjectDir()
 	python := platform.VenvPython(project)
 	if !platform.FileExists(python) {
-		result := map[string]any{"ok": false, "checks": []any{map[string]any{"name": "python-runtime", "status": "attention", "detail": "Managed runtime is missing", "action": "Run imprint bootstrap --profile cpu --non-interactive"}}}
+		result := map[string]any{"ok": false, "checks": []any{map[string]any{"name": "python-runtime", "status": "attention", "detail": "Managed runtime is missing", "action": "Run istaryo bootstrap --profile cpu --non-interactive"}}}
 		if strings.Contains(" "+strings.Join(args, " ")+" ", " --json ") {
 			data, _ := json.MarshalIndent(result, "", "  ")
 			fmt.Println(string(data))
 		} else {
-			fmt.Fprintln(os.Stderr, "Managed runtime is missing. Run imprint bootstrap --profile cpu --non-interactive.")
+			fmt.Fprintln(os.Stderr, "Managed runtime is missing. Run istaryo bootstrap --profile cpu --non-interactive.")
 		}
 		os.Exit(1)
 	}

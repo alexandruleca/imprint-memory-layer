@@ -14,7 +14,7 @@ func Retag(args []string) {
 	dataDir := platform.DataDir(projectDir)
 
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 
 	lock := acquireOrEnqueue(dataDir, "retag", args)

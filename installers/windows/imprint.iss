@@ -71,7 +71,10 @@ Name: "addtopath";    Description: "Add Imprint to the user PATH"; GroupDescript
 ; Ship the whole release tree. The launcher script + binaries + python sources
 ; all live under {app}. `data/` and `.venv/` are populated at first launch and
 ; preserved on upgrade; uninstall removes them unless data is kept (ADR 0028).
-Source: "{#ImprintSource}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#ImprintSource}\*"; DestDir: "{app}"; Excludes: "\bin\istaryo.exe"; Flags: recursesubdirs createallsubdirs ignoreversion
+; The istaryo command is imprint.exe under its own name (imprint stays its
+; permanent alias), installed from imprint.exe itself so both are one build.
+Source: "{#ImprintSource}\bin\imprint.exe"; DestDir: "{app}\bin"; DestName: "istaryo.exe"; Flags: ignoreversion
 ; Our custom launcher + installer-time setup helper live alongside the binary.
 Source: "imprint-launcher.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "imprint-uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion

@@ -92,7 +92,7 @@ func SetupCodex(backend func() backendPaths) {
 	output.Info("Next steps:")
 	output.Info("  1. Restart any running codex session to pick up the new MCP server + hooks")
 	output.Info("  2. In codex, verify the 'imprint' MCP server is listed")
-	output.Info("  3. Use 'imprint ingest <dir>' to index your project directories")
+	output.Info("  3. Use 'istaryo ingest <dir>' to index your project directories")
 }
 
 // codexHooks are the hooks Imprint registers with Codex: SessionStart and

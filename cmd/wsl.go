@@ -266,7 +266,7 @@ func printWSLListing(listing wslListing) {
 		}
 	}
 	fmt.Println()
-	fmt.Println("  Enroll a profile with imprint wsl setup --distribution NAME --target CLIENT; remove it with imprint wsl remove.")
+	fmt.Println("  Enroll a profile with istaryo wsl setup --distribution NAME --target CLIENT; remove it with istaryo wsl remove.")
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
@@ -302,6 +302,7 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 	// wslpath honors custom Windows drive mount locations. No shell re-parses
 	// client payloads: stdin goes directly to the stdlib Windows bridge.
 	cli, _ := os.Executable()
+	cli = canonicalBinary(cli)
 	return "#!/bin/sh\n" + wslBridgeMarker + " (" + name + ").\nset -eu\n" +
 		"python=$(wslpath -u " + shellQuote(bp.VenvPython) + ")\n" +
 		"mounts=$(" + wslDriveMounts + ")\n" +
@@ -331,15 +332,18 @@ func wslPromptScript(bp backendPaths) string {
 		" \"$(wslpath -u " + shellQuote(bp.DataDir) + ")\" \"${1:-UserPromptSubmit}\"\n"
 }
 
-// wslCommand is where a registration puts the imprint command: the directory
-// the Linux installer links imprint into (install.sh).
-func wslCommand(p wslProfile) string { return path.Join(p.Home, ".local", "bin", "imprint") }
+// wslCommand is where a registration puts the command name, imprint or
+// istaryo: the directory the Linux installer links them into (install.sh).
+func wslCommand(p wslProfile, name string) string { return path.Join(p.Home, ".local", "bin", name) }
 
-// installWSLCommand writes the imprint command into the profile's home. An
-// imprint that is not this command, such as the link of a Linux installation,
-// keeps its place, and installWSLCommand reports false.
-func installWSLCommand(p wslProfile, bp backendPaths, local func(string) string, makeExecutable func(string) error) (bool, error) {
-	command := wslCommand(p)
+// wslCommandNames are the commands a registration writes into the home.
+var wslCommandNames = []string{LegacyCommandName, CommandName}
+
+// installWSLCommand writes the command name into the profile's home. A
+// command there that is not this one, such as the link of a Linux
+// installation, keeps its place, and installWSLCommand reports false.
+func installWSLCommand(p wslProfile, bp backendPaths, name string, local func(string) string, makeExecutable func(string) error) (bool, error) {
+	command := wslCommand(p, name)
 	// Lstat first: Windows reads a Linux symlink on \\wsl.localhost as missing.
 	info, err := os.Lstat(local(command))
 	if err == nil {
@@ -356,15 +360,15 @@ func installWSLCommand(p wslProfile, bp backendPaths, local func(string) string,
 	} else if !os.IsNotExist(err) {
 		return false, err
 	}
-	if err := configfile.Write(local(command), []byte(wslLauncher(p, bp, "imprint", "cli"))); err != nil {
+	if err := configfile.Write(local(command), []byte(wslLauncher(p, bp, name, "cli"))); err != nil {
 		return false, err
 	}
 	return true, makeExecutable(command)
 }
 
-// releaseWSLCommand removes the imprint command from record's home before
-// record is dropped, unless another recorded registration still uses that
-// home or the command runs another installation's bridge.
+// releaseWSLCommand removes the commands from record's home before record is
+// dropped, unless another recorded registration still uses that home; a
+// command that runs another installation's bridge stays.
 func releaseWSLCommand(project string, record wslRegistration, local func(string) string) error {
 	records, err := readWSLRegistrations(project)
 	if err != nil {
@@ -375,18 +379,23 @@ func releaseWSLCommand(project string, record wslRegistration, local func(string
 			return nil
 		}
 	}
-	command := local(wslCommand(record.Profile))
-	content, err := os.ReadFile(command)
-	if os.IsNotExist(err) {
-		return nil
+	for _, name := range wslCommandNames {
+		command := local(wslCommand(record.Profile, name))
+		content, err := os.ReadFile(command)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(content), shellQuote(wslBridge(project))) {
+			continue
+		}
+		if err := os.Remove(command); err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(string(content), shellQuote(wslBridge(project))) {
-		return nil
-	}
-	return os.Remove(command)
+	return nil
 }
 
 func wslProfileMapper(p wslProfile, user string) (func(string) string, error) {
@@ -722,10 +731,10 @@ func wslClineSessions(p wslProfile) string {
 
 func WSL(args []string) {
 	if runtime.GOOS != "windows" {
-		output.Fail("Run imprint wsl from the Windows installation")
+		output.Fail("Run istaryo wsl from the Windows installation")
 	}
 	if len(args) == 0 {
-		output.Fail("Usage: imprint wsl list [--json] | setup|remove --distribution NAME --target " + WSLTargets())
+		output.Fail("Usage: istaryo wsl list [--json] | setup|remove --distribution NAME --target " + WSLTargets())
 	}
 	flags := flag.NewFlagSet("wsl", flag.ContinueOnError)
 	distro := flags.String("distribution", "", "WSL distribution")
@@ -821,7 +830,7 @@ func WSL(args []string) {
 			bp.VenvPython = *python
 		}
 		if !platform.FileExists(bp.VenvPython) {
-			output.Fail("Windows runtime missing; run imprint bootstrap first")
+			output.Fail("Windows runtime missing; run istaryo bootstrap first")
 		}
 		// Journal before mutation so even partial setup is removable.
 		if err := saveWSLRegistration(project, record, false); err != nil {
@@ -841,19 +850,23 @@ func WSL(args []string) {
 		if err != nil {
 			output.Fail("WSL registration failed: " + err.Error())
 		}
-		installed, err := installWSLCommand(p, bp, local, chmod)
-		if err != nil {
-			output.Fail("WSL registration failed: " + err.Error())
+		installed := map[string]bool{}
+		for _, name := range wslCommandNames {
+			if installed[name], err = installWSLCommand(p, bp, name, local, chmod); err != nil {
+				output.Fail("WSL registration failed: " + err.Error())
+			}
 		}
 		// The user's skills and personas reach the profile's folders now (ADR 0301).
 		applySkills(bp.VenvPython, project, bp.DataDir)
-		if installed {
-			output.Info(fmt.Sprintf("WSL %s runs this Imprint as %s", p.Distribution, wslCommand(p)))
-		} else {
-			output.Warn(fmt.Sprintf("Left %s in WSL %s as it is: it is not Imprint's WSL command (a Linux installation's link, for one)", wslCommand(p), p.Distribution))
+		for _, name := range wslCommandNames {
+			if installed[name] {
+				output.Info(fmt.Sprintf("WSL %s runs this Imprint as %s", p.Distribution, wslCommand(p, name)))
+			} else {
+				output.Warn(fmt.Sprintf("Left %s in WSL %s as it is: it is not Imprint's WSL command (a Linux installation's link, for one)", wslCommand(p, name), p.Distribution))
+			}
 		}
 		if *target == "cursor" && p.CursorCLI == "" {
-			output.Success(fmt.Sprintf("Registered Cursor's conversations in WSL %s for imprint learn. No Cursor CLI there; the Cursor app's MCP server and hooks come from Imprint's Windows Cursor setup.", p.Distribution))
+			output.Success(fmt.Sprintf("Registered Cursor's conversations in WSL %s for istaryo learn. No Cursor CLI there; the Cursor app's MCP server and hooks come from Imprint's Windows Cursor setup.", p.Distribution))
 			return
 		}
 		next := "Restart the client and review/trust its hooks."

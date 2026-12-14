@@ -53,6 +53,21 @@ irm https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/in
 
 This downloads the pre-built imprint binary + bundled `uv`, picks the install profile (`install.sh` asks on a terminal, defaulting to GPU, and installs `cpu` under `curl | bash`; `install.ps1` uses `auto`), provisions a Python venv via `uv`, installs the selected dependencies, registers the MCP server, configures Claude Code hooks, and sets up shell aliases. One command, everything ready.
 
+### The istaryo command
+
+The command is `istaryo`.
+`imprint` is a permanent alias that runs the same program, so scripts, hooks and client settings that name it keep working.
+Every installation puts both names on `PATH`:
+
+- `install.sh` links `~/.local/bin/istaryo` and `~/.local/bin/imprint` to the installation's `bin/imprint`.
+- The macOS package links `/usr/local/bin/istaryo` and `/usr/local/bin/imprint`.
+- On Windows, `bin\istaryo.exe` is a copy of `bin\imprint.exe` in the same folder, which `install.ps1`, or the installer's "Add Imprint to the user PATH" task, puts on `PATH`.
+- The container links both into `/usr/local/bin`, and a WSL home with a connected client gets both in `~/.local/bin`.
+
+Setup also writes a shell alias for each name.
+Updates keep both names, also when an older release runs the update, and uninstall removes both.
+`istaryo version` and `imprint version` each name the command that ran ([ADR 0430](adr/0430-the-istaryo-command-is-a-link-to-imprint-on-linux-and-macos-and-a-copy-on-windows.md)).
+
 ### Desktop startup and background operation
 
 Search for **Imprint** in your system's app launcher, or run `imprint ui open`. Either starts Imprint, or shows the dashboard when it already runs. The Windows installer adds Imprint to the Start menu and the macOS package installs `/Applications/Imprint.app`. Setup adds the rest: on Linux an application menu entry (`~/.local/share/applications/imprint.desktop`, or under `$XDG_DATA_HOME`, with the Imprint icon), and for a macOS install from `install.sh` an `Imprint.app` in `~/Applications`, which Spotlight and Launchpad find. Uninstall removes what setup added. An install path with quotes, `$`, backslashes or newlines gets no launcher; setup says so. The desktop shell shows a loading screen while its hidden local service starts and the dashboard loads. Startup errors offer **Try again** and **View startup log**; cancelling startup exits the app. Ready Windows installs launch the GUI directly without opening a CLI console.
@@ -98,6 +113,7 @@ Cline's VS Code extension runs inside the distribution under Remote-WSL, as the 
 For Claude Code, Codex and Copilot, restart the selected client, verify the Imprint MCP server and review/trust its hooks. For Cline, reload the extension or restart the CLI. For Cursor CLI, start a new session. WSL Windows-executable interoperability must be enabled. The wizard detects existing default-user profile directories; it does not install Claude Code, Codex or WSL. Settings exported only by your interactive shell are not sourced during discovery. For another Linux user or profile, pass `--user <name>`, `--claude-home /absolute/profile` or `--codex-home /absolute/profile`. An explicit `--python <Windows-path>` can select an existing Windows Imprint interpreter. A non-default user's profile must also be accessible through the Windows account's WSL filesystem provider; setup does not change Linux permissions or elevate privileges.
 
 Every distribution home with a connected client also gets the `imprint` command, at `~/.local/bin/imprint`, where the Linux installer links it. It runs this Windows installation: `status`, `doctor`, `ingest`, `refresh`, `learn`, `ingest-url`, `refresh-urls`, `retag`, `purge`, `workspace`, `config` and `device`, with Linux paths translated. Setup, installation, updates and desktop commands run from Windows. Open a new WSL shell after the first registration: Ubuntu's and Debian's `~/.profile` put `~/.local/bin` on `PATH` only when it exists at login. Setup leaves an `imprint` that is not this command alone, such as a Linux installation's link, and says so; that home keeps reaching the Windows runtime through `"$HOME/.codex/imprint-wsl" cli …` (or `.claude`). The command goes with the home's last registration. Homes registered before the command existed get it on the next repair or update, or from `imprint wsl setup` ([ADR 0091](adr/0091-wsl-homes-with-a-connected-client-get-the-imprint-command.md)).
+The same command is also written as `~/.local/bin/istaryo`, kept and removed the same way ([ADR 0430](adr/0430-the-istaryo-command-is-a-link-to-imprint-on-linux-and-macos-and-a-copy-on-windows.md)).
 
 Setup does not approve or index project directories. To work with a WSL project through the Windows store, approve and index it from WSL:
 

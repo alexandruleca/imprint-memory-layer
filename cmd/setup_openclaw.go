@@ -54,5 +54,5 @@ func SetupOpenClaw(backend func() backendPaths) {
 	output.Info("Next steps:")
 	output.Info("  1. Restart OpenClaw to pick up the new MCP server")
 	output.Info("  2. Run `openclaw mcp list` to confirm imprint is listed")
-	output.Info("  3. Use 'imprint ingest <dir>' to index your project directories")
+	output.Info("  3. Use 'istaryo ingest <dir>' to index your project directories")
 }

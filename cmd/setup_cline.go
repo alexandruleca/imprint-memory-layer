@@ -57,10 +57,10 @@ func SetupCline(backend func() backendPaths) {
 	output.Info("Data:       " + bp.DataDir)
 	output.Info("MCP config: " + settings)
 	output.Info("Rule:       " + rule)
-	output.Info("Cline's hooks receive no transcript, so no hook is wired: conversations arrive through 'imprint learn' or the dashboard's Learn action.")
+	output.Info("Cline's hooks receive no transcript, so no hook is wired: conversations arrive through 'istaryo learn' or the dashboard's Learn action.")
 	output.Info("Next steps:")
 	output.Info("  - Reload the Cline extension, or restart a running cline session, to pick up the new MCP server")
-	output.Info("  - Use 'imprint ingest <dir>' to index your project directories")
+	output.Info("  - Use 'istaryo ingest <dir>' to index your project directories")
 }
 
 // clineInstalled: Cline's directory exists once any Cline 4 surface has run;

@@ -17,13 +17,13 @@ func Refresh(args []string) {
 	batchSize, args := parseBatchSizeFlag(args)
 	force, args := parseForceFlag(args)
 	if len(args) == 0 {
-		fmt.Fprintf(os.Stderr, `Usage: imprint refresh <directory> [--force] [--batch-size N]
+		fmt.Fprintf(os.Stderr, `Usage: istaryo refresh <directory> [--force] [--batch-size N]
 
 Re-indexes only files that changed since last indexing.
 
 Examples:
-  imprint refresh ~/code/myproject
-  imprint refresh ~/code
+  istaryo refresh ~/code/myproject
+  istaryo refresh ~/code
 `)
 		os.Exit(1)
 	}
@@ -42,7 +42,7 @@ Examples:
 	dataDir := platform.DataDir(projectDir)
 
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 	// The refreshed directory's workspace (ADR 0072).
 	pinDirectoryWorkspace(projectDir, dataDir, targetDir)

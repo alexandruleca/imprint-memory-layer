@@ -24,7 +24,7 @@ func Config(args []string) {
 	dataDir := platform.DataDir(projectDir)
 
 	if !platform.FileExists(venvPython) {
-		output.Fail("run 'imprint setup' first")
+		output.Fail("run 'istaryo setup' first")
 	}
 
 	envVars := []string{
@@ -54,18 +54,18 @@ func Config(args []string) {
 
 	case "get":
 		if len(args) < 2 {
-			output.Fail("usage: imprint config get <key>")
+			output.Fail("usage: istaryo config get <key>")
 		}
 		runPy(fmt.Sprintf("from imprint.config_schema import cli_get; cli_get(%q)", args[1]))
 
 	case "set":
 		if len(args) < 3 {
-			output.Fail("usage: imprint config set <key> <value> [--until-tasks T-… | --until-commits sha… | --until-date YYYY-MM-DD]")
+			output.Fail("usage: istaryo config set <key> <value> [--until-tasks T-… | --until-commits sha… | --until-date YYYY-MM-DD]")
 		}
 		key := args[1]
 		valueArgs, untilTasks, untilCommits, untilDate := splitConfigSetArgs(args[2:])
 		if len(valueArgs) == 0 {
-			output.Fail("usage: imprint config set <key> <value> [--until-tasks T-… | --until-commits sha… | --until-date YYYY-MM-DD]")
+			output.Fail("usage: istaryo config set <key> <value> [--until-tasks T-… | --until-commits sha… | --until-date YYYY-MM-DD]")
 		}
 		value := strings.Join(valueArgs, " ")
 		runPy(fmt.Sprintf(
@@ -74,7 +74,7 @@ func Config(args []string) {
 
 	case "reset":
 		if len(args) < 2 {
-			output.Fail("usage: imprint config reset <key>  or  imprint config reset --all")
+			output.Fail("usage: istaryo config reset <key>  or  istaryo config reset --all")
 		}
 		if args[1] == "--all" {
 			runPy("from imprint.config_schema import cli_reset_all; cli_reset_all()")
@@ -83,25 +83,25 @@ func Config(args []string) {
 		}
 
 	default:
-		fmt.Fprintf(os.Stderr, `usage: imprint config [list|get|set|reset]
+		fmt.Fprintf(os.Stderr, `usage: istaryo config [list|get|set|reset]
 
-  imprint config              List all settings with current values
-  imprint config get <key>    Show one setting
-  imprint config set <k> <v>  Persist a setting
-  imprint config set <k> <v> --until-tasks T-a,T-b
+  istaryo config              List all settings with current values
+  istaryo config get <key>    Show one setting
+  istaryo config set <k> <v>  Persist a setting
+  istaryo config set <k> <v> --until-tasks T-a,T-b
                               Persist a setting and record a stopgap until those Tasks ship
-  imprint config set <k> <v> --until-date YYYY-MM-DD
+  istaryo config set <k> <v> --until-date YYYY-MM-DD
                               Persist a setting and record a stopgap until that date
-  imprint config reset <key>  Remove override, revert to default
-  imprint config reset --all  Clear all overrides
+  istaryo config reset <key>  Remove override, revert to default
+  istaryo config reset --all  Clear all overrides
 
 Examples:
-  imprint config set model.name nomic-ai/nomic-embed-text-v2-moe
-  imprint config set model.dim 768
-  imprint config set tagger.llm_provider ollama
-  imprint config set dispatch.unlanded_limit 0 --until-tasks T-99bj7,T-28cja
-  imprint config get model.name
-  imprint config reset model.name
+  istaryo config set model.name nomic-ai/nomic-embed-text-v2-moe
+  istaryo config set model.dim 768
+  istaryo config set tagger.llm_provider ollama
+  istaryo config set dispatch.unlanded_limit 0 --until-tasks T-99bj7,T-28cja
+  istaryo config get model.name
+  istaryo config reset model.name
 `)
 		os.Exit(1)
 	}

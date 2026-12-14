@@ -70,11 +70,11 @@ func Ingest(args []string) {
 	dataDir := platform.DataDir(projectDir)
 
 	if !platform.FileExists(venvPython) {
-		output.Fail("Python venv not found — run 'imprint setup' first")
+		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 
 	if len(args) == 0 {
-		output.Fail("Usage: imprint ingest <path> [--batch-size N] [--force]\n  <path> can be a directory or a single file\n  Tip: run 'imprint learn' to index conversations + memory files")
+		output.Fail("Usage: istaryo ingest <path> [--batch-size N] [--force]\n  <path> can be a directory or a single file\n  Tip: run 'istaryo learn' to index conversations + memory files")
 	}
 
 	target, _ := filepath.Abs(platform.TranslateWSLPath(args[0]))

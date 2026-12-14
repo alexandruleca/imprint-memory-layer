@@ -17,10 +17,10 @@ import (
 func Server(args []string) {
 	if len(args) == 0 {
 		fmt.Fprintf(os.Stderr, `Usage:
-  imprint server start    Start (or wake) the local Qdrant server
-  imprint server stop     Terminate the running daemon
-  imprint server status   Show pid + reachability
-  imprint server log      Print path to the server log file
+  istaryo server start    Start (or wake) the local Qdrant server
+  istaryo server stop     Terminate the running daemon
+  istaryo server status   Show pid + reachability
+  istaryo server log      Print path to the server log file
 `)
 		os.Exit(1)
 	}
@@ -29,7 +29,7 @@ func Server(args []string) {
 	venvPython := platform.VenvPython(projectDir)
 	dataDir := platform.DataDir(projectDir)
 	if !platform.FileExists(venvPython) {
-		output.Fail("Run 'imprint setup' first")
+		output.Fail("Run 'istaryo setup' first")
 	}
 
 	envVars := []string{

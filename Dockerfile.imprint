@@ -64,7 +64,9 @@ COPY --from=dashboard-builder /dashboard/out/ /app/imprint/ui/out/
 COPY --from=go-builder /out/imprint /app/bin/imprint
 COPY LICENSE THIRD_PARTY_LICENSES.md /app/
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+# istaryo is the command; imprint stays its permanent alias.
 RUN ln -s /app/bin/imprint /usr/local/bin/imprint \
+    && ln -s /app/bin/imprint /usr/local/bin/istaryo \
     && chmod +x /app/bin/imprint /usr/local/bin/entrypoint.sh
 
 # Run as non-root, the base's user. /data and /workspace are owned by it so

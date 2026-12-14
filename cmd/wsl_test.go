@@ -212,10 +212,11 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 	}
 	bp := backendPaths{ProjectDir: project, VenvPython: "/python", DataDir: "/data"}
 	command := local("/fixture/.local/bin/imprint")
+	alias := local("/fixture/.local/bin/istaryo")
 	var executable []string
-	install := func(bp backendPaths) bool {
+	install := func(bp backendPaths, name string) bool {
 		t.Helper()
-		installed, err := installWSLCommand(p, bp, local, func(value string) error {
+		installed, err := installWSLCommand(p, bp, name, local, func(value string) error {
 			executable = append(executable, value)
 			return nil
 		})
@@ -224,12 +225,17 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 		}
 		return installed
 	}
-	if !install(bp) || !install(bp) {
-		t.Fatal("the command was not installed")
+	if !install(bp, "imprint") || !install(bp, "imprint") || !install(bp, "istaryo") {
+		t.Fatal("the commands were not installed")
 	}
 	content, _ := os.ReadFile(command)
 	if string(content) != wslLauncher(p, bp, "imprint", "cli") || executable[0] != "/fixture/.local/bin/imprint" {
 		t.Fatalf("command %q made executable as %v", content, executable)
+	}
+	// istaryo is the same bridge command under the product's name.
+	content, _ = os.ReadFile(alias)
+	if string(content) != wslLauncher(p, bp, "istaryo", "cli") || executable[2] != "/fixture/.local/bin/istaryo" {
+		t.Fatalf("alias %q made executable as %v", content, executable)
 	}
 
 	// A Linux installation links its own imprint here (install.sh); a user
@@ -241,7 +247,7 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 	if err := os.Symlink(native, command); err != nil {
 		t.Log("symlinks unavailable:", err)
 	} else {
-		if install(bp) {
+		if install(bp, "imprint") {
 			t.Fatal("replaced a Linux installation's imprint")
 		}
 		if target, err := os.Readlink(command); err != nil || target != native {
@@ -250,13 +256,19 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 		os.Remove(command)
 	}
 	os.WriteFile(command, []byte("#!/bin/sh\necho mine\n"), 0700)
-	if install(bp) {
+	if install(bp, "imprint") {
 		t.Fatal("replaced a user's imprint")
 	}
 	os.Remove(command)
+	os.WriteFile(alias, []byte("#!/bin/sh\necho mine\n"), 0700)
+	if install(bp, "istaryo") {
+		t.Fatal("replaced a user's istaryo")
+	}
+	os.Remove(alias)
 
-	// The command stays while any registration in the home remains.
-	install(bp)
+	// The commands stay while any registration in the home remains.
+	install(bp, "imprint")
+	install(bp, "istaryo")
 	claude := wslRegistration{Profile: p, Target: "claude-code"}
 	codex := wslRegistration{Profile: p, Target: "codex"}
 	elsewhere := wslRegistration{Profile: wslProfile{Distribution: "Debian", Home: "/fixture", CodexHome: "/fixture/.codex"}, Target: "codex"}
@@ -267,25 +279,34 @@ func TestWSLCommandKeepsAnotherImprintAndLeavesWithTheHomesLastRegistration(t *t
 		t.Fatal(err)
 	}
 	saveWSLRegistration(project, codex, true)
-	if _, err := os.Stat(command); err != nil {
-		t.Fatal("removed while Claude Code is registered in the home")
+	for _, file := range []string{command, alias} {
+		if _, err := os.Stat(file); err != nil {
+			t.Fatal("removed while Claude Code is registered in the home:", file)
+		}
 	}
-	// Another installation's command is that installation's to remove.
+	// Another installation's command is that installation's to remove; this
+	// one's istaryo leaves on its own.
 	other := bp
 	other.ProjectDir = filepath.Join(root, "other-runtime")
-	install(other)
+	install(other, "imprint")
 	if err := releaseWSLCommand(project, claude, local); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(command); err != nil {
 		t.Fatal("removed another installation's command")
 	}
-	install(bp)
+	if _, err := os.Stat(alias); !os.IsNotExist(err) {
+		t.Fatal("this installation's istaryo outlived the home's last registration")
+	}
+	install(bp, "imprint")
+	install(bp, "istaryo")
 	if err := releaseWSLCommand(project, claude, local); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(command); !os.IsNotExist(err) {
-		t.Fatal("the command outlived the home's last registration")
+	for _, file := range []string{command, alias} {
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Fatal("the command outlived the home's last registration:", file)
+		}
 	}
 	if err := releaseWSLCommand(project, claude, local); err != nil {
 		t.Fatal("releasing an absent command:", err)

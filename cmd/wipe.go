@@ -95,7 +95,7 @@ func wipeSingleWorkspace(projectDir, dataDir, workspace string, force bool) {
 	// Delete Qdrant collection via API (no server restart needed)
 	venvPython := platform.VenvPython(projectDir)
 	if platform.FileExists(filepath.Join(dataDir, "source-snapshots.sqlite3")) && !platform.FileExists(venvPython) {
-		output.Fail("cannot wipe source snapshots without the Python runtime; run imprint bootstrap and retry")
+		output.Fail("cannot wipe source snapshots without the Python runtime; run istaryo bootstrap and retry")
 	}
 	if platform.FileExists(venvPython) {
 		envVars := []string{

@@ -41,7 +41,7 @@ func main() {
 				target = a
 			}
 		}
-		fmt.Fprintf(os.Stderr, "\n→ imprint setup target: %s\n\n", target)
+		fmt.Fprintf(os.Stderr, "\n→ istaryo setup target: %s\n\n", target)
 		if !cmd.Setup(target) {
 			fmt.Fprintf(os.Stderr, "unknown setup target %q (expected: %s)\n", target, cmd.ClientTargets())
 			os.Exit(1)
@@ -117,7 +117,9 @@ func main() {
 	case "update":
 		cmd.Update(os.Args[2:], version)
 	case "version", "--version":
-		fmt.Printf("imprint %s\n", version)
+		// The line names the command run: an older release's update reads
+		// "imprint <tag>" from bin/imprint once it has installed a new one.
+		fmt.Printf("%s %s\n", cmd.InvokedName(os.Args[0]), version)
 	default:
 		printUsage()
 		os.Exit(1)
@@ -125,38 +127,39 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprintf(os.Stderr, `imprint — AI memory for Claude Code
+	fmt.Fprintf(os.Stderr, `istaryo — AI memory for Claude Code
+imprint is a permanent alias of this command and runs the same program.
 
 Usage:
-  imprint wsl list [--json]  Show WSL distributions' client profiles and which are enrolled (Windows only)
-  imprint wsl setup --distribution NAME --target %[2]s
+  istaryo wsl list [--json]  Show WSL distributions' client profiles and which are enrolled (Windows only)
+  istaryo wsl setup --distribution NAME --target %[2]s
                              Connect a selected WSL profile to this Windows runtime
-  imprint wsl remove --distribution NAME --target %[2]s
+  istaryo wsl remove --distribution NAME --target %[2]s
                              Remove that bridge while preserving memories and other clients
-  imprint setup [target] [--profile cpu|gpu|auto] [--non-interactive]
+  istaryo setup [target] [--profile cpu|gpu|auto] [--non-interactive]
                              Install deps, then connect AI clients (MCP server, hooks, instructions).
                              --profile picks llama.cpp's build, which runs embeddings and the local LLM
                                target (default all): %[1]s
-  imprint bootstrap [--profile cpu|gpu|auto] [--non-interactive]
+  istaryo bootstrap [--profile cpu|gpu|auto] [--non-interactive]
                              Provision venv + selected dependencies only (no MCP registration).
-                             Intended for installer scripts; end users should run 'imprint setup'.
-  imprint profile            Show active install profile (llama.cpp build)
-  imprint profile set <cpu|gpu|auto>   Swap profile (cpu: CPU build; gpu/auto: GPU build when llama.cpp finds a GPU); reinstalls deps via uv
-  imprint ingest <path>      Index project source files (directory or single file)
-  imprint learn              Index coding-client conversations (incl. WSL profiles) + memory files
-  imprint learn --repair-worktrees [--apply]  Preview or apply worktree conversation project repairs
-  imprint ingest-url <url>   Fetch URL(s), extract content, and index (html/pdf/etc)
-  imprint refresh <dir>      Re-index only files that changed since last index
-  imprint refresh-urls       Re-check stored URLs (ETag/Last-Modified) and re-index changed
-  imprint sync serve [--relay <host>] [--workspace <n>] [--send-only | --receive-only]
+                             Intended for installer scripts; end users should run 'istaryo setup'.
+  istaryo profile            Show active install profile (llama.cpp build)
+  istaryo profile set <cpu|gpu|auto>   Swap profile (cpu: CPU build; gpu/auto: GPU build when llama.cpp finds a GPU); reinstalls deps via uv
+  istaryo ingest <path>      Index project source files (directory or single file)
+  istaryo learn              Index coding-client conversations (incl. WSL profiles) + memory files
+  istaryo learn --repair-worktrees [--apply]  Preview or apply worktree conversation project repairs
+  istaryo ingest-url <url>   Fetch URL(s), extract content, and index (html/pdf/etc)
+  istaryo refresh <dir>      Re-index only files that changed since last index
+  istaryo refresh-urls       Re-check stored URLs (ETag/Last-Modified) and re-index changed
+  istaryo sync serve [--relay <host>] [--workspace <n>] [--send-only | --receive-only]
                              Serve a workspace for end-to-end encrypted sync; prints a share code
-  imprint sync <code> [--workspace <n>] [--two-way | --send-only]
+  istaryo sync <code> [--workspace <n>] [--two-way | --send-only]
                              Receive from the serving machine; --two-way also sends (confirmed first)
-  imprint sync export         Export snapshot bundle (no re-embed on import)
-  imprint sync import <dir>   Import snapshot bundle from another device
-  imprint sync peers          List paired devices; enable|disable <id> resumes|pauses one,
+  istaryo sync export         Export snapshot bundle (no re-embed on import)
+  istaryo sync import <dir>   Import snapshot bundle from another device
+  istaryo sync peers          List paired devices; enable|disable <id> resumes|pauses one,
                              forget <id> unpairs on both devices, remove <id> on this one now
-  imprint relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…] [--cloudflare CIDR,…|@FILE]
+  istaryo relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…] [--cloudflare CIDR,…|@FILE]
                 [--public-links HOST (--public-links-tokens FILE | --public-links-open) [--public-links-block FILE]
                  [--presentation-visitors N]]
                 [--peers DNS-NAME --peer-secret FILE [--peer-port N]]
@@ -172,74 +175,74 @@ Usage:
                              --presentation-visitors lets N visitors follow one Presentation (50 by default);
                              --peers makes the instances DNS-NAME lists (such as tasks.<service>) act as one,
                              proving themselves with the secret in FILE on the peer port (8431 by default)
-  imprint ui [--port N]      Dashboard UI foreground (FastAPI + Next.js; Ctrl+C to stop)
-  imprint ui start [--port N]  Start the UI server detached in the background
-  imprint ui stop            Stop the running UI server (also the desktop app's)
-  imprint ui status          Show UI server pid + reachability
-  imprint ui open [--port N]  Ensure server is running, then open a browser window
-  imprint ui restart         Restart the running UI server with the installed code
-  imprint ui log             Print the UI log file path (for tail -f)
-  imprint retag [--project] [--all]  Re-tag existing memories (--all re-runs even already-tagged chunks)
-  imprint retag --pending    Tag now what learn and ingest left for background LLM tagging
-  imprint scrub [--workspace NAME] [--apply]
+  istaryo ui [--port N]      Dashboard UI foreground (FastAPI + Next.js; Ctrl+C to stop)
+  istaryo ui start [--port N]  Start the UI server detached in the background
+  istaryo ui stop            Stop the running UI server (also the desktop app's)
+  istaryo ui status          Show UI server pid + reachability
+  istaryo ui open [--port N]  Ensure server is running, then open a browser window
+  istaryo ui restart         Restart the running UI server with the installed code
+  istaryo ui log             Print the UI log file path (for tail -f)
+  istaryo retag [--project] [--all]  Re-tag existing memories (--all re-runs even already-tagged chunks)
+  istaryo retag --pending    Tag now what learn and ingest left for background LLM tagging
+  istaryo scrub [--workspace NAME] [--apply]
                              Count secrets stored in memories and facts (--apply redacts them and re-embeds)
-  imprint restore <dir> [--to <out>] [--all] [--overwrite] [--apply]
-  imprint restore --project NAME --to <out> [--apply]
+  istaryo restore <dir> [--to <out>] [--all] [--overwrite] [--apply]
+  istaryo restore --project NAME --to <out> [--apply]
                              Preview writing indexed files back from their snapshots (--apply writes)
-  imprint upkeep [--dry-run] Bring stored memories up to date now, as the idle queue does (ADR 0201)
-  imprint migrate --from WS1 --to WS2 --project NAME | --topic TAG | --source KEY [--copy] [--dry-run]
+  istaryo upkeep [--dry-run] Bring stored memories up to date now, as the idle queue does (ADR 0201)
+  istaryo migrate --from WS1 --to WS2 --project NAME | --topic TAG | --source KEY [--copy] [--dry-run]
                              Move (or --copy) memories between workspaces (preserves vectors)
-  imprint server <cmd>       Manage the local Qdrant server
+  istaryo server <cmd>       Manage the local Qdrant server
                                cmd: start | stop | status | log
-  imprint config             Show all settings and current values
-  imprint config set <k> <v> Persist a setting (e.g. model.name, qdrant.port)
-  imprint config get <key>   Show one setting
-  imprint config reset <key> Remove override, revert to default
-  imprint doctor [--json] [--probe-mcp]
+  istaryo config             Show all settings and current values
+  istaryo config set <k> <v> Persist a setting (e.g. model.name, qdrant.port)
+  istaryo config get <key>   Show one setting
+  istaryo config reset <key> Remove override, revert to default
+  istaryo doctor [--json] [--probe-mcp]
                              Diagnose runtime, registration and MCP health without changing setup
-  imprint status             Show enabled/disabled state, server pid, hook count, memory stats
-  imprint disable            Disconnect managed clients and stop services (data preserved)
-  imprint enable [target]    Re-wire MCP + hooks + start server (target: %[1]s)
-  imprint clients [--json]   List the AI clients Imprint connects to and whether each is connected
-  imprint connect [client]   Register the installed runtime with clients (MCP server, hooks, instructions);
+  istaryo status             Show enabled/disabled state, server pid, hook count, memory stats
+  istaryo disable            Disconnect managed clients and stop services (data preserved)
+  istaryo enable [target]    Re-wire MCP + hooks + start server (target: %[1]s)
+  istaryo clients [--json]   List the AI clients Imprint connects to and whether each is connected
+  istaryo connect [client]   Register the installed runtime with clients (MCP server, hooks, instructions);
                                installs and starts nothing (client: %[1]s)
-  imprint disconnect [client]
+  istaryo disconnect [client]
                              Remove Imprint from clients, including their recorded WSL profiles; stops nothing
-  imprint skills [list|show|add|found|adopt|enable|disable|remove|fork|reset|apply]
+  istaryo skills [list|show|add|found|adopt|enable|disable|remove|fork|reset|apply]
                              Your skills and personas, written into the connected clients and synced to paired devices;
                              fork a built-in skill to change it, reset to bring the built-in back
-  imprint tasks [board|list|show|history|create|edit|append|move|tag|assign|link|block|unblock|cancel|release|delete|next|handoff|autonomy|comment|inbox|progress]
+  istaryo tasks [board|list|show|history|create|edit|append|move|tag|assign|link|block|unblock|cancel|release|delete|next|handoff|autonomy|comment|inbox|progress]
                              The workspace's Board of Tasks that agents and you track work with
-  imprint artifacts [list|show|open|export|delete] [--workspace <n>]
+  istaryo artifacts [list|show|open|export|delete] [--workspace <n>]
                              What agents made for you to look at: list them, show one's Versions,
                              open one in the dashboard, export a Version's files (folder or .zip), delete one
-  imprint uninstall [-y] [--keep-data]
+  istaryo uninstall [-y] [--keep-data]
                              Disconnect clients, stop Imprint processes, remove runtime and memories (--keep-data keeps memories)
-  imprint workspace          List workspaces and show active
-  imprint workspace switch <n>  Switch to workspace (create if new)
-  imprint workspace delete <n>  Delete a workspace and its data
-  imprint workspace use [<n>]   Make this project use a workspace: approve it, write .imprint/workspace.json
-  imprint workspace roots [add|remove] <path>  Approve filesystem roots (--allow-overlap confirms sharing)
-  imprint workspace map <project> <directory>  Map shared project paths to this device's checkout
-  imprint device            Show this device and the current working directory
-  imprint purge <path>       Preview file/directory cleanup (--apply deletes; --source matches source keys)
-  imprint move <project> <target> [--source KEY]...
+  istaryo workspace          List workspaces and show active
+  istaryo workspace switch <n>  Switch to workspace (create if new)
+  istaryo workspace delete <n>  Delete a workspace and its data
+  istaryo workspace use [<n>]   Make this project use a workspace: approve it, write .imprint/workspace.json
+  istaryo workspace roots [add|remove] <path>  Approve filesystem roots (--allow-overlap confirms sharing)
+  istaryo workspace map <project> <directory>  Map shared project paths to this device's checkout
+  istaryo device            Show this device and the current working directory
+  istaryo purge <path>       Preview file/directory cleanup (--apply deletes; --source matches source keys)
+  istaryo move <project> <target> [--source KEY]...
                              Preview moving a project, or some of its sources, to another project (--apply moves)
-  imprint wipe [--force]     Wipe active workspace (--all for everything)
-  imprint update [--version vX.Y.Z] [--dev] [-y] [--check]
-                             Upgrade imprint in place. Preserves data/ and .venv/.
-  imprint version            Print version
+  istaryo wipe [--force]     Wipe active workspace (--all for everything)
+  istaryo update [--version vX.Y.Z] [--dev] [-y] [--check]
+                             Upgrade in place. Preserves data/ and .venv/.
+  istaryo version            Print version
 
 Examples:
-  imprint setup
-  imprint setup cursor
-  imprint setup codex
-  imprint setup copilot
-  imprint setup cline
-  imprint setup all
-  imprint learn
-  imprint ingest ~/code
-  imprint sync serve --relay sync.example.com
-  imprint sync sync.example.com/7f3a9c21-Ab3xY9Kq
+  istaryo setup
+  istaryo setup cursor
+  istaryo setup codex
+  istaryo setup copilot
+  istaryo setup cline
+  istaryo setup all
+  istaryo learn
+  istaryo ingest ~/code
+  istaryo sync serve --relay sync.example.com
+  istaryo sync sync.example.com/7f3a9c21-Ab3xY9Kq
 `, cmd.ClientTargets(), cmd.WSLTargets())
 }

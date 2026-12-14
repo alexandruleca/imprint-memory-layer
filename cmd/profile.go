@@ -31,7 +31,7 @@ func Profile(args []string) {
 	switch args[0] {
 	case "set":
 		if len(args) < 2 {
-			output.Fail("usage: imprint profile set <cpu|gpu|auto>")
+			output.Fail("usage: istaryo profile set <cpu|gpu|auto>")
 		}
 		target := strings.ToLower(args[1])
 		if target != "cpu" && target != "gpu" && target != "auto" {
@@ -50,7 +50,7 @@ func printProfile() {
 	p := platform.ProfileStatePath(projectDir)
 	data, err := os.ReadFile(p)
 	if err != nil {
-		fmt.Println("No profile recorded yet — run `imprint setup --profile <cpu|gpu>` or `imprint bootstrap` first.")
+		fmt.Println("No profile recorded yet — run `istaryo setup --profile <cpu|gpu>` or `istaryo bootstrap` first.")
 		return
 	}
 	var st profileState

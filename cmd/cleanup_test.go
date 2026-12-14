@@ -121,8 +121,10 @@ func TestCleanupWSLJournalRetriesAndPreservesForeignBridge(t *testing.T) {
 	if err := applyWSLProfile(p, bp, "codex", local, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := installWSLCommand(p, bp, local, func(string) error { return nil }); err != nil {
-		t.Fatal(err)
+	for _, name := range wslCommandNames {
+		if _, err := installWSLCommand(p, bp, name, local, func(string) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
 	}
 	record := wslRegistration{Profile: p, User: "custom-user", Target: "codex"}
 	if err := saveWSLRegistration(project, record, false); err != nil {
@@ -143,8 +145,10 @@ func TestCleanupWSLJournalRetriesAndPreservesForeignBridge(t *testing.T) {
 	if _, err := os.Stat(local("/fixture/.codex/imprint-wsl")); !os.IsNotExist(err) {
 		t.Fatal("bridge remains")
 	}
-	if _, err := os.Stat(local("/fixture/.local/bin/imprint")); !os.IsNotExist(err) {
-		t.Fatal("the imprint command outlived the home's last registration")
+	for _, name := range []string{"imprint", "istaryo"} {
+		if _, err := os.Stat(local("/fixture/.local/bin/" + name)); !os.IsNotExist(err) {
+			t.Fatalf("the %s command outlived the home's last registration", name)
+		}
 	}
 	records, _ = readWSLRegistrations(project)
 	if len(records) != 0 {

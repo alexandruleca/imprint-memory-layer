@@ -77,7 +77,7 @@ func SetupOpenCode(backend func() backendPaths) {
 	output.Info("Next steps:")
 	output.Info("  1. Restart any running opencode session to pick up the MCP server and plugin")
 	output.Info("  2. Run 'opencode mcp list' to confirm imprint is listed")
-	output.Info("  3. Use 'imprint learn' to learn existing OpenCode sessions")
+	output.Info("  3. Use 'istaryo learn' to learn existing OpenCode sessions")
 }
 
 // openCodeInstalled: OpenCode's config or data directory exists once it has

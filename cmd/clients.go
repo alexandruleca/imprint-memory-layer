@@ -12,7 +12,7 @@ import (
 // clientTarget is the optional client argument of connect and disconnect.
 func clientTarget(command string, args []string) string {
 	if len(args) > 1 {
-		output.Fail("Usage: imprint " + command + " [" + ClientTargets() + "]")
+		output.Fail("Usage: " + CommandName + " " + command + " [" + ClientTargets() + "]")
 	}
 	if len(args) == 1 {
 		return args[0]
@@ -42,13 +42,13 @@ func Disconnect(args []string) {
 		output.Fail("unknown client: " + target + " (expected: " + ClientTargets() + ")")
 	}
 	if err := disconnectClients(selected, platform.FindProjectDir()); err != nil {
-		output.Fail("Cleanup incomplete; run imprint disconnect again after fixing it: " + err.Error())
+		output.Fail("Cleanup incomplete; run istaryo disconnect again after fixing it: " + err.Error())
 	}
 	names := "every client"
 	if target != "all" {
 		names = selected[0].label
 	}
-	output.Success("Disconnected Imprint from " + names + ". Run imprint connect to reconnect.")
+	output.Success("Disconnected Imprint from " + names + ". Run istaryo connect to reconnect.")
 }
 
 // clientStatus is one line of `imprint clients`.
@@ -135,7 +135,7 @@ func wslClientFolders(c client, records []wslRegistration) []wslFolders {
 func Clients(args []string) {
 	asJSON := len(args) == 1 && args[0] == "--json"
 	if len(args) > 0 && !asJSON {
-		output.Fail("Usage: imprint clients [--json]")
+		output.Fail("Usage: istaryo clients [--json]")
 	}
 	project := platform.FindProjectDir()
 	// Recorded only on a Windows runtime (imprint wsl). A missing journal is
@@ -181,5 +181,5 @@ func Clients(args []string) {
 		fmt.Printf("  %-16s %-16s %s\n", s.Label, s.Name, state)
 	}
 	fmt.Println()
-	fmt.Println("  imprint connect <name> connects one client, imprint connect connects every installed client; imprint disconnect disconnects the same way.")
+	fmt.Println("  istaryo connect <name> connects one client, istaryo connect connects every installed client; istaryo disconnect disconnects the same way.")
 }
