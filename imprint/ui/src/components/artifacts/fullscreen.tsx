@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageSquareText, Minimize } from "lucide-react";
+import { MessageSquareText, Minimize, Presentation } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
@@ -24,6 +24,8 @@ export const FULLSCREEN_SETTLE_MS = 700;
 export function useFullscreen<T extends HTMLElement>(escapeTaken?: () => boolean) {
   const ref = useRef<T>(null);
   const [mode, setMode] = useState<FullscreenMode>(null);
+  // The element in the browser's own full screen, where dialogs mount while it is (PortalContainer).
+  const [host, setHost] = useState<T | null>(null);
   // Each request's number: an answer to an older one changes nothing.
   const asked = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
@@ -32,7 +34,9 @@ export function useFullscreen<T extends HTMLElement>(escapeTaken?: () => boolean
 
   useEffect(() => {
     const changed = () => {
-      if (ref.current && document.fullscreenElement === ref.current) setMode("native");
+      const native = !!ref.current && document.fullscreenElement === ref.current;
+      setHost(native ? ref.current : null);
+      if (native) setMode("native");
       else setMode((current) => (current === "native" ? null : current));
     };
     document.addEventListener("fullscreenchange", changed);
@@ -88,7 +92,7 @@ export function useFullscreen<T extends HTMLElement>(escapeTaken?: () => boolean
     was.current = mode;
   }, [mode]);
 
-  return { ref, mode, enter, exit };
+  return { ref, mode, enter, exit, host };
 }
 
 /** The element's look in each mode: the overlay covers the window above the
@@ -100,11 +104,11 @@ export function fullscreenClass(mode: FullscreenMode) {
 }
 
 /** Over the Artifact while it fills the screen: what it is, its open
- * Comments, and the way out. It shows plainly for a moment, then rests
- * faintly until pointed at or focused. */
-export function FullscreenBar({ title, version, mode, open, onComments, onExit }: {
+ * Comments, Present while a live link may be presented, and the way out. It
+ * shows plainly for a moment, then rests faintly until pointed at or focused. */
+export function FullscreenBar({ title, version, mode, open, onComments, onPresent, onExit }: {
   title: string; version: number; mode: Exclude<FullscreenMode, null>; open: number;
-  onComments?: () => void; onExit: () => void;
+  onComments?: () => void; onPresent?: () => void; onExit: () => void;
 }) {
   const [resting, setResting] = useState(false);
   const exit = useRef<HTMLButtonElement>(null);
@@ -124,6 +128,12 @@ export function FullscreenBar({ title, version, mode, open, onComments, onExit }
           <button type="button" onClick={onComments}
             className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 py-1 text-xs outline-none transition-colors hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white/60">
             <MessageSquareText className="size-3.5" aria-hidden /> {open} open
+          </button>
+        )}
+        {onPresent && (
+          <button type="button" onClick={onPresent} title="Visitors of a live Public link follow you in the page"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-xs font-medium text-white outline-none transition-colors hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-white/60">
+            <Presentation className="size-3.5" aria-hidden /> Present
           </button>
         )}
         <Kbd className="hidden shrink-0 border-white/15 bg-white/10 text-white/70 sm:inline-flex">Esc</Kbd>

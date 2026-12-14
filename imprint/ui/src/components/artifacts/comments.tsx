@@ -168,7 +168,7 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
   children }: {
   artifact: ArtifactDetail; shown: ArtifactVersion; workspace?: string; now: Date;
   /** The live Public link of this Version the person asked to present (ADR 0418). */
-  presenting?: ArtifactLink | null; onPresentEnd?: () => void;
+  presenting?: ArtifactLink | null; onPresentEnd?: (ran: boolean) => void;
   /** Whether a live Public link shows this Version: the person may hide Comments from visitors before presenting it. */
   presentable?: boolean;
   /** The Comments panel should show: a spot was taken for a new Comment, or a pin in the page was opened. */
@@ -203,7 +203,7 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
   const labels = useMemo(() => new Map(comments.map((comment, index) => [comment.id, index + 1])), [comments]);
   const presentation = usePresentation({
     artifact, shown, link: presenting, workspace, frame, comments, labels,
-    refreshComments: () => void refresh(), onEnd: () => onPresentEnd?.(),
+    refreshComments: () => void refresh(), onEnd: (ran) => onPresentEnd?.(ran),
   });
   const annotating = presentation.tool !== null;
   // Comments are pinned to the entry page: while presenting another page, the frame shows none and takes none.

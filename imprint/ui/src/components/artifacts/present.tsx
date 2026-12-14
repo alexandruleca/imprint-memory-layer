@@ -92,7 +92,8 @@ export type Presentation = ReturnType<typeof usePresentation>;
  * keeps every batch it posts (`DemoRecording`), measured against what a Demo
  * holds, so that when the Presentation ends the person can save it as a Demo
  * (ADR 0419). `link` is the link the person asked to present, null
- * otherwise; `onEnd` tells the page it is over.
+ * otherwise; `onEnd` tells the page it is over, and whether a Presentation
+ * ran (rather than one that never started: a name not given, a refused start).
  *
  * Visitors' presence (ADR 0425) comes on the same stream and stays in the
  * dashboard (`PresenceStore`): drawn above the frame, listed in the bar, and
@@ -102,7 +103,7 @@ export type Presentation = ReturnType<typeof usePresentation>;
 export function usePresentation({ artifact, shown, link, workspace, frame, comments, labels, refreshComments, onEnd }: {
   artifact: ArtifactDetail; shown: ArtifactVersion; link: ArtifactLink | null; workspace?: string;
   frame: RefObject<HTMLIFrameElement | null>; comments: ArtifactComment[]; labels: Map<string, number>;
-  refreshComments: () => void; onEnd: () => void;
+  refreshComments: () => void; onEnd: (ran: boolean) => void;
 }) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [name, setName] = useState("");
@@ -221,7 +222,7 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     // The Comments the person hid stay hidden for the next Presentation of this Version.
     setVisitors(0);
     if (reason) setNotice(endedNotice(reason));
-    latest.current.onEnd();
+    latest.current.onEnd(!!run);
   }
 
   const onStream = useRef<(event: StreamEvent) => void>(() => {});
@@ -263,7 +264,7 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     if (!asked) return;
     if (!origin) {
       toast.error("Could not present the link", { description: "This device cannot show the Version: its Artifact origin is not serving." });
-      latest.current.onEnd();
+      latest.current.onEnd(false);
       return;
     }
     setName(person);
@@ -275,7 +276,7 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
       if (!alive.current) return;
       toast.error("Could not present the link", { description: message(error) });
       setPhase("idle");
-      latest.current.onEnd();
+      latest.current.onEnd(false);
       return;
     }
     if (!alive.current || latest.current.requested !== asked.link) {
@@ -367,7 +368,7 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
 
   function cancelNaming() {
     setPhase("idle");
-    latest.current.onEnd();
+    latest.current.onEnd(false);
   }
 
   async function stop() {
@@ -400,7 +401,7 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
       session.current = null;
       const { artifact: id, workspace: ws, onEnd: ended } = latest.current;
       void (live ? live.stop() : Promise.resolve()).finally(() => stopPresentation(id, run.link, ws).catch(() => {}));
-      ended();
+      ended(true);
     };
   }, []);
 

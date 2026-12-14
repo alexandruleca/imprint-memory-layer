@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { PortalContainer } from "@/components/ui/portal-container";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -475,7 +476,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
           <StageBox mode={fullscreen.mode} boxRef={fullscreen.ref} presenter={parts.presenter} hint={comment.hint}
             bar={fullscreen.mode && (
               <FullscreenBar title={artifact.title} version={shown.number} mode={fullscreen.mode} open={parts.open ?? 0}
-                onComments={() => { fullscreen.exit(); setPanel("comments"); }} onExit={fullscreen.exit} />
+                onComments={() => { fullscreen.exit(); setPanel("comments"); }}
+                onPresent={presentsLinks && live.length > 0 && !presenting ? () => presentNow() : undefined} onExit={fullscreen.exit} />
             )}>
             <Frame artifact={artifact} version={shown} origin={origin} frame={parts.frame} onLoad={parts.onLoad} marker={parts.marker}
               overlay={parts.overlay} commenting={comment.on} width={fullscreen.mode ? null : FRAME_WIDTHS[frameWidth]} />
@@ -510,11 +512,17 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
     );
   };
 
+  // In the browser's own full screen only the box's content shows: dialogs mount inside it (ADR 0427).
   return frame(
-    <>
+    <PortalContainer.Provider value={fullscreen.host}>
       <CommentedArtifact key={shown.id} artifact={artifact} shown={shown} workspace={workspace} now={now}
         presentable={presentsLinks && live.some((l) => l.version === shown.id)}
-        presenting={presenting?.version === shown.id ? presenting : null} onPresentEnd={() => setPresenting(null)}
+        presenting={presenting?.version === shown.id ? presenting : null}
+        onPresentEnd={(ran) => {
+          setPresenting(null);
+          // A Presentation that ran leaves full screen with it; one that never started (no name given) stays.
+          if (ran) fullscreen.exit();
+        }}
         onReveal={() => setPanel("comments")}
         onCommenting={() => { if (layout !== "wide") setPanel(null); }}>
         {stage}
@@ -533,7 +541,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
         <LinksDialog artifact={artifact} urls={urls} workspace={workspace} now={now} onAnswer={tookLinks} onClose={() => setListing(false)}
           onPresent={presenting || !presentsLinks ? undefined : present} />
       )}
-    </>,
+    </PortalContainer.Provider>,
   );
 }
 
