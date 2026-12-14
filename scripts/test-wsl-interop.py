@@ -61,7 +61,7 @@ def main():
         transcript.write_text(json.dumps({'type': 'fixture'}))
         blocked = subprocess.run([launcher, 'hook', 'stop'],
             input=json.dumps({'transcript_path': str(transcript)}), text=True, capture_output=True, cwd=cwd)
-        assert blocked.returncode == 0 and 'Imprint skipped a conversation' in blocked.stderr, blocked.stderr
+        assert blocked.returncode == 0 and 'Istaryo skipped a conversation' in blocked.stderr, blocked.stderr
         probe = subprocess.run([launcher, 'probe'], capture_output=True, text=True, check=True, cwd=cwd)
         report = json.loads(probe.stdout)
         assert report['runtime'] == 'win32' and report['data_dir'] == data
@@ -70,7 +70,7 @@ def main():
         # has not approved or indexed any source directory.
         subprocess.run([str(command), 'workspace', 'roots', 'add', cwd], check=True, cwd=cwd)
         refused = subprocess.run([str(command), 'update'], capture_output=True, text=True, cwd=cwd)
-        assert refused.returncode == 2 and 'In WSL, imprint runs' in refused.stderr, refused.stderr
+        assert refused.returncode == 2 and 'In WSL, istaryo runs' in refused.stderr, refused.stderr
         # A Linux installation's imprint is a symlink, which Windows reads
         # through \\wsl.localhost as missing; registration must keep it, and
         # istaryo there is that installation's to provide (ADR 0433), so
