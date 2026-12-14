@@ -17,11 +17,11 @@ import { getUpdate, getVersion, restartServer, startUpdate, type UpdateInfo, typ
 
 const STEPS: Record<UpdateMethod, string> = {
   archive:
-    "Imprint downloads the release, checks it against the published checksums, installs it and restarts the dashboard.",
+    "Istaryo downloads the release, checks it against the published checksums, installs it and restarts the dashboard.",
   "windows-setup":
-    "Imprint downloads the installer, checks it against the published checksums and runs it in the background. The dashboard restarts when it finishes.",
+    "Istaryo downloads the installer, checks it against the published checksums and runs it in the background. The dashboard restarts when it finishes.",
   "macos-pkg":
-    "Imprint downloads the installer, checks it against the published checksums and opens it. Follow its steps; the dashboard restarts when it finishes.",
+    "Istaryo downloads the installer, checks it against the published checksums and opens it. Follow its steps; the dashboard restarts when it finishes.",
 };
 
 type Phase =
@@ -105,7 +105,7 @@ export function UpdateButton() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent showCloseButton={false} className="gap-0 p-0 sm:max-w-lg">
           <DialogHeader className="gap-1 border-b border-border px-6 py-4">
-            <DialogTitle>Update Imprint</DialogTitle>
+            <DialogTitle>Update Istaryo</DialogTitle>
             <DialogDescription className="flex flex-wrap items-center gap-x-2">
               <span>
                 {info.current} → <span className="font-medium text-foreground">{target}</span>
@@ -122,7 +122,7 @@ export function UpdateButton() {
             <Body phase={phase} info={info} target={target} log={log} />
             {info.auto && !info.unsupported && phase.kind === "idle" && (
               <p className="text-xs text-muted-foreground">
-                {info.auto_state || "Imprint installs it by itself when nothing is in progress and the computer is idle. Update now installs it now."}
+                {info.auto_state || "Istaryo installs it by itself when nothing is in progress and the computer is idle. Update now installs it now."}
               </p>
             )}
           </div>
@@ -165,7 +165,7 @@ function Body({ phase, info, target, log }: { phase: Phase; info: UpdateInfo; ta
       )}
       {phase.kind === "installed" && (
         <p role="alert">
-          The installer finished, but the dashboard still runs {phase.serving}. Close and reopen Imprint to start {target}.
+          The installer finished, but the dashboard still runs {phase.serving}. Close and reopen Istaryo to start {target}.
         </p>
       )}
       {phase.kind === "error" && <p role="alert" className="text-destructive">{phase.message}</p>}

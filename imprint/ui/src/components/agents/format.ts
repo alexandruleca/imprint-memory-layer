@@ -45,10 +45,10 @@ export function messageState(message: AgentMessage): string {
   if (message.state === "delivered") {
     return message.via === "inbox" ? "Delivered as a peer message"
       : message.via === "tool" ? "Told after its next tool call"
-      : message.via === "prompt" ? "Told with its next prompt" : "Told on its next Imprint reply";
+      : message.via === "prompt" ? "Told with its next prompt" : "Told on its next Istaryo reply";
   }
-  if (message.state === "held") return "Held by Claude Code: approve it in the session. Also waiting for its next Imprint call";
-  if (message.state === "refused") return "Refused by Claude Code's inbox. Waiting for its next Imprint call";
-  if (message.state === "failed") return "Its inbox could not be reached. Waiting for its next Imprint call";
-  return "Waiting for its next Imprint call";
+  if (message.state === "held") return "Held by Claude Code: approve it in the session. Also waiting for its next Istaryo call";
+  if (message.state === "refused") return "Refused by Claude Code's inbox. Waiting for its next Istaryo call";
+  if (message.state === "failed") return "Its inbox could not be reached. Waiting for its next Istaryo call";
+  return "Waiting for its next Istaryo call";
 }

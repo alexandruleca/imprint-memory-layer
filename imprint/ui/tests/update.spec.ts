@@ -49,7 +49,7 @@ test('an update waits through the installer handover and reloads into the new ve
   const state = await mockApi(page, REPORT);
   await page.goto('/');
   await page.getByRole('button', { name: 'Update to v0.14.0' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Update Imprint' });
+  const dialog = page.getByRole('dialog', { name: 'Update Istaryo' });
   await expect(dialog).toContainText('v0.13.1 → v0.14.0');
   await expect(dialog).toContainText('runs it in the background. The dashboard restarts when it finishes.');
   await expect(dialog.getByRole('link', { name: 'Release notes' })).toHaveAttribute('href', REPORT.url);
@@ -69,7 +69,7 @@ test('an update waits through the installer handover and reloads into the new ve
   state.version = 'v0.14.0';
   await reloaded;
   await expect(page.getByRole('button', { name: 'Workspace: default' })).toBeVisible();
-  await expect(page.getByRole('dialog', { name: 'Update Imprint' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Update Istaryo' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Update to/ })).toHaveCount(0);
 });
 
@@ -77,7 +77,7 @@ test('a failed updater shows its log and can be retried', async ({ page }) => {
   const state = await mockApi(page, { ...REPORT, method: 'archive' });
   await page.goto('/');
   await page.getByRole('button', { name: 'Update to v0.14.0' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Update Imprint' });
+  const dialog = page.getByRole('dialog', { name: 'Update Istaryo' });
   await expect(dialog).toContainText('restarts the dashboard');
   await dialog.getByRole('button', { name: 'Update now' }).click();
   state.running = false;
@@ -93,7 +93,7 @@ test('an installer that finished without restarting the dashboard gets it restar
   const state = await mockApi(page, REPORT);
   await page.goto('/');
   await page.getByRole('button', { name: 'Update to v0.14.0' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Update Imprint' });
+  const dialog = page.getByRole('dialog', { name: 'Update Istaryo' });
   await dialog.getByRole('button', { name: 'Update now' }).click();
   state.running = false;
   state.installer = 'running';
@@ -111,7 +111,7 @@ test('a failed installer stops the wait and shows its log', async ({ page }) => 
   const state = await mockApi(page, REPORT);
   await page.goto('/');
   await page.getByRole('button', { name: 'Update to v0.14.0' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Update Imprint' });
+  const dialog = page.getByRole('dialog', { name: 'Update Istaryo' });
   await dialog.getByRole('button', { name: 'Update now' }).click();
   state.running = false;
   state.installer = 'failed';
@@ -123,18 +123,18 @@ test('a failed installer stops the wait and shows its log', async ({ page }) => 
   expect(state.restarts).toBe(0);
 });
 
-test('a dashboard that does not come back on the new release says to reopen Imprint', async ({ page }) => {
+test('a dashboard that does not come back on the new release says to reopen Istaryo', async ({ page }) => {
   await page.clock.install();
   const state = await mockApi(page, REPORT);
   await page.goto('/');
   await page.getByRole('button', { name: 'Update to v0.14.0' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Update Imprint' });
+  const dialog = page.getByRole('dialog', { name: 'Update Istaryo' });
   await dialog.getByRole('button', { name: 'Update now' }).click();
   state.running = false;
   state.installer = 'succeeded';
   await expect.poll(async () => { await page.clock.runFor(2000); return state.restarts; }).toBe(1);
   await page.clock.runFor(62_000);
-  await expect(dialog.getByRole('alert')).toContainText('the dashboard still runs v0.13.1. Close and reopen Imprint to start v0.14.0');
+  await expect(dialog.getByRole('alert')).toContainText('the dashboard still runs v0.13.1. Close and reopen Istaryo to start v0.14.0');
   expect(state.restarts).toBe(1);
 });
 
@@ -142,7 +142,7 @@ test('a dev build offered on the dev channel is marked as one', async ({ page })
   await mockApi(page, { ...REPORT, latest: 'v0.14.0-dev.3', name: 'v0.14.0-dev.3', channel: 'dev', prerelease: true });
   await page.goto('/');
   await page.getByRole('button', { name: 'Update to v0.14.0-dev.3' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Update Imprint' });
+  const dialog = page.getByRole('dialog', { name: 'Update Istaryo' });
   await expect(dialog).toContainText('v0.13.1 → v0.14.0-dev.3');
   await expect(dialog).toContainText('Dev build');
 });
@@ -151,14 +151,14 @@ test('a stable release is not marked as a dev build', async ({ page }) => {
   await mockApi(page, { ...REPORT, channel: 'dev', prerelease: false });
   await page.goto('/');
   await page.getByRole('button', { name: 'Update to v0.14.0' }).click();
-  await expect(page.getByRole('dialog', { name: 'Update Imprint' })).not.toContainText('Dev build');
+  await expect(page.getByRole('dialog', { name: 'Update Istaryo' })).not.toContainText('Dev build');
 });
 
 test('a container explains how it updates instead of offering to', async ({ page }) => {
   await mockApi(page, { ...REPORT, method: '', unsupported: 'running in a container: pull the new image and recreate the container (the /data volume is kept)' });
   await page.goto('/');
   await page.getByRole('button', { name: 'Update to v0.14.0' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Update Imprint' });
+  const dialog = page.getByRole('dialog', { name: 'Update Istaryo' });
   await expect(dialog).toContainText('pull the new image');
   await expect(dialog.getByRole('button', { name: 'Update now' })).toHaveCount(0);
 });

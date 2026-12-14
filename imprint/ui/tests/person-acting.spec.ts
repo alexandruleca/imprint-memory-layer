@@ -41,7 +41,7 @@ test('reloading a browser tab without the launcher leaves person-acting read-onl
   await page.reload();
   const notice = page.getByTestId('person-acting-closed');
   await expect(notice).toBeVisible();
-  await expect(notice).toContainText('imprint ui open');
+  await expect(notice).toContainText('istaryo ui open');
   await expect(notice).toContainText('desktop app');
 });
 

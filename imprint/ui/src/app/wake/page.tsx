@@ -14,5 +14,5 @@ export default function WakePage() {
     void listener.start();
     return () => listener.stop();
   }, []);
-  return <p className="sr-only">The Imprint desktop app listens for “Hey Echo” here.</p>;
+  return <p className="sr-only">The Istaryo desktop app listens for “Hey Echo” here.</p>;
 }

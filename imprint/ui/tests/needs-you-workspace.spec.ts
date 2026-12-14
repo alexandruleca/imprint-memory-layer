@@ -25,7 +25,7 @@ test('the person approves an agent\'s workspace request in Needs you, and it lea
   await page.goto('/');
   const list = page.getByRole('list', { name: 'What needs you' });
   await expect(list).toContainText('Use workspace beta for /home/alex/code/app');
-  await expect(list.getByTestId('workspace-approval')).toContainText('imprint workspace use beta');
+  await expect(list.getByTestId('workspace-approval')).toContainText('istaryo workspace use beta');
   await list.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByText('/home/alex/code/app uses workspace beta')).toBeVisible();
   expect(approved).toEqual([{ allow_overlap: false }]);

@@ -160,7 +160,7 @@ export default function CommandsPage() {
         <PageHeader
           title="Commands"
           updating={cachedCatalog.refreshing}
-          description="Run Imprint's CLI commands on this device, and connect or disconnect your AI clients. Jobs run one at a time through the queue."
+          description="Run Istaryo's CLI commands on this device, and connect or disconnect your AI clients. Jobs run one at a time through the queue."
           actions={
             <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/queue/" />}>
               <ListOrdered />
@@ -216,7 +216,7 @@ export default function CommandsPage() {
               <CardTitle>{selected.label}</CardTitle>
               <CardDescription>{selected.description}</CardDescription>
               <code className="inline-block rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                imprint {[selected.name, ...Object.values(selected.fixed ?? {})].join(" ")}
+                istaryo {[selected.name, ...Object.values(selected.fixed ?? {})].join(" ")}
               </code>
             </div>
           </CardHeader>

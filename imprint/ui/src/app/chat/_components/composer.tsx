@@ -50,7 +50,7 @@ export function Composer({ onSend, onStop, streaming, answering, model, autoFocu
             }
           }}
           rows={1}
-          placeholder={answering ? "Answer Imprint's question…" : "Ask Imprint anything…"}
+          placeholder={answering ? "Answer Istaryo's question…" : "Ask Istaryo anything…"}
           aria-label="Message"
           className="max-h-52 min-h-12 resize-none border-0 bg-transparent px-4 pt-3.5 pb-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />

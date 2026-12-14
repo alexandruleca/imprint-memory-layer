@@ -5,7 +5,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/version', route => route.fulfill({ json: { version: 'test' } }));
 });
 
-test('desktop sidebar distinguishes hiding the window from quitting Imprint', async ({ page }) => {
+test('desktop sidebar distinguishes hiding the window from quitting Istaryo', async ({ page }) => {
   await page.addInitScript(() => {
     const calls: string[] = [];
     Object.assign(window, { desktopCalls: calls, electronAPI: {
@@ -17,19 +17,19 @@ test('desktop sidebar distinguishes hiding the window from quitting Imprint', as
     } });
   });
   await page.goto('/search/');
-  await page.getByRole('button', { name: 'Hide window (keep Imprint running)' }).click();
+  await page.getByRole('button', { name: 'Hide window (keep Istaryo running)' }).click();
   expect(await page.evaluate(() => Reflect.get(window, 'desktopCalls'))).toEqual(['hide']);
-  const quit = page.getByRole('button', { name: 'Quit Imprint', exact: true });
+  const quit = page.getByRole('button', { name: 'Quit Istaryo', exact: true });
   await quit.hover();
-  await expect(page.getByText('Quit Imprint and stop its background service')).toBeVisible();
+  await expect(page.getByText('Quit Istaryo and stop its background service')).toBeVisible();
   await quit.click();
   expect(await page.evaluate(() => Reflect.get(window, 'desktopCalls'))).toEqual(['hide', 'quit']);
 });
 
 test('browser dashboard has no desktop quit controls', async ({ page }) => {
   await page.goto('/search/');
-  await expect(page.getByRole('button', { name: 'Quit Imprint', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Hide window (keep Imprint running)' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Quit Istaryo', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Hide window (keep Istaryo running)' })).toHaveCount(0);
 });
 
 // Chromium hit-tests app-region boxes ahead of the page, ignoring stacking, and
@@ -80,7 +80,7 @@ test('desktop drag handles stand down while an overlay is open', async ({ page }
 
   // Dialog: the Update dialog the window used to swallow clicks for.
   await page.getByRole('button', { name: 'Update to v0.20.0' }).click();
-  await standsDown(page.getByRole('dialog', { name: 'Update Imprint' }));
+  await standsDown(page.getByRole('dialog', { name: 'Update Istaryo' }));
 
   // Menu.
   await page.getByRole('button', { name: 'Workspace: alpha' }).click();

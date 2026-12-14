@@ -153,7 +153,7 @@ function AutoSyncOption({ checked, onChange }: { checked: boolean; onChange: (v:
       <span className="text-sm">
         <span className="block font-medium">Enable automatic sync with this device</span>
         <span className="block text-xs text-muted-foreground">
-          After this session, keep the workspace in step whenever both devices run Imprint. Both devices must opt in;
+          After this session, keep the workspace in step whenever both devices run Istaryo. Both devices must opt in;
           only this workspace and the approved direction are remembered.
         </span>
       </span>
@@ -657,7 +657,7 @@ function ServePanel({ workspaces }: { workspaces: Workspaces }) {
               <CopyButton text={state.code} />
             </div>
             <p className="mt-3 text-xs text-muted-foreground">
-              On the other machine: <code className="font-mono text-foreground">imprint sync {state.code}</code>, or paste it
+              On the other machine: <code className="font-mono text-foreground">istaryo sync {state.code}</code>, or paste it
               in Sync → Receive.
             </p>
           </div>

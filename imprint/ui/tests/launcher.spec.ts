@@ -61,7 +61,7 @@ const actions = async (page: Page) => (await calls(page)).filter(call => (call a
 
 test('the ring fans Dashboard, Echo, Record and Agents around the orb, says it is drawn, and acts', async ({ page }) => {
   await open(page, ring());
-  const menu = page.getByRole('menu', { name: 'Imprint actions' });
+  const menu = page.getByRole('menu', { name: 'Istaryo actions' });
   await expect(menu.getByRole('menuitem')).toHaveCount(4);
   await expect.poll(async () => (await calls(page)).some(call => (call as unknown[])[0] === 'ready' && (call as unknown[])[1] === 1)).toBe(true);
   for (const [name, x, y] of [['Open dashboard', 89, 40], ['Show Echo', 120, 82], ['New recording', 120, 134], ['Open Agents', 89, 176]] as const) {
@@ -88,7 +88,7 @@ test('the ring fans Dashboard, Echo, Record and Agents around the orb, says it i
 
 test('a keyboard-opened ring takes focus and arrows move through it, wrapping', async ({ page }) => {
   await open(page, ring({ focus: 'first', echo: true }));
-  const menu = page.getByRole('menu', { name: 'Imprint actions' });
+  const menu = page.getByRole('menu', { name: 'Istaryo actions' });
   await expect(menu.getByRole('menuitem', { name: 'Open dashboard' })).toBeFocused();
   await expect(menu.getByRole('menuitem', { name: 'Collapse Echo' })).toHaveAttribute('data-on', 'true');
   await page.keyboard.press('ArrowDown'); await expect(menu.getByRole('menuitem', { name: 'Collapse Echo' })).toBeFocused();
@@ -101,7 +101,7 @@ test('a keyboard-opened ring takes focus and arrows move through it, wrapping', 
 test('while recording, Record becomes Stop and the capsule shows the time and opens the details', async ({ page }) => {
   const recording = { ...idle, phase: 'recording', id: 'r1', title: 'Weekly sync', project: 'meetings', startedAt: Date.now() - 64_000, others: true };
   await open(page, ring({ focus: 'first', recorder: recording }), recording);
-  const menu = page.getByRole('menu', { name: 'Imprint actions' });
+  const menu = page.getByRole('menu', { name: 'Istaryo actions' });
   const capsule = menu.getByRole('menuitem', { name: /^Recording details, 1 minute 4 seconds|^Recording details, 1 minute 5 seconds/ });
   await expect(capsule).toBeFocused();
   await expect(capsule).toContainText(/01:0[45]/);
@@ -157,7 +157,7 @@ test('the live panel shows the recording and stops it', async ({ page }) => {
   await expect(dialog).toContainText('Only your microphone is being recorded.');
   await expect(dialog.getByRole('button', { name: 'Stop and transcribe' })).toBeFocused();
   await dialog.getByRole('button', { name: 'Stop and transcribe' }).click();
-  await dialog.getByRole('button', { name: 'Collapse into the Imprint button' }).click();
+  await dialog.getByRole('button', { name: 'Collapse into the Istaryo button' }).click();
   const all = await calls(page);
   expect(all.filter(call => ['stop', 'action'].includes((call as unknown[])[0] as string))).toEqual([['stop'], ['action', 'close']]);
 });
@@ -174,7 +174,7 @@ test('the orb shows a recording: its timer, a red rim, and a name that says so',
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.setViewportSize({ width: 72, height: 72 });
   await page.goto('/launcher/');
-  const orb = page.getByRole('button', { name: /^Imprint\. Recording, 2 minutes$/ });
+  const orb = page.getByRole('button', { name: /^Istaryo\. Recording, 2 minutes$/ });
   await expect(orb).toContainText(/02:0[5-7]/);
   await expect(page.locator('.orb-rim-recording')).toBeAttached();
   await expect(page.locator('.orb-rim-notch')).toBeAttached();
@@ -192,13 +192,13 @@ test('agents waiting for you show as a count on the orb and on the ring\'s Agent
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.setViewportSize({ width: 72, height: 72 });
   await page.goto('/launcher/');
-  await expect(page.getByRole('button', { name: /^Imprint\. 2 agents waiting for you$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Istaryo\. 2 agents waiting for you$/ })).toBeVisible();
   await expect(page.locator('.orb-waiting')).toHaveText('2');
 });
 
 test('the ring\'s Agents action says how many agents wait', async ({ page }) => {
   await open(page, ring({ waiting: 3 }));
-  const agents = page.getByRole('menu', { name: 'Imprint actions' }).getByRole('menuitem', { name: 'Open Agents, 3 waiting for you' });
+  const agents = page.getByRole('menu', { name: 'Istaryo actions' }).getByRole('menuitem', { name: 'Open Agents, 3 waiting for you' });
   await expect(agents).toBeVisible();
   await expect(agents.locator('.halo-badge')).toHaveText('3');
 });

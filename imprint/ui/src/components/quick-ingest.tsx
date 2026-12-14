@@ -162,7 +162,7 @@ export function QuickIngest() {
     <Card data-tour="home-add">
       <CardHeader className="max-sm:has-data-[slot=card-action]:grid-cols-1">
         <CardTitle><h2>Add to memory</h2></CardTitle>
-        <CardDescription>{simple ? "Add something new for Imprint to remember. It reads one thing at a time." : "Index something new. It runs in the queue, one job at a time."}</CardDescription>
+        <CardDescription>{simple ? "Add something new for Istaryo to remember. It reads one thing at a time." : "Index something new. It runs in the queue, one job at a time."}</CardDescription>
         {!simple && (
           <CardAction className="max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-3 max-sm:-ml-2.5 max-sm:justify-self-start">
             <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/commands/" />} className="text-muted-foreground">
@@ -211,7 +211,7 @@ export function QuickIngest() {
             </p>}
             <div className="flex items-center justify-between">
               <p className="text-xs text-muted-foreground">
-                {simple ? activeAction.desc : <code className="bg-muted px-1.5 py-0.5 rounded">imprint {activeAction.command}</code>}
+                {simple ? activeAction.desc : <code className="bg-muted px-1.5 py-0.5 rounded">istaryo {activeAction.command}</code>}
               </p>
               <Button variant="ghost" size="icon-sm" onClick={() => setActive(null)} aria-label="Close">
                 <X />
@@ -263,8 +263,8 @@ export function QuickIngest() {
               {activeAction.fields.some((f) => f.browse) && (
                 <p className="text-[11px] text-muted-foreground sm:pl-[152px]">
                   {simple
-                    ? "The picker shows the folders of the computer Imprint runs on."
-                    : "Paths are resolved on the server (not in your browser). The picker browses the filesystem of the device running Imprint."}
+                    ? "The picker shows the folders of the computer Istaryo runs on."
+                    : "Paths are resolved on the server (not in your browser). The picker browses the filesystem of the device running Istaryo."}
                 </p>
               )}
             </div>
@@ -283,7 +283,7 @@ export function QuickIngest() {
                   <span className="flex-1">
                     {simple ? (
                       status.position > 0
-                        ? <>Waiting its turn: Imprint finishes what it is reading first. The top of the window shows how far it is.</>
+                        ? <>Waiting its turn: Istaryo finishes what it is reading first. The top of the window shows how far it is.</>
                         : <>Started. The top of the window shows how far it is.</>
                     ) : status.merged ? (
                       <>

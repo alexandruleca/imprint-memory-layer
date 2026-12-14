@@ -181,7 +181,7 @@ export default function SearchPage() {
               <EmptyMedia variant="icon"><SearchIcon aria-hidden /></EmptyMedia>
               <EmptyTitle>{submitted ? "No matching memories" : "What would you like to remember?"}</EmptyTitle>
               <EmptyDescription>{simple
-                ? submitted ? "Try fewer words, an exact name, or clear the project. If you only just added it, give Imprint a moment to read it." : "Search for a decision, a plan or a problem you solved. What you add on Home can be found here."
+                ? submitted ? "Try fewer words, an exact name, or clear the project. If you only just added it, give Istaryo a moment to read it." : "Search for a decision, a plan or a problem you solved. What you add on Home can be found here."
                 : submitted ? "Try a shorter phrase, an exact identifier, or remove a filter. If this source is new, index it first." : "Search a decision, a feature, or a debugging problem. Add sources to make them searchable here."}</EmptyDescription>
             </EmptyHeader>
             <EmptyContent>{simple
@@ -205,7 +205,7 @@ export default function SearchPage() {
               {!simple && selected.source_hash && <div><dt className="inline">Content fingerprint: </dt><dd className="inline font-mono">{selected.source_hash.slice(0, 12)}</dd></div>}
               {!simple && selected.similarity !== undefined && selected.match_type !== "lexical" && <div><dt className="inline">Semantic similarity: </dt><dd className="inline">{selected.similarity.toFixed(3)} · ranking signal</dd></div>}
             </dl>
-            <p className="text-xs text-muted-foreground">{simple ? "This is what Imprint remembered. The original may have changed since." : "Indexed context may be outdated. Verify current source files before making changes."}</p>
+            <p className="text-xs text-muted-foreground">{simple ? "This is what Istaryo remembered. The original may have changed since." : "Indexed context may be outdated. Verify current source files before making changes."}</p>
             <pre className="text-sm whitespace-pre-wrap break-words font-sans bg-muted/50 p-4 rounded-md max-h-80 overflow-auto">{selected.content}</pre>
             <Button variant="outline" size="sm" onClick={openFull} aria-busy={opening} aria-disabled={opening}>{opening && <Spinner />}{opening ? "Opening…" : "Open full memory"}</Button>
           </CardContent></Card>}

@@ -208,7 +208,7 @@ export function LiveView() {
             <EmptyMedia variant="icon"><Bot aria-hidden /></EmptyMedia>
             <EmptyTitle>No agents are running on this device.</EmptyTitle>
             <EmptyDescription>
-              An agent shows here while its client is open with Imprint connected: what it is doing, its Task and its tokens, read from
+              An agent shows here while its client is open with Istaryo connected: what it is doing, its Task and its tokens, read from
               its own transcript. Nothing here asks a model.
             </EmptyDescription>
           </EmptyHeader>
@@ -482,7 +482,7 @@ function AgentCard({ agent, now, simple, remote, onChanged, onConversation }: {
         </ol>
       )}
       {!agent.transcript && (
-        <p className="text-xs text-muted-foreground">Its transcript is not found yet, so only its Imprint calls show.</p>
+        <p className="text-xs text-muted-foreground">Its transcript is not found yet, so only its Istaryo calls show.</p>
       )}
 
       {/* One row: talking to it first, the rest in its menu, Stop apart. */}

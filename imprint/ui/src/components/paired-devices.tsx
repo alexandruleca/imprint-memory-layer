@@ -238,7 +238,7 @@ export function PairedDevices({ onPair }: { onPair?: () => void } = {}) {
         <div className="w-full min-w-0 sm:w-auto sm:flex-1">
           <h3 id="paired-devices-title" className="font-semibold">Paired devices</h3>
           <p className="mt-0.5 max-w-2xl text-xs text-muted-foreground">
-            Paired devices keep a workspace in step on their own: while Imprint runs on both, they reconnect through the
+            Paired devices keep a workspace in step on their own: while Istaryo runs on both, they reconnect through the
             same relay and merge what changed about once a minute.
           </p>
           <Collapsible>
@@ -349,7 +349,7 @@ export function PairedDevices({ onPair }: { onPair?: () => void } = {}) {
                   </p>
                   <p className="text-xs text-muted-foreground" role="status">
                     {removing
-                      ? "Revoked locally. Remote removal pending: keep Imprint running on both devices until they reconnect."
+                      ? "Revoked locally. Remote removal pending: keep Istaryo running on both devices until they reconnect."
                       : peer.enabled ? "Automatic sync enabled" : "Automatic sync paused on this device"}
                     {!removing && syncSummary(peer)}
                   </p>

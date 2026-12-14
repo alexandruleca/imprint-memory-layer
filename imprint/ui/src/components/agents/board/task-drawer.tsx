@@ -262,7 +262,7 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
                   <dd className="font-mono text-xs leading-5 break-all">{handoff.branch}{handoff.commit && ` @ ${handoff.commit}`}</dd></>}
                 {handoff.files.length > 0 && <><dt className="text-muted-foreground">Files</dt>
                   <dd className="font-mono text-xs leading-5 break-all">{handoff.files.slice(0, 12).join(", ")}{handoff.files.length > 12 && ` and ${handoff.files.length - 12} more`}</dd></>}
-                {handoff.conversation && <><dt className="text-muted-foreground">Agent&apos;s conversation</dt><dd className="font-mono text-xs leading-5 break-all" title="Searchable in Imprint once it has been learned">{handoff.conversation}</dd></>}
+                {handoff.conversation && <><dt className="text-muted-foreground">Agent&apos;s conversation</dt><dd className="font-mono text-xs leading-5 break-all" title="Searchable in Istaryo once it has been learned">{handoff.conversation}</dd></>}
               </dl>
             )}
           </Section>
@@ -281,7 +281,7 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
                   <li key={event.id} className="flex gap-2">
                     <span className="w-24 shrink-0 tabular-nums"><Timestamp seconds={event.recorded_at} now={now} /></span>
                     <span className="min-w-0">
-                      <span className="text-foreground">{event.actor === "user" ? "You" : event.actor === "system" ? "Imprint" : event.agent || event.client || "An agent"}</span>{" "}
+                      <span className="text-foreground">{event.actor === "user" ? "You" : event.actor === "system" ? "Istaryo" : event.agent || event.client || "An agent"}</span>{" "}
                       {eventText(event)}
                     </span>
                   </li>
@@ -588,7 +588,7 @@ function Comments({ task, now, refs, onSend }: {
             </li>
           ))}
         </ol>
-      ) : <p className="text-sm text-muted-foreground">No comments yet. Agents read the ones addressed to them on their next Imprint call.</p>}
+      ) : <p className="text-sm text-muted-foreground">No comments yet. Agents read the ones addressed to them on their next Istaryo call.</p>}
       <form className="grid gap-2" onSubmit={async (e) => {
         e.preventDefault();
         const sent = await onSend(text, to.split(",").map((t) => t.trim()).filter(Boolean));

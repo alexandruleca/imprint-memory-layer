@@ -84,7 +84,7 @@ function SetupNotice({ status }: { status: ChatStatus | null }) {
   return (
     <p className="flex items-start justify-center gap-2 text-xs text-muted-foreground">
       <Info className="mt-px size-3.5 shrink-0" aria-hidden />
-      <span>Your first message sets up local chat: Imprint downloads the model (a few GB) on this device, once.</span>
+      <span>Your first message sets up local chat: Istaryo downloads the model (a few GB) on this device, once.</span>
     </p>
   );
 }
@@ -342,7 +342,7 @@ export default function ChatPage() {
               <LogoMark className="size-10" />
               <h1 className="text-2xl font-semibold tracking-tight">What do you want to recall?</h1>
               <p className="max-w-md text-sm text-muted-foreground">
-                {simple ? "Imprint answers from what you added: your projects, documents and past conversations." : "Imprint answers from your indexed projects, decisions and past conversations."}
+                {simple ? "Istaryo answers from what you added: your projects, documents and past conversations." : "Istaryo answers from your indexed projects, decisions and past conversations."}
               </p>
             </div>
             <Composer ref={composerRef} autoFocus model={model} streaming={streaming} onSend={send}
