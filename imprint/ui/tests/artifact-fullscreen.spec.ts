@@ -9,7 +9,7 @@ import { bar, comment, detail, keyBatches, mockPresent, ORIGIN, presented } from
 // ends leaves full screen (ADR 0428). Full screen survives the switch to the
 // presented Version, toasts show inside it, and its bar fits a phone. The
 // keyboard stays off what the box covers while it is full, and reaches it
-// again once full screen ends.
+// again once full screen ends, from the button that asked for it.
 
 test.beforeEach(async ({ page }) => {
   await base(page);
@@ -329,6 +329,39 @@ for (const mode of MODES) {
       await restore.focus();
       await expect(restore, how).toBeFocused();
     }
+  });
+
+  // A later review's case: at 800 pixels the page beside the sidebar is narrow enough for the phone's dock, and the
+  // browser's own full screen of that page was not. Ending it left the focus on the body, the dock that had asked for
+  // it made again, and Tab started the dock over.
+  test(`${mode}: at 800 pixels Exit full screen gives the focus back to the dock's Full screen, and Tab goes on from there`, async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 720 });
+    await inMode(page, mode);
+    await mockPresent(page, { name: 'Alex' });
+    await page.goto('/artifacts/?id=A-plans');
+    const dock = page.getByRole('toolbar', { name: 'Artifact' });
+    const open = dock.getByRole('button', { name: 'Full screen' });
+    const more = dock.getByRole('button', { name: 'More actions' });
+    await expect(open).toBeVisible();
+    // The dock, not the toolbar: only the toolbar offers the frame's width.
+    await expect(page.getByRole('group', { name: 'Frame width' })).toHaveCount(0);
+    // Where Tab goes from Full screen before full screen.
+    await open.focus();
+    await page.keyboard.press('Tab');
+    await expect(more).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(open).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await expect(box(page)).toHaveAttribute('data-fullscreen', mode);
+    await expect(fullBar(page).getByRole('button', { name: 'Exit full screen' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await leftFullScreen(page);
+    // Where the keyboard left it, before anything moves the focus by hand.
+    await expect(open).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(more).toBeFocused();
+    await expect(page.getByRole('group', { name: 'Frame width' })).toHaveCount(0);
   });
 
   test(`${mode}: on a 320 pixel screen every control of the full screen bar fits`, async ({ page }) => {
