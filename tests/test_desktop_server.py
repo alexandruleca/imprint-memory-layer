@@ -247,7 +247,7 @@ class RestartEndpointTests(unittest.TestCase):
         with patch.object(api.app.state, 'server', None):
             response = api.api_restart()
         self.assertEqual((response.status_code, json.loads(response.body)),
-                         (409, {'error': 'This server was not started by Imprint'}))
+                         (409, {'error': 'This server was not started by Istaryo'}))
 
 
 if __name__ == '__main__':

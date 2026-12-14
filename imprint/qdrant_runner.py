@@ -312,15 +312,15 @@ def client(timeout: float = 30.0, **options):
         where = f"{KEY_ENV}" if os.environ.get(KEY_ENV, "").strip() else str(_key_file())
         pid = _recorded_pid()
         if DISABLE_SPAWN:
-            hint = "Give Imprint the server's key in that file or the variable."
+            hint = "Give Istaryo the server's key in that file or the variable."
         elif pid is not None and _is_pid_alive(pid) and _is_ours(pid):
-            hint = "Run `imprint server stop`; the next Imprint command starts it with this key."
+            hint = "Run `istaryo server stop`; the next Istaryo command starts it with this key."
         else:
             # Not the daemon this data folder started: another installation's,
             # whose data `imprint server stop` here would not reach.
             hint = (f"It is not the server this data folder ({config.get_data_dir()}) started: "
-                    "stop the other Imprint installation's server, or give this one another port "
-                    "(`imprint config set qdrant.port <port>`).")
+                    "stop the other Istaryo installation's server, or give this one another port "
+                    "(`istaryo config set qdrant.port <port>`).")
         raise RuntimeError(f"Qdrant at {_server_url()} refuses the key in {where}. {hint}")
     options.setdefault("prefer_grpc", False)
     with warnings.catch_warnings():
@@ -406,8 +406,8 @@ class Restarting:
                 if not _unreachable(error) and not (_dropped(error) and not is_running()):
                     raise
                 if _stopped_file().exists() and not is_running():
-                    raise RuntimeError("Qdrant was stopped on purpose; any Imprint command, such as "
-                                       "`imprint server start`, starts it again.") from error
+                    raise RuntimeError("Qdrant was stopped on purpose; any Istaryo command, such as "
+                                       "`istaryo server start`, starts it again.") from error
                 ensure_running()
                 return attribute(*args, **kwargs)
         return call
@@ -452,7 +452,7 @@ def _platform_asset() -> str:
         if machine in ("arm64", "aarch64"):
             return f"qdrant-aarch64-apple-darwin.tar.gz"
         if machine in ("x86_64", "amd64"):
-            raise RuntimeError("Intel Macs are not supported (ADR 0111); Imprint runs on Apple silicon Macs")
+            raise RuntimeError("Intel Macs are not supported (ADR 0111); Istaryo runs on Apple silicon Macs")
     elif sysname == "windows":
         return f"qdrant-x86_64-pc-windows-msvc.zip"
 
@@ -484,8 +484,8 @@ def _find_or_download_binary(download_now: bool = False) -> Path:
         again = time.strftime("%H:%M:%S", time.localtime(failure["at"] + _DOWNLOAD_RETRY_S))
         raise RuntimeError(
             f"Qdrant is not installed in {_bin_dir()}, and downloading it failed "
-            f"{time.time() - failure['at']:.0f} s ago: {failure['error']}. Imprint tries again from {again}, "
-            f"and `imprint server start` at once. To install it by hand, put the binary at {_binary_path()} or set IMPRINT_QDRANT_BIN to its path.")
+            f"{time.time() - failure['at']:.0f} s ago: {failure['error']}. Istaryo tries again from {again}, "
+            f"and `istaryo server start` at once. To install it by hand, put the binary at {_binary_path()} or set IMPRINT_QDRANT_BIN to its path.")
     return _download_binary()
 
 
@@ -702,11 +702,11 @@ def _exclusive(name: str, purpose: str, timeout: float = 180):
                 looks = looks + 1 if holder is not None and processes.stopped(holder) else 0
                 if looks >= _STOPPED_LOOKS:
                     raise LockHolderStopped(
-                        f"Imprint process {holder} holds the lock to {purpose} but is stopped (suspended, "
+                        f"Istaryo process {holder} holds the lock to {purpose} but is stopped (suspended, "
                         f"as Ctrl-Z does). Resume it (fg in its terminal, or kill -CONT {holder}) or end it, "
                         "then try again.")
             if now >= deadline:
-                raise TimeoutError(f"Timed out waiting for another Imprint process to {purpose}")
+                raise TimeoutError(f"Timed out waiting for another Istaryo process to {purpose}")
             time.sleep(0.1)
         _write_holder(descriptor)
         yield

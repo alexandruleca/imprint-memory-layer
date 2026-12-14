@@ -1267,7 +1267,7 @@ def import_records(records: list, workspace: str) -> dict[str, int]:
 def main():
     import argparse
     from . import queue_lock
-    parser = argparse.ArgumentParser(prog='imprint organize',
+    parser = argparse.ArgumentParser(prog='istaryo organize',
                                      description='Propose project placements, project profiles and core memories; '
                                                  'move sources with strong evidence.')
     parser.add_argument('--no-model', action='store_true', help='Only identifier and path matches; no local helper model')

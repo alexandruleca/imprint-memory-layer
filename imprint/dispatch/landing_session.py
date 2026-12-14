@@ -88,8 +88,8 @@ def instructions(worktree: dict) -> list[str]:
     else:
         lines.append(f'- Merging {landing["merge"]} onto {landing["target"]}.')
     if worktree['landing_conflicts']:
-        step = ('Continue Imprint’s cherry-pick sequence after each resolution.'
-                if landing['stacked'] else 'Commit the merge Imprint started.')
+        step = ('Continue Istaryo’s cherry-pick sequence after each resolution.'
+                if landing['stacked'] else 'Commit the merge Istaryo started.')
         lines.extend([f'- Git stopped for conflicts. {step}',
                       '- Conflicting files: ' + json.dumps(worktree['landing_conflicts'], ensure_ascii=False)])
         if worktree['landing'].get('adr_picks'):

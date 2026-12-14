@@ -775,7 +775,7 @@ def mend_now(task: str, workspace: str | None = None, *, client: str | None = No
     """The person's "Mend this Task" from the dashboard (ADR 0314): its run,
     watched by this server's Dispatcher."""
     if _dispatcher is None:
-        raise RuntimeError('The Dispatcher is not running in this dashboard server: restart it with `imprint ui restart`')
+        raise RuntimeError('The Dispatcher is not running in this dashboard server: restart it with `istaryo ui restart`')
     return _dispatcher.mend_asked(task, workspace, client=client)
 
 

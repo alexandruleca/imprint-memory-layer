@@ -251,7 +251,7 @@ def _fall_back_to_cpu(failed) -> object:
             return failed
         if _model[0] is failed and _provider != CPU:
             import onnxruntime as ort
-            _log.warning("Privacy Filter failed on %s; it runs on the CPU until Imprint restarts", _provider)
+            _log.warning("Privacy Filter failed on %s; it runs on the CPU until Istaryo restarts", _provider)
             _model = _session(ort, _model[2], CPU), _model[1], _model[2]
             _provider = CPU
         return _model[0]

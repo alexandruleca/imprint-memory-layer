@@ -1,4 +1,4 @@
-"""Explicit Echo provisioning, with bounded progress and an owned process tree."""
+"""Explicit Istaryo Echo provisioning, with bounded progress and an owned process tree."""
 from __future__ import annotations
 
 import argparse
@@ -31,7 +31,7 @@ def prerequisites(root: Path) -> str | None:
         try:
             mlx_runtime.check()
         except (ImportError, OSError, RuntimeError) as error:
-            raise VoiceMemoryError("MLX is unavailable. Run imprint bootstrap.") from error
+            raise VoiceMemoryError("MLX is unavailable. Run istaryo bootstrap.") from error
         return "disk" if shutil.disk_usage(root).free < voice_mlx.TOTAL_BYTES else None
     if voice_bundle.available():
         voice_bundle.verify()

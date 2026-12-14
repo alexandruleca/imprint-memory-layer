@@ -556,7 +556,7 @@ class NoteJournalTests(indexing.StorageTests):
         with patch.object(vs, '_scroll_all', side_effect=err):
             preview = cli_restore.restore_notes(apply=False)
         self.assertIn('qdrant_set_aside', preview['error'])
-        self.assertIn('imprint server stop', preview['error'])
+        self.assertIn('istaryo server stop', preview['error'])
         self.assertIn('restore --notes --apply', preview['error'])
 
     def test_restore_does_not_advise_set_aside_for_an_auth_error(self):

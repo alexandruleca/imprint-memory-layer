@@ -313,7 +313,7 @@ def _embedding_devices() -> tuple[Choice, ...]:
     setting = str(resolve("model.gpu_device")[0])
     gpu = llama_runtime.choose(setting, available)
     why = llama_runtime.why_cpu(setting, available,
-                                "the cpu install profile installed llama.cpp's CPU build (imprint profile set auto)")
+                                "the cpu install profile installed llama.cpp's CPU build (istaryo profile set auto)")
     here = gpu.name if gpu else "CPU here: " + why
     return (Choice("auto", "Auto", here),
             Choice("cpu", "CPU"),
@@ -521,7 +521,7 @@ SETTINGS: list[Setting] = [
             choices=(Choice("whole", "Kept whole", "A few chunks found by a digest; the file restores exactly"),
                      Choice("records", "Record by record", "A chunk per record, as before ADR 0195"))),
     Setting("ingest.data_file_min_kb",  "IMPRINT_INGEST_DATA_FILE_MIN_KB",  64,          int,  "A JSON/CSV/TSV/XLSX file larger than this (KiB) is kept whole; in fixture, output, training or locale folders above 16 KiB"),
-    Setting("ingest.keep_missing_days", "IMPRINT_INGEST_KEEP_MISSING_DAYS", 365,         missing_days, "Days (0–36500) the snapshot of a file gone from disk is kept for imprint restore after refresh drops its chunks; 0 drops it with them"),
+    Setting("ingest.keep_missing_days", "IMPRINT_INGEST_KEEP_MISSING_DAYS", 365,         missing_days, "Days (0–36500) the snapshot of a file gone from disk is kept for istaryo restore after refresh drops its chunks; 0 drops it with them"),
     Setting("ingest.ocr_enabled",       "IMPRINT_INGEST_OCR",               True,       bool, "Local OCR for scanned PDFs + images (installed with runtime)"),
     Setting("ingest.ocr_lang",          "IMPRINT_INGEST_OCR_LANG",          "eng",       str,  "OCR language: eng/auto uses bundled models; other codes need Tesseract"),
     Setting("ingest.max_doc_size_mb",   "IMPRINT_INGEST_MAX_DOC_MB",        25,          document_megabytes, "Largest document (MiB, 1–4096) read for extraction, local or downloaded; larger ones fail and keep prior chunks"),
@@ -556,19 +556,19 @@ SETTINGS: list[Setting] = [
     # ── Chat (optional local helper in dashboard) ───────────────
     Setting("voice.runtime_dir",   "IMPRINT_VOICE_RUNTIME_DIR",   "",                               str,   "Explicit external cache with the built native live voice runtime"),
     Setting("voice.tts_backend", "IMPRINT_VOICE_TTS_BACKEND", "lfm", str,
-            "Speech synthesis for Echo’s local Chat route",
+            "Speech synthesis for Istaryo Echo’s local Chat route",
             choices=(Choice("lfm", "LFM (default)"), Choice("supertonic", "Supertonic 3 (CPU)"))),
     Setting("voice.tts_language", "IMPRINT_VOICE_TTS_LANGUAGE", "auto", str,
             "Supertonic speech language",
             choices=(Choice("auto", "Language-agnostic"), Choice("en", "English"), Choice("ro", "Romanian"))),
-    Setting("voice.avatar",        "IMPRINT_VOICE_AVATAR",        "echo",                           str,   "How Echo looks and sounds; change it anytime",
+    Setting("voice.avatar",        "IMPRINT_VOICE_AVATAR",        "echo",                           str,   "How Istaryo Echo looks and sounds; change it anytime",
             choices=(Choice("echo", "Echo", "Synaptic core with a watching eye; fires as it thinks; robotic voice"),
                      Choice("iris", "Iris", "Indigo straight cut, pale lavender eyes; female voice"),
                      Choice("kai", "Kai", "Spiky orange hair, a determined frown; male voice"))),
     Setting("voice.wake.idle_seconds", "IMPRINT_VOICE_WAKE_IDLE_SECONDS", 15, int,
             "Seconds a conversation started by “Hey Echo” waits for you after a reply before Echo goes back (5–120)"),
     Setting("voice.save_conversations", "IMPRINT_VOICE_SAVE_CONVERSATIONS", True, bool,
-            "Save Echo's conversations in Chat history, as text on this device; audio is never saved. Off stops saving at once"),
+            "Save Istaryo Echo's conversations in Chat history, as text on this device; audio is never saved. Off stops saving at once"),
     Setting("chat.provider",       "IMPRINT_CHAT_PROVIDER",       "local",                          str,   "Chat provider: local / vllm / openai / ollama / gemini / anthropic", choices=PROVIDERS),
     Setting("chat.model",          "IMPRINT_CHAT_MODEL",          "",                               str,   "Model name for remote providers (default per provider)",
             choices=PROVIDER_DEFAULT, custom=True),
@@ -622,7 +622,7 @@ SETTINGS: list[Setting] = [
 
     # ── The Board (ADRs 0210, 0211) ───────────────────────────
     Setting("tasks.lease_minutes",    "IMPRINT_TASKS_LEASE_MINUTES",    15,  int,
-            "Minutes a claim lasts without its holder's Imprint renewing it; then the Task is Stale"),
+            "Minutes a claim lasts without its holder's Istaryo renewing it; then the Task is Stale"),
     Setting("tasks.stalling_minutes", "IMPRINT_TASKS_STALLING_MINUTES", 60,  int,
             "Minutes without progress from its holder before a claimed Task is Stalling"),
     Setting("tasks.stale_minutes",    "IMPRINT_TASKS_STALE_MINUTES",    120, int,
@@ -716,7 +716,7 @@ SETTINGS: list[Setting] = [
     # the imprint skill; these clients get the full block anyway. Upkeep
     # adds a client whose agents stopped searching first.
     Setting("instructions.full_rules", "IMPRINT_INSTRUCTIONS_FULL_RULES", "", str,
-            "Comma-separated clients that get the full Imprint rules block instead of the short one (claude-code, codex, cursor, copilot, opencode)"),
+            "Comma-separated clients that get the full Istaryo rules block instead of the short one (claude-code, codex, cursor, copilot, opencode)"),
 
     # ── Upkeep (ADR 0201) ─────────────────────────────────────
     # The idle slot's last step: what is stored, brought up to the current
@@ -747,7 +747,7 @@ SETTINGS: list[Setting] = [
     # ── Desktop app (ADR 0174) ────────────────────────────────
     # Read by the desktop app each time the dashboard is hidden.
     Setting("desktop.floating_orb", "IMPRINT_DESKTOP_FLOATING_ORB", False, bool,
-            "Show the floating Imprint button while the dashboard is hidden; it shows during a recording either way"),
+            "Show the floating Istaryo button while the dashboard is hidden; it shows during a recording either way"),
     # Read by the desktop app as it counts the agents waiting for you (ADR 0232).
     Setting("desktop.notify_waiting", "IMPRINT_DESKTOP_NOTIFY_WAITING", False, bool,
             "Notify on this desktop each time an agent starts waiting for you; the orb and the tray show the count either way"),
@@ -841,8 +841,8 @@ def read_config_for_change() -> dict:
         return _load_config()
     except ConfigFileError as e:
         _report(f"{e}; settings use their environment variables and defaults until it is fixed")
-        raise ConfigFileError(f"{e}. Imprint will not overwrite it: fix it, "
-                              "or run `imprint config reset --all` to start over") from e
+        raise ConfigFileError(f"{e}. Istaryo will not overwrite it: fix it, "
+                              "or run `istaryo config reset --all` to start over") from e
 
 
 def write_config(cfg: dict) -> None:
@@ -1000,7 +1000,7 @@ def _unknown(key: str) -> str:
     """Why a key in config.json does nothing, without its value: a credential
     can sit under a mistyped name."""
     close = difflib.get_close_matches(key, SETTINGS_BY_KEY, n=1, cutoff=0.8)
-    return (f"{key} in {_config_path()} is no setting, so Imprint ignores it"
+    return (f"{key} in {_config_path()} is no setting, so Istaryo ignores it"
             + (f"; did you mean {close[0]}?" if close else ""))
 
 
@@ -1158,7 +1158,7 @@ def cli_list() -> None:
     """Print all settings with current values, grouped."""
     rows = resolve_all()
     print()
-    print(f"{C_GREEN}═══ Imprint Configuration ═══{C_RESET}")
+    print(f"{C_GREEN}═══ Istaryo Configuration ═══{C_RESET}")
     print()
 
     current_group = ""
@@ -1192,7 +1192,7 @@ def cli_list() -> None:
     for key in unknown:
         print(f"  {C_YELLOW}{_unknown(key)}{C_RESET}")
     if unknown:
-        print(f"  {C_DIM}Remove one with imprint config reset <key>.{C_RESET}")
+        print(f"  {C_DIM}Remove one with istaryo config reset <key>.{C_RESET}")
         print()
 
 

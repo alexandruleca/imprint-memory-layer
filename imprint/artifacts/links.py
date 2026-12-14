@@ -68,12 +68,12 @@ _hosts_lock = threading.Lock()
 def token_missing(host: str) -> str:
     return (f"Your relay {host} shares Public links only for people its operator gave a share token: ask them "
             f"for one, then set a share token for {host} in Settings, Public links, or with "
-            f"imprint config set share.token {host}/<token>")
+            f"istaryo config set share.token {host}/<token>")
 
 
 def token_refused(host: str) -> str:
     return (f"Your relay {host} refused this device's share token: ask its operator for a current one, then set "
-            f"it in Settings, Public links, or with imprint config set share.token {host}/<token>")
+            f"it in Settings, Public links, or with istaryo config set share.token {host}/<token>")
 
 
 def token_unprotected(host: str) -> str:

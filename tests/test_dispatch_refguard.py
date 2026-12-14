@@ -90,7 +90,7 @@ class RefGuardTests(unittest.TestCase):
         text = refguard.notice(['refs/heads/dev moved from a to b'], '/code/shop')
 
         self.assertIn('\n~~~\nrefs/heads/dev moved from a to b\n~~~\n', text)
-        self.assertIn('Imprint did not make these changes', text)
+        self.assertIn('Istaryo did not make these changes', text)
         self.assertIn('\n~~~\n/code/shop\n~~~', text)
 
     def test_the_note_addresses_no_one_and_fits_one_comment_however_many_refs_moved(self):

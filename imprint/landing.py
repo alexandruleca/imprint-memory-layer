@@ -674,11 +674,11 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         text = note['text']
         links = _links_from_text(text) or links
         if deploy.FAILED in text or 'conflicts with' in text:
-            action = 'Reviewed and ready to merge, but Imprint ' + text.replace(
+            action = 'Reviewed and ready to merge, but Istaryo ' + text.replace(
                 'The Dispatcher on this device ', '', 1)
             return _answer(landed=False, reason=CONFLICTS if 'conflicts with' in text else WAITING_MERGE,
                            since=note.get('at') or since, action=action, links=links)
-        action = 'Reviewed and ready to merge, but Imprint ' + text.replace(
+        action = 'Reviewed and ready to merge, but Istaryo ' + text.replace(
             'The Dispatcher on this device ', '', 1)
         return _answer(landed=False, reason=WAITING_MERGE, since=note.get('at') or since,
                        action=action, links=links)

@@ -572,7 +572,7 @@ class RepointBaseTests(DeployCase):
 
         with redirect_stderr(StringIO()) as errors:
             self.assertEqual(cli_tasks.main(['dispatch', 'repoint-base', self.task, self.tip]), 1)
-        self.assertIn('imprint tasks:', errors.getvalue())
+        self.assertIn('istaryo tasks:', errors.getvalue())
         self.assertNotIn('Traceback', errors.getvalue())
 
     def test_repoint_refuses_a_moved_tip_or_a_branch_behind_the_base(self):
@@ -638,7 +638,7 @@ class RefusalTests(DeployCase):
         # Done Tasks wait under Waiting to land (ADR 0288); the refusal note still feeds the row.
         [row] = needs_you._merge_rows('default', tasks.listing(status='done'))
         self.assertEqual(row['task'], self.task)
-        self.assertIn('Reviewed and ready to merge, but Imprint could not deploy it to origin/dev', row['reason'])
+        self.assertIn('Reviewed and ready to merge, but Istaryo could not deploy it to origin/dev', row['reason'])
 
     def test_failed_deploys_in_a_row_leave_every_role_on(self):
         config_schema.set_value('dispatch.failure_limit', '3')

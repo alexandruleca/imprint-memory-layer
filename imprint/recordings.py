@@ -709,7 +709,7 @@ def main():
     import argparse
     import sys
     from . import queue_lock
-    parser = argparse.ArgumentParser(prog='imprint recordings')
+    parser = argparse.ArgumentParser(prog='istaryo recordings')
     parser.add_argument('action', choices=['transcribe'])
     parser.add_argument('id')
     args = parser.parse_args()

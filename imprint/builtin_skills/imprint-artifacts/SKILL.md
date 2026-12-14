@@ -1,11 +1,11 @@
 ---
 name: imprint-artifacts
-description: Imprint Artifacts, the versioned pages, documents, diagrams, mockups and images the person opens in Imprint's dashboard on each of their devices. Use before you make anything for the person to look at rather than keep in the codebase (a report, explainer, plan for others, design mockup, diagram, deck); when you change an Artifact (A-xxxxx) or answer its Comments (C-xxxxx); and when you look for one made earlier.
+description: Istaryo Artifacts, the versioned pages, documents, diagrams, mockups and images the person opens in Istaryo's dashboard on each of their devices. Use before you make anything for the person to look at rather than keep in the codebase (a report, explainer, plan for others, design mockup, diagram, deck); when you change an Artifact (A-xxxxx) or answer its Comments (C-xxxxx); and when you look for one made earlier.
 ---
 
 # Artifacts
 
-An Artifact is work made for the person to look at, kept by Imprint in the session's workspace: a title, a description and a series of immutable Versions. The dashboard's Artifacts page shows each one with a thumbnail, its history and a link to every Version, and paired devices get it too. Read with `artifacts`; change with `artifact_edit`.
+An Artifact is work made for the person to look at, kept by Istaryo in the session's workspace: a title, a description and a series of immutable Versions. The dashboard's Artifacts page shows each one with a thumbnail, its history and a link to every Version, and paired devices get it too. Read with `artifacts`; change with `artifact_edit`.
 
 ## When to make one
 
@@ -56,7 +56,7 @@ Make it read well in the dashboard:
    Pass `base`, the latest Version's id (each result ends with `Next change: base="…"`), and a one-line `note` on what changed.
 4. **Conflict**: someone published after your base. Read the new latest Version, make your change again on it, and send it with the new base.
 
-A publish is refused when its text holds something Imprint takes for a credential: put a placeholder there. A file may hold 25 MB and a Version 50 MB in up to 200 files. You may pass `thumbnail`, a PNG you already took, for the new Version; otherwise Imprint renders one.
+A publish is refused when its text holds something Istaryo takes for a credential: put a placeholder there. A file may hold 25 MB and a Version 50 MB in up to 200 files. You may pass `thumbnail`, a PNG you already took, for the new Version; otherwise Istaryo renders one.
 
 ## Comments
 

@@ -155,13 +155,13 @@ def summary(result: dict) -> str:
     if not memories["redacted"] and not facts["redacted"] and not sources.get('redacted'):
         return lines[0]
     lines.append("  Redacted; changed memories were embedded again." if result["applied"] else
-                 "  Dry run: nothing changed. Run 'imprint scrub --apply' to redact them.")
+                 "  Dry run: nothing changed. Run 'istaryo scrub --apply' to redact them.")
     return "\n".join(lines)
 
 
 def main() -> None:
     _install_signals()
-    parser = argparse.ArgumentParser(prog="imprint scrub",
+    parser = argparse.ArgumentParser(prog="istaryo scrub",
                                      description="Find secrets stored in a workspace's memories and facts. "
                                                  "Previews unless --apply.")
     parser.add_argument("--workspace", default=None, help="Workspace to scrub (default: the active one)")

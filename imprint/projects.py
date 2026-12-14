@@ -569,7 +569,7 @@ def main():
     import argparse
     import json
     parser = argparse.ArgumentParser(
-        prog="imprint move",
+        prog="istaryo move",
         description="Move a project's memories, or some of its sources, to another project. "
                     "Previews unless --apply.")
     parser.add_argument("project", help="Project to move from")

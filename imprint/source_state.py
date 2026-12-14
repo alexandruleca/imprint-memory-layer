@@ -111,9 +111,9 @@ def no_text_reason(path: str | Path, profile: dict) -> str:
         return 'no extractable text'
     if not profile['ocr']:
         return ('no text layer (scanned or image-only). OCR is off: '
-                '`imprint config set ingest.ocr_enabled true`')
+                '`istaryo config set ingest.ocr_enabled true`')
     if not profile.get('ocr_tools'):
-        return ('no text layer, and OCR cannot run: run imprint bootstrap; '
+        return ('no text layer, and OCR cannot run: run istaryo bootstrap; '
                 'custom languages also need system Tesseract and language data')
     return f"no text found, even with OCR ({profile.get('ocr_lang')})"
 

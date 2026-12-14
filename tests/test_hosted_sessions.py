@@ -672,7 +672,7 @@ class TaskStartTests(HostedCase):
         self.assertEqual((view['project'], view['mode']), ('shop', 'plan'))
         self.wait_state(session, 'waiting')
         [first] = self.prompts_sent()
-        self.assertTrue(first.startswith(f"Work on {task['id']} from Imprint's Board: Fix the tax rounding\n"))
+        self.assertTrue(first.startswith(f"Work on {task['id']} from Istaryo's Board: Fix the tax rounding\n"))
         self.assertIn('Acceptance criteria:\n- Totals round half up\n- The tests pass', first)
         self.assertIn(f'task_edit(action="claim", task="{task["id"]}", workspace="default")', first)
         self.assertIn('imprint-tasks skill', first)
@@ -818,7 +818,7 @@ class TaskStartTests(HostedCase):
         options = api.get('/api/agents/hosted/options', params={'project': 'elsewhere'}).json()
         entry = options['projects'][0]
         self.assertEqual((entry['project'], entry['available']), ('elsewhere', False))
-        self.assertIn('imprint workspace map elsewhere', entry['reason'])
+        self.assertIn('istaryo workspace map elsewhere', entry['reason'])
         shop = api.get('/api/agents/hosted/options', params={'project': 'shop'}).json()['projects']
         self.assertEqual([p['project'] for p in shop], ['shop'])
 

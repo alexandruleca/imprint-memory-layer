@@ -171,7 +171,7 @@ def normalize_capture(body):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Pair the WIP Chrome extension with this local Imprint installation')
+    parser = argparse.ArgumentParser(description='Pair the WIP Istaryo Capture extension for Chrome with this local Istaryo installation')
     parser.add_argument('extension_id')
     parser.add_argument('--workspace', help='Existing workspace to grant (default: active workspace)')
     parser.add_argument('--revoke', action='store_true')

@@ -133,7 +133,7 @@ def _poke(state: dict, to: list[str], workspace: str | None) -> None:
 
 def _dispatch_tag(tag: dict, actor: dict | None) -> dict:
     if (actor or {}).get('kind') != 'system':
-        raise PermissionError('Only Imprint tags its note at the end of a Dispatched run')
+        raise PermissionError('Only Istaryo tags its note at the end of a Dispatched run')
     if not isinstance(tag, dict) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', str(tag.get('run') or '')) \
             or tag.get('role') not in DISPATCH_ROLES or tag.get('outcome') not in DISPATCH_OUTCOMES \
             or not isinstance(tag.get('started'), bool):

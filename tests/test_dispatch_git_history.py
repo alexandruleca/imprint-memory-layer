@@ -396,7 +396,7 @@ class FailedFetchTests(DeployCase):
 
     def test_a_base_that_stops_answering_after_the_claim_is_passed_over_not_failed(self):
         never = git.NeverFetched('could not fetch dev from origin (the remote did not answer), '
-                                 'and Imprint has not fetched it here before to start from', 'the remote did not answer')
+                                 'and Istaryo has not fetched it here before to start from', 'the remote did not answer')
         with patch.object(worktrees, 'prepare', side_effect=never), \
                 self.assertRaisesRegex(dispatched.NowhereToStart, 'did not answer'):
             dispatched.start(self.task)

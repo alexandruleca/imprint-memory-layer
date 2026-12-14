@@ -231,13 +231,13 @@ def _part(counts: dict, side: str) -> str:
 
 def describe(row: dict) -> str:
     """One line for doctor and upkeep's log."""
-    measured = f"searched Imprint first in {_part(row['before'], 'before')} the short rules block and {_part(row['after'], 'after')}"
+    measured = f"searched Istaryo Imprint first in {_part(row['before'], 'before')} the short rules block and {_part(row['after'], 'after')}"
     decision = row['decision']
     if not decision:
         return (f"Short rules block since {_day(row['short_since'])}, compared on {_day(row['decide_at'])}; "
                 f"so far agents {measured}")
     if decision['outcome'] == 'restored':
-        return f"Agents {measured}, so Imprint gave {row['client']} the full block again on {_day(decision['at'])}"
+        return f"Agents {measured}, so Istaryo gave {row['client']} the full block again on {_day(decision['at'])}"
     if decision['outcome'] == 'kept':
         return f"Agents {measured}: the short block stays"
     return (f"Too few sessions to compare ({row['before']['sessions']} before, {row['after']['sessions']} after, "

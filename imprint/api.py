@@ -70,7 +70,7 @@ from .cli_viz import (
     _build_global_filter,
 )
 
-app = FastAPI(title="Imprint API", version="1.0.0")
+app = FastAPI(title="Istaryo API", version="1.0.0")
 app.state.container_bind = False
 # Exact loopback origins of a dashboard development server, from `--dev-origin` (ADR 0355).
 app.state.dev_origins = frozenset()
@@ -394,9 +394,9 @@ def api_dashboard(fresh: bool = False):
 
 @app.get("/api/version")
 def api_version():
-    """Return the version of this installation's imprint CLI.
+    """Return the version of this installation's Istaryo CLI.
 
-    Shells out to ``imprint version`` and caches the answer for the process.
+    Shells out to ``istaryo version`` and caches the answer for the process.
     A failed call reports ``"unknown"`` without caching it, so the next call
     tries again.
     """
@@ -451,12 +451,12 @@ def api_restart():
     """Restart this server so it serves the installed code (ADR 0050).
 
     It stops serving once in-flight requests finish and exits with
-    ``RESTART_EXIT_CODE``; the desktop app or ``imprint ui`` that started it
+    ``RESTART_EXIT_CODE``; the desktop app or ``istaryo ui`` that started it
     starts it again.
     """
     server = app.state.server
     if server is None:
-        return JSONResponse({"error": "This server was not started by Imprint"}, status_code=409)
+        return JSONResponse({"error": "This server was not started by Istaryo"}, status_code=409)
     server.restart()
     return {"restarting": True}
 
@@ -676,7 +676,7 @@ async def api_workspace_root_change(request: Request):
 @app.post('/api/workspace/requests/{request_id}/{decision}')
 async def api_workspace_request_answer(request_id: str, decision: str, request: Request):
     """The person's answer to an agent's use_workspace request (ADR 0386),
-    from Needs you: ``approve`` runs what ``imprint workspace use`` runs for
+    from Needs you: ``approve`` runs what ``istaryo workspace use`` runs for
     its folder (``allow_overlap`` confirms the sharing the list showed),
     ``decline`` forgets it. 404 once it is gone."""
     from . import workspace_policy as policy
@@ -1091,7 +1091,7 @@ def api_skills():
 @app.post('/api/skills/apply')
 async def api_apply_skills():
     """Write the registry into the clients' folders now, taking back edits
-    made there, and list what the clients' folders hold that Imprint does
+    made there, and list what the clients' folders hold that Istaryo does
     not keep (``found``)."""
     from . import registry, registry_files
 
@@ -1596,7 +1596,7 @@ def api_queue_history(limit: int = 25, before: str | None = None, bounds: str = 
 @app.get("/api/agents")
 def api_agents(limit: int = 50, before: str | None = None, client: str | None = None, q: str | None = None,
                project: str | None = None, agent: str | None = None, substantial: bool = False):
-    """The agents that used this Imprint's MCP server (ADR 0117): the
+    """The agents that used this Istaryo's MCP server (ADR 0117): the
     connected sessions (``running``, first page only), one page of the
     others by last activity (``sessions``, ``next`` cursor for ``before``,
     ``total``; ADR 0151), optionally of one ``client``, ``project`` or
@@ -1633,7 +1633,7 @@ def api_agents_live():
 @app.post("/api/agents/{session_id}/messages")
 async def api_agent_message(session_id: str, request: Request):
     """The person's message to a running agent session on this device
-    (ADR 0245): kept with the session and told on its next Imprint call."""
+    (ADR 0245): kept with the session and told on its next Istaryo call."""
     from . import agent_messages
     try:
         body = await request.json()
@@ -1783,7 +1783,7 @@ def api_agents_waiting():
 @app.get("/api/agents/search-first")
 def api_agents_search_first():
     """For each client that got the short rules block (ADR 0214): its
-    sessions and the share that searched Imprint first, before and after,
+    sessions and the share that searched Istaryo Imprint first, before and after,
     and the decision once upkeep made it."""
     from . import search_first
     return {"clients": search_first.comparison(), "min_sessions": search_first.MIN_SESSIONS,
@@ -1983,7 +1983,7 @@ def api_ui():
     """The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
 
     The per-launch person-acting secret is never on this API: the desktop app
-    and ``imprint ui open`` hand it to the page out-of-band (ADR 0320).
+    and ``istaryo ui open`` hand it to the page out-of-band (ADR 0320).
     """
     from . import ui_mode
     return ui_mode.state()
@@ -2102,7 +2102,7 @@ async def api_config_set(key: str, request: Request):
 
 @app.delete("/api/config/{key:path}")
 def api_config_reset(key: str):
-    """Remove the config.json override, like `imprint config reset <key>`."""
+    """Remove the config.json override, like `istaryo config reset <key>`."""
     from .config_schema import reset_value
     try:
         removed = reset_value(key)
@@ -2162,7 +2162,7 @@ def _reset_after_wipe():
 def api_commands():
     """The Commands page's catalog and the clients its client fields offer.
 
-    The clients come from ``imprint clients --json``; when the CLI cannot
+    The clients come from ``istaryo clients --json``; when the CLI cannot
     run, no queued command could either, so the failure is the answer.
     """
     try:
@@ -2851,7 +2851,7 @@ def main():
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
     import argparse
-    parser = argparse.ArgumentParser(description="Imprint API server")
+    parser = argparse.ArgumentParser(description="Istaryo API server")
     parser.add_argument("--port", type=int, default=8420, help="Port to listen on")
     parser.add_argument("--host", default="127.0.0.1", help="Host to bind to")
     parser.add_argument("--container-bind", action="store_true",
@@ -2862,7 +2862,7 @@ def main():
                              "development server (e.g. http://localhost:3000); repeatable")
     parser.add_argument("--no-browser", action="store_true", help="Don't open browser")
     parser.add_argument("--auto-shutdown", action="store_true",
-                        help="Shut down when the UI disconnects (used by `imprint ui`)")
+                        help="Shut down when the UI disconnects (used by `istaryo ui`)")
     args = parser.parse_args()
     if args.host not in {"127.0.0.1", "localhost", "::1"} and not (args.container_bind and args.host == "0.0.0.0"):
         parser.error("The dashboard supports loopback access only; authenticated remote mode is not implemented")
@@ -2880,7 +2880,7 @@ def main():
         mount_static()
 
     url = f"http://{args.host}:{args.port}"
-    print(f"\n  \033[0;33m\u2726 Imprint Dashboard at {url}\033[0m")
+    print(f"\n  \033[0;33m\u2726 Istaryo Dashboard at {url}\033[0m")
     if app.state.container_bind:
         # No launcher hands a browser the person's secret in a container: this
         # address carries it, for the published port (ADRs 0320, 0344).

@@ -427,7 +427,7 @@ def repoint_base(task: str, expected_tip: str, workspace: str) -> dict:
     def unchanged(conn, uid, current):
         require_idle(_view(conn).public(current))
         if any(current[key] != state[key] for key in ('id', 'project', 'status', 'checkpoints', 'last_checkpoint')):
-            raise ValueError(f'{task} changed while Imprint checked the published branches')
+            raise ValueError(f'{task} changed while Istaryo checked the published branches')
 
     return tasks.system_checkpoint(task, f'Repointed the Task base to {base} at {target}.',
                                    branch=branch, commit=tip, workspace=workspace, check=unchanged)

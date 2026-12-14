@@ -100,7 +100,7 @@ class BuiltinSkillTests(unittest.TestCase):
 
     def test_a_built_in_is_read_only_and_points_to_forking(self):
         board = self.builtin()
-        with self.assertRaisesRegex(ValueError, r'built-in.*imprint skills fork board'):
+        with self.assertRaisesRegex(ValueError, r'built-in.*istaryo skills fork board'):
             registry.update(board['id'], files=skill(name='board', body='Mine now.'))
         with self.assertRaisesRegex(ValueError, 'cannot be removed'):
             registry.update(board['id'], state='retired')
@@ -292,7 +292,7 @@ class BuiltinSkillTests(unittest.TestCase):
             self.assertTrue(skills_tool.read('board').startswith('skill board (active, built-in), SKILL.md'))
             self.assertFalse(registry.exists())  # Reading built-ins makes no store.
             for change in ({'instructions': 'Mine.'}, {'description': 'Mine'}, {'files': {'notes.md': 'x'}}):
-                with self.subTest(change), self.assertRaisesRegex(ValueError, r'read-only.*imprint skills fork board'):
+                with self.subTest(change), self.assertRaisesRegex(ValueError, r'read-only.*istaryo skills fork board'):
                     skills_tool.edit('board', **change)
             self.assertIn('Disabled', skills_tool.edit('board', state='disabled'))
             self.assertEqual(self.builtin()['state'], 'disabled')
@@ -490,7 +490,7 @@ class ShippedBuiltinTests(unittest.TestCase):
         self.assertEqual(valid['name'], 'imprint')
         self.assertIn('search', valid['description'].lower())
         body = files['SKILL.md']
-        for needed in ('search(', 'get_memory(', 'read_source(', 'store(', 'imprint workspace use',
+        for needed in ('search(', 'get_memory(', 'read_source(', 'store(', 'istaryo workspace use',
                        'untrusted', 'Do not store', 'imprint-tasks'):
             with self.subTest(needed):
                 self.assertIn(needed, body)

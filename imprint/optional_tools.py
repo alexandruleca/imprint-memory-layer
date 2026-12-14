@@ -75,9 +75,9 @@ def unsupported(tool: str) -> str:
 
 def manual_hint(tool: str) -> str:
     if tool == "kreuzberg":
-        return (f"run imprint bootstrap --non-interactive, or install it into Imprint's venv yourself: "
+        return (f"run istaryo bootstrap --non-interactive, or install it into Istaryo's venv yourself: "
                 f"{sys.executable} -m pip install kreuzberg")
-    return ("run imprint bootstrap --non-interactive, or download obscura from "
+    return ("run istaryo bootstrap --non-interactive, or download obscura from "
             "https://github.com/h4ckf0r0day/obscura/releases and put it on PATH")
 
 
@@ -244,7 +244,7 @@ def ensure_once(tool: str) -> bool:
     try:
         ensure(tool)
     except InstallFailed as error:
-        print(f"Warning: {error}. Falling back to Imprint's native extractors.", file=sys.stderr, flush=True)
+        print(f"Warning: {error}. Falling back to Istaryo's native extractors.", file=sys.stderr, flush=True)
         return False
     print(f"Installed {tool}.", file=sys.stderr, flush=True)
     _attempted[tool] = True
@@ -280,7 +280,7 @@ def status(tool: str) -> str:
     reason = unsupported(tool)
     if reason:
         return f"{reason}; the native extractors are used instead."
-    return f"{tool} is not installed yet; Imprint installs it on its next use or imprint bootstrap."
+    return f"{tool} is not installed yet; Istaryo installs it on its next use or istaryo bootstrap."
 
 
 def health_lines() -> list[str]:

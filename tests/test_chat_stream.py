@@ -86,7 +86,7 @@ class ProvisioningTests(unittest.TestCase):
             events = list(chat.stream_reply([], 'hi'))
         self.assertFalse(status['installed'])
         self.assertIn('libllama.so', status['error'])
-        self.assertIn('imprint bootstrap', events[-2]['error'])
+        self.assertIn('istaryo bootstrap', events[-2]['error'])
         self.assertEqual(events[-1], {'type': 'done'})
 
     def test_status_reports_a_missing_model_without_an_error(self):

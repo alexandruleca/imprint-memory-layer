@@ -50,8 +50,8 @@ def validate_workspace(workspace: str) -> tuple[str | None, str | None]:
     if workspace not in config.get_known_workspaces():
         # Other workspaces' names stay out of the error (ADR 0386): the person lists them.
         return None, (f"Unknown workspace '{workspace}'. Ask the user which workspace to use; "
-                      f"`imprint workspace` lists this device's workspaces, and "
-                      f"`imprint workspace use <name>` creates or assigns one once the user chooses it.")
+                      f"`istaryo workspace` lists this device's workspaces, and "
+                      f"`istaryo workspace use <name>` creates or assigns one once the user chooses it.")
     return workspace, None
 
 
@@ -487,7 +487,7 @@ def wake_up(workspace: str = "") -> str:
         lines.extend("  • " + fact_line(f) for f in facts)
 
     if not lines:
-        return "Imprint memory is empty. Use 'store' to add memories and 'imprint index' to index projects."
+        return "Istaryo Imprint memory is empty. Use 'store' to add memories and 'istaryo index' to index projects."
 
     return "\n".join(lines)
 
@@ -644,7 +644,7 @@ def list_sources(
     sources = [*sources, *[(path, 0) for path in sorted(gone) if path not in listed][:room]]
 
     if not sources:
-        return "No indexed sources found. Use 'imprint ingest <dir>' to index a project."
+        return "No indexed sources found. Use 'istaryo ingest <dir>' to index a project."
 
     lines = [f"Indexed sources ({len(sources)} shown):"]
     lines.append("")
@@ -928,7 +928,7 @@ def skills(
     path: str = "",
     start: Annotated[int, Field(ge=0)] = 0,
 ) -> str:
-    """The user's skills and personas, kept in Imprint on every device. A
+    """The user's skills and personas, kept in Istaryo on every device. A
     skill is instructions for a kind of task (a SKILL.md and optional
     files); a persona is a role to hand work to or take on. When one's
     description fits your task, get it and follow it.

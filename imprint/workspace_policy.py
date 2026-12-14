@@ -120,7 +120,7 @@ def ensure_ingest_paths(paths, workspace=None):
             approved = [first]
         for path in paths:
             if not any(contains(root, path) for root in approved):
-                raise ValueError(f'{path} is outside workspace {ws!r} roots. Use imprint workspace roots add <directory> to approve another root.')
+                raise ValueError(f'{path} is outside workspace {ws!r} roots. Use istaryo workspace roots add <directory> to approve another root.')
     return ws
 
 
@@ -369,7 +369,7 @@ def ask(resolution, *, workspace_tool=True):
     known = config.get_known_workspaces()
     existing = ', '.join(known)
     change = ('then call use_workspace with their choice.' if workspace_tool else
-              'then ask them to run `imprint workspace use <name>` in this folder and reconnect.')
+              'then ask them to run `istaryo workspace use <name>` in this folder and reconnect.')
     if proposal:
         missing = '' if proposal in known else ', which does not exist on this device yet'
         return (f"{resolution['file']} asks for workspace '{proposal}'{missing}. "
@@ -384,7 +384,7 @@ def ask(resolution, *, workspace_tool=True):
 def notice(resolution, *, workspace_tool=True):
     """The note and question an agent session in this directory gets, or ''."""
     told = ' '.join(part for part in (resolution['note'], ask(resolution, workspace_tool=workspace_tool)) if part)
-    return f'Imprint: {told}' if told else ''
+    return f'Istaryo: {told}' if told else ''
 
 
 def _project_directory(name, directory):

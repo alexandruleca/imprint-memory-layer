@@ -29,7 +29,7 @@ class CoreGuidanceTests(unittest.TestCase):
     def test_unknown_workspace_reply_names_the_cli_not_use_workspace(self):
         with tempfile.TemporaryDirectory() as data, patch.dict(os.environ, {'IMPRINT_DATA_DIR': data}):
             _, error = read_api.validate_workspace('missing-space')
-        self.assertIn('imprint workspace use', error)
+        self.assertIn('istaryo workspace use', error)
         self.assertNotIn('use_workspace', error)
 
     def test_core_detail_full_followups_name_get_memory_and_read_source(self):

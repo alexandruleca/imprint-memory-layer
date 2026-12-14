@@ -22,7 +22,7 @@ def _engine():
     try:
         from rapidocr import RapidOCR
     except ImportError as error:
-        raise OcrRuntimeMissing(f'OCR runtime missing ({error}) — run imprint bootstrap') from error
+        raise OcrRuntimeMissing(f'OCR runtime missing ({error}) — run istaryo bootstrap') from error
     # Small, bundled models; keep CPU parallelism bounded on workstations.
     # OCR stays on the CPU whichever ONNX Runtime build is installed: only
     # the Privacy Filter uses a GPU provider (ADR 0122).

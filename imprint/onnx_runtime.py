@@ -295,7 +295,7 @@ def plan(profile: str = 'auto', system: str | None = None, machine: str | None =
                 notes.append(f'ROCm {version} lists no GPU agent')
             elif amd_gpu():
                 notes.append(f'an AMD GPU needs ROCm {" or ".join(sorted(wheels))} installed; '
-                             'install it and run imprint setup again')
+                             'install it and run istaryo setup again')
         if system == 'Windows':
             adapters = directx12_gpus()
             if adapters:

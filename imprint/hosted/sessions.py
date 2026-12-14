@@ -219,7 +219,7 @@ class Session:
             self.conn.request('initialize', {
                 'protocolVersion': acp.PROTOCOL_VERSION,
                 'clientCapabilities': {'fs': {'readTextFile': False, 'writeTextFile': False}, 'terminal': False},
-                'clientInfo': {'name': 'imprint', 'title': 'Imprint', 'version': acp.CLIENT_VERSION}}, timeout=START_TIMEOUT)
+                'clientInfo': {'name': 'imprint', 'title': 'Istaryo', 'version': acp.CLIENT_VERSION}}, timeout=START_TIMEOUT)
             if self.load_id:
                 # Cursor replays its store as session/update while load runs; Imprint
                 # already has the conversation, so _update drops that content (ADR 0283).
@@ -341,11 +341,11 @@ class Session:
             parts = [f"**Plan: {params.get('name')}**" if params.get('name') else '', params.get('overview') or '',
                      params.get('plan') or '']
             self.record.plan('\n\n'.join(str(p) for p in parts if p))
-            self.conn.respond(request_id, error=(acp.METHOD_NOT_FOUND, f'{method} is not implemented by Imprint'))
+            self.conn.respond(request_id, error=(acp.METHOD_NOT_FOUND, f'{method} is not implemented by Istaryo'))
         elif method in QUIET:
             self.conn.respond(request_id, {})
         else:
-            self.conn.respond(request_id, error=(acp.METHOD_NOT_FOUND, f'{method} is not implemented by Imprint'))
+            self.conn.respond(request_id, error=(acp.METHOD_NOT_FOUND, f'{method} is not implemented by Istaryo'))
 
     def _where(self) -> dict:
         return {'session': self.id, 'client': self.client.client, 'project': self.project, 'cwd': self.place.get('cwd')}
@@ -364,7 +364,7 @@ class Session:
         in the prompt store; the answer goes back as the options' ids."""
         questions = [q for q in params.get('questions') or [] if isinstance(q, dict) and isinstance(q.get('prompt'), str)]
         if not questions:
-            self.conn.respond(request_id, {'outcome': {'outcome': 'skipped', 'reason': 'It asked nothing Imprint could show'}})
+            self.conn.respond(request_id, {'outcome': {'outcome': 'skipped', 'reason': 'It asked nothing Istaryo could show'}})
             return
         record = permission_prompts.hosted_question(self._where(), {**params, 'questions': questions})
         self._hold({'record': record, 'request': request_id, 'call': params.get('toolCallId'),

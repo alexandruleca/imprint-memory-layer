@@ -158,7 +158,7 @@ def command(path: str, *args: str, env: dict | None = None,
             # The copy goes through WSLENV, not the command line any local user can list.
             settings = git_private.script_env(private)
             if len(settings['IMPRINT_GIT_SETTINGS']) > SETTINGS_LIMIT:
-                raise GitError(f"{path}: the repository's settings are too large for Imprint's git to copy "
+                raise GitError(f"{path}: the repository's settings are too large for Istaryo's git to copy "
                                f'into {distro}')
             carried = [part for part in os.environ.get('WSLENV', '').split(':')
                        if part and part.split('/')[0] not in settings]
@@ -184,7 +184,7 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         # A partial clone may otherwise fetch missing objects during a read.
         env = isolation.lazy_fetch_env(None)
     if (foreign := isolation.foreign_pack_option(args)) is not None:
-        raise GitError(f'{path}: refusing {foreign!r}: only Imprint names the program at the other end '
+        raise GitError(f'{path}: refusing {foreign!r}: only Istaryo names the program at the other end '
                        'of a fetch or push')
     args = isolation.out_of_submodules(args)
     if upload_pack is not None:  # Imprint's own, for its merge repository's fetch (ADR 0395)
@@ -436,7 +436,7 @@ def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str
         return args, network
     if not all(local):
         raise GitError(f'{path}: the push URLs of {remote} mix paths on this machine and remote servers; '
-                       "Imprint pushes to one or the other")
+                       "Istaryo pushes to one or the other")
     try:
         hooks = (isolation.POSIX_NO_HOOKS if distro or not isolation.windows_host()
                  else str(isolation.no_hooks_file()))
@@ -467,7 +467,7 @@ def _receiving_repository(path: str, remote: str, urls: list[str], windows: bool
     for url in urls:
         named = isolation.local_repository_path(url, windows)
         if named is None:
-            raise GitError(f'{path}: {remote} names {url!r}; Imprint pushes to a repository on this machine '
+            raise GitError(f'{path}: {remote} names {url!r}; Istaryo pushes to a repository on this machine '
                            'only by its absolute path')
         while len(named) > 1 and named.endswith('/'):
             named = named[:-1]
@@ -478,13 +478,13 @@ def _receiving_repository(path: str, remote: str, urls: list[str], windows: bool
         found.add(repository)
     if len(found) != 1:
         raise GitError(f'{path}: the push URLs of {remote} name {len(found)} repositories on this machine; '
-                       'Imprint pushes to one')
+                       'Istaryo pushes to one')
     repository = found.pop()
     # receive-pack given the folder takes a repository inside it first; a
     # path a shell on Windows could rewrite would reach another folder.
     if isolation.local_repository_path(repository, windows) != repository \
             or _git_dir(path, repository + '/.git', timeout):
-        raise GitError(f'{path}: {repository}, where {remote} pushes, is not a folder Imprint can name to '
+        raise GitError(f'{path}: {repository}, where {remote} pushes, is not a folder Istaryo can name to '
                        'receive-pack as that repository alone')
     # Read from inside that folder, as receive-pack opens it (``.``): an
     # include conditional on the git folder's path, or relative to the
@@ -585,13 +585,13 @@ def _lfs_upload(path: str, remote: str, commit: str) -> None:
     if not any(name.startswith('filter.lfs.') for name in names):
         return
     if any(isolation.lfs_upload_runs_program(name) for name in names):
-        raise GitError('Imprint cannot upload Git LFS objects with custom transfers or extensions configured')
+        raise GitError('Istaryo cannot upload Git LFS objects with custom transfers or extensions configured')
     # git-lfs asks the remote for its branches with a git of its own, which
     # takes the program at the other end from the repository's settings, so
     # none may be named there (ADR 0394). The route is decided first, so a
     # push Imprint refuses sends no objects either.
     if isolation.lazy_fetch_env(_settings(path)):
-        raise GitError('Imprint cannot upload Git LFS objects while the repository\'s own settings '
+        raise GitError('Istaryo cannot upload Git LFS objects while the repository\'s own settings '
                        'name the program at the other end of a fetch')
     _push_route(path, ('push', '--', remote), TIMEOUT)
     run(path, '-c', 'alias.lfs=', '-c', 'lfs.basictransfersonly=true',
@@ -889,7 +889,7 @@ def _fetched_before(path: str, remote: str, branch: str, error: GitError) -> str
     if tip and has_commit(path, tip):
         return tip
     never = NeverFetched(f'could not fetch {branch} from {remote} ({error}), '
-                         'and Imprint has not fetched it here before to start from', str(error))
+                         'and Istaryo has not fetched it here before to start from', str(error))
     _never_fetched[repository, remote, branch] = time.monotonic(), never
     raise never
 

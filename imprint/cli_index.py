@@ -1073,7 +1073,7 @@ def _main(command: str = "ingest"):
             print(f"  Cleaned:  {cleaned} stale sources")
         if pruned and keep_days:
             print(f"  Missing:  {pruned} files gone from disk; their snapshots are kept {keep_days} days "
-                  f"(`imprint restore <dir>` writes them back)")
+                  f"(`istaryo restore <dir>` writes them back)")
         if expired:
             print(f"  Expired:  {len(expired)} snapshots of files missing from disk over {keep_days} days")
         report(stored)

@@ -108,7 +108,7 @@ def notice(moved: list[str], path: str) -> str:
     if len(moved) > LISTED:
         shown.append(f'and {len(moved) - LISTED} more')
     listed = '\n'.join(shown)
-    return ('While this Dispatched run was under way, the repository changed outside the branches Imprint '
+    return ('While this Dispatched run was under way, the repository changed outside the branches Istaryo '
             f'and its sessions work on:\n\n~~~\n{listed}\n~~~\n\n'
-            'Imprint did not make these changes. If you did not make them either, check them before you '
+            'Istaryo did not make these changes. If you did not make them either, check them before you '
             f'pull, push or commit in the repository at:\n\n~~~\n{path}\n~~~')

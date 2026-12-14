@@ -64,7 +64,7 @@ def get(client: str) -> HostedClient:
     try:
         return CLIENTS[client]
     except KeyError:
-        raise LookupError(f'Imprint does not host {client}: it hosts {", ".join(sorted(CLIENTS))}') from None
+        raise LookupError(f'Istaryo does not host {client}: it hosts {", ".join(sorted(CLIENTS))}') from None
 
 
 def check_model(model) -> str | None:
@@ -155,7 +155,7 @@ def place(project: str, workspace: str | None) -> dict:
     path = workspace_policy.project_root(project, workspace) or folders._from_sessions(project)
     if not path:
         raise LookupError(f'No folder is known for {project} on this device: map one with '
-                          f'`imprint workspace map {project} <dir>`')
+                          f'`istaryo workspace map {project} <dir>`')
     if not os.path.isdir(path):
         raise LookupError(f'{path} is not a folder on this device')
     distro, cwd = _located(path)

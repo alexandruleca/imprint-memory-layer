@@ -53,7 +53,7 @@ SUBAGENT_RECENT = 120.0     # a subagent transcript written this recently may ho
 ORPHAN_SECONDS = 60.0       # an answer or taken answer without its prompt is removed after this
 REMOTE_ANSWER_SECONDS = 24 * 60 * 60
 _ID = re.compile(r'[a-f0-9]{16}')
-DENIED = 'The person declined this from Imprint\'s dashboard.'
+DENIED = 'The person declined this from Istaryo\'s dashboard.'
 CLOSED = 'This prompt was answered in the terminal or has ended'
 ALREADY = 'This prompt was answered already'
 NOTIFICATION = '<task-notification>'   # Claude Code's notice of a background task, written as a user line
@@ -419,7 +419,7 @@ def take(path: Path, record: dict) -> dict | None:
     try:
         kept = check_answer(record, given)
     except ValueError as error:
-        print(f'Imprint ignored an answer: {error}', file=sys.stderr)
+        print(f'Istaryo ignored an answer: {error}', file=sys.stderr)
         _unlink(answer_path)
         return None
     try:
@@ -443,7 +443,7 @@ def _mark_answered(path: Path, record: dict, answer: dict | None = None) -> None
         try:
             _write(path.with_name(f"{record['id']}.remote.json"), marker)
         except OSError as error:
-            print(f'Imprint could not keep the remote prompt answer in the trail: {error}', file=sys.stderr)
+            print(f'Istaryo could not keep the remote prompt answer in the trail: {error}', file=sys.stderr)
 
 
 def remote_answers(data_dir, agent_id: str) -> list[dict]:

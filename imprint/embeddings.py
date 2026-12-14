@@ -76,7 +76,7 @@ def _model_file(download: bool) -> Path:
     if not path.is_file():
         raise ModelNotDownloaded(
             f"The embedding model {config.MODEL_FILE} is not downloaded on this device, and search does not "
-            "download it; storing a memory, `imprint ingest` or `imprint learn` does.")
+            "download it; storing a memory, `istaryo ingest` or `istaryo learn` does.")
     return path
 
 
@@ -91,7 +91,7 @@ def _load(download: bool = True):
             _model = mlx_runtime.EmbeddingModel(download=download)
             _on_gpu = _model.on_gpu
             if config.DEVICE == "gpu" and not _on_gpu:
-                print("imprint: MLX Metal is unavailable; embedding on the CPU", file=sys.stderr)
+                print("istaryo: MLX Metal is unavailable; embedding on the CPU", file=sys.stderr)
             return _model
         path = _model_file(download)
         from . import model_profiles as profiles
@@ -108,7 +108,7 @@ def _load(download: bool = True):
             n_ctx=length, n_batch=length, n_ubatch=length, cpu_options=_cpu_options(length),
             n_threads=config.CPU_THREADS, n_threads_batch=config.CPU_THREADS)
         if config.DEVICE == "gpu" and not on_gpu:
-            print("imprint: model.device is gpu, but llama.cpp has no GPU here; embedding on the CPU", file=sys.stderr)
+            print("istaryo: model.device is gpu, but llama.cpp has no GPU here; embedding on the CPU", file=sys.stderr)
         _specials = len(model.tokenize(b"a")) - len(model.tokenize(b"a", add_bos=False))
         _on_gpu = on_gpu
         _model = model

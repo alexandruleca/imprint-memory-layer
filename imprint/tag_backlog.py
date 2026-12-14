@@ -274,7 +274,7 @@ def report(stored: int) -> None:
         return
     if waiting and here:
         print(f"  LLM tags: {waiting} memories wait for background tagging. The dashboard tags them "
-              "while it runs; imprint retag --pending tags them now.")
+              "while it runs; istaryo retag --pending tags them now.")
     elif waiting:
         print(f"  LLM tags: {waiting} memories wait for a paired device that runs LLM tagging; "
               "sync takes them there and brings the tags back.")

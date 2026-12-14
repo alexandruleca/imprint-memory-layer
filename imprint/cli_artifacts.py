@@ -45,7 +45,7 @@ def _print(value, as_json: bool, text: str) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog='imprint artifacts', description="The workspace's Artifacts: what agents made for you to look at. "
+        prog='istaryo artifacts', description="The workspace's Artifacts: what agents made for you to look at. "
         'Agents publish them through MCP; here you list, show, open, export and delete them.')
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument('--workspace', help='Workspace (default: the active one)')
@@ -90,7 +90,7 @@ def _who(by: dict) -> str:
     if by.get('kind') == 'user':
         return 'you'
     if by.get('kind') == 'system':
-        return 'Imprint'
+        return 'Istaryo'
     return label(by)
 
 
@@ -286,7 +286,7 @@ def _confirm(state: dict) -> None:
 
 def _delete(args, workspace: str, as_json: bool) -> None:
     if os.environ.get('IMPRINT_DISPATCH_RUN'):
-        raise PermissionError('`imprint artifacts delete` is refused inside a Dispatched session: only the person '
+        raise PermissionError('`istaryo artifacts delete` is refused inside a Dispatched session: only the person '
                               'deletes an Artifact')
     state = artifacts.get(args.artifact, workspace)
     if not args.yes:
@@ -335,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         workspace = workspace_policy.workspace_name(args.workspace or None)
         _run(args, workspace, args.json)
     except (ValueError, LookupError, PermissionError, OSError) as error:
-        print(f'imprint artifacts: {error}', file=sys.stderr, flush=True)
+        print(f'istaryo artifacts: {error}', file=sys.stderr, flush=True)
         return 1
     return 0
 

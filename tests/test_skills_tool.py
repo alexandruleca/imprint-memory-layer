@@ -189,7 +189,7 @@ class ServerTests(unittest.TestCase):
         self.assertIn('Do it.', got.content[0].text)
         instructions = asyncio.run(session('claude-code'))[0]
         self.assertNotIn("# The user's skills and personas", instructions)
-        self.assertIn('Imprint stores local project context', instructions)
+        self.assertIn('Istaryo Imprint stores local project context', instructions)
         # The same through server/discover (protocol 2026-07-28), which names the client in _meta.
         self.assertIn('- deploy: Deploy the app', asyncio.run(discovered('claude-ai')))
         self.assertNotIn("# The user's skills", asyncio.run(discovered('claude-code')))

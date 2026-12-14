@@ -358,8 +358,8 @@ def start(dashboard_port: int, dev_origins=(), *, container: bool = False) -> di
             sock = _bind(wanted)
         except OSError as error:
             _state['error'] = (f'Port {wanted} is in use, so Artifacts cannot be shown: {error.strerror or error}. '
-                               f'Imprint tries it again for a few minutes; if another program holds it, set another '
-                               f'with `imprint config set artifacts.port <port>`.')
+                               f'Istaryo tries it again for a few minutes; if another program holds it, set another '
+                               f'with `istaryo config set artifacts.port <port>`.')
             log.info(_state['error'])
             stopping = threading.Event()
             _state['retrying'] = stopping

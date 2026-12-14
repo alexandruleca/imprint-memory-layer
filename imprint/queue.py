@@ -197,7 +197,7 @@ class RootNotApproved(ValueError):
 
     def __init__(self, workspace: str, root: str, overlaps: list[str]):
         super().__init__(f'{root} is not an approved root of workspace {workspace!r}. '
-                         'Approve it with imprint workspace roots add <directory>.')
+                         'Approve it with istaryo workspace roots add <directory>.')
         self.workspace, self.root, self.overlaps = workspace, root, overlaps
 
 
@@ -208,7 +208,7 @@ class FirstRootNotConfirmed(ValueError):
 
     def __init__(self, workspace: str):
         super().__init__(f'Workspace {workspace!r} has no approved folder yet, and only the person gives it its first: '
-                         'approve one with imprint workspace roots add <directory> or on the dashboard, '
+                         'approve one with istaryo workspace roots add <directory> or on the dashboard, '
                          'or run the command in a terminal.')
         self.workspace = workspace
 

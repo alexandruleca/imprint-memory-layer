@@ -76,7 +76,7 @@ class KreuzbergInstallTests(ToolTestCase):
         calls, error = self.install(done(1, err='No solution found\nno wheel for this platform'))
         self.assertEqual(len(calls), 1)
         self.assertIn('no wheel for this platform', error)
-        self.assertIn('imprint bootstrap --non-interactive', error)
+        self.assertIn('istaryo bootstrap --non-interactive', error)
         with patch.object(tools, '_kreuzberg_installed', return_value=False):  # whatever this venv holds
             self.assertEqual(tools.status('kreuzberg'), error)
 
@@ -235,7 +235,7 @@ class SettingTests(ToolTestCase):
             self.assertIn('Installing obscura', tools.status('obscura'))
             thread.call_args.kwargs['target']()
             self.assertIn('offline', tools.status('obscura'))
-            self.assertIn('imprint bootstrap', tools.status('obscura'))
+            self.assertIn('istaryo bootstrap', tools.status('obscura'))
 
 
 class ExtractorTests(ToolTestCase):

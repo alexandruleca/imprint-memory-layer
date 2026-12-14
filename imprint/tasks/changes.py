@@ -235,7 +235,7 @@ def move(task: str, status: str, *, position: float | None = None, actor: dict |
                     who = live.get('name') or live.get('session') or 'another session'
                     raise PermissionError(
                         f"{state['id']} is held by {who}: only that session, "
-                        'the person or Imprint can move it while the claim is live')
+                        'the person or Istaryo can move it while the claim is live')
         if _is_feature(conn, uid):
             # Only Cancelled is set by hand; a move out of it hands the status back to the Tasks (ADR 0242).
             if status != 'cancelled' and state['status'] != 'cancelled':
@@ -317,7 +317,7 @@ def _keep_persons_question(actor: dict | None):
         asked = pending(state) if agent else None
         if asked and asked.get('category') != ASSUMABLE:
             raise PermissionError(f"{state['id']} waits for the person's answer to a {asked.get('category')} "
-                                  'Question: only the person clears it, on Needs you or with imprint tasks answer')
+                                  'Question: only the person clears it, on Needs you or with istaryo tasks answer')
     return check
 
 

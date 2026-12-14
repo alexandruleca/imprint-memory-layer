@@ -28,7 +28,7 @@ SUFFIX = {MARKDOWN: '.md', CODEX: '.toml'}
 CODEX_KEY = 'codex'
 _FIELDS = ('name', 'description', 'developer_instructions')
 _BARE = re.compile(r'[A-Za-z0-9_-]+')
-_HEADER = '# A persona Imprint keeps: edits here reach your other clients and devices.'
+_HEADER = '# A persona Istaryo keeps: edits here reach your other clients and devices.'
 
 
 def rendered(kind: str, fmt: str, files: dict[str, str]) -> dict[str, str]:
