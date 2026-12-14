@@ -29,7 +29,7 @@ The push and Release triggers stay as they were, on `main` only.
 
 ## Consequences
 
-- The site can be published in the time its build takes, about a minute, whatever CI is doing.
+- No CI result gates a deploy, but its jobs run on bedrock's one trusted Linux runner like every job ([ADR 0112](0112-ci-runs-on-the-owners-machines.md), [ADR 0341](0341-bedrock-runs-one-ci-runner-per-lane.md)), so a deploy started while CI holds that runner waits in the queue: the first dispatch on 2026-12-14 queued behind two CI runs. Its build itself takes about a minute.
 - A deploy from `dev` can describe features that no stable release has yet, while the download page still offers the latest stable release; whoever starts it decides that this is acceptable.
 - The newest deploy wins (`concurrency: pages`): a later push to `main` that touches the site, or a stable Release, publishes `main`'s site over a `dev` deploy. Releases fast-forward `main` to `dev` first in practice, so this usually keeps the newer pages; when it does not, `dev`'s changes are gone from the site until it is deployed again.
 - A site that fails to build publishes nothing: the build job fails before it uploads.
@@ -38,6 +38,7 @@ The push and Release triggers stay as they were, on `main` only.
 
 - If a deploy from `dev` publishes pages that mislead users about what a release does (for example support questions about unreleased features), then dispatch goes back to `main` only, or `dev` deploys go to a preview address instead.
 - If GitHub Pages offers preview deployments beside production for this repository, then `dev` deploys move to a preview and production stays `main`'s.
+- If deploys keep waiting long behind CI on bedrock's runner, then the deploy gets a lane of its own or a GitHub-hosted runner, which amends [ADR 0112](0112-ci-runs-on-the-owners-machines.md).
 - If the site leaves GitHub Pages, then this record is superseded by the record of its new host.
 
 ## Validation
