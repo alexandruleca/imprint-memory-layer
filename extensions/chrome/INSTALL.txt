@@ -1,4 +1,4 @@
-IMPRINT CAPTURE — CHROME PREVIEW
+ISTARYO CAPTURE — CHROME PREVIEW
 
 Save pages, selections, URLs, files, Google Docs and Sheets, or OCR screenshots
 from Chrome. Search and prepare meeting recordings in your local dashboard.
@@ -8,29 +8,29 @@ INSTALL
 2. Open chrome://extensions in Chrome.
 3. Turn on Developer mode, then click Load unpacked.
 4. Choose the extracted imprint-chrome-extension folder containing manifest.json.
-5. Pin Imprint Capture from Chrome's Extensions menu.
+5. Pin Istaryo Capture from Chrome's Extensions menu.
 
 CONNECT
-Install and run the Imprint backend from the same GitHub release as this ZIP.
+Install and run the Istaryo app from the same GitHub release as this ZIP.
 The backend must support /api/browser/local/status; older versions need an update.
 For development before a compatible release is available, run this checkout:
   make dashboard-build
   python -m imprint.api --no-browser
-Use a Python interpreter with Imprint's base dependencies installed.
+Use a Python interpreter with Istaryo's base dependencies installed.
 The popup connects automatically via http://127.0.0.1:8420. Use extension
 Settings to change the address if your local service uses another port.
 
 USE
-Click the Imprint toolbar icon and choose a workspace and project. Select
-Page text or Selection to review and edit text from the current tab, including
-signed-in pages. Choose Link to let Imprint fetch it directly. Click Save to
-Imprint (or press Ctrl+Enter) to start the job. Accepted jobs continue after
-the popup closes, and the popup shows the last capture's status.
+Click the Istaryo Capture toolbar icon and choose a workspace and project.
+Select Page text or Selection to review and edit text from the current tab,
+including signed-in pages. Choose Link to let Istaryo fetch it directly. Click
+Save to Istaryo (or press Ctrl+Enter) to start the job. Accepted jobs continue
+after the popup closes, and the popup shows the last capture's status.
 Use File in this tab for a signed-in Google Doc, Sheet, or supported attachment
 link. If the viewer blocks direct capture, download the file and use Upload a
 file, where you can also drop or paste a file. Under Screenshot text, choose
 Visible for what you see now or Full page to scroll and capture the whole page;
-Imprint reads the text locally.
+Istaryo reads the text locally.
 
 Search opens the dashboard in your chosen workspace. Record meeting opens
 the recording form with the Meet or Teams title when available. Confirm the

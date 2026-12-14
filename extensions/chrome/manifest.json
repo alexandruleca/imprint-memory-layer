@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Imprint Capture",
+  "name": "Istaryo Capture",
   "version": "0.4.0",
-  "description": "Save web pages, files and screenshot text to Imprint, the local memory your AI assistants search.",
+  "description": "Save web pages, files and screenshot text to Istaryo Imprint, the local memory your AI assistants search.",
   "minimum_chrome_version": "114",
   "permissions": [
     "activeTab",
@@ -18,7 +18,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Save to Imprint",
+    "default_title": "Save to Istaryo",
     "default_icon": {
       "16": "icon-16.png",
       "32": "icon-32.png"

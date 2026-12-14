@@ -6,7 +6,7 @@ description: Connect to local Imprint, choose a workspace, and capture pages and
 ## Status and scope
 
 The Manifest V3 extension lives in [`extensions/chrome`](../extensions/chrome/)
-and is published as [Imprint Capture in the Chrome Web Store](https://chromewebstore.google.com/detail/imprint-capture/ammleledmkghliflljeapomaaccnhmme),
+and is published as [Istaryo Capture in the Chrome Web Store](https://chromewebstore.google.com/detail/imprint-capture/ammleledmkghliflljeapomaaccnhmme),
 which every stable release updates ([ADR 0202](adr/0202-stable-releases-submit-the-extension-to-the-chrome-web-store.md)).
 GitHub releases also carry it as `imprint-chrome-extension.zip` to load by hand. The same
 source is built as a Firefox add-on ([Firefox](#firefox) below). No cloud capture service or Gmail OAuth client
@@ -18,7 +18,7 @@ Gmail, meeting, or a browser page) and puts the action that suits it first.
 Actions the tab cannot support are disabled with the reason in place of their
 description; on Chrome's own pages only **Upload a file** is offered. Choosing
 an action opens a review step with the title, the content or image, and the
-workspace and project next to **Save to Imprint** (Ctrl+Enter; Esc goes back). The project field suggests the last six projects used.
+workspace and project next to **Save to Istaryo** (Ctrl+Enter; Esc goes back). The project field suggests the last six projects used.
 
 **Page text** and **Selection** save editable snapshots of readable text already
 rendered in the tab, including on signed-in pages. **Link** queues a fresh fetch
@@ -78,7 +78,7 @@ newer desktop release without that asset does not break the previous download.
 
 1. Install and start Imprint, and keep it up to date. Older backends without
    `/api/browser/local/status` need an update; development setup is below.
-2. Open [Imprint Capture in the Chrome Web Store](https://chromewebstore.google.com/detail/imprint-capture/ammleledmkghliflljeapomaaccnhmme)
+2. Open [Istaryo Capture in the Chrome Web Store](https://chromewebstore.google.com/detail/imprint-capture/ammleledmkghliflljeapomaaccnhmme)
    and choose **Add to Chrome**. Chrome installs each new version by itself.
    Pin the extension from Chrome's Extensions menu.
 3. Or, to load a release by hand: extract `imprint-chrome-extension.zip` to a
@@ -138,6 +138,11 @@ packages that passed the smoke tests. Prereleases go to neither store. Each job
 skips with a warning when its secrets are missing, and is safe to rerun: a version
 a store already holds is not submitted again.
 
+The extension's name, Istaryo Capture, and its summary are the manifest's `name` and `description`; the Chrome Web Store shows the ones of the package it last approved.
+The rest of each listing is edited by hand: the description, screenshots and promo tile in the Chrome Web Store Developer Dashboard, and the name, summary, description and screenshots in the addons.mozilla.org Developer Hub.
+Both stores review a renamed extension again.
+The add-on and item keep their IDs, so installed copies update in place.
+
 - **Chrome Web Store** (`chrome-web-store`, [ADR 0202](adr/0202-stable-releases-submit-the-extension-to-the-chrome-web-store.md)).
   `scripts/publish_chrome_extension.py` uploads `imprint-chrome-web-store.zip` to
   item `ammleledmkghliflljeapomaaccnhmme` through the Chrome Web Store API v2 and
@@ -178,9 +183,9 @@ a store already holds is not submitted again.
    `http://127.0.0.1:8420`. If that port is taken, use `--port 8421` and enter
    the new address in extension **Settings**.
 2. In `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**,
-   and select `extensions/chrome`. Pin **Imprint Capture** to the toolbar.
+   and select `extensions/chrome`. Pin **Istaryo Capture** to the toolbar.
 3. Open a web page and click the toolbar icon. Pick a workspace and project,
-   choose a capture action, review the preview, then click **Save to Imprint**. The first popup defaults to the active local
+   choose a capture action, review the preview, then click **Save to Istaryo**. The first popup defaults to the active local
    workspace and remembers subsequent choices. Choosing a workspace here
    leaves the dashboard's active workspace as it was.
 

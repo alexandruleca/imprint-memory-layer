@@ -57,7 +57,7 @@ function describeTab(current) {
   }
   if (url.hostname === "mail.google.com") {
     info.reasons.page = info.reasons.selection = "Gmail messages can’t be saved as text yet";
-    info.reasons.url = "Imprint can’t sign in to Gmail";
+    info.reasons.url = "Istaryo can’t sign in to Gmail";
     return {...info, chip: "Gmail", recommended: "ocr"};
   }
   if (meetingTitle(current || {})) return {...info, chip: "Meeting", recommended: "", meeting: true};
@@ -67,7 +67,7 @@ function describeTab(current) {
 
 function render() {
   const off = busy || !connected;
-  const noFiles = connected && !fileLimit && "Update Imprint to save files from the browser";
+  const noFiles = connected && !fileLimit && "Update Istaryo to save files from the browser";
   for (const mode of tabModes) {
     $(mode).disabled = off || Boolean(tab.reasons[mode] || (fileModes.has(mode) && noFiles));
   }
@@ -150,7 +150,7 @@ function bytes(size) {
 
 function previewFile(file, metadata, image) {
   if (!file.size || file.size > fileLimit) {
-    throw new Error(`Choose a non-empty file up to ${bytes(fileLimit)}, Imprint’s upload limit.`);
+    throw new Error(`Choose a non-empty file up to ${bytes(fileLimit)}, Istaryo’s upload limit.`);
   }
   if (!extensions.some((suffix) => metadata.filename.toLowerCase().endsWith(suffix))) {
     throw new Error("This file type isn’t supported. Choose a PDF, Office export, text file or image.");
@@ -270,7 +270,7 @@ async function preview(mode, chosen) {
     } else if (mode === "url") {
       capture = {url: current.url};
       $("preview").append(sourceLine(current.url),
-        element("p", {className: "hint", textContent: "Imprint downloads this address itself, without your browser’s sign-ins. For a page behind a login, use Page text."}));
+        element("p", {className: "hint", textContent: "Istaryo downloads this address itself, without your browser’s sign-ins. For a page behind a login, use Page text."}));
     } else {
       const [result] = await chrome.scripting.executeScript({target: {tabId: current.id}, func: extractCapture, args: [mode]});
       if (result?.error || result?.result?.error) throw new Error(result.error?.message || result.result?.error || "Page extraction failed.");
@@ -338,9 +338,9 @@ async function pollJob() {
     const where = job.workspace ? ` in ${job.workspace}` : "";
     const finished = job.ended_at ? job.ended_at * 1000 : job.at;
     const states = {
-      queued: {message: "Queued in Imprint"},
-      running: {message: "Indexing in Imprint…"},
-      done: {message: `Indexed in Imprint · ${since(finished)}`,
+      queued: {message: "Queued in Istaryo"},
+      running: {message: "Indexing in Istaryo…"},
+      done: {message: `Indexed in Istaryo · ${since(finished)}`,
         action: job.title && {label: "View", run: () => openDashboard("/search/", {q: job.title}, job.workspace || $("workspace").value)}},
       failed: {message: "Indexing failed", action: {label: "Open queue", run: () => openDashboard("/queue/")}},
       cancelled: {message: `Capture cancelled${where}`},
@@ -355,14 +355,14 @@ async function pollJob() {
 function showOffline(error) {
   const message = error.message || "";
   const noWorkspace = error.noWorkspace;
-  const outdated = /Update the local Imprint backend/.test(message);
+  const outdated = /Update the local Istaryo app/.test(message);
   const away = unreachable(message);
-  $("offline-title").textContent = noWorkspace ? "Create a workspace first" : outdated ? "Update Imprint"
-    : away ? "Imprint isn’t running" : "Can’t connect to Imprint";
+  $("offline-title").textContent = noWorkspace ? "Create a workspace first" : outdated ? "Update Istaryo"
+    : away ? "Istaryo isn’t running" : "Can’t connect to Istaryo";
   const address = apiSettings?.base && apiSettings.base !== "http://127.0.0.1:8420" ? ` Looking at ${apiSettings.base.replace("http://", "")}.` : "";
-  $("offline-text").textContent = noWorkspace ? "Imprint has no workspace yet. Create one in the dashboard, then try again."
-    : outdated ? "This Imprint is too old for Capture. Install the latest release, then try again."
-      : away ? `Open the Imprint app on this computer. Capture connects by itself.${address}` : friendlyMessage(message);
+  $("offline-text").textContent = noWorkspace ? "Istaryo has no workspace yet. Create one in the dashboard, then try again."
+    : outdated ? "This version of Istaryo is too old for Capture. Install the latest release, then try again."
+      : away ? `Open the Istaryo app on this computer. Capture connects by itself.${address}` : friendlyMessage(message);
   $("open-imprint").hidden = !noWorkspace;
   $("offline").hidden = false;
   $("home").hidden = true;
@@ -389,7 +389,7 @@ async function connect() {
     $("offline").hidden = true;
     $("home").hidden = !$("review").hidden;
     $("dashboard-actions").hidden = uploadPage;
-    setConnection("connected", "Connected", `Connected to local Imprint at ${settings.base.replace("http://", "")}`);
+    setConnection("connected", "Connected", `Connected to local Istaryo at ${settings.base.replace("http://", "")}`);
     render();
     await pollJob();
   } catch (error) {
@@ -497,15 +497,15 @@ $("capture-form").addEventListener("submit", async (event) => {
     showError($("review-feedback"), error);
   } finally {
     busy = false;
-    $("save").textContent = "Save to Imprint";
+    $("save").textContent = "Save to Istaryo";
     render();
   }
 });
 
 if (uploadPage) {
   document.body.classList.add("upload-page");
-  document.title = "Upload to Imprint";
-  $("capture-heading").textContent = "Upload to Imprint";
+  document.title = "Upload to Istaryo";
+  $("capture-heading").textContent = "Upload to Istaryo";
   $("capture-heading").classList.remove("visually-hidden");
   for (const id of ["tab-actions", "tab-context", "dashboard-actions"]) $(id).hidden = true;
   $("upload-picker").hidden = false;

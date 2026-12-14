@@ -72,10 +72,10 @@ try {
     };
   });
   await options.goto(`chrome-extension://${extensionId}/options.html`);
-  assert.equal(await options.getByLabel('Local Imprint address').isDisabled(), true);
+  assert.equal(await options.getByLabel('Local Istaryo address').isDisabled(), true);
   await options.evaluate(() => globalThis.__resumeSettings());
   await options.waitForFunction(() => !document.getElementById('save').disabled);
-  await options.getByLabel("Local Imprint address").fill(`http://127.0.0.1:${api.address().port}`);
+  await options.getByLabel("Local Istaryo address").fill(`http://127.0.0.1:${api.address().port}`);
   await options.getByRole("button", {name: "Check and save"}).click();
   await options.locator('#feedback:is(.success, .error)').waitFor();
   assert.equal(await options.locator('#feedback').textContent(), 'Connected · 2 local workspaces');
@@ -146,15 +146,15 @@ try {
   await popup.getByLabel("Workspace").selectOption("reading");
   await popup.getByRole("button", {name: "Page text"}).click();
   await popup.getByLabel("Content to save").fill("Private workspace article, edited in preview.");
-  await popup.getByRole("button", {name: "Save to Imprint"}).click();
-  await popup.getByText(/Indexed in Imprint/).waitFor();
+  await popup.getByRole("button", {name: "Save to Istaryo"}).click();
+  await popup.getByText(/Indexed in Istaryo/).waitFor();
   assert.equal(await popup.locator("#job-title").textContent(), "Signed in");
   await popup.reload();
   await popup.locator('#connection[data-state="connected"]').waitFor();
   assert.equal(await popup.getByLabel("Workspace").inputValue(), "reading");
   await popup.getByRole("button", {name: "Link", exact: true}).click();
   await popup.locator("#preview").getByText(url).waitFor();
-  await popup.getByRole("button", {name: "Save to Imprint"}).click();
+  await popup.getByRole("button", {name: "Save to Istaryo"}).click();
   await popup.getByText("Sent to reading › browser.").waitFor();
   const [pageCapture, urlCapture] = requests.filter((request) => request.url.endsWith("/captures"));
   assert.equal(pageCapture.headers.cookie, undefined);
@@ -168,7 +168,7 @@ try {
   await privatePage.getByRole("link", {name: "Planning attachment"}).focus();
   await popup.getByRole("button", {name: "File in this tab"}).click();
   await popup.locator("#preview").getByText(/attachment\.txt/).waitFor();
-  await popup.getByRole("button", {name: "Save to Imprint"}).click();
+  await popup.getByRole("button", {name: "Save to Istaryo"}).click();
   await popup.getByText("Sent to reading › browser.").waitFor();
   const attachment = requests.find((request) => request.url.endsWith("/files"));
   assert.equal(attachment.body.toString(), "The attachment is available only in the signed-in session.");
@@ -179,7 +179,7 @@ try {
 
   await popup.getByRole("button", {name: "Screenshot of the visible area"}).click();
   await popup.getByRole("img", {name: "Visible tab to send for text recognition"}).waitFor();
-  await popup.getByRole("button", {name: "Save to Imprint"}).click();
+  await popup.getByRole("button", {name: "Save to Istaryo"}).click();
   await popup.getByText("Sent to reading › browser.").waitFor();
   const image = requests.filter((request) => request.url.endsWith("/files")).at(-1);
   assert.equal(JSON.parse(decodeURIComponent(image.headers["x-imprint-file"])).kind, "screenshot");
@@ -190,7 +190,7 @@ try {
   ]);
   await uploads.locator('#connection[data-state="connected"]').waitFor();
   await uploads.getByLabel("Choose a file").setInputFiles({name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Chosen document for upload.")});
-  await uploads.getByRole("button", {name: "Save to Imprint"}).click();
+  await uploads.getByRole("button", {name: "Save to Istaryo"}).click();
   await uploads.getByText("Sent to reading › browser.").waitFor();
 
   // A full-page screenshot scrolls the tab, stitches each viewport and puts the
@@ -213,7 +213,7 @@ try {
   await fullPopup.getByText(/Full page · 3,640 px tall/).waitFor();
   assert.deepEqual(await long.evaluate(() => [scrollY, ...[...document.querySelectorAll("header, .banner")].map((e) => getComputedStyle(e).visibility)]),
     [500, "visible", "visible"]);
-  await fullPopup.getByRole("button", {name: "Save to Imprint"}).click();
+  await fullPopup.getByRole("button", {name: "Save to Istaryo"}).click();
   await fullPopup.getByText("Sent to reading › browser.").waitFor();
   const full = requests.filter((request) => request.url.endsWith("/files")).at(-1);
   const fullMetadata = JSON.parse(decodeURIComponent(full.headers["x-imprint-file"]));

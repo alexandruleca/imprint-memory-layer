@@ -1,14 +1,14 @@
 export function apiBase(value) {
   const url = new URL(value);
   if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
-    throw new Error("Use http://127.0.0.1:8420 (or another local Imprint port).");
+    throw new Error("Use http://127.0.0.1:8420 (or another local Istaryo port).");
   }
   return url.origin;
 }
 
 // The host of the extension's own origin: the extension ID in Chrome
 // (chrome-extension://<id>/), a per-install UUID in Firefox (moz-extension://<uuid>/).
-// Imprint compares it with the Origin of each submission.
+// Istaryo compares it with the Origin of each submission.
 export function originHost(root) {
   return new URL(root).host;
 }
@@ -37,11 +37,11 @@ export async function requestAPI(settings, path, body, fetcher = fetch) {
   }
   const result = await response.json().catch(() => null);
   if (path === "status" && (response.status === 404 || result?.detail === "Extension is not paired with this Imprint")) {
-    throw new Error("Update the local Imprint backend to use automatic workspace discovery.");
+    throw new Error("Update the local Istaryo app to use automatic workspace discovery.");
   }
-  if (!response.ok) throw new Error(result?.detail || `Imprint request failed (HTTP ${response.status}).`);
+  if (!response.ok) throw new Error(result?.detail || `Istaryo request failed (HTTP ${response.status}).`);
   if (!result || (path === "status" && !Array.isArray(result.workspaces))) {
-    throw new Error("The local address did not return an Imprint capture response. Check the address in Settings.");
+    throw new Error("The local address did not return an Istaryo capture response. Check the address in Settings.");
   }
   return result;
 }
