@@ -21,8 +21,8 @@ const oneLiners = [
 
 const proof = [
   { value: 'Local', label: 'on your machine' },
-  { value: 'Encrypted', label: 'workspace sync' },
-  { value: 'Synced', label: 'across devices' },
+  { value: 'Yours', label: 'shared only by you' },
+  { value: 'Encrypted', label: 'when it travels' },
   { value: String(hosts.length), label: 'agent hosts' },
 ];
 ---
@@ -48,7 +48,8 @@ const proof = [
       <p class="mt-6 text-lg text-[color:var(--color-text-muted)] max-w-xl leading-relaxed">
         Imprint gives your AI coding agents one persistent memory. The decisions, fixes and context they
         learn come back in every session and every tool, sync to your other machines, and can be handed
-        to a teammate in one command. It all runs on your machine.
+        to a teammate in one command. Everything it keeps stays on your machine, and nothing leaves
+        unless you share it.
       </p>
 
       <div class="mt-8 flex flex-wrap gap-3">

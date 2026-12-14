@@ -6,7 +6,7 @@ import Icon from '../components/Icon.astro';
 
 const title = 'Privacy policy — Imprint';
 const description = 'What the Imprint app, the Imprint Capture browser extension, the sync relay and this website collect, where it goes and how to remove it.';
-const updated = '28 November 2026';
+const updated = '14 December 2026';
 const repo = 'https://github.com/alexandruleca/imprint-memory-layer';
 // Volenti's consent banner exists only in builds with analytics (Analytics.astro).
 const analytics = Boolean(import.meta.env.PUBLIC_GA4_ID);
@@ -137,6 +137,8 @@ const contents = [
           <li><strong>Downloads and updates.</strong> Setup and first use download models and components (from Hugging Face and the projects that publish them), and the app checks GitHub for new releases. These requests send nothing of yours.</li>
           <li><strong>Pages you ask it to fetch</strong>, such as a captured <strong>Link</strong> or <code>imprint ingest-url</code>, and their later refreshes.</li>
           <li><strong>Sync</strong>, only between devices you pair (see <a href="#relay">Sync relay</a>).</li>
+          <li><strong>Public links</strong>, only for a Version of an Artifact you share: one of your devices answers the link’s visitors through your relay until the link expires, after at most 7 days, or you revoke it (see <a href="#relay">Sync relay</a>).</li>
+          <li><strong>Your git remotes</strong>, only when you switch on Dispatcher roles: Imprint fetches and pushes Task branches there, and asks GitHub about pull requests through your own <code>gh</code>.</li>
           <li><strong>Cloud model providers</strong>, only if you choose one (Anthropic, OpenAI, Gemini or your own server) for tagging, summaries or chat. Credentials are redacted from what is sent, but the content you send is handled under that provider’s own privacy policy.</li>
         </ul>
       </section>
@@ -158,6 +160,13 @@ const contents = [
           sync connection itself uses no analytics.
           To keep even that metadata to yourself, <a href="/docker/">run your own relay</a> or move snapshots
           offline.
+        </p>
+        <p>
+          Public links pass through the same relay. The key that seals a link’s page, its Comments and any
+          Presentation sits in the link after the <code>#</code>, which browsers never send, so the relay cannot read
+          them and keeps no copy. It sees the link’s ID, the IP addresses of your device and the link’s visitors, and
+          the size and timing of the sealed frames. Its operator can take down a link someone reports, by its ID,
+          which ends it for every visitor.
         </p>
       </section>
 

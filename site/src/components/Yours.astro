@@ -1,0 +1,78 @@
+---
+import Icon from './Icon.astro';
+
+// What Imprint keeps stays on the person's devices; what can leave, and only
+// when they ask. Every line here must stay true of the code: the redaction
+// rules (docs/redaction.md), sync (docs/sync.md), Public links (ADR 0412) and
+// the optional model providers (docs/configuration.md).
+const promises = [
+  {
+    icon: 'laptop',
+    title: 'On your machine',
+    body: 'Memories, indexed files, facts, Tasks, Artifacts and recordings are stored on your devices. Search, embeddings, tagging, summaries and speech run on your own CPU or GPU.',
+  },
+  {
+    icon: 'lock',
+    title: 'Nothing leaves unasked',
+    body: 'Your memory leaves only when you sync it to a device you approved, or share an Artifact by link. You pick the workspace, the direction, the Version and how long a link lasts.',
+  },
+  {
+    icon: 'shield',
+    title: 'Sealed on the way',
+    body: 'Sync and Public links are end-to-end encrypted: the relay forwards what it cannot read and keeps none of it. Run your own relay, or move a sync snapshot by hand instead.',
+  },
+  {
+    icon: 'history',
+    title: 'Yours to take back',
+    body: 'Forget a paired device, revoke a link, or delete memories and have the deletion follow to your other devices. Credentials found in text are redacted before it is stored.',
+  },
+] as const;
+
+const leaves = [
+  { what: 'Sync', when: 'when you start a session, or pair a device you approved', how: 'only the workspace you chose, one way or both, end-to-end encrypted' },
+  { what: 'Public links', when: 'when you share one Version of an Artifact', how: 'for up to 7 days, revocable at any time, sealed under a key only the link carries' },
+  { what: 'Cloud models', when: 'only if you pick one for tagging, summaries or chat', how: 'Anthropic, OpenAI or Gemini, or your own Ollama or vLLM; off by default' },
+] as const;
+---
+
+<section id="yours" class="section border-t border-[color:var(--color-border)]">
+  <div class="wrap">
+    <div class="max-w-2xl">
+      <div class="eyebrow"><Icon name="shield" size={14} /> Yours</div>
+      <h2 class="h2">Stays on your machine. Leaves only when you say so.</h2>
+      <p class="lede">
+        Imprint has no account and stores nothing in a cloud. What it keeps lives on your devices, and the models
+        that read it run there too. You decide what is shared, with whom and for how long, and you can take it back.
+      </p>
+    </div>
+
+    <div class="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {promises.map((p) => (
+        <article class="card p-5">
+          <span class="icon-tile"><Icon name={p.icon} size={19} /></span>
+          <h3 class="mt-4 font-semibold">{p.title}</h3>
+          <p class="mt-2 text-[15px] leading-relaxed text-[color:var(--color-text-muted)]">{p.body}</p>
+        </article>
+      ))}
+    </div>
+
+    <div class="mt-10 card overflow-hidden">
+      <div class="px-5 py-4 border-b border-[color:var(--color-border)] text-sm font-semibold">What can leave your machine, and when</div>
+      <ul class="divide-y divide-[color:var(--color-border)]">
+        {leaves.map((l) => (
+          <li class="px-5 py-4 grid gap-1 md:grid-cols-[9rem_minmax(0,1fr)_minmax(0,1.1fr)] md:gap-6 text-[15px]">
+            <span class="font-semibold">{l.what}</span>
+            <span class="text-[color:var(--color-text)]">{l.when}</span>
+            <span class="text-[color:var(--color-text-muted)]">{l.how}</span>
+          </li>
+        ))}
+      </ul>
+      <p class="px-5 py-4 border-t border-[color:var(--color-border)] bg-[color:var(--color-surface-2)] text-sm leading-relaxed text-[color:var(--color-text-muted)]">
+        Your coding agent sends what it reads, from Imprint as from your files, to the model it runs on: that stays
+        between you and your agent’s provider. Beyond that, Imprint connects to check GitHub for a newer release, to
+        download model weights on first use, and to fetch what you ask for: a page to index, or your own git remotes
+        when the Dispatcher works. None of these carries your memory.
+      </p>
+    </div>
+  </div>
+</section>
