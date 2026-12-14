@@ -31,16 +31,30 @@ const PHONE_BELOW = 640;
 const ACTION_LABELS_FROM = DOCKED_FROM;
 const PANEL_LABELS_FROM = 1400;
 
-/** The page's width as it changes, and the layout it calls for; null until measured. */
+/** The page's width as it changes, and the layout it calls for; null until
+ * measured. While the page itself is in the browser's full screen (an
+ * Artifact's, ADR 0428) it is as wide as the screen, and it keeps the layout
+ * it had beside the dashboard: what the box covers is not laid out again, so
+ * the control that asked for full screen, the phone dock's or the toolbar's,
+ * is still there to take the focus back when it ends. */
 export function useStageLayout(ref: RefObject<HTMLElement | null>) {
   const [width, setWidth] = useState(0);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
     // The first observation arrives before the first paint.
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
+    const observer = new ResizeObserver(([entry]) => {
+      if (document.fullscreenElement !== element) setWidth(Math.round(entry.contentRect.width));
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    // Observed afresh as full screen starts or ends: once it has ended, the page's width is reported even when it is
+    // the one last seen in full screen, as on a phone turned meanwhile.
+    const again = () => { observer.unobserve(element); observer.observe(element); };
+    document.addEventListener("fullscreenchange", again);
+    return () => {
+      document.removeEventListener("fullscreenchange", again);
+      observer.disconnect();
+    };
   }, [ref]);
   const layout: StageLayout | null = !width ? null : width < PHONE_BELOW ? "phone" : width < DOCKED_FROM ? "medium" : "wide";
   return { layout, labels: { actions: width >= ACTION_LABELS_FROM, panels: width >= PANEL_LABELS_FROM } };
