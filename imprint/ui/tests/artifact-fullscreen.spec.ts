@@ -7,7 +7,9 @@ import { bar, comment, detail, keyBatches, mockPresent, ORIGIN, presented } from
 // Artifact fills the screen, the full screen bar offers Present, a dialog it
 // opens shows inside the browser's own full screen, and a Presentation that
 // ends leaves full screen (ADR 0428). Full screen survives the switch to the
-// presented Version, toasts show inside it, and its bar fits a phone.
+// presented Version, toasts show inside it, and its bar fits a phone. The
+// keyboard stays off what the box covers while it is full, and reaches it
+// again once full screen ends.
 
 test.beforeEach(async ({ page }) => {
   await base(page);
@@ -66,6 +68,48 @@ async function leftFullScreen(page: Page) {
   await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
 }
 
+/** Where the focus is: on the page itself, in the box that fills the screen (a control or the frame), or on
+ * something the box covers. */
+const focused = (page: Page) => page.evaluate(() => {
+  const active = document.activeElement;
+  if (!active || active === document.body) return 'page';
+  const name = active.getAttribute('aria-label') || active.getAttribute('title') || active.textContent?.trim() || active.tagName;
+  return `${active.closest('[data-fullscreen]') ? 'box' : 'covered'}: ${name}`;
+});
+const covered = (went: string[]) => went.filter((at) => at.startsWith('covered'));
+
+/** Presses `key` from Exit full screen until the focus comes round to it again, at most 30 times, and gives where it
+ * went on the way. A covered control that takes the focus gets Enter, as from someone who cannot see where it went. */
+async function walk(page: Page, key: 'Tab' | 'Shift+Tab') {
+  const exit = fullBar(page).getByRole('button', { name: 'Exit full screen' });
+  await exit.focus();
+  await expect(exit).toBeFocused();
+  const went: string[] = [];
+  for (let step = 0; step < 30; step++) {
+    await page.keyboard.press(key);
+    const at = await focused(page);
+    went.push(at);
+    if (at.startsWith('covered')) {
+      await page.keyboard.press('Enter');
+      break;
+    }
+    if (at === 'box: Exit full screen') break;
+  }
+  return went;
+}
+
+/** Once full screen has ended nothing is left inert: the page's controls and the sidebar's take the focus again. */
+async function reachableAgain(page: Page) {
+  await expect(page.locator('[inert]')).toHaveCount(0);
+  for (const control of [
+    page.getByRole('toolbar', { name: 'Artifact' }).getByRole('button', { name: 'About' }),
+    page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Artifacts' }),
+  ]) {
+    await control.focus();
+    await expect(control).toBeFocused();
+  }
+}
+
 // The top bar's empty space and the sidebar header move the frameless window (globals.css).
 const handles = (page: Page) => page.evaluate(() => ['header > div:first-child', 'aside > div:first-child']
   .map(s => getComputedStyle(document.querySelector(s)!).getPropertyValue('app-region')));
@@ -111,6 +155,7 @@ for (const mode of MODES) {
     await bar(page).getByRole('button', { name: 'Stop' }).click();
     await expect.poll(() => state.stops).toBe(1);
     await leftFullScreen(page);
+    await reachableAgain(page);
   });
 
   test(`${mode}: a Presentation started before full screen leaves it when it stops`, async ({ page }) => {
@@ -160,10 +205,13 @@ for (const mode of MODES) {
     await expect.poll(() => keyBatches(state).length).toBeGreaterThan(0);
     await inFullScreen(page, mode);
     await expect(fullBar(page)).toContainText('v3');
+    // The controls of the Version that opened are under the box from the start.
+    expect(covered(await walk(page, 'Shift+Tab'))).toEqual([]);
 
     await bar(page).getByRole('button', { name: 'Stop' }).click();
     await expect.poll(() => state.stops).toBe(1);
     await leftFullScreen(page);
+    await reachableAgain(page);
   });
 
   test(`${mode}: a link to another Version chosen in the links list keeps full screen, and Stop leaves it`, async ({ page }) => {
@@ -181,10 +229,12 @@ for (const mode of MODES) {
     await expect(bar(page)).toContainText('Presenting v3');
     await expect.poll(() => state.starts).toBe(1);
     await inFullScreen(page, mode);
+    expect(covered(await walk(page, 'Tab'))).toEqual([]);
 
     await bar(page).getByRole('button', { name: 'Stop' }).click();
     await expect.poll(() => state.stops).toBe(1);
     await leftFullScreen(page);
+    await reachableAgain(page);
   });
 
   test(`${mode}: a refused start says why inside full screen, which stays`, async ({ page }) => {
@@ -222,6 +272,63 @@ for (const mode of MODES) {
     await notice.getByRole('button', { name: 'Go to' }).click();
     await expect.poll(() => frame.evaluate(() => scrollY)).toBeGreaterThan(0);
     await inFullScreen(page, mode);
+  });
+
+  // The review's case: Shift+Tab from Exit full screen reached Restore this Version under the box, and Enter restored it.
+  for (const [what, open] of [
+    ['a text-only page at v2, with a live link to v3', (page: Page) => atV2(page, detail().links)],
+    ['the page at v3, whose toolbar offers Present', (page: Page) => page.goto('/artifacts/?id=A-plans')],
+    ['the page at v3 on a phone, under its dock', async (page: Page) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('/artifacts/?id=A-plans');
+    }],
+  ] as const) {
+    test(`${mode}: Tab and Shift+Tab go round the box past the frame of ${what}, never to a control the box covers`, async ({ page }) => {
+      await inMode(page, mode);
+      const state = await mockPresent(page, { name: 'Alex' });
+      const restores: string[] = [];
+      page.on('request', (request) => { if (new URL(request.url()).pathname.endsWith('/restore')) restores.push(request.url()); });
+      await open(page);
+      await enter(page, mode);
+
+      for (const key of ['Shift+Tab', 'Tab'] as const) {
+        const went = await walk(page, key);
+        const path = `${key}: ${went.join(' > ')}`;
+        expect(covered(went), path).toEqual([]);
+        // Past the frame: round to Exit full screen, or out of the page where nothing the keyboard reaches comes
+        // before the frame (Chromium then gives the focus back to a frame with nothing to focus inside, as the v2 page).
+        const frame = went.findIndex((at) => at.startsWith('box: Pricing page, v'));
+        expect(frame, path).toBeGreaterThanOrEqual(0);
+        expect(went.slice(frame).some((at) => at === 'box: Exit full screen' || at === 'page'), path).toBe(true);
+      }
+      expect(restores).toEqual([]);
+      expect(state.starts).toBe(0);
+      await inFullScreen(page, mode);
+    });
+  }
+
+  test(`${mode}: the controls under the box take the focus again once Exit full screen or Escape ends it`, async ({ page }) => {
+    await inMode(page, mode);
+    await mockPresent(page, { name: 'Alex' });
+    await atV2(page, detail().links);
+    const leave = {
+      exit: () => fullBar(page).getByRole('button', { name: 'Exit full screen' }).click(),
+      // Escape leaves the window-filling view; in its own full screen the browser takes Escape and leaves it.
+      escape: () => mode === 'overlay' ? page.keyboard.press('Escape') : page.evaluate(() => document.exitFullscreen()),
+    };
+    for (const [how, done] of Object.entries(leave)) {
+      await enter(page, mode);
+      // Round to Exit full screen, where Escape is heard: in the frame it is the Artifact's.
+      const went = await walk(page, 'Tab');
+      expect(covered(went), how).toEqual([]);
+      expect(went.at(-1), how).toBe('box: Exit full screen');
+      await done();
+      await leftFullScreen(page);
+      await reachableAgain(page);
+      const restore = page.getByRole('button', { name: 'Restore this Version' });
+      await restore.focus();
+      await expect(restore, how).toBeFocused();
+    }
   });
 
   test(`${mode}: on a 320 pixel screen every control of the full screen bar fits`, async ({ page }) => {

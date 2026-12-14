@@ -24,7 +24,9 @@ export const FULLSCREEN_SETTLE_MS = 700;
  * the screen (`fullscreenClass`). Escape leaves either, unless `escapeTaken`
  * says Escape belongs to something else first (Comment mode, a
  * Presentation's tool); the browser takes Escape itself in its own full
- * screen. The focus goes back to where it was once full screen ends. */
+ * screen. While full, the rest of the dashboard around `target` is inert
+ * (`inertBeside`); `target`'s own controls under the box are its owner's
+ * to make inert. The focus goes back to where it was once full screen ends. */
 export function useFullscreen<T extends HTMLElement>(target: RefObject<T | null>, escapeTaken?: () => boolean) {
   const [mode, setMode] = useState<FullscreenMode>(null);
   // Each request's number: an answer to an older one changes nothing.
@@ -78,6 +80,10 @@ export function useFullscreen<T extends HTMLElement>(target: RefObject<T | null>
     return () => window.removeEventListener("keydown", onKey, true);
   }, [mode, exit]);
 
+  // The dashboard around the page stays out of the keyboard's reach while the box covers it: Chromium makes what lies
+  // outside its own full screen element inert, the window-filling view does not, and other browsers need not.
+  useEffect(() => (mode ? inertBeside(target.current) : undefined), [mode, target]);
+
   // Back to the control that asked, once full screen ends: the browser takes no focus outside its full
   // screen element, so after it has left it.
   const was = useRef<FullscreenMode>(null);
@@ -92,6 +98,26 @@ export function useFullscreen<T extends HTMLElement>(target: RefObject<T | null>
   }, [mode]);
 
   return { mode, enter, exit };
+}
+
+/** Makes inert what the box covers around the page holding it, until the
+ * returned function is called: every element beside the path from `page` up
+ * to the body, except the body's children after that path, which the
+ * dashboard draws over every page (its alerts and toasts, and the dialogs and
+ * menus opened at the end of the body; dashboard-shell.tsx). Elements already
+ * inert are left as they are. */
+function inertBeside(page: HTMLElement | null) {
+  const covered: HTMLElement[] = [];
+  for (let node = page; node?.parentElement; node = node.parentElement) {
+    const atBody = node.parentElement === document.body;
+    for (const sibling of node.parentElement.children) {
+      if (sibling === node && atBody) break;
+      if (sibling !== node && sibling instanceof HTMLElement && !sibling.inert) covered.push(sibling);
+    }
+    if (atBody) break;
+  }
+  for (const element of covered) element.inert = true;
+  return () => { for (const element of covered) element.inert = false; };
 }
 
 /** The box's look while full, in either mode: it covers the window, which in
