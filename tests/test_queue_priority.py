@@ -33,10 +33,12 @@ class QueueCase(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.data = self.root / 'data'
         # Upkeep (ADR 0201) has its own tests; these count tagging alone.
-        env = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.data), 'IMPRINT_WORKSPACE': '',
+        env = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.data),
                                       'IMPRINT_UPKEEP_BACKGROUND': 'false'})
         env.start()
         self.addCleanup(env.stop)
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_WORKSPACE', None)
         config.register_workspace('alpha')
         queue._init_db()  # as the server's startup recovery does
         queue._background.update(due=0.0, hold_count=None, hold_until=0.0)

@@ -24,11 +24,14 @@ class RegistryFilesTests(unittest.TestCase):
         root = Path(directory.name)
         self.data = root / 'data'
         self.home = root / 'home'
-        for patcher in (patch.object(config, 'get_data_dir', return_value=self.data),
+        for patcher in (patch.dict(os.environ),
+                        patch.object(config, 'get_data_dir', return_value=self.data),
                         patch.object(registry, '_device', return_value='device-a'),
                         patch.object(registry, 'BUILTINS', root / 'no-builtins')):
             patcher.start()
             self.addCleanup(patcher.stop)
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_WORKSPACE', None)
         self.claude_skills = self.home / '.claude' / 'skills'
         self.claude_agents = self.home / '.claude' / 'agents'
         self.shared = self.home / '.agents' / 'skills'

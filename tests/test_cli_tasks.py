@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from emulation import slack
 
@@ -18,13 +19,17 @@ class CliTasksTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.data = Path(directory.name) / 'data'
         self.data.mkdir()
+        # The person prepares the Board before the refusal test starts its own Dispatched session.
+        self.enterContext(patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.data)}))
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_WORKSPACE', None)
         self.cwd = Path(directory.name) / 'shop'
         self.cwd.mkdir()
         (self.cwd / 'package.json').write_text('{"name": "shop"}')
         (self.data / 'workspace.json').write_text('{"active": "default", "known": ["default", "work"]}')
 
     def run_cli(self, *args, ok=True):
-        env = {**os.environ, 'PYTHONPATH': str(ROOT), 'IMPRINT_DATA_DIR': str(self.data), 'IMPRINT_WORKSPACE': ''}
+        env = {**os.environ, 'PYTHONPATH': str(ROOT)}
         done = subprocess.run([sys.executable, '-m', 'imprint.cli_tasks', *args], cwd=self.cwd, env=env,
                               capture_output=True, text=True, encoding='utf-8', timeout=slack(120))
         if ok:
@@ -54,7 +59,6 @@ class CliTasksTests(unittest.TestCase):
         self.run_cli('block', task, 'Which key store?', '--option', 'Vault', '--option', 'KMS',
                      '--recommend', '1', '--category', 'security')
         before = self.run_cli('history', task, '--json').stdout
-        from unittest.mock import patch
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': 'run-1'}):
             for args in (('answer', task, '--option', '1'), ('unblock', task), ('move', task, 'done'),
                          ('cancel', task), ('assign', task, '--remove', 'user'), ('comment', task, 'done here'),

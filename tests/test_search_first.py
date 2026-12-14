@@ -22,11 +22,13 @@ class SearchFirstCase(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.data = Path(temp.name)
-        for patcher in (patch.dict(os.environ, {'IMPRINT_DATA_DIR': temp.name, 'IMPRINT_INSTRUCTIONS_FULL_RULES': ''}),
+        for patcher in (patch.dict(os.environ, {'IMPRINT_DATA_DIR': temp.name}),
                         patch.object(aa, '_session_id', None)):
             patcher.start()
             self.addCleanup(patcher.stop)
-        os.environ.pop('IMPRINT_INSTRUCTIONS_FULL_RULES')
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_WORKSPACE', None)
+        os.environ.pop('IMPRINT_INSTRUCTIONS_FULL_RULES', None)
         aa.close()
         self.addCleanup(aa.close)
         self.connected = []

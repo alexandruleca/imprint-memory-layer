@@ -60,8 +60,11 @@ class HistoryTests(unittest.TestCase):
         self.c = _out('-C', str(self.repo), 'rev-parse', 'HEAD')
 
     def test_a_grafts_file_changes_no_ancestry_imprint_reads(self):
-        (self.repo / '.git' / 'info').mkdir(exist_ok=True)
-        (self.repo / '.git' / 'info' / 'grafts').write_text(f'{self.c} {self.a} {self.b}\n')
+        grafts = self.repo / '.git' / 'info' / 'grafts'
+        grafts.parent.mkdir(exist_ok=True)
+        grafts.write_text(f'{self.c} {self.a} {self.b}\n')
+        # Both start with the fixture's grafts so only Imprint's own override can hide them.
+        os.environ['GIT_GRAFT_FILE'] = str(grafts)  # setUp's patch.dict restores the runner's value
         # Plain git, even without replace refs, takes the grafts file's word.
         plain = subprocess.run(['git', '--no-replace-objects', '-C', str(self.repo), 'merge-base', '--is-ancestor',
                                 self.b, self.c], capture_output=True)
