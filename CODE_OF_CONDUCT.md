@@ -40,7 +40,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement via [GitHub Discussions](https://github.com/alexandruleca/imprint-memory-layer/discussions) (start a private discussion or @mention maintainers as appropriate) or by contacting [@alexandruleca](https://github.com/alexandruleca) through GitHub. Complaints **may** be reviewed and addressed when maintainers reasonably can; there is **no** guarantee of a specific process, outcome, or timeline.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement via [GitHub Discussions](https://github.com/alexandruleca/istaryo/discussions) (start a private discussion or @mention maintainers as appropriate) or by contacting [@alexandruleca](https://github.com/alexandruleca) through GitHub. Complaints **may** be reviewed and addressed when maintainers reasonably can; there is **no** guarantee of a specific process, outcome, or timeline.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 

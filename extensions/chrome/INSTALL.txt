@@ -45,4 +45,4 @@ place to retain the unpacked extension ID and settings.
 
 HELP
 https://imprintmcp.alexandruleca.com/chrome-extension/
-https://github.com/alexandruleca/imprint-memory-layer
+https://github.com/alexandruleca/istaryo

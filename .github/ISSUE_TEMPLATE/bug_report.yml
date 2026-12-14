@@ -10,7 +10,7 @@ body:
 
         Filing an issue does **not** create a support contract, SLA, or warranty about fixes or response times.
 
-        **Security issues:** do not use this form. See [`SECURITY.md`](https://github.com/alexandruleca/imprint-memory-layer/blob/main/SECURITY.md) and use [GitHub private security reporting](https://github.com/alexandruleca/imprint-memory-layer/security/advisories/new).
+        **Security issues:** do not use this form. See [`SECURITY.md`](https://github.com/alexandruleca/istaryo/blob/main/SECURITY.md) and use [GitHub private security reporting](https://github.com/alexandruleca/istaryo/security/advisories/new).
 
   - type: textarea
     id: summary

@@ -17,7 +17,7 @@ services:
     image: myoung34/github-runner:2.338.2-ubuntu-noble
     environment:
       ACCESS_TOKEN: ${ACCESS_TOKEN:?a token with admin rights on the repository}
-      REPO_URL: https://github.com/alexandruleca/imprint-memory-layer
+      REPO_URL: https://github.com/alexandruleca/istaryo
       RUNNER_SCOPE: repo
       RUNNER_NAME_PREFIX: imprint
       LABELS: self-hosted,linux,x64

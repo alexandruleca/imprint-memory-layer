@@ -43,12 +43,12 @@ Releases exist for Linux x64/arm64, Apple silicon macOS and Windows x64. When `u
 
 **Linux / macOS:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.ps1 | iex
 ```
 
 This downloads the pre-built Istaryo binary + bundled `uv`, picks the install profile (`install.sh` asks on a terminal, defaulting to GPU, and installs `cpu` under `curl | bash`; `install.ps1` uses `auto`), provisions a Python venv via `uv`, installs the selected dependencies, registers the MCP server, configures Claude Code hooks, and sets up shell aliases. One command, everything ready.
@@ -241,26 +241,26 @@ Pin a specific release or switch channels via env var or CLI flag.
 **Linux / macOS:**
 ```bash
 # Pin to a specific tag (env var)
-IMPRINT_VERSION=v0.2.0 curl -fsSL https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.sh | bash
+IMPRINT_VERSION=v0.2.0 curl -fsSL https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.sh | bash
 
 # Pin via CLI arg
-curl -fsSL https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.sh | bash -s -- --version v0.2.0
+curl -fsSL https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.sh | bash -s -- --version v0.2.0
 
 # Latest dev build
-IMPRINT_CHANNEL=dev curl -fsSL https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.sh | bash
-curl -fsSL https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.sh | bash -s -- --dev
+IMPRINT_CHANNEL=dev curl -fsSL https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.sh | bash -s -- --dev
 ```
 
 **Windows (PowerShell):**
 ```powershell
 # Pin to a specific tag
-$env:IMPRINT_VERSION = "v0.2.0"; irm https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.ps1 | iex
+$env:IMPRINT_VERSION = "v0.2.0"; irm https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.ps1 | iex
 
 # Latest dev build
-$env:IMPRINT_CHANNEL = "dev"; irm https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.ps1 | iex
+$env:IMPRINT_CHANNEL = "dev"; irm https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.ps1 | iex
 
 # Or download and pass args directly
-irm https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.ps1 -OutFile install.ps1
+irm https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.ps1 -OutFile install.ps1
 .\install.ps1 -Version v0.2.0
 .\install.ps1 -Dev
 ```

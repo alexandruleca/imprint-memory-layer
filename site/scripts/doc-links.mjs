@@ -35,7 +35,7 @@ export function rewriteDocLink(url, sourceFile) {
   if (routes.has(target)) return routes.get(target) + (match[2] ?? '');
   const path = relative(root, target).split(sep).map(encodeURIComponent).join('/');
   if (path.startsWith('..')) return url;
-  return `https://github.com/alexandruleca/imprint-memory-layer/${statSync(target).isDirectory() ? 'tree' : 'blob'}/main/${path}${match[2] ?? ''}`;
+  return `https://github.com/alexandruleca/istaryo/${statSync(target).isDirectory() ? 'tree' : 'blob'}/main/${path}${match[2] ?? ''}`;
 }
 
 function link(node, context) {

@@ -3,7 +3,7 @@
 # Sourced by prepare-image.sh, supervise.sh and install.sh; every value can be
 # overridden from the environment.
 
-REPO="${IMPRINT_VM_REPO:-alexandruleca/imprint-memory-layer}"
+REPO="${IMPRINT_VM_REPO:-alexandruleca/istaryo}"
 # Pinned by digest: Cirrus Labs publishes only `latest`.
 BASE_IMAGE="${IMPRINT_VM_BASE_IMAGE:-ghcr.io/cirruslabs/macos-tahoe-base@sha256:4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77}"
 GOLDEN_VM="${IMPRINT_VM_GOLDEN:-imprint-runner-golden}"

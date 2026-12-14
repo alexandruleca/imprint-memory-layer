@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Use this form for **product or UX** ideas. For pure questions, [Discussions](https://github.com/alexandruleca/imprint-memory-layer/discussions) is often a better fit.
+        Use this form for **product or UX** ideas. For pure questions, [Discussions](https://github.com/alexandruleca/istaryo/discussions) is often a better fit.
 
         Submitting a request does **not** obligate maintainers to implement it or respond by a deadline.
 

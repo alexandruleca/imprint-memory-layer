@@ -5,7 +5,7 @@ description: What Imprint's search shows an agent across twelve work sessions, f
 
 This evaluation replays a project's memories session by session through Imprint's own `store` and `search`, and scores what an agent would see after each session: whether the answer is on the page, whether a replaced decision outranks its replacement, whether another workspace leaks in, and what the page costs in tokens.
 It then does the same with 1,000, 10,000 and 100,000 unrelated memories in the store.
-The harness is `evals/memory` ([README](https://github.com/alexandruleca/imprint-memory-layer/tree/dev/evals/memory)); every run records its commit, dataset hash, corpus revision, model and hardware.
+The harness is `evals/memory` ([README](https://github.com/alexandruleca/istaryo/tree/dev/evals/memory)); every run records its commit, dataset hash, corpus revision, model and hardware.
 
 ## Dataset
 
@@ -40,7 +40,7 @@ Tokens use the embedding model's tokenizer. Latency is warm, serial and at the f
 
 ## Results before the changes
 
-Run `scale-v2` at c5e786de ([report](https://github.com/alexandruleca/imprint-memory-layer/tree/dev/evals/memory/reports/20261205T122513Z-scale-v2)): four sizes, 1,980 scored rows per size, no cache misses. Default view, 41 answerable questions.
+Run `scale-v2` at c5e786de ([report](https://github.com/alexandruleca/istaryo/tree/dev/evals/memory/reports/20261205T122513Z-scale-v2)): four sizes, 1,980 scored rows per size, no cache misses. Default view, 41 answerable questions.
 
 | Distractors | Hybrid nDCG@10 | Hybrid R@5 | Hybrid answer seen | Semantic nDCG@10 | Semantic answer seen | Lexical nDCG@10 |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -85,7 +85,7 @@ With any shared word allowed, no *t* up to 0.6 abstained on a single dev questio
 The registered selection chose *t* = 0.475 and *l* = 2. On test it lost no answer the old rule showed, and abstained on 2, 2, 1 and 1 of 17 in-domain questions at the four sizes, where the old rule abstained on none ([ADR 0364](../adr/0364-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md)).
 In-domain questions no memory answers still found a memory at similarity 0.38 to 0.69 (median 0.56). Similarity measures "about this project", so a cut-off shortens what such a question shows; it cannot make the store abstain.
 
-**On rendered pages.** The final run (at cde4d2fc, [report](https://github.com/alexandruleca/imprint-memory-layer/tree/dev/evals/memory/reports/20261205T130515Z-confirm-2)) had the floor and this rule as Imprint's defaults. It rendered each page with the rule and with `ungated`, the old rule, from the same ranking:
+**On rendered pages.** The final run (at cde4d2fc, [report](https://github.com/alexandruleca/istaryo/tree/dev/evals/memory/reports/20261205T130515Z-confirm-2)) had the floor and this rule as Imprint's defaults. It rendered each page with the rule and with `ungated`, the old rule, from the same ranking:
 
 | Distractors | Answer seen, both rules | No result shown: in-domain, test | No result shown: general, test | Tokens with no answer: rule / ungated | Tokens with the answer: rule / ungated |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -141,7 +141,7 @@ Hybrid ranking grew little past 10,000: 119 and 99 ms in this run, 103 and 114 m
 Between the two confirmation runs the embedding median moved by up to 50 ms (139 to 152 ms in the first), so these are one machine's numbers, not objectives.
 The `scale-v2` run's latency timed no embedding: the harness had served each query from the cache. That was fixed before the confirmation runs.
 
-**Search by stage.** A rerun of the same configuration at 93782e56 ([report](https://github.com/alexandruleca/imprint-memory-layer/tree/dev/evals/memory/reports/20261205T145800Z-stages)) timed the ranking's stages apart, in milliseconds:
+**Search by stage.** A rerun of the same configuration at 93782e56 ([report](https://github.com/alexandruleca/istaryo/tree/dev/evals/memory/reports/20261205T145800Z-stages)) timed the ranking's stages apart, in milliseconds:
 
 - **Store** is Qdrant's vector query, the lexical channel's scrolls and counts, and building rows.
 - **Fusion** is lexical scoring and rank fusion (`retrieval.fuse`).

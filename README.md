@@ -18,8 +18,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/alexandruleca/imprint-memory-layer/actions/workflows/ci.yml"><img src="https://github.com/alexandruleca/imprint-memory-layer/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/alexandruleca/imprint-memory-layer/releases/latest"><img src="https://img.shields.io/github/v/release/alexandruleca/imprint-memory-layer?sort=semver&display_name=tag" alt="Latest Release"></a>
+  <a href="https://github.com/alexandruleca/istaryo/actions/workflows/ci.yml"><img src="https://github.com/alexandruleca/istaryo/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/alexandruleca/istaryo/releases/latest"><img src="https://img.shields.io/github/v/release/alexandruleca/istaryo?sort=semver&display_name=tag" alt="Latest Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/benchmarks-auditable-6366f1" alt="Auditable benchmarks">
 </p>
@@ -90,12 +90,12 @@ The command is `istaryo`; `imprint` stays as a permanent alias of the same binar
 
 **Linux / macOS:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/alexandruleca/imprint-memory-layer/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/alexandruleca/istaryo/main/install.ps1 | iex
 ```
 
 Pin a specific version, pick the dev channel, or use prebuilt Docker images — see [docs/installation.md](docs/installation.md).
@@ -286,6 +286,6 @@ Third-party dependencies retain their own licenses — see [THIRD_PARTY_LICENSES
 Questions, feedback, or bug reports? Reach out:
 
 [![X / Twitter](https://img.shields.io/badge/X-@AlexandruLeca-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/AlexandruLeca)
-[![GitHub Issues](https://img.shields.io/badge/GitHub-Issues-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/alexandruleca/imprint-memory-layer/issues)
+[![GitHub Issues](https://img.shields.io/badge/GitHub-Issues-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/alexandruleca/istaryo/issues)
 
 Engineering documentation: [documentation index](docs/README.md), [architecture](docs/architecture.md), [integration strategy](docs/integrations.md), [platform validation](docs/platform-validation.md), and [architecture decisions](docs/adr/README.md).
