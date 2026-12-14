@@ -173,6 +173,6 @@ func setupCommandLinks(bin string) {
 	case state == aliasPresent:
 		output.Skip(CommandName + " command in " + dir)
 	case state == aliasForeign:
-		output.Warn("Left " + alias + " as it is: it does not run Imprint")
+		output.Warn("Left " + alias + " as it is: it does not run Istaryo")
 	}
 }

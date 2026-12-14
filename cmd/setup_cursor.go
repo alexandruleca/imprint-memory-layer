@@ -98,7 +98,7 @@ func SetupCursor(backend func() backendPaths) {
 		}
 	}
 
-	output.Header("═══ Imprint → Cursor setup complete ═══")
+	output.Header("═══ Istaryo → Cursor setup complete ═══")
 	venvPythonVer, _ := runner.RunCapture(bp.VenvPython, "--version")
 	if venvPythonVer != "" {
 		output.Info("Python:     " + venvPythonVer + " (" + bp.VenvPython + ")")
