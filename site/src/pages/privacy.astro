@@ -139,6 +139,7 @@ const contents = [
           <li>
             <strong>One-time sync</strong> sends the selected workspace’s memories, facts and saved sources to a device you approve through the <a href="#relay">sync relay</a>.
             The recipient keeps a copy.
+            A single transfer does not pair the devices for automatic sync; both must opt in for that.
           </li>
           <li>
             <strong>Automatic sync</strong> between paired devices can also send the workspace’s Board and Artifacts, plus device-wide core memories (including preferences), skills and personas.
@@ -163,8 +164,9 @@ const contents = [
           <li>
             <strong>Remote models.</strong> Istaryo runs models locally by default.
             You can choose Anthropic, OpenAI, Google Gemini or your own Ollama or vLLM server separately for Chat, tagging and summaries.
-            Chat can send your messages and retrieved memories to that provider.
-            Tagging and summaries send text after Istaryo redacts secrets it detects.
+            What you type into dashboard Chat goes to that provider as written; credentials typed there are not removed.
+            Memories Chat retrieves are redacted first.
+            Tagging and summaries send their prompts after Istaryo redacts secrets it detects.
             The provider’s privacy policy applies to what it receives.
           </li>
         </ul>
