@@ -4,8 +4,8 @@
 //
 // The snippet sets every Google consent signal to denied and queues
 // window.volenti.openPreferences() calls until the loader arrives. The Volenti
-// site behind this key belongs to imprintmcp.alexandruleca.com, uses Basic
-// consent mode and runs on that host, localhost, *.test and *.local only.
+// site behind this key belongs to istaryo.com, uses Basic consent mode and
+// runs on that host, localhost, *.test and *.local only.
 export const volentiLoader = 'https://gdpr.sys.cloud.alexandruleca.com/v1/avwdzx6wliubqo2bazgk/loader.js';
 
 export const volentiSnippet = `

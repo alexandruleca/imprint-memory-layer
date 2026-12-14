@@ -12,17 +12,17 @@ const steps = [
   {
     title: 'Curate',
     body: 'Copy a project, a topic or a single source into its own workspace. Your workspace keeps everything; add --dry-run to preview.',
-    cmd: 'imprint migrate --from default --to team --project billing-api --copy',
+    cmd: 'istaryo migrate --from default --to team --project billing-api --copy',
   },
   {
     title: 'Share one way',
     body: 'Send that workspace once. Leave automatic sync off so your device-wide preferences, skills and personas stay out of the transfer.',
-    cmd: 'imprint sync serve --workspace team --send-only',
+    cmd: 'istaryo sync serve --workspace team --send-only',
   },
   {
     title: 'Receive',
     body: 'Your teammate uses the code to receive a copy in the workspace they choose. Their memories stay on their device.',
-    cmd: 'imprint sync <code> --workspace from-you',
+    cmd: 'istaryo sync <code> --workspace from-you',
   },
 ];
 ---
@@ -30,7 +30,7 @@ const steps = [
 <section id="workspaces" class="section border-t border-[color:var(--color-border)]">
   <div class="wrap">
     <div class="max-w-2xl">
-      <div class="eyebrow"><Icon name="folder" size={14} /> Workspaces</div>
+      <div class="eyebrow"><Icon name="folder" size={14} /> Istaryo Core · Workspaces</div>
       <h2 class="h2">Share only the pieces you choose.</h2>
       <p class="lede">
         Keep client work, side projects and team knowledge in separate workspaces.

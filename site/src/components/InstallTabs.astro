@@ -2,9 +2,9 @@
 import Icon from './Icon.astro';
 
 const nextSteps = [
-  { cmd: 'imprint setup all', body: 'wires every MCP host it finds' },
-  { cmd: 'imprint ingest .', body: 'indexes the project you’re in' },
-  { cmd: 'imprint ui', body: 'opens the dashboard on :8420' },
+  { cmd: 'istaryo setup all', body: 'wires every MCP host it finds' },
+  { cmd: 'istaryo ingest .', body: 'indexes the project you’re in' },
+  { cmd: 'istaryo ui', body: 'opens the dashboard on :8420' },
 ];
 
 const tabs = [
@@ -30,7 +30,7 @@ const tabs = [
     id: 'relay',
     label: 'Sync relay',
     command: 'docker run -d -p 8430:8430 ghcr.io/alexandruleca/imprint-relay:latest',
-    hint: 'Self-host the stateless sync relay, then point peers at it with <code class="cmd">imprint sync serve --relay your.host</code>. Put TLS in front of it; see the <a href="/docker" class="underline underline-offset-2 hover:text-ink">Docker guide</a>.',
+    hint: 'Self-host the stateless sync relay, then point peers at it with <code class="cmd">istaryo sync serve --relay your.host</code>. Put TLS in front of it; see the <a href="/docker" class="underline underline-offset-2 hover:text-ink">Docker guide</a>.',
   },
 ];
 ---

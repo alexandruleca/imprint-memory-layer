@@ -3,36 +3,75 @@ title: Engineering documentation
 description: How Istaryo works, how to use, build and operate it, and the decisions and evidence behind it.
 ---
 
-This directory is the engineering source of truth. The documentation website reads it through `site/src/content/docs`, which is a symlink to this directory. Keep YAML front matter on new Markdown pages so the site can build them. Repository-relative documentation links remain readable on GitHub; the site maps them to Starlight routes (including custom slugs) and repository source links at build time.
+This directory is the engineering source of truth.
+The documentation website reads it through `site/src/content/docs`, which is a symlink to this directory.
+Keep YAML front matter on new Markdown pages so the site can build them.
+Repository-relative documentation links remain readable on GitHub; the site maps them to Starlight routes (including custom slugs) and repository source links at build time.
 
-## How Istaryo works
+## Start
 
-**Istaryo Imprint** is the memory engine behind search, recall, ingest, learn, snapshots and restore; later mentions on a page may say Imprint for that engine alone.
-Start with the [architecture overview](architecture.md), then the subsystems: [indexing and retrieval](indexing-retrieval.md), [verifiable source memory](source-memory.md), [chunking](chunking.md), [tagging](tagging.md), [embeddings](embeddings.md), [workspaces](workspaces.md) (including [multi-project source links and the unassigned conversation inbox](workspaces.md#associate-one-source-with-several-projects)), the [queue](queue.md), [sync](sync.md), [devices and portable project paths](devices.md), [secret redaction](redaction.md), [skills and personas](skills.md) and [the Board](tasks.md).
+[Installation](installation.md) and the [dashboard](dashboard.md).
 
-## Using it
+## Istaryo Imprint
 
-[Installation](installation.md), the [dashboard](dashboard.md), [Artifacts](artifacts.md) that agents publish for you to look at, with [Comments](artifacts.md#comments) for you and the agents and [Public links](artifacts.md#public-links) for people without Istaryo (and the [Public link channels](public-link-channels.md) behind [Presentations](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md), the [Demos](adr/0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) saved from them, and visitor Comments), [MCP tools](mcp.md), the [HTTP API](api.md), [client integrations](integrations.md), [configuration](configuration.md) and [local helper models](local-models.md). Audio files: [multilingual audio ingestion](audio-ingestion.md), with local Romanian/English transcription, timestamped source reading and queued imports. Voice: the [Echo voice companion](live-voice.md), a floating hologram with push-to-talk, optional hands-free listening, streamed local speech and the local chat model. Experimental browser capture: the [Chrome extension](browser-extension.md).
+**Istaryo Imprint** is the memory engine: search, recall, ingest, learn, snapshots and restore; later mentions on a page may say Imprint for that engine alone.
+[Browser extension](browser-extension.md) (Capture), [MCP tools](mcp.md), [indexing and retrieval](indexing-retrieval.md), [chunking](chunking.md), [source memory](source-memory.md), [tagging](tagging.md), [embeddings](embeddings.md) and [audio ingestion](audio-ingestion.md).
 
-## Building and operating
+## Istaryo Echo
 
-[Building and releases](building.md), [Docker](docker.md) (including a relay on [several instances](docker.md#several-relay-instances) that drain on shutdown), the [threat model](threat-model.md) and [nightly security scanning](security-scanning.md).
+The assistant: [Echo voice companion](live-voice.md), a floating hologram with push-to-talk, optional hands-free listening, streamed local speech and the local chat model.
 
-## Evidence and measurement
+## Istaryo Forge
 
-[Platform validation](platform-validation.md) records what was executed, on which platform, and what remains unverified. The measurements behind retrieval and model choices are in the [benchmark assessment and methodology](benchmarks.md), [local model selection](local-model-selection.md) and [context budgets and cost experiments](context-budgets.md).
+The Board, Dispatcher, agents, skills and personas.
+[Agents](agents/live.md) (Live, Needs you, Board, Features, History, Mend, Hosted Cursor), [skills and personas](skills.md), [the Board](tasks.md) and the [Dispatcher](dispatcher/roles.md) (roles, projects, clients, worktrees, landing, sessions, refine).
+
+## Istaryo Mesh
+
+Sync and sharing: [Artifacts](artifacts.md) that agents publish for you to look at,
+with [Comments](artifacts.md#comments) and [Public links](artifacts.md#public-links) for people without Istaryo
+(and the [Public link channels](public-link-channels.md) behind
+[Presentations](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md),
+the [Demos](adr/0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) saved from them, and visitor Comments),
+[sync](sync.md) and [devices and portable project paths](devices.md).
+
+## Istaryo Core
+
+The runtime and the promise "Your intelligence. Your infrastructure."
+[HTTP API](api.md), [workspaces](workspaces.md)
+(including [multi-project source links and the unassigned conversation inbox](workspaces.md#associate-one-source-with-several-projects)),
+the [queue](queue.md), [secret redaction](redaction.md), [local model selection](local-model-selection.md),
+[local helper models](local-models.md), [client integrations](integrations.md), [configuration](configuration.md),
+[Docker](docker.md) (including a relay on [several instances](docker.md#several-relay-instances) that drain on shutdown),
+[building and releases](building.md), the [threat model](threat-model.md),
+[nightly security scanning](security-scanning.md) and [CI runners](ci-runners.md).
+
+## Architecture
+
+Start with the [architecture overview](architecture.md).
+
+## Engineering
+
+[Documentation index](README.md) (this page), [benchmark assessment and methodology](benchmarks.md), [context budgets and cost experiments](context-budgets.md), [platform validation](platform-validation.md) and the [ADR index and process](adr/README.md).
+
+## Evaluation
 
 The 2026-12 evaluation scores production readiness in a [scorecard](evaluation/scorecard.md), from the [engineering baseline](evaluation/baseline.md), the [memory lifecycle evaluation](evaluation/memory-lifecycle.md) at up to 100,000 memories, an [agent pilot](evaluation/agent-pilot.md) with and without Istaryo, and [reliability under faults](evaluation/reliability.md); its [log](evaluation/log.md) records every run.
 
 ## Research and experiments
 
-Explored designs, kept because decisions cite them. They describe what was tried, not current behavior: the [voice assistant and floating avatar feasibility](voice-avatar-feasibility.md) study, the PersonaPlex memory prototype (removed, [ADR 0118](adr/0118-personaplex-prototype-removed.md)) and the [LFM2.5-Audio local voice experiment](lfm-audio-prototype.md). The voice feature that shipped is the [Echo voice companion](live-voice.md).
+Explored designs, kept because decisions cite them.
+They describe what was tried, not current behavior: the [voice assistant and floating avatar feasibility](voice-avatar-feasibility.md) study, the PersonaPlex memory prototype (removed, [ADR 0118](adr/0118-personaplex-prototype-removed.md)) and the [LFM2.5-Audio local voice experiment](lfm-audio-prototype.md).
+The voice feature that shipped is the [Echo voice companion](live-voice.md).
 
 ## Decisions and upkeep
 
-Use the [ADR index and process](adr/README.md) for significant decisions. Update the relevant operational docs and ADR index in the same pull request. An implemented decision is recorded as accepted; a proposal is not current behavior.
+Use the [ADR index and process](adr/README.md) for significant decisions.
+Update the relevant operational docs and ADR index in the same pull request.
+An implemented decision is recorded as accepted; a proposal is not current behavior.
 
-Validation results belong in the change description and, for release/platform milestones, in [platform validation](platform-validation.md). Never turn an unexecuted checklist into a passing result.
+Validation results belong in the change description and, for release/platform milestones, in [platform validation](platform-validation.md).
+Never turn an unexecuted checklist into a passing result.
 
 ## Documentation layout
 

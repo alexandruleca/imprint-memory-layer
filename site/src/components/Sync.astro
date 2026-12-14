@@ -5,13 +5,13 @@ import RelayStatus from './RelayStatus.astro';
 const steps = [
   {
     title: 'Serve',
-    body: 'Choose a workspace to share. Add --workspace team --send-only to offer a one-way copy of the team workspace. Imprint gives you a one-time code.',
-    cmd: 'imprint sync serve',
+    body: 'Choose a workspace to share. Add --workspace team --send-only to offer a one-way copy of the team workspace. Istaryo gives you a one-time code.',
+    cmd: 'istaryo sync serve',
   },
   {
     title: 'Join',
     body: 'The other device joins with the code and receives a copy by default. The example shows a two-way exchange where both sides agree to send.',
-    cmd: 'imprint sync <code>',
+    cmd: 'istaryo sync <code>',
   },
   {
     title: 'Approve',
@@ -51,7 +51,7 @@ const details = [
   <div class="absolute inset-x-0 top-0 h-[480px] bg-[radial-gradient(ellipse_50%_60%_at_80%_0%,rgba(10,10,10,0.04),transparent)] pointer-events-none" aria-hidden="true"></div>
   <div class="relative wrap">
     <div class="max-w-2xl">
-      <div class="eyebrow"><Icon name="sync" size={14} /> Sync & share</div>
+      <div class="eyebrow"><Icon name="sync" size={14} /> Istaryo Mesh · Sync & share</div>
       <h2 class="h2">Send a copy or keep devices in sync.</h2>
       <p class="lede">
         To give a teammate a copy of one workspace, leave automatic sync off.
@@ -86,10 +86,10 @@ const details = [
             <span class="font-mono">you@laptop</span>
           </div>
           <div class="term-body">
-            <div><span class="prompt">$</span> <span class="hl">imprint sync serve</span></div>
-            <div class="mt-1 text-[color:var(--color-text-dim)]">═══ Imprint Sync Server ═══</div>
+            <div><span class="prompt">$</span> <span class="hl">istaryo sync serve</span></div>
+            <div class="mt-1 text-[color:var(--color-text-dim)]">═══ Istaryo Sync Server ═══</div>
             <div class="ok">✓ Connected! Share this with the other machine:</div>
-            <div class="my-1.5 pl-4 hl">imprint sync 7f3a9c21-Ab3xY9Kq</div>
+            <div class="my-1.5 pl-4 hl">istaryo sync 7f3a9c21-Ab3xY9Kq</div>
             <div class="pl-4">This device: laptop (id: a3f2c1d4)</div>
             <div class="mt-3 text-[color:var(--color-text-dim)]">═══ Incoming Sync Request ═══</div>
             <div class="pl-4">Device:&nbsp;&nbsp; <span class="hl">sam-workstation</span></div>
@@ -106,7 +106,7 @@ const details = [
             <span class="font-mono">sam@workstation</span>
           </div>
           <div class="term-body">
-            <div><span class="prompt">$</span> <span class="hl">imprint sync 7f3a9c21-Ab3xY9Kq --two-way</span></div>
+            <div><span class="prompt">$</span> <span class="hl">istaryo sync 7f3a9c21-Ab3xY9Kq --two-way</span></div>
             <div class="ok">✓ Connected to laptop (you, linux, id a3f2c1d4)</div>
             <div class="pl-4">Send your workspace 'default' to laptop? [y/N]: <span class="hl">y</span></div>
             <div class="ok">✓ Merged remote → local</div>

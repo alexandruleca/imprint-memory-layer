@@ -3,7 +3,7 @@ import Icon from './Icon.astro';
 
 const stores = [
   { icon: 'database', title: 'Qdrant', detail: 'vectors · local daemon on 127.0.0.1:6333' },
-  { icon: 'clock', title: 'Imprint graph', detail: 'temporal facts · SQLite per workspace' },
+  { icon: 'clock', title: 'Istaryo graph', detail: 'temporal facts · SQLite per workspace' },
   { icon: 'cpu', title: 'Embeddings', detail: 'Qwen3 via llama.cpp · CPU or any GPU' },
 ] as const;
 
@@ -16,10 +16,10 @@ const optIn = [
 <section id="architecture" class="section border-t border-[color:var(--color-border)]">
   <div class="wrap">
     <div class="max-w-2xl">
-      <div class="eyebrow"><Icon name="shield" size={14} /> How it works</div>
+      <div class="eyebrow"><Icon name="shield" size={14} /> Istaryo Core · How it works</div>
       <h2 class="h2">Private by default. Shared only when you say so.</h2>
       <p class="lede">
-        Your agent talks to Imprint on your machine through MCP.
+        Your agent talks to Istaryo on your machine through MCP.
         Storage and embeddings are local.
         Chat, tagging and summaries run locally by default.
         A remote provider you choose can receive text from your memory, and your agent can send what it reads to its own provider.
@@ -46,7 +46,7 @@ const optIn = [
         <div class="card !border-accent-line !bg-accent-soft p-4 sm:p-5 flex items-center gap-4">
           <span class="icon-tile"><img src="/logo.svg" alt="" width="22" height="22" /></span>
           <div>
-            <div class="font-semibold">Imprint MCP server</div>
+            <div class="font-semibold">Istaryo MCP server</div>
             <div class="text-sm text-[color:var(--color-text-muted)]">19 tools · hooks · chunker · tagger</div>
           </div>
         </div>
@@ -84,8 +84,8 @@ const optIn = [
     </div>
 
     <p class="mt-6 text-sm text-[color:var(--color-text-dim)] max-w-3xl">
-      Uninstalling is symmetric: <code class="cmd">imprint disable</code> removes every host entry it wrote
-      and keeps your data, so <code class="cmd">imprint enable</code> brings it all back.
+      Uninstalling is symmetric: <code class="cmd">istaryo disable</code> removes every host entry it wrote
+      and keeps your data, so <code class="cmd">istaryo enable</code> brings it all back.
       <a href="/architecture" class="underline underline-offset-2 hover:text-ink">Architecture docs</a>.
     </p>
   </div>

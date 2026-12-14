@@ -6,9 +6,9 @@ import DownloadPicker from '../components/DownloadPicker.astro';
 import InstallTabs from '../components/InstallTabs.astro';
 import releases from '../data/releases.json';
 
-const title = 'Download Imprint — desktop app, installers and archives';
+const title = 'Download Istaryo — desktop app, installers and archives';
 const description =
-  'Installers for macOS (Apple silicon) and Windows and archives for Linux, each with the Imprint desktop app and CLI, a one-line install, and every previous release.';
+  'Installers for macOS (Apple silicon) and Windows and archives for Linux, each with the Istaryo desktop app and CLI, a one-line install, and every previous release.';
 
 const all = releases.releases ?? [];
 const stableOnly = all.filter((r) => !r.prerelease);
@@ -26,16 +26,16 @@ function fmtDate(iso?: string) {
   <Nav />
   <main class="max-w-6xl mx-auto px-6 py-16">
     <a href="/" class="text-sm text-[color:var(--color-text-muted)] hover:text-ink">← Back to overview</a>
-    <h1 class="mt-4 text-4xl sm:text-5xl font-extrabold tracking-tight">Download Imprint</h1>
+    <h1 class="mt-4 text-4xl sm:text-5xl font-extrabold tracking-tight">Download Istaryo</h1>
     <p class="mt-4 max-w-3xl text-[color:var(--color-text-muted)]">
-      Every installer and archive includes the Imprint desktop app, the dashboard in its own window, and the
-      <code class="cmd">imprint</code> CLI. Prefer the terminal? One command does the same, below.
+      Every installer and archive includes the Istaryo desktop app, the dashboard in its own window, and the
+      <code class="cmd">istaryo</code> CLI (<code class="cmd">imprint</code> is a permanent alias). Prefer the terminal? One command does the same, below.
     </p>
 
     <DownloadPicker className="mt-12" />
 
     <a href="/chrome-extension/" class="card p-6 mt-8 flex flex-wrap gap-4 items-center justify-between">
-      <div><h2 class="font-semibold">Imprint Capture for Chrome and Firefox <span class="text-sm font-normal text-[color:var(--color-text-dim)]">Preview</span></h2><p class="text-sm mt-1 text-[color:var(--color-text-muted)]">Save page text, selections, files, Google Docs and screenshot text to your local memory, and start a search or a meeting recording from the browser.</p></div>
+      <div><h2 class="font-semibold">Istaryo Capture for Chrome and Firefox <span class="text-sm font-normal text-[color:var(--color-text-dim)]">Preview</span></h2><p class="text-sm mt-1 text-[color:var(--color-text-muted)]">Save page text, selections, files, Google Docs and screenshot text to your local memory, and start a search or a meeting recording from the browser.</p></div>
       <span class="text-sm font-semibold">Get the extension →</span>
     </a>
 

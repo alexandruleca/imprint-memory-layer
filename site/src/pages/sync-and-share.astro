@@ -16,19 +16,19 @@ import pairedPaused from '../assets/sync/paired-paused.png';
 import forgetDialog from '../assets/sync/forget-dialog.png';
 import forgetPending from '../assets/sync/forget-pending.png';
 
-const title = 'Sync & share — Imprint MCP Memory Layer';
+const title = 'Sync & share — Istaryo MCP Memory Layer';
 const description =
-  'Send one Imprint workspace to a teammate once, or pair trusted devices for automatic sync. See what each option shares and how to stop syncing.';
+  'Send one Istaryo workspace to a teammate once, or pair trusted devices for automatic sync. See what each option shares and how to stop syncing.';
 
 // Lines from real sessions between two demo machines (alice-laptop and
 // sam-workstation) through the public relay, recorded for this page. Each
 // line is verbatim; connection chatter and progress counters are left out.
 const serveLines = [
-  ['cmd', 'imprint sync serve --workspace team --send-only --remember'],
-  ['dim', '═══ Imprint Sync Server ═══'],
+  ['cmd', 'istaryo sync serve --workspace team --send-only --remember'],
+  ['dim', '═══ Istaryo Sync Server ═══'],
   ['', '[*] Automatic pairing enabled for this workspace and direction; the other device must also opt in.'],
   ['ok', '[+] Connected! Share this with the other machine:'],
-  ['hl', '    imprint sync 85c55ac4-GoLS8V37'],
+  ['hl', '    istaryo sync 85c55ac4-GoLS8V37'],
   ['', '    This device: alice-laptop (id: ff2f7d42)'],
   ['', '    Workspace:   team'],
   ['', '    Mode:        send-only — peers can pull, pushes are refused'],
@@ -38,17 +38,17 @@ const serveLines = [
   ['', '    OS:       linux'],
   ['', '    ID:       559e885f'],
   ['hl', '    Accept? [y]es / [n]o: y'],
-  ['ok', '[+] Paired for automatic sync. Keep the dashboard or imprint sync watch running on both devices.'],
+  ['ok', '[+] Paired for automatic sync. Keep the dashboard or istaryo sync watch running on both devices.'],
   ['ok', '[+] Sending complete: 4000/4000 memories, 2/2 facts (2s)'],
 ];
 const joinLines = [
-  ['cmd', 'imprint sync 85c55ac4-GoLS8V37 --workspace handbook --remember'],
-  ['dim', '═══ Imprint Sync ═══'],
+  ['cmd', 'istaryo sync 85c55ac4-GoLS8V37 --workspace handbook --remember'],
+  ['dim', '═══ Istaryo Sync ═══'],
   ['', '[*] Workspace: handbook (new — created when data arrives)'],
   ['ok', '[+] Handshake accepted'],
   ['ok', '[+] Connected to alice-laptop (alice, linux, id ff2f7d42)'],
   ['', '[*] Plan: pull only — push skipped (this machine is receive-only)'],
-  ['ok', '[+] Paired for automatic sync. Keep the dashboard or imprint sync watch running on both devices.'],
+  ['ok', '[+] Paired for automatic sync. Keep the dashboard or istaryo sync watch running on both devices.'],
   ['ok', '[+] Receiving complete: 4000/4000 memories, 2/2 facts (2s)'],
   ['ok', '[+] Storing complete: 4000/4000 memories, 2/2 facts (2s)'],
   ['ok', '[+] Merged remote → local: 4000 new memories, 2 new facts (0 already present)'],
@@ -63,8 +63,8 @@ const steps = [
   },
   {
     n: 2, title: 'Share the code', machine: 'alice-laptop', src: serveCode,
-    body: 'Imprint prints one code. Its first half names the room on the relay; the second is a secret only the two machines use. It works once.',
-    alt: 'Waiting for a peer, with the code f5b9c62d-CYHSeQEC shown large with a copy button and the matching imprint sync command',
+    body: 'Istaryo prints one code. Its first half names the room on the relay; the second is a secret only the two machines use. It works once.',
+    alt: 'Waiting for a peer, with the code f5b9c62d-CYHSeQEC shown large with a copy button and the matching istaryo sync command',
   },
   {
     n: 3, title: 'Approve the device', machine: 'alice-laptop', src: serveApprove,
@@ -103,7 +103,7 @@ const faqs = [
   },
   {
     q: 'Do deletions sync?',
-    a: 'Memory deletions travel only over active pairings, in the direction you approved for sending. If you delete a memory on a receive-only device, the sender keeps its copy. Imprint keeps deletion records for 180 days and can refuse large deletions. A one-time sync does not carry deletions.',
+    a: 'Memory deletions travel only over active pairings, in the direction you approved for sending. If you delete a memory on a receive-only device, the sender keeps its copy. Istaryo keeps deletion records for 180 days and can refuse large deletions. A one-time sync does not carry deletions.',
   },
   {
     q: 'What if a transfer is interrupted?',
@@ -111,11 +111,11 @@ const faqs = [
   },
   {
     q: 'Can I sync without a relay?',
-    a: 'Yes: export a snapshot on one machine and import it on the other, from Sync → Snapshots or `imprint sync export` and `imprint sync import`. Or run your own relay: it is a small stateless Docker image, and several instances of it can act as one, each forwarding a connection to the instance where its room lives.',
+    a: 'Yes: export a snapshot on one machine and import it on the other, from Sync → Snapshots or `istaryo sync export` and `istaryo sync import`. Or run your own relay: it is a small stateless Docker image, and several instances of it can act as one, each forwarding a connection to the instance where its room lives.',
   },
   {
     q: 'What happens when the relay restarts?',
-    a: 'Your devices are back within seconds. A relay told to stop, for an update or a move, closes every connection with 1012 "service restart", and devices of this release reconnect within 0 to 5 seconds, at random so they do not all arrive at once; a paired sync picks up from the chunks the other device already acknowledged, while a one-time `imprint sync <code>` session has to be started again. Any other dropped connection keeps the usual wait, so a relay that keeps failing is not hammered. The relay also pings every device in a room, so one whose network changed can rejoin within about 40 seconds.',
+    a: 'Your devices are back within seconds. A relay told to stop, for an update or a move, closes every connection with 1012 "service restart", and devices of this release reconnect within 0 to 5 seconds, at random so they do not all arrive at once; a paired sync picks up from the chunks the other device already acknowledged, while a one-time `istaryo sync <code>` session has to be started again. Any other dropped connection keeps the usual wait, so a relay that keeps failing is not hammered. The relay also pings every device in a room, so one whose network changed can rejoin within about 40 seconds.',
   },
 ];
 ---
@@ -138,7 +138,7 @@ const faqs = [
             Both kinds of sync are end-to-end encrypted.
           </p>
           <div class="mt-8 flex flex-wrap gap-3">
-            <a href="/#install" class="btn btn-primary">Install Imprint <Icon name="arrowRight" size={16} /></a>
+            <a href="/#install" class="btn btn-primary">Install Istaryo <Icon name="arrowRight" size={16} /></a>
             <a href="/sync/" class="btn btn-ghost">Read the sync docs</a>
           </div>
           <p class="mt-6 text-sm text-[color:var(--color-text-dim)] max-w-xl">
@@ -175,7 +175,7 @@ const faqs = [
           <div class="eyebrow">How a session works</div>
           <h2 class="h2">One-time sync in four steps.</h2>
           <p class="lede">
-            Open Sync in the dashboard or run <code class="cmd">imprint sync</code> in the terminal.
+            Open Sync in the dashboard or run <code class="cmd">istaryo sync</code> in the terminal.
             The screenshots on this page show the real dashboard with demo data.
           </p>
         </div>
@@ -196,10 +196,10 @@ const faqs = [
           <div class="card p-6 sm:p-8 self-start">
             <h3 class="font-semibold">In the terminal</h3>
             <pre class="mt-4 overflow-x-auto rounded-xl bg-[color:var(--color-bg-elevated)] border border-[color:var(--color-border)] p-4 text-[13px] leading-relaxed font-mono"><code><span class="text-[color:var(--color-text-dim)]"># on the machine that shares</span>
-imprint sync serve --workspace team --send-only
+istaryo sync serve --workspace team --send-only
 
 <span class="text-[color:var(--color-text-dim)]"># on the other machine, with the code it prints</span>
-imprint sync f5b9c62d-CYHSeQEC --workspace from-alice</code></pre>
+istaryo sync f5b9c62d-CYHSeQEC --workspace from-alice</code></pre>
             <p class="mt-4 text-sm text-[color:var(--color-text-muted)]">
               Add <code class="cmd">--relay sync.example.com</code> to use your own relay; the code then carries
               its address.
@@ -217,7 +217,7 @@ imprint sync f5b9c62d-CYHSeQEC --workspace from-alice</code></pre>
           <p class="lede">
             The device that shares the code approves the connection and sets the limits.
             When you join, you only receive unless you choose to send.
-            If you do, Imprint shows you the other device and asks you to confirm.
+            If you do, Istaryo shows you the other device and asks you to confirm.
           </p>
           <div class="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div class="card p-5">
@@ -252,17 +252,17 @@ imprint sync f5b9c62d-CYHSeQEC --workspace from-alice</code></pre>
         <ol class="mt-10 grid grid-cols-1 gap-4 md:grid-cols-3">
           <li class="card p-5">
             <p class="text-sm font-semibold">1 · Curate</p>
-            <code class="mt-3 block cmd !whitespace-normal !text-[12.5px]">imprint migrate --from default --to team --project billing-api --copy</code>
+            <code class="mt-3 block cmd !whitespace-normal !text-[12.5px]">istaryo migrate --from default --to team --project billing-api --copy</code>
             <p class="mt-3 text-sm text-[color:var(--color-text-muted)]">Or Settings → Workspaces → Copy / move in the dashboard.</p>
           </li>
           <li class="card p-5">
             <p class="text-sm font-semibold">2 · Share one way</p>
-            <code class="mt-3 block cmd !whitespace-normal !text-[12.5px]">imprint sync serve --workspace team --send-only</code>
+            <code class="mt-3 block cmd !whitespace-normal !text-[12.5px]">istaryo sync serve --workspace team --send-only</code>
             <p class="mt-3 text-sm text-[color:var(--color-text-muted)]">Your active workspace does not change; pushes are refused.</p>
           </li>
           <li class="card p-5">
             <p class="text-sm font-semibold">3 · Receive</p>
-            <code class="mt-3 block cmd !whitespace-normal !text-[12.5px]">imprint sync &lt;code&gt; --workspace from-alice</code>
+            <code class="mt-3 block cmd !whitespace-normal !text-[12.5px]">istaryo sync &lt;code&gt; --workspace from-alice</code>
             <p class="mt-3 text-sm text-[color:var(--color-text-muted)]">Into a workspace of their own, created when the data arrives.</p>
           </li>
         </ol>
@@ -286,7 +286,7 @@ imprint sync f5b9c62d-CYHSeQEC --workspace from-alice</code></pre>
             Paired devices can sync the workspace’s Board and Artifacts as well as device-wide core memories, skills and personas.
             Recordings travel too if both devices enable recording sync.
             Turn on automatic sync on both devices or add <code class="cmd">--remember</code> to both commands.
-            With the dashboard or <code class="cmd">imprint sync watch</code> running on both, they sync about once a minute in the direction you approved.
+            With the dashboard or <code class="cmd">istaryo sync watch</code> running on both, they sync about once a minute in the direction you approved.
           </p>
         </div>
         <div class="mt-12 grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -307,11 +307,11 @@ imprint sync f5b9c62d-CYHSeQEC --workspace from-alice</code></pre>
               If the device is gone for good, you can remove the pairing on this machine alone.
             </p>
             <Shot class="mt-5" src={forgetPending} machine="alice-laptop" alt="sam-workstation marked Removal pending: revoked locally, remote removal pending until both devices reconnect" />
-            <pre class="mt-5 overflow-x-auto rounded-xl bg-[color:var(--color-bg-elevated)] border border-[color:var(--color-border)] p-4 text-[13px] leading-relaxed font-mono"><code>imprint sync peers              <span class="text-[color:var(--color-text-dim)]"># list paired devices</span>
-imprint sync watch              <span class="text-[color:var(--color-text-dim)]"># sync them without the dashboard</span>
-imprint sync disable &lt;id&gt;       <span class="text-[color:var(--color-text-dim)]"># pause; enable resumes</span>
-imprint sync forget &lt;id&gt;        <span class="text-[color:var(--color-text-dim)]"># remove on both sides</span>
-imprint sync remove &lt;id&gt;        <span class="text-[color:var(--color-text-dim)]"># this side only, now: the other device is gone</span></code></pre>
+            <pre class="mt-5 overflow-x-auto rounded-xl bg-[color:var(--color-bg-elevated)] border border-[color:var(--color-border)] p-4 text-[13px] leading-relaxed font-mono"><code>istaryo sync peers              <span class="text-[color:var(--color-text-dim)]"># list paired devices</span>
+istaryo sync watch              <span class="text-[color:var(--color-text-dim)]"># sync them without the dashboard</span>
+istaryo sync disable &lt;id&gt;       <span class="text-[color:var(--color-text-dim)]"># pause; enable resumes</span>
+istaryo sync forget &lt;id&gt;        <span class="text-[color:var(--color-text-dim)]"># remove on both sides</span>
+istaryo sync remove &lt;id&gt;        <span class="text-[color:var(--color-text-dim)]"># this side only, now: the other device is gone</span></code></pre>
           </div>
         </div>
       </div>
@@ -323,7 +323,7 @@ imprint sync remove &lt;id&gt;        <span class="text-[color:var(--color-text-
           <div class="eyebrow"><Icon name="lock" size={14} /> Privacy</div>
           <h2 class="h2">The relay carries it. It cannot read it.</h2>
           <p class="lede">
-            Imprint keeps memory and Artifacts on your devices and runs models locally by default.
+            Istaryo keeps memory and Artifacts on your devices and runs models locally by default.
             If you choose a remote model, it can receive text from your memory.
             When you sync, the relay sees your content only as ciphertext.
             Your devices agree on a key using SPAKE2 without sending the secret through the relay, then encrypt each frame with AES-256-GCM.
@@ -366,7 +366,7 @@ imprint sync remove &lt;id&gt;        <span class="text-[color:var(--color-text-
           ))}
         </div>
         <div class="mt-12 flex flex-wrap gap-3">
-          <a href="/#install" class="btn btn-primary">Install Imprint <Icon name="arrowRight" size={16} /></a>
+          <a href="/#install" class="btn btn-primary">Install Istaryo <Icon name="arrowRight" size={16} /></a>
           <a href="/sync/" class="btn btn-ghost">Sync reference</a>
         </div>
       </div>
