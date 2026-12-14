@@ -1,6 +1,6 @@
-# Contributing to Imprint
+# Contributing to Istaryo
 
-Thank you for your interest in the **Imprint Memory Layer**. This document explains how we work in this repository and what to expect when you open a pull request.
+Thank you for your interest in the **Istaryo Memory Layer**. This document explains how we work in this repository and what to expect when you open a pull request.
 
 ## Disclaimer
 
@@ -67,7 +67,7 @@ CI runs on busy self-hosted machines, Windows and macOS VMs and an arm64 runner 
 
 ### Tests inside a Dispatched session
 
-A session the Dispatcher starts ([ADR 0220](docs/adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)) runs the Python suite with its own `IMPRINT_DISPATCH_RUN` and `IMPRINT_WORKSPACE` in the environment. A test that acts as the person, or switches the active workspace, removes them inside its patched environment (`patch.dict(os.environ, …)`, then `os.environ.pop(…, None)`), as `DispatchCase` and `TasksToolTests` do. Otherwise the tasks tool takes it for a Dispatched session, the CLI refuses `imprint tasks dispatch` ([ADR 0229](docs/adr/0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md)), and the pin overrides the workspace switch. `python -m unittest discover -s tests` with both variables set must fail nothing that passes without them.
+A session the Dispatcher starts ([ADR 0220](docs/adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)) runs the Python suite with its own `IMPRINT_DISPATCH_RUN` and `IMPRINT_WORKSPACE` in the environment. A test that acts as the person, or switches the active workspace, removes them inside its patched environment (`patch.dict(os.environ, …)`, then `os.environ.pop(…, None)`), as `DispatchCase` and `TasksToolTests` do. Otherwise the tasks tool takes it for a Dispatched session, the CLI refuses `istaryo tasks dispatch` ([ADR 0229](docs/adr/0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md)), and the pin overrides the workspace switch. `python -m unittest discover -s tests` with both variables set must fail nothing that passes without them.
 
 ## Commits & releases
 
@@ -86,7 +86,7 @@ The default embedding model has **separate** upstream terms (Gemma); see the [Li
 - [GitHub Discussions](https://github.com/alexandruleca/imprint-memory-layer/discussions)
 - Maintainer on X: [@AlexandruLeca](https://x.com/AlexandruLeca) (from the README [Contact](README.md#contact) section)
 
-Thanks again for helping improve Imprint.
+Thanks again for helping improve Istaryo.
 
 ## Documentation and architecture decisions
 

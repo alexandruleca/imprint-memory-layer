@@ -1,10 +1,10 @@
 ---
 title: Workspaces & Projects
-description: Imprint workspaces isolate memory collections, SQLite graphs, and config per-context. How projects are detected from manifest files and how to switch between them.
+description: Istaryo workspaces isolate memory collections, SQLite graphs, and config per-context. How projects are detected from manifest files and how to switch between them.
 ---
 ## Project Detection
 
-When you run `imprint ingest ~/code`, it recursively finds real project roots by looking for manifest files — not just top-level directories:
+When you run `istaryo ingest ~/code`, it recursively finds real project roots by looking for manifest files — not just top-level directories:
 
 ```mermaid
 graph LR
@@ -84,15 +84,15 @@ already imported into the previous workspace. See [ADR 0100](adr/0100-explicit-w
 ### Conversations from Dispatcher worktrees
 
 A conversation recorded under `~/.imprint/worktrees/<project>/<task>` uses the Dispatcher project's name, including in review and landing worktrees or after the worktree has been removed.
-Imprint maps the folder name back to a known Board project or an approved local project mapping.
+Istaryo maps the folder name back to a known Board project or an approved local project mapping.
 It uses the folder name when neither source identifies the project and leaves ambiguous names unassigned.
 The Stop hook uses the same working-directory rule when it extracts memories from a session.
 
 To fix previously indexed worktree conversations in the active workspace, preview the project moves and apply them once the listed sources look right.
 
 ```bash
-imprint learn --repair-worktrees
-imprint learn --repair-worktrees --apply
+istaryo learn --repair-worktrees
+istaryo learn --repair-worktrees --apply
 ```
 
 The preview checks available transcripts in the configured coding-client stores and shows the source keys and their current and destination projects.
@@ -107,9 +107,9 @@ Apply uses the [source-specific placement rules](adr/0134-placement-rules-and-or
 A catch-all project such as `Desktop` can be sorted afterwards. On the dashboard's **Projects** page, pick a project, select sources on its **Sources** tab and choose **Move N to…**; **Sources** does the same for sources of one project. Use **Move or merge…** to move the whole project; moving into an existing project merges into it. Either way you review what moves before confirming. From the CLI:
 
 ```bash
-imprint move Desktop branding --source "Desktop/Naming Questionnaire.pdf"           # preview
-imprint move Desktop branding --source "Desktop/Naming Questionnaire.pdf" --apply
-imprint move imprint-memory-layer imprint --apply                                   # merge a whole project
+istaryo move Desktop branding --source "Desktop/Naming Questionnaire.pdf"           # preview
+istaryo move Desktop branding --source "Desktop/Naming Questionnaire.pdf" --apply
+istaryo move imprint-memory-layer imprint --apply                                   # merge a whole project
 ```
 
 The project a memory's writer named (ingestion from the folder, learning from the conversation's directory, an agent from its argument) is its *origin project*. A move records a rule in this workspace's policy: the origin project, or one of its sources, goes to the target. Every write applies these rules, so refresh, learning and sync keep moved memories where you put them. Merging a whole project also sends memories saved later under its old name to the target.
@@ -124,7 +124,7 @@ Moves preview by default, share the ingestion lock, and apply only to the worksp
 ## Workspaces
 
 Workspaces provide separate memory environments. Each workspace gets its own Qdrant collection, SQLite knowledge graph, [Board](tasks.md) of Tasks, and change log (`wal.jsonl`, which records writes and is never replayed) on the same Qdrant server.
-Workspaces separate storage, not access: an agent connected to Imprint can name any workspace on a call, so they keep projects apart rather than keeping secrets from agents.
+Workspaces separate storage, not access: an agent connected to Istaryo can name any workspace on a call, so they keep projects apart rather than keeping secrets from agents.
 
 ```mermaid
 graph LR
@@ -155,24 +155,24 @@ graph LR
 
 ```bash
 # List workspaces
-imprint workspace
+istaryo workspace
 #   default (active)
 
 # Create and switch to a new workspace
-imprint workspace switch research
+istaryo workspace switch research
 #   [+] created and switched to workspace: research
 
 # Ingest into the active workspace — data goes to `memories_research` collection
-imprint ingest ~/code/research-project
+istaryo ingest ~/code/research-project
 
 # Switch back
-imprint workspace switch default
+istaryo workspace switch default
 
 # Delete a workspace (must not be active)
-imprint workspace delete research
+istaryo workspace delete research
 
 # Make the project in this directory use a workspace (see "Workspace per project")
-imprint workspace use research
+istaryo workspace use research
 ```
 
 In the dashboard, the workspace menu at the top right of every page shows the active workspace, switches to another one (the dashboard reloads) and creates one. **Manage workspaces** in that menu lists every workspace with its roots and lets you create, switch, edit roots, wipe, copy/move memories and delete. Deleting requires typing the workspace name and is unavailable for `default` and for the active workspace.
@@ -189,9 +189,9 @@ In the dashboard, the workspace menu at the top right of every page shows the ac
 **Wipe behavior:**
 
 ```bash
-imprint wipe                       # wipe active workspace only (via API — no server restart)
-imprint wipe --workspace research  # wipe a specific workspace
-imprint wipe --all                 # stop Qdrant, delete all data, restart fresh
+istaryo wipe                       # wipe active workspace only (via API — no server restart)
+istaryo wipe --workspace research  # wipe a specific workspace
+istaryo wipe --all                 # stop Qdrant, delete all data, restart fresh
 ```
 
 `workspace switch` and the dashboard menu set the *active* workspace, stored in `data/workspace.json`. Agent sessions and directory commands follow the project they run in instead, when the project has one; see [Workspace per project](#workspace-per-project). Each MCP process pins its workspace at startup, so another window's `workspace switch` cannot redirect it. CLI ingestion captures its workspace before waiting/queueing.
@@ -204,32 +204,32 @@ A project chooses its workspace with a file in the project, `.imprint/workspace.
 {"workspace": "client-acme"}
 ```
 
-Your device decides whether to honour it: the file counts only when the directory that holds it is inside an [approved root](#approved-roots-and-sharing) of the workspace it names. A cloned repository can therefore propose a workspace but never move your sessions into one, such as a client's, on its own. Imprint writes the file and leaves git alone; committing it, or ignoring it, is your choice.
+Your device decides whether to honour it: the file counts only when the directory that holds it is inside an [approved root](#approved-roots-and-sharing) of the workspace it names. A cloned repository can therefore propose a workspace but never move your sessions into one, such as a client's, on its own. Istaryo writes the file and leaves git alone; committing it, or ignoring it, is your choice.
 
 ### Assign a project
 
 ```bash
 cd ~/code/acme-web
-imprint workspace use client-acme     # create if new, approve the project folder, write the file
-imprint workspace use                 # on a terminal: pick from a list or name a new workspace
-imprint workspace use client-acme --allow-overlap   # when another workspace's roots cover the folder
+istaryo workspace use client-acme     # create if new, approve the project folder, write the file
+istaryo workspace use                 # on a terminal: pick from a list or name a new workspace
+istaryo workspace use client-acme --allow-overlap   # when another workspace's roots cover the folder
 ```
 
-The file goes in the project folder: the nearest folder, from the current directory up, that holds a `.imprint/workspace.json` or is a git repository's root, else the current directory. A `.git` directory without `HEAD`, which git itself passes over, makes no repository root ([ADR 0263](adr/0263-a-git-entry-git-passes-over-makes-no-repository.md)). A home directory or a filesystem root is refused, since a file there would assign everything beneath it. `imprint workspace use` changes neither the active workspace nor any running session; sessions started in the project afterwards use it.
+The file goes in the project folder: the nearest folder, from the current directory up, that holds a `.imprint/workspace.json` or is a git repository's root, else the current directory. A `.git` directory without `HEAD`, which git itself passes over, makes no repository root ([ADR 0263](adr/0263-a-git-entry-git-passes-over-makes-no-repository.md)). A home directory or a filesystem root is refused, since a file there would assign everything beneath it. `istaryo workspace use` changes neither the active workspace nor any running session; sessions started in the project afterwards use it.
 
-Agents ask through the `use_workspace` MCP tool. When a session starts in a project no workspace is assigned to, or whose file names a workspace this device has not approved, the session-start hook (Claude Code, Codex, GitHub Copilot) and the first Imprint tool result tell the agent to ask you once: pick an existing workspace, confirm the proposed one or name a new one. The agent then calls `use_workspace` with your answer.
+Agents ask through the `use_workspace` MCP tool. When a session starts in a project no workspace is assigned to, or whose file names a workspace this device has not approved, the session-start hook (Claude Code, Codex, GitHub Copilot) and the first Istaryo tool result tell the agent to ask you once: pick an existing workspace, confirm the proposed one or name a new one. The agent then calls `use_workspace` with your answer.
 
 When a root of that workspace already contains the project folder, this device approved it before, so `use_workspace` writes the file and switches the running session without a restart.
 Otherwise approving the folder is yours, not the agent's ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)).
 The tool creates the workspace if it is new, adds no root and writes no file, and puts a request on the dashboard's **Needs you** list (Home, the Board and the Agents page's Needs-you tab), then tells the agent so.
-**Approve** there does what `imprint workspace use` does in the folder; it reads **Approve and share** when other workspaces' roots cover the folder, and approving confirms that sharing.
+**Approve** there does what `istaryo workspace use` does in the folder; it reads **Approve and share** when other workspaces' roots cover the folder, and approving confirms that sharing.
 **Decline**, or dismissing the entry, forgets the request and changes nothing.
-Running `imprint workspace use <name>` in the folder approves it too and clears the request.
+Running `istaryo workspace use <name>` in the folder approves it too and clears the request.
 Once you approve, the agent calls `use_workspace` again to switch its session; meanwhile it passes `workspace` on calls meant for that workspace.
 Until then the session keeps its default, so nothing breaks.
 Requests stay on this device, in `data/workspace-policy.sqlite3`, and are never synced.
 Approve refuses when the folder's path now leads somewhere else than when the agent asked, for example after a link took its name.
-The terminal is your path: `imprint workspace use`, `imprint workspace roots add` and `imprint ingest` approve at once, and an agent that can run shell commands can run them too, as it can any other command.
+The terminal is your path: `istaryo workspace use`, `istaryo workspace roots add` and `istaryo ingest` approve at once, and an agent that can run shell commands can run them too, as it can any other command.
 
 ### Which workspace a directory uses
 
@@ -241,18 +241,18 @@ Every consumer asks the same question, in this order:
 4. The workspace whose approved root containing the directory is the most specific. When roots of several workspaces tie, nothing is assigned and agents ask.
 5. The default: the active workspace for CLI commands; for agent sessions the `workspace.unassigned` setting, which follows the active workspace unless you set it.
 
-`imprint ingest` and `imprint refresh` resolve the directory they index and print the result, for example `Workspace: client-acme (project file …/.imprint/workspace.json)`. `learn`, `move`, `purge` and the roots commands keep the active workspace or `--workspace`. Dashboard jobs carry the dashboard's workspace, as before.
+`istaryo ingest` and `istaryo refresh` resolve the directory they index and print the result, for example `Workspace: client-acme (project file …/.imprint/workspace.json)`. `learn`, `move`, `purge` and the roots commands keep the active workspace or `--workspace`. Dashboard jobs carry the dashboard's workspace, as before.
 
-A session has a project folder only inside a git repository or under a `.imprint/workspace.json`. Elsewhere, including a plain folder, your home directory, an application's own folder or `/`, the session uses the default and is not asked; run `imprint workspace use` in a plain folder to make it a project.
+A session has a project folder only inside a git repository or under a `.imprint/workspace.json`. Elsewhere, including a plain folder, your home directory, an application's own folder or `/`, the session uses the default and is not asked; run `istaryo workspace use` in a plain folder to make it a project.
 
 ### Desktop apps
 
-Claude Desktop starts one Imprint server for the whole app, with no project folder, and every chat shares it; the server cannot tell chats apart. Its chats use **Settings → Workspace selection → Unassigned** (`workspace.unassigned`), the default for every session outside an assigned project. To use another workspace in one chat, name it: the agent passes `workspace` on every Imprint call for the rest of that conversation. `use_workspace` there creates the workspace if needed but does not switch the shared server, which would move the other chats too.
+Claude Desktop starts one Istaryo server for the whole app, with no project folder, and every chat shares it; the server cannot tell chats apart. Its chats use **Settings → Workspace selection → Unassigned** (`workspace.unassigned`), the default for every session outside an assigned project. To use another workspace in one chat, name it: the agent passes `workspace` on every Istaryo call for the rest of that conversation. `use_workspace` there creates the workspace if needed but does not switch the shared server, which would move the other chats too.
 
 The closest thing to a project file is a Project's instructions: in a Claude or ChatGPT Project, add a line such as
 
 ```text
-Use Imprint workspace `client-acme` for every Imprint call.
+Use Istaryo workspace `client-acme` for every Istaryo call.
 ```
 
 Every chat in that Project then passes the workspace. ChatGPT Desktop runs local MCP servers through the Codex configuration it shares; a Codex thread with a project folder follows that folder like any coding session.
@@ -261,55 +261,55 @@ Which clients start their server in your project folder is listed in [ADR 0072](
 
 ## Copy, move and share a workspace
 
-`imprint migrate` transfers memories between workspaces by project, topic or exact source, keeping their vectors, so both workspaces need the same embedding profile. It moves by default. `--copy` leaves the source untouched, which is how you curate a workspace to share without taking anything out of your own:
+`istaryo migrate` transfers memories between workspaces by project, topic or exact source, keeping their vectors, so both workspaces need the same embedding profile. It moves by default. `--copy` leaves the source untouched, which is how you curate a workspace to share without taking anything out of your own:
 
 ```bash
-imprint migrate --from default --to team --project payments-api --copy --dry-run
-imprint migrate --from default --to team --project payments-api --copy
-imprint migrate --from default --to team --topic auth --copy
+istaryo migrate --from default --to team --project payments-api --copy --dry-run
+istaryo migrate --from default --to team --project payments-api --copy
+istaryo migrate --from default --to team --topic auth --copy
 ```
 
 A real run registers a new target workspace without switching to it; a dry run changes nothing, not even the target. Project and source transfers also copy the knowledge-graph facts about the transferred memories' sources, including files moved into the project from another one (topic transfers copy none); facts are never removed from the source and facts the target already holds are skipped, so re-running a copy refreshes the curated workspace without duplicates. A copy does not delete: memories you later remove from the source stay in the target until you remove them there. The dashboard's **Copy / move memories…** dialog (workspace menu → **Manage workspaces**, or **Settings → Workspaces**) offers the same choice and defaults to **Copy**.
 
-Live sync works on one workspace, end-to-end encrypted, and never switches the active one. `imprint sync serve --workspace team --send-only` shares only `team`, read-only, and prints a share code; the joining machine runs `imprint sync <code>` and picks its own destination with `--workspace` (created when the data arrives). Joining only receives unless it adds `--two-way` or `--send-only`, and then it is shown the serving device and asked before anything is sent. See [sync](sync.md#share-part-of-your-memory) and [ADR 0016](adr/0016-sync-direction-and-workspace-sharing.md).
+Live sync works on one workspace, end-to-end encrypted, and never switches the active one. `istaryo sync serve --workspace team --send-only` shares only `team`, read-only, and prints a share code; the joining machine runs `istaryo sync <code>` and picks its own destination with `--workspace` (created when the data arrives). Joining only receives unless it adds `--two-way` or `--send-only`, and then it is shown the serving device and asked before anything is sent. See [sync](sync.md#share-part-of-your-memory) and [ADR 0016](adr/0016-sync-direction-and-workspace-sharing.md).
 
 ## Approved roots and sharing
 
 The first ingest binds a directory (a single file binds its parent): in a terminal, or from the dashboard. A queued or scheduled job the person did not start there gives no workspace its first root ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)). Later ingest/refresh targets must stay inside approved roots. Additional roots require explicit approval:
 
 ```bash
-imprint workspace roots
-imprint workspace roots add /code/my-project --workspace research
-imprint workspace roots add /code/shared --workspace research --allow-overlap
-imprint workspace roots remove /code/my-project --workspace research
+istaryo workspace roots
+istaryo workspace roots add /code/my-project --workspace research
+istaryo workspace roots add /code/shared --workspace research --allow-overlap
+istaryo workspace roots remove /code/my-project --workspace research
 ```
 
-Roots resolve symlinks and use path-component boundaries. An overlap error identifies the other workspaces; `--allow-overlap` explicitly confirms sharing. The dashboard offers the same action with confirmation under **Sources → Roots** for the active workspace, and under **Manage workspaces → Edit** for any workspace; like its other writes for you, it needs the dashboard opened from the desktop app or `imprint ui open` ([ADR 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)). Removing a root retains indexed data. Policy is stored separately in `data/workspace-policy.sqlite3`.
+Roots resolve symlinks and use path-component boundaries. An overlap error identifies the other workspaces; `--allow-overlap` explicitly confirms sharing. The dashboard offers the same action with confirmation under **Sources → Roots** for the active workspace, and under **Manage workspaces → Edit** for any workspace; like its other writes for you, it needs the dashboard opened from the desktop app or `istaryo ui open` ([ADR 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)). Removing a root retains indexed data. Policy is stored separately in `data/workspace-policy.sqlite3`.
 
 An ingest or refresh started from the dashboard (quick actions, Commands) that the roots would refuse is checked before it is queued. Instead of a job that fails later, the dashboard asks whether to approve the folder as a root of the active workspace and names any other workspace that already has it, so approving confirms that sharing. Once approved, the job is submitted again. Declining queues nothing.
 
-**Pick folder** browses the machine the Imprint service runs on, with breadcrumbs in that machine's path syntax. On a Windows installation it lists each WSL distribution as a root (for example **WSL Ubuntu** at `\\wsl.localhost\Ubuntu\`), so Linux folders can be picked and approved. These are the same `\\wsl.localhost\<distro>\…` paths that WSL clients connected to the Windows runtime use (ADR 0026). A root typed as `\\wsl$\<distro>\…` is a different path for the comparison and does not cover them. Linux-style paths such as `/home/me` are not guessed on Windows.
+**Pick folder** browses the machine the Istaryo service runs on, with breadcrumbs in that machine's path syntax. On a Windows installation it lists each WSL distribution as a root (for example **WSL Ubuntu** at `\\wsl.localhost\Ubuntu\`), so Linux folders can be picked and approved. These are the same `\\wsl.localhost\<distro>\…` paths that WSL clients connected to the Windows runtime use (ADR 0026). A root typed as `\\wsl$\<distro>\…` is a different path for the comparison and does not cover them. Linux-style paths such as `/home/me` are not guessed on Windows.
 
 Existing data is retained; old provenance does not automatically establish ownership. Approve intended roots and purge mistakes. Inline/URL content and deliberate migrations use the selected workspace directly.
 
 ### Learning needs no root
 
-`imprint learn` reads the stores of the clients Imprint is integrated with, so it needs no approved root. These are Claude Code's transcripts and auto-memory files, Codex's sessions, Cursor's agent conversations, GitHub Copilot's sessions and Cline's sessions on this computer, the same from every client profile registered in WSL, and the Downloads folders where desktop exports land. Roots, and project files this device approved, decide which workspace each conversation belongs to. A working directory under an approved `.imprint/workspace.json` belongs to the workspace it names; any other belongs to every workspace whose roots contain it, or to none. A conversation is learned when every working directory it recorded belongs to this workspace or to none. Claude Code records a working directory with each entry, Codex records one per session and turn, and Copilot records one when a session starts, resumes or changes context. Cursor records none; its conversation folder's name counts as the working directory when exactly one existing directory has that name. Cline records a session's working directory and workspace root in the session's manifest. A WSL conversation's directories are compared in the `\\wsl.localhost\<distro>\…` and drive-path form the WSL bridge uses. Conversations about another workspace's projects stay there, and conversations with no recorded working directory are skipped. Auto-memory files and the Stop hook follow the same rule; the Stop hook learns in the session's workspace ([Workspace per project](#workspace-per-project)). Desktop exports are tracked per workspace. Extra export folders passed with `--path` must be inside approved roots. See [ADR 0034](adr/0034-learn-from-client-stores-by-conversation-ownership.md), [ADR 0072](adr/0072-projects-name-their-workspace-and-each-device-approves-it.md), [ADR 0037](adr/0037-learn-every-integrated-client-store.md), [ADR 0052](adr/0052-learn-cursor-conversations-from-their-folder-names.md), [ADR 0056](adr/0056-learn-cline-sessions-from-their-manifests.md) and [ADR 0057](adr/0057-copilot-home-as-store-config-and-hook-root.md).
+`istaryo learn` reads the stores of the clients Istaryo is integrated with, so it needs no approved root. These are Claude Code's transcripts and auto-memory files, Codex's sessions, Cursor's agent conversations, GitHub Copilot's sessions and Cline's sessions on this computer, the same from every client profile registered in WSL, and the Downloads folders where desktop exports land. Roots, and project files this device approved, decide which workspace each conversation belongs to. A working directory under an approved `.imprint/workspace.json` belongs to the workspace it names; any other belongs to every workspace whose roots contain it, or to none. A conversation is learned when every working directory it recorded belongs to this workspace or to none. Claude Code records a working directory with each entry, Codex records one per session and turn, and Copilot records one when a session starts, resumes or changes context. Cursor records none; its conversation folder's name counts as the working directory when exactly one existing directory has that name. Cline records a session's working directory and workspace root in the session's manifest. A WSL conversation's directories are compared in the `\\wsl.localhost\<distro>\…` and drive-path form the WSL bridge uses. Conversations about another workspace's projects stay there, and conversations with no recorded working directory are skipped. Auto-memory files and the Stop hook follow the same rule; the Stop hook learns in the session's workspace ([Workspace per project](#workspace-per-project)). Desktop exports are tracked per workspace. Extra export folders passed with `--path` must be inside approved roots. See [ADR 0034](adr/0034-learn-from-client-stores-by-conversation-ownership.md), [ADR 0072](adr/0072-projects-name-their-workspace-and-each-device-approves-it.md), [ADR 0037](adr/0037-learn-every-integrated-client-store.md), [ADR 0052](adr/0052-learn-cursor-conversations-from-their-folder-names.md), [ADR 0056](adr/0056-learn-cline-sessions-from-their-manifests.md) and [ADR 0057](adr/0057-copilot-home-as-store-config-and-hook-root.md).
 
 ## Purge mistaken files or directories
 
 Preview the scope/count, then apply to the same workspace:
 
 ```bash
-imprint purge /code/wrong-project --workspace research
-imprint purge /code/wrong-project --workspace research --apply
+istaryo purge /code/wrong-project --workspace research
+istaryo purge /code/wrong-project --workspace research --apply
 # Use --recursive for a deleted directory whose type cannot be detected.
-imprint purge /code/deleted --recursive --workspace research --apply
+istaryo purge /code/deleted --recursive --workspace research --apply
 # Logical source keys also work for legacy or foreign-machine provenance.
-imprint purge project/private-dir --source --recursive --workspace research
-imprint purge project/private-dir --source --recursive --workspace research --apply
-imprint workspace exclusions --workspace research
-imprint workspace exclusions restore project/private-dir --source --workspace research
+istaryo purge project/private-dir --source --recursive --workspace research
+istaryo purge project/private-dir --source --recursive --workspace research --apply
+istaryo workspace exclusions --workspace research
+istaryo workspace exclusions restore project/private-dir --source --workspace research
 ```
 
 Purge removes indexed chunks and source-linked graph facts from that workspace. Original files and other workspaces stay intact. Directory matching preserves similarly named siblings. Apply records an exclusion so refresh and sync/import cannot silently restore those sources. **Allow re-ingestion** on the dashboard's **Sources → Excluded**, or `workspace exclusions restore`, removes that exact exclusion; reindex afterward.
@@ -318,4 +318,4 @@ The Sources panel supports path/source selection, recursion, count/sample previe
 
 ## Device-aware project paths
 
-Shared conversation/project memories remain available on every device. `imprint workspace map <project> <local-directory>` maps portable project-relative references to this device’s approved checkout; file ingestion sets the map automatically. Original paths stay labelled as references, and foreign paths are never pruned by probing this machine. See [devices and portable project paths](devices.md).
+Shared conversation/project memories remain available on every device. `istaryo workspace map <project> <local-directory>` maps portable project-relative references to this device’s approved checkout; file ingestion sets the map automatically. Original paths stay labelled as references, and foreign paths are never pruned by probing this machine. See [devices and portable project paths](devices.md).

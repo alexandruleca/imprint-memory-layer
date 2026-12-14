@@ -5,7 +5,7 @@ description: Implemented MCP output controls, measured overhead and proposed nex
 
 ## Where cost comes from
 
-Imprint search embeds and ranks locally; it does not call a paid LLM. Automatic
+Istaryo search embeds and ranks locally; it does not call a paid LLM. Automatic
 sync exports existing vectors and hashes snapshots, without generating tokens
 or re-embedding. The connected coding agent still pays its own context and
 generation costs. Extra tool schemas, repeated evidence, broad workspace

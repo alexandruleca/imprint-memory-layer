@@ -1,6 +1,6 @@
 ---
 title: Chrome and Firefox capture extension (WIP)
-description: Connect to local Imprint, choose a workspace, and capture pages and files, start meetings, and search Imprint from Chrome or Firefox.
+description: Connect to local Istaryo, choose a workspace, and capture pages and files, start meetings, and search Istaryo from Chrome or Firefox.
 ---
 
 ## Status and scope
@@ -10,7 +10,7 @@ and is published as [Istaryo Capture in the Chrome Web Store](https://chromewebs
 which every stable release updates ([ADR 0202](adr/0202-stable-releases-submit-the-extension-to-the-chrome-web-store.md)).
 GitHub releases also carry it as `imprint-chrome-extension.zip` to load by hand. The same
 source is built as a Firefox add-on ([Firefox](#firefox) below). No cloud capture service or Gmail OAuth client
-is required. The popup connects automatically to the local Imprint HTTP API and lists existing
+is required. The popup connects automatically to the local Istaryo HTTP API and lists existing
 workspaces. Choose a destination and preview what you want to save.
 
 The popup names the current tab's kind (web page, PDF, Google Doc or Sheet,
@@ -22,12 +22,12 @@ workspace and project next to **Save to Istaryo** (Ctrl+Enter; Esc goes back). T
 
 **Page text** and **Selection** save editable snapshots of readable text already
 rendered in the tab, including on signed-in pages. **Link** queues a fresh fetch
-by Imprint, which has no access to your browser session and fetches only the
+by Istaryo, which has no access to your browser session and fetches only the
 submitted page without crawling links. After saving, a card shows the capture's
 title and its queued, indexing, indexed or failed status, with **View** (search
 for it in the dashboard) or **Open queue**; accepted jobs continue after the
 popup closes. Reopening the popup checks the last submitted job for a day, and
-the card can be dismissed. If Imprint is not running, the popup says so and
+the card can be dismissed. If Istaryo is not running, the popup says so and
 connects again by itself once it starts.
 
 ### Files, Google Workspace and OCR
@@ -41,7 +41,7 @@ connects again by itself once it starts.
   local PDFs, attachments behind a restricted viewer, or a Google export if the
   direct export is unavailable. Supported files are PDF, DOCX, XLSX, PPTX, TXT,
   Markdown, CSV, TSV, PNG, JPEG, WebP, GIF, BMP and TIFF. The file limit is the
-  smaller of 25 MiB and Imprint's `ingest.max_doc_size_mb`.
+  smaller of 25 MiB and Istaryo's `ingest.max_doc_size_mb`.
 - **Screenshot text** reads a screenshot with local text recognition. **Visible**
   captures the current viewport. **Full page** scrolls the tab one screen at a
   time, about two screens a second, and stitches them into one image: fixed
@@ -49,9 +49,9 @@ connects again by itself once it starts.
   returns to where it was. A page that scrolls inside a panel, such as Gmail,
   gives its visible area, and a very long page is cut at 32,000 px
   ([ADR 0191](adr/0191-chrome-full-page-screenshots-are-stitched-in-the-popup.md)).
-  Imprint reads images taller than 2,000 px in overlapping bands, so long
+  Istaryo reads images taller than 2,000 px in overlapping bands, so long
   captures stay legible ([ADR 0190](adr/0190-ocr-reads-tall-images-in-bands.md)).
-  Image uploads and PDFs with little or no text also use Imprint's existing OCR
+  Image uploads and PDFs with little or no text also use Istaryo's existing OCR
   pipeline when it is enabled. For all pages of a scanned PDF, upload the PDF itself.
 
 Chrome can withhold direct access to its built-in PDF viewer, and sites can
@@ -72,11 +72,11 @@ does not read the browser's downloads folder on its own.
 
 ## Download and install
 
-The [Chrome extension page](https://imprintmcp.alexandruleca.com/chrome-extension/)
+The [Chrome extension page](https://istaryo.com/chrome-extension/)
 links to the newest published stable release containing the extension ZIP. A
 newer desktop release without that asset does not break the previous download.
 
-1. Install and start Imprint, and keep it up to date. Older backends without
+1. Install and start Istaryo, and keep it up to date. Older backends without
    `/api/browser/local/status` need an update; development setup is below.
 2. Open [Istaryo Capture in the Chrome Web Store](https://chromewebstore.google.com/detail/imprint-capture/ammleledmkghliflljeapomaaccnhmme)
    and choose **Add to Chrome**. Chrome installs each new version by itself.
@@ -85,7 +85,7 @@ newer desktop release without that asset does not break the previous download.
    permanent folder, open `chrome://extensions`, enable **Developer mode**, choose
    **Load unpacked**, and select the extracted `imprint-chrome-extension` folder
    containing `manifest.json`. This copy does not update itself.
-4. Open the popup and choose a workspace. Use **Settings** only if Imprint runs
+4. Open the popup and choose a workspace. Use **Settings** only if Istaryo runs
    on a port other than 8420. Settings also links to Chrome's shortcuts page,
    where you can give Capture a keyboard shortcut.
 
@@ -113,7 +113,7 @@ It behaves as described above; the differences are where the browser differs.
 
 - **Install.** Stable releases go to the add-on's addons.mozilla.org listing, and Firefox
   updates copies installed from it ([ADR 0207](adr/0207-the-firefox-add-on-is-listed-on-addons-mozilla-org-again.md)).
-  The [extension page](https://imprintmcp.alexandruleca.com/chrome-extension/)'s
+  The [extension page](https://istaryo.com/chrome-extension/)'s
   **Add to Firefox** button opens the listing once Mozilla has approved a listed version.
   Until then the button reads **Firefox add-on** and downloads v0.60.0's
   `imprint-firefox-extension.xpi`, the last release signed as an unlisted add-on: open it
@@ -127,7 +127,7 @@ It behaves as described above; the differences are where the browser differs.
   `xpinstall.signatures.required` set to `false` in `about:config`.
 - **Shortcut.** **Set a shortcut** in the add-on's settings opens Firefox's
   **Manage Extension Shortcuts**.
-- **Connection.** Firefox gives the add-on a random ID for each installation; Imprint
+- **Connection.** Firefox gives the add-on a random ID for each installation; Istaryo
   checks requests against it ([ADR 0192](adr/0192-the-capture-api-accepts-firefox-extension-origins.md)).
   Reinstalling starts a new ID, so the popup forgets the previous installation's last capture.
 
@@ -177,7 +177,7 @@ The add-on and item keep their IDs, so installed copies update in place.
 
 ## Install from this checkout
 
-1. Use this branch's backend and an interpreter with Imprint's base requirements.
+1. Use this branch's backend and an interpreter with Istaryo's base requirements.
    From the repository root, run `make dashboard-build`, then
    `python -m imprint.api --no-browser`. Default address:
    `http://127.0.0.1:8420`. If that port is taken, use `--port 8421` and enter
@@ -227,7 +227,7 @@ without another upload. They are then deleted and their pages zeroed
 ([ADR 0189](adr/0189-captured-files-are-kept-only-while-a-job-can-use-them.md)).
 They do not appear in job status, logs or command arguments. Browser job status excludes raw payloads; the
 local dashboard still has its normal queue access. These captures inherit the
-selected workspace's sync settings and Imprint's model/tagger configuration;
+selected workspace's sync settings and Istaryo's model/tagger configuration;
 an explicitly configured remote provider may receive content through existing
 processing. Local browser transport does not override those settings.
 
@@ -243,9 +243,9 @@ even below the file chunker's 100-character minimum. Browser-supplied provenance
 is not verified source authenticity.
 `source_type=browser` keeps these snapshots out of URL auto-refresh.
 
-Use Imprint's existing source purge workflow to remove indexed captures.
+Use Istaryo's existing source purge workflow to remove indexed captures.
 
-The [privacy policy](https://imprintmcp.alexandruleca.com/privacy/#extension) states the same boundaries for users and for the Chrome Web Store and addons.mozilla.org reviews: what each action reads, that captures go only to the loopback backend, and what the extension keeps in `chrome.storage.local`. Update it with any change to permissions, network destinations or stored settings.
+The [privacy policy](https://istaryo.com/privacy/#extension) states the same boundaries for users and for the Chrome Web Store and addons.mozilla.org reviews: what each action reads, that captures go only to the loopback backend, and what the extension keeps in `chrome.storage.local`. Update it with any change to permissions, network destinations or stored settings.
 
 ## Coming soon and validation
 

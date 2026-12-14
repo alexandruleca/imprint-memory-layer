@@ -9,9 +9,9 @@ path and choose **Run**. It runs in the existing queue with progress and Cancel.
 The file must be inside an approved workspace root, as for documents.
 
 ```bash
-imprint ingest /path/to/meeting.m4a
-imprint ingest /path/to/recordings
-imprint refresh /path/to/recordings
+istaryo ingest /path/to/meeting.m4a
+istaryo ingest /path/to/recordings
+istaryo refresh /path/to/recordings
 ```
 
 Supported audio extensions are WAV, MP3, M4A, AAC, FLAC, OGG, Opus, AIFF/AIF and
@@ -31,7 +31,7 @@ about as long as the audio, roughly twice Turbo's time
 little less accurate. The lighter **Small** model downloads approximately
 **464 MiB**, with lower observed accuracy on the Romanian smoke fixture. Opening the dashboard/settings never
 starts a download; using an uncached audio file does. Weights are shared across
-workspaces and stored under `models/` in the Imprint data directory. Recordings
+workspaces and stored under `models/` in the Istaryo data directory. Recordings
 and decoded PCM are never copied into that model cache.
 
 All three are multilingual Whisper models, run locally on CPU with int8
@@ -39,7 +39,7 @@ inference. PyAV's wheels include the decoder libraries: no system FFmpeg,
 compiler, CUDA toolkit or microphone permission is required. Network access is
 used to fetch the selected pinned model on first use; transcription itself
 uses local files only. Missing Python runtime packages produce an instruction
-to run `imprint bootstrap`. Release installation/update installs the locked
+to run `istaryo bootstrap`. Release installation/update installs the locked
 runtime dependencies; model weights remain separate downloads.
 
 **Auto** detects the language of each decoding window. **Romanian** (`ro`) and
@@ -49,9 +49,9 @@ supported by the multilingual model. Mixed-language content within one window
 can still be misrecognized; the reported language describes that window.
 
 ```bash
-imprint config set audio.language ro
-imprint config set audio.model large-v3-turbo
-imprint config set audio.enabled false
+istaryo config set audio.language ro
+istaryo config set audio.model large-v3-turbo
+istaryo config set audio.enabled false
 ```
 
 ## Transcripts and source reading
@@ -78,7 +78,7 @@ transcript in the existing source snapshots. That completed snapshot is also
 the transcript cache, scoped to its workspace and the file hash/transcription
 profile. Identical files can reuse a completed transcript in the same workspace.
 Changing bytes, model, language or relevant runtime/settings invalidates reuse.
-`imprint ingest ... --force` bypasses the transcript cache and transcribes again.
+`istaryo ingest ... --force` bypasses the transcript cache and transcribes again.
 Deleting/purging a source removes that source's snapshot, so it cannot supply a
 cached transcript afterward. Another retained source for identical bytes may
 still have its own snapshot. Raw media is not added to memories or sync; its
@@ -88,7 +88,7 @@ original location remains provenance.
 
 The defaults are **1,024 MiB** per file and **120 minutes** of decoded audio.
 Change `audio.max_file_size_mb` and `audio.max_duration_minutes` in Settings or
-with `imprint config set`. Limits must be positive. Decode duration is checked
+with `istaryo config set`. Limits must be positive. Decode duration is checked
 against metadata and actual decoded samples.
 
 The decoder keeps 30-second windows in memory, with a one-second overlap. Word

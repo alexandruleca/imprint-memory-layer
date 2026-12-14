@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="screenshots/logo.svg" alt="Imprint" width="96" height="96" />
+  <img src="screenshots/logo.svg" alt="Istaryo" width="96" height="96" />
 </p>
 
-<h1 align="center">Imprint</h1>
+<h1 align="center">Istaryo</h1>
 
 <p align="center">
   <strong>Persistent memory for AI coding tools. 100% local. Zero API cost.</strong>
@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://imprintmcp.alexandruleca.com"><strong>imprintmcp.alexandruleca.com →</strong></a>
+  <a href="https://istaryo.com"><strong>istaryo.com →</strong></a>
 </p>
 
 <p align="center">
@@ -26,9 +26,9 @@
 
 ---
 
-![Imprint UI](screenshots/hero.png)
+![Istaryo UI](screenshots/hero.png)
 
-### Why Imprint
+### Why Istaryo
 
 - **Remembers what your AI forgets.** Decisions, patterns, bug fixes, and architectural choices persist across sessions — searched semantically, not grepped.
 - **Measured usage and visible trade-offs.** Published retrieval, token, estimated cost and latency measurements include paired trial evidence, failures, exact model/corpus versions and uncertainty. See [BENCHMARK.md](BENCHMARK.md).
@@ -41,20 +41,20 @@
 - **Vector store**: Qdrant auto-spawned as a local daemon on `127.0.0.1:6333`. Your data never leaves the box unless you sync it to another device.
 - **Chunking**: Contiguous source spans with bounded overlap and complete redacted source snapshots. [Coverage and reconstruction](docs/source-memory.md).
 - **Tagging**: deterministic rules + zero-shot cosine similarity against pre-embedded labels. A local LLM call per chunk if you want it, run in the background so `learn` and `ingest` finish once memories are searchable.
-- **Imprint graph**: SQLite on disk for temporal facts.
+- **Imprint graph**: SQLite on disk for temporal facts (Istaryo Imprint).
 - **Secret redaction**: API keys, tokens, private keys and assigned passwords become `[REDACTED:<kind>:<length>]` before anything is stored, embedded, synced or sent to a tagging or summary model. A scrub on one device reaches every synced device. OpenAI Privacy Filter can be added as an opt-in local model. See [secret redaction](docs/redaction.md).
 
 The ingestion flow: scan dir → detect project → chunk files → tag (lang/layer/kind/domain/topics) → redact secrets → embed chunks → upsert into Qdrant. A Stop hook auto-extracts decisions from Claude transcripts; a PreCompact hook saves context before window compression. Search goes straight to the local vector DB — no round-trip to any provider.
 
-**Optional cloud LLM tagging** is opt-in only (`imprint config set tagger.llm true`) if you want more granular topics and are fine spending credits. Providers: Anthropic, OpenAI, Gemini, or fully-local Ollama / vLLM. Leave it off and nothing ever talks to a paid API.
+**Optional cloud LLM tagging** is opt-in only (`istaryo config set tagger.llm true`) if you want more granular topics and are fine spending credits. Providers: Anthropic, OpenAI, Gemini, or fully-local Ollama / vLLM. Leave it off and nothing ever talks to a paid API.
 
 ```mermaid
 graph TB
     subgraph "Your Machine"
-        CC[Claude Code] -->|MCP tools| MCP[Imprint MCP Server]
+        CC[Claude Code] -->|MCP tools| MCP[Istaryo MCP Server]
         MCP -->|HTTP localhost:6333| QDB[(Qdrant Server<br/>auto-spawned daemon)]
         MCP -->|facts| KG[(SQLite<br/>Imprint Graph)]
-        CLI[imprint CLI] -->|HTTP| QDB
+        CLI[istaryo CLI] -->|HTTP| QDB
         CC -->|Stop hook| EXT[Auto-Extract<br/>Decisions]
         CC -->|PreCompact hook| SAVE[Save Before<br/>Compression]
         EXT -->|HTTP| QDB
@@ -64,11 +64,11 @@ graph TB
     end
 
     subgraph "Sync Relay"
-        RELAY[imprint relay<br/>WebSocket forwarder]
+        RELAY[istaryo relay<br/>WebSocket forwarder]
     end
 
     subgraph "Other Machine"
-        CC2[Claude Code] -->|MCP| MCP2[Imprint MCP]
+        CC2[Claude Code] -->|MCP| MCP2[Istaryo MCP]
         MCP2 --> QDB2[(Qdrant Server)]
     end
 
@@ -85,6 +85,8 @@ graph TB
 ```
 
 ## Quick Install
+
+The command is `istaryo`; `imprint` stays as a permanent alias of the same binary.
 
 **Linux / macOS:**
 ```bash
@@ -103,11 +105,11 @@ Pin a specific version, pick the dev channel, or use prebuilt Docker images — 
 Once installed, use the built-in updater — no curl, no sudo. `data/` (workspaces, Qdrant storage, SQLite graphs, config, `profile.json`) and `.venv/` are always preserved; only the code tree is replaced.
 
 ```bash
-imprint update              # latest on the update channel (stable unless update.channel is dev), asks for confirmation
-imprint update --dev        # latest dev build (a dev prerelease, or stable once it is newer)
-imprint update --version v0.3.1
-imprint update --check      # show current + latest release and exit
-imprint update -y           # skip confirmation (CI / scripts)
+istaryo update              # latest on the update channel (stable unless update.channel is dev), asks for confirmation
+istaryo update --dev        # latest dev build (a dev prerelease, or stable once it is newer)
+istaryo update --version v0.3.1
+istaryo update --check      # show current + latest release and exit
+istaryo update -y           # skip confirmation (CI / scripts)
 ```
 
 Re-running `install.sh` also works and now prompts before overwriting an existing install. For non-interactive upgrades pass `--yes` or set `IMPRINT_ASSUME_YES=1`.
@@ -116,7 +118,7 @@ Re-running `install.sh` also works and now prompts before overwriting an existin
 
 ## Supported hosts
 
-`imprint setup <target>` auto-wires the MCP server into each supported AI coding tool. Run `imprint setup all` to configure every host that's installed on your machine; missing tools are skipped with a warning, not an error.
+`istaryo setup <target>` auto-wires the MCP server into each supported AI coding tool. Run `istaryo setup all` to configure every host that's installed on your machine; missing tools are skipped with a warning, not an error.
 
 | Target        | Wired into                                         | Config file                                                                           | Enforcement         |
 |---------------|-----------------------------------------------------|----------------------------------------------------------------------------------------|---------------------|
@@ -126,47 +128,47 @@ Re-running `install.sh` also works and now prompts before overwriting an existin
 | `copilot`     | GitHub Copilot — VS Code (1.143+), Copilot CLI, JetBrains | `~/.copilot/mcp-config.json` + `copilot-instructions.md` + `hooks/imprint.json` (honors `COPILOT_HOME`) | Instructions + SessionStart/Stop hooks |
 | `cline`       | Cline 4 — VS Code extension and forks, CLI, JetBrains, desktop | `~/.cline/data/settings/cline_mcp_settings.json` + `~/.cline/rules/imprint.md` (honors `CLINE_DIR`, `CLINE_DATA_DIR`, `CLINE_MCP_SETTINGS_PATH`) | Text-only (rule) |
 
-No hook refuses a tool: an agent that reads files before searching Imprint is reminded once per session to prefer searching first, and carries on either way ([ADR 0142](docs/adr/0142-agents-are-reminded-to-search-imprint-never-refused.md)).
+No hook refuses a tool: an agent that reads files before searching Istaryo is reminded once per session to prefer searching first, and carries on either way ([ADR 0142](docs/adr/0142-agents-are-reminded-to-search-imprint-never-refused.md)).
 
-`imprint disable` is symmetric — it tears down the MCP entry from every config file above that still exists (the venv and data are always preserved so re-enabling is fast).
+`istaryo disable` is symmetric — it tears down the MCP entry from every config file above that still exists (the venv and data are always preserved so re-enabling is fast).
 
-To rehook or unhook clients without touching the runtime or its services, use `imprint connect [client]` and `imprint disconnect [client]` (default: all clients); `imprint clients` shows which are connected. The dashboard's **Commands** page offers them as Connect clients and Disconnect clients.
+To rehook or unhook clients without touching the runtime or its services, use `istaryo connect [client]` and `istaryo disconnect [client]` (default: all clients); `istaryo clients` shows which are connected. The dashboard's **Commands** page offers them as Connect clients and Disconnect clients.
 
 ## Commands
 
 ```bash
-imprint setup [target]     # install deps, register MCP, configure the chosen host tool
+istaryo setup [target]     # install deps, register MCP, configure the chosen host tool
                            #   target: claude-code (default) | cursor | codex | copilot | cline | all
-imprint update [--version v0.3.1] [--stable|--dev] [-y] [--check]
+istaryo update [--version v0.3.1] [--stable|--dev] [-y] [--check]
                            # install the latest release the way this install was set up; preserves data/ and .venv/
-imprint uninstall [-y] [--keep-data]
-                           # disconnect clients, stop Imprint, remove runtime + memories (--keep-data keeps them)
-imprint status             # is everything wired? show enabled/disabled, server pid, memory stats
-imprint enable [target]    # re-wire MCP + hooks + start server
+istaryo uninstall [-y] [--keep-data]
+                           # disconnect clients, stop Istaryo, remove runtime + memories (--keep-data keeps them)
+istaryo status             # is everything wired? show enabled/disabled, server pid, memory stats
+istaryo enable [target]    # re-wire MCP + hooks + start server
                            #   target: claude-code | claude-desktop | chatgpt-desktop | cursor | codex | copilot | cline | openclaw | all
-imprint disable            # disconnect managed clients, strip hooks/rules, stop services (data preserved)
-imprint clients [--json]   # clients Imprint connects to, and whether each is connected
-imprint connect [client]   # register the installed runtime with clients (MCP + hooks + rules); installs and starts nothing
-imprint disconnect [client]  # unregister clients, incl. their recorded WSL profiles; stops nothing
-imprint ingest <path>      # index project source files (directory or single file)
-imprint learn              # index Claude Code, Codex, Cursor, Copilot + Cline conversations (incl. WSL profiles) + memory files
-imprint learn --desktop    # also ingest Claude Desktop / ChatGPT Desktop export zips from Downloads
-imprint ingest-url <url>   # fetch URL(s), extract content, and index (html/pdf/etc)
-imprint refresh <dir>      # re-index only changed files (SHA256-based)
-imprint refresh-urls       # re-check stored URLs via ETag/Last-Modified and re-index changed
-imprint retag [--project] [--all]
+istaryo disable            # disconnect managed clients, strip hooks/rules, stop services (data preserved)
+istaryo clients [--json]   # clients Istaryo connects to, and whether each is connected
+istaryo connect [client]   # register the installed runtime with clients (MCP + hooks + rules); installs and starts nothing
+istaryo disconnect [client]  # unregister clients, incl. their recorded WSL profiles; stops nothing
+istaryo ingest <path>      # index project source files (directory or single file)
+istaryo learn              # index Claude Code, Codex, Cursor, Copilot + Cline conversations (incl. WSL profiles) + memory files
+istaryo learn --desktop    # also ingest Claude Desktop / ChatGPT Desktop export zips from Downloads
+istaryo ingest-url <url>   # fetch URL(s), extract content, and index (html/pdf/etc)
+istaryo refresh <dir>      # re-index only changed files (SHA256-based)
+istaryo refresh-urls       # re-check stored URLs via ETag/Last-Modified and re-index changed
+istaryo retag [--project] [--all]
                            # re-run the tagger on existing memories (--all re-tags already-tagged chunks)
-imprint retag --pending    # tag now what learn/ingest left for background LLM tagging
-imprint scrub [--workspace <name>] [--apply]
+istaryo retag --pending    # tag now what learn/ingest left for background LLM tagging
+istaryo scrub [--workspace <name>] [--apply]
                            # count secrets stored before redaction existed; --apply redacts and re-embeds them
-imprint restore <dir> [--to <out>] [--all] [--overwrite] [--apply]
-imprint restore --project <name> --to <out> [--apply]
+istaryo restore <dir> [--to <out>] [--all] [--overwrite] [--apply]
+istaryo restore --project <name> --to <out> [--apply]
                            # preview writing indexed files back from their snapshots, e.g. after a lost
                            # folder; --apply writes only what is missing (--all/--overwrite for the rest)
-imprint upkeep [--dry-run] # bring stored memories up to date now, as the idle queue does
-imprint tasks [list|show|create|move|comment|next|inbox|...]
+istaryo upkeep [--dry-run] # bring stored memories up to date now, as the idle queue does
+istaryo tasks [list|show|create|move|comment|next|inbox|...]
                            # the workspace's Board of Tasks that agents and you track work with
-imprint artifacts [list|show|open|export|delete] [--workspace <name>]
+istaryo artifacts [list|show|open|export|delete] [--workspace <name>]
                            # what agents made for you to look at: list (--project/--kind/--tag), show a Version
                            # and its history, open it in the dashboard, export a Version's files to a folder or
                            # .zip (never overwriting), delete (asks first, or --yes); agents publish through MCP
@@ -174,36 +176,36 @@ imprint artifacts [list|show|open|export|delete] [--workspace <name>]
 # shared queue lock. If another job is already running, the CLI hands its job to
 # the dashboard's queue (an identical waiting job absorbs it) or waits; with
 # IMPRINT_QUEUE_NO_WAIT=1 it exits nonzero. Background LLM tagging steps aside.
-imprint migrate --from WS1 --to WS2 --project NAME | --topic TAG | --source KEY [--copy] [--dry-run]
+istaryo migrate --from WS1 --to WS2 --project NAME | --topic TAG | --source KEY [--copy] [--dry-run]
                            # move memories between workspaces (preserves vectors);
                            # --copy keeps the source, e.g. to curate a workspace to share
-imprint move <project> <target> [--source KEY]... [--apply]
+istaryo move <project> <target> [--source KEY]... [--apply]
                            # preview moving a project (or some of its sources) to another project;
                            # --apply moves them and keeps later refresh/learn/sync writes there
-imprint config             # show all settings with current values
-imprint config set <k> <v> # persist a setting (e.g. model.name, qdrant.port)
-imprint config get <key>   # show one setting with source + default
-imprint config reset <key> # remove override, revert to default
-imprint server <cmd>       # manage the local Qdrant daemon: start | stop | status | log
-imprint workspace          # list workspaces and show active
-imprint workspace switch <name>  # switch to workspace (creates if new)
-imprint workspace delete <name>  # delete a workspace and its data
-imprint workspace use [name]     # make this project use a workspace (writes .imprint/workspace.json)
-imprint wipe [--force]     # wipe active workspace
-imprint wipe --all         # wipe everything (all workspaces)
-imprint sync serve [--relay <host>] [--workspace <name>] [--send-only | --receive-only]
+istaryo config             # show all settings with current values
+istaryo config set <k> <v> # persist a setting (e.g. model.name, qdrant.port)
+istaryo config get <key>   # show one setting with source + default
+istaryo config reset <key> # remove override, revert to default
+istaryo server <cmd>       # manage the local Qdrant daemon: start | stop | status | log
+istaryo workspace          # list workspaces and show active
+istaryo workspace switch <name>  # switch to workspace (creates if new)
+istaryo workspace delete <name>  # delete a workspace and its data
+istaryo workspace use [name]     # make this project use a workspace (writes .imprint/workspace.json)
+istaryo wipe [--force]     # wipe active workspace
+istaryo wipe --all         # wipe everything (all workspaces)
+istaryo sync serve [--relay <host>] [--workspace <name>] [--send-only | --receive-only]
                            # expose one workspace for encrypted peer sync; add --remember on BOTH sides to pair
-imprint sync <code> [--workspace <name>] [--two-way | --send-only] [--fresh]
+istaryo sync <code> [--workspace <name>] [--two-way | --send-only] [--fresh]
                            # join with that code; receives only unless --two-way/--send-only (confirmed before sending)
-imprint sync watch          # auto-sync explicitly paired devices while this process runs
-imprint sync peers          # list pairings; enable/disable/forget <pair-id> controls them
-imprint sync remove <pair-id>   # drop a pairing on this device only, now (its device is gone)
-imprint sync export | import <dir>       # snapshot bundle; import re-embeds only memories it scrubs
-imprint relay              # run the sync relay server
-imprint ui [start|stop|status|open|restart|log|runtime] [--port N]
-                           # dashboard (FastAPI + Next.js); bare `imprint ui` runs foreground;
+istaryo sync watch          # auto-sync explicitly paired devices while this process runs
+istaryo sync peers          # list pairings; enable/disable/forget <pair-id> controls them
+istaryo sync remove <pair-id>   # drop a pairing on this device only, now (its device is gone)
+istaryo sync export | import <dir>       # snapshot bundle; import re-embeds only memories it scrubs
+istaryo relay              # run the sync relay server
+istaryo ui [start|stop|status|open|restart|log|runtime] [--port N]
+                           # dashboard (FastAPI + Next.js); bare `istaryo ui` runs foreground;
                            # `runtime` prints the paths the desktop app serves, as JSON
-imprint version            # print version
+istaryo version            # print version
 ```
 
 ## Documentation
@@ -218,9 +220,9 @@ imprint version            # print version
 | Workspaces + project detection | [docs/workspaces.md](docs/workspaces.md) |
 | MCP tools + automatic updates | [docs/mcp.md](docs/mcp.md) |
 | Peer sync, relay server, dashboard | [docs/sync.md](docs/sync.md) |
-| Secret redaction, Privacy Filter, `imprint scrub` | [docs/redaction.md](docs/redaction.md) |
+| Secret redaction, Privacy Filter, `istaryo scrub` | [docs/redaction.md](docs/redaction.md) |
 | Command queue + cancellation | [docs/queue.md](docs/queue.md) |
-| All settings (`imprint config`) | [docs/configuration.md](docs/configuration.md) |
+| All settings (`istaryo config`) | [docs/configuration.md](docs/configuration.md) |
 | Building from source + CI/release flow | [docs/building.md](docs/building.md) |
 | Benchmark evidence & methodology | [BENCHMARK.md](BENCHMARK.md) |
 
@@ -235,8 +237,8 @@ Terms used across the docs.
 | **Qdrant** | The vector database that stores embeddings + payloads. Runs as an auto-spawned local daemon on `127.0.0.1:6333`. |
 | **Collection** | Qdrant's term for a named set of vectors. Each workspace has its own collection (e.g. `memories`, `memories_research`). |
 | **Workspace** | Separate memory environment — dedicated Qdrant collection + SQLite DB + change log. Lets you separate research/staging/prod memories; it is not an access boundary between agents. |
-| **Imprint Graph** | Temporal fact store (SQLite) for structured `subject → predicate → object` facts with `valid_from` / `ended` timestamps. |
-| **MCP** | Model Context Protocol — the open protocol Claude Code uses to call external tools. Imprint ships an MCP server with twelve core tools by default (26 with `mcp.tools=full`) — see [docs/mcp.md](docs/mcp.md). |
+| **Istaryo Graph** | Temporal fact store (SQLite) for structured `subject → predicate → object` facts with `valid_from` / `ended` timestamps. |
+| **MCP** | Model Context Protocol — the open protocol Claude Code uses to call external tools. Istaryo ships an MCP server with twelve core tools by default (26 with `mcp.tools=full`) — see [docs/mcp.md](docs/mcp.md). |
 | **Project** | A codebase identified by a canonical name from its manifest (`package.json`, `go.mod`, etc.). Projects get the same identity across machines even if paths differ. |
 | **Layer** | Path-derived tag: `api`, `ui`, `tests`, `infra`, `config`, `migrations`, `docs`, `scripts`, `cli`. |
 | **Kind** | Filename-derived tag: `source`, `test`, `migration`, `readme`, `types`, `module`, `qa`, `auto-extract`. |
@@ -247,16 +249,16 @@ Terms used across the docs.
 | **Queue** | Single-slot FIFO (`data/queue.sqlite3` + `data/queue.lock`) that serializes ingest/refresh/retag/ingest-url so parallel runs can't OOM the box. Identical waiting jobs merge, and background LLM tagging runs only when nothing else waits. UI at `/queue` lists active + queued + background tagging + history; cancel propagates SIGTERM→SIGKILL to the subprocess's process group, so in-flight LLM tagger calls die with it. See [docs/queue.md](docs/queue.md). |
 | **Auto-extract** | Stop hook that parses conversation transcripts after each Claude response and stores readable messages, available analysis and tool evidence with role metadata. |
 | **PreCompact hook** | Synchronous hook that fires before Claude's context window compresses — instructs Claude to save important context via MCP tools first. |
-| **Relay server** | Stateless WebSocket forwarder (`imprint relay`) that brokers peer sync between two machines. Sessions are end-to-end encrypted with the one-time share code (SPAKE2 + AES-256-GCM), so the relay sees only room IDs, IP addresses and the sizes and timing of ciphertext — never the code's PIN, devices or memories. Synced records carry content, metadata and precomputed vectors, so both sides need the same embedding profile — see [docs/sync.md](docs/sync.md#end-to-end-encryption). |
+| **Relay server** | Stateless WebSocket forwarder (`istaryo relay`) that brokers peer sync between two machines. Sessions are end-to-end encrypted with the one-time share code (SPAKE2 + AES-256-GCM), so the relay sees only room IDs, IP addresses and the sizes and timing of ciphertext — never the code's PIN, devices or memories. Synced records carry content, metadata and precomputed vectors, so both sides need the same embedding profile — see [docs/sync.md](docs/sync.md#end-to-end-encryption). |
 | **WAL** | Change log — append-only `wal.jsonl` per workspace, one line per memory write or deletion (time, operation, ids). The dashboard and upkeep read it to notice changes; nothing replays it, so it is not a recovery mechanism, and it grows until removed. |
 | **Zero-shot tagging** | Classifying chunks by cosine similarity against pre-embedded label prototypes — no per-chunk LLM call. |
-| **Dev / stable channel** | Two release tracks from one pipeline. Dev = prerelease of the next stable version, built on demand by running the Release workflow on `dev`: `gh workflow run release.yml --ref dev`, once CI has passed on that dev commit (`vX.Y.Z-dev.N`); `--dev` installs the highest version, prerelease or stable. Stable = conventional-commit release of `main`, started the same way with `--ref main` (`vX.Y.Z`). An installation opts in to dev builds with **Settings → Updates** (`update.channel`), which the dashboard and `imprint update` follow. See [ADR 0066](docs/adr/0066-dev-prereleases-from-the-dev-branch.md), [ADR 0108](docs/adr/0108-installations-opt-in-to-dev-builds-in-settings.md) and [ADR 0293](docs/adr/0293-dev-prereleases-are-published-on-demand.md). |
+| **Dev / stable channel** | Two release tracks from one pipeline. Dev = prerelease of the next stable version, built on demand by running the Release workflow on `dev`: `gh workflow run release.yml --ref dev`, once CI has passed on that dev commit (`vX.Y.Z-dev.N`); `--dev` installs the highest version, prerelease or stable. Stable = conventional-commit release of `main`, started the same way with `--ref main` (`vX.Y.Z`). An installation opts in to dev builds with **Settings → Updates** (`update.channel`), which the dashboard and `istaryo update` follow. See [ADR 0066](docs/adr/0066-dev-prereleases-from-the-dev-branch.md), [ADR 0108](docs/adr/0108-installations-opt-in-to-dev-builds-in-settings.md) and [ADR 0293](docs/adr/0293-dev-prereleases-are-published-on-demand.md). |
 
 ## Benchmarks
 
-Imprint measures local retrieval separately from Claude Code task usage. Both ON and OFF receive the same frozen public source files and synthetic historical evidence; ON adds read-only memory tools and memory-first guidance with file fallback. Trials use fresh sessions, counterbalanced paired order and recorded model IDs.
+Istaryo measures local retrieval separately from Claude Code task usage. Both ON and OFF receive the same frozen public source files and synthetic historical evidence; ON adds read-only memory tools and memory-first guidance with file fallback. Trials use fresh sessions, counterbalanced paired order and recorded model IDs.
 
-The [current measured report](BENCHMARK.md) includes actual paired token/cost totals, per-task medians, latency, source recall/MRR/nDCG, failures and bootstrap intervals. [Versioned sanitized trials](benchmark/published/) support recalculation; [the run selector](benchmark/latest.json) drives the website directly from JSON. [Methodology and limitations](docs/benchmarks.md) explain why the old Imprint 0.5.1 figures and biased quality judge are retired. No universal token saving or answer-quality uplift is claimed.
+The [current measured report](BENCHMARK.md) includes actual paired token/cost totals, per-task medians, latency, source recall/MRR/nDCG, failures and bootstrap intervals. [Versioned sanitized trials](benchmark/published/) support recalculation; [the run selector](benchmark/latest.json) drives the website directly from JSON. [Methodology and limitations](docs/benchmarks.md) explain why the old Istaryo 0.5.1 figures and biased quality judge are retired. No universal token saving or answer-quality uplift is claimed.
 
 ```bash
 PYTHON=/path/to/venv/bin/python bash benchmark/run.sh --runs 5 --workers 2
@@ -273,11 +275,11 @@ PYTHON=/path/to/venv/bin/python bash benchmark/run.sh --runs 5 --workers 2
 
 ## License
 
-Imprint is licensed under the [Apache License 2.0](LICENSE).
+Istaryo is licensed under the [Apache License 2.0](LICENSE).
 
 Third-party dependencies retain their own licenses — see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the full table.
 
-**Default models:** [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) for retrieval and optional [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) for tags, summaries and dashboard tools declare Apache-2.0. Imprint downloads pinned GGUF artifacts on demand. See [embeddings and rebuilding](docs/embeddings.md) and [local helper configuration](docs/local-models.md). Existing indexes require explicit rebuilding; an upgrade does not erase memories.
+**Default models:** [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) for retrieval and optional [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) for tags, summaries and dashboard tools declare Apache-2.0. Istaryo downloads pinned GGUF artifacts on demand. See [embeddings and rebuilding](docs/embeddings.md) and [local helper configuration](docs/local-models.md). Existing indexes require explicit rebuilding; an upgrade does not erase memories.
 
 ## Contact
 
