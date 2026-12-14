@@ -60,7 +60,7 @@ def _print(value, as_json: bool, text: str) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog='imprint tasks', description="The workspace's Board of Tasks.")
+    parser = argparse.ArgumentParser(prog='istaryo tasks', description="The workspace's Board of Tasks.")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument('--workspace', help='Workspace (default: the active one)')
     common.add_argument('--json', action='store_true', help='Print JSON')
@@ -297,7 +297,7 @@ def _refuse_inside_dispatched(action: str) -> None:
     """A Dispatched session never switches the Dispatcher on or starts more
     sessions: only the person does (ADR 0229)."""
     if os.environ.get('IMPRINT_DISPATCH_RUN'):
-        raise PermissionError(f'`imprint tasks dispatch {action}` is refused inside a Dispatched session: only the '
+        raise PermissionError(f'`istaryo tasks dispatch {action}` is refused inside a Dispatched session: only the '
                               'person switches the Dispatcher on or starts Dispatched sessions')
 
 
@@ -316,7 +316,7 @@ def _refuse_person_inside_dispatched(args) -> None:
     command = args.command
     if (command in _WRITES or (command == 'autonomy' and args.value)
             or (command == 'inbox' and getattr(args, 'read', False))):
-        raise PermissionError(f'`imprint tasks {command}` is refused inside a Dispatched session: the CLI acts as '
+        raise PermissionError(f'`istaryo tasks {command}` is refused inside a Dispatched session: the CLI acts as '
                               'the person. Change the Board as your session with the task_edit tool')
 
 
@@ -374,7 +374,7 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
                                         until_date=args.until_date)
         shown = [role for role in dispatch_store.ROLES if role in now]
         note = ('' if not now or loop.server_running() else
-                ' It dispatches while the dashboard server runs: start it with `imprint ui start`.')
+                ' It dispatches while the dashboard server runs: start it with `istaryo ui start`.')
         if args.until_tasks or args.until_commits or args.until_date:
             from .dispatch import stopgaps
             marked = [entry for entry in stopgaps.active(name) if entry['kind'] == stopgaps.KIND_ROLE]
@@ -401,7 +401,7 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
     if action in ('on', 'off'):
         dispatch_status.switch(name, action == 'on')
         note = ('' if action == 'off' or loop.server_running() else
-                ' It dispatches while the dashboard server runs: start it with `imprint ui start`.')
+                ' It dispatches while the dashboard server runs: start it with `istaryo ui start`.')
         _print({'workspace': name, 'on': action == 'on'}, as_json,
                f"Dispatcher for {name} on this device: {action}.{note}")
         return
@@ -587,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         _run(args, getattr(args, 'workspace', None) or None, getattr(args, 'json', False))
     except (ValueError, LookupError, PermissionError, OSError) as error:
-        print(f'imprint tasks: {error}', file=sys.stderr, flush=True)
+        print(f'istaryo tasks: {error}', file=sys.stderr, flush=True)
         return 1
     return 0
 

@@ -462,7 +462,7 @@ class BaseRefreshTests(RemoteCase):
         self.assertEqual(git.run(first['worktree'], 'rev-parse', 'MERGE_HEAD'), tip)
         with patch.dict(os.environ, {'FAKE_REVIEW': 'resolve'}):
             resumed = dispatched.run(self.task, role='review')
-        self.assertIn(f'Handoff merge in progress: Imprint started integrating checkpoint {tip}', self.recorded()['prompt'])
+        self.assertIn(f'Handoff merge in progress: Istaryo started integrating checkpoint {tip}', self.recorded()['prompt'])
         self.assertEqual(resumed['outcome'], 'passed')
 
     def test_second_review_integrates_new_interactive_work(self):
@@ -683,7 +683,7 @@ class BaseRefreshTests(RemoteCase):
         self.assertEqual(git.run(where, 'rev-parse', 'HEAD'), first)
         self.assertEqual(git.run(where, 'rev-parse', 'MERGE_HEAD'), target)
         self.assertEqual(git.run(where, 'diff', '--name-only', '--diff-filter=U'), 'done.txt')
-        self.assertIn(f'Base merge in progress: Imprint started merging dev at {target}', self.recorded()['prompt'])
+        self.assertIn(f'Base merge in progress: Istaryo started merging dev at {target}', self.recorded()['prompt'])
 
     def test_dirty_worktree_starts_with_the_base_merge_deferred(self):
         first = self.worked_here()

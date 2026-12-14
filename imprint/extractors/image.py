@@ -33,12 +33,12 @@ def _ocr_enabled() -> bool:
 def _extract_bytes(data: bytes, source_url: str = "") -> ExtractedDoc:
     if not _ocr_enabled():
         raise ExtractorUnavailable(
-            "image OCR disabled — set `imprint config set ingest.ocr_enabled true`"
+            "image OCR disabled — set `istaryo config set ingest.ocr_enabled true`"
         )
     try:
         from PIL import Image  # type: ignore
     except ImportError as e:
-        raise OcrRuntimeMissing(f"image OCR runtime missing ({e}) — run imprint bootstrap") from e
+        raise OcrRuntimeMissing(f"image OCR runtime missing ({e}) — run istaryo bootstrap") from e
 
     from PIL import UnidentifiedImageError  # type: ignore
     from .ocr import recognize

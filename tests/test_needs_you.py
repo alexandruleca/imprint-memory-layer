@@ -438,7 +438,7 @@ class QuestionTests(NeedsYouCase):
         [row] = self.rows('question')
         self.assertTrue(row['id'].startswith('assumed:'))
         self.assertEqual(row['question']['assumed'], '2026')
-        self.assertIn('Imprint assumed "2026"', row['reason'])
+        self.assertIn('Istaryo assumed "2026"', row['reason'])
         self.api.post(f'/api/tasks/{self.task}/answer', json={'option': 2})
         self.assertEqual(self.rows('question'), [])
 

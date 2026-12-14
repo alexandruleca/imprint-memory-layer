@@ -149,7 +149,7 @@ def _path(value) -> str:
             or any(part in ('.', '..', '') for part in path.split('/'))):
         raise ValueError(f'{value!r} is not a path inside the item')
     if any(part in IGNORED for part in parts):
-        raise ValueError(f'{path} is a file Imprint does not keep')
+        raise ValueError(f'{path} is a file Istaryo does not keep')
     return path
 
 
@@ -550,7 +550,7 @@ def marks(item: dict) -> list[str]:
 
 def read_only(name: str) -> str:
     """Why a built-in cannot be edited, and how to make it the user's."""
-    return (f'{name} is a built-in skill and read-only. Fork it to change it: `imprint skills fork {name}`, '
+    return (f'{name} is a built-in skill and read-only. Fork it to change it: `istaryo skills fork {name}`, '
             'or Fork on the Skills page, makes your own copy, which replaces the built-in on every device.')
 
 

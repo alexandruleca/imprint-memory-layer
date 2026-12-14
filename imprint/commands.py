@@ -93,12 +93,12 @@ CATALOG: tuple[dict, ...] = (
      'description': 'Write a sync bundle of the active workspace',
      'fields': [], 'fixed': {'action': 'export'}},
     {'name': 'connect', 'label': 'Connect clients', 'group': 'Clients',
-     'description': "Register Imprint's MCP server, hooks and instructions with your AI tools",
+     'description': "Register Istaryo's MCP server, hooks and instructions with your AI tools",
      'fields': [{'key': 'target', 'label': 'Client', 'kind': 'client'}]},
     {'name': 'disconnect', 'label': 'Disconnect clients', 'group': 'Clients',
-     'description': "Remove Imprint's MCP server, hooks and instructions from your AI tools",
+     'description': "Remove Istaryo's MCP server, hooks and instructions from your AI tools",
      'fields': [{'key': 'target', 'label': 'Client', 'kind': 'client'}],
-     'confirm': ("The chosen clients stop using Imprint: its MCP server, hooks and instructions are removed "
+     'confirm': ("The chosen clients stop using Istaryo: its MCP server, hooks and instructions are removed "
                  "from their settings. Memories, the runtime and this "
                  "dashboard stay; Connect clients restores the local ones.")},
     {'name': 'status', 'label': 'Status', 'group': 'Inspect',
@@ -107,7 +107,7 @@ CATALOG: tuple[dict, ...] = (
      'description': 'Check the runtime, dependencies and integrations without changing them',
      'fields': [
          {'key': 'probe_mcp', 'label': 'Start the MCP server', 'kind': 'switch',
-          'hint': "Also start Imprint's MCP server once and list its tools, as a client would"},
+          'hint': "Also start Istaryo's MCP server once and list its tools, as a client would"},
      ]},
     {'name': 'config', 'label': 'Show config', 'group': 'Inspect',
      'description': 'Every setting with its value and source', 'fields': []},
@@ -153,7 +153,7 @@ def clients() -> list[dict]:
                             text=True, encoding='utf-8', errors='replace', timeout=15)
     if result.returncode != 0:
         detail = (result.stdout + result.stderr).strip()[-500:]
-        raise RuntimeError(f'imprint clients failed (exit {result.returncode}): {detail}')
+        raise RuntimeError(f'istaryo clients failed (exit {result.returncode}): {detail}')
     return json.loads(result.stdout)
 
 
@@ -176,5 +176,5 @@ def wsl_profiles() -> dict:
                             text=True, encoding='utf-8', errors='replace', timeout=300)
     if result.returncode != 0:
         detail = (result.stdout + result.stderr).strip()[-500:]
-        raise RuntimeError(f'imprint wsl list failed (exit {result.returncode}): {detail}')
+        raise RuntimeError(f'istaryo wsl list failed (exit {result.returncode}): {detail}')
     return {'supported': True, **json.loads(result.stdout)}

@@ -69,7 +69,7 @@ def index(client: str | None = None) -> str:
     if not sections:
         return ''
     head = ("\n\n# The user's skills and personas\n"
-            "The user keeps these in Imprint, the same in every client and on every device. A skill is "
+            "The user keeps these in Istaryo, the same in every client and on every device. A skill is "
             "instructions for a kind of task; a persona is a role to hand work to or take on. When one's "
             'description fits the task, load it with skills(action="get", name="<name>") and follow it. If your '
             "client already lists one by that name, it is the same: use it there.\n")
@@ -116,7 +116,7 @@ def listing(kind: str = '') -> str:
     items = [i for i in registry.list_all(kind or None) if i['state'] != 'retired']
     if not items:
         return ('No skills or personas yet. skill_edit(action="create", ...) keeps one, or the user adds them '
-                'with `imprint skills add` or on the dashboard\'s Skills page.')
+                'with `istaryo skills add` or on the dashboard\'s Skills page.')
     lines = []
     for item in items:
         marks = registry.marks(item) + [mark for mark, on in (
@@ -192,12 +192,12 @@ def _refuse_inside_dispatched() -> None:
     skills reaches every client and paired device unreviewed (ADR 0342)."""
     if os.environ.get('IMPRINT_DISPATCH_RUN'):
         raise PermissionError("skill_edit is refused inside a Dispatched session: the person's skills and "
-                              'personas change only while the person works with an agent, or in Imprint')
+                              'personas change only while the person works with an agent, or in Istaryo')
 
 
 def _person_only(kind: str, name: str) -> str:
-    return (f"Only the person forks the built-in {kind} {name} or changes its fork, on Imprint's Skills page or "
-            f'with `imprint skills`: every Dispatched session on their devices follows it.')
+    return (f"Only the person forks the built-in {kind} {name} or changes its fork, on Istaryo's Skills page or "
+            f'with `istaryo skills`: every Dispatched session on their devices follows it.')
 
 
 def create(kind: str, name: str = '', description: str = '', instructions: str = '',
@@ -228,7 +228,7 @@ def edit(name: str, kind: str = '', description: str = '', instructions: str = '
     disable it. A file mapped to null is removed from a skill."""
     _refuse_inside_dispatched()
     if state and state not in WRITE_STATES:
-        raise ValueError('state must be active or disabled; the user removes items in Imprint')
+        raise ValueError('state must be active or disabled; the user removes items in Istaryo')
     item = _find(name, kind)
     if (item['kind'], item['name']) in PERSON_ONLY and (files or description or instructions):
         raise PermissionError(_person_only(item['kind'], item['name']))

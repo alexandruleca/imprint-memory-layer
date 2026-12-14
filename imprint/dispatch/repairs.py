@@ -139,7 +139,7 @@ def _remove_blocker(run: dict, *, task: str, blocker: str, evidence: str, worksp
         if (blocker_uid not in current['blockers'] or current['project'] != state['project']
                 or current_blocker['status'] != 'done'
                 or current_blocker['last_checkpoint'] != prerequisite['last_checkpoint']):
-            raise ValueError(f"{blocker} or its link changed while Imprint checked the base")
+            raise ValueError(f"{blocker} or its link changed while Istaryo checked the base")
 
     tasks.link(state['id'], remove_blockers=[blocker], actor=SYSTEM, workspace=workspace, check=check)
     return True, f"removed {blocker} from {state['id']}'s Blockers"
@@ -213,7 +213,7 @@ def _repoint_handoff(run: dict, *, task: str, evidence: str, workspace: str) -> 
         if (latest is None or latest['recorded_at'] != handoff['last_checkpoint']['at']
                 or latest['data'].get('commit') != recorded or latest['data'].get('branch') != branch
                 or current['project'] != state['project']):
-            raise ValueError(f"{state['id']}'s handoff changed while Imprint checked the remotes")
+            raise ValueError(f"{state['id']}'s handoff changed while Istaryo checked the remotes")
 
     text = (f"Mend repointed the handoff to {remote}/{branch}'s tip {tip[:12]} "
             f"(recorded {recorded[:12]} was on no reachable remote"
@@ -243,7 +243,7 @@ def _release_claim(run: dict, *, task: str, evidence: str, workspace: str) -> tu
         lease = view.leases.get(current_state['holder']['claim']) or {}
         from ..device import current
         if lease.get('device') != current().get('id') or not lease.get('pid'):
-            raise ValueError("the Stale claim has no local process Imprint can check")
+            raise ValueError("the Stale claim has no local process Istaryo can check")
         pid = lease['pid']
         if _process_alive(pid):
             raise ValueError(f"the Stale claim's holder process (pid {pid}) is still alive")

@@ -110,7 +110,7 @@ GROUPS: tuple[Group, ...] = (
              "The transcript says who spoke: you, others in the room, and each person on the call.",
              key="audio.diarize"),
     ), advanced=(("settings-audio", "Audio ingestion"),)),
-    Group("tidy", "Keeping memory tidy", "Work Imprint does by itself while nothing else is running.", (
+    Group("tidy", "Keeping memory tidy", "Work Istaryo Imprint does by itself while nothing else is running.", (
         Item("tidy-sort", "Sort new memories into projects",
              "Imprint works out which project a conversation or file belongs to and suggests where to put it.",
              key="organize.background"),
@@ -127,7 +127,7 @@ GROUPS: tuple[Group, ...] = (
              "When a session with an AI tool ends, a model writes a short recap and keeps its decisions as memories.",
              key="summarizer.enabled"),
     ), advanced=(("settings-organize", "Organize"), ("settings-tagger", "Tagging"), ("settings-summarizer", "Session summaries"))),
-    Group("privacy", "Privacy", "What Imprint stores, and what leaves this computer.", (
+    Group("privacy", "Privacy", "What Istaryo stores, and what leaves this computer.", (
         Item("privacy-leaves", "What leaves this computer", "", kind="report"),
         Item("privacy-secrets", "Extra check for secrets",
              "Passwords and keys in known formats are always removed before anything is stored. This adds a model "
@@ -200,7 +200,7 @@ GROUPS: tuple[Group, ...] = (
         Item("app-tutorials", "Tutorials", "A page's short tutorial starts the first time you open it.",
              key="ui.tutorials"),
         Item("app-orb", "Floating button",
-             "A small Imprint button stays on screen while the dashboard is hidden, for Echo and for starting a recording.",
+             "A small Istaryo button stays on screen while the dashboard is hidden, for Echo and for starting a recording.",
              key="desktop.floating_orb", desktop=True),
         Item("app-workspaces", "Separate memories",
              "Keep work and personal memory apart: each workspace holds its own memories.",

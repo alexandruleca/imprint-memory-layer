@@ -171,7 +171,7 @@ class SpeechWorker:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Provision Echo’s optional Supertonic assets")
+    parser = argparse.ArgumentParser(description="Provision Istaryo Echo’s optional Supertonic assets")
     parser.add_argument("command", choices=["install"])
     parser.add_argument("--runtime-dir", type=Path, help="The same runtime directory Echo uses")
     arguments = parser.parse_args()

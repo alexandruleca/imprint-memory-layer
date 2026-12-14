@@ -66,7 +66,7 @@ def _extract_ocr(data: bytes, lang: str) -> str:
     try:
         import pypdfium2 as pdfium
     except ImportError as e:
-        raise OcrRuntimeMissing("PDF OCR runtime missing — run imprint bootstrap") from e
+        raise OcrRuntimeMissing("PDF OCR runtime missing — run istaryo bootstrap") from e
     from .ocr import recognize
     chunks = []
     # Render one page at a time so long scans do not retain every bitmap.

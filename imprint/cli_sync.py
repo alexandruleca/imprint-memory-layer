@@ -379,11 +379,11 @@ async def _render(session, on_event) -> int:
 async def _serve(args) -> int:
     workspace, exists = sync_ws.sync_workspace(args.workspace)
     if not exists:
-        _fail(f"workspace {workspace!r} does not exist (see `imprint workspace`)")
+        _fail(f"workspace {workspace!r} does not exist (see `istaryo workspace`)")
         return 1
     relay = sync_ws.parse_relay(args.relay)
     policy = _policy(args)
-    _header("═══ Imprint Sync Server ═══")
+    _header("═══ Istaryo Sync Server ═══")
     _info(f"Connecting to relay: {relay}")
     room: dict = {}
 
@@ -394,7 +394,7 @@ async def _serve(args) -> int:
         elif status == "waiting":
             device = sync_ws.get_device_identity()
             _ok("Connected! Share this with the other machine:")
-            print(f"\n  imprint sync {room['target']}\n")
+            print(f"\n  istaryo sync {room['target']}\n")
             print(f"  This device: {device['hostname']} (id: {device['fingerprint']})")
             print(f"  Workspace:   {workspace}")
             print(f"  Mode:        {policy.mode()}\n")
@@ -414,7 +414,7 @@ async def _serve(args) -> int:
         elif kind == "push_complete":
             _ok("Merged peer data: " + _stats(event["stats"]))
         elif kind == "paired":
-            _ok("Paired for automatic sync. Keep the dashboard or imprint sync watch running on both devices.")
+            _ok("Paired for automatic sync. Keep the dashboard or istaryo sync watch running on both devices.")
         elif kind == "done":
             print("  Connection closed.")
         else:
@@ -435,10 +435,10 @@ async def _join(args) -> int:
     policy = _policy(args)
     workspace, exists = sync_ws.sync_workspace(args.workspace)
     if not exists and not policy.receive:
-        _fail(f"workspace {workspace!r} does not exist, so a --send-only sync has nothing to send (see `imprint workspace`)")
+        _fail(f"workspace {workspace!r} does not exist, so a --send-only sync has nothing to send (see `istaryo workspace`)")
         return 1
 
-    _header("═══ Imprint Sync ═══")
+    _header("═══ Istaryo Sync ═══")
     _info(f"Workspace: {workspace}" + ("" if exists else " (new — created when data arrives)"))
 
     session: dict = {}
@@ -471,7 +471,7 @@ async def _join(args) -> int:
         elif kind == "push_complete":
             _ok("Pushed local → remote: " + _stats(event["stats"]))
         elif kind == "paired":
-            _ok("Paired for automatic sync. Keep the dashboard or imprint sync watch running on both devices.")
+            _ok("Paired for automatic sync. Keep the dashboard or istaryo sync watch running on both devices.")
         elif kind == "done":
             _header("═══ Sync Complete ═══")
         else:
@@ -509,7 +509,7 @@ async def _receive(args, relay, room_id, pin, workspace, policy, on_event) -> in
     _info("Resuming local processing — peer not needed (run with --fresh to redownload)")
     code = await _render(sync_ws.resume_session(pending), on_event)
     if code == 0:
-        _info("To also send this workspace, run `imprint sync <code> --two-way` while the other machine serves.")
+        _info("To also send this workspace, run `istaryo sync <code> --two-way` while the other machine serves.")
     return code
 
 
@@ -549,7 +549,7 @@ def _direction_flags(parser: argparse.ArgumentParser, *flags: tuple[str, str, st
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="imprint sync", description="Live peer sync and snapshot bundles")
+    parser = argparse.ArgumentParser(prog="istaryo sync", description="Live peer sync and snapshot bundles")
     sub = parser.add_subparsers(dest="action", required=True)
 
     serve = sub.add_parser("serve", help="Expose a workspace via the relay; prints a one-time share code")
@@ -615,8 +615,8 @@ def main():
                 if answer.strip().lower() not in ('y', 'yes'):
                     return
                 forget(args.pair_id, confirmed=True)
-                _ok('Revoked locally. Remote removal is pending until the devices reconnect. Run imprint sync watch or keep the dashboard open. '
-                    f'If that device is gone for good, run imprint sync remove {args.pair_id}.')
+                _ok('Revoked locally. Remote removal is pending until the devices reconnect. Run istaryo sync watch or keep the dashboard open. '
+                    f'If that device is gone for good, run istaryo sync remove {args.pair_id}.')
             elif args.action == 'remove':
                 peer = get(args.pair_id)['peer']
                 answer = input(f"Remove the pairing with {_device(peer)} from THIS device now, for all paired workspaces? "

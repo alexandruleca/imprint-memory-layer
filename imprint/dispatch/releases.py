@@ -354,8 +354,8 @@ def ask(symptom: dict) -> dict | None:
     description = (f"Landed work waits for a release of {current['project']}. {base}'s CI passed on {sha} "
                    f"({run.get('url') or 'run ' + str(run.get('id'))}), which carries it all, and no release "
                    f"carries that commit.\n\nA prerelease from {base}@{sha[:12]} with {current['workflow']} would "
-                   f"carry:\n{carried}\n\nOn yes, Imprint runs {current['workflow']} on {base} once, while {base} is "
-                   "still at that commit, and says when it is published. Installing stays yours (imprint update or "
+                   f"carry:\n{carried}\n\nOn yes, Istaryo runs {current['workflow']} on {base} once, while {base} is "
+                   "still at that commit, and says when it is published. Installing stays yours (istaryo update or "
                    "the desktop app).")
     made = tasks.create(f"Build a prerelease of {current['project']} from {base}@{sha[:12]}?",
                         project=current['project'], status='backlog', priority='P2', description=description,
@@ -382,9 +382,9 @@ def mending_lines(symptom: dict) -> list[str]:
     """What a mending of ``release_due`` is told: Imprint checked again and asked, or it no longer holds."""
     offer = ask(symptom)
     if not offer:
-        return ['- Release check: Imprint checked again and a prerelease is no longer due (the commit moved, a '
+        return ['- Release check: Istaryo checked again and a prerelease is no longer due (the commit moved, a '
                 'release carries it, or CI changed); say so in your diagnosis and ask nothing.']
-    return [f"- Release check: it still holds. Imprint asked the person on {offer['question_task']} whether to build "
+    return [f"- Release check: it still holds. Istaryo asked the person on {offer['question_task']} whether to build "
             f"a prerelease from {offer['base']}@{offer['sha'][:12]} (category access, never assumed); their answer "
             'decides, and you change nothing.',
             f"- Comment on {offer['question_task']} what the release would carry: the Tasks "
@@ -463,7 +463,7 @@ def _follow(offer: dict) -> dict | None:
         now = time.time()
         if picked != build_option(offer['base'], offer['sha']):
             _update(offer['id'], state='declined', answered_at=now)
-            _tell({**offer}, 'declined', f"Not built. Imprint offers a prerelease of {offer['base']} again for a "
+            _tell({**offer}, 'declined', f"Not built. Istaryo offers a prerelease of {offer['base']} again for a "
                                          'newer green commit, not before a day has passed.')
             _finish_task(offer)
             return {**offer, 'state': 'declined'}
@@ -481,7 +481,7 @@ def _dispatch(offer: dict, now: float) -> dict:
     if tip != offer['sha']:
         _update(offer['id'], state='moved', answered_at=now)
         _tell(offer, 'moved', f"Not built: {offer['base']} moved past {offer['sha'][:12]} since you were asked, and "
-                              f"{offer['workflow']} builds {offer['base']}'s tip. Imprint offers again once CI passes "
+                              f"{offer['workflow']} builds {offer['base']}'s tip. Istaryo offers again once CI passes "
                               'on a commit that carries the waiting work.')
         _finish_task(offer)
         return {**offer, 'state': 'moved'}
@@ -494,11 +494,11 @@ def _dispatch(offer: dict, now: float) -> dict:
         raise
     except github.GitHubError as error:
         _update(offer['id'], state='failed')
-        _tell(offer, 'not-dispatched', f"Could not start {offer['workflow']} on {offer['base']}: {error}. Imprint "
+        _tell(offer, 'not-dispatched', f"Could not start {offer['workflow']} on {offer['base']}: {error}. Istaryo "
                                        'does not try again; run it yourself, or answer a later offer.')
         return {**offer, 'state': 'failed'}
     _update(offer['id'], state='dispatched', dispatched_at=time.time())
-    _tell(offer, 'dispatched', f"Started {offer['workflow']} on {offer['base']} at {offer['sha'][:12]}. Imprint says "
+    _tell(offer, 'dispatched', f"Started {offer['workflow']} on {offer['base']} at {offer['sha'][:12]}. Istaryo says "
                                'here when the release is published, or if the run fails.')
     return {**offer, 'state': 'dispatched'}
 
@@ -531,7 +531,7 @@ def _watch(offer: dict) -> dict | None:
     if conclusion != 'success':
         _update(offer['id'], state='failed')
         _tell(offer, 'run-failed', f"The release run {run.get('url') or run.get('databaseId')} ended {conclusion or 'without a result'}. "
-                                   'Imprint does not run it again; rerun it on GitHub or answer a later offer.')
+                                   'Istaryo does not run it again; rerun it on GitHub or answer a later offer.')
         return {**offer, 'state': 'failed'}
     _listed.pop(offer['repo'], None)  # a list read before the run ended cannot hold its release
     listed = releases(offer['repo'], optional=False)
@@ -540,7 +540,7 @@ def _watch(offer: dict) -> dict | None:
     _update(offer['id'], state='published')
     _tell(offer, 'published', (f"Published {tag}" if tag else f"The release run {run.get('url')} passed") +
           f" from {offer['base']}@{offer['sha'][:12]}, carrying {', '.join(w['task'] for w in offer['tasks'])}. "
-          'Installing it stays yours (imprint update or the desktop app); a stopgap waiting for these Tasks comes '
+          'Installing it stays yours (istaryo update or the desktop app); a stopgap waiting for these Tasks comes '
           'due once the release is installed.')
     _finish_task(offer)
     return {**offer, 'state': 'published'}

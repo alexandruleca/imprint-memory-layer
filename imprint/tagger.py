@@ -502,7 +502,7 @@ def _load_tagger_model() -> tuple[Any, str | None]:
             from . import _llama_compat
             _llama_compat.apply()
     except (ImportError, OSError, RuntimeError) as error:
-        return None, f"The local model runtime does not load ({error}). Run: imprint bootstrap --non-interactive"
+        return None, f"The local model runtime does not load ({error}). Run: istaryo bootstrap --non-interactive"
 
     with _tagger_llm_lock:
         if _tagger_llm is not None:

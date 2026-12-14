@@ -478,7 +478,7 @@ class LiveSyncTests(unittest.TestCase):
         provider, (reply,), _ = self.sync(consumer_side=legacy_consumer)
         self.assertEqual(reply['status'], 426)
         self.assertIn('encrypted', reply['body'])
-        self.assertIn('older Imprint', provider[-1]['message'])
+        self.assertIn('older Istaryo', provider[-1]['message'])
 
     def test_consumer_tells_the_user_when_the_provider_is_older(self):
         relay = Relay()
@@ -499,7 +499,7 @@ class LiveSyncTests(unittest.TestCase):
                 return events
 
         events = asyncio.run(run())
-        self.assertIn('older Imprint', events[-1]['message'])
+        self.assertIn('older Istaryo', events[-1]['message'])
 
     # ── Direction policy ──────────────────────────────────────────
 
@@ -601,7 +601,7 @@ class LiveSyncTests(unittest.TestCase):
                     serve_args = argparse.Namespace(workspace='team', relay=host, direction='both')
                     serving = asyncio.create_task(cli_sync._serve(serve_args))
                     shared = await until(lambda: next((line.split()[2] for line in out.getvalue().splitlines()
-                                                       if line.strip().startswith('imprint sync ws://')), None))
+                                                       if line.strip().startswith('istaryo sync ws://')), None))
                     if pin:
                         shared = shared.rsplit('-', 1)[0] + '-' + pin
                     join_args = argparse.Namespace(code=shared, fresh=False, workspace=None, direction=direction)

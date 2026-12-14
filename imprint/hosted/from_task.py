@@ -44,7 +44,7 @@ def unavailable(state: dict) -> str | None:
 def message(state: dict, workspace: str, note: str | None = None) -> str:
     """The first message: the Task's id, title and criteria, then how to take it."""
     ref = state['id']
-    lines = [f"Work on {ref} from Imprint's Board: {state['title']}", '']
+    lines = [f"Work on {ref} from Istaryo's Board: {state['title']}", '']
     criteria = state.get('acceptance') or []
     if criteria:
         lines.append('Acceptance criteria:')
@@ -59,7 +59,7 @@ def message(state: dict, workspace: str, note: str | None = None) -> str:
         lines.append('It has no acceptance criteria yet: its description says what is wanted.')
     lines += ['', (
         f'I started this session for you to work on this Task here, in its project. Follow the imprint-tasks skill and '
-        f'pass workspace="{workspace}" on every Imprint call. Choose your name on the Board if you have none, then take '
+        f'pass workspace="{workspace}" on every Istaryo call. Choose your name on the Board if you have none, then take '
         f'the Task before anything else: task_edit(action="claim", task="{ref}", workspace="{workspace}"). If the claim '
         f'is refused, another session holds it: tell me and stop. Then read it with tasks(action="get", task="{ref}", '
         f'workspace="{workspace}") for its description and comments, record checkpoints as you go, and move it to '

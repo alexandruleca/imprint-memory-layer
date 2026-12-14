@@ -48,11 +48,11 @@ def _whole(folder: dict) -> str:
     history the merge repository would need: a shallow or partial clone."""
     path = folder['path']
     if git.run(path, 'rev-parse', '--is-shallow-repository') == 'true':
-        raise git.GitError(f"{path} is a shallow clone: Land merges in a repository of Imprint's own, which needs "
+        raise git.GitError(f"{path} is a shallow clone: Land merges in a repository of Istaryo's own, which needs "
                            'the history it lacks. Fetch it whole (git fetch --unshallow), or merge it yourself')
     code, promisors, _ = git.result(path, 'config', '--get-regexp', r'^(remote\..+\.promisor|extensions\.partialclone)$')
     if code == 0 and any(not line.endswith(' false') for line in promisors.splitlines()):
-        raise git.GitError(f"{path} is a partial clone: Land merges in a repository of Imprint's own, which needs "
+        raise git.GitError(f"{path} is a partial clone: Land merges in a repository of Istaryo's own, which needs "
                            'every object it lacks. Merge it yourself')
     return git.run(path, 'rev-parse', '--show-object-format')
 
@@ -67,7 +67,7 @@ def ensure(folder: dict) -> str:
     native = worktrees.wsl_native(folder, path)
     if not os.path.isfile(os.path.join(native, 'HEAD')):
         if os.path.exists(native) and (not os.path.isdir(native) or os.listdir(native)):
-            raise git.GitError(f"{path} is in the way of Imprint's merge repository for {folder['project']}: "
+            raise git.GitError(f"{path} is in the way of Istaryo's merge repository for {folder['project']}: "
                                'move it away')
         worktrees._make_parent(folder, path)
         join = posixpath if folder.get('distro') else os.path
@@ -78,7 +78,7 @@ def ensure(folder: dict) -> str:
         if have != object_format:
             raise git.GitError(
                 f"{path} is a {have} repository, but {folder['project']} is {object_format}: "
-                f"move {path} away so Imprint can make a {object_format} merge repository")
+                f"move {path} away so Istaryo can make a {object_format} merge repository")
     # The project's repository fetches the merge back by its id.
     git.run(native, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
     return native

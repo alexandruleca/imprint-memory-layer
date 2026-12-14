@@ -533,7 +533,7 @@ def finish_mending(run: dict, state: dict | None, label: str | None = None, *,
         from . import pr_ci
         filed = pr_ci.record_filed(run, symptom)
         if filed:
-            logged_diagnosis += f'\n\nFiled {filed}; once it lands, Imprint reruns the waiting runs once.'
+            logged_diagnosis += f'\n\nFiled {filed}; once it lands, Istaryo reruns the waiting runs once.'
     from . import repairs
     refused = repairs.refusals_for(run['id'])
     if refused:

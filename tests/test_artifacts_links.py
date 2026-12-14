@@ -495,7 +495,7 @@ class ShareTokenTests(LinksTestCase):
                 host, why = links.share_host('default')
                 self.assertIsNone(host)
                 self.assertEqual(why, links.token_missing(self.tokened.host))
-                self.assertIn(f'imprint config set share.token {self.tokened.host}/<token>', why)
+                self.assertIn(f'istaryo config set share.token {self.tokened.host}/<token>', why)
                 with self.assertRaises(links.Unavailable):
                     links.create(self.state['id'])
                 # The share provider does not connect either: the relay would refuse it.
@@ -523,7 +523,7 @@ class ShareTokenTests(LinksTestCase):
         with patch.object(links, '_relays', return_value=[self.tokened]), \
                 patch.object(links, '_check_token', return_value=False) as check:
             self.assertEqual(links.share_host('default'), (None, refused))
-            self.assertIn(f'imprint config set share.token {self.tokened.host}/<token>', refused)
+            self.assertIn(f'istaryo config set share.token {self.tokened.host}/<token>', refused)
             with self.assertRaises(links.Unavailable):
                 links.create(self.state['id'])
             self.assertEqual(check.call_count, 1)

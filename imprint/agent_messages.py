@@ -38,11 +38,11 @@ from .redaction import redact
 
 PREFIX = 'msg'
 TEXT_CHARS = 4000
-HEADING = "From the user, sent from Imprint's dashboard:"
+HEADING = "From the user, sent from Istaryo's dashboard:"
 STATES = ('waiting', 'inbox', 'delivered', 'held', 'refused', 'failed')
 INBOX_WAIT = 30.0     # seconds a message may be out in Claude Code's inbox before the notice path takes it
 HELD_NOTE = ("Claude Code has not taken it in: it may be holding it for your approval in the session, or refusing "
-             "messages from other sessions. It hears it on its next Imprint call instead.")
+             "messages from other sessions. It hears it on its next Istaryo call instead.")
 
 
 def _running(board_session: str) -> dict | None:
@@ -173,7 +173,7 @@ def _section(me: dict, workspace: str | None):
         lines.append(f"- {message['text']}" if '\n' not in message['text']
                      else '- ' + message['text'].replace('\n', '\n  '))
     return notices.Section(HEADING, [f"{PREFIX}:{m['id']}" for m in pending], lines,
-                           more="More messages from the user wait: they are on Imprint's dashboard.")
+                           more="More messages from the user wait: they are on Istaryo's dashboard.")
 
 
 def _settle(keys: list[str], session: str, via: str, at: float, *, workspace: str | None = None) -> list[str]:
@@ -294,7 +294,7 @@ def by_inbox(board_session: str, now: float | None = None) -> None:
         try:
             claude_inbox.send(message['text'], inbox)
         except (OSError, subprocess.SubprocessError, ValueError) as error:
-            mark(message['id'], 'failed', f'Its inbox could not be reached ({error}). It hears it on its next Imprint call instead.')
+            mark(message['id'], 'failed', f'Its inbox could not be reached ({error}). It hears it on its next Istaryo call instead.')
 
 
 def _register() -> None:

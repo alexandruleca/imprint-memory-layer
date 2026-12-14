@@ -356,7 +356,7 @@ def _tool_lines() -> str:
     return "\n".join(lines)
 
 
-PLAN_PROMPT = """You plan read-only lookups in Imprint, a local memory of code, decisions and conversations.
+PLAN_PROMPT = """You plan read-only lookups in Istaryo Imprint, a local memory of code, decisions and conversations.
 The question below is already searched as written. Add 1-4 steps that find what that one search may miss:
 - split a question with several parts into one short keyword search per part;
 - use kg_query for facts about a named entity;

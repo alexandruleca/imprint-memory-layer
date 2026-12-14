@@ -209,7 +209,7 @@ class QdrantKeyTests(unittest.TestCase):
                 patch.object(runner, 'access', return_value='refused'), \
                 patch.object(runner, '_recorded_pid', return_value=os.getpid()), \
                 patch.object(runner, '_is_ours', return_value=True):
-            with self.assertRaisesRegex(RuntimeError, 'imprint server stop'):
+            with self.assertRaisesRegex(RuntimeError, 'istaryo server stop'):
                 runner.client()
 
     def test_a_refusal_by_another_installation_s_server_says_so(self):
@@ -221,7 +221,7 @@ class QdrantKeyTests(unittest.TestCase):
                 runner.client()
         self.assertIn('not the server this data folder', str(raised.exception))
         self.assertIn('qdrant.port', str(raised.exception))
-        self.assertNotIn('imprint server stop', str(raised.exception))
+        self.assertNotIn('istaryo server stop', str(raised.exception))
 
 
 @unittest.skipIf(os.name == 'nt', 'POSIX processes and signals')
@@ -539,7 +539,7 @@ class LockHolderTests(unittest.TestCase):
                 self.fail('the stopped holder still holds the lock')
         self.assertLess(time.monotonic() - started, 10)
         message = str(raised.exception)
-        self.assertIn(f'Imprint process {stopped.pid} holds the lock to start Qdrant but is stopped', message)
+        self.assertIn(f'Istaryo process {stopped.pid} holds the lock to start Qdrant but is stopped', message)
         self.assertIn(f'kill -CONT {stopped.pid}', message)
         self.assertIsInstance(raised.exception, TimeoutError)
 

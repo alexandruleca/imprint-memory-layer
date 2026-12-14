@@ -34,10 +34,10 @@ HELPER = 'cursorsandbox'
 # sessions run: held read-only. The helper protects only paths that exist.
 LOCKED = ('mcp.json', 'hooks.json', 'rules', 'skills', 'agents', 'commands', 'imprint-wsl')
 CONFINED_NOTICE = ("Confined: writes only in this project, /tmp and Cursor's folders; reads and the network are "
-                   "open, and Imprint's tools do not run inside. Commands outside your allowlist ask you")
+                   "open, and Istaryo's tools do not run inside. Commands outside your allowlist ask you")
 FORM_NOTICE = ("Confined where Cursor's sandbox runs: writes only in the project, /tmp and Cursor's folders. "
                "Commands outside your allowlist ask you")
-TASK_REASON = "a session for a Task needs Imprint's tools, which do not run inside Cursor's sandbox"
+TASK_REASON = "a session for a Task needs Istaryo's tools, which do not run inside Cursor's sandbox"
 
 # Run where the session runs, as ``sh -c CHECK <binary> <policy> <canary>``.
 # 0: confined; 2: the helper cannot confine here (no Landlock, Seatbelt

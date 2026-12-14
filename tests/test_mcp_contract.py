@@ -47,7 +47,7 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
                         shown = {tool.name for tool in tools}
                         self.assertEqual(shown, full if profile in ('full', 'dispatched') else core)
                         if profile == 'default':
-                            self.assertIn('imprint config set mcp.tools full', client.instructions)
+                            self.assertIn('istaryo config set mcp.tools full', client.instructions)
                             for name in ('file_chunks', 'neighbors', 'graph_scope', 'use_workspace', 'ingest_content'):
                                 self.assertNotIn(name, client.instructions)
                             recall = next(tool for tool in tools if tool.name == 'recall')
@@ -56,7 +56,7 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
                                              'Optional concurrent evidence reads (tool + args); omit for a default search')
                             self.assertNotIn('title', plan)
                             response = await client.call_tool('device_context', {})
-                            self.assertIn('imprint workspace use', str(response.content))
+                            self.assertIn('istaryo workspace use', str(response.content))
                             self.assertNotIn('then call use_workspace', str(response.content))
                             hidden = await client.call_tool('status', {}, raise_on_error=False)
                             self.assertTrue(hidden.is_error)
@@ -157,7 +157,7 @@ class MCPContractTests(unittest.TestCase):
         with patch.object(server.vs, 'store', return_value='id'), patch('imprint.tagger.build_payload_tags', return_value={}):
             self.assertNotIn('was updated', asyncio.run(call()))
             with patch.object(server, '_code_stamp', return_value=(1, 1)):
-                self.assertIn('Imprint was updated after this server started', asyncio.run(call()))
+                self.assertIn('Istaryo was updated after this server started', asyncio.run(call()))
                 self.assertNotIn('was updated', asyncio.run(call()), 'said once')
 
     def test_invalid_search_does_not_initialize_models(self):

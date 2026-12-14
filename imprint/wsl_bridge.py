@@ -1,4 +1,4 @@
-"""Stdlib launcher for WSL clients using a Windows-installed Imprint.
+"""Stdlib launcher for WSL clients using a Windows-installed Istaryo.
 
 Invoked by an executable shell script installed inside the chosen WSL profile.
 No network listener, Linux Python installation or second memory store is used.
@@ -62,7 +62,7 @@ def main(argv=None):
     if not args.cwd.startswith('/') or not args.home.startswith('/'):
         parser.error('WSL working directory and home must be absolute Linux paths')
     if sys.platform != 'win32':
-        parser.error('This bridge must run with the Windows Imprint interpreter')
+        parser.error('This bridge must run with the Windows Istaryo interpreter')
     os.environ.update(PYTHONPATH=project, IMPRINT_DATA_DIR=args.data_dir,
                       IMPRINT_WSL_DISTRO=args.distribution, IMPRINT_WSL_CWD=args.cwd,
                       IMPRINT_WSL_HOME=args.home, IMPRINT_WSL_PYTHON=sys.executable,
@@ -91,8 +91,8 @@ def main(argv=None):
                      'retag', 'purge', 'workspace', 'config', 'device']
         if not args.args or args.args[0] not in supported:
             # People type these at the WSL imprint command, so no bridge usage.
-            print('In WSL, imprint runs: ' + ', '.join(supported) + '.\n'
-                  'Run setup, installation, updates and desktop commands with Windows Imprint.', file=sys.stderr)
+            print('In WSL, istaryo runs: ' + ', '.join(supported) + '.\n'
+                  'Run setup, installation, updates and desktop commands with Windows Istaryo.', file=sys.stderr)
             return 2
         # CLI commands accept filesystem paths as individual arguments. Never
         # interpolate a command string or alter URLs, flags or relative keys.
@@ -132,7 +132,7 @@ def main(argv=None):
             approved = False
         if not approved:
             payload.pop('transcript_path', None)
-            print('Imprint skipped a conversation that belongs to another workspace or records no working directory.', file=sys.stderr)
+            print('Istaryo skipped a conversation that belongs to another workspace or records no working directory.', file=sys.stderr)
     sys.stdin = io.StringIO(json.dumps(payload))
     sys.argv = ['hook_entry.py', args.args[0], args.data_dir]
     from imprint.hook_entry import main as hook_main

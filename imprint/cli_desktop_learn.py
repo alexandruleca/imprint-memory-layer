@@ -302,7 +302,7 @@ def _scan_once(extra_paths: list[str], *, verbose: bool = True) -> dict:
         path = Path(p).expanduser()
         if not path_allowed(str(path)):
             raise ValueError(f'{path} is outside the workspace roots. Approve it first: '
-                             'imprint workspace roots add <directory>')
+                             'istaryo workspace roots add <directory>')
         if path.is_dir() and path not in roots:
             roots.append(path)
 

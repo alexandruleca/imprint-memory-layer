@@ -223,7 +223,7 @@ def busy() -> str:
     from . import agent_activity
     last = agent_activity.last_call_at()
     if last and time.time() - last < AGENT_QUIET:
-        return f"an agent used Imprint in the last {AGENT_QUIET // 60} minutes"
+        return f"an agent used Istaryo in the last {AGENT_QUIET // 60} minutes"
     idle = user_idle_seconds()
     if idle is not None and idle < USER_IDLE:
         return "the computer is in use"
@@ -254,12 +254,12 @@ def auto_update() -> str:
         return f"{target} failed lately"
     reason = busy()
     if reason:
-        _auto_state = f"Installs by itself when Imprint is idle; waiting: {reason}."
+        _auto_state = f"Installs by itself when Istaryo is idle; waiting: {reason}."
         return f"{target} waits: {reason}"
     try:
         start()
     except UpdateConflict as error:
-        _auto_state = f"Installs by itself when Imprint is idle; waiting: {error}."
+        _auto_state = f"Installs by itself when Istaryo is idle; waiting: {error}."
         return f"{target} waits: {error}"
     _auto_target = target
     _auto_state = f"Installing {target}."

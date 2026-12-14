@@ -185,7 +185,7 @@ class HookTests(unittest.TestCase):
             self.assertIn('hookSpecificOutput', other)
             compact = self.cursor_payload('preCompact', generation_id='g2')
             answers = [json.loads(self.run_hook(action, directory, compact).stdout) for action in ('pre-compact', 'cursor-pre-compact')]
-            self.assertEqual(answers, [{'user_message': 'Save durable decisions and findings with Imprint before compaction.'}, {}])
+            self.assertEqual(answers, [{'user_message': 'Save durable decisions and findings with Istaryo Imprint before compaction.'}, {}])
             # Claude Code's own payloads are answered every time.
             claude = {'hook_event_name': 'PreCompact', 'session_id': 'c1'}
             for _ in range(2):

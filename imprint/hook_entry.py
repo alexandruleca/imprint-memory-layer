@@ -14,7 +14,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-REMINDER = 'Imprint memory is available. Search prior context before exploring; verify source files before making changes.'
+REMINDER = 'Istaryo Imprint memory is available. Search prior context before exploring; verify source files before making changes.'
 
 
 def _cwd(payload):
@@ -189,10 +189,10 @@ def session_context(payload):
     try:
         resolution = policy.resolve(_cwd(payload), session=True)
     except (OSError, ValueError, sqlite3.Error) as error:
-        return f"{REMINDER} Imprint could not resolve this directory's workspace: {error}"
+        return f"{REMINDER} Istaryo could not resolve this directory's workspace: {error}"
     from imprint.config_schema import full_mcp_tools
     told = policy.notice(resolution, workspace_tool=full_mcp_tools()) or (
-        f"This session's Imprint workspace is '{resolution['workspace']}' ({policy.describe(resolution)}).")
+        f"This session's Istaryo workspace is '{resolution['workspace']}' ({policy.describe(resolution)}).")
     board = ''
     try:  # The project's Board (ADRs 0211, 0212); it must never cost the session its reminder.
         from imprint import tasks_tool
@@ -222,7 +222,7 @@ def main():
         # what its hooks ran before ADR 0236); Claude Code shows systemMessage.
         cursor = action == 'cursor-pre-compact' or isinstance(payload, dict) and 'cursor_version' in payload
         key = 'user_message' if cursor else 'systemMessage'
-        print(json.dumps({key: 'Save durable decisions and findings with Imprint before compaction.'}))
+        print(json.dumps({key: 'Save durable decisions and findings with Istaryo Imprint before compaction.'}))
         return 0
     if action in {'session-start', 'copilot-session-start'}:
         if isinstance(payload, dict):
@@ -250,7 +250,7 @@ def main():
             try:
                 pin_session(payload)
             except (OSError, ValueError, sqlite3.Error) as error:
-                print(f'Imprint skipped this conversation: {error}', file=sys.stderr)
+                print(f'Istaryo skipped this conversation: {error}', file=sys.stderr)
                 return 0
             learn_later(session_id, '--opencode')
         return 0
@@ -263,7 +263,7 @@ def main():
             try:
                 pin_session(payload)
             except (OSError, ValueError, sqlite3.Error) as error:
-                print(f'Imprint skipped this conversation: {error}', file=sys.stderr)
+                print(f'Istaryo skipped this conversation: {error}', file=sys.stderr)
                 transcript = None
         if transcript:
             learn_later(transcript)
@@ -294,7 +294,7 @@ def permission_request(payload, data_dir):
     try:
         decided = permission_prompts.wait(payload, data_dir)
     except Exception as error:  # noqa: BLE001 - the terminal's dialog still answers
-        print(f'Imprint could not offer this prompt to the dashboard: {error}', file=sys.stderr)
+        print(f'Istaryo could not offer this prompt to the dashboard: {error}', file=sys.stderr)
         return 0
     if decided is not None:
         print(json.dumps(decided))
@@ -314,14 +314,14 @@ def cursor_approval(payload, data_dir):
             return 0
         decided = permission_prompts.cursor_wait(payload, data_dir)
     except Exception as error:  # noqa: BLE001 - Cursor's own prompt still asks
-        print(f'Imprint could not offer this call to the dashboard: {error}', file=sys.stderr)
+        print(f'Istaryo could not offer this call to the dashboard: {error}', file=sys.stderr)
         return 0
     if decided is not None:
         print(json.dumps(decided))
     return 0
 
 
-READ_REMINDER = ("Imprint may already hold context for this: earlier decisions, findings and conversations. "
+READ_REMINDER = ("Istaryo Imprint may already hold context for this: earlier decisions, findings and conversations. "
                  "Prefer searching it with Imprint's search tool before reading or grepping further; "
                  "if Imprint is unavailable, carry on.")
 

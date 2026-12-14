@@ -458,7 +458,7 @@ def complete_many(llm, inputs: list[str], max_tokens: int, slots: int) -> list:
                 # Most likely the GPU cannot hold the batch's context: this
                 # process stops trying and completes requests one at a time.
                 import sys
-                print(f"imprint: batched generation failed, completing one at a time ({error})", file=sys.stderr)
+                print(f"istaryo: batched generation failed, completing one at a time ({error})", file=sys.stderr)
                 held = getattr(llm, "_imprint_batch", None)
                 llm._imprint_batch, llm._imprint_unbatched = None, True
                 if held is not None:

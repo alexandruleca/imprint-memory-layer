@@ -265,7 +265,7 @@ def _make(private: Private) -> str:
         os.makedirs(private.root, exist_ok=True)
         folder = tempfile.mkdtemp(dir=private.root)
     except OSError as error:
-        raise Refused(f"Imprint could not make a private settings folder in {private.root}: {error}") from None
+        raise Refused(f"Istaryo could not make a private settings folder in {private.root}: {error}") from None
     try:
         os.mkdir(os.path.join(folder, 'refs'))
         os.mkdir(os.path.join(folder, 'info'))
@@ -296,14 +296,14 @@ def _make(private: Private) -> str:
             try:
                 _link(os.path.join(private.common, 'shallow'), os.path.join(folder, 'shallow'), folder=False)
             except OSError as error:
-                raise Refused(f"Imprint's git cannot work in the shallow clone at {private.common}: "
+                raise Refused(f"Istaryo's git cannot work in the shallow clone at {private.common}: "
                               f'a link to its shallow file was refused ({error})') from None
     except Refused:
         _remove(folder)
         raise
     except OSError as error:
         _remove(folder)
-        raise Refused(f"Imprint could not fill a private settings folder in {private.root}: {error}") from None
+        raise Refused(f"Istaryo could not fill a private settings folder in {private.root}: {error}") from None
     return folder
 
 
@@ -420,7 +420,7 @@ def _as_left(before: dict, after: dict) -> bool:
 
 def _kept_error(folder: str, what: str, private: Private, argv) -> Kept:
     command = isolation.subcommand(argv[1:]) or 'git'
-    message = (f"Imprint's git kept {folder}: after git {command} in the repository at {private.common}, that "
+    message = (f"Istaryo's git kept {folder}: after git {command} in the repository at {private.common}, that "
                f"private settings folder held {what}. The command failed and nothing in the folder was "
                'removed: look at it, then delete it.')
     if not private.throwaway:
@@ -449,7 +449,7 @@ def run(argv: list[str], options: dict, private: Private | None, *, timeout: flo
         except OSError:
             pass
         _remove(folder)
-        raise Refused(f'Imprint could not make {folder} read-only: {failure}') from None
+        raise Refused(f'Istaryo could not make {folder} read-only: {failure}') from None
     error: BaseException | None = None
     try:
         env = {**options.get('env', os.environ), 'GIT_COMMON_DIR': folder, 'GIT_OBJECT_DIRECTORY': private.objects}
@@ -465,7 +465,7 @@ def run(argv: list[str], options: dict, private: Private | None, *, timeout: flo
     except OSError:
         pass
     if not _as_left(before, after):
-        raise _kept_error(folder, f'what Imprint had not put there ({_changes(before, after)})',
+        raise _kept_error(folder, f'what Istaryo had not put there ({_changes(before, after)})',
                           private, argv) from error
     _remove(folder)
     if error is not None:
@@ -562,8 +562,8 @@ def _script_outcome(proc: subprocess.CompletedProcess, private: Private, argv) -
     if proc.returncode == KEPT and said.startswith('kept '):
         folder = said[len('kept '):]
         git_at = next((index for index, arg in enumerate(argv) if arg == 'imprint-git'), 0)
-        raise _kept_error(folder, 'what Imprint had not put there', private, argv[git_at + 5:])
-    raise Refused(f"Imprint could not make a private settings folder in {private.distro}: {said}")
+        raise _kept_error(folder, 'what Istaryo had not put there', private, argv[git_at + 5:])
+    raise Refused(f"Istaryo could not make a private settings folder in {private.distro}: {said}")
 
 
 # ------------------------------------------------------------------ the check
@@ -630,8 +630,8 @@ def ensure(key: str, distro: str | None, check: Callable[[], None]) -> None:
         try:
             check()
         except (CheckFailed, Refused, OSError, subprocess.SubprocessError) as failure:
-            message = (f"Imprint's git stopped: {describe(key, distro)} failed Imprint's check that it can keep "
-                       f"a repository's own settings out of Imprint's git commands ({failure}). Imprint runs none "
+            message = (f"Istaryo's git stopped: {describe(key, distro)} failed Istaryo's check that it can keep "
+                       f"a repository's own settings out of Istaryo's git commands ({failure}). Istaryo runs none "
                        "of them with it until it is updated or replaced (ADR 0424).")
             _checks[place] = (False, time.time(), message)
             record_failure(distro, key, message)

@@ -1,13 +1,13 @@
-# The Imprint Board as a repository's issue tracker
+# The Istaryo Board as a repository's issue tracker
 
-Skills such as to-tickets, triage, wayfinder and implement-spec read and write "the configured issue tracker", described in the repository's `docs/agents/issue-tracker.md`. To make the Imprint Board that tracker, choose **Other** when `setup-matt-pocock-skills` asks for the tracker, and give it the description below.
+Skills such as to-tickets, triage, wayfinder and implement-spec read and write "the configured issue tracker", described in the repository's `docs/agents/issue-tracker.md`. To make the Istaryo Board that tracker, choose **Other** when `setup-matt-pocock-skills` asks for the tracker, and give it the description below.
 
 ## The description for `docs/agents/issue-tracker.md`
 
 ```markdown
-# Issue tracker: the Imprint Board
+# Issue tracker: the Istaryo Board
 
-Issues are Tasks on this workspace's Imprint Board, read with the `tasks` MCP tool and changed with `task_edit` (or `imprint tasks …` in a shell). Task ids look like `T-7f3kq`. Load the `imprint-tasks` skill for the Board's rules.
+Issues are Tasks on this workspace's Istaryo Board, read with the `tasks` MCP tool and changed with `task_edit` (or `istaryo tasks …` in a shell). Task ids look like `T-7f3kq`. Load the `imprint-tasks` skill for the Board's rules.
 
 - Create: `task_edit(action="create", title, description, acceptance=[…], tags=[…])`; add `status="Ready"` for agent-ready work.
 - Read: `tasks(action="get", task=…)`, with its comments; history with `action="history"`.

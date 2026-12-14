@@ -41,7 +41,7 @@ HELP: dict[str, dict[str, str]] = {
     },
     "model.gpu_device": {
         "help": "Which GPU runs the local models (embeddings and the local LLM) when there are several. \"auto\" takes the discrete GPU with the most memory, and an integrated GPU only when there is no discrete one; a number picks any GPU from the list Settings shows, integrated ones included. Each model runs whole on one GPU, so a slow card never holds back a fast one.",
-        "example": "\"1\": on a desktop with two GPUs, to run Imprint on the second card and leave the first free for games or training.",
+        "example": "\"1\": on a desktop with two GPUs, to run Istaryo on the second card and leave the first free for games or training.",
     },
     "model.batch_size": {
         "help": "How many texts go into one embedding call. 0 means automatic: 8 on a GPU, which processes them together, and 1 on the CPU, so progress updates after every text. Larger batches can speed up GPU indexing but use more GPU memory. The vectors do not change, so no reindex is needed.",
@@ -52,38 +52,38 @@ HELP: dict[str, dict[str, str]] = {
         "example": "\"mean\": for a custom embedding model whose model card says to use mean pooling and whose GGUF lacks that metadata.",
     },
     "model.query_instruction": {
-        "help": "The task description placed before search queries (as \"Instruct: ... Query: ...\") so the model knows what kind of match to look for; documents never get it. \"auto\" uses Imprint's built-in instruction for Qwen3 models (find relevant code, documentation and engineering decisions) and none for other models. It is part of the embedding profile, so changing it means a new workspace and a reindex.",
+        "help": "The task description placed before search queries (as \"Instruct: ... Query: ...\") so the model knows what kind of match to look for; documents never get it. \"auto\" uses Istaryo Imprint's built-in instruction for Qwen3 models (find relevant code, documentation and engineering decisions) and none for other models. It is part of the embedding profile, so changing it means a new workspace and a reindex.",
         "example": "\"Retrieve meeting notes and decisions relevant to the query\": for a workspace of mostly notes and transcripts rather than code, set before you build that workspace.",
     },
     # ── Hugging Face ─────────────────────────────────────────────────────
     "huggingface.token": {
-        "help": "A Hugging Face access token for model downloads: the embedding model, the local LLM, the privacy filter and the audio models. The default models are public and need none; you need one for gated or private repositories, or to avoid anonymous rate limits. When it is empty, Imprint uses your `hf auth login` credentials, and an HF_TOKEN environment variable overrides the stored value.",
+        "help": "A Hugging Face access token for model downloads: the embedding model, the local LLM, the privacy filter and the audio models. The default models are public and need none; you need one for gated or private repositories, or to avoid anonymous rate limits. When it is empty, Istaryo uses your `hf auth login` credentials, and an HF_TOKEN environment variable overrides the stored value.",
         "example": "\"hf_xxxxxxxxxxxxxxxxxxxx\": a read-only token from huggingface.co/settings/tokens, when a model download fails with a 401 or 403 error.",
     },
     # ── Vector store ─────────────────────────────────────────────────────
     "qdrant.host": {
-        "help": "The address of the Qdrant server, the vector database that holds your memories. By default Imprint starts and manages its own Qdrant on 127.0.0.1, and that managed server only runs on a loopback address (127.0.0.1, ::1 or localhost). To use a remote or self-managed server, set its address here and turn on qdrant.no_spawn.",
+        "help": "The address of the Qdrant server, the vector database that holds your memories. By default Istaryo starts and manages its own Qdrant on 127.0.0.1, and that managed server only runs on a loopback address (127.0.0.1, ::1 or localhost). To use a remote or self-managed server, set its address here and turn on qdrant.no_spawn.",
         "example": "\"qdrant.internal.example.com\" with qdrant.no_spawn on: to use a Qdrant server your team already runs and secures.",
     },
     "qdrant.port": {
-        "help": "The HTTP port Imprint uses to reach Qdrant, and the port its managed Qdrant listens on. Change it only when another program already uses 6333 or your own server listens elsewhere, then restart Imprint's processes.",
+        "help": "The HTTP port Istaryo uses to reach Qdrant, and the port its managed Qdrant listens on. Change it only when another program already uses 6333 or your own server listens elsewhere, then restart Istaryo's processes.",
         "example": "6433: when another project's Qdrant container already uses 6333 on this machine.",
     },
     "qdrant.grpc_port": {
-        "help": "The gRPC port (a second network interface) that Imprint's managed Qdrant listens on. Imprint itself connects over HTTP, so this only matters to avoid a port conflict when Imprint starts its own Qdrant.",
+        "help": "The gRPC port (a second network interface) that Istaryo's managed Qdrant listens on. Istaryo itself connects over HTTP, so this only matters to avoid a port conflict when Istaryo starts its own Qdrant.",
         "example": "6434: when another Qdrant on this machine already uses 6334.",
     },
     "qdrant.version": {
-        "help": "The Qdrant release Imprint downloads when it starts its own server and none is installed yet. Downloads are checked against checksums that ship with Imprint, so a version not pinned there fails to download; an already downloaded binary is reused whatever this says. Leave it at the default and let Imprint updates change it.",
+        "help": "The Qdrant release Istaryo downloads when it starts its own server and none is installed yet. Downloads are checked against checksums that ship with Istaryo, so a version not pinned there fails to download; an already downloaded binary is reused whatever this says. Leave it at the default and let Istaryo updates change it.",
         "example": "\"v1.17.1\", the default: reset to it if a changed value causes \"No pinned checksum\" errors.",
     },
     "qdrant.no_spawn": {
-        "help": "When on, Imprint never starts its own Qdrant: it connects to qdrant.host and qdrant.port and reports an error if nothing answers. Turn it on when you run Qdrant yourself, for example in Docker or on another machine; leave it off for the normal setup, where Imprint downloads and runs Qdrant for you.",
-        "example": "true: when you run Qdrant in Docker (`docker run -p 6333:6333 qdrant/qdrant`) and want Imprint to use that container.",
+        "help": "When on, Istaryo never starts its own Qdrant: it connects to qdrant.host and qdrant.port and reports an error if nothing answers. Turn it on when you run Qdrant yourself, for example in Docker or on another machine; leave it off for the normal setup, where Istaryo downloads and runs Qdrant for you.",
+        "example": "true: when you run Qdrant in Docker (`docker run -p 6333:6333 qdrant/qdrant`) and want Istaryo to use that container.",
     },
     # ── Artifacts ────────────────────────────────────────────────────────
     "artifacts.port": {
-        "help": "The loopback port of the Artifact origin, a second address of the dashboard server that serves only Artifacts' files, each sandboxed so a page cannot reach the dashboard or your data. Change it when another program already uses 8421; the dashboard then reports the conflict on the Artifacts page and in `imprint doctor` instead of showing Artifacts. Takes effect when the dashboard server restarts.",
+        "help": "The loopback port of the Artifact origin, a second address of the dashboard server that serves only Artifacts' files, each sandboxed so a page cannot reach the dashboard or your data. Change it when another program already uses 8421; the dashboard then reports the conflict on the Artifacts page and in `istaryo doctor` instead of showing Artifacts. Takes effect when the dashboard server restarts.",
         "example": "8521: when another local development server already listens on 8421.",
     },
     "artifacts.thumbnail_browser": {
@@ -113,7 +113,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "4000: if conversation results feel too long and mix several topics.",
     },
     "chunker.hard_max": {
-        "help": "The largest a chunk may be, in characters, including the file-name prefix Imprint adds for context; it caps the code and prose sizes. The next index or refresh re-chunks affected sources. Keep it above both target sizes and small enough that a chunk fits model.seq_length tokens.",
+        "help": "The largest a chunk may be, in characters, including the file-name prefix Istaryo Imprint adds for context; it caps the code and prose sizes. The next index or refresh re-chunks affected sources. Keep it above both target sizes and small enough that a chunk fits model.seq_length tokens.",
         "example": "6000: after lowering model.seq_length to 1024, so no chunk is longer than the model reads.",
     },
     # ── Tagging ──────────────────────────────────────────────────────────
@@ -122,7 +122,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "false: on a large code-only index where you never filter or browse by topic.",
     },
     "tagger.llm": {
-        "help": "LLM tagging has a language model give each memory a type, domains and topics, replacing the keyword domains and zero-shot topics. Ingestion does not wait for it: new memories are stored with the fast tags, marked pending, and a background job then tags them, newest first. Existing memories are only re-tagged by `imprint retag`. Which model runs, and whether text leaves the machine, is set by tagger.llm_provider.",
+        "help": "LLM tagging has a language model give each memory a type, domains and topics, replacing the keyword domains and zero-shot topics. Ingestion does not wait for it: new memories are stored with the fast tags, marked pending, and a background job then tags them, newest first. Existing memories are only re-tagged by `istaryo retag`. Which model runs, and whether text leaves the machine, is set by tagger.llm_provider.",
         "example": "true with tagger.llm_provider \"local\": richer topic labels without sending anything off the machine.",
     },
     "tagger.peer": {
@@ -142,7 +142,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "\"http://192.168.1.20:8000/v1\": to tag with a vLLM server on another machine in your network.",
     },
     "tagger.llm_concurrency": {
-        "help": "How many memories LLM tagging and `imprint retag` send to the model at the same time. The local provider decodes them as one batch: generating each word reads the whole model once however many memories share the step, so the time spent writing replies is shared, while reading each memory's prompt takes as long as before. Each memory in the batch holds a 4,096-token context, about 180 MB of GPU memory with the default model; if the GPU cannot hold the batch, tagging goes on one at a time. A server that runs requests in parallel also tags faster with more: vLLM batches them, Ollama does with OLLAMA_NUM_PARALLEL set, and remote APIs answer them side by side within your rate limit. Results are written in order either way.",
+        "help": "How many memories LLM tagging and `istaryo retag` send to the model at the same time. The local provider decodes them as one batch: generating each word reads the whole model once however many memories share the step, so the time spent writing replies is shared, while reading each memory's prompt takes as long as before. Each memory in the batch holds a 4,096-token context, about 180 MB of GPU memory with the default model; if the GPU cannot hold the batch, tagging goes on one at a time. A server that runs requests in parallel also tags faster with more: vLLM batches them, Ollama does with OLLAMA_NUM_PARALLEL set, and remote APIs answer them side by side within your rate limit. Results are written in order either way.",
         "example": "4 with the local provider on a GPU: four memories share the time spent generating their replies. 4 with tagger.llm_provider \"vllm\": about four times faster on a vLLM server.",
     },
     "tagger.local.model_repo": {
@@ -150,7 +150,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "\"unsloth/Qwen3-8B-GGUF\" with a matching model file: a larger helper on a machine with plenty of RAM or VRAM.",
     },
     "tagger.local.model_file": {
-        "help": "The GGUF file to download from tagger.local.model_repo into Imprint's models folder; the default is Qwen3.5-4B-Q4_K_M.gguf. The file picks the quantization (how much the model is compressed): smaller files use less memory and run faster but answer somewhat worse. Only the default file is checked against a pinned checksum.",
+        "help": "The GGUF file to download from tagger.local.model_repo into Istaryo's models folder; the default is Qwen3.5-4B-Q4_K_M.gguf. The file picks the quantization (how much the model is compressed): smaller files use less memory and run faster but answer somewhat worse. Only the default file is checked against a pinned checksum.",
         "example": "\"Qwen3.5-4B-Q8_0.gguf\": a less compressed variant from the same repository, if you have the memory for it.",
     },
     "tagger.local.model_path": {
@@ -188,11 +188,11 @@ HELP: dict[str, dict[str, str]] = {
         "example": "256: to keep mid-sized API specs and form definitions searchable record by record.",
     },
     "ingest.keep_missing_days": {
-        "help": "How many days the full text of a file that is gone from disk is kept. When ingest or refresh finds an indexed file missing inside the folder it scans, search stops finding the file at once; its snapshot (the whole redacted text) stays, marked missing, so read_source can still read it and `imprint restore <dir>` can write it back. Snapshots missing longer than this are removed at a later ingest or refresh, unless the file came back. A file that reappears is indexed again as usual. 0 removes the snapshot together with the chunks, as before. Paired devices keep their copies either way.",
-        "example": "0: on a machine short of disk space where deleted files should leave no trace in Imprint; 3650 to keep deleted plans for ten years.",
+        "help": "How many days the full text of a file that is gone from disk is kept. When ingest or refresh finds an indexed file missing inside the folder it scans, search stops finding the file at once; its snapshot (the whole redacted text) stays, marked missing, so read_source can still read it and `istaryo restore <dir>` can write it back. Snapshots missing longer than this are removed at a later ingest or refresh, unless the file came back. A file that reappears is indexed again as usual. 0 removes the snapshot together with the chunks, as before. Paired devices keep their copies either way.",
+        "example": "0: on a machine short of disk space where deleted files should leave no trace in Istaryo Imprint; 3650 to keep deleted plans for ten years.",
     },
     "ingest.ocr_enabled": {
-        "help": "Local OCR (reading text out of images) for image files and for PDFs without a text layer, such as scans. Everything runs on this machine with models installed alongside Imprint. Off, image files are not picked up and scanned PDFs yield no text. Documents that yielded no text before are read again on the next index after a change.",
+        "help": "Local OCR (reading text out of images) for image files and for PDFs without a text layer, such as scans. Everything runs on this machine with models installed alongside Istaryo. Off, image files are not picked up and scanned PDFs yield no text. Documents that yielded no text before are read again on the next index after a change.",
         "example": "false: on a slow machine where photos and screenshots in your folders make indexing crawl and you don't need their text.",
     },
     "ingest.ocr_lang": {
@@ -200,7 +200,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "\"deu\": to OCR German scans, with Tesseract and its German language data installed.",
     },
     "ingest.max_doc_size_mb": {
-        "help": "The largest document, in MiB (1 to 4096; 25 by default), that Imprint reads for extraction: PDFs, Office files, EPUB, RTF, HTML, email, JSON and images on disk, and every download when ingesting a URL. A local file's size is checked before it is opened; a download is refused when its Content-Length is too large or once it has streamed past the limit. A refused document is reported as an error, the run counts as incomplete, and chunks it already had stay. Plain-text files use ingest.max_file_bytes and audio uses audio.max_file_size_mb.",
+        "help": "The largest document, in MiB (1 to 4096; 25 by default), that Istaryo Imprint reads for extraction: PDFs, Office files, EPUB, RTF, HTML, email, JSON and images on disk, and every download when ingesting a URL. A local file's size is checked before it is opened; a download is refused when its Content-Length is too large or once it has streamed past the limit. A refused document is reported as an error, the run counts as incomplete, and chunks it already had stay. Plain-text files use ingest.max_file_bytes and audio uses audio.max_file_size_mb.",
         "example": "100: to index 60 MB scanned manuals or a large PDF linked from a docs site.",
     },
     "ingest.url_timeout_sec": {
@@ -212,7 +212,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "900: when ingesting a several-hundred-MB PDF from a server that pauses mid-download.",
     },
     "ingest.url_user_agent": {
-        "help": "The User-Agent header Imprint sends with every URL request, including link discovery and change checks (\"imprint/1.0\" by default). Change it when a site blocks or serves different content to unknown clients, or asks crawlers to identify themselves with contact details.",
+        "help": "The User-Agent header Istaryo Imprint sends with every URL request, including link discovery and change checks (\"imprint/1.0\" by default). Change it when a site blocks or serves different content to unknown clients, or asks crawlers to identify themselves with contact details.",
         "example": "\"imprint/1.0 (+mailto:you@example.com)\": so a docs site's admins can contact you about your crawling.",
     },
     "ingest.url_respect_robots": {
@@ -220,11 +220,11 @@ HELP: dict[str, dict[str, str]] = {
         "example": "false: to ingest your own intranet wiki whose robots.txt blocks all crawlers.",
     },
     "ingest.use_kreuzberg": {
-        "help": "Extracts documents with the kreuzberg library instead of the built-in PDF, DOCX and image extractors, and adds archives (.zip, .tar, .7z) and other document types. Turning it on installs kreuzberg into Imprint's environment (in the background from the dashboard, where this setting shows the progress or why it failed) and accepts its license, the Elastic License 2.0, which forbids offering it as a hosted service. Where it cannot be installed, or fails on a file, the built-in extractors are used. A change applies to documents read from then on; those that yielded no text before are retried on the next index.",
+        "help": "Extracts documents with the kreuzberg library instead of the built-in PDF, DOCX and image extractors, and adds archives (.zip, .tar, .7z) and other document types. Turning it on installs kreuzberg into Istaryo's environment (in the background from the dashboard, where this setting shows the progress or why it failed) and accepts its license, the Elastic License 2.0, which forbids offering it as a hosted service. Where it cannot be installed, or fails on a file, the built-in extractors are used. A change applies to documents read from then on; those that yielded no text before are retried on the next index.",
         "example": "true: to index zipped document bundles and get better table extraction.",
     },
     "ingest.use_obscura": {
-        "help": "Fetches HTML pages with the obscura headless browser, which runs a page's JavaScript before extracting its text and links. That helps with single-page apps and JavaScript-heavy docs sites that otherwise come back nearly empty, but it is slower. Turning it on downloads obscura (about 70 MB) into Imprint's data folder; an obscura already on your PATH also works. If it cannot be installed or fails, Imprint falls back to a normal fetch.",
+        "help": "Fetches HTML pages with the obscura headless browser, which runs a page's JavaScript before extracting its text and links. That helps with single-page apps and JavaScript-heavy docs sites that otherwise come back nearly empty, but it is slower. Turning it on downloads obscura (about 70 MB) into Istaryo's data folder; an obscura already on your PATH also works. If it cannot be installed or fails, Istaryo falls back to a normal fetch.",
         "example": "true: to ingest a React-rendered documentation site whose pages come back empty with a plain fetch.",
     },
     "ingest.url_follow": {
@@ -241,7 +241,7 @@ HELP: dict[str, dict[str, str]] = {
     },
     # ── Project associations ─────────────────────────────────────────────
     "associations.enabled": {
-        "help": "After a source is ingested or imported, Imprint looks in its text for the names and folder paths of your other registered projects and suggests linking the source to them; accepted links make its memories show up in searches for those projects too. The scan only matches names and paths, without a model. Off, no new suggestions appear, but accepted links keep working.",
+        "help": "After a source is ingested or imported, Istaryo Imprint looks in its text for the names and folder paths of your other registered projects and suggests linking the source to them; accepted links make its memories show up in searches for those projects too. The scan only matches names and paths, without a model. Off, no new suggestions appear, but accepted links keep working.",
         "example": "false: if you keep many projects with generic names and the suggestions fill with noise.",
     },
     "associations.auto_accept_paths": {
@@ -249,7 +249,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "true: when your notes routinely cite full repository paths like /home/you/code/billing-api and you trust those as links.",
     },
     "associations.unassigned_workspace": {
-        "help": "Imprint uses the working directory recorded in each AI conversation to choose the workspace that learns it, and skips conversations without one (for example from a desktop chat app). A workspace chosen here receives those conversations, like an inbox. It never overrides a recorded directory that belongs to another workspace, and it is cleared if that workspace is deleted.",
+        "help": "Istaryo Imprint uses the working directory recorded in each AI conversation to choose the workspace that learns it, and skips conversations without one (for example from a desktop chat app). A workspace chosen here receives those conversations, like an inbox. It never overrides a recorded directory that belongs to another workspace, and it is cleared if that workspace is deleted.",
         "example": "\"personal\": so desktop-app chats not tied to a project folder are still remembered, in your personal workspace.",
     },
     # ── Audio ingestion ──────────────────────────────────────────────────
@@ -279,11 +279,11 @@ HELP: dict[str, dict[str, str]] = {
     },
     # ── Voice ────────────────────────────────────────────────────────────
     "voice.runtime_dir": {
-        "help": "The folder for Echo's live voice runtime, which voice setup unpacks or builds. Empty uses the voice folder in Imprint's data directory. Setup needs a few gigabytes free there: about 2 GB with the prebuilt bundle, 4 GB when building. Set it to put the runtime on a larger disk or reuse one you already built.",
+        "help": "The folder for Istaryo Echo's live voice runtime, which voice setup unpacks or builds. Empty uses the voice folder in Istaryo's data directory. Setup needs a few gigabytes free there: about 2 GB with the prebuilt bundle, 4 GB when building. Set it to put the runtime on a larger disk or reuse one you already built.",
         "example": "\"/mnt/data/imprint-voice\": when your home drive is short on space.",
     },
     "voice.tts_backend": {
-        "help": "Speech synthesis for Echo’s Same local model as Chat route. Supertonic 3 runs on CPU and requires separate setup. LFM remains the speech recognizer and powers the Small voice model route.",
+        "help": "Speech synthesis for Istaryo Echo’s Same local model as Chat route. Supertonic 3 runs on CPU and requires separate setup. LFM remains the speech recognizer and powers the Small voice model route.",
         "example": "supertonic, after completing the optional Supertonic setup in the Echo voice guide.",
     },
     "voice.tts_language": {
@@ -291,7 +291,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "ro for Romanian replies.",
     },
     "voice.avatar": {
-        "help": "How Echo, the voice companion, looks and sounds: \"echo\" (the default) is a synaptic core with a robotic voice, \"iris\" has a female voice and \"kai\" a male one. It changes appearance and voice only, not the answers, from the next voice session.",
+        "help": "How Istaryo Echo, the voice companion, looks and sounds: \"echo\" (the default) is a synaptic core with a robotic voice, \"iris\" has a female voice and \"kai\" a male one. It changes appearance and voice only, not the answers, from the next voice session.",
         "example": "\"iris\": if you prefer a natural female voice to the robotic one.",
     },
     "voice.wake.idle_seconds": {
@@ -299,7 +299,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "30: if you often pause to think before a follow-up question.",
     },
     "voice.save_conversations": {
-        "help": "Whether Echo saves its conversations in Chat history (on by default). Each answered exchange is saved as text on this device: your question as Echo heard it, the memory searches of the reply and its answer. Audio, \"Hey Echo\" checks and noise never are. Chat history is not synced and Imprint does not learn memories from it; delete a conversation on the Chat page. Turning this off stops saving the conversation in progress from its next answer; turning it on saves your next conversation. Also a switch in Echo's Companion settings.",
+        "help": "Whether Istaryo Echo saves its conversations in Chat history (on by default). Each answered exchange is saved as text on this device: your question as Echo heard it, the memory searches of the reply and its answer. Audio, \"Hey Echo\" checks and noise never are. Chat history is not synced and Istaryo Imprint does not learn memories from it; delete a conversation on the Chat page. Turning this off stops saving the conversation in progress from its next answer; turning it on saves your next conversation. Also a switch in Echo's Companion settings.",
         "example": "false: if you want Echo to forget each conversation once you end it or leave it for 30 minutes.",
     },
     # ── Chat ─────────────────────────────────────────────────────────────
@@ -320,19 +320,19 @@ HELP: dict[str, dict[str, str]] = {
         "example": "\"qwen3.5-35b-a3b\": better chat answers on a MacBook with 36 GB or more of memory.",
     },
     "chat.model_repo": {
-        "help": "The Hugging Face repository the local chat model downloads from the first time you chat; the default is Imprint's tested Qwen3.5 4B model, checked against a known checksum. Change it, together with chat.model_file, to try another GGUF model (a single-file model format for llama.cpp); gated repositories need huggingface.token. Local provider only; chat.model_path replaces it.",
+        "help": "The Hugging Face repository the local chat model downloads from the first time you chat; the default is Istaryo's tested Qwen3.5 4B model, checked against a known checksum. Change it, together with chat.model_file, to try another GGUF model (a single-file model format for llama.cpp); gated repositories need huggingface.token. Local provider only; chat.model_path replaces it.",
         "example": "\"unsloth/Qwen3-8B-GGUF\" with chat.model_file \"Qwen3-8B-Q4_K_M.gguf\": a larger local model on a machine with a big GPU.",
     },
     "chat.model_file": {
-        "help": "The GGUF file to fetch from chat.model_repo into Imprint's models folder. A repository often offers several sizes of one model: smaller quantizations (lower-precision copies, such as Q4) load faster and use less memory, at some cost in quality. Local provider only; chat.model_path replaces it.",
+        "help": "The GGUF file to fetch from chat.model_repo into Istaryo's models folder. A repository often offers several sizes of one model: smaller quantizations (lower-precision copies, such as Q4) load faster and use less memory, at some cost in quality. Local provider only; chat.model_path replaces it.",
         "example": "\"Qwen3.5-4B-Q8_0.gguf\": a higher-precision copy of the default model, if you have memory to spare.",
     },
     "chat.model_path": {
-        "help": "The full path to a GGUF model already on disk. When set, it replaces chat.model_repo and chat.model_file and nothing is downloaded; if the file is missing, chat reports an error. Leave it empty to let Imprint download and manage the model. Local provider only.",
+        "help": "The full path to a GGUF model already on disk. When set, it replaces chat.model_repo and chat.model_file and nothing is downloaded; if the file is missing, chat reports an error. Leave it empty to let Istaryo download and manage the model. Local provider only.",
         "example": "\"/home/me/models/Mistral-Nemo-Instruct-Q4_K_M.gguf\": to reuse a model you downloaded for another tool.",
     },
     "chat.n_ctx": {
-        "help": "Chat's context window: how many tokens (word pieces of about 4 characters) the model considers at once, conversation and memory lookups together (8192 by default). With the local provider, more lets chat read more before it condenses, but uses more GPU or system memory and loads more slowly. With a remote provider, Imprint only uses it to decide when to condense long evidence. Raise it if you see \"Chat context exceeded\" and have memory to spare.",
+        "help": "Chat's context window: how many tokens (word pieces of about 4 characters) the model considers at once, conversation and memory lookups together (8192 by default). With the local provider, more lets chat read more before it condenses, but uses more GPU or system memory and loads more slowly. With a remote provider, Istaryo only uses it to decide when to condense long evidence. Raise it if you see \"Chat context exceeded\" and have memory to spare.",
         "example": "16384: on a GPU with enough memory, so long source files fit without section analysis.",
     },
     "chat.n_gpu_layers": {
@@ -373,7 +373,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "true with summarizer.provider \"local\": session recaps without anything leaving your machine.",
     },
     "summarizer.provider": {
-        "help": "Which model writes session summaries. \"local\" (the default) reuses the tagger's local model (the tagger.local settings), so nothing leaves the machine. \"ollama\" and \"vllm\" use your own model server, on localhost by default. \"anthropic\", \"openai\" and \"gemini\" send the transcript, with the secrets Imprint recognizes redacted, to that company, spend API tokens, and need ANTHROPIC_API_KEY, OPENAI_API_KEY or GOOGLE_API_KEY; without the key, the summary is skipped.",
+        "help": "Which model writes session summaries. \"local\" (the default) reuses the tagger's local model (the tagger.local settings), so nothing leaves the machine. \"ollama\" and \"vllm\" use your own model server, on localhost by default. \"anthropic\", \"openai\" and \"gemini\" send the transcript, with the secrets Istaryo recognizes redacted, to that company, spend API tokens, and need ANTHROPIC_API_KEY, OPENAI_API_KEY or GOOGLE_API_KEY; without the key, the summary is skipped.",
         "example": "\"ollama\" with summarizer.model \"qwen3.5:4b\": summaries from a model Ollama serves on this computer.",
     },
     "summarizer.model": {
@@ -394,7 +394,7 @@ HELP: dict[str, dict[str, str]] = {
     },
     # ── Recall ───────────────────────────────────────────────────────────
     "mcp.tools": {
-        "help": "Which tools every new coding-client Imprint MCP session on this device lists. \"core\" (the default) lists ten: search, recall, get_memory, read_source, store, tasks, task_edit, device_context, skills and skill_edit, with shorter schemas, so every request carries fewer tokens; the other tools are refused there. \"full\" lists every Imprint tool. Claude Desktop and OpenClaw registrations pin full so those apps keep ingestion and graph tools; Dispatched sessions always get the full list. Clients read it when they connect, so reconnect after changing it.",
+        "help": "Which tools every new coding-client Istaryo MCP session on this device lists. \"core\" (the default) lists ten: search, recall, get_memory, read_source, store, tasks, task_edit, device_context, skills and skill_edit, with shorter schemas, so every request carries fewer tokens; the other tools are refused there. \"full\" lists every Istaryo tool. Claude Desktop and OpenClaw registrations pin full so those apps keep ingestion and graph tools; Dispatched sessions always get the full list. Clients read it when they connect, so reconnect after changing it.",
         "example": "full: when agents need file_chunks, neighbors, graph_scope, ingest_content or use_workspace as MCP tools.",
     },
     "recall.llm": {
@@ -411,16 +411,16 @@ HELP: dict[str, dict[str, str]] = {
         "example": "true: on the computer with the strongest GPU, so new memories are sorted into projects as they arrive.",
     },
     "upkeep.background": {
-        "help": "Brings what is already stored up to date by itself whenever the dashboard's queue is idle, after background tagging and Organize: memories synced from paired devices get back the date they were first stored, and large data files this computer indexed are kept whole, as ingest now stores them, without a refresh. It works a piece at a time at low priority, rests between pieces, steps aside whenever another job waits, and takes at most ten minutes of each idle run. A file in a WSL distribution waits until that distribution runs. imprint upkeep does the same in the foreground. On by default.",
-        "example": "false: on a laptop running on battery, to leave the work to the next imprint upkeep or refresh.",
+        "help": "Brings what is already stored up to date by itself whenever the dashboard's queue is idle, after background tagging and Organize: memories synced from paired devices get back the date they were first stored, and large data files this computer indexed are kept whole, as ingest now stores them, without a refresh. It works a piece at a time at low priority, rests between pieces, steps aside whenever another job waits, and takes at most ten minutes of each idle run. A file in a WSL distribution waits until that distribution runs. istaryo upkeep does the same in the foreground. On by default.",
+        "example": "false: on a laptop running on battery, to leave the work to the next istaryo upkeep or refresh.",
     },
     # ── The Board ────────────────────────────────────────────────────────
     "tasks.lease_minutes": {
-        "help": "How long an agent's claim on a Task lasts without its Imprint renewing it. The holder's Imprint renews its claims every minute while the agent's session runs, so a claim runs out only when that session or its computer is gone; the Task is then Stale and another agent can take it over. A session that ends on this computer releases its claims at once. 15 minutes by default.",
+        "help": "How long an agent's claim on a Task lasts without its Istaryo renewing it. The holder's Istaryo renews its claims every minute while the agent's session runs, so a claim runs out only when that session or its computer is gone; the Task is then Stale and another agent can take it over. A session that ends on this computer releases its claims at once. 15 minutes by default.",
         "example": "30: when paired devices often sleep for a while and you would rather their agents keep their Tasks.",
     },
     "tasks.stalling_minutes": {
-        "help": "How long a claimed Task can go without progress from its holder (a checkpoint, another change to the Task, or any Imprint call) before the Board marks it Stalling and tells its holder. Nothing is released yet. 60 minutes by default.",
+        "help": "How long a claimed Task can go without progress from its holder (a checkpoint, another change to the Task, or any Istaryo call) before the Board marks it Stalling and tells its holder. Nothing is released yet. 60 minutes by default.",
         "example": "30: to hear sooner when an agent stops making progress.",
     },
     "tasks.stale_minutes": {
@@ -428,24 +428,24 @@ HELP: dict[str, dict[str, str]] = {
         "example": "240: when agents work on long tasks between checkpoints and you do not want them taken over.",
     },
     "tasks.autonomy": {
-        "help": "What agents take from the Board without being asked, once they have finished what you asked: ready lets them take a Ready Task, or a Stale one to finish, in the project they work in; stale lets them take only Stale ones; off leaves every Task until you point an agent at it. They never take one assigned to you, one assigned to another client or device, or one that waits on another Task. A workspace can choose its own with imprint tasks autonomy. ready by default.",
+        "help": "What agents take from the Board without being asked, once they have finished what you asked: ready lets them take a Ready Task, or a Stale one to finish, in the project they work in; stale lets them take only Stale ones; off leaves every Task until you point an agent at it. They never take one assigned to you, one assigned to another client or device, or one that waits on another Task. A workspace can choose its own with istaryo tasks autonomy. ready by default.",
         "example": "stale: to let agents finish abandoned work but start nothing new by themselves.",
     },
     # ── The Dispatcher ───────────────────────────────────────────────────
     "agents.hosted_max": {
-        "help": "How many Cursor sessions you started from the Agents page (New Cursor session) may run at once on this device. Imprint runs each one and you talk to it in its panel; they have no sandbox, so commands outside Cursor's allowlist ask you there. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
+        "help": "How many Cursor sessions you started from the Agents page (New Cursor session) may run at once on this device. Istaryo runs each one and you talk to it in its panel; they have no sandbox, so commands outside Cursor's allowlist ask you there. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
         "example": "2: to keep at most two hosted Cursor sessions open at a time.",
     },
     "dispatch.concurrency": {
-        "help": "How many Dispatched sessions may run at once on this device, across every workspace whose Dispatcher you switched on, counting ones started with imprint tasks dispatch run. Each one works in its own worktree and uses your client's usage. 1 by default; 0 starts none.",
+        "help": "How many Dispatched sessions may run at once on this device, across every workspace whose Dispatcher you switched on, counting ones started with istaryo tasks dispatch run. Each one works in its own worktree and uses your client's usage. 1 by default; 0 starts none.",
         "example": "2: to let two Tasks be worked at the same time.",
     },
     "dispatch.session_minutes": {
-        "help": "How long one Dispatched session, an agent session Imprint's Dispatcher started for a Task without you, may run. A session still running then is stopped, its claim released with the end of its log, and the run counts as failed. 60 minutes by default.",
+        "help": "How long one Dispatched session, an agent session Istaryo's Dispatcher started for a Task without you, may run. A session still running then is stopped, its claim released with the end of its log, and the run counts as failed. 60 minutes by default.",
         "example": "120: when your Tasks are large and sessions need longer to reach Review.",
     },
     "dispatch.daily_limit": {
-        "help": "How many Dispatched sessions the Dispatcher starts on this device in one day, counted from midnight, including ones started with imprint tasks dispatch run (which this limit never refuses). Once reached, the Board's strip says so and more start the next day. 10 by default.",
+        "help": "How many Dispatched sessions the Dispatcher starts on this device in one day, counted from midnight, including ones started with istaryo tasks dispatch run (which this limit never refuses). Once reached, the Board's strip says so and more start the next day. 10 by default.",
         "example": "4: to keep the Dispatcher's use of your clients' plans small.",
     },
     "dispatch.failure_limit": {
@@ -461,7 +461,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "3: to pause new work in a project sooner when reviewed Tasks pile up off its base.",
     },
     "dispatch.mend.pass_over_minutes": {
-        "help": "How long the Dispatcher may pass over one Task for the same reason before that is a symptom on the Board's strip, in imprint tasks dispatch status, and in Needs you's Symptoms group, whether or not Mend is on. 30 minutes by default; 0 turns the check off.",
+        "help": "How long the Dispatcher may pass over one Task for the same reason before that is a symptom on the Board's strip, in istaryo tasks dispatch status, and in Needs you's Symptoms group, whether or not Mend is on. 30 minutes by default; 0 turns the check off.",
         "example": "15: to hear sooner when a Task is stuck behind the same pass-over reason.",
     },
     "dispatch.mend.failures_in_a_row": {
@@ -493,15 +493,15 @@ HELP: dict[str, dict[str, str]] = {
         "example": "false: to stop being asked about stopgaps on this device; they stay recorded and shown beside the setting.",
     },
     "dispatch.mend.pr_ci_failed": {
-        "help": "Whether failing checks on an open pull request of a Task's branch, or of the one Land keeps for it, are a symptom when gh is available (ADR 0327). Imprint reads them from the list of the repository's open pull requests the GitHub gate keeps, and reads each failed run's log once for the names of its failing tests and steps. On by default.",
+        "help": "Whether failing checks on an open pull request of a Task's branch, or of the one Land keeps for it, are a symptom when gh is available (ADR 0327). Istaryo reads them from the list of the repository's open pull requests the GitHub gate keeps, and reads each failed run's log once for the names of its failing tests and steps. On by default.",
         "example": "false: when pull requests' checks are watched elsewhere.",
     },
     "dispatch.mend.base_flake_hours": {
-        "help": "Hours within which the same check failing on the same test (or step) on two or more pull requests into one base is one symptom on the base instead of one per pull request (ADR 0327). Its mending diagnoses once and files one Task; once that lands, Imprint reruns the waiting runs once. 24 by default; 0 keeps every pull request's failure apart.",
+        "help": "Hours within which the same check failing on the same test (or step) on two or more pull requests into one base is one symptom on the base instead of one per pull request (ADR 0327). Its mending diagnoses once and files one Task; once that lands, Istaryo reruns the waiting runs once. 24 by default; 0 keeps every pull request's failure apart.",
         "example": "72: to gather failures that recur over a few days.",
     },
     "dispatch.mend.release_due": {
-        "help": "Whether landed work that waits for a release is a symptom when gh is available (ADR 0332): Tasks a stopgap on this device waits for, or Done Tasks tagged needs-release, when the base's CI passed on a commit that carries them all and no release carries it. With Mend on, its mending asks you once per commit whether to build a prerelease; only your yes runs the project's release workflow (imprint tasks dispatch release-workflow), once. On by default.",
+        "help": "Whether landed work that waits for a release is a symptom when gh is available (ADR 0332): Tasks a stopgap on this device waits for, or Done Tasks tagged needs-release, when the base's CI passed on a commit that carries them all and no release carries it. With Mend on, its mending asks you once per commit whether to build a prerelease; only your yes runs the project's release workflow (istaryo tasks dispatch release-workflow), once. On by default.",
         "example": "false: when releases are built on a schedule elsewhere.",
     },
     "dispatch.mend.daily_limit": {
@@ -509,11 +509,11 @@ HELP: dict[str, dict[str, str]] = {
         "example": "2: to keep Mend diagnoses rare on a quiet device.",
     },
     "dispatch.github.floor": {
-        "help": "Every gh call Imprint makes goes through one gate that counts it and reads what is left of your GitHub account's hourly budget, which every device and agent session signed in as you shares (ADR 0326). While less than this percent of a budget is left, background polling (CI and pull-request checks, Mend's symptoms) waits until GitHub's reset; what you ask for and merges in progress still go through. 20 by default; 0 never holds polling.",
+        "help": "Every gh call Istaryo makes goes through one gate that counts it and reads what is left of your GitHub account's hourly budget, which every device and agent session signed in as you shares (ADR 0326). While less than this percent of a budget is left, background polling (CI and pull-request checks, Mend's symptoms) waits until GitHub's reset; what you ask for and merges in progress still go through. 20 by default; 0 never holds polling.",
         "example": "40: to keep more of the hour for your own gh and agents on a busy account.",
     },
     "dispatch.setup_projects": {
-        "help": "When a role of this device's Dispatcher has work in a project this device has no folder for, clone that project's repository into ~/.imprint/projects/<project> (on Windows, inside the WSL distribution your other projects live in, if they all share one) and use it, from the remote and branch another device that has the project recorded (ADR 0253). The clone uses this device's own git credentials; one that fails shows on the Board's strip and is tried again later. Imprint never deletes a clone. On by default.",
+        "help": "When a role of this device's Dispatcher has work in a project this device has no folder for, clone that project's repository into ~/.imprint/projects/<project> (on Windows, inside the WSL distribution your other projects live in, if they all share one) and use it, from the remote and branch another device that has the project recorded (ADR 0253). The clone uses this device's own git credentials; one that fails shows on the Board's strip and is tried again later. Istaryo never deletes a clone. On by default.",
         "example": "false: to keep this device to the projects you set up yourself.",
     },
     "dispatch.review_rounds": {
@@ -521,7 +521,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "2: to see a Task after its second failed review.",
     },
     "dispatch.decision_wait_hours": {
-        "help": "How long a decision Question an agent asked on a Task waits for your answer before Imprint takes the agent's recommendation, records it as an Assumption and offers the Task again (ADR 0256). Questions about security, data loss, spending or access always wait for you. You can still answer later: an answer that differs sends the work back. The same wait gives you time to object before a complete Refinement moves to Ready (ADR 0257). 12 by default; 0 disables both automatic actions.",
+        "help": "How long a decision Question an agent asked on a Task waits for your answer before Istaryo takes the agent's recommendation, records it as an Assumption and offers the Task again (ADR 0256). Questions about security, data loss, spending or access always wait for you. You can still answer later: an answer that differs sends the work back. The same wait gives you time to object before a complete Refinement moves to Ready (ADR 0257). 12 by default; 0 disables both automatic actions.",
         "example": "48: to have two days to answer before agents go ahead.",
     },
     "dispatch.codex.command": {
@@ -533,7 +533,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "/home/me/.local/bin/cursor-agent: when Cursor CLI is installed outside PATH.",
     },
     "dispatch.default_client": {
-        "help": "Empty by default: when a role has no pin of its own, Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead, unless a role pin or Task assignee says otherwise. Per-role pins are set on the Board's strip or with imprint tasks dispatch client (ADR 0298). A Task assigned to a client always goes to that client, or waits when it is not available here.",
+        "help": "Empty by default: when a role has no pin of its own, Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead, unless a role pin or Task assignee says otherwise. Per-role pins are set on the Board's strip or with istaryo tasks dispatch client (ADR 0298). A Task assigned to a client always goes to that client, or waits when it is not available here.",
         "example": "codex: to have Codex work every unassigned Task, and the other clients review it.",
     },
     "dispatch.ci_wait_minutes": {
@@ -553,7 +553,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "/home/me/.local/bin/claude: when Claude Code is installed outside PATH.",
     },
     "instructions.full_rules": {
-        "help": "Clients that get Imprint's full rules block in their global instructions file instead of the short one. Claude Code, Codex, Cursor, Copilot and OpenCode load skills, so setup writes them four lines that say to search Imprint first and to load the imprint skill for the rest; a client listed here gets the whole guidance in its file, as Cline and the desktop apps always do. Imprint adds a client itself when its agents search first less often after the switch. Takes effect the next time setup or imprint connect runs for that client. Empty by default.",
+        "help": "Clients that get Istaryo's full rules block in their global instructions file instead of the short one. Claude Code, Codex, Cursor, Copilot and OpenCode load skills, so setup writes them four lines that say to search Istaryo Imprint first and to load the imprint skill for the rest; a client listed here gets the whole guidance in its file, as Cline and the desktop apps always do. Istaryo adds a client itself when its agents search first less often after the switch. Takes effect the next time setup or istaryo connect runs for that client. Empty by default.",
         "example": "codex,cursor: to keep the full guidance in Codex's AGENTS.md and Cursor's rule.",
     },
     "organize.auto_move": {
@@ -574,7 +574,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "false on a device short of disk space, to keep only the Artifacts made on it.",
     },
     "desktop.floating_orb": {
-        "help": "In the desktop app, whether a small floating Imprint button stays on screen while the dashboard is hidden, with Dashboard, Echo, Record and Agents around it. Off (the default), minimizing keeps the dashboard in the taskbar, closing hides it to the tray, and nothing floats over other windows. A running recording shows the button either way, because it is where a hidden recording shows and stops; it goes when the recording ends. A change applies the next time the dashboard is hidden.",
+        "help": "In the desktop app, whether a small floating Istaryo button stays on screen while the dashboard is hidden, with Dashboard, Echo, Record and Agents around it. Off (the default), minimizing keeps the dashboard in the taskbar, closing hides it to the tray, and nothing floats over other windows. A running recording shows the button either way, because it is where a hidden recording shows and stops; it goes when the recording ends. A change applies the next time the dashboard is hidden.",
         "example": "true: to start a recording or talk to Echo with one click while the dashboard is out of the way.",
     },
     "desktop.notify_waiting": {
@@ -590,12 +590,12 @@ HELP: dict[str, dict[str, str]] = {
         "example": "false: on a computer whose user knows the dashboard; true again before handing it to someone new.",
     },
     "update.channel": {
-        "help": "Which releases `imprint update` and the dashboard's update check offer. \"stable\" (the default) offers releases from main only; \"dev\" also offers prerelease builds from the dev branch, which are less tested, and stable releases once they are newer. --stable or --dev overrides it for one `imprint update`.",
+        "help": "Which releases `istaryo update` and the dashboard's update check offer. \"stable\" (the default) offers releases from main only; \"dev\" also offers prerelease builds from the dev branch, which are less tested, and stable releases once they are newer. --stable or --dev overrides it for one `istaryo update`.",
         "example": "\"dev\": to try fixes before they reach a stable release, on a machine where occasional breakage is acceptable.",
     },
     "update.auto": {
-        "help": "Whether the dashboard installs a new release on the update channel by itself. It looks every 30 minutes (asking GitHub at most every 6 hours) and installs only when nothing would be interrupted: no job, recording, chat reply or Echo conversation running, no agent using Imprint in the last 15 minutes, and no keyboard or mouse input for 10 minutes where the system can tell (Windows, macOS). An update restarts the dashboard and, on Windows, closes and reopens the desktop app. macOS package installs still ask, since the Installer needs you. It needs the dashboard to be running; `imprint update` works either way.",
-        "example": "false: on a machine where you want to choose when Imprint changes, for example before a demo.",
+        "help": "Whether the dashboard installs a new release on the update channel by itself. It looks every 30 minutes (asking GitHub at most every 6 hours) and installs only when nothing would be interrupted: no job, recording, chat reply or Echo conversation running, no agent using Istaryo in the last 15 minutes, and no keyboard or mouse input for 10 minutes where the system can tell (Windows, macOS). An update restarts the dashboard and, on Windows, closes and reopens the desktop app. macOS package installs still ask, since the Installer needs you. It needs the dashboard to be running; `istaryo update` works either way.",
+        "example": "false: on a machine where you want to choose when Istaryo changes, for example before a demo.",
     },
     "collection": {
         "help": "The name of the Qdrant collection (the table of vectors) the \"default\" workspace stores its memories in; other workspaces always use \"memories_<workspace>\". Changing it points the default workspace at a different collection, empty or not: the old memories stay where they were but are no longer searched. Use workspaces to keep memories apart, and leave this alone.",

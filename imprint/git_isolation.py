@@ -103,7 +103,7 @@ def no_hooks_file() -> Path:
             raise
     if not stat.S_ISREG(os.lstat(path).st_mode):
         raise NoHooksFileReplaced(f'{path} must be a plain file, which git can find no hook under, and is not: '
-                                  'Imprint runs no git until it is removed or a plain file again')
+                                  'Istaryo runs no git until it is removed or a plain file again')
     return path
 
 
@@ -638,7 +638,7 @@ def hooks_off(listing: bytes) -> list[tuple[str, str]]:
     if named := sorted({f'hook.{name}.{variable}' for name, variable in found
                         if name in HOOK_EVENTS and variable in _DEFINES_A_HOOK}):
         raise HookNamedAfterEvent(f'the settings define a hook named after a git event ({", ".join(named)}): '
-                                  "Imprint's git runs nothing that could start a hook under them until it is removed")
+                                  "Istaryo's git runs nothing that could start a hook under them until it is removed")
     # A name with nothing but a switch defines no hook: prefix's own switches by event.
     names = sorted({name for name, variable in found if variable != 'enabled'})
     return [(f'hook.{name}.enabled', 'false') for name in names]
@@ -658,14 +658,14 @@ def receive_hooks_off(listing: bytes, windows: bool = False) -> list[tuple[str, 
         name = key[len('hook.'):-len('.enabled')]
         shown = name.encode('utf-8', 'surrogateescape').decode('utf-8', 'backslashreplace')
         if '=' in name or (windows and '/' in name):
-            raise UnpassableSetting(f'the settings define a hook named {shown!r}, which Imprint cannot switch '
+            raise UnpassableSetting(f'the settings define a hook named {shown!r}, which Istaryo cannot switch '
                                     "off exactly on the receive-pack's command line")
         if windows_host():
             try:
                 name.encode('utf-8')
             except UnicodeEncodeError:
                 raise UnpassableSetting(f'the settings define a hook named {shown!r}, which is not UTF-8 and '
-                                        'which Imprint cannot switch off on Windows') from None
+                                        'which Istaryo cannot switch off on Windows') from None
     return switches
 
 
@@ -691,7 +691,7 @@ def drivers_env(listing: bytes, args, environ: dict | None = None,
             except UnicodeEncodeError:
                 shown = key.encode('utf-8', 'surrogateescape').decode('utf-8', 'backslashreplace')
                 raise UnpassableSetting(f'the repository setting {shown} has a name that is not UTF-8, which '
-                                        "Imprint's git cannot replace on Windows: remove it to let Imprint's "
+                                        "Istaryo's git cannot replace on Windows: remove it to let Istaryo's "
                                         'git run there') from None
     return {**config_env(settings, environ), **_network_programs(entries, inherited)}
 

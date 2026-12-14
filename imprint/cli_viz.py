@@ -1327,7 +1327,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Imprint Graph</title>
+<title>Istaryo Imprint Graph</title>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 :root {
@@ -1658,7 +1658,7 @@ body { background: var(--bg-primary); color: var(--text-primary); font-family: -
 <body>
 <button id="sidebar-toggle">&#9776;</button>
 <div id="sidebar">
-  <h2>Imprint Graph</h2>
+  <h2>Istaryo Imprint Graph</h2>
   <select id="workspace-select" title="Switch workspace"></select>
   <div style="display:flex;gap:6px;margin-bottom:4px">
     <button class="view-btn active" id="btn-memories" title="Memory graph">Memories</button>
@@ -1692,7 +1692,7 @@ body { background: var(--bg-primary); color: var(--text-primary); font-family: -
   <div id="graph-container">
     <button id="reset-btn">&larr; Back to Overview</button>
     <div id="loading"><div class="spinner"></div>Loading graph...</div>
-    <div id="empty-state"><h2>No memories yet</h2><p>Ingest some files to get started:<br><code>imprint ingest &lt;dir&gt;</code></p></div>
+    <div id="empty-state"><h2>No memories yet</h2><p>Ingest some files to get started:<br><code>istaryo ingest &lt;dir&gt;</code></p></div>
     <div id="detail">
       <button id="detail-close">&times;</button>
       <div id="detail-body"></div>
@@ -3160,7 +3160,7 @@ function chatAppendAssistantBubble(text) {
   if (empty) empty.remove();
   const el = document.createElement('div');
   el.className = 'chat-msg assistant';
-  el.innerHTML = `<span class="chat-msg-role">Imprint</span><div class="chat-msg-body"></div>`;
+  el.innerHTML = `<span class="chat-msg-role">Istaryo Echo</span><div class="chat-msg-body"></div>`;
   el.querySelector('.chat-msg-body').textContent = text;
   box.appendChild(el);
   box.scrollTop = box.scrollHeight;
@@ -3272,7 +3272,7 @@ function chatEnsureDownloadBubble() {
   el.id = 'chat-download-bubble';
   el.className = 'chat-msg assistant';
   el.innerHTML = `
-    <span class="chat-msg-role">Imprint</span>
+    <span class="chat-msg-role">Istaryo Echo</span>
     <div class="chat-msg-body">
       <div id="chat-dl-title" style="margin-bottom:8px;font-size:12px;color:var(--text-secondary)">Preparing model…</div>
       <div style="background:var(--bg-tertiary);border-radius:6px;height:8px;overflow:hidden">
@@ -3418,7 +3418,7 @@ async function initChat() {
     const box = document.getElementById('chat-messages');
     box.innerHTML = `<div id="chat-empty">
       <h3>llama-cpp-python not installed</h3>
-      <p style="margin-bottom:6px">Re-run <code>imprint setup</code>, or:</p>
+      <p style="margin-bottom:6px">Re-run <code>istaryo setup</code>, or:</p>
       <p><code>pip install llama-cpp-python</code></p>
       <p style="margin-top:8px;color:var(--text-muted);font-size:11px">${escHtml(s.error || '')}</p>
     </div>`;
@@ -3429,7 +3429,7 @@ async function initChat() {
     box.innerHTML = `<div id="chat-empty">
       <h3>Model not cached yet</h3>
       <p>First send will auto-download <code>${escHtml(s.model_file || 'the GGUF')}</code> from <code>${escHtml(s.model_repo || '')}</code>.</p>
-      <p style="margin-top:8px;color:var(--text-muted);font-size:11px">Or set <code>chat.model_path</code> via <code>imprint config set</code>.</p>
+      <p style="margin-top:8px;color:var(--text-muted);font-size:11px">Or set <code>chat.model_path</code> via <code>istaryo config set</code>.</p>
     </div>`;
   }
 }
@@ -3835,7 +3835,7 @@ def main():
         if arg == "--port" and i + 1 < len(args):
             port = int(args[i + 1])
 
-    print(f"\n  \033[0;36mStarting Imprint Graph...\033[0m")
+    print(f"\n  \033[0;36mStarting Istaryo Imprint Graph...\033[0m")
 
     # Warm up the Qdrant connection and the overview cache
     overview = _get_overview()
@@ -3843,7 +3843,7 @@ def main():
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), VizHandler)
     url = f"http://127.0.0.1:{port}"
-    print(f"\n  \033[0;33m\u2726 Imprint Graph running at {url}\033[0m")
+    print(f"\n  \033[0;33m\u2726 Istaryo Imprint Graph running at {url}\033[0m")
     print(f"  \033[2mLive updates enabled \u00b7 Press Ctrl+C to stop\033[0m\n")
 
     threading.Timer(0.5, lambda: launch_app_window(url)).start()

@@ -23,7 +23,7 @@ def _by(who: dict) -> str:
     if who.get('kind') == 'user':
         return 'the person'
     if who.get('kind') == 'system':
-        return 'Imprint'
+        return 'Istaryo'
     name, client = who.get('name') or '', who.get('client') or ''
     return f'{name} ({client})' if name and client else name or client or 'an agent'
 

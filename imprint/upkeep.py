@@ -477,7 +477,7 @@ def _search_first_due(workspace: str, entry: dict) -> bool:
 def _search_first_run(workspace: str, entry: dict, run: Pass) -> bool:
     from . import search_first
     if run.dry_run:
-        print('  would compare how often agents search Imprint first', flush=True)
+        print('  would compare how often agents search Istaryo Imprint first', flush=True)
         return True
     for line in search_first.step():
         print(f'  {line}', flush=True)
@@ -837,7 +837,7 @@ STEPS: tuple[Step, ...] = (
          _origins_due, _origins_run),
     Step('note-journal', 'existing notes backed up for recovery', _notes_due, _notes_run, vectors=False),
     Step('data-files', 'large data files kept whole', _data_due, _data_run),
-    Step('search-first', 'whether agents still search Imprint first with the short rules block',
+    Step('search-first', 'whether agents still search Istaryo Imprint first with the short rules block',
          _search_first_due, _search_first_run, device=True),
     Step('board-projects', 'Board Tasks named by a folder take its project\'s name',
          _board_due, _board_run, vectors=False),
@@ -1012,7 +1012,7 @@ def _run(stop, *, budget, dry_run, background, lower_priority) -> int:
     return code
 
 
-USAGE = 'Usage: imprint upkeep [--dry-run]'
+USAGE = 'Usage: istaryo upkeep [--dry-run]'
 
 
 def main(argv: list[str] | None = None) -> int:

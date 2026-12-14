@@ -171,7 +171,7 @@ def add(artifact: str, version: str | None, text: str, pin: dict | None = None, 
     if visitor is None and who['kind'] != 'user':
         raise PermissionError('Only the person comments here; agents answer Comments with a new Version')
     if visitor is not None and who['kind'] != 'system':
-        raise PermissionError('A visitor\'s Comment is recorded by Imprint, as it arrives through a Public link')
+        raise PermissionError('A visitor\'s Comment is recorded by Istaryo, as it arrives through a Public link')
     author = {'kind': 'person'} if visitor is None else visitor_of(visitor)
     text = text_of(text)
     ws = workspace_name(workspace)

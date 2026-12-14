@@ -38,14 +38,14 @@ DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
 LANDING_INSTRUCTIONS = """Landing instructions take precedence over the Work and Review steps.
 Take over the claim and read the Task and Handoff. It stays Done while you prepare its landing.
-Work only on the supplied landing branch. Imprint has started the merge or cherry-pick sequence.
+Work only on the supplied landing branch. Istaryo has started the merge or cherry-pick sequence.
 If Git stopped, resolve the conflicts and finish that operation using the client's usual checks.
 Resolve conflicts by preserving the intent of the reviewed work and the base. Keep the -x
 source line in each cherry-pick, adding it to the commit message if Git omits it on conflict.
 Checkpoint each resolution with the files and rationale. If intent needs a product decision,
 ask a Question and stop. Make no changes outside the integration.
 Run the project's checks. Checkpoint the results, your branch and full HEAD commit, with
-next_step exactly "Ready for Land". Then end the run. Imprint handles publication and merging.
+next_step exactly "Ready for Land". Then end the run. Istaryo handles publication and merging.
 """
 # How the Dispatcher identifies a refinement since the person last changed the Task (ADR 0230).
 REFINE_MARK = 'Dispatched to refine'
@@ -219,12 +219,12 @@ def pull_request_lines(symptom: dict | None) -> list[str]:
         if filed:
             return [f'- Waiting pull requests: {_line(waiting)}',
                     f'- An earlier mending of this base failure already filed {filed}: do not file another. '
-                    f'Diagnose, and comment what you find on {filed}. Once it lands, Imprint re-runs each waiting '
+                    f'Diagnose, and comment what you find on {filed}. Once it lands, Istaryo re-runs each waiting '
                     'run once; do not ask for rerun_ci on them yourself.']
         return [f'- Waiting pull requests: {_line(waiting)}',
                 '- The same check fails the same way on several pull requests into one base: diagnose it once, '
                 'on the base, and file one Task for it in Backlog (task_edit create) with the evidence, putting '
-                f"the line `{pr_ci.MARKER} {symptom['id']}` in its description. Once that Task lands, Imprint "
+                f"the line `{pr_ci.MARKER} {symptom['id']}` in its description. Once that Task lands, Istaryo "
                 're-runs each waiting run once; do not ask for rerun_ci on them yourself.']
     if kind == pr_ci.BASE_MOVED_BROKE:
         named = ', '.join(symptom.get('others') or []) or 'the commits named in the facts'
@@ -236,7 +236,7 @@ def pull_request_lines(symptom: dict | None) -> list[str]:
                 f'worker (comment_instructions), and name {named} in your diagnosis comment.']
     if kind == pr_ci.PR_CI_FAILED:
         return ['- The facts name the pull request, its head, the failed checks and runs, and the tests or steps '
-                "that failed as Imprint read them from the run's log. Tell a failure of the Task's own change from "
+                "that failed as Istaryo read them from the run's log. Tell a failure of the Task's own change from "
                 'a flake: for a flake ask for rerun_ci on the run; for its own failure comment numbered instructions '
                 'for its next worker (comment_instructions).']
     return []
@@ -261,7 +261,7 @@ def handoff_lines(handoff: dict | None, project: str) -> list[str]:
         lines.append('- Files: ' + ', '.join(_line(f) for f in handoff['files'][:30]))
     if handoff.get('conversation'):
         lines.append(f"- Its conversation: read_source(source=\"{_line(handoff['conversation'])}\", "
-                     f"project=\"{_line(project)}\"), if Imprint has learned it")
+                     f"project=\"{_line(project)}\"), if Istaryo Imprint has learned it")
     return lines
 
 
@@ -272,7 +272,7 @@ def assumption_lines(state: dict, *, landing_only: bool = False) -> list[str]:
     assumed = tasks.assumption(state)
     if not assumed or (landing_only and not assumed.get('landing')):
         return []
-    return ['', 'Nobody answered the Question asked on this Task in time, so Imprint assumed its recommendation. '
+    return ['', 'Nobody answered the Question asked on this Task in time, so Istaryo assumed its recommendation. '
                 'Go ahead with it, and record it as an Assumption, in a Comment to the user and in your '
                 "Checkpoint, so the person can still answer; an answer that differs sends the work back.",
             f"- Question: {_block(assumed['text'])}",
@@ -298,14 +298,14 @@ def landability_lines(worktree: dict, handoff: dict | None = None) -> list[str]:
         lines.append(f'- Landability: stacked on {named} — the branch carries another Task\'s commits '
                      'that are not on the base. That is a finding that sends the Task back.')
     if worktree.get('merge_pending') and not worktree.get('catch_up'):
-        lines.append('- Landability: base merge unclean — Imprint could not take the base in cleanly '
+        lines.append('- Landability: base merge unclean — Istaryo could not take the base in cleanly '
                      '(conflicts remain). That is a finding once settled, or return the Task to Ready '
                      'if the base still needs to be merged.')
     elif worktree.get('merge_deferred') and not worktree.get('catch_up'):
         lines.append('- Landability: base merge unclean — uncommitted work deferred merging the base. '
                      'Return this Task to Ready so a worker can preserve the edits and take in the base.')
     elif not any(worktree.get(key) for key in ('merge_pending', 'merge_deferred', 'catch_up', 'handoff_pending')):
-        lines.append(f"- Landability: base merge clean — Imprint took {worktree['base']} at "
+        lines.append(f"- Landability: base merge clean — Istaryo took {worktree['base']} at "
                      f"{worktree['base_commit']} into the Task branch without conflict "
                      '(or it was already there).')
     return lines
@@ -460,7 +460,7 @@ def _stopgap_lines(symptom: dict | None, workspace: str) -> list[str]:
                 'diagnose that and do not ask the person to restore.']
     asked = stopgaps.ask_restore(entry)
     return [
-        f"- Stopgap check: the condition still holds. Imprint asked {asked['id']} a Question "
+        f"- Stopgap check: the condition still holds. Istaryo asked {asked['id']} a Question "
         f"(category access, never assumed): \"{stopgaps.restore_option(entry)}\" or "
         f"\"{stopgaps.keep_option()}\". The person's answer applies the restore; you change nothing.",
         f"- Comment on {asked['id']} with your diagnosis that the condition holds, and end with "
@@ -490,18 +490,18 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
                  else f"- Device symptom: {_line((symptom or {}).get('title') or (symptom or {}).get('kind') or 'symptom')}"
                       ' (no Board Task)')
     return '\n'.join([
-        f"You are a Dispatched session. Imprint's Dispatcher started you, without the person, to {doing} "
+        f"You are a Dispatched session. Istaryo's Dispatcher started you, without the person, to {doing} "
         + ('a symptom of the flow' if role == 'mend' else 'one Task of its Board') + '.',
         '',
         task_line,
-        f'- Workspace: {workspace}: pass workspace="{workspace}" on every Imprint call',
+        f'- Workspace: {workspace}: pass workspace="{workspace}" on every Istaryo call',
         f"- Project: {project}: pass project=\"{project}\" when you create a Task",
         where,
         *([f'- Your temp folder: {tmp_dir}, your $TMPDIR: build throwaway copies there, never under a /tmp path '
            'of your own; it goes when this run ends'] if tmp_dir else []),
         *([f"- Base: {worktree['base']} at {worktree['base_commit']}"]
           if not worktree.get('scratch') and not worktree.get('fresh', True) else []),
-        *([f"- Base merge in progress: Imprint started merging {worktree['base']} at "
+        *([f"- Base merge in progress: Istaryo started merging {worktree['base']} at "
            f"{worktree['merge_pending']} into your Task branch. After taking over the claim and reading the Task, resolve and commit this merge."]
           if worktree.get('merge_pending') and not worktree.get('catch_up') else []),
         *([f"- The base has advanced to {worktree['base_commit']} since this merge began. After committing it, "
@@ -519,14 +519,14 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            + ("A base merge is in progress. Preserve any resolution edits before clearing its merge state. "
               if worktree.get('merge_pending') else "")
            + "Set the local changes aside safely, record where to recover them in a Task comment, "
-           "and return the Task to Ready so Imprint can integrate that commit before the next worker reapplies them."
+           "and return the Task to Ready so Istaryo can integrate that commit before the next worker reapplies them."
            ] if worktree.get('catch_up') else []),
-        *([f"- Handoff merge in progress: Imprint started integrating checkpoint {worktree['handoff_pending']}. "
-           "Finish and checkpoint the merge Imprint started. If the result is missing the named base, "
+        *([f"- Handoff merge in progress: Istaryo started integrating checkpoint {worktree['handoff_pending']}. "
+           "Finish and checkpoint the merge Istaryo started. If the result is missing the named base, "
            "return the Task to Ready for another run to take it in."]
           if worktree.get('handoff_pending') else []),
-        *(["- Imprint could not publish the integrated Task branch. Give your verdict on the work. "
-           "Checkpoint the reviewed Task branch and commit immediately before moving the Task so Imprint can "
+        *(["- Istaryo could not publish the integrated Task branch. Give your verdict on the work. "
+           "Checkpoint the reviewed Task branch and commit immediately before moving the Task so Istaryo can "
            "retry publication for that verdict."] if role == 'review' and worktree.get('publication_failed') else []),
         *([f'- Your claim token: {token}'] if token else
           ['- No claim token: do not claim the Task; comment only.'] if role == 'mend' else
@@ -553,17 +553,17 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
              if live_holder else
              ['- When a checked repair applies, ask for it with mend_repair (one of remove_blocker, '
               'repoint_handoff, release_claim, rerun_ci, comment_instructions) and its evidence. '
-              'Imprint re-checks and performs it only when the check holds; include any refusal in '
+              'Istaryo re-checks and performs it only when the check holds; include any refusal in '
               'your diagnosis.']
              if (symptom or {}).get('kind') != 'stopgap_due' else
              ['- Do not change the setting yourself: the person answers the restore Question.']),
            *(['- Do not claim or checkpoint this Task: a mending is comment-only so its '
               'Handoff and any live or Stale claim stay.',
               '- Leave the diagnosis on the Task as a comment, and end your last message with '
-              '`MEND: diagnosis — <one sentence>` too, so Imprint records it in the Mend log.']
+              '`MEND: diagnosis — <one sentence>` too, so Istaryo records it in the Mend log.']
              if state.get('id') else
              ['- No Board Task: leave the diagnosis as your last line '
-              '`MEND: diagnosis — <one sentence>` so Imprint records it in the Mend log.']),
+              '`MEND: diagnosis — <one sentence>` so Istaryo records it in the Mend log.']),
            ] if role == 'mend' else []),
         *handoff_lines(handoff, state.get('project') or project),
         *(landing_session.instructions(worktree) if role == 'landing' else []),
@@ -1047,7 +1047,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                                        role=pin_role))
         if client is None:
             raise LookupError(f"No client this device may start for {state.get('id') or role}{where}: "
-                              '`imprint tasks dispatch status` says which are available')
+                              '`istaryo tasks dispatch status` says which are available')
     runner = runners.get(client)
     # Only a client available where the project lives: new enough and connected to Imprint (ADR 0222).
     found = next((f for f in clients.detected(where=distro) if f['client'] == runner.client), None)
@@ -1647,7 +1647,7 @@ def _shepherd_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
         except (ValueError, PermissionError, LookupError) as error:
             kind, why = 'needs you', f'it could not be handed back: {error}'
         else:
-            tasks.comment(task, f'The Dispatched hand-back review ({label}) found nothing here that needs you, so Imprint '
+            tasks.comment(task, f'The Dispatched hand-back review ({label}) found nothing here that needs you, so Istaryo '
                           f'marked it ready for pickup and the review rounds count from zero again'
                           + (f': {why}' if why else '.'), actor=SYSTEM, workspace=workspace,
                           dispatch=_tag(run, 'handed-back'))
@@ -1706,7 +1706,7 @@ def _push(run: dict, *, quiet: bool = False) -> tuple[bool | None, str]:
             print(f"[imprint] dispatcher could not push {run['branch']} to {remote}: {error}", file=sys.stderr,
                   flush=True)
         else:
-            tasks.comment(run['task'], f"Imprint could not push {run['branch']} to {remote}: {error}. Other devices "
+            tasks.comment(run['task'], f"Istaryo could not push {run['branch']} to {remote}: {error}. Other devices "
                           'cannot review or take over this work until the branch is pushed.', to=['user'],
                           actor=SYSTEM, workspace=run['workspace'])
         return False, f"could not push {run['branch']} to {remote}"
@@ -1779,7 +1779,7 @@ def _tell_moved_refs(run: dict) -> None:
             logging.getLogger(__name__).warning('Dispatched run %s changed these refs: %s', run['id'], moved)
     except (git.GitError, OSError, ValueError, KeyError) as error:
         # git's reason in a code block, as the refs are: what it quotes addresses no one.
-        text = ("Imprint could not check that this Dispatched run left the repository's branches, tags and "
+        text = ("Istaryo could not check that this Dispatched run left the repository's branches, tags and "
                 f"main checkout HEAD where they were:\n\n~~~\n{str(error).replace('~~~', '~ ~ ~')}\n~~~")
     try:
         if text and run.get('task'):
@@ -1787,7 +1787,7 @@ def _tell_moved_refs(run: dict) -> None:
                 tasks.comment(run['task'], text, to=['user'], actor=SYSTEM, workspace=run['workspace'])
                 return
             except Exception as error:  # the run's end is recorded whatever the Board says
-                text = f'{text}\n(Imprint could not comment this on {run["task"]}: {error})'
+                text = f'{text}\n(Istaryo could not comment this on {run["task"]}: {error})'
         if text:
             logging.getLogger(__name__).warning('Dispatched run %s: %s', run['id'], text)
     finally:
@@ -1988,7 +1988,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         text = f'The Dispatched session ({label}) {detail}.'
         published = _push_unpublished(run)
         if published:
-            text += f' Imprint {published}, so other devices can see its commits.'
+            text += f' Istaryo {published}, so other devices can see its commits.'
         if released:
             text += ' Its claim is released.'
         if uncounted:

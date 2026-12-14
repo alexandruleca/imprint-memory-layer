@@ -157,10 +157,10 @@ def missing_note(since: float) -> dict:
     return {'since': _day(since),
             'note': 'The file was gone from its folder at an ingest or refresh on this device, so search no '
                     'longer finds it; this snapshot is kept (ingest.keep_missing_days). '
-                    '`imprint restore <dir>` writes it back.'}
+                    '`istaryo restore <dir>` writes it back.'}
 
 
 def missing_label(since: float) -> str:
     """The same account in one line, for list_sources and file_summary."""
     return (f'missing from disk since {_day(since)}: snapshot kept, read_source reads it, '
-            '`imprint restore` writes it back')
+            '`istaryo restore` writes it back')

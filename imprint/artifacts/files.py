@@ -124,7 +124,7 @@ def check_kind(kind: str, entry: str, data: bytes) -> str:
     suffix = PurePosixPath(entry).suffix.lower()
     if found == 'image':
         if suffix not in _IMAGE_SUFFIXES:
-            raise ValueError(f'{entry} is not an image Imprint can show (png, jpg, gif, webp, avif)')
+            raise ValueError(f'{entry} is not an image Istaryo can show (png, jpg, gif, webp, avif)')
     elif as_text(data) is None:
         raise ValueError(f'{entry} is not UTF-8 text, so it cannot be the entry of a {found}')
     return found

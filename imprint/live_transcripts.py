@@ -111,10 +111,10 @@ def classify(tool: str, payload) -> dict:
         if name in _BOARD_TOOLS:
             return {'kind': 'board', 'label': 'Updating the Board', 'detail': name}
         if name in _SEARCH_TOOLS:
-            return {'kind': 'imprint', 'label': 'Searching Imprint', 'detail': name}
+            return {'kind': 'imprint', 'label': 'Searching Istaryo Imprint', 'detail': name}
         if name in _SAVE_TOOLS:
-            return {'kind': 'imprint', 'label': 'Saving to Imprint', 'detail': name}
-        return {'kind': 'imprint', 'label': 'Using Imprint', 'detail': name}
+            return {'kind': 'imprint', 'label': 'Saving to Istaryo Imprint', 'detail': name}
+        return {'kind': 'imprint', 'label': 'Using Istaryo', 'detail': name}
     if tool in _EDIT_TOOLS or (isinstance(payload, str) and '*** Begin Patch' in payload):
         path = data.get('file_path') or data.get('notebook_path') or data.get('path') or ''
         if not path and isinstance(payload, str):

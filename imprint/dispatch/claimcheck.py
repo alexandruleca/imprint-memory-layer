@@ -79,7 +79,7 @@ def _who(event: dict) -> str:
     if event['actor'] == 'user':
         return 'the person'
     if event['actor'] == 'system':
-        return 'Imprint'
+        return 'Istaryo'
     return tasks.label({'name': event.get('agent'), 'client': event.get('client'), 'session': event['session']})
 
 

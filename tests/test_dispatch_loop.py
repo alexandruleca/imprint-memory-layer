@@ -111,7 +111,7 @@ class SwitchTests(LoopCase):
         run = self.dispatcher.dispatch()
 
         self.assertEqual(run['task'], self.task)
-        self.assertIn('imprint workspace map nowhere', self.dispatcher.skipped['nowhere'])
+        self.assertIn('istaryo workspace map nowhere', self.dispatcher.skipped['nowhere'])
         self.settle()
 
     def test_pass_over_is_logged_once_until_the_reason_changes_or_the_task_starts(self):
@@ -297,7 +297,7 @@ class CommandLineTests(LoopCase):
         code, text = self.cli('on')
         self.assertIn('Dispatcher for default on this device: on.', text)
         self.assertTrue(store.switched_on('default'))
-        self.assertIn('imprint ui start', text)  # no dashboard server runs in the test
+        self.assertIn('istaryo ui start', text)  # no dashboard server runs in the test
 
         code, text = self.cli('off', '--json')
         self.assertEqual(json.loads(text), {'workspace': 'default', 'on': False})
