@@ -500,9 +500,11 @@ function AgentCard({ agent, now, simple, remote, onChanged, onConversation }: {
 }
 
 /** The rest of an agent's actions: its Task on the Board and its session in History. Another device's agent has
- * its Task, which the Board syncs, but no History here. */
+ * its Task, which the Board syncs, but no History here; the simple dashboard has no History at all (ADR 0217). */
 function MoreActions({ agent, remote }: { agent: LiveAgent; remote?: RemoteDevice }) {
-  if (remote && !agent.task) return null;
+  const { simple } = useUiMode();
+  const history = !remote && !simple;
+  if (!agent.task && !history) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={`More for ${agent.name || clientName(agent.client)}`} />}>
@@ -510,7 +512,7 @@ function MoreActions({ agent, remote }: { agent: LiveAgent; remote?: RemoteDevic
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-44">
         {agent.task && <DropdownMenuItem onClick={() => openTask(agent.task!.id)}><KanbanSquare aria-hidden /> Open Task</DropdownMenuItem>}
-        {!remote && <DropdownMenuItem onClick={() => openHistory(agent.id)}><Clock aria-hidden /> History</DropdownMenuItem>}
+        {history && <DropdownMenuItem onClick={() => openHistory(agent.id)}><Clock aria-hidden /> History</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   );

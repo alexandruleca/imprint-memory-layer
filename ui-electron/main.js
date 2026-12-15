@@ -373,6 +373,18 @@ function loadInWindow(contents, url) {
   window.loadURL(url).catch(() => {});
 }
 
+/** A page asks to stay while it holds words it could not save (Notes).
+ * Electron shows no question for that: a reload or link would do nothing, and
+ * Quit would stop halfway, its service gone. So ask here, and never hold up a quit. */
+function askBeforeLeavingUnsaved(window) {
+  window.webContents.on('will-prevent-unload', event => {
+    const leave = quitting || dialog.showMessageBoxSync(window, { type: 'warning', buttons: ['Stay', 'Leave'], defaultId: 0, cancelId: 0,
+      noLink: true, message: 'Leave without saving?',
+      detail: 'Istaryo could not save your last words yet. If you stay, it tries again.' }) === 1;
+    if (leave) event.preventDefault(); // Electron's way to let the page go.
+  });
+}
+
 /** Dashboard, Agents and Echo: the windows that already receive #dashboard=
  * on open and may ask the main process for it again after a reload (ADR 0368).
  * A missing frame fails closed: every frame shares the preload (ADR 0368). */
@@ -425,11 +437,13 @@ async function openDashboard(id) {
   window.on('closed', () => { if (win === window) win = null; });
   window.on('minimize', () => { if (!quitting && phase === 'ready') void hideDashboard({ minimized: true }); });
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (sameOrigin(url, UI_ORIGIN)) window.loadURL(authorizeURL(url)).catch(err => showError(err.message));
+    // A load the person stayed away from, or another one overtook, is no failure.
+    if (sameOrigin(url, UI_ORIGIN)) window.loadURL(authorizeURL(url)).catch(err => { if (err.code !== 'ERR_ABORTED') showError(err.message); });
     else if (externalURL(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
   keepPersonActingSecret(window.webContents);
+  askBeforeLeavingUnsaved(window);
   window.webContents.on('render-process-gone', () => showError('The dashboard stopped responding. Please try again.'));
   // Person-acting secret stays in the fragment only (ADR 0320); never on HTTP.
   await window.loadURL(authorizeURL(UI_URL));
@@ -1093,6 +1107,7 @@ function openAgents(task = null) {
       window.destroy();
     },
   });
+  askBeforeLeavingUnsaved(window);
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (externalURL(url) && !sameOrigin(url, UI_ORIGIN)) shell.openExternal(url);
     return { action: 'deny' };

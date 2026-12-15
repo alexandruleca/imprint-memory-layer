@@ -183,6 +183,9 @@ test('simple mode shows Live with token figures behind Details', async ({ page }
   await expect(working).toContainText('Testing');
   await expect(working).not.toContainText('Context');
   await expect(page.getByLabel('Tokens today on this device')).toHaveCount(0);
+  await working.getByRole('button', { name: 'More for grimforge' }).click();
+  await expect(page.getByRole('menuitem')).toHaveText(['Open Task']);
+  await page.keyboard.press('Escape');
   await working.getByRole('button', { name: 'Details' }).click();
   await expect(working).toContainText('Context');
 });
