@@ -133,6 +133,16 @@ class NotesTests(unittest.TestCase):
         self.assertEqual([note.label for note in found], ['take_note failed', 'store failed', 'set_timer failed', 'status'])
         self.assertIn('Not done. take_note raised: database is locked (asked for: {"text": "Gate code 4417."', found[0].text)
 
+    def test_each_write_tools_own_words_for_a_failure_are_known(self):
+        for tool, said in (('kg_invalidate', 'Not found or already ended: fact:999'),
+                           ('ingest_url', 'Failed https://example.com: 404'),
+                           ('ingest_content', 'Failed: empty content'),
+                           ('take_note', 'Voice mode is read-only')):
+            with self.subTest(tool=tool):
+                (note,) = chat_research.notes(exchange((tool, {'fact_id': 999}, said)), writes={tool})
+                self.assertEqual(note.label, f'{tool} failed')
+                self.assertIn(said, note.text)
+
     def test_a_failure_is_forgotten_once_the_same_call_worked_not_once_another_did(self):
         words = {'text': 'Gate code 4417.', 'title': 'Gate'}
         locked = ('take_note', words, '[tool error] take_note raised: database is locked')

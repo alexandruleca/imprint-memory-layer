@@ -158,7 +158,9 @@ _NOISE = re.compile(r'^(?:Workspace: .*verify live sources before edits\.|More r
 _PROVENANCE = re.compile(r' \| (?:sha256|recorded on|original path \(reference\)|path status|local path \(verify\)):?[^|\n]*')
 
 
-_FAILED = re.compile(r'^(?:\[tool error\]|\[research stopped\]|error:|voice mode is read-only)', re.I)
+# How the write tools say that nothing was written, each in its own words.
+_FAILED = re.compile(r'^(?:\[tool error\]|\[research stopped\]|error:|failed[ :]|not found or already ended|'
+                     r'voice mode is read-only)', re.I)
 
 
 def failed(result: str) -> bool:
