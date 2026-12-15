@@ -5,12 +5,12 @@
 <h1 align="center">Istaryo</h1>
 
 <p align="center">
-  <strong>Persistent memory for AI coding tools. 100% local. Zero API cost.</strong>
+  <strong>Intelligence without boundaries.</strong>
 </p>
 
 <p align="center">
-  Give Claude Code, Cursor, Codex CLI, Copilot, and Cline a long-term memory.<br/>
-  Stop re-explaining your codebase every session.
+  A local-first, distributed intelligence substrate that enables AI agents<br/>
+  to remember, learn, collaborate and evolve independently of their underlying models.
 </p>
 
 <p align="center">
@@ -28,13 +28,30 @@
 
 ![Istaryo dashboard overview: 9,988 memories with a column per month, counts of projects, sources, topics and languages, and the most recently added sources](site/src/assets/dashboard-overview.png)
 
-### Why Istaryo
+### Beyond the model
 
-- **Remembers what your AI forgets.** Decisions, patterns, bug fixes, and architectural choices persist across sessions — searched semantically, not grepped.
-- **Measured usage and visible trade-offs.** Published retrieval, token, estimated cost and latency measurements include paired trial evidence, failures, exact model/corpus versions and uncertainty. See [BENCHMARK.md](BENCHMARK.md).
-- **Runs 100% locally by default.** Qwen3-Embedding-0.6B via llama.cpp, Qdrant vector DB, verifiable source chunking — all on your machine. No API credits consumed unless you opt in.
-- **One command, any host.** Wires into Claude Code, Cursor, Codex CLI, Copilot, or Cline via MCP. Same memory, shared across tools.
-- **Keeps what your agents make for you to look at.** Reports, documents, diagrams and mockups become versioned [Artifacts](docs/artifacts.md) that open in a sandbox in the dashboard and stay on your paired devices. A Public link shows one Version to anyone for a time you choose. It passes through the relay, which keeps nothing.
+Istaryo is the operating layer for independent intelligence: a persistent environment in which agents keep knowledge, coordinate work and act across models and machines. It runs on your devices. Your agents reach it through MCP, whichever client they run in and whichever model drives them.
+
+- **Remember.** Knowledge, context and decisions outlast the session. Claude Code, Codex, Cursor, Copilot and Cline search one memory, by meaning rather than by keyword.
+- **Learn.** Finished conversations are learned into memory. Organize proposes where unsorted sources belong and drafts guidelines from your preferences, which you approve. Your skills and personas reach every connected client.
+- **Collaborate.** Agents in different clients and on different devices share one Board of Tasks: they claim work, record checkpoints, hand off and message each other. When you switch it on, the Dispatcher starts sessions for Ready Tasks and has another client review them.
+- **Evolve.** Work builds on what came before instead of starting from zero. A new session takes a Task up from its last checkpoint, and what one agent learned is there for the next, whichever model it runs on.
+
+Your intelligence, your infrastructure. Storage, embeddings and the local models run on your machine by default, and a remote model receives text only when you choose one. Sync between your devices is end-to-end encrypted. Retrieval, token, cost and latency measurements are published with their evidence, failures and uncertainty in [BENCHMARK.md](BENCHMARK.md).
+
+### One platform, five umbrellas
+
+Istaryo is the product. Five umbrellas group its features; they are not separate products.
+
+| Umbrella | What it groups |
+|---|---|
+| **Istaryo Imprint** · memory | Search and recall, ingest and learn, snapshots and restore, tagging, Organize, core memories, facts, URL ingest, and the Istaryo Capture browser extension |
+| **Istaryo Echo** · assistant | Chat, voice, "Hey Echo", reminders, recordings and transcription, and the floating orb |
+| **Istaryo Forge** · your agents working as one | The Board and its Tasks, the Dispatcher and its roles, the Agents page, hosted Cursor sessions, and skills and personas |
+| **Istaryo Mesh** · sync and share | Pairing and sync, the live link, the relay, Artifacts, Public links, Presentations and Comments |
+| **Istaryo Core** · runtime | Local models and the GPU, the vector store, workspaces, redaction and the privacy filter, connections to Claude Code, Codex, Cursor and other clients, the queue and upkeep, and install, updates and the CLI |
+
+Reports, documents, diagrams and mockups your agents make become versioned [Artifacts](docs/artifacts.md). They open in a sandbox in the dashboard and stay on your paired devices. A Public link shows one Version to anyone for a time you choose, through a relay that keeps nothing.
 
 <table>
   <tr>
@@ -57,18 +74,22 @@
 
 <p align="center"><sub>The real dashboard, shown with a sample workspace.</sub></p>
 
-**Runs 100% locally. Zero API credits consumed by default.** Everything from embeddings, chunking, tagging, vector search, and the knowledge graph — runs on your machine:
+### Istaryo Imprint: memory on your machine
+
+Imprint's engine runs on your machine and spends no API credits by default: embeddings, chunking, tagging, vector search and the fact graph.
 
 - **Embeddings**: Qwen3-Embedding-0.6B (Qwen's Q8_0 GGUF) via llama.cpp, no network calls, no per-token cost. It runs on a GPU of any vendor through llama.cpp's Vulkan or Metal build when one is found, with no CUDA, and on the CPU otherwise; the local LLM uses the same GPU.
 - **Vector store**: Qdrant auto-spawned as a local daemon on `127.0.0.1:6333`. Your data never leaves the box unless you sync it to another device.
 - **Chunking**: Contiguous source spans with bounded overlap and complete redacted source snapshots. [Coverage and reconstruction](docs/source-memory.md).
 - **Tagging**: deterministic rules + zero-shot cosine similarity against pre-embedded labels. A local LLM call per chunk if you want it, run in the background so `learn` and `ingest` finish once memories are searchable.
-- **Imprint graph**: SQLite on disk for temporal facts (Istaryo Imprint).
+- **Imprint graph**: temporal facts in SQLite, one database per workspace.
 - **Secret redaction**: API keys, tokens, private keys and assigned passwords become `[REDACTED:<kind>:<length>]` before anything is stored, embedded, synced or sent to a tagging or summary model. A scrub on one device reaches every synced device. OpenAI Privacy Filter can be added as an opt-in local model. See [secret redaction](docs/redaction.md).
 
 The ingestion flow: scan dir → detect project → chunk files → tag (lang/layer/kind/domain/topics) → redact secrets → embed chunks → upsert into Qdrant. A Stop hook auto-extracts decisions from Claude transcripts; a PreCompact hook saves context before window compression. Search goes straight to the local vector DB — no round-trip to any provider.
 
 **Optional cloud LLM tagging** is opt-in only (`istaryo config set tagger.llm true`) if you want more granular topics and are fine spending credits. Providers: Anthropic, OpenAI, Gemini, or fully-local Ollama / vLLM. Leave it off and nothing ever talks to a paid API.
+
+### How it fits together
 
 ```mermaid
 graph TB
