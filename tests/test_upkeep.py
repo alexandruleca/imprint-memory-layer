@@ -187,7 +187,11 @@ class ProvisionalVectorTests(Store):
         with patch('imprint.embeddings.embed_query', return_value=stored['_vector']):
             hits = vs.search('fractional', mode='semantic')
         self.assertEqual(len(hits), 2)
-        for hit in hits:
+        # Without a query vector, search ranks by words alone.
+        with patch('imprint.embeddings.embed_query', side_effect=RuntimeError('model unavailable')):
+            words = vs.search('fractional')
+        self.assertEqual([hit['content'] for hit in words], ['fractional'])
+        for hit in hits + words:
             self.assertNotIn('received_vector', hit)
             self.assertNotIn('received_identity', hit)
         vs.store_batch([stored], force=True)
