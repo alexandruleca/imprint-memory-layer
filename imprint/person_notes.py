@@ -21,19 +21,21 @@ without a title one from the local model, and asks Organize where the Note
 belongs. What is due is read from the store, so a restart loses nothing.
 
 **Versions.** Saves of one sitting are one version: the text it started from
-is kept. So is the text before Tidy up, before restoring, and before a save
-that takes most of it away. The last ``VERSIONS`` of each Note stay.
+is kept. So is the text before Tidy up and before restoring, and the longest
+one of a sitting once most of its words are gone. The last ``VERSIONS`` of
+each Note stay.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
 import threading
 import time
 import uuid
+from collections import Counter
 from contextlib import contextmanager
-from os.path import commonprefix
 
 from . import config
 
@@ -50,8 +52,11 @@ MAX_BODY = 500_000
 # so does one this long after the sitting started, however busy it was.
 SITTING_SECONDS = 600
 SITTING_LIMIT = 3600
-# A save that takes away more than half of a text of at least this length is a version too.
+# The longest text of a sitting is a version too once more than half of it is
+# gone, when it is at least this long.
 WORTH_KEEPING = 40
+# What a version says of the text it keeps.
+_KEPT = ('title', 'titled_by', 'body', 'device', 'edited_at')
 # How long a Note rests after a save before its copy is replaced, and before
 # it is titled and placed.
 INDEX_SECONDS = 3
@@ -125,7 +130,7 @@ def _db(workspace: str):
                 body TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '', summary_of INTEGER NOT NULL DEFAULT 0,
                 picked INTEGER NOT NULL DEFAULT 0, made_by TEXT NOT NULL, device TEXT NOT NULL,
                 created_at REAL NOT NULL, edited_at REAL NOT NULL, changed_at REAL NOT NULL, trashed_at REAL,
-                sitting_at REAL NOT NULL DEFAULT 0,
+                sitting_at REAL NOT NULL DEFAULT 0, fullest TEXT NOT NULL DEFAULT '', renewed INTEGER NOT NULL DEFAULT 0,
                 revision INTEGER NOT NULL DEFAULT 1, indexed INTEGER NOT NULL DEFAULT 0,
                 index_at REAL NOT NULL DEFAULT 0, settled INTEGER NOT NULL DEFAULT 0,
                 settle_at REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '')''')
@@ -193,14 +198,39 @@ def heading(title: str, body: str) -> str:
     return first if len(first) <= 80 else first[:79].rstrip() + '…'
 
 
+def _words(text: str) -> Counter:
+    """The words of a text, each as often as it occurs. A very long one, as
+    in languages written without spaces, counts by its characters."""
+    words = Counter()
+    for word in text.split():
+        words.update((word,) if len(word) <= 24 else word)
+    return words
+
+
+def _length(words: Counter) -> int:
+    return sum(len(word) * times for word, times in words.items())
+
+
 def _mostly_gone(old: str, new: str) -> bool:
-    """Whether an edit took most of ``old`` away: what ``new`` still starts
-    and ends with is less than half of it."""
+    """Whether more than half of the words of ``old`` are not in ``new``."""
     if len(old) < WORTH_KEEPING:
         return False
-    start = len(commonprefix([old, new]))
-    end = len(commonprefix([old[start:][::-1], new[start:][::-1]]))
-    return start + end < len(old) / 2
+    words = _words(old)
+    return _length(words - _words(new)) > _length(words) / 2
+
+
+def _keep_fullest(conn, row, new_body: str) -> str:
+    """Within a sitting, the longest text since the last version is kept once
+    most of its words are gone, however many saves that took. ``row`` is the
+    Note before this save; returns what to remember until the next."""
+    fullest = json.loads(row['fullest']) if row['fullest'] else {key: row[key] for key in _KEPT}
+    if _mostly_gone(fullest['body'], new_body):
+        last = conn.execute('SELECT body FROM versions WHERE note_id=? ORDER BY number DESC LIMIT 1', (row['id'],)).fetchone()
+        # Deleting on and on makes one version, not one at each half.
+        if last is None or _length(_words(fullest['body']) - _words(last['body'])) >= WORTH_KEEPING:
+            _keep(conn, {'id': row['id'], **fullest}, 'edited')
+        return ''
+    return '' if len(new_body) >= len(fullest['body']) else json.dumps(fullest)
 
 
 def _keep(conn, row, reason: str) -> None:
@@ -357,17 +387,17 @@ def update(note_id: str, *, revision: int, title: str | None = None, body: str |
         new_body = row['body'] if body is None else body
         now = _stamp(row['changed_at'])
         if (new_title, new_body) != (row['title'], row['body']):
-            started = row['sitting_at']
+            started, fullest = row['sitting_at'], ''
             if reason or now - row['edited_at'] >= SITTING_SECONDS or now - started >= SITTING_LIMIT:
                 _keep(conn, row, reason or 'edited')
                 # A text brought back or tidied is a start of its own: the next save keeps it.
                 started = 0 if reason else now
-            elif _mostly_gone(row['body'], new_body):
-                _keep(conn, row, 'edited')
+            else:
+                fullest = _keep_fullest(conn, row, new_body)
             titled_by = row['titled_by'] if new_title == row['title'] else 'person' if new_title else ''
             conn.execute("UPDATE notes SET title=?, titled_by=?, body=?, device=?, edited_at=?, changed_at=?, "
-                         "sitting_at=?, revision=revision+1, index_at=?, settle_at=?, error='' WHERE id=?",
-                         (new_title, titled_by, new_body, _device(), now, now, started, now + INDEX_SECONDS,
+                         "sitting_at=?, fullest=?, revision=revision+1, index_at=?, settle_at=?, error='' WHERE id=?",
+                         (new_title, titled_by, new_body, _device(), now, now, started, fullest, now + INDEX_SECONDS,
                           now if done else now + SETTLE_SECONDS, note_id))
         elif done:
             conn.execute('UPDATE notes SET settle_at=? WHERE id=? AND settled<revision', (now, note_id))
@@ -419,9 +449,12 @@ def remove(note_id: str, workspace: str | None = None) -> None:
     # The copy goes first: when that fails, the Note is still here to try again.
     _unindex(ws, note_id)
     with _db(ws) as conn:
-        if not conn.execute('DELETE FROM notes WHERE id=? AND trashed_at IS NOT NULL', (note_id,)).rowcount:
-            raise Changed('This note was restored meanwhile, so it was not deleted.')
-        conn.execute('DELETE FROM versions WHERE note_id=?', (note_id,))
+        gone = conn.execute('DELETE FROM notes WHERE id=? AND trashed_at IS NOT NULL', (note_id,)).rowcount
+        if gone:
+            conn.execute('DELETE FROM versions WHERE note_id=?', (note_id,))
+    if not gone:
+        renew(ws, [source_of(note_id)])  # What was just deleted may be the copy of the restored Note.
+        raise Changed('This note was restored meanwhile, so it was not deleted.')
     organize.forget(ws, PROJECT, source_of(note_id))
     # Again, for a copy the keeper finished storing in between.
     _unindex(ws, note_id)
@@ -457,8 +490,14 @@ def pick_project(note_id: str, project: str, workspace: str | None = None) -> di
     recorded as a decision of Organize's too: an Organize run already under
     way respects it, and so do paired devices, which get the decisions."""
     ws, project = _workspace(workspace), _clean_project(project)
+    with _db(ws) as conn:
+        picked = bool(_row(conn, note_id)['picked'])
     _set_picked(ws, note_id, True)
-    _choose(ws, source_of(note_id), project)
+    try:
+        _choose(ws, source_of(note_id), project)
+    except Exception:
+        _set_picked(ws, note_id, picked)  # It is not where the person wanted it.
+        raise
     return get(note_id, ws)
 
 
@@ -525,12 +564,37 @@ def _unindex(workspace: str, note_id: str) -> None:
     vs.delete_by_source(source_of(note_id), workspace, propagate='all')
 
 
+def renew(workspace: str, sources) -> None:
+    """Store the copies of these sources again, those that are Notes here: a
+    move rewrites the chunks it read, which may be older than what the keeper
+    stored meanwhile. Counted, so that a store under way does not pass for
+    the one asked for."""
+    note_ids = [source[len(PREFIX):] for source in sources if source.startswith(PREFIX)]
+    if note_ids and _exists(workspace):
+        with _db(workspace) as conn:
+            conn.executemany('UPDATE notes SET renewed=renewed+1, indexed=0, index_at=0 WHERE id=?',
+                             [(note_id,) for note_id in note_ids])
+        poke()
+
+
+def left(workspace: str, source: str) -> bool:
+    """Whether this source was a Note that is deleted for good: neither it
+    nor a copy is here. A copy alone came from a paired device."""
+    from . import vectorstore as vs
+    if not source.startswith(PREFIX) or not _exists(workspace):
+        return False
+    with _db(workspace) as conn:
+        if conn.execute('SELECT 1 FROM notes WHERE id=?', (source[len(PREFIX):],)).fetchone():
+            return False
+    return not vs.projects_of(source, workspace)
+
+
 def _store_copy(workspace: str, source: str, text: str) -> tuple[int, str]:
     """Store ``text`` as the source's copy, in the project it is placed in.
     Storing takes as long as embedding does, and a move meanwhile puts the
     text in the project the Note just left, so it is stored again until the
     project held still; only then do copies elsewhere go."""
-    from . import source_snapshots, vectorstore as vs
+    from . import vectorstore as vs
     from .ingest_core import store_inline_content
     from .projects import placed
     for _ in range(MOVES_MET):
@@ -541,9 +605,8 @@ def _store_copy(workspace: str, source: str, text: str) -> tuple[int, str]:
             return stored, status
         here = placed(PROJECT, [source], workspace)[source]
         if here == before:
-            for head in source_snapshots.heads_of(source, workspace):
-                if head['project'] != here:
-                    vs.delete_by_source(source, workspace, project=head['project'], propagate='own')
+            for project in vs.projects_of(source, workspace) - {here}:
+                vs.delete_by_source(source, workspace, project=project, propagate='own')
             return stored, status
     return 0, 'error: the note kept moving between projects'
 
@@ -563,13 +626,16 @@ def index(note_id: str, workspace: str) -> int:
         _unindex(workspace, note_id)
     elif status != 'stored':
         raise RuntimeError(f'Storing the note for search failed: {status}')
+    if organize.proposal(workspace, PROJECT, source_of(note_id)) is not None:
+        organize.reword(workspace, PROJECT, source_of(note_id), redact(_text(row)) if status == 'stored' else '')
     with _db(workspace) as conn:
-        here = conn.execute('UPDATE notes SET indexed=MAX(indexed, ?) WHERE id=?', (row['revision'], note_id)).rowcount
-    if not here:  # Deleted for good while its copy was stored.
+        # Last, so that whatever failed is done again. A copy asked for meanwhile is still due.
+        conn.execute('UPDATE notes SET indexed=MAX(indexed, ?) WHERE id=? AND renewed=?',
+                     (row['revision'], note_id, row['renewed']))
+        here = conn.execute('SELECT 1 FROM notes WHERE id=?', (note_id,)).fetchone()
+    if here is None:  # Deleted for good while its copy was stored.
         _unindex(workspace, note_id)
         raise NotFound(note_id)
-    if organize.proposal(workspace, PROJECT, source_of(note_id)) is not None:
-        organize.reword(workspace, PROJECT, source_of(note_id), redact(_text(row)) if stored else '')
     return stored
 
 
@@ -584,7 +650,6 @@ _TIDIED = {'type': 'object', 'properties': {'text': {'type': 'string'}}, 'requir
 
 def _ask(prompt: str, schema: dict, max_tokens: int) -> dict:
     """One answer of the local model; ``ModelUnavailable`` without one."""
-    import json
     from . import local_llm, organize
     llm = organize._model()
     if llm is None:
@@ -775,8 +840,8 @@ class Keeper:
         self.clock = clock
         self._wake, self._stop = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
-        # By step, workspace and Note: the revision that failed, how often, and when to try again.
-        self._failures: dict[tuple[str, str, str], tuple[int, int, float]] = {}
+        # By step, workspace and Note: the state that failed, how often, and when to try again.
+        self._failures: dict[tuple[str, str, str], tuple[tuple[int, int], int, float]] = {}
         self._purged = 0.0
 
     def start(self) -> None:
@@ -792,9 +857,10 @@ class Keeper:
     def poke(self) -> None:
         self._wake.set()
 
-    def _try(self, action: str, workspace: str, note_id: str, revision: int, work) -> None:
+    def _try(self, action: str, workspace: str, row, work) -> None:
         """Run one step. One that fails is tried again later, and later each
         time, while the others go on; the page shows why it is not done."""
+        note_id, state = row['id'], (row['revision'], row['renewed'])
         key = (action, workspace, note_id)
         try:
             work(note_id, workspace)
@@ -802,25 +868,25 @@ class Keeper:
             self._failures.pop(key, None)  # Deleted meanwhile.
             return
         except Exception as error:
-            failed, times, _ = self._failures.get(key, (revision, 0, 0.0))
-            times = times + 1 if failed == revision else 1
+            failed, times, _ = self._failures.get(key, (state, 0, 0.0))
+            times = times + 1 if failed == state else 1
             log.warning('Note %s in %s: %s failed: %s', note_id, workspace, action, error)
             if not isinstance(error, Untitled) or times <= len(self.RETRY_SECONDS):
                 wait = self.RETRY_SECONDS[min(times, len(self.RETRY_SECONDS)) - 1]
-                self._failures[key] = (revision, times, self.clock() + wait)
+                self._failures[key] = (state, times, self.clock() + wait)
                 with _db(workspace) as conn:
                     conn.execute('UPDATE notes SET error=? WHERE id=?', (' '.join(str(error).split())[:300], note_id))
                 return
-            _settled(workspace, note_id, revision)
+            _settled(workspace, note_id, row['revision'])
         self._failures.pop(key, None)
         if not any(other[1:] == key[1:] for other in self._failures):
             with _db(workspace) as conn:
                 conn.execute("UPDATE notes SET error='' WHERE id=? AND error!=''", (note_id,))
 
     def _waits(self, action: str, workspace: str, row) -> float:
-        """When a step that failed may run again; what changed since is not held back."""
-        revision, _, at = self._failures.get((action, workspace, row['id']), (None, 0, 0.0))
-        return at if revision == row['revision'] else 0.0
+        """When a step that failed may run again; a Note edited or moved since is not held back."""
+        state, _, at = self._failures.get((action, workspace, row['id']), (None, 0, 0.0))
+        return at if state == (row['revision'], row['renewed']) else 0.0
 
     def step(self) -> float:
         """Do what is due; returns how long to sleep."""
@@ -832,13 +898,13 @@ class Keeper:
         for workspace in filter(_exists, config.get_known_workspaces()):
             for action, done, at, work in (('index', 'indexed', 'index_at', index), ('settle', 'settled', 'settle_at', settle)):
                 with _db(workspace) as conn:
-                    rows = conn.execute(f'SELECT id, revision, {at} AS at FROM notes WHERE {done}<revision').fetchall()
+                    rows = conn.execute(f'SELECT id, revision, renewed, {at} AS at FROM notes WHERE {done}<revision').fetchall()
                 for row in rows:
                     due = max(row['at'], self._waits(action, workspace, row))
                     if self._stop.is_set():
                         return 0.0
                     if due <= self.clock():
-                        self._try(action, workspace, row['id'], row['revision'], work)
+                        self._try(action, workspace, row, work)
                         # Titling makes the copy due again, at once.
                         upcoming.append(self.clock() + 0.2)
                     else:

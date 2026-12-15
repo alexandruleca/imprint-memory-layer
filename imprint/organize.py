@@ -512,7 +512,9 @@ def _record_found(workspace: str, group: dict, text: str, fingerprint: str, foun
     evidence moves the source through ``mover`` (ADR 0133); without one, or
     when the move is refused, it waits like any other proposal. Looking takes
     time, with the model minutes: what the person decided meanwhile stays,
-    and the answer is ``decided``."""
+    and the answer is ``decided``. A Note they deleted for good meanwhile
+    leaves nothing here."""
+    from . import person_notes
     base = {'workspace': workspace, 'origin': group['origin'], 'source': group['source'], 'chunks': group['chunks'],
             'fingerprint': fingerprint, 'created_at': time.time(), 'evidence': '[]'}
     if _decided(workspace, group):
@@ -530,7 +532,25 @@ def _record_found(workspace: str, group: dict, text: str, fingerprint: str, foun
     written = _write_found(**{**base, 'target': target, 'method': method, 'status': status, 'decided_at': decided,
                               'strength': 'strong' if strong else 'weak', 'preview': ' '.join(text.split())[:240],
                               'evidence': json.dumps([{'quote': ' '.join(quote.split())[:400]}])})
-    return status if written else 'decided'
+    if not written:
+        if status == 'auto':
+            _put_back(workspace, group)
+        return 'decided'
+    if person_notes.left(workspace, group['source']):
+        forget(workspace, group['origin'], group['source'])
+        return 'none'
+    return status
+
+
+def _put_back(workspace: str, group: dict) -> None:
+    """The person decided about a source while it was being moved by itself:
+    place it where they said, or leave it where it was when they declined."""
+    from .projects import assign
+    key, followed = (workspace, group['origin'], group['source']), None
+    while (held := proposal(*key)) is not None and held['status'] in DECIDED and held != followed:
+        assign(group['origin'], group['source'], group['project'] if held['status'] == 'rejected' else held['target'],
+               workspace=workspace)
+        followed = held  # Read again: they may have changed their mind meanwhile.
 
 
 def _decided(workspace: str, group: dict) -> bool:
@@ -611,7 +631,9 @@ def settle(workspace: str, origin: str, source: str, status: str, target: str = 
 def reword(workspace: str, origin: str, source: str, text: str) -> None:
     """The source says ``text`` now (redacted; empty once it left search):
     stop showing words of it that are gone. A decision stays; a proposal whose
-    evidence is gone does not, and the source is looked at again."""
+    evidence is gone does not, and the source is looked at again. It is stamped
+    just after what it rewords, so a decision made meanwhile on a paired
+    device is the later one."""
     preview, said = ' '.join(text.split())[:240], ' '.join(text.split())
     with _db() as conn:
         conn.execute('BEGIN IMMEDIATE')
@@ -625,8 +647,7 @@ def reword(workspace: str, origin: str, source: str, text: str) -> None:
         if row['status'] == 'pending' and held and not evidence:
             changed.update(status='none', target='', method='', strength='', preview='', fingerprint='')
         if changed != dict(row):
-            changed.pop('updated_at')
-            _write(conn, **changed)
+            _write(conn, **{**changed, 'updated_at': float(row['updated_at'] or 0) + 0.001})
 
 
 def forget(workspace: str, origin: str, source: str) -> None:

@@ -1423,6 +1423,16 @@ def _scroll_points(client, coll: str, flt, fields: list[str]) -> list:
             return found
 
 
+def projects_of(source: str, workspace: str | None = None) -> set[str]:
+    """Every project that holds memories or a snapshot of ``source``."""
+    from . import source_snapshots
+    client, coll = _ensure_collection(workspace)
+    held = _scroll_points(client, coll, qm.Filter(must=[qm.FieldCondition(key="source", match=qm.MatchValue(value=source))]),
+                          ['project'])
+    return {(point.payload or {}).get('project', '') for point in held} | {
+        head['project'] for head in source_snapshots.heads_of(source, workspace)}
+
+
 def _forget_and_delete(client, coll: str, points: list, workspace: str | None) -> None:
     """Delete ``points`` and the journal rows of the notes among them. Each
     batch's forget and delete hold the policy write guard together: an

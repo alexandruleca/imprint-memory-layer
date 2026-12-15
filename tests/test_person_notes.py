@@ -5,10 +5,11 @@ import os
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from qdrant_client import QdrantClient
+from qdrant_client import QdrantClient, models
 
 from imprint import cli_viz, config, dashboard_auth, imprint_graph as kg, organize, person_notes as notes, projects
 from imprint import source_snapshots, vectorstore as vs
@@ -163,6 +164,40 @@ class StoreTests(Fixture):
         notes.update(other['id'], revision=1, body='Pasted over all of it, and about as long as the text it replaced was.')
         self.assertEqual([v['body'] for v in notes.versions(other['id'])], [TEXT])
 
+    def words(self, count, name='word'):
+        return ' '.join(f'{name}{number}' for number in range(count))
+
+    def test_the_longest_text_is_kept_however_many_saves_delete_it(self):
+        full = self.words(400)
+        for cuts in ([0.55, 0.30], [share / 60 for share in range(59, -1, -1)]):
+            with self.subTest(saves=len(cuts)):
+                note = notes.create('')
+                for body in [full, *(full[:int(len(full) * cut)] for cut in cuts), 'x']:
+                    note = notes.update(note['id'], revision=note['revision'], body=body)
+                self.assertEqual([v['body'] for v in notes.versions(note['id'])], [full])
+
+    def test_texts_that_replace_each_other_are_each_kept(self):
+        drafts = [self.words(20, name) for name in ('first', 'second', 'third')]
+        note = notes.create(drafts[0])
+        for body in (drafts[1], drafts[2], ''):
+            note = notes.update(note['id'], revision=note['revision'], body=body)
+        self.assertEqual([v['body'] for v in notes.versions(note['id'])], drafts[::-1])
+
+    def test_what_was_written_after_a_deletion_counts_too(self):
+        start = self.words(100)
+        note = notes.create(start)
+        longer = start[:600] + ' ' + self.words(200, 'later')
+        for body in (start[:600], longer, start[:600]):
+            note = notes.update(note['id'], revision=note['revision'], body=body)
+        self.assertEqual([v['body'] for v in notes.versions(note['id'])], [longer])
+
+    def test_small_edits_anywhere_make_no_version(self):
+        for body in (self.words(300), '\n'.join('春の庭に桜が咲いています。' * 4 for _ in range(5))):
+            note = notes.create(body)
+            for number in range(12):
+                note = notes.update(note['id'], revision=note['revision'], body=f'{number} {body} {number}')
+            self.assertEqual(notes.versions(note['id']), [])
+
     def test_a_sitting_ends_after_an_hour_however_busy(self):
         note, start = notes.create(TEXT), time.time()
         for minute in range(1, 130):
@@ -313,6 +348,88 @@ class SearchableCopyTests(Fixture):
             self.assertEqual(notes.get(old['id'])['body'], TEXT)
         self.keep()
         self.assertIn('plumber', self.copies(old['id'])[0])
+
+    def test_a_note_restored_and_stored_again_before_its_old_copy_goes_stays_searchable(self):
+        note = notes.create(TEXT)
+        notes.trash(note['id'])
+        self.keep()
+        real, waiting = notes._unindex, [True]
+
+        def restored_and_stored_first(workspace, note_id):
+            if waiting:
+                waiting.pop()
+                notes.restore(note_id)
+                self.keep()
+            real(workspace, note_id)
+        with patch.object(notes, '_unindex', side_effect=restored_and_stored_first), self.assertRaises(notes.Changed):
+            notes.remove(note['id'])
+        self.assertFalse(notes.get(note['id'])['searchable'])
+        self.keep()
+        self.assertIn('plumber', self.copies(note['id'])[0])
+
+    def test_chunks_a_move_left_without_a_snapshot_go_with_the_next_save(self):
+        note = notes.create(TEXT)
+        self.keep()
+        source = notes.source_of(note['id'])
+        notes.pick_project(note['id'], 'echo-ui')
+        # What a store that overlaps the move leaves behind: chunks in the old project, whose snapshot went along.
+        client, coll = vs._ensure_collection()
+        chunk = next(p.payload for p in client.scroll(coll, limit=500)[0] if p.payload['source'] == source)
+        client.upsert(coll, [models.PointStruct(id=str(uuid.uuid4()), vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+                                                payload={**chunk, 'project': 'notes', '_mid': 'f' * 16})])
+        self.assertEqual(self.copies(note['id'])[1], {'echo-ui', 'notes'})
+        self.assertEqual([head['project'] for head in source_snapshots.heads_of(source, 'default')], ['echo-ui'])
+        notes.update(note['id'], revision=1, body='Order the new tiles for the bathroom floor instead.')
+        self.keep()
+        text, where = self.copies(note['id'])
+        self.assertEqual((where, 'plumber' in text), ({'echo-ui'}, False))
+
+    def test_a_move_that_read_the_text_before_the_last_save_does_not_bring_it_back(self):
+        for move in (lambda note_id: notes.pick_project(note_id, 'echo-ui'),
+                     lambda note_id: projects.move('notes', 'echo-ui', [notes.source_of(note_id)], apply=True)):
+            note = notes.create(TEXT)
+            self.keep()
+            notes.update(note['id'], revision=1, body='Order the new tiles for the bathroom floor instead.')
+            real, waiting = vs._persist_points, [True]
+
+            def stored_first(client, coll, points, workspace):
+                if waiting and any('plumber' in point.payload['content'] for point in points):
+                    waiting.pop()
+                    self.keep()
+                return real(client, coll, points, workspace)
+            with patch.object(vs, '_persist_points', side_effect=stored_first):
+                move(note['id'])
+            self.assertEqual(waiting, [])
+            self.keep()
+            text, where = self.copies(note['id'])
+            self.assertEqual((where, 'plumber' in text, 'tiles' in text), ({'echo-ui'}, False, True))
+
+    def test_a_copy_asked_for_while_one_is_stored_is_still_due(self):
+        note = notes.create(TEXT)
+        real = notes._store_copy
+
+        def moved_at_the_end(workspace, source, text):
+            done = real(workspace, source, text)
+            notes.renew(workspace, [source])
+            return done
+        with patch.object(notes, '_store_copy', side_effect=moved_at_the_end):
+            notes.index(note['id'], 'default')
+        self.assertFalse(notes.get(note['id'])['searchable'])
+        self.keep()
+        self.assertTrue(notes.get(note['id'])['searchable'])
+
+    def test_a_store_that_failed_during_a_move_is_tried_again_at_once(self):
+        note = notes.create(TEXT)
+        now = [time.time() + 100]
+        keeper = notes.Keeper(clock=lambda: now[0])
+        with patch('imprint.embeddings.embed_documents_batch', side_effect=RuntimeError('the model is loading')):
+            keeper.step()
+        now[0] += 1
+        keeper.step()
+        self.assertFalse(notes.get(note['id'])['searchable'])
+        notes.renew('default', [notes.source_of(note['id'])])
+        keeper.step()
+        self.assertTrue(notes.get(note['id'])['searchable'])
 
     def test_a_change_does_not_wait_for_the_retry_of_what_failed_before(self):
         note = notes.create(TEXT)
@@ -573,6 +690,96 @@ class ProjectTests(Fixture):
         notes.trash(moved['id'])
         notes.remove(moved['id'])
         self.assertEqual(organize.review('default')['proposals'], [])
+
+    def test_organize_keeps_its_quote_when_the_same_words_are_stored_again(self):
+        note = notes.create(self.WEAK)
+        self.keep()
+        notes.renew('default', [notes.source_of(note['id'])])
+        self.keep()
+        self.assertIn('budget', notes.get(note['id'])['move']['because'])
+
+    def test_words_that_are_gone_leave_organize_though_it_failed_once(self):
+        note = notes.create('Dr. Weiss says the biopsy is on Monday. ' + self.STRONG)
+        self.keep()
+        notes.update(note['id'], revision=1, body=self.STRONG)
+        with patch.object(organize, 'reword', side_effect=RuntimeError('database is locked')):
+            self.keep()
+        self.assertIn('locked', notes.get(note['id'])['error'])
+        self.keep(after=90000)
+        self.assertNotIn('biopsy', json.dumps(organize.review('default')['proposals']))
+        self.assertIn('checkout-service', json.dumps(organize.review('default')['proposals']))
+
+    def test_an_edit_does_not_make_a_decision_look_newer(self):
+        note = notes.create(self.STRONG)
+        self.keep()
+        source = notes.source_of(note['id'])
+        before = organize.proposal('default', 'notes', source)
+        notes.update(note['id'], revision=1, body='checkout-service first. ' + self.STRONG[:40] + ' checkout-service.')
+        self.keep()
+        after = organize.proposal('default', 'notes', source)
+        self.assertNotEqual(after['evidence'], before['evidence'])
+        self.assertAlmostEqual(after['updated_at'], before['updated_at'], delta=0.01)
+        self.assertGreater(after['updated_at'], before['updated_at'])
+
+    def test_a_project_picked_just_as_a_move_by_itself_starts_holds(self):
+        for target, wanted in (('echo-ui', 'echo-ui'), ('notes', 'notes')):
+            note = notes.create(self.STRONG)
+            real, waiting = organize._decided, [True]
+
+            def picked_after(workspace, group):
+                answer = real(workspace, group)
+                if waiting:
+                    waiting.pop()
+                    notes.pick_project(note['id'], target)
+                return answer
+            with self.subTest(by='the keeper', target=target), patch.object(organize, '_decided', side_effect=picked_after):
+                self.keep()
+                self.assertEqual((waiting, notes.get(note['id'])['project']), ([], wanted))
+                self.keep()
+                self.assertEqual(self.copies(note['id'])[1], {wanted})
+            note, waiting = notes.create(self.STRONG), [True]
+            notes.index(note['id'], 'default')
+            with self.subTest(by='Organize', target=target), patch.object(organize, '_decided', side_effect=picked_after):
+                organize.propose_placements('default')
+                self.assertEqual((waiting, notes.get(note['id'])['project']), ([], wanted))
+                self.keep()
+                self.assertEqual(self.copies(note['id'])[1], {wanted})
+
+    def test_a_note_deleted_for_good_while_it_is_looked_at_leaves_no_words(self):
+        private = 'Dr. Weiss says the biopsy is on Monday. '
+
+        def delete(note_id):
+            notes.trash(note_id)
+            notes.remove(note_id)
+        checked = notes.create(private + self.STRONG)
+        real, waiting = organize._candidates, [True]
+
+        def deleted_first(workspace):
+            if waiting:
+                waiting.pop()
+                delete(checked['id'])
+            return real(workspace)
+        with patch.object(organize, '_candidates', side_effect=deleted_first):
+            self.keep()
+        self.assertEqual(waiting, [])
+        read = notes.create(private + 'It concerns the booking retries that Dan looks after this quarter.')
+        notes.index(read['id'], 'default')
+
+        def place(llm, text, candidates, known):
+            delete(read['id'])
+            return 'checkout-service', 'local-model', private.strip()
+        with patch.object(organize, '_model_placement', side_effect=place):
+            organize.propose_placements('default', llm=object())
+        self.assertEqual(organize.review('default')['proposals'], [])
+        with organize._db() as conn:
+            self.assertNotIn('biopsy', json.dumps([list(row) for row in conn.execute('SELECT * FROM proposals')]))
+
+    def test_a_pick_that_could_not_be_saved_is_not_shown_as_picked(self):
+        note = notes.create(TEXT)
+        with patch.object(projects, 'assign', side_effect=RuntimeError('database is locked')), self.assertRaises(RuntimeError):
+            notes.pick_project(note['id'], 'echo-ui')
+        after = notes.get(note['id'])
+        self.assertEqual((after['project'], after['picked']), ('notes', False))
 
     def test_a_pick_reopened_on_the_organize_page_is_a_suggestion_again(self):
         note = notes.create(self.WEAK)

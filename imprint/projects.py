@@ -461,7 +461,7 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
     change. An interrupted run leaves duplicates, never losses, and running
     again finishes it. Returns how many memories moved."""
     from qdrant_client import models as qm
-    from . import config, note_journal, source_snapshots, vectorstore as vs
+    from . import config, note_journal, person_notes, source_snapshots, vectorstore as vs
     from .device import origin_project
     from .project_associations import accepted
     from .workspace_policy import write_guard
@@ -473,7 +473,7 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
     if sources is not None:
         must.append(qm.FieldCondition(key="source", match=qm.MatchAny(any=sorted(sources))))
     client, coll = vs._ensure_collection(workspace)
-    stale, origins, offset = [], {}, None
+    stale, origins, moved, offset = [], {}, set(), None
     while True:
         points, offset = client.scroll(collection_name=coll, scroll_filter=qm.Filter(must=must) if must else None,
                                        limit=256, offset=offset, with_payload=["project", "source", "origin_project"],
@@ -484,6 +484,7 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
             origins.setdefault((payload.get("project", ""), source), origin)
             if placement(origin, source, rules) != payload.get("project", ""):
                 stale.append(point.id)
+                moved.add(source)
         if offset is None:
             break
     associations = accepted(workspace) if stale else {}
@@ -526,6 +527,8 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
             snapshot = source_snapshots.get(metadata['source'], metadata['project'], workspace)
             source_snapshots.publish(source_snapshots.rehome(snapshot, placed), workspace)
             source_snapshots.remove(metadata['source'], metadata['project'], workspace, preserve_associations=True)
+            moved.add(metadata['source'])
+    person_notes.renew(workspace, moved)
     return len(stale)
 
 
