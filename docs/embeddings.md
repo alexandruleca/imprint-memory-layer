@@ -16,7 +16,7 @@ Each job runs in a background process and re-embeds the stored text, including m
 It preserves point IDs, memory content, workspace names and data held in the other stores.
 
 Semantic search and indexing in a workspace wait until its job finishes.
-Each completed batch has fresh vectors and any provisional vector markers removed.
+Each completed batch has fresh vectors and drops any provisional markers and saved copies of received vectors.
 The job checkpoints completed batches and can safely repeat a batch after a stop.
 The Apple Silicon upgrade requires macOS 14+.
 A backup taken before changing the embedding profile can be used to roll back to the previous runtime.
@@ -87,6 +87,12 @@ The point carries `vector_provisional=true` and the original `vector_identity`.
 [Sync](sync.md#embedding-profile-compatibility) forwards that identity as `embedding_identity`, so a device using the original runtime can keep the vector as its own.
 
 With `sync.reembed_received=true` (the default), [upkeep](queue.md) replaces provisional vectors in batches of 32 and removes both markers.
+Before replacing a provisional vector from the other shipped runtime, upkeep saves it as little-endian float16 encoded in base64 in `received_vector` and records its original identity in `received_identity` ([ADR 0437](adr/0437-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md)).
+Search uses the new local vector.
+Full and delta sync send the saved copy only to a peer that advertises the same embedding identity as that copy.
+The two payload fields stay local.
+Forced reindexing, restoring a note and scrubbing a secret from the text all discard the saved copy.
+
 Run `istaryo upkeep` to do this in the foreground or `istaryo upkeep --dry-run` to count the vectors waiting.
 Turning the switch off leaves those vectors searchable and defers the work until you turn it back on.
 Search can mix both runtimes' vectors in the meantime.

@@ -415,6 +415,7 @@ def get_device_identity() -> dict:
         "user": os.environ.get("USER") or os.environ.get("USERNAME") or "",
         "os": platform.system().lower(),
         "fingerprint": fingerprint,
+        "embedding_identity": config.embedding_identity(),
     }
 
 
@@ -481,7 +482,7 @@ def _printable(value: object, limit: int = 200) -> str:
 
 
 _DEVICE_ID = re.compile(r"[A-Za-z0-9_-]{8,128}")
-_HELLO_FIELDS = {"hostname": 128, "user": 64, "os": 32}
+_HELLO_FIELDS = {"hostname": 128, "user": 64, "os": 32, "embedding_identity": 64}
 
 
 def _peer_info(hello: dict) -> dict:
@@ -498,6 +499,12 @@ def _peer_info(hello: dict) -> dict:
         value = hello.get(key, "")
         if not isinstance(value, str):
             raise HandshakeError("Peer sent a malformed greeting")
+        if key == "embedding_identity":
+            if key not in hello:  # Older peers send no embedding profile.
+                continue
+            if not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+                raise HandshakeError("Peer sent a malformed greeting")
+            value = value.lower()
         info[key] = _printable(value, limit)
     return info
 
@@ -591,11 +598,11 @@ async def _join(ws, room_id: str, pin: str, identity: dict, wait: float | None =
 
 MEMORY_FIELDS = ["_mid", "content", "project", "type", "tags", "source",
                  "chunk_index", "source_mtime", "timestamp", "llm_tagged", "tagged_at", "tag_pending",
-                 "vector_identity"]
+                 "vector_identity", "received_identity", "received_vector"]
 
 
-def memory_record(pl: dict, identity: str) -> dict:
-    """A stored memory as a stream record: its payload fields and vector."""
+def memory_record(pl: dict, identity: str, peer_identity: str | None = None) -> dict:
+    """Send one vector under the identity of the runtime that made it."""
     from .device import TRANSFER_FIELDS
     rec = {
         "id": pl.get("_mid", ""),
@@ -616,22 +623,29 @@ def memory_record(pl: dict, identity: str) -> dict:
         **({"tag_pending": True} if pl.get("tag_pending") and not pl.get("tagged_at") else {}),
     }
     vec = pl.get("_vector")
+    if peer_identity and pl.get("received_identity") == peer_identity:
+        from .vectorstore import received_vector
+        saved = received_vector(pl.get("received_vector"))
+        if saved is not None:
+            vec = saved
+            rec["embedding_identity"] = peer_identity
     if vec is not None:
         rec["vector"] = vec
     return rec
 
 
-def stream_export_lines(workspace: str, batch_size: int = DEFAULT_BATCH_SIZE) -> list[str]:
+def stream_export_lines(workspace: str, batch_size: int = DEFAULT_BATCH_SIZE, *,
+                        peer_identity: str | None = None) -> list[str]:
     """JSONL lines for a full export (memories + facts with vectors) of
     ``workspace``.
 
     The workspace is explicit: this runs inside the long-lived API process,
     whose active workspace can change mid-session.
     """
-    return list(export_lines(workspace, batch_size))
+    return list(export_lines(workspace, batch_size, peer_identity=peer_identity))
 
 
-def export_lines(workspace: str, batch_size: int = DEFAULT_BATCH_SIZE):
+def export_lines(workspace: str, batch_size: int = DEFAULT_BATCH_SIZE, *, peer_identity: str | None = None):
     """The lines of :func:`stream_export_lines` as they are made: the sender
     can send each batch while the next goes through its Privacy Filter
     (ADR 0122)."""
@@ -666,7 +680,7 @@ def export_lines(workspace: str, batch_size: int = DEFAULT_BATCH_SIZE):
         from .device import TRANSFER_FIELDS
         identity = config.embedding_identity()
         for pl in vs._scroll_all(MEMORY_FIELDS + TRANSFER_FIELDS, workspace=workspace, with_vectors=True):
-            buf.append(memory_record(pl, identity))
+            buf.append(memory_record(pl, identity, peer_identity))
             if len(buf) >= batch_size:
                 seq += 1
                 yield line({"kind": "batch", "dataset": "memories", "seq": seq, "records": vs.filtered_for_peer(buf)})
@@ -999,9 +1013,10 @@ async def resume_session(pending: PendingDownload) -> AsyncGenerator[dict, None]
 
 # ── Serve session (provider) ─────────────────────────────────────
 
-async def _send_export(channel: _Channel, workspace: str, phase: str, cancel: asyncio.Event):
+async def _send_export(channel: _Channel, workspace: str, phase: str, cancel: asyncio.Event,
+                       peer_identity: str | None = None):
     """Stream this workspace to the peer, yielding ``progress`` events."""
-    lines = iter(export_lines(workspace))
+    lines = iter(export_lines(workspace, peer_identity=peer_identity))
     totals: dict[str, int] = {}
     sent: dict[str, int] = {}
     while True:
@@ -1143,6 +1158,7 @@ async def serve_session(
             except HandshakeError as e:
                 yield {"type": "error", "message": str(e)}
                 return
+            peer_identity = peer_info.get("embedding_identity")
             _check_cancel(cancel)
 
             if pairing:
@@ -1233,7 +1249,7 @@ async def serve_session(
                                                             cancel=cancel, result=result,
                                                             storing=pairing.get("_storing", False),
                                                             extras=pairing.get("_extras", frozenset()),
-                                                            pair=pairing["id"]):
+                                                            pair=pairing["id"], peer_identity=peer_identity):
                         yield event
                     unfinished = False
                     board_delivered = pull and 'tasks' in pairing.get('_extras', ())
@@ -1246,7 +1262,7 @@ async def serve_session(
                         yield {"type": "refused", "request": "pull", "message": REFUSED_PULL}
                         break
                     yield {"type": "status", "status": "sending"}
-                    async for event in _send_export(channel, workspace, "send", cancel):
+                    async for event in _send_export(channel, workspace, "send", cancel, peer_identity):
                         yield event
                     yield {"type": "status", "status": "send_complete"}
 
@@ -1396,6 +1412,7 @@ async def receive_session(
                 yield {"type": "error", "message": str(e)}
                 return
             yield {"type": "peer_connected", **provider}
+            peer_identity = provider.get("embedding_identity")
 
             exists = workspace in config.get_known_workspaces()
             if not exists and not plan.pull:
@@ -1445,7 +1462,7 @@ async def receive_session(
                                                         cancel=cancel, result=result,
                                                         storing=pairing.get("_storing", False),
                                                         extras=pairing.get("_extras", frozenset()),
-                                                        pair=pairing["id"]):
+                                                        pair=pairing["id"], peer_identity=peer_identity):
                     yield event
                 board_delivered = plan.push and 'tasks' in pairing.get('_extras', ())
                 if plan.pull:
@@ -1495,7 +1512,7 @@ async def receive_session(
                 # ── Phase 2: Push local data ──────────────────────
                 yield {"type": "status", "status": "pushing"}
                 await channel.send({"method": "POST", "path": "/sync/push"})
-                async for event in _send_export(channel, workspace, "push", cancel):
+                async for event in _send_export(channel, workspace, "push", cancel, peer_identity):
                     yield event
 
                 # Wait for the provider to store it.

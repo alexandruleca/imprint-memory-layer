@@ -82,7 +82,9 @@ def run() -> None:
             points, next_offset = client.scroll(name, offset=offset, limit=32, with_vectors=False,
                                                 with_payload=["content", *vectorstore.PROVISIONAL_FIELDS])
             if points:
-                vectorstore.reembed_points(client, name, points)
+                # This collection changes profiles. Its old vectors were
+                # local, and any saved copies belong to the old profile.
+                vectorstore.reembed_points(client, name, points, keep_received=False)
                 done += len(points)
                 task.update(done, stored=done)
             if next_offset is None:

@@ -501,9 +501,14 @@ When dimensions, token cap, pooling and query instruction match, the receiver st
 It marks that vector **provisional** until upkeep replaces it with a local embedding.
 A missing or unusable vector from that runtime still triggers embedding on arrival, as does any change to the text during redaction.
 
-Full and paired sync forward a provisional vector under its original identity.
-For example, when a Linux device forwards a Mac's MLX vector to another Mac, the second Mac keeps it as its own.
-The provisional flag stays on the forwarding device.
+Full and delta sync forward a provisional vector under its original identity.
+When upkeep replaces it, the device keeps a copy at float16 precision ([ADR 0437](adr/0437-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md)).
+Each peer can advertise its current `embedding_identity` in the encrypted handshake.
+If that identity matches the saved copy, sync sends that vector under its original identity.
+Other peers, including older releases that send no identity, receive the searchable vector as before.
+Only one vector travels with each memory.
+For example, a Linux device can forward the first Mac's MLX vector to a second Mac even after upkeep, so the second Mac can use it without embedding the memory again.
+
 Set `sync.reembed_received=false` to keep using received vectors on this device.
 The default is `true`, and turning it back on lets upkeep catch up.
 While both runtimes' vectors are in the collection, search rankings may differ.

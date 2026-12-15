@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import struct
 import tempfile
 import time
 import unittest
@@ -161,10 +162,38 @@ class ProvisionalVectorTests(Store):
             self.assertEqual(code, 0, out)
             embed.assert_called_once_with(['note 0'])
         after, = vs._scroll_all(True, with_vectors=True)
+        self.assertEqual(after.pop('received_identity'), 'sibling')
+        self.assertEqual(base64.b64decode(after.pop('received_vector')), struct.pack('<3e', 0., 1., 0.))
         self.assertEqual(after, {**before, '_vector': [1., 0., 0.]})
         self.assertNotIn(step, upkeep.due(fresh=True))
         self.receive(prefix='later')
         self.assertIn(step, upkeep.due())
+
+    def test_upkeep_keeps_only_the_sibling_vector_until_force_reindex(self):
+        vs.store_batch_precomputed([
+            {'content': 'fractional', 'chunk_index': 0, 'embedding_identity': 'sibling', 'vector': [-.6, .8, 0.]},
+            {'content': 'other', 'chunk_index': 1, 'embedding_identity': 'sibling', 'vector': [0., 0., 1.]}])
+        client, coll = vs._ensure_collection()
+        other = vs._make_id('other', '', '', 1)
+        client.set_payload(coll, {'vector_identity': 'unrelated'}, [vs._point_uuid(other)])
+        self.assertEqual(self.run_upkeep()[0], 0)
+        points = {p['content']: p for p in vs._scroll_all(True, with_vectors=True)}
+        self.assertNotIn('received_vector', points['other'])
+        self.assertNotIn('received_identity', points['other'])
+        stored = points['fractional']
+        self.assertEqual(stored['received_identity'], 'sibling')
+        self.assertEqual(base64.b64decode(stored['received_vector'], validate=True), struct.pack('<3e', -.6, .8, 0.))
+        self.assertEqual(stored['_vector'], [1., 0., 0.])
+        with patch('imprint.embeddings.embed_query', return_value=stored['_vector']):
+            hits = vs.search('fractional', mode='semantic')
+        self.assertEqual(len(hits), 2)
+        for hit in hits:
+            self.assertNotIn('received_vector', hit)
+            self.assertNotIn('received_identity', hit)
+        vs.store_batch([stored], force=True)
+        local, = vs.retrieve_payloads([stored['_mid']], True)
+        self.assertNotIn('received_vector', local)
+        self.assertNotIn('received_identity', local)
 
     def test_a_queued_job_stops_the_pass_between_batches_and_it_resumes(self):
         self.receive(33)
@@ -197,6 +226,18 @@ class ProvisionalVectorTests(Store):
         self.assertEqual(self.run_upkeep()[0], 0)
         self.assertNotIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
 
+    def test_an_unconfirmed_save_does_not_replace_the_received_vector(self):
+        self.receive()
+        with patch.object(self.client, 'batch_update_points', return_value=[]), \
+                patch.object(self.client, 'update_vectors') as write:
+            code, out = self.run_upkeep()
+        self.assertEqual(code, 1, out)
+        write.assert_not_called()
+        point, = vs._scroll_all(True, with_vectors=True)
+        self.assertEqual(point['vector_identity'], 'sibling')
+        self.assertEqual(point['_vector'], [0., 1., 0.])
+        self.assertNotIn('received_vector', point)
+
     def test_a_failed_vector_write_keeps_the_markers_for_retry(self):
         self.receive()
         with patch.object(self.client, 'update_vectors') as write:
@@ -209,6 +250,9 @@ class ProvisionalVectorTests(Store):
         self.assertIs(point['vector_provisional'], True)
         self.assertIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
         self.assertEqual(self.run_upkeep()[0], 0)
+        retried, = vs._scroll_all(True)
+        self.assertEqual(retried['received_identity'], 'sibling')
+        self.assertEqual(base64.b64decode(retried['received_vector']), struct.pack('<3e', 0., 1., 0.))
         self.assertNotIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
 
     def test_a_workspace_copy_gets_its_own_marker(self):
@@ -238,12 +282,16 @@ class ProvisionalVectorTests(Store):
         # This device's vector must not travel as the other runtime's: a peer
         # of that runtime would keep it as its own for good.
         self.assertEqual(sync_ws.memory_record(point, 'own')['embedding_identity'], vs.REEMBEDDING)
+        forwarded = sync_ws.memory_record(point, 'own', peer_identity='sibling')
+        self.assertEqual((forwarded['embedding_identity'], forwarded['vector']), ('sibling', [0., 1., 0.]))
         self.assertIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
         code, out = self.run_upkeep()
         self.assertEqual(code, 0, out)
         point, = vs._scroll_all(True)
         self.assertNotIn('vector_identity', point)
         self.assertNotIn('vector_provisional', point)
+        self.assertEqual(point['received_identity'], 'sibling')
+        self.assertEqual(base64.b64decode(point['received_vector']), struct.pack('<3e', 0., 1., 0.))
         self.assertNotIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
 
     def test_retag_keeps_the_marker_and_force_reindex_removes_it(self):
@@ -300,7 +348,7 @@ class NoteJournalStepTests(Store):
         raw = 'The old AWS access key is ' + 'AKIA' + 'IOSFODNN7EXAMPLE'
         clean = redact(raw)
         self.assertIn('[REDACTED:', clean)
-        redacted = self.legacy_note(raw)
+        redacted = self.legacy_note(raw, received_identity='sibling', received_vector='old-secret-vector')
         self.legacy_note('A purged source must stay absent.', source='removed.md')
         self.legacy_note('A snapshot chunk has its own recovery path.', source_format=1)
         policy.exclude('removed.md', 'source', False, 'default')
@@ -318,6 +366,9 @@ class NoteJournalStepTests(Store):
             self.assertEqual(self.run_upkeep()[0], 0)
             rows = note_journal.all_payloads()
             self.assertEqual({row['mid'] for row in rows}, {kept, redacted})
+            for row in rows:
+                self.assertNotIn('received_vector', row['payload'])
+                self.assertNotIn('received_identity', row['payload'])
             self.assertEqual(self.ledger('note-journal')['fixed'], 2)
             self.assertEqual(self.run_upkeep()[0], 0)
             self.assertEqual(note_journal.all_payloads(), rows)

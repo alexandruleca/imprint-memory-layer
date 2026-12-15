@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import os
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +19,17 @@ BOTH, SEND, RECEIVE = (SyncPolicy.parse(direction) for direction in ('both', 'se
 
 
 class PolicyTests(unittest.TestCase):
+    def test_hello_embedding_identity_is_optional_and_validated_before_truncation(self):
+        with patch('imprint.device.current', return_value={'id': 'deadbeef'}):
+            hello = sync_ws.get_device_identity()
+        self.assertEqual(hello['embedding_identity'], config.embedding_identity())
+        self.assertEqual(sync_ws._peer_info({**hello, 'future': 'ignored'}), hello)
+        hello.pop('embedding_identity')
+        self.assertEqual(sync_ws._peer_info(hello), hello)
+        for bad in (None, 42, '', 'f' * 63, 'f' * 65, 'g' * 64):
+            with self.subTest(bad=bad), self.assertRaises(sync_ws.HandshakeError):
+                sync_ws._peer_info({**hello, 'embedding_identity': bad})
+
     def test_direction_parsing_and_handshake_grant(self):
         self.assertEqual(BOTH.grant(), {'pull': True, 'push': True})
         self.assertEqual(SEND.grant(), {'pull': True, 'push': False})
@@ -249,6 +261,66 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
             self.assertEqual(stored['_vector'], vector)
             self.assertNotIn('vector_identity', stored)
             self.assertNotIn('vector_provisional', stored)
+
+    def test_full_and_delta_forward_the_first_macs_vector_after_gguf_upkeep(self):
+        from imprint import mlx_runtime, model_profiles, sync_delta, upkeep
+
+        self.addCleanup(kg._close_all)
+        self.enterContext(patch.dict(os.environ, {'IMPRINT_SYNC_REEMBED_RECEIVED': 'true'}))
+        self.enterContext(patch.object(config, 'POOLING', 'auto'))
+        for workspace in ('first-mac', 'full-mac', 'delta-mac'):
+            config.register_workspace(workspace)
+        text = 'A memory travelling from Mac to Mac via Linux'
+        original = [-.6, .8, 0.]
+        saved = list(struct.unpack('<3e', struct.pack('<3e', *original)))
+        local = [1., 0., 0.]
+        mac = dict(MODEL_NAME=mlx_runtime.EMBEDDING[0], MODEL_REVISION=mlx_runtime.EMBEDDING[1], MODEL_FILE='')
+        with patch.object(mlx_runtime, 'enabled', return_value=True), patch.multiple(config, **mac), \
+                patch('imprint.embeddings.embed_document', return_value=original):
+            mid = vs.store(text, workspace='first-mac')
+            sent = sync_ws.stream_export_lines('first-mac')
+            hello = sync_ws._peer_info(sync_ws.get_device_identity())
+            mlx = hello['embedding_identity']
+
+        with patch.object(mlx_runtime, 'enabled', return_value=False), patch.multiple(
+                config, MODEL_NAME=model_profiles.EMBEDDING_REPO, MODEL_REVISION=model_profiles.EMBEDDING_REVISION,
+                MODEL_FILE=model_profiles.EMBEDDING_FILE):
+            gguf = config.embedding_identity()
+            self.assertEqual(config.sibling_identity(), mlx)
+            with patch('imprint.embeddings.embed_documents_batch', return_value=[local]) as embed:
+                self.assertEqual(self.import_buffer('\n'.join(sent))['memories']['inserted'], 1)
+                embed.assert_not_called()
+                self.assertTrue(upkeep._provisional_run('default', {}, upkeep.Pass()))
+                embed.assert_called_once_with([text])
+
+            def exports(peer, identity, vector):
+                full = sync_ws.stream_export_lines('default', peer_identity=peer)
+                delta, = sync_delta.export_chunks('default', {'memories': [mid]}, peer_identity=peer)
+                for lines in (full, delta):
+                    record, = json.loads(lines[1])['records']
+                    self.assertEqual((record['embedding_identity'], record['vector']), (identity, vector))
+                    self.assertTrue(set(vs.PROVISIONAL_FIELDS).isdisjoint(record))
+                return full, delta
+
+            for peer in (gguf, None, 'a' * 64):
+                exports(peer, gguf, local)
+            full, delta = exports(mlx, mlx, saved)
+
+        with patch.object(mlx_runtime, 'enabled', return_value=True), patch.multiple(config, **mac), \
+                patch('imprint.embeddings.embed_documents_batch') as embed:
+            for destination, lines in (('full-mac', full), ('delta-mac', delta)):
+                self.assertEqual(self.import_buffer('\n'.join(lines), destination)['memories']['inserted'], 1)
+                stored, = vs.retrieve_payloads([mid], True, destination, with_vectors=True)
+                self.assertTrue(set(vs.PROVISIONAL_FIELDS).isdisjoint(stored))
+                for actual, expected in zip(stored['_vector'], original, strict=True):
+                    self.assertAlmostEqual(actual, expected, delta=.0005)
+            embed.assert_not_called()
+
+    def test_a_damaged_saved_vector_cannot_relabel_the_local_vector(self):
+        point = {'_vector': [1., 0., 0.], 'received_identity': 'sibling'}
+        for saved in (None, 'not base64', 'AAAA', 'AHwAAAAA'):  # missing, invalid, short, infinite
+            record = sync_ws.memory_record({**point, 'received_vector': saved}, 'own', peer_identity='sibling')
+            self.assertEqual((record['embedding_identity'], record['vector']), ('own', point['_vector']))
 
     def test_missing_or_unusable_sibling_vectors_and_other_profiles_are_embedded_here(self):
         self.addCleanup(kg._close_all)

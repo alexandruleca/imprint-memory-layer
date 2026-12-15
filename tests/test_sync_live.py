@@ -366,7 +366,7 @@ class LiveSyncTests(unittest.TestCase):
         provider, replies, _ = self.sync(consumer_side=self.raw_consumer(hello, pull, pull))
         self.assertEqual(replies[-1]['status'], 409)
         self.assertEqual(provider[-1], {'type': 'error', 'message': 'Peer repeated a request; session ended'})
-        self.export.assert_called_once_with('team')
+        self.export.assert_called_once_with('team', peer_identity=None)
 
     def without_vector(self, **record):
         self.export.return_value = [EXPORT[0], json.dumps({'kind': 'batch', 'dataset': 'memories', 'seq': 1,
@@ -425,7 +425,7 @@ class LiveSyncTests(unittest.TestCase):
     def test_concurrent_receiving_runs_never_share_a_download(self):
         config.register_workspace('other')
 
-        def export(workspace):
+        def export(workspace, *, peer_identity):
             batch = {'kind': 'batch', 'dataset': 'memories', 'seq': 1,
                      'records': [{'content': f'FROM-{workspace}-' + 'x' * 200_000, 'vector': [0.5]}] * 3}
             return [EXPORT[0], json.dumps(batch), EXPORT[2]]
@@ -509,7 +509,7 @@ class LiveSyncTests(unittest.TestCase):
                        'skipped': ['push skipped (the provider is send-only)']}, consumer)
         self.assertEqual(consumer[-1], {'type': 'done', 'pull_stats': STATS, 'push_stats': None})
         self.assertEqual(len(self.received), 1)  # only the consumer imported
-        self.export.assert_called_once_with('team')
+        self.export.assert_called_once_with('team', peer_identity=config.embedding_identity())
 
     def test_receive_only_provider_is_only_pushed_to(self):
         _, consumer, _ = self.sync(provider=RECEIVE)

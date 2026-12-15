@@ -58,18 +58,21 @@ class AppleSiliconMigrationTests(unittest.TestCase):
         self.client.upsert.assert_not_called()
         self.client.delete.assert_not_called()
 
-    def test_only_provisional_points_need_payload_cleanup_before_finishing(self):
+    def test_migration_discards_both_provisional_and_saved_vectors(self):
         self.points[0].payload.update(vector_identity='mlx', vector_provisional=True)
+        self.points[1].payload.update(received_identity='mlx', received_vector='saved')
         self.client.scroll.return_value = (self.points, None)
+        self.client.set_payload.return_value.status = models.UpdateStatus.COMPLETED
         self.client.delete_payload.return_value.status = models.UpdateStatus.COMPLETED
         with patch("imprint.embeddings.embed_documents_batch", return_value=[[0., 1.], [1., 0.]]):
             migration.run()
         fields = self.client.scroll.call_args.kwargs['with_payload']
-        self.assertIn('vector_provisional', fields)
-        self.assertIn('vector_identity', fields)
+        self.assertFalse(self.client.scroll.call_args.kwargs['with_vectors'])
+        expected = ['vector_provisional', 'vector_identity', 'received_identity', 'received_vector']
+        self.assertTrue(set(expected).issubset(fields))
         name, keys, ids = self.client.delete_payload.call_args.args
-        self.assertEqual((name, ids), (config.collection_name(), [1]))
-        self.assertCountEqual(keys, ['vector_provisional', 'vector_identity'])
+        self.assertEqual((name, ids), (config.collection_name(), [1, 2]))
+        self.assertCountEqual(keys, expected)
 
     def test_schedule_enqueues_only_eligible_managed_workspaces(self):
         (config.get_data_dir() / "qdrant_storage").mkdir()

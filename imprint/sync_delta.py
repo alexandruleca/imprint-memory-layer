@@ -218,7 +218,8 @@ class Stopped(Exception):
     """The session ended while a chunk was being prepared."""
 
 
-def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Event | None = None):
+def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Event | None = None, *,
+                  peer_identity: str | None = None):
     """The wanted records as small streams: memories and facts by
     ``CHUNK_RECORDS``, each source snapshot on its own. ``stop`` set ends
     the Privacy Filter's pass over a chunk at the next slice, raising
@@ -238,7 +239,7 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
     identity = config.embedding_identity()
     mids = keys.get('memories', [])
     for start in range(0, len(mids), CHUNK_RECORDS):
-        records = [sync_ws.memory_record(pl, identity) for pl in vs.retrieve_payloads(
+        records = [sync_ws.memory_record(pl, identity, peer_identity) for pl in vs.retrieve_payloads(
             mids[start:start + CHUNK_RECORDS], sync_ws.MEMORY_FIELDS + TRANSFER_FIELDS, workspace, with_vectors=True)]
         if records:
             # A GPU here runs the Privacy Filter for the other device (ADR 0122).
@@ -323,7 +324,7 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
 
 async def reconcile(channel, workspace: str, local: dict, *, provider: bool, provider_sends: bool,
                     consumer_sends: bool, cancel: asyncio.Event, result: dict, storing: bool = False,
-                    extras: frozenset = frozenset(), pair: str = ''):
+                    extras: frozenset = frozenset(), pair: str = '', peer_identity: str | None = None):
     """Swap manifests, then send what the other device lacks: the provider's
     records first, then the consumer's. Yields ``progress`` events, and a
     ``storing`` status while either side stores a chunk; sets
@@ -434,7 +435,7 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
                 from .artifacts import sync as artifact_sync
                 keys['artifacts'] = await asyncio.to_thread(artifact_sync.plan, workspace, keys['artifacts'],
                                                             remote.get('artifacts', {}))
-            async for event in _send(channel, workspace, keys, cancel):
+            async for event in _send(channel, workspace, keys, cancel, peer_identity):
                 yield event
         else:
             async for event in _receive(channel, workspace, wanted(remote, local), cancel, result, storing,
@@ -442,7 +443,7 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
                 yield event
 
 
-async def _send(channel, workspace: str, keys: dict, cancel: asyncio.Event):
+async def _send(channel, workspace: str, keys: dict, cancel: asyncio.Event, peer_identity: str | None = None):
     """Send the wanted records chunk by chunk, each acknowledged before the
     next. The next chunk is read and filtered in a thread while the other
     device stores the last one, at most one chunk ahead (ADR 0122); the
@@ -458,7 +459,7 @@ async def _send(channel, workspace: str, keys: dict, cancel: asyncio.Event):
         totals['artifacts'] = await asyncio.to_thread(artifact_sync.pending, workspace, keys['artifacts'])
     sent = dict.fromkeys(totals, 0)
     stop = threading.Event()
-    chunks = export_chunks(workspace, keys, stop=stop)
+    chunks = export_chunks(workspace, keys, stop=stop, peer_identity=peer_identity)
     prepare = lambda: asyncio.ensure_future(asyncio.to_thread(next, chunks, None))  # noqa: E731
     ahead = None
     seq = 0
