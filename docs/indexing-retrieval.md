@@ -49,7 +49,19 @@ remaining candidates follow the rare-term order in ADR 0172. The
 [paired evaluation](../evals/memory/reports/20261205T202808Z-batch-hybrid/report.md)
 records the timing and retrieval comparisons.
 
-Results include semantic `similarity`, `match_type`, `lexical_score` and `retrieval_score`, plus available provenance. These scores have different meanings; none is a probability that an answer is correct. A lexical-only candidate can have semantic similarity zero. Hybrid search still requires embeddings and is not a lexical-only fallback when models fail. Qdrant's bounded lexical scroll is not global BM25: when every query term is common and the points holding all of them exceed 256, which of them are read follows point-id order. Pagination is not a snapshot during concurrent writes.
+Results include semantic `similarity`, `match_type`, `lexical_score` and `retrieval_score`, plus available provenance.
+These scores have different meanings; none is a probability that an answer is correct.
+A lexical-only candidate can have semantic similarity zero.
+Qdrant's bounded lexical scroll is not global BM25: when every query term is common and the points holding all of them exceed 256, which of them are read follows point-id order.
+Pagination is not a snapshot during concurrent writes.
+
+When the query cannot be embedded (the model is not downloaded, its runtime is blocked or it fails), hybrid search ranks the lexical channel alone ([ADR 0356](adr/0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md)).
+Its results are then exact-term matches, `match_type` `lexical`, and the response carries one note: `Semantic channel unavailable: <reason>. Results are exact-term matches only.`
+The reason is the error's first line with credentials redacted, cut to 200 characters.
+The `search` tool shows the note with its results, `recall` once at the head of its evidence, and the dashboard's `/api/search` returns it as `notes`, which the dashboard's search page does not show yet.
+`semantic` mode has no channel to fall back on and still raises the error.
+Read tools never download a missing model; storing a memory, `istaryo ingest` or `istaryo learn` does ([ADR 0357](adr/0357-read-tools-never-download-the-embedding-model.md)).
+Nothing remembers the failure: the next search tries the model again.
 
 Search results are untrusted evidence. Source hashes describe indexed bytes; retrieval does not read and verify the live filesystem automatically. Check current files before editing. URL cache freshness relies on server-provided ETag/Last-Modified; it is not cryptographic provenance. Re-sending an inline source/URL replaces only its project/source set after successful preparation.
 
