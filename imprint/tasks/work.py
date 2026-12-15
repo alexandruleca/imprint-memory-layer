@@ -8,6 +8,7 @@ import time
 
 from . import actors, sessions
 from .actors import _who
+from .platforms import matches
 from .store import _events, _reading, _uid, _writing
 from .view import _View, _order, _view
 
@@ -251,6 +252,11 @@ def _for_agent(assignees: list[str], client: str | None, device: str | None) -> 
     return any(a in (client, f'@{device}', f'{client}@{device}') for a in assignees if a)
 
 
+def _for_platform(state: dict, platform: tuple[str, str] | None) -> bool:
+    """Whether a session on ``platform`` can do it (ADR 0438); None: any can."""
+    return platform is None or matches(state.get('platform'), platform)
+
+
 def _takeable(view: _View, state: dict, *, ready: bool) -> bool:
     """Open to a claim: Stale, or (when ``ready``) Ready and unclaimed, and
     neither marked Blocked nor waiting on a Task that is not Done."""
@@ -276,7 +282,8 @@ def _dispatched_feature(view: _View, state: dict) -> bool:
 
 
 def takeable(*, projects=None, client: str | None = None, device: str | None = None,
-             workspace: str | None = None, features: bool = False, check_base: bool = True) -> list[dict]:
+             workspace: str | None = None, features: bool = False, check_base: bool = True,
+             platform: tuple[str, str] | None = None) -> list[dict]:
     """Every Task an agent of ``client`` on ``device`` may take unasked, in
     the Board's order (highest priority, then position, then oldest):
     standalone, Ready or Stale as the workspace's autonomy allows, open to a
@@ -284,7 +291,9 @@ def takeable(*, projects=None, client: str | None = None, device: str | None = N
     Dispatcher looks across every project with a folder on its device
     (ADR 0220). ``features``, for the Dispatcher alone, adds the Tasks of
     the Features the person lets it work (ADR 0258). The Dispatcher can
-    defer the local base check to its fresh fetch at launch (ADR 0254)."""
+    defer the local base check to its fresh fetch at launch (ADR 0254).
+    ``platform``, the (os, architecture) the agent's session runs on, leaves
+    out Tasks that need another (ADR 0438); None leaves out none."""
     mode = autonomy(workspace)
     if mode == 'off':
         return []
@@ -294,8 +303,8 @@ def takeable(*, projects=None, client: str | None = None, device: str | None = N
     found = [s for s in view.by_uid.values()
              if (projects is None or s['project'] in projects)
              and (_standalone(view, s) or (features and _dispatched_feature(view, s)))
-             and _for_agent(s['assignees'], client, device) and _takeable(view, s, ready=mode == 'ready')
-             and not kept_away(s, kept, here)]
+             and _for_agent(s['assignees'], client, device) and _for_platform(s, platform)
+             and _takeable(view, s, ready=mode == 'ready') and not kept_away(s, kept, here)]
     from ..dispatch.guards import leave_quiet_holder, unlanded_blockers
     memo: dict = {}  # one read asks git each question once
     # A quiet holder still running here keeps work that exists only here (ADR 0316).
@@ -308,24 +317,26 @@ def takeable(*, projects=None, client: str | None = None, device: str | None = N
 
 
 def next_task(*, project: str, client: str | None = None, device: str | None = None,
-              workspace: str | None = None) -> dict | None:
+              workspace: str | None = None, platform: tuple[str, str] | None = None) -> dict | None:
     """The Task an agent of ``client`` on ``device`` working in ``project``
     may take unasked, if any: a standalone one, highest priority, then
-    position, then oldest. A Feature's Tasks are taken when asked, through
-    its frontier."""
-    found = takeable(projects={project}, client=client, device=device, workspace=workspace)
+    position, then oldest, that a session on ``platform`` can do. A
+    Feature's Tasks are taken when asked, through its frontier."""
+    found = takeable(projects={project}, client=client, device=device, workspace=workspace, platform=platform)
     return found[0] if found else None
 
 
-def frontier(feature: str, workspace: str | None = None) -> list[dict]:
+def frontier(feature: str, workspace: str | None = None, platform: tuple[str, str] | None = None) -> list[dict]:
     """A Feature's Tasks that can be taken now, in order: Ready or Stale,
-    unblocked, unclaimed and not the user's. Planning skills work it when
-    asked, so the workspace's autonomy does not limit it."""
+    unblocked, unclaimed, not the user's, and for a session on ``platform``
+    when one is named (ADR 0438). Planning skills work it when asked, so the
+    workspace's autonomy does not limit it."""
     with _reading(workspace) as conn:
         uid = _uid(conn, feature)
         view = _view(conn)
     found = [s for s in view.by_uid.values()
-             if s['feature'] == uid and 'user' not in s['assignees'] and _takeable(view, s, ready=True)]
+             if s['feature'] == uid and 'user' not in s['assignees'] and _for_platform(s, platform)
+             and _takeable(view, s, ready=True)]
     from ..dispatch.guards import unlanded_blockers
     shown = [view.public(s) for s in sorted(found, key=_order)]
     memo: dict = {}  # one read asks git each question once

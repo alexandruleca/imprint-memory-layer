@@ -497,6 +497,8 @@ def line(state: dict) -> str:
         text += ' ' + ' '.join(f'#{tag}' for tag in state['tags'])
     if state.get('assignees'):
         text += ' → ' + ', '.join(state['assignees'])
+    if state.get('platform'):
+        text += f" [platform: {tasks.platform_label(state['platform'])}]"
     if state.get('holder'):
         text += f" [{'stalling, ' if state.get('stalling') else ''}held by {tasks.label(state['holder'])}]"
     elif state.get('stale'):
@@ -550,9 +552,21 @@ def generation_text(generation: int) -> str:
             "person's work; the Dispatcher works it, and what its sessions make waits for the person")
 
 
+def with_platform_note(state: dict, workspace: str | None = None) -> dict:
+    """``state``, marked ``platform_unserved`` when no device that shares
+    the Board, nor this one, runs the platform it needs (ADR 0438)."""
+    if state.get('platform') and not tasks.platform_served(state['platform'], workspace=workspace):
+        state['platform_unserved'] = True
+    return state
+
+
 def detail(state: dict) -> str:
     lines = [f"{state['id']} · {one_line(state['title'])}",
              f"Status: {STATUS_LABELS[state['status']]} · Priority: {state['priority']} · Project: {state['project']}"]
+    if state.get('platform'):
+        lines.append(f"Platform: {tasks.platform_label(state['platform'])}")
+        if state.get('platform_unserved'):
+            lines.append(f"No paired device runs {one_line(state['platform'])} yet.")
     if state.get('ready_at') is not None:
         lines.append(f"Ready to go: moves to Ready at {_when(state['ready_at'])}")
     if state.get('feature'):
@@ -680,10 +694,12 @@ def frontier_text(feature: dict, states: list[dict]) -> str:
     return '\n'.join([head, *(f'- {line(state)}' for state in states)])
 
 
-def next_text(state: dict | None, project: str, mode: str) -> str:
+def next_text(state: dict | None, project: str, mode: str, platform: tuple[str, str] | None = None) -> str:
     if state is None:
+        other = (f'Tasks that need a platform other than this session\'s ({platform[0]}-{platform[1]}) are left out. '
+                 if platform else '')
         return (f'Nothing on the Board for you to take unasked in project {project} (autonomy: {mode}). '
-                "A Feature's Tasks are taken only when the user asks for that Feature. "
+                f"{other}A Feature's Tasks are taken only when the user asks for that Feature. "
                 'Ask the user, or look at tasks(action="board").')
     task = state['id']
     start_from = (f'start from its handoff: tasks(action="handoff", task="{task}")' if state.get('stale')
@@ -773,17 +789,21 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
         return inbox_text(tasks.inbox(me['session'], name=me.get('name'), client=me.get('client'),
                                       device=tasks.device_name(), workspace=workspace))
     if action == 'next':
+        # Only Tasks this session's platform can do (ADR 0438): a session in WSL is Linux.
+        from . import platform_profile
+        here = platform_profile.task_platform()
         if given.get('feature'):
             feature = tasks.get(given['feature'], workspace=workspace)
-            return frontier_text(feature, tasks.frontier(given['feature'], workspace=workspace))
+            return frontier_text(feature, tasks.frontier(given['feature'], workspace=workspace, platform=here))
         # Unasked work comes from the session's own project alone (ADR 0211), whatever project is named.
         try:
             where = project('', session_project)
         except ValueError:
             return ('This session runs in no project folder, so there is nothing to take unasked. '
                     'Ask the user, or look at tasks(action="board").')
-        found = tasks.next_task(project=where, client=tasks.client_id(client), device=tasks.device_name(), workspace=workspace)
-        text = next_text(found, where, tasks.autonomy(workspace))
+        found = tasks.next_task(project=where, client=tasks.client_id(client), device=tasks.device_name(),
+                                workspace=workspace, platform=here)
+        text = next_text(found, where, tasks.autonomy(workspace), here)
         named = (given.get('project') or '').strip()
         if named and named != where:
             text = f"Unasked work comes only from this session's project, {where}, not {named}.\n{text}"
@@ -802,7 +822,7 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
         state = {**tasks.get(task, workspace=workspace), 'generation': tasks.generation(task, workspace=workspace)}
         from . import landing
         landing.attach([state], workspace)
-        return detail(state)
+        return detail(with_platform_note(state, workspace))
     if action == 'history':
         return history_text(tasks.history(task, workspace=workspace))
     if action == 'handoff':
@@ -841,7 +861,7 @@ def _follow_up(actor: dict, workspace: str) -> int:
 
 def create(*, title: str, project: str, description: str = '', status: str = '', priority: str = '',
            acceptance=None, tags=None, assignees=None, feature: str = '', blockers=None, kind: str = '',
-           actor: dict, workspace: str = '') -> str:
+           platform: str = '', actor: dict, workspace: str = '') -> str:
     note = ''
     if status and tasks.status_ref(status) == 'ready' and _follow_up(actor, workspace) >= tasks.LAST_GENERATION:
         # A follow-up's own follow-ups wait for the person: dispatched work cannot feed itself without end.
@@ -850,12 +870,12 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
     made = tasks.create(title, project=project, description=description or '',
                         status=tasks.status_ref(status) if status else 'backlog', priority=priority or 'P2',
                         acceptance=acceptance or (), tags=tags or (), assignees=assignees or (),
-                        feature=feature or None, blockers=blockers or (), kind=kind or 'task', actor=actor,
-                        workspace=workspace or None,
+                        feature=feature or None, blockers=blockers or (), kind=kind or 'task',
+                        platform=platform or None, actor=actor, workspace=workspace or None,
                         generation_session=_dispatch_generation_session(actor, workspace))
     made['generation'] = tasks.generation(made['id'], workspace=workspace or None)
     _note_filed(made['id'], workspace)
-    return f"{note}Created {made['id']}.\n{detail(made)}"
+    return f"{note}Created {made['id']}.\n{detail(with_platform_note(made, workspace or None))}"
 
 
 def _note_filed(task: str, workspace: str) -> None:
@@ -875,7 +895,7 @@ def _note_filed(task: str, workspace: str) -> None:
 def change(action: str, task: str, *, actor: dict, workspace: str = '', title=None, description=None,
            project=None, status='', priority=None, position=None, acceptance=None, feature=None,
            add=None, remove=None, text='', token='', branch='', commit='', files=None, next_step='', to=None,
-           kind=None, options=None, recommendation='', category='') -> str:
+           kind=None, options=None, recommendation='', category='', platform=None) -> str:
     """Every task_edit action but create, on one existing Task."""
     if not task:
         raise ValueError('Name the task: task="T-…"')
@@ -915,9 +935,9 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
     elif action == 'edit':
         fields = {k: v for k, v in {'title': title, 'description': description, 'project': project,
                                     'priority': priority, 'acceptance': acceptance, 'position': position,
-                                    'kind': kind or None}.items()
+                                    'kind': kind or None, 'platform': platform}.items()
                   if v is not None}
-        state = tasks.edit(task, **fields, **where)
+        state = with_platform_note(tasks.edit(task, **fields, **where), workspace or None)
     elif action == 'append':
         state = tasks.append(task, text, **where)
     elif action == 'move':

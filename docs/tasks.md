@@ -32,6 +32,7 @@ A Task belongs to one workspace and one project, and has:
 | Blocking Tasks | Tasks that must be Done first; cycles are refused |
 | Tags | Free-form words for grouping and filtering |
 | Assignees | `user`, a client (`codex`), a device (`@bedrock`) or a client on a device (`codex@bedrock`) |
+| Platform | The one platform its work can be done or checked on, such as `linux` or `macos-arm64`; none by default, meaning any ([below](#platform)) |
 | Blocked | A mark with a reason; the Task keeps its status. A Question is one that asks you to choose ([below](#questions)) |
 
 The project is a name.
@@ -42,6 +43,23 @@ Every change is an event in the Task's history (`istaryo tasks history T-…`).
 Text is redacted before it is stored, like every other write ([secret redaction](redaction.md)).
 Agents can cancel a Task; only you delete one, and a deletion leaves only a tombstone.
 Done and Cancelled Tasks leave the Board 14 days after they end and stay readable with `--archived`.
+
+### Platform
+
+A Task's platform says where its work can be done or verified ([ADR 0438](adr/0438-tasks-carry-a-platform-that-next-and-the-dispatcher-honour.md)).
+It is an OS, `windows`, `linux` or `macos`, optionally with an architecture, `x64` or `arm64`: `windows-x64`, `linux-arm64`, `macos-arm64` and so on.
+`apple-silicon` is stored as `macos-arm64`, `x86_64` and `amd64` as `x64`, and `aarch64` as `arm64`; case does not matter, and anything else is refused with the accepted values.
+A Task has one platform or none, and none means any platform.
+Set it with `task_edit(action="create", platform="macos-arm64")` or `edit`, with `istaryo tasks create|edit --platform macos-arm64`, or through the dashboard's API; an empty value clears it.
+The `tasks` tool's `get`, `list` and `board` and `istaryo tasks` show it, for example `Platform: macos-arm64 (Apple Silicon)`; the dashboard's Board does not show it yet.
+
+A Task with an OS alone matches every architecture of that OS; one with an architecture matches only that architecture.
+An agent's session is matched as the handshake's "This device:" line describes it ([ADR 0436](adr/0436-agents-know-the-device-and-platform-they-run-on.md)): a session inside WSL counts as `linux`, even when its Istaryo server runs on the Windows host, and only a native Windows session counts as `windows`.
+`next` and a Feature's frontier offer a Task with a platform only to a session on it, and the Dispatcher takes it only where its session would run on it ([Dispatcher projects](dispatcher/projects.md)).
+
+Each device publishes its OS and architecture on every Board it holds as the synced setting `platform:<device>`, when its dashboard server starts and only where the value changed.
+A Windows device with a WSL distribution counts as both Windows and Linux.
+When no device that published its platform, nor this device or session, runs a Task's platform, its `get` view says so: `No paired device runs macos-arm64 yet.`
 
 ## Features
 
@@ -112,7 +130,7 @@ The previous holder is told once that its claim was taken over, by whom, when an
 A claim taken back with its own token, by a resumed conversation, a restarted server or a Dispatched session, tells nobody.
 
 Agents also take work without being asked.
-Once an agent has finished what you asked, or during a run you started to work the Board, it may claim one Task that `tasks(action="next")` offers: Ready or Stale, in the project it works in, standalone (neither a Feature nor one of a Feature's Tasks), neither marked Blocked nor waiting on a Task that is not Done, not assigned to you, and unassigned or assigned to its client or device.
+Once an agent has finished what you asked, or during a run you started to work the Board, it may claim one Task that `tasks(action="next")` offers: Ready or Stale, in the project it works in, standalone (neither a Feature nor one of a Feature's Tasks), neither marked Blocked nor waiting on a Task that is not Done, not assigned to you, unassigned or assigned to its client or device, and without a [platform](#platform) or on the session's own.
 The highest priority goes first, then the position you gave it, then the oldest.
 It says so in its reply and on the Task.
 The project is the session's own, named from the folder it runs in as the session-start lines and `istaryo tasks` name it; an agent cannot point `next` at another project.
@@ -302,6 +320,7 @@ istaryo tasks                                  # the Board, by status
 istaryo tasks list --tag cart --status ready   # filter: --project --feature --tag --status --priority --assignee --holder --text
 istaryo tasks show T-7f3kq                     # one Task; history, handoff likewise
 istaryo tasks create "Fix the total" --ready --criterion "Totals include tax" --tag cart
+istaryo tasks edit T-7f3kq --platform macos-arm64  # only a session on Apple Silicon takes it; --platform "" for any (ADR 0438)
 istaryo tasks move T-7f3kq review              # edit, append, tag, assign, link, block, unblock, cancel likewise
 istaryo tasks pickup T-7f3kq                   # Ready for pickup: back to agents, clearing what waits for you on it (ADR 0266)
 istaryo tasks block T-7f3kq "Keep old exports?" --option Keep --option Migrate --recommend 2 --category decision  # a Question (ADR 0256)

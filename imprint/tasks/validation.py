@@ -95,6 +95,32 @@ def _priority(value) -> str:
     return priority
 
 
+# A Task's platform (ADR 0438): an OS, optionally with an architecture.
+PLATFORM_OSES = ('windows', 'linux', 'macos')
+PLATFORM_ARCHES = ('x64', 'arm64')
+PLATFORMS = PLATFORM_OSES + tuple(f'{os_name}-{arch}' for os_name in PLATFORM_OSES for arch in PLATFORM_ARCHES)
+_ARCH_NAMES = {'x64': 'x64', 'x86_64': 'x64', 'amd64': 'x64', 'arm64': 'arm64', 'aarch64': 'arm64'}
+
+
+def _platform(value) -> str | None:
+    """The platform a Task's work needs, stored as ``linux``, ``macos-arm64``
+    and the like: case aside, ``apple-silicon`` is ``macos-arm64`` and
+    ``x86_64``/``amd64`` and ``aarch64`` name the architectures. None or
+    empty is any platform."""
+    if value is None:
+        return None
+    text = value.strip().lower() if isinstance(value, str) else None
+    if text == '':
+        return None
+    if text == 'apple-silicon':
+        return 'macos-arm64'
+    os_name, dash, arch = (text or '').partition('-')
+    if text and os_name in PLATFORM_OSES and (not dash or arch in _ARCH_NAMES):
+        return f'{os_name}-{_ARCH_NAMES[arch]}' if dash else os_name
+    raise ValueError(f'platform must be one of {", ".join(PLATFORMS)}, or apple-silicon for macos-arm64; '
+                     'empty for any platform')
+
+
 STATUS_LABELS = {'backlog': 'Backlog', 'ready': 'Ready', 'in_progress': 'In progress', 'review': 'Review',
                  'done': 'Done', 'cancelled': 'Cancelled'}
 

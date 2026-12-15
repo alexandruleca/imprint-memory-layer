@@ -42,7 +42,7 @@ If your prompt says you are a Dispatched session, Istaryo's Dispatcher started y
 
 Once you have finished what you were asked, or during a run the user started to work the Board, take one Task at a time:
 
-1. `tasks(action="next")` offers the Task you may take: Ready or Stale, in your project, standalone (neither a Feature nor one of a Feature's Tasks), unblocked, and unassigned or assigned to your client or device. The workspace's autonomy (`off`, `stale` or `ready`) decides what it offers; when it offers nothing, report that and stop. Take a Feature's Tasks only when the user asks for that Feature: `tasks(action="next", feature="T-…")` lists the ones open to take, in order.
+1. `tasks(action="next")` offers the Task you may take: Ready or Stale, in your project, standalone (neither a Feature nor one of a Feature's Tasks), unblocked, unassigned or assigned to your client or device, and without a platform or on yours. The workspace's autonomy (`off`, `stale` or `ready`) decides what it offers; when it offers nothing, report that and stop. Take a Feature's Tasks only when the user asks for that Feature: `tasks(action="next", feature="T-…")` lists the ones open to take, in order.
 2. Claim it, and say so in your reply and in a comment on the Task.
 3. For a Stale Task, start from `tasks(action="handoff", task="T-…")`: the last checkpoint, the branch and commit, the files touched, and the previous holder's conversation, which `read_source` opens when Istaryo Imprint has learned it.
 4. Work it as in [Working a Task](#working-a-task).
@@ -52,6 +52,8 @@ Once you have finished what you were asked, or during a run the user started to 
 Before starting work the user describes, look for a Task that already covers it, in any status: `tasks(action="list", text="…")`. Another session may already be designing or building it.
 
 Create a Task for work you find and cannot finish in this session: a leftover, a follow-up, a defect outside your scope. `task_edit(action="create", title="…", description="…", tags=[…])` puts it in Backlog. Put work in Ready when the user asks, with acceptance criteria: `acceptance=[…]`, `status="Ready"`, each criterion one checkable statement of at most 500 characters. Group the Tasks of one piece of work under a Feature and record their order with `blockers=["T-…"]`: create the Feature with `task_edit(action="create", title="…", kind="feature")`, then each Task with `feature="T-…"`. A Feature's status follows its Tasks: Ready once one is Ready, In progress once one starts, Done when every Task not Cancelled is Done. Don't move it or claim it; the Board refuses both. Only cancelling it is set by hand. A Task held by a claim cannot become a Feature.
+
+When the work can only be done or verified on one platform, set it: `platform="macos-arm64"` (an OS, `windows`, `linux` or `macos`, optionally with `-x64` or `-arm64`). The handshake's "This device:" line says what you run on; a session in WSL counts as `linux`, and `next` offers such a Task only to sessions on that platform.
 
 ## Asking the person
 

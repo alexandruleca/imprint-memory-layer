@@ -7,9 +7,9 @@ Usage:
     python -m imprint.cli_tasks history TASK [--json]
     python -m imprint.cli_tasks create TITLE [--project P] [--description D] [--ready] [--priority P0-P3]
                                       [--criterion C]... [--tag T]... [--assign A]... [--feature F] [--blocker B]...
-                                      [--kind task|feature]
+                                      [--kind task|feature] [--platform PLATFORM]
     python -m imprint.cli_tasks edit TASK [--title T] [--description D] [--project P] [--priority P]
-                                    [--criterion C]... [--position N] [--kind task|feature]
+                                    [--criterion C]... [--position N] [--kind task|feature] [--platform PLATFORM]
     python -m imprint.cli_tasks append TASK TEXT
     python -m imprint.cli_tasks move TASK STATUS [--position N]
     python -m imprint.cli_tasks tag|assign TASK [--add X]... [--remove X]...
@@ -59,6 +59,10 @@ def _print(value, as_json: bool, text: str) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2) if as_json else text, flush=True)
 
 
+_PLATFORM_HELP = ('The only platform its work can be done or checked on (ADR 0438): windows, linux or macos, '
+                  'optionally -x64 or -arm64, such as macos-arm64 (apple-silicon)')
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='istaryo tasks', description="The workspace's Board of Tasks.")
     common = argparse.ArgumentParser(add_help=False)
@@ -89,6 +93,7 @@ def _parser() -> argparse.ArgumentParser:
     create.add_argument('--blocker', action='append', default=[], help='A Task that must be Done first (repeatable)')
     create.add_argument('--kind', choices=tasks.KINDS, default='task',
                         help='feature: a Feature, which groups Tasks and whose status follows theirs (ADR 0242)')
+    create.add_argument('--platform', help=_PLATFORM_HELP)
     edit = commands.add_parser('edit', parents=[common], help='Replace some of its fields')
     edit.add_argument('task')
     for name in ('title', 'description', 'project', 'priority'):
@@ -96,6 +101,7 @@ def _parser() -> argparse.ArgumentParser:
     edit.add_argument('--criterion', action='append', help='Replaces the acceptance criteria (repeatable)')
     edit.add_argument('--position', type=float)
     edit.add_argument('--kind', choices=tasks.KINDS, help='Make it a Feature, or a Feature without Tasks a Task')
+    edit.add_argument('--platform', help=_PLATFORM_HELP + '; "" for any')
     append = commands.add_parser('append', parents=[common], help='Add text to its description')
     append.add_argument('task')
     append.add_argument('text')
@@ -482,7 +488,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         return
     if command == 'show':
         state = {**tasks.get(args.task, workspace=workspace), 'generation': tasks.generation(args.task, workspace=workspace)}
-        _print(state, as_json, tasks_tool.detail(state))
+        _print(state, as_json, tasks_tool.detail(tasks_tool.with_platform_note(state, workspace)))
         return
     if command == 'history':
         events = tasks.history(args.task, workspace=workspace)
@@ -523,8 +529,9 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         state = tasks.create(args.title, project=project, description=args.description,
                              status='ready' if args.ready else 'backlog', priority=args.priority,
                              acceptance=args.criterion, tags=args.tag, assignees=args.assign,
-                             feature=args.feature, blockers=args.blocker, kind=args.kind, **user)
-        _print(state, as_json, f"Created {state['id']}.\n{tasks_tool.detail(state)}")
+                             feature=args.feature, blockers=args.blocker, kind=args.kind, platform=args.platform,
+                             **user)
+        _print(state, as_json, f"Created {state['id']}.\n{tasks_tool.detail(tasks_tool.with_platform_note(state, workspace))}")
         return
     if command == 'delete':
         if not args.yes:
@@ -536,7 +543,8 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
     if command == 'edit':
         fields = {k: v for k, v in {'title': args.title, 'description': args.description, 'project': args.project,
                                     'priority': args.priority, 'acceptance': args.criterion,
-                                    'position': args.position, 'kind': args.kind}.items() if v is not None}
+                                    'position': args.position, 'kind': args.kind, 'platform': args.platform}.items()
+                  if v is not None}
         state = tasks.edit(args.task, **fields, **user)
     elif command == 'append':
         state = tasks.append(args.task, args.text, **user)

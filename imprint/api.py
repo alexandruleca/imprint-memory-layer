@@ -252,6 +252,9 @@ async def _start_queue_dispatcher():
         dispatch_loop.start()
     except Exception as error:  # The dashboard serves everything else without its Dispatcher.
         print(f"[imprint] the Dispatcher could not start: {error}", file=sys.stderr, flush=True)
+    # This device's OS and architecture on each Board it holds, where it changed, for Tasks that need one (ADR 0438).
+    from . import tasks as board
+    app.state.platform_pass = asyncio.create_task(asyncio.to_thread(board.announce_platform_everywhere))
     # Hosted sessions an earlier server left running end now (ADR 0278).
     from . import hosted
     app.state.hosted_sweep = asyncio.create_task(asyncio.to_thread(hosted.sweep))

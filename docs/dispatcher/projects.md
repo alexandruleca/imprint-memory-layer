@@ -13,4 +13,7 @@ the session installs the project's dependencies in its worktree.
 A clone that fails shows on the Board's strip with git's own reason (an ssh failure says what the device needs: a key the remote accepts, available without a prompt, and the host in `known_hosts`) and is tried again later; a clone is moved into place only once complete, a clone of the same repository already there is used as it is, and anything else there is moved aside to `<project>.aside-…`.
 Istaryo never deletes one, and `dispatch.setup_projects` switches this off ([ADR 0253](../adr/0253-a-devices-dispatcher-sets-up-the-projects-it-has-work-for.md), [ADR 0267](../adr/0267-project-setup-adopts-a-clone-in-place-moves-anything-else-aside-and-says-what-git-said.md)).
 
+A Task with a [platform](../tasks.md#platform) is taken only where its session would run on it: in a project whose folder is in a WSL distribution, Linux on the device's architecture; otherwise the device's own OS and architecture.
+Work, Review, the Shepherd's hand-backs and Refine skip any other; Land and Mend are not limited by it ([ADR 0438](../adr/0438-tasks-carry-a-platform-that-next-and-the-dispatcher-honour.md)).
+
 **Keep to this device** on the strip (`istaryo tasks dispatch keep on|off`) makes the device take only Tasks made on it, for every role and for its agents taking work unasked, and paired devices leave its Tasks alone; an agent you ask can still take any ([ADR 0272](../adr/0272-a-device-can-keep-to-itself-taking-only-its-own-tasks.md)).
