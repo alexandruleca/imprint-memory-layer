@@ -207,6 +207,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0214](0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md) **The rules block shrinks to a stub once agents keep searching first.** Four always-on lines point to the `imprint` skill for Claude Code, Codex, Cursor, Copilot and OpenCode; upkeep restores a client's full block once if its search-first sessions fall by more than 10 points. Amended by [ADR 0411](0411-imprint-artifacts-are-agents-first-pick-for-work-meant-to-be-looked-at.md) (a line making Imprint Artifacts the first pick).
 - [ADR 0393](0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md) **Coding-client MCP sessions can use a core tool profile.** `mcp.tools` advertises ten compact schemas as the core profile. Amended by [ADR 0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md) (core is the default; desktop apps pin full; Codex forwards Dispatched env vars).
 - [ADR 0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md) **Coding-client MCP sessions default to the core tool profile.** `mcp.tools` defaults to core once desktop apps pin full, Codex forwards Dispatched env vars, and core-facing hints name only core tools.
+- [ADR 0436](0436-agents-know-the-device-and-platform-they-run-on.md) **Agents know the device and platform they run on.** The MCP handshake carries one line naming the device, its OS and version, architecture, Apple Silicon, the WSL distribution a session runs in (a WSL session counts as Linux) and where embeddings ran when the model last loaded; `device_context` returns the same facts as `platform`, and a Dispatched session's prompt has a `- Device:` line.
 
 ### The Board
 
@@ -945,6 +946,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0433](0433-the-istaryo-command-is-a-link-to-imprint-on-linux-and-macos-and-a-copy-on-windows.md) | 2026-12-14 | Accepted | The istaryo command is a link to imprint on Linux and macOS and a copy on Windows |
 | [0434](0434-the-desktop-app-is-named-istaryo-and-keeps-its-identity.md) | 2026-12-14 | Accepted | The desktop app is named Istaryo and keeps its identity |
 | [0435](0435-the-website-deploy-checks-its-branch-before-it-joins-the-deploy-group.md) | 2026-12-14 | Accepted | The website deploy checks its branch before it joins the deploy group |
+| [0436](0436-agents-know-the-device-and-platform-they-run-on.md) | 2026-12-15 | Accepted | Agents know the device and platform they run on |
 
 ## How to write and maintain ADRs
 
