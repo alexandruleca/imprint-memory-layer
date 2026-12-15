@@ -221,6 +221,25 @@ curl -s "http://localhost:8420/api/search?q=chunking&project=imprint&type=decisi
 | GET | `/api/recordings/{id}/transcript`, `/api/recordings/{id}/audio` | The transcript text; the raw audio (`?download=1` sends it as a file named after the recording). |
 | DELETE | `/api/recordings/{id}/audio`, `/api/recordings/{id}` | Delete the audio only, or the recording with its transcript and memories. |
 
+### Notes
+
+The person's own [Notes](notes.md).
+Every route here, `GET` included, needs the dashboard's secret ([ADR 0440](adr/0440-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md)), and takes `?workspace=`, the active one by default.
+A refusal is `{error, code?}`: 400 for what a Note cannot be, 404 for one that is not there, 409 with `code: "changed"` when the Note is no longer at the `revision` sent, and 503 with `code: "model"` when the local model is not installed or gave no usable answer.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/notes` | Notes, last edited first: `?view=active` (the default) or `trash`, `query`, `project`, `limit` and `offset`. Also returns `model`, whether the local model is installed, and `trash_days`. |
+| POST | `/api/notes` | Write one: `{title?, body?, project?}`. Without a title the local model writes one; without a project it starts in `notes`. |
+| GET | `/api/notes/{id}` | One Note, with its `revision`, where it is filed, and any suggested or automatic move. |
+| PATCH | `/api/notes/{id}` | Save `{revision, title?, body?, done?}`, where `done: true` says the person has left the Note; or, on its own, `{project}` to pick its project. |
+| DELETE | `/api/notes/{id}` | Move it to the Trash; `?forever=true` deletes one that is there. |
+| POST | `/api/notes/{id}/restore` | Take it out of the Trash. |
+| POST | `/api/notes/{id}/move` | `{accept}`: take or decline the suggested project, or undo a move made by itself. |
+| POST | `/api/notes/{id}/summarize`, `/api/notes/{id}/tidy` | Have the local model write a summary beside the text, or clean the text up (`{revision}`). |
+| GET | `/api/notes/{id}/versions` | Its earlier versions. |
+| POST | `/api/notes/{id}/versions/{n}/restore` | Bring one back (`{revision}`); the text it replaces is kept. |
+
 ### The Board
 
 The active workspace's [Tasks](tasks.md) ([ADRs 0208-0212](adr/0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md)). Ready-to-go Tasks include `ready_at`, the earliest time a Dispatcher can move them to Ready, in Unix seconds ([ADR 0257](adr/0257-a-refinement-that-finds-a-task-complete-moves-it-to-ready-unless-the-person-objects.md)). Every change is the user's; a change that breaks the Board's rules is refused with `{error}` and 400 (403 for what only the user or another session may do, 404 for an unknown or deleted Task).

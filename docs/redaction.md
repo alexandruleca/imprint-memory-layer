@@ -12,6 +12,7 @@ Every write passes through one redaction step before the memory's ID and embeddi
 - `istaryo ingest`, `refresh`, `learn` (conversations, auto-memory files, desktop exports), `ingest-url`, `refresh-urls`;
 - the MCP `store`, `ingest_url`, `ingest_content` and `kg_edit` tools, and the dashboard chat's tools;
 - session summaries and their facts, browser captures;
+- the searchable copy of a [Note](notes.md);
 - sync imports, live or from a snapshot bundle, whatever the sending device did.
 
 A synced record that redaction changes is stored under the ID of its redacted content, and its vector is computed again from the redacted text; the sender's vector encoded the secret. Records redaction leaves unchanged keep the sender's ID and vector.
@@ -24,10 +25,15 @@ Complete source snapshots are redacted before splitting into spans. Export/impor
 
 The opt-in LLM tagger (`tagger.llm`) and the session summarizer (`summarizer.enabled`) redact their whole prompt before it reaches any provider: Anthropic, OpenAI, Gemini, Ollama, vLLM or the local model. With Privacy Filter on, it runs on the prompt too. Tags, types and summaries are therefore derived from redacted text, and no secret fragment can come back as a stored tag.
 
+The local model reads a [Note](notes.md#the-local-model) with its secrets hidden too.
+
 Two paths send text unchanged:
 
 - **Recall's local planning.** Its evidence is already-redacted memory, and its model runs on this computer.
 - **The dashboard chat.** What you type goes to the provider you chose, as you wrote it. Memories its tools read go to that provider as stored: one written since redaction existed holds placeholders, but one stored earlier, or under fewer rules, keeps its secrets until you [scrub](#data-stored-before-istaryo-scrub) it. Memories it stores pass the write step. The running summary of a long conversation is the exception: what its summarizer reads and what it writes are redacted, so the stored summary holds no secret ([ADR 0141](adr/0141-chat-summarizes-what-no-longer-fits-and-can-look-back.md)).
+
+One store keeps the person's text as written: a Note's own words, secrets included, stay in `person_notes.sqlite3` on their device, which only their dashboard reads ([ADR 0440](adr/0440-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md)).
+`istaryo scrub` does not change them.
 
 Whole secret files (`.env*`, SSH keys, `.key`/`.p12`/`.pfx`) are still skipped by ingest, as before.
 
