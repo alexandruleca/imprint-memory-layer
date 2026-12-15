@@ -3,9 +3,11 @@
 import json
 import os
 import stat
+import subprocess
 import sys
 import textwrap
 import threading
+import time
 import tomllib
 import unittest
 from contextlib import nullcontext
@@ -647,10 +649,11 @@ class CursorDetectionTests(CursorCase):
     def test_cursor_cli_is_found_on_path_by_either_name_else_at_its_setting(self):
         bin_dir = self.root / 'path'
         bin_dir.mkdir()
-        agent = executable(bin_dir / 'agent', '#!/bin/sh\n')
+        cursor = f"#!{sys.executable}\nprint('2026.11.22-e9042b2')\n"
+        agent = executable(bin_dir / 'agent', cursor)
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '', 'PATH': str(bin_dir)}):
             self.assertEqual(os.path.normcase(runners.find(runners.CURSOR)), os.path.normcase(str(agent)))
-            cursor_agent = executable(bin_dir / 'cursor-agent', '#!/bin/sh\n')
+            cursor_agent = executable(bin_dir / 'cursor-agent', cursor)
             # cursor-agent first: another tool may be called agent.
             self.assertEqual(os.path.normcase(runners.find(runners.CURSOR)), os.path.normcase(str(cursor_agent)))
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '', 'PATH': str(self.root / 'empty')}):
@@ -662,14 +665,10 @@ class CursorDetectionTests(CursorCase):
 
     def test_cursor_cli_in_wsl_is_found_on_the_login_shells_path_or_at_a_linux_path_setting(self):
         from imprint.dispatch import wsl
-        asked = []
-
-        def which(distro, name):
-            asked.append(name)
-            return '/home/me/.local/bin/agent' if name == 'agent' else None
-        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': ''}), patch.object(wsl, 'which', side_effect=which):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': ''}), \
+             patch.object(wsl, 'run', return_value='a greeting\n@own /home/me/.local/bin/agent\n') as asked:
             self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), '/home/me/.local/bin/agent')
-        self.assertEqual(asked, ['cursor-agent', 'agent'])
+        asked.assert_called_once_with('Ubuntu-26.04', ['sh', '-lc', runners.lookup_script(runners.CURSOR)])
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/opt/cursor/cursor-agent'}), \
              patch.object(wsl, 'is_program', return_value=True):
             self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), '/opt/cursor/cursor-agent')
@@ -686,7 +685,7 @@ class CursorDetectionTests(CursorCase):
         self.assertIn('dispatch.cursor.command names /home/me/.local/bin/agent, which is not a program in Ubuntu-26.04',
                       missing['reason'])
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': 'C:\\cursor\\agent.exe'}), \
-             patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]):
+             patch.object(wsl, 'lookup', return_value=runners.Found(None)), patch.object(wsl, 'bundled', return_value=[]):
             missing = self.cursor_found('Ubuntu-26.04')
         self.assertIn('no cursor-agent or agent on PATH, and dispatch.cursor.command', missing['reason'])
         self.assertIn('is no Linux path', missing['reason'])
@@ -714,7 +713,7 @@ class CursorDetectionTests(CursorCase):
 
     def test_in_a_distribution_it_says_to_enroll_the_distribution(self):
         from imprint.dispatch import wsl
-        with patch.object(wsl, 'which', side_effect=lambda d, n: '/home/me/.local/bin/agent' if n == 'agent' else None), \
+        with patch.object(wsl, 'lookup', return_value=runners.Found('/home/me/.local/bin/agent')), \
              patch.object(wsl, 'run', side_effect=lambda d, argv, timeout=30: '2026.11.22' if argv[-1] == '--version'
                           else CURSOR_HELP), \
              patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'read', return_value=None), \
@@ -806,7 +805,7 @@ class CursorDetectionTests(CursorCase):
 
     def test_the_probe_runs_in_the_distribution_for_a_wsl_project(self):
         from imprint.dispatch import wsl
-        with patch.object(wsl, 'which', side_effect=lambda d, n: '/home/me/.local/bin/agent' if n == 'agent' else None), \
+        with patch.object(wsl, 'lookup', return_value=runners.Found('/home/me/.local/bin/agent')), \
              patch.object(wsl, 'run', side_effect=lambda d, argv, timeout=30: '2026.11.22' if argv[-1] == '--version'
                           else CURSOR_HELP), \
              patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'is_program', return_value=False), \
@@ -845,6 +844,162 @@ class CursorProbeTests(ClientsCase):
             self.assertIn('needs Landlock in the kernel): helper says 2', self.probe(2))
             self.assertIn('cursorsandbox, is not beside', self.probe(None))
             self.assertIn('(exit 9)', self.probe(9))
+
+
+# What Grok's installer left on the owner's device: its own agent-host linked as both of Cursor CLI's names (T-d4bx4).
+GROK_VERSION = 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'
+STUB = textwrap.dedent('''\
+    #!{python}
+    import os, sys
+    if os.environ.get('FAKE_ASKED'):
+        with open(os.environ['FAKE_ASKED'], 'a') as log:
+            log.write({who!r} + ' ' + ' '.join(sys.argv[1:]) + '\\n')
+    print({help!r} if '--help' in sys.argv else {says!r})
+''')
+
+
+@unittest.skipIf(sys.platform == 'win32', "Cursor CLI never runs on native Windows, and its installer's links are POSIX ones")
+class CursorIdentityTests(CursorCase):
+    """Another program holding cursor-agent or agent on PATH, as Grok's installer leaves them."""
+
+    def setUp(self):
+        super().setUp()
+        self.asked = self.root / 'asked.log'
+        self.grok = self.stub(self.root / 'grok' / 'bin' / 'agent-host', 'grok', GROK_VERSION, 'Usage: grok [OPTIONS]')
+        self.path = self.root / 'path'
+        self.path.mkdir()
+        env = patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '', 'PATH': str(self.path),
+                                      'FAKE_ASKED': str(self.asked)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def stub(self, path, who, says, help_text=CURSOR_HELP):
+        """A program that logs each question as ``who`` and answers ``says`` to anything but --help."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return executable(path, STUB.format(python=sys.executable, who=who, says=says, help=help_text))
+
+    def install(self, version, home=None):
+        """Cursor CLI as its installer keeps it: a folder per version under ~/.local/share/cursor-agent/versions."""
+        return self.stub((home or self.home) / '.local/share/cursor-agent/versions' / version / 'cursor-agent', version, version)
+
+    def link(self, name, target, folder=None):
+        link = (folder or self.path) / name
+        link.unlink(missing_ok=True)
+        link.symlink_to(target)
+        return link
+
+    def questions(self):
+        return self.asked.read_text().splitlines() if self.asked.exists() else []
+
+    def test_another_program_with_its_names_is_passed_over_for_the_newest_cursor_installed(self):
+        from imprint.hosted import clients as hosted
+        self.link('cursor-agent', self.grok)
+        self.link('agent', self.grok)
+        oldest = self.install('2026.12.02-5c6ebdc')
+        self.install('2026.12.10-bbb5732')
+        newest = self.install('2026.12.14-b001b4d')
+        later = time.time() + 3600
+        os.utime(oldest.parent, (later, later))  # newest by its name, not by when its folder last changed
+        self.assertEqual(runners.find(runners.CURSOR), str(newest))
+        self.assertEqual(self.questions(), ['grok --version'])  # one program under two names, asked once
+        found = self.cursor_found()
+        self.assertTrue(found['available'], found)
+        self.assertEqual((found['binary'], found['version']), (str(newest), '2026.12.14-b001b4d'))
+        self.assertEqual(hosted.binary(hosted.CURSOR, None), str(newest))  # a hosted session starts the same one
+
+    def test_without_cursor_the_reason_names_the_program_that_holds_its_name(self):
+        from imprint.hosted import clients as hosted
+        self.link('cursor-agent', self.grok)
+        self.link('agent', self.grok)
+        reason = (f'cursor-agent on PATH is {GROK_VERSION}, not Cursor CLI: '
+                  'install Cursor CLI or set dispatch.cursor.command')
+        self.assertIsNone(runners.find(runners.CURSOR))
+        found = self.cursor_found()
+        self.assertFalse(found['available'])
+        self.assertEqual(found['reason'], reason)
+        with self.assertRaises(LookupError) as missing:
+            hosted.binary(hosted.CURSOR, None)
+        self.assertIn(reason, str(missing.exception))
+        # A program that says nothing is named by its file, whichever name it holds.
+        (self.path / 'cursor-agent').unlink()
+        silent = executable(self.root / 'grok' / 'silent', '#!/bin/sh\nexit 1\n')
+        self.link('agent', silent)
+        self.assertEqual(self.cursor_found()['reason'], f'agent on PATH is {os.path.realpath(silent)}, not Cursor CLI: '
+                                                        'install Cursor CLI or set dispatch.cursor.command')
+
+    def test_signing_in_names_cursors_own_binary_while_another_program_holds_its_name(self):
+        self.link('cursor-agent', self.grok)
+        newest = self.install('2026.12.14-b001b4d')
+        self.stub(newest, 'signed out', 'Not logged in')
+        # `cursor-agent login` would start the other program.
+        self.assertEqual(self.cursor_found()['reason'], f'Cursor CLI is not signed in here: run `{newest} login`')
+
+    def test_cursor_on_path_is_used_as_it_is_found_there(self):
+        self.link('cursor-agent', self.grok)
+        linked = self.install('2026.12.10-bbb5732')
+        self.install('2026.12.14-b001b4d')
+        agent = self.link('agent', linked)
+        self.assertEqual(runners.find(runners.CURSOR), str(agent))  # the link on PATH, not the newest install
+        self.assertEqual(self.questions(), ['grok --version'])  # Cursor is told by its folder, without asking it
+        self.asked.unlink()
+        # Installed outside its installer's folder, it is told by what its --version prints.
+        elsewhere = self.stub(self.root / 'opt' / 'cursor' / 'cursor-agent', 'opt', '2026.12.14-b001b4d')
+        cursor_agent = self.link('cursor-agent', elsewhere)
+        self.assertEqual(runners.find(runners.CURSOR), str(cursor_agent))
+        self.assertEqual(self.questions(), ['opt --version'])
+
+    def test_a_set_command_is_used_without_looking_further(self):
+        self.link('cursor-agent', self.grok)
+        self.install('2026.12.14-b001b4d')
+        chosen = self.stub(self.root / 'opt' / 'cursor', 'opt', '2026.11.22-e9042b2')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(chosen)}):
+            self.assertEqual(runners.find(runners.CURSOR), str(chosen))
+            self.assertEqual(self.questions(), [])
+            self.assertTrue(self.cursor_found()['available'])
+        # One that names another program is still the person's choice, and the reason says what it is.
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.grok)}):
+            found = self.cursor_found()
+        self.assertEqual((found['binary'], found['available']), (str(self.grok), False))
+        self.assertEqual(found['reason'], f'dispatch.cursor.command names {self.grok}, which is {GROK_VERSION}, not '
+                                          "Cursor CLI: set it to Cursor CLI's binary, or clear it")
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), "runs the lookup in a Linux shell, as the distribution does")
+    def test_in_a_distribution_its_login_shell_finds_cursor_past_another_program(self):
+        from imprint.dispatch import wsl
+        home = self.root / 'wsl-home'
+        bin_dir = home / '.local' / 'bin'
+        bin_dir.mkdir(parents=True)
+        (home / '.profile').write_text('echo a greeting\nPATH="$HOME/.local/bin:$PATH"\n')
+        shells = []
+
+        def run(distro, argv, timeout=30):
+            shells.append(argv[:2])
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                                  env={'HOME': str(home), 'PATH': '/usr/bin:/bin'})
+            if done.returncode:
+                raise RuntimeError(done.stderr)
+            return done.stdout
+        self.link('cursor-agent', self.grok, bin_dir)
+        self.link('agent', self.grok, bin_dir)
+        with patch.object(wsl, 'run', side_effect=run), patch.object(wsl, 'home', return_value=str(home)):
+            found = clients.detect(runners.CURSOR, 'Ubuntu-26.04')
+            self.assertEqual(found['reason'], f'cursor-agent on PATH is {GROK_VERSION}, not Cursor CLI: '
+                                              'install Cursor CLI or set dispatch.cursor.command')
+            self.assertEqual(set(map(tuple, shells)), {('sh', '-lc')})
+            linked = self.install('2026.12.10-bbb5732', home)
+            newest = self.install('2026.12.14-b001b4d', home)
+            later = time.time() + 3600
+            os.utime(linked.parent, (later, later))
+            self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), str(newest))
+            agent = self.link('agent', linked, bin_dir)
+            self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), str(agent))
+
+
+class CursorLookupScriptTests(unittest.TestCase):
+    def test_the_wsl_profile_probe_carries_the_same_lookup(self):
+        go = (REPO / 'cmd' / 'wsl.go').read_text(encoding='utf-8')
+        start = go.index('const cursorLookup = `') + len('const cursorLookup = `')
+        self.assertEqual(go[start:go.index('`', start)], runners.lookup_script(runners.CURSOR))
 
 
 class CursorConfigTests(unittest.TestCase):

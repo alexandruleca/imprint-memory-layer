@@ -529,8 +529,8 @@ HELP: dict[str, dict[str, str]] = {
         "example": "/opt/codex/bin/codex: when Codex is installed outside PATH.",
     },
     "dispatch.cursor.command": {
-        "help": "The Cursor CLI binary the Dispatcher starts for Dispatched sessions, when neither cursor-agent nor agent is on the PATH of the system the project lives on (in WSL, its login shell's PATH). Cursor CLI is started only where its sandbox runs: on Linux, a kernel with Landlock. Empty by default.",
-        "example": "/home/me/.local/bin/cursor-agent: when Cursor CLI is installed outside PATH.",
+        "help": "The Cursor CLI binary for Dispatched and hosted sessions. Left empty, Istaryo takes cursor-agent, else agent, on the PATH of the system the project lives on (in WSL, its login shell's PATH) when that program is Cursor CLI, else the newest version Cursor's installer keeps in ~/.local/share/cursor-agent/versions. Cursor CLI is started only where its sandbox runs: on Linux, a kernel with Landlock. Empty by default.",
+        "example": "/opt/cursor/cursor-agent: when Cursor CLI is installed outside PATH and its installer's folder.",
     },
     "dispatch.default_client": {
         "help": "Empty by default: when a role has no pin of its own, Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead, unless a role pin or Task assignee says otherwise. Per-role pins are set on the Board's strip or with istaryo tasks dispatch client (ADR 0298). A Task assigned to a client always goes to that client, or waits when it is not available here.",

@@ -10,7 +10,8 @@ A session runs where the project lives, by the Dispatcher's rules (ADR
 0222): inside the project's WSL distribution on a Windows runtime, natively
 on macOS and Linux, never natively on Windows, where Cursor CLI's sandbox
 does not run. Its binary is found as the Dispatcher finds it
-(``dispatch.cursor.command``, the login shell's PATH, VS Code's bundle).
+(``dispatch.cursor.command``, the login shell's PATH, Cursor's own install
+folder when another program holds its names there, ADR 0440).
 The command line never holds a flag that switches the client's approvals
 off (``--force``, ``--yolo``): ``dispatch.runners.check`` refuses it.
 """
@@ -89,14 +90,15 @@ def binary(client: HostedClient, distro: str | None) -> str:
     """The client's binary at the session's place; LookupError when missing."""
     from ..dispatch import clients as dispatch_clients
     try:
-        found = dispatch_clients.binary(client.runner, distro)
+        found = dispatch_clients.lookup(client.runner, distro)
     except RuntimeError as error:
         raise LookupError(f'{client.label} could not be looked for{f" in {distro}" if distro else ""}: {error}') from None
-    if not found:
+    if not found.binary:
         where = f' in {distro}' if distro else ' on this device'
-        raise LookupError(f'{client.label} was not found{where}: install it, put {client.runner.names_text} on PATH '
-                          f'or set {client.runner.setting}')
-    return found
+        why = (found.foreign.reason(client.runner) if found.foreign else
+               f'install it, put {client.runner.names_text} on PATH or set {client.runner.setting}')
+        raise LookupError(f'{client.label} was not found{where}: {why}')
+    return found.binary
 
 
 def parse_models(text: str) -> list[dict]:

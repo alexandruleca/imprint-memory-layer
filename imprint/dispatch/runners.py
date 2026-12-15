@@ -19,10 +19,11 @@ import os
 import platform
 import re
 import shutil
+import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 # Flags and values that switch a client's safety off (ADR 0222's table, and
 # Cursor CLI's --approve-mcps, ADR 0247). No runner passes them; `check`
@@ -55,6 +56,11 @@ class Runner:
     note: str = ''
     # Other names of the same command on PATH, looked for after ``binary``.
     also: tuple[str, ...] = ()
+    # For a client whose names another program may take on PATH (ADR 0440): the folder under the home where
+    # its own installer keeps a folder per version, the binary in each, and the line its --version prints, as
+    # an expression grep -E and ``re`` read alike. Empty: whatever holds a name is the client.
+    versions: str = ''
+    version_line: str = ''
     # The command that shows whether the client is signed in, how to sign in, and the words with which the
     # client says it is not, in that command's output or at the end of a session's log (ADR 0255).
     auth: tuple[str, ...] = ()
@@ -65,6 +71,11 @@ class Runner:
         """Whether ``text`` says the client is not signed in."""
         return bool(text) and any(mark in text for mark in self.signed_out_marks)
 
+    def login_with(self, binary: str | None) -> str:
+        """The command that signs the client in; by its binary's path where
+        another program may hold its name (ADR 0440)."""
+        return self.login.replace(self.binary, binary, 1) if self.versions and binary else self.login
+
     @property
     def names(self) -> tuple[str, ...]:
         return (self.binary, *self.also)
@@ -72,6 +83,32 @@ class Runner:
     @property
     def names_text(self) -> str:
         return ' or '.join(self.names)
+
+    @property
+    def install_mark(self) -> str:
+        """What the path of a binary its installer keeps contains: ``/cursor-agent/versions/``."""
+        return f"/{'/'.join(PurePosixPath(self.versions).parts[-2:])}/" if self.versions else ''
+
+    def is_own(self, path: str, said: str = '') -> bool:
+        """Whether the file ``path`` (links followed) is this client, by its
+        folder, or by ``said``, the line its ``--version`` printed (ADR 0440)."""
+        if not self.versions:
+            return True
+        return self.install_mark in path.replace('\\', '/') or bool(re.search(self.version_line, said))
+
+    def installed(self) -> str | None:
+        """The binary of the newest version its installer keeps here: the last
+        version folder by name, in byte order, as Cursor names them by date
+        (``2026.12.14-b001b4d``)."""
+        if not self.versions:
+            return None
+        root = Path.home() / self.versions
+        try:
+            names = sorted((entry.name for entry in root.iterdir() if not entry.name.startswith('.')), reverse=True)
+        except OSError:
+            return None
+        paths = (str(root / name / self.binary) for name in names)
+        return next((path for path in paths if os.path.isfile(path) and os.access(path, os.X_OK)), None)
 
     def argv(self, binary: str, context: dict) -> list[str]:
         """The command line; ``context`` holds ``session_id``, ``cwd``,
@@ -395,6 +432,82 @@ class Cursor(Runner):
         return f'its sandbox check failed (exit {code})' + (f': {detail}' if detail else '')
 
 
+def program(path: str, said: str) -> str:
+    """How a reason names a program: the line its ``--version`` printed, else its file."""
+    return ' '.join(said.split())[:80] or path
+
+
+@dataclass(frozen=True)
+class Foreign:
+    """Another program that holds one of a client's names on PATH (ADR 0440)."""
+    name: str    # the name it holds: "cursor-agent"
+    path: str    # its file, links followed
+    said: str    # the line its --version printed, or ''
+
+    def reason(self, runner: Runner) -> str:
+        return (f'{self.name} on PATH is {program(self.path, self.said)}, not {runner.label}: '
+                f'install {runner.label} or set {runner.setting}')
+
+
+@dataclass(frozen=True)
+class Found:
+    """What looking for a client's binary found: the binary, or None and the
+    other program that holds its name, if one does."""
+    binary: str | None
+    foreign: Foreign | None = None
+
+
+# The same lookup where a client runs inside a WSL distribution, for a login
+# shell there: prints "@own <binary>", or "@other", the name, the program's
+# file and its --version line, between tabs. The WSL profile probe in
+# cmd/wsl.go carries the same text (tests compare the two).
+LOOKUP = r'''LC_ALL=C; export LC_ALL
+said=; other=; seen=:
+t=; command -v timeout >/dev/null 2>&1 && t='timeout 10'
+own() {
+  said=
+  case $2 in *@INSTALL@*) return 0;; esac
+  said=$($t "$1" --version </dev/null 2>/dev/null | head -n 1)
+  printf '%s\n' "$said" | grep -Eq '@LINE@'
+}
+for name in @NAMES@; do
+  found=$(command -v "$name") || continue
+  case $found in /*) ;; *) continue;; esac
+  real=$(readlink -f -- "$found") || real=$found
+  case $seen in *":$real:"*) continue;; esac
+  seen=$seen$real:
+  if own "$found" "$real"; then printf '@own %s\n' "$found"; exit 0; fi
+  [ -n "$other" ] || other=$(printf '%s\t%s\t%s' "$name" "$real" "$said")
+done
+newest=
+for kept in "$HOME"/@VERSIONS@/*/@BINARY@; do
+  if [ -f "$kept" ] && [ -x "$kept" ]; then newest=$kept; fi
+done
+if [ -n "$newest" ]; then printf '@own %s\n' "$newest"; exit 0; fi
+if [ -n "$other" ]; then printf '@other\t%s\n' "$other"; fi
+'''
+
+
+def lookup_script(runner: Runner) -> str:
+    """``LOOKUP`` for ``runner``'s names, version folder and version line."""
+    parts = {'@INSTALL@': runner.install_mark, '@LINE@': runner.version_line, '@NAMES@': ' '.join(runner.names),
+             '@VERSIONS@': runner.versions, '@BINARY@': runner.binary}
+    script = LOOKUP
+    for name, value in parts.items():
+        script = script.replace(name, value)
+    return script
+
+
+def read_lookup(output: str) -> Found:
+    """What ``lookup_script`` printed, whatever the login shell printed before it."""
+    for line in reversed(output.splitlines()):
+        if line.startswith('@own /'):
+            return Found(line[len('@own '):])
+        if line.startswith('@other\t') and len(parts := line.split('\t', 3)) == 4:
+            return Found(None, Foreign(*parts[1:]))
+    return Found(None)
+
+
 CLAUDE_CODE = ClaudeCode('claude-code', 'Claude Code', 'claude', 'dispatch.claude_code.command',
                          required=('--permission-mode', 'auto', '--session-id', '--output-format'),
                          extension='anthropic.claude-code', inside='resources/native-binary/claude{exe}',
@@ -408,8 +521,12 @@ CODEX = Codex('codex', 'Codex', 'codex', 'dispatch.codex.command', help_args=('e
                     '"Permission denied" on an index.lock. Run each git command that writes (add, commit) with '
                     'escalated permissions: the reviewer approves commits on your task branch in your worktree. '
                     'Never escalate a push, a merge, or a command outside your worktree.'))
-# Cursor's installer puts both names on PATH; cursor-agent first, since another tool may be called agent.
+# Cursor's installer puts both names on PATH, as links into a folder per
+# version; cursor-agent first, since another tool may be called agent. Another
+# installer may take both names (Grok's does), so each is checked (ADR 0440).
 CURSOR = Cursor('cursor', 'Cursor CLI', 'cursor-agent', 'dispatch.cursor.command', also=('agent',),
+                versions='.local/share/cursor-agent/versions',
+                version_line=r'^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9a-f]+$',
                 auth=('status',), login='cursor-agent login',
                 signed_out_marks=('Not logged in', 'Authentication required', 'not authenticated'),
                 required=('--print', '--output-format', 'stream-json', '--sandbox', '--trust', '--add-dir'),
@@ -440,17 +557,45 @@ def configured(runner: Runner, where: str | None = None) -> str:
     return '' if sys.platform == 'win32' and value.startswith('/') else value
 
 
-def find(runner: Runner) -> str | None:
+def version_said(binary: str) -> str:
+    """The first line ``binary --version`` prints, or '' when it does not run."""
+    options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
+    try:
+        done = subprocess.run([binary, '--version'], capture_output=True, timeout=10, check=False,
+                              stdin=subprocess.DEVNULL, **options)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return (done.stdout.decode('utf-8', 'replace').splitlines() or [''])[0]
+
+
+def lookup(runner: Runner) -> Found:
     """The client's binary on this system: the runner's setting when it names
-    one for this system, else PATH, else the binary a VS Code extension bundles."""
+    one for this system, else PATH, passing over another program that holds
+    its name (its folder is looked at first, its ``--version`` asked only when
+    that does not tell; ADR 0440), else the newest version its own installer
+    keeps, else the binary a VS Code extension bundles."""
     named = configured(runner)
     if named:
-        return named if os.path.isfile(named) else shutil.which(named)
-    found = next((path for name in runner.names if (path := shutil.which(name))), None)
-    if found:
-        return found
+        return Found(named if os.path.isfile(named) else shutil.which(named))
+    foreign, seen = None, set()
+    for name in runner.names:
+        path = shutil.which(name)
+        if not path or (real := os.path.realpath(path)) in seen:
+            continue
+        seen.add(real)
+        if runner.is_own(real) or runner.is_own(real, said := version_said(path)):
+            return Found(path)
+        foreign = foreign or Foreign(name, real, said)
+    kept = runner.installed()
+    if kept:
+        return Found(kept)
     bundled = runner.bundled()
-    return bundled[0] if bundled else None
+    return Found(bundled[0] if bundled else None, foreign)
+
+
+def find(runner: Runner) -> str | None:
+    """The client's binary on this system (``lookup``), or None."""
+    return lookup(runner).binary
 
 
 def _bare(value: str) -> str:

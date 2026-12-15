@@ -82,21 +82,31 @@ def _call(argv: list[str], where: str | None = None, cwd: str | None = None) -> 
     return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace')
 
 
-def binary(runner: runners.Runner, where: str | None = None) -> str | None:
-    """The client's binary here (``runners.find``) or inside the WSL
+def lookup(runner: runners.Runner, where: str | None = None) -> runners.Found:
+    """The client's binary here (``runners.lookup``) or inside the WSL
     distribution ``where``: its setting when it names a Linux path, the
-    login shell's PATH, then a VS Code Server extension's bundled binary."""
+    login shell's PATH (for Cursor CLI also its installer's folder, passing
+    over another program that took its name; ADR 0440), then a VS Code
+    Server extension's bundled binary."""
     if not where:
-        return runners.find(runner)
+        return runners.lookup(runner)
     from . import wsl
     configured = runners.configured(runner, where)
     if configured:
-        return configured if wsl.is_program(where, configured) else None
-    found = next((path for name in runner.names if (path := wsl.which(where, name))), None)
-    if found:
+        return runners.Found(configured if wsl.is_program(where, configured) else None)
+    if runner.versions:
+        found = wsl.lookup(where, runner)
+    else:
+        found = runners.Found(next((path for name in runner.names if (path := wsl.which(where, name))), None))
+    if found.binary:
         return found
     bundled = wsl.bundled(where, runner)
-    return bundled[0] if bundled else None
+    return runners.Found(bundled[0] if bundled else None, found.foreign)
+
+
+def binary(runner: runners.Runner, where: str | None = None) -> str | None:
+    """The client's binary here, or in the WSL distribution ``where`` (``lookup``)."""
+    return lookup(runner, where).binary
 
 
 def connected(runner: runners.Runner, where: str | None = None) -> bool:
@@ -154,11 +164,12 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     if unsupported:
         return {**found, 'reason': unsupported}
     try:
-        binary = globals()['binary'](runner, where)
+        looked = lookup(runner, where)
     except RuntimeError as error:
         return {**found, 'reason': str(error)}
+    binary = looked.binary
     if not binary:
-        return {**found, 'reason': _missing(runner, where)}
+        return {**found, 'reason': _missing(runner, where, looked.foreign)}
     found['binary'] = binary
     try:
         found['version'] = (_run([binary, '--version'], where).strip().splitlines() or [''])[0][:80] or None
@@ -166,6 +177,11 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     except (OSError, subprocess.SubprocessError, RuntimeError) as error:
         return {**found, 'reason': f'{binary} did not run: {error}'}
     missing = [flag for flag in runner.required if flag not in text]
+    said = found['version'] or ''
+    if missing and not runner.is_own(binary if where else os.path.realpath(binary), said):
+        # Another program the setting names, which the lookup takes as it is (ADR 0440).
+        return {**found, 'reason': f'{runner.setting} names {binary}, which is {runners.program(binary, said)}, not '
+                                   f"{runner.label}: set it to {runner.label}'s binary, or clear it"}
     if missing:
         return {**found, 'reason': f'this version lacks {", ".join(missing)}, which Dispatched sessions need: update it'}
     problem = runner.problem(binary, lambda argv: _call(argv, where), where)
@@ -184,15 +200,18 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
         except (OSError, RuntimeError):
             output = ''
         if runner.signed_out(output):
-            return {**found, 'reason': f'{runner.label} is not signed in here: run `{runner.login}`'}
+            return {**found, 'reason': f'{runner.label} is not signed in here: run `{runner.login_with(binary)}`'}
     return {**found, 'available': True}
 
 
-def _missing(runner: runners.Runner, where: str | None = None) -> str:
-    """Why the client was not found here, or in the WSL distribution ``where``."""
+def _missing(runner: runners.Runner, where: str | None = None, foreign: runners.Foreign | None = None) -> str:
+    """Why the client was not found here, or in the WSL distribution
+    ``where``; ``foreign``: another program that holds its name there."""
     named = runners.configured(runner, where)
     if named:
         return f'{runner.setting} names {named}, which is not a program {f"in {where}" if where else "on this system"}'
+    if foreign:
+        return foreign.reason(runner)
     places = 'on PATH or in VS Code' if runner.extension else 'on PATH'
     value = _setting(runner.setting)
     if not value:

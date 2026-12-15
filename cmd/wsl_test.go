@@ -581,6 +581,67 @@ func TestWSLCursorRegistrationWithoutCursorCLIRecordsItsStoreAndWritesNothing(t 
 	}
 }
 
+// Grok's installer points cursor-agent and agent at its own agent-host: the
+// probe passes over a program that is not Cursor CLI, takes Cursor's own link
+// where one is on PATH, else the newest version Cursor's installer keeps, and
+// records none without one (ADR 0440).
+func TestWSLProbeFindsCursorCLIPastAnotherProgramWithItsNames(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil || runtime.GOOS != "linux" {
+		t.Skip("the probe runs in a distribution's Linux shell")
+	}
+	old := runWSL
+	t.Cleanup(func() { runWSL = old })
+	runWSL = func(args ...string) (string, error) {
+		at := slices.Index(args, "--exec")
+		child := exec.Command(args[at+1], args[at+2:]...)
+		child.Env = []string{"PATH=/usr/bin:/bin"}
+		out, err := child.Output()
+		return string(out), err
+	}
+	program := func(file, version string) string {
+		t.Helper()
+		writeCleanupFixture(t, file, "#!/bin/sh\necho '"+version+"'\n")
+		if err := os.Chmod(file, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	home := t.TempDir()
+	bin := filepath.Join(home, ".local", "bin")
+	link := func(target, name string) string {
+		t.Helper()
+		file := filepath.Join(bin, name)
+		os.Remove(file)
+		if err := os.MkdirAll(bin, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, file); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	recorded := func(want string) {
+		t.Helper()
+		p, err := probeWSL("Ubuntu", "", home, "", "")
+		if err != nil || p.CursorCLI != want {
+			t.Fatalf("Cursor CLI recorded as %q (%v), not %q", p.CursorCLI, err, want)
+		}
+	}
+	writeCleanupFixture(t, filepath.Join(home, ".profile"), "echo a greeting\nPATH=\"$HOME/.local/bin:$PATH\"\n")
+	grok := program(filepath.Join(home, ".grok", "bin", "agent-host"), "grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]")
+	link(grok, "cursor-agent")
+	link(grok, "agent")
+	recorded("")
+
+	versions := filepath.Join(home, ".local", "share", "cursor-agent", "versions")
+	older := program(filepath.Join(versions, "2026.12.10-bbb5732", "cursor-agent"), "2026.12.10-bbb5732")
+	newest := program(filepath.Join(versions, "2026.12.14-b001b4d", "cursor-agent"), "2026.12.14-b001b4d")
+	recorded(newest)
+	recorded(link(older, "agent"))
+	elsewhere := program(filepath.Join(home, "opt", "cursor"), "2026.12.14-b001b4d")
+	recorded(link(elsewhere, "cursor-agent"))
+}
+
 // Cursor CLI runs inside the distribution: with it on the login shell's
 // PATH, registering Cursor writes the bridge launcher, the MCP entry and the
 // rule into the profile's ~/.cursor, and imprint disconnect cursor takes out
@@ -609,8 +670,8 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	if err != nil || p.CursorCLI != "/home/test/.local/bin/agent" || p.CursorHome != "/home/test/.cursor" {
 		t.Fatalf("profile = %+v, %v", p, err)
 	}
-	// The login shell's PATH, where the Dispatcher looks for clients too (ADR 0222).
-	if !strings.Contains(probe, `HOME=$home sh -lc 'command -v cursor-agent || command -v agent'`) {
+	// The login shell's PATH, where the Dispatcher looks for clients too (ADRs 0222, 0440).
+	if !strings.Contains(probe, `HOME=$home sh -lc "$4"`) || !strings.HasSuffix(probe, cursorLookup) {
 		t.Fatalf("probe does not ask the login shell for Cursor CLI: %s", probe)
 	}
 

@@ -36,7 +36,7 @@ type wslProfile struct {
 	CursorHome     string `json:"cursor_home,omitempty"`
 	ClineHome      string `json:"cline_home,omitempty"`
 	CopilotHome    string `json:"copilot_home,omitempty"`
-	CursorCLI      string `json:"cursor_cli,omitempty"` // cursor-agent, else agent, on the login shell's PATH (ADR 0235)
+	CursorCLI      string `json:"cursor_cli,omitempty"` // Cursor CLI as cursorLookup finds it (ADRs 0235, 0440)
 }
 
 // The clients a WSL profile can be registered for, and where each keeps its
@@ -105,15 +105,46 @@ cline=${CLINE_DIR:-$home/.cline}
 if [ -d "$cline" ]; then printf '%s\n' "$cline"; else printf '\n'; fi
 copilot=${COPILOT_HOME:-$home/.copilot}
 if [ -d "$copilot" ]; then printf '%s\n' "$copilot"; else printf '\n'; fi
-cli=$(HOME=$home sh -lc 'command -v cursor-agent || command -v agent' </dev/null 2>/dev/null | tail -n 1) || cli=
+cli=$(HOME=$home sh -lc "$4" </dev/null 2>/dev/null | sed -n 's/^@own //p' | tail -n 1) || cli=
 case "$cli" in /*) printf '%s\n' "$cli";; *) printf '\n';; esac
+`
+
+// cursorLookup finds Cursor CLI in a distribution's login shell: cursor-agent,
+// else agent, on its PATH, passing over another program that holds the name,
+// else the newest version Cursor's installer keeps (ADR 0440). It is
+// lookup_script(CURSOR) in imprint/dispatch/runners.py, with which the
+// Dispatcher finds it there; tests/test_dispatch_clients.py compares the two.
+const cursorLookup = `LC_ALL=C; export LC_ALL
+said=; other=; seen=:
+t=; command -v timeout >/dev/null 2>&1 && t='timeout 10'
+own() {
+  said=
+  case $2 in */cursor-agent/versions/*) return 0;; esac
+  said=$($t "$1" --version </dev/null 2>/dev/null | head -n 1)
+  printf '%s\n' "$said" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9a-f]+$'
+}
+for name in cursor-agent agent; do
+  found=$(command -v "$name") || continue
+  case $found in /*) ;; *) continue;; esac
+  real=$(readlink -f -- "$found") || real=$found
+  case $seen in *":$real:"*) continue;; esac
+  seen=$seen$real:
+  if own "$found" "$real"; then printf '@own %s\n' "$found"; exit 0; fi
+  [ -n "$other" ] || other=$(printf '%s\t%s\t%s' "$name" "$real" "$said")
+done
+newest=
+for kept in "$HOME"/.local/share/cursor-agent/versions/*/cursor-agent; do
+  if [ -f "$kept" ] && [ -x "$kept" ]; then newest=$kept; fi
+done
+if [ -n "$newest" ]; then printf '@own %s\n' "$newest"; exit 0; fi
+if [ -n "$other" ]; then printf '@other\t%s\n' "$other"; fi
 `
 
 func probeWSL(distro, user, home, claude, codex string) (wslProfile, error) {
 	if !validDistro(distro) {
 		return wslProfile{}, fmt.Errorf("invalid WSL distribution")
 	}
-	value, err := runWSL(wslArgs(distro, user, "sh", "-c", wslProbe, "imprint-probe", home, claude, codex)...)
+	value, err := runWSL(wslArgs(distro, user, "sh", "-c", wslProbe, "imprint-probe", home, claude, codex, cursorLookup)...)
 	if err != nil {
 		return wslProfile{}, err
 	}

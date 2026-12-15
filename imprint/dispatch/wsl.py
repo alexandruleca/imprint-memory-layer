@@ -82,6 +82,18 @@ def which(distro: str, name: str) -> str | None:
     return found[-1] if found and found[-1].startswith('/') else None
 
 
+def lookup(distro: str, runner):
+    """``runner``'s binary in ``distro`` (a ``runners.Found``), as
+    ``runners.lookup`` finds it here: on the login shell's PATH, passing over
+    another program that holds its name, else the newest version its installer
+    keeps (ADR 0440)."""
+    from .runners import Found, lookup_script, read_lookup
+    try:
+        return read_lookup(run(distro, ['sh', '-lc', lookup_script(runner)]))
+    except RuntimeError:
+        return Found(None)
+
+
 def find(distro: str, name: str, folders: tuple[str, ...] = ()) -> str | None:
     """A command in ``distro``: on the login shell's PATH, else in the first
     of ``folders`` under its home (a folder may hold a ``*``) that has it."""
