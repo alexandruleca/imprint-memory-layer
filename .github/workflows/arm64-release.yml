@@ -18,7 +18,7 @@ jobs:
   test:
     runs-on: [imprint-arm64]
     # qemu-user emulation is several times slower than native (ADR 0112).
-    timeout-minutes: 150
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,7 +62,8 @@ jobs:
         shell: bash
         run: |
           if [ -f scripts/run-tests.py ]; then
-            python scripts/run-tests.py -v
+            # Emulated, most workers pass the default 45 minutes without a hang.
+            python scripts/run-tests.py -v --timeout 7200
           else
             python -X faulthandler -m unittest discover -s tests -v
           fi
