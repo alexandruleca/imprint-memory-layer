@@ -10,8 +10,18 @@ Every action goes through the [HTTP API](api.md), and every job runs in the acti
 
 ## Layout
 
-**Sidebar.** The pages of the dashboard this device shows (see [Simple and advanced](#simple-and-advanced)), with the installed version at the bottom.
-On narrow screens it shows icons only, each with a hint naming the page.
+**Sidebar.** The pages of the dashboard this device shows (see [Simple and advanced](#simple-and-advanced)), with the installed version at the bottom. Home comes first; the other pages sit under Istaryo's five umbrellas, in the order the [docs](README.md) use:
+
+| Umbrella | Advanced pages | Simple names |
+| --- | --- | --- |
+| Imprint | Search, Projects, Sources, Core memories, Organize, Topics, Graph | Search, Library, About you |
+| Echo | Chat, Voice, Reminders, Recordings | Chat, Echo, Reminders, Recordings |
+| Forge | Agents, Skills | Tasks, Skills |
+| Mesh | Artifacts, Sync | Artifacts, Devices |
+| Core | Settings, Queue, Commands | Settings |
+
+In Advanced a heading folds its group away, and this browser remembers which groups are folded; Core starts folded, and the group of the open page stays open. In Simple the headings never fold.
+On narrow screens the sidebar shows icons only, each with a hint naming the page.
 
 **Top bar**, on every page:
 
@@ -46,7 +56,7 @@ Nothing is turned off in either, and every address works in both.
 - **Which one shows** is the `ui.mode` setting of this device, so the browser, the desktop app and Echo's window agree.
   The first start of a version that has it chooses once: Advanced for an installation that had already run a job or served an agent session, Simple for a new one.
   The top-bar menu, the welcome and Settings switch it at any time; another open window follows at once.
-- **Simple lists thirteen pages:** Home (Dashboard), Chat, Search, Echo (Voice), Recordings, Reminders, Tasks (the Agents page's Live and Board, [ADR 0217](adr/0217-the-simple-dashboard-lists-the-board-as-tasks.md), [ADR 0233](adr/0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md)) and [Artifacts](artifacts.md); under *Your memory* Library (Projects), About you (Core memories) and Skills; under *This device* Devices (Sync) and Settings.
+- **Simple lists thirteen pages** under the [sidebar's](#layout) umbrellas: Home (Dashboard); Search, Library (Projects) and About you (Core memories) under Imprint; Chat, Echo (Voice), Reminders and Recordings under Echo; Tasks (the Agents page's Live and Board, [ADR 0217](adr/0217-the-simple-dashboard-lists-the-board-as-tasks.md), [ADR 0233](adr/0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md)) and Skills under Forge; [Artifacts](artifacts.md) and Devices (Sync) under Mesh; Settings under Core.
   Graph, Topics, Sources, Organize, Queue and Commands are not listed.
   Opened by their address they work, under a note that says the page belongs to the advanced dashboard and offers **Switch to Advanced**.
 - **What Simple leaves out of the shared pages:**

@@ -33,13 +33,13 @@ export const WELCOME: Tour = {
     {
       target: "sidebar",
       title: "Your pages",
-      body: "Every page is one click away here. Home shows what is in your memory, and Chat answers questions from it.",
+      body: "Every page is one click away here. Home shows what is in your memory; Imprint holds it, Echo answers from it, Forge runs your agents' Tasks, Mesh shares with your devices and Core is this device's settings.",
       only: "simple",
     },
     {
       target: "sidebar",
       title: "Your pages",
-      body: "Everyday pages come first. Memory, Activity and System hold the rest; a heading folds its group away.",
+      body: "Home comes first. The rest sit under Istaryo's five umbrellas: Imprint (memory), Echo (assistant), Forge (agents), Mesh (sharing) and Core (this device). A heading folds its group away.",
       only: "advanced",
     },
     {
