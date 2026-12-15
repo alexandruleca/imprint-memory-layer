@@ -658,7 +658,7 @@ def local_vector_payload(payload: dict) -> dict:
 
 # The vector_identity of a point whose vector is being replaced: no device
 # has it, so sync forwards such a point as unknown and the receiver embeds it
-# (ADR 0436). The vector and the markers are two writes; between them, or
+# (ADR 0437). The vector and the markers are two writes; between them, or
 # after a failed one, the point names neither runtime.
 REEMBEDDING = "re-embedding"
 
@@ -1021,7 +1021,7 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
     only when its ``tagged_at`` is newer (ADR 0051).
     Keep this device's vectors and provisionally keep usable vectors from
     the other shipped runtime. Embed everything else here from its content
-    under the same ID (ADRs 0421, 0436).
+    under the same ID (ADRs 0421, 0437).
     Content is redacted here as in every write, whatever the sender did: a
     record it changes takes the ID of its redacted content, and its vector,
     computed from the secret, is replaced by an embedding of the redacted

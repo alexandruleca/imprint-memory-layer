@@ -496,7 +496,7 @@ A matching vector must have the configured dimension and finite values or the wh
 By default the receiver embeds memories with a different or missing identity from their redacted content ([ADR 0421](adr/0421-paired-devices-on-different-embedding-profiles-re-embed-what-they-receive.md)).
 A memory already held keeps its vector and takes only newer tags.
 
-One exception holds for the shipped MLX Safetensors and llama.cpp Q8_0 GGUF checkpoints of Qwen3-Embedding-0.6B ([ADR 0436](adr/0436-synced-memories-of-the-other-embedding-runtime-keep-their-vector-until-upkeep-re-embeds-them.md)).
+One exception holds for the shipped MLX Safetensors and llama.cpp Q8_0 GGUF checkpoints of Qwen3-Embedding-0.6B ([ADR 0437](adr/0437-synced-memories-of-the-other-embedding-runtime-keep-their-vector-until-upkeep-re-embeds-them.md)).
 When dimensions, token cap, pooling and query instruction match, the receiver stores a usable vector from the other runtime and searches it at once.
 It marks that vector **provisional** until upkeep replaces it with a local embedding.
 A missing or unusable vector from that runtime still triggers embedding on arrival, as does any change to the text during redaction.

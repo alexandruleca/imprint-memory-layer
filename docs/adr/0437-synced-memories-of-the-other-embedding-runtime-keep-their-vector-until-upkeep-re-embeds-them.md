@@ -1,5 +1,5 @@
 ---
-title: ADR 0436 — Synced memories of the other embedding runtime keep their vector until upkeep re-embeds them
+title: ADR 0437 — Synced memories of the other embedding runtime keep their vector until upkeep re-embeds them
 description: A memory synced between the shipped MLX and llama.cpp runtimes can be searched on arrival and embedded locally during upkeep.
 ---
 

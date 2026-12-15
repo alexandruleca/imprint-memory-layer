@@ -20,7 +20,7 @@ Steps, each finite, resumable and safe to repeat:
   workspace; does not need a sync history.
 - ``note-journal``: back up pre-upgrade notes in the workspace journal.
   Once per workspace.
-- ``provisional-vectors`` (ADR 0436): while ``sync.reembed_received`` is on,
+- ``provisional-vectors`` (ADR 0437): while ``sync.reembed_received`` is on,
   replace vectors from the other shipped runtime in batches of 32.
   Imports mark the workspace locally so polling never opens Qdrant.
 - ``data-files`` (ADR 0195): data files this device indexed, still held as
@@ -790,7 +790,7 @@ def _notes_run(workspace: str, entry: dict, run: Pass) -> bool:
     return False
 
 
-# ── provisional-vectors (ADR 0436) ────────────────────────────────────
+# ── provisional-vectors (ADR 0437) ────────────────────────────────────
 
 def _provisional_path(workspace: str):
     return config.get_data_dir() / f'provisional-vectors-{workspace}'

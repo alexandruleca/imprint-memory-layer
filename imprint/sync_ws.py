@@ -725,7 +725,7 @@ def process_import_buffer(
     stops the import there. A memory made with this device's embedding
     profile must carry its vector (every release that streams memories
     sends them). Other profiles may omit it and let this device embed
-    the memory (ADRs 0421, 0436).
+    the memory (ADRs 0421, 0437).
     """
     from . import vectorstore as vs
 
