@@ -106,4 +106,12 @@ This record's change deploys nothing and changes no code; the cutover validates 
 Task T-4hrdj builds the relay's link names and the old hosts' reading (pushed as 3dc2a270, not yet landed): `nameOf` in `cmd/relay_share.go` takes only a link id as a link's name, and `MOVED_RELAY_HOSTS` in `imprint/sync_ws.py`, applied by `current_host()` in `parse_relay` and `parse_code`, reads both old hosts as the default host for saved pairings (`imprint/sync_pairs.py`) and for `share.token` (`imprint/artifacts/links.py`).
 The Public Suffix List's requirements were read from its guidelines and request template on 2026-12-14.
 `wanted()`, `nameOf` and `serveName` were read on `origin/dev` at e7380a86.
-Not run: anything on the new hosts.
+Checked on 2026-12-15 after the cutover, with the relay at v0.76.0 under `--public-links quentistaryo.com`:
+- `/health` on each of the three instances reports `status` ok, version v0.76.0 and `public_links` `quentistaryo.com`.
+- `https://quentistaryo.com/` answers 200 with the relay's page, and a name in link-id form under it reaches the Public link viewer.
+- `thesoulguard.com` and names under it answer 404: their routes are gone.
+- bedrock and Northrend, updated to v0.76.0 without pairing again, saved `wss://sync.quentistaryo.com` for their pairing and synced through it after the switch.
+
+Not yet done on 2026-12-15:
+- A new Public link opened end to end; it waits for Alex, since only the person's dashboard makes one ([ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)).
+- Cutting `sync.alexandruleca.com` and `imprint.alexandruleca.com`; their routes stay until Dalaran and Outland run v0.76.0.
