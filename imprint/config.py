@@ -74,15 +74,37 @@ def shipped_embedding() -> bool:
             and QUERY_INSTRUCTION == _profiles.QUERY_INSTRUCTION)
 
 
+_GGUF = (2, _profiles.EMBEDDING_REPO, _profiles.EMBEDDING_REVISION, _profiles.EMBEDDING_FILE)
+_MLX = (3, *mlx_runtime.EMBEDDING, "")
+
+
+def _embedding_identity(encoder: int, repo: str, revision: str, file: str) -> str:
+    profile = {"encoder": encoder, "repo": repo, "revision": revision,
+               "file": file, "dim": EMBEDDING_DIM, "seq_length": MAX_SEQ_LENGTH,
+               "pooling": POOLING, "instruction": QUERY_INSTRUCTION}
+    return hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
+
+
+def _embedding_checkpoint() -> tuple[int, str, str, str]:
+    return (3 if mlx_runtime.enabled() else 2, MODEL_NAME, MODEL_REVISION, MODEL_FILE)
+
+
 def embedding_identity(*, legacy_mlx: bool = False) -> str:
     """Fingerprint vector semantics, including templates and truncation policy."""
-    profile = {"encoder": 3 if mlx_runtime.enabled() else 2, "repo": MODEL_NAME, "revision": MODEL_REVISION,
-               "file": MODEL_FILE, "dim": EMBEDDING_DIM, "seq_length": MAX_SEQ_LENGTH,
-               "pooling": POOLING, "instruction": QUERY_INSTRUCTION}
-    if legacy_mlx:
-        profile.update(encoder=2, repo=_profiles.EMBEDDING_REPO, revision=_profiles.EMBEDDING_REVISION,
-                       file=_profiles.EMBEDDING_FILE)
-    return hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
+    checkpoint = _GGUF if legacy_mlx else _embedding_checkpoint()
+    return _embedding_identity(*checkpoint)
+
+
+def sibling_identity() -> str | None:
+    """The other shipped Qwen checkpoint with this device's encoding settings."""
+    if POOLING not in ("auto", "last"):  # MLX supports only last-token pooling.
+        return None
+    checkpoint = _embedding_checkpoint()
+    if checkpoint == _GGUF:
+        return _embedding_identity(*_MLX)
+    if checkpoint == _MLX:
+        return embedding_identity(legacy_mlx=True)
+    return None
 
 # ── Qdrant ──────────────────────────────────────────────────────
 QDRANT_COLLECTION = _get("collection")

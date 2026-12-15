@@ -172,7 +172,7 @@ def migrate(
 
         # A snapshot import may be reconciling either workspace's note journal.
         with write_guard([], from_workspace):
-            vectorstore._upsert_chunked(tgt_client, tgt_coll, points)
+            vectorstore._upsert_chunked(tgt_client, tgt_coll, points, to_workspace)
             note_journal.upsert([point.payload or {} for point in points], to_workspace)
             if not moved:
                 vectorstore._wal_log('migrate', workspace=to_workspace)

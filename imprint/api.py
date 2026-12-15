@@ -2120,7 +2120,7 @@ def _tagging_settings_changed(key: str) -> None:
     """Turning LLM tagging, background Organize or upkeep on, or fixing the
     provider, lets the background job start or retry at once (ADR 0067,
     0132, 0201)."""
-    if key.startswith(("tagger.", "organize.", "upkeep.", "ingest.data_file")):
+    if key.startswith(("tagger.", "organize.", "upkeep.", "ingest.data_file")) or key == "sync.reembed_received":
         job_queue.backlog_changed()
 
 

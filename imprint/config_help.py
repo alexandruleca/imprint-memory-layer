@@ -569,6 +569,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Whether this device exchanges meeting recordings with paired devices: the audio, the details and the transcript, end-to-end encrypted like the rest of sync. Both devices must turn it on, since recordings hold other people's voices. Once on, finished recordings travel by themselves; the audio goes in 1 MiB pieces, so an interrupted transfer resumes. A recording deleted on one device, or its audio deleted, is deleted on the other too. The transcript's memories sync either way, like any memories. Recordings larger than audio.max_file_size_mb are not received.",
         "example": "true on your laptop and your desktop: record a call on the laptop, listen to it or transcribe it again on the desktop.",
     },
+    "sync.reembed_received": {
+        "help": "Memories synced between the default MLX and llama.cpp runtimes are searchable as soon as they arrive. During upkeep this device embeds them again with its own runtime. Turn this off to keep using the received vectors. Search rankings may differ until this device replaces them.",
+        "example": "Turn this off on a busy laptop and back on later to let upkeep catch up.",
+    },
     "artifacts.sync": {
         "help": "Whether this device exchanges Artifacts, the pages, documents, diagrams and mockups agents make, with paired devices, end-to-end encrypted like the rest of sync. On by default: every kept Version of every Artifact in a paired workspace reaches the other device by itself, with its files in 1 MiB pieces that resume where an interrupted transfer stopped. Deleting an Artifact deletes it on the other device too, but one sync never deletes more than half of a workspace's Artifacts when that is 200 or more. Off, the device keeps the Artifacts it has and neither sends nor receives any; the other device must also have it on. What memory search holds of each Artifact, its latest Version's text, syncs either way, like any memories.",
         "example": "false on a device short of disk space, to keep only the Artifacts made on it.",

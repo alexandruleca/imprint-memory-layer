@@ -1,5 +1,8 @@
 import tempfile
 import json
+import os
+import subprocess
+import sys
 import types
 import unittest
 from pathlib import Path
@@ -12,6 +15,38 @@ from imprint import config, embeddings, local_llm, tagger
 
 @patch("imprint.mlx_runtime.enabled", new=lambda: False)
 class EncodingTests(unittest.TestCase):
+    def test_shipped_runtimes_recognize_each_others_identity(self):
+        # Load config from scratch on each side so its platform defaults run.
+        script = """
+import json, sys
+from unittest.mock import patch
+with patch('imprint.mlx_runtime.enabled', return_value=sys.argv[1] == 'mlx'):
+    from imprint import config
+    print(json.dumps([config.embedding_identity(), config.sibling_identity(),
+                      config.embedding_identity(legacy_mlx=True)]))
+"""
+        with tempfile.TemporaryDirectory() as data:
+            env = {k: v for k, v in os.environ.items() if not k.startswith('IMPRINT_')}
+            env['IMPRINT_DATA_DIR'] = data
+
+            def identities(runtime, **settings):
+                return json.loads(subprocess.check_output(
+                    [sys.executable, '-c', script, runtime], env={**env, **settings}))
+
+            gguf, sibling, _ = identities('gguf')
+            mlx, other, legacy = identities('mlx')
+            self.assertNotEqual(gguf, mlx)
+            self.assertEqual((sibling, other, legacy), (mlx, gguf, gguf))
+            for key, value in [('IMPRINT_MODEL_NAME', 'custom'), ('IMPRINT_MODEL_REVISION', 'main'),
+                               ('IMPRINT_MODEL_FILE', 'another.gguf'), ('IMPRINT_POOLING', 'mean')]:
+                for runtime in ('gguf', 'mlx'):
+                    with self.subTest(runtime=runtime, key=key):
+                        self.assertIsNone(identities(runtime, **{key: value})[1])
+            for key, value in [('IMPRINT_EMBEDDING_DIM', '512'), ('IMPRINT_MAX_SEQ_LENGTH', '1024'),
+                               ('IMPRINT_QUERY_INSTRUCTION', 'Find this'), ('IMPRINT_POOLING', 'last')]:
+                with self.subTest(key=key):
+                    self.assertNotEqual(identities('gguf', **{key: value})[1], mlx)
+
     def test_snapshot_mismatch_fails_before_storage_or_recovery(self):
         from imprint.cli_sync import import_snapshot
         with tempfile.TemporaryDirectory() as directory, patch('imprint.cli_sync.vectorstore._ensure_collection') as storage:

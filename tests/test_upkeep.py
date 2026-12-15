@@ -127,6 +127,140 @@ class Store(unittest.TestCase):
         return upkeep.read().get('workspaces', {}).get(workspace, {}).get(step, {})
 
 
+class ProvisionalVectorTests(Store):
+    def setUp(self):
+        super().setUp()
+        os.environ.pop('IMPRINT_SYNC_REEMBED_RECEIVED', None)
+        self.enterContext(patch.object(config, 'sibling_identity', return_value='sibling'))
+
+    def receive(self, count=1, prefix='note'):
+        vs.store_batch_precomputed([
+            {'content': f'{prefix} {i}', 'chunk_index': i, 'embedding_identity': 'sibling', 'vector': [0., 1., 0.]}
+            for i in range(count)])
+
+    def test_due_without_opening_the_store_and_disabled_until_switched_back_on(self):
+        step = ('default', 'provisional-vectors')
+        self.assertNotIn(step, upkeep.due(fresh=True))
+        with patch.dict(os.environ, {'IMPRINT_SYNC_REEMBED_RECEIVED': 'false'}):
+            self.receive()
+            self.assertNotIn(step, upkeep.due(fresh=True))
+            self.assertEqual(self.run_upkeep()[0], 0)
+        with patch.object(vs, '_get_client', side_effect=AssertionError('store reached')) as client:
+            self.assertIn(step, upkeep.due(fresh=True))
+            client.assert_not_called()
+        code, out = self.run_upkeep(dry_run=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn('would re-embed 1', out)
+        self.assertIn(step, upkeep.due(fresh=True))
+        before, = vs._scroll_all(True, with_vectors=True)
+        self.assertEqual(before['_vector'], [0., 1., 0.])
+        self.assertIs(before.pop('vector_provisional'), True)
+        self.assertEqual(before.pop('vector_identity'), 'sibling')
+        with patch('imprint.embeddings.embed_documents_batch', return_value=[[1., 0., 0.]]) as embed:
+            code, out = self.run_upkeep()
+            self.assertEqual(code, 0, out)
+            embed.assert_called_once_with(['note 0'])
+        after, = vs._scroll_all(True, with_vectors=True)
+        self.assertEqual(after, {**before, '_vector': [1., 0., 0.]})
+        self.assertNotIn(step, upkeep.due(fresh=True))
+        self.receive(prefix='later')
+        self.assertIn(step, upkeep.due())
+
+    def test_a_queued_job_stops_the_pass_between_batches_and_it_resumes(self):
+        self.receive(33)
+        vs.store('local note')
+        with patch('imprint.embeddings.embed_documents_batch',
+                   side_effect=lambda texts: [[1., 0., 0.] for _ in texts]) as embed, \
+                patch.object(upkeep.Pass, 'rest') as rest:
+            code, out = self.run_upkeep(stop=lambda: embed.called)
+            self.assertEqual(code, tag_backlog.YIELDED, out)
+            rest.assert_called_once()
+            self.assertIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
+            code, out = self.run_upkeep()
+            self.assertEqual(code, 0, out)
+        batches = [call.args[0] for call in embed.call_args_list]
+        self.assertEqual([len(batch) for batch in batches], [32, 1])
+        self.assertCountEqual(batches[0] + batches[1], [f'note {i}' for i in range(33)])
+        self.assertNotIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
+
+    def test_an_import_during_the_last_batch_is_still_due(self):
+        self.receive()
+
+        def embed(texts):
+            self.receive(prefix='during upkeep')
+            return [[1., 0., 0.]]
+
+        with patch('imprint.embeddings.embed_documents_batch', side_effect=embed):
+            code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
+        self.assertEqual(self.run_upkeep()[0], 0)
+        self.assertNotIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
+
+    def test_a_failed_vector_write_keeps_the_markers_for_retry(self):
+        self.receive()
+        with patch.object(self.client, 'update_vectors') as write:
+            write.return_value.status = qm.UpdateStatus.ACKNOWLEDGED
+            code, out = self.run_upkeep()
+        self.assertEqual(code, 1, out)
+        point, = vs._scroll_all(True, with_vectors=True)
+        self.assertEqual(point['_vector'], [0., 1., 0.])
+        self.assertEqual(point['vector_identity'], vs.REEMBEDDING)  # forwarded as unknown until the retry
+        self.assertIs(point['vector_provisional'], True)
+        self.assertIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
+        self.assertEqual(self.run_upkeep()[0], 0)
+        self.assertNotIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
+
+    def test_a_workspace_copy_gets_its_own_marker(self):
+        from imprint import cli_migrate
+
+        vs.store_batch_precomputed([{'content': 'copied note', 'project': 'p', 'embedding_identity': 'sibling',
+                                     'vector': [0., 1., 0.]}])
+        cli_migrate.migrate('default', 'other', project='p', copy=True)
+        self.assertIn(('other', 'provisional-vectors'), upkeep.due(fresh=True))
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        for workspace in ('default', 'other'):
+            point, = vs._scroll_all(True, workspace, with_vectors=True)
+            self.assertEqual(point['_vector'], [1., 0., 0.])
+            self.assertNotIn('vector_identity', point)
+            self.assertNotIn('vector_provisional', point)
+
+    def test_interruption_after_vector_write_retries_marker_removal(self):
+        from imprint import sync_ws
+        self.receive()
+        with patch.object(self.client, 'delete_payload', side_effect=TimeoutError('busy')):
+            code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        point, = vs._scroll_all(True, with_vectors=True)
+        self.assertEqual(point['_vector'], [1., 0., 0.])
+        self.assertIs(point['vector_provisional'], True)
+        # This device's vector must not travel as the other runtime's: a peer
+        # of that runtime would keep it as its own for good.
+        self.assertEqual(sync_ws.memory_record(point, 'own')['embedding_identity'], vs.REEMBEDDING)
+        self.assertIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        point, = vs._scroll_all(True)
+        self.assertNotIn('vector_identity', point)
+        self.assertNotIn('vector_provisional', point)
+        self.assertNotIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
+
+    def test_retag_keeps_the_marker_and_force_reindex_removes_it(self):
+        self.receive()
+        point, = vs._scroll_all(True)
+        vs.set_classifications(self.client, config.collection_name(), [(vs._point_uuid(point['_mid']), {}, 'note')])
+        retagged, = vs._scroll_all(True)
+        self.assertEqual(retagged['vector_identity'], 'sibling')
+        self.assertIs(retagged['vector_provisional'], True)
+        vs.store_batch([retagged], force=True)
+        local, = vs._scroll_all(True, with_vectors=True)
+        self.assertEqual(local['_mid'], point['_mid'])
+        self.assertEqual(local['_vector'], [1., 0., 0.])
+        self.assertNotIn('vector_identity', local)
+        self.assertNotIn('vector_provisional', local)
+
+
 class NoteJournalStepTests(Store):
     def legacy_note(self, content, source='', **extra):
         from imprint import qdrant_runner
@@ -441,16 +575,20 @@ class OriginStepTests(Store):
         def recover(*, collection_name, location):
             self.client.upsert(collection_name, points=[qm.PointStruct(
                 id=1, vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
-                payload={'content': 'legacy snapshot note', 'type': 'decision'})])
+                payload={'content': 'legacy snapshot note', 'type': 'decision',
+                         'vector_provisional': True, 'vector_identity': 'sibling'})])
 
         with patch.object(self.client, 'recover_snapshot', side_effect=recover), \
                 patch.object(vs, '_wal_log', wraps=_write_log):
             cli_sync.import_snapshot(source, workspace='restored')
         self.assert_origins_due_without_store('restored')
+        self.assertIn(('restored', 'provisional-vectors'), upkeep.due(fresh=True))
         code, out = self.run_upkeep()
         self.assertEqual(code, 0, out)
         [point] = self.client.retrieve(config.collection_name('restored'), [1], with_payload=True)
         self.assertEqual(point.payload['origin'], 'agent-store')
+        self.assertNotIn('vector_provisional', point.payload)
+        self.assertNotIn('vector_identity', point.payload)
 
     def test_snapshot_head_without_a_write_log_can_make_origins_due(self):
         with ss._db() as conn:

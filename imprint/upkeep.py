@@ -20,6 +20,9 @@ Steps, each finite, resumable and safe to repeat:
   workspace; does not need a sync history.
 - ``note-journal``: back up pre-upgrade notes in the workspace journal.
   Once per workspace.
+- ``provisional-vectors`` (ADR 0436): while ``sync.reembed_received`` is on,
+  replace vectors from the other shipped runtime in batches of 32.
+  Imports mark the workspace locally so polling never opens Qdrant.
 - ``data-files`` (ADR 0195): data files this device indexed, still held as
   record chunks although ingest now keeps them whole, are indexed again from
   disk, one file at a time, as a refresh would. A file in a WSL distribution
@@ -83,6 +86,7 @@ TOLERANCE = 60.0         # seconds an arrival may follow its origin's record tim
 TIMESTAMPS_VERSION = 1
 ORIGINS_VERSION = 1
 NOTE_JOURNAL_VERSION = 1
+PROVISIONAL = 'provisional-vectors'
 _PAGE = 1000
 _WRITE = 200             # points per payload write: each rewrites a point Qdrant may have to copy
 _DUE_TTL = 30.0
@@ -786,6 +790,71 @@ def _notes_run(workspace: str, entry: dict, run: Pass) -> bool:
     return False
 
 
+# ── provisional-vectors (ADR 0436) ────────────────────────────────────
+
+def _provisional_path(workspace: str):
+    return config.get_data_dir() / f'provisional-vectors-{workspace}'
+
+
+def received_provisional(workspace: str) -> None:
+    """Signal a new batch without racing a pass writing its copy of the ledger."""
+    path = _provisional_path(workspace)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(os.urandom(16).hex(), encoding='ascii')
+    reset()
+
+
+def _provisional_marker(workspace: str) -> str:
+    try:
+        return _provisional_path(workspace).read_text(encoding='ascii')
+    except FileNotFoundError:
+        return ''
+
+
+def _provisional_due(workspace: str, entry: dict) -> bool:
+    from .config_schema import resolve
+    marker = _provisional_marker(workspace)
+    return bool(marker and marker != entry.get('checked') and resolve('sync.reembed_received')[0])
+
+
+def _provisional_run(workspace: str, entry: dict, run: Pass) -> bool:
+    from . import vectorstore as vs
+    from .config_schema import resolve
+
+    # A concurrent import may sort before our cursor. Acknowledge only
+    # the marker we saw before starting, so that import gets another pass.
+    marker = _provisional_marker(workspace)
+    client, coll = vs._ensure_collection(workspace)
+    pending = vs.provisional_filter()
+    total = client.count(coll, count_filter=pending, exact=run.dry_run).count
+    if run.dry_run:
+        print(f'  would re-embed {total:,} provisional vectors', flush=True)
+        return True
+
+    # Completed points no longer match. After a stop or failure a fresh
+    # scroll resumes at the first point still marked, without a saved cursor.
+    offset = None
+    done = 0
+    while not run.halt():
+        if not resolve('sync.reembed_received')[0]:
+            return True
+        started = time.monotonic()
+        points, offset = client.scroll(
+            coll, scroll_filter=pending, limit=32, offset=offset, with_vectors=False,
+            with_payload=['content', *vs.PROVISIONAL_FIELDS])
+        if points:
+            vs.reembed_points(client, coll, points)
+            done += len(points)
+            run.progress(done, max(total, done), 'memories', workspace)
+        if offset is None:
+            entry.update(checked=marker, done_at=time.time())
+            run.save()
+            print(f'  re-embedded {done:,} provisional vectors', flush=True)
+            return True
+        run.rest(time.monotonic() - started)
+    return False
+
+
 # ── artifacts (ADR 0406) ──────────────────────────────────────────────
 
 def _artifacts_pending(workspace: str, entry: dict) -> list[tuple[str, str]]:
@@ -836,6 +905,8 @@ STEPS: tuple[Step, ...] = (
     Step('origins', 'write-path origin on memories stored before it was stamped',
          _origins_due, _origins_run),
     Step('note-journal', 'existing notes backed up for recovery', _notes_due, _notes_run, vectors=False),
+    Step(PROVISIONAL, "vectors received from the other embedding runtime replaced with this device's own",
+         _provisional_due, _provisional_run),
     Step('data-files', 'large data files kept whole', _data_due, _data_run),
     Step('search-first', 'whether agents still search Istaryo Imprint first with the short rules block',
          _search_first_due, _search_first_run, device=True),
@@ -858,7 +929,7 @@ def enabled() -> bool:
 
 def _workspaces() -> list[str]:
     """Known workspaces, the active one first. Checking what is due reads
-    only the ledger and the snapshots, never the vector store, so the
+    only device-local records, never the vector store, so the
     dispatcher's polls cannot start one."""
     active = config.get_active_workspace()
     return [active, *(name for name in config.get_known_workspaces() if name != active)]
@@ -870,6 +941,8 @@ def _settle(name: str, workspace: str, entry: dict) -> None:
         entry.update(version=TIMESTAMPS_VERSION, cursor=None, fixed=0, done_at=time.time())
     elif name == 'origins':
         entry.update(version=ORIGINS_VERSION, cursor=None, fixed=0, done_at=time.time())
+    elif name == PROVISIONAL:
+        entry.update(checked=_provisional_marker(workspace))
     elif name == ORPHANS:
         entry.update(checked=_orphan_signature(*_orphan_state(workspace)))
     else:
@@ -885,8 +958,7 @@ def reset() -> None:
 
 
 def due(*, fresh: bool = False) -> list[tuple[str, str]]:
-    """(workspace, step) pairs with work to do, from the ledger, payload
-    indexes and the snapshots' signatures; cached for half a minute."""
+    """(workspace, step) pairs with work to do, cached for half a minute."""
     now = time.monotonic()
     if not fresh and _due_cache['value'] is not None and now - _due_cache['at'] < _DUE_TTL:
         return _due_cache['value']

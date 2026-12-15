@@ -45,8 +45,7 @@ def schedule() -> None:
 
 
 def run() -> None:
-    from qdrant_client import models
-    from . import embeddings, progress, vectorstore
+    from . import progress, vectorstore
 
     if not supported():
         raise ValueError("This job migrates the default Qwen embedding profile to Apple Silicon MLX")
@@ -80,17 +79,10 @@ def run() -> None:
     with progress.Task(COMMAND, phase="embedding", unit="memories", total=total) as task:
         task.update(done, stored=done)
         while True:
-            points, next_offset = client.scroll(name, offset=offset, limit=32, with_payload=["content"],
-                                                with_vectors=False)
+            points, next_offset = client.scroll(name, offset=offset, limit=32, with_vectors=False,
+                                                with_payload=["content", *vectorstore.PROVISIONAL_FIELDS])
             if points:
-                vectors = embeddings.embed_documents_batch([point.payload["content"] for point in points])
-                result = client.update_vectors(
-                    name, [models.PointVectors(id=point.id, vector={config.QDRANT_VECTOR_NAME: vector})
-                           for point, vector in zip(points, vectors, strict=True)],
-                    wait=True, ordering=models.WriteOrdering.STRONG,
-                )
-                if result.status != models.UpdateStatus.COMPLETED:
-                    raise RuntimeError(f"Qdrant did not finish writing vectors for {name}: {result.status}")
+                vectorstore.reembed_points(client, name, points)
                 done += len(points)
                 task.update(done, stored=done)
             if next_offset is None:

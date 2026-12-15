@@ -486,6 +486,18 @@ class WritePathTests(unittest.TestCase):
         self.assertEqual(again['memories'], {'inserted': 0, 'updated': 0, 'skipped': 1})
         self.assertNotIn("S3cr3t!pass", json.dumps([row.payload for row in self.rows()]))
 
+    def test_redaction_discards_a_sibling_vector_and_its_identity(self):
+        secret = self.peer_record(f"Use {SECRETS['github-token']}", [0., 0., 1.])
+        secret['embedding_identity'] = 'sibling'
+        with patch.object(config, 'sibling_identity', return_value='sibling'), \
+                patch('imprint.embeddings.embed_documents_batch', return_value=[[1., 0., 0.]]) as embed:
+            vs.store_batch_precomputed([secret])
+        embed.assert_called_once_with([f"Use {R('github-token', SECRETS['github-token'])}"])
+        point, = self.rows()
+        self.assertEqual(point.vector['dense'], [1., 0., 0.])
+        self.assertNotIn('vector_provisional', point.payload)
+        self.assertNotIn('vector_identity', point.payload)
+
     def sync(self, sender, receiver, privacy_filter_on):
         lines = sync_ws.stream_export_lines(sender)
         with tempfile.NamedTemporaryFile('w', suffix='.jsonl', delete=False) as buffer:
@@ -663,7 +675,8 @@ class ScrubTests(unittest.TestCase):
         env = patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''})
         env.start()
         self.addCleanup(env.stop)
-        old = self.legacy(f"Use {SECRETS['github-token']} and {SECRETS['jwt']}")
+        old = self.legacy(f"Use {SECRETS['github-token']} and {SECRETS['jwt']}",
+                          vector_provisional=True, vector_identity='sibling')
         self.legacy("Nothing to see here")
         conn = kg._get_conn()
         conn.execute("INSERT INTO facts (subject, predicate, object, valid_from) VALUES (?, ?, ?, ?)",
@@ -691,6 +704,8 @@ class ScrubTests(unittest.TestCase):
         self.assertEqual(scrubbed.payload["_mid"], vs._make_id(scrubbed.payload["content"], "legacy", "legacy/notes.md", 0))
         self.assertNotEqual(scrubbed.payload["_mid"], old)
         self.assertEqual(scrubbed.vector["dense"], [1., 0., 0.])
+        self.assertNotIn("vector_identity", scrubbed.payload)
+        self.assertNotIn("vector_provisional", scrubbed.payload)
         for key, value in {"project": "legacy", "source": "legacy/notes.md", "type": "decision", "timestamp": 11.0,
                            "tagged_at": 12.0, "tags": {"domain": ["infra"]}}.items():
             self.assertEqual(scrubbed.payload[key], value)

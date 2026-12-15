@@ -3,10 +3,11 @@ title: ADR 0421 — Paired devices on different embedding profiles re-embed what
 description: A synced memory keeps its sender's vector only when both devices share an embedding profile; otherwise the receiver embeds it from its content.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-13
 - Scope: Memories received through paired and one-time sync; Qdrant snapshot imports are unchanged
 - Amends: [ADR 0010](0010-qwen-defaults-and-explicit-reindex.md) — matching identity for precomputed sync imports
+- Amended by: [ADR 0436](0436-synced-memories-of-the-other-embedding-runtime-keep-their-vector-until-upkeep-re-embeds-them.md) — when to re-embed a vector from the other shipped runtime
 - Related: [ADR 0060](0060-redact-secrets-before-memories-are-stored.md), [ADR 0116](0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md), [ADR 0120](0120-a-device-storing-a-chunk-says-so.md), [ADR 0404](0404-apple-silicon-models-run-on-mlx.md), [ADR 0405](0405-reindex-apple-silicon-workspaces-in-place.md)
 
 ## Context
