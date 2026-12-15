@@ -45,6 +45,7 @@ from pathlib import Path
 FOLDER = 'prompts'
 WAIT_SECONDS = 3600         # how long a prompt waits for the dashboard; setup gives Claude Code's timeout a minute more
 POLL = 0.5                  # seconds between looks at the answer file and the transcript
+READ_SECONDS = 0.15         # how long a file that Windows refuses is tried again
 PREVIEW_CHARS = 1500
 TEXT_CHARS = 300
 ANSWER_CHARS = 2000
@@ -306,11 +307,21 @@ def _write(path: Path, data: dict, exclusive: bool = False) -> None:
 
 
 def _read(path: Path) -> dict | None:
-    try:
-        data = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+    """A small JSON file's object; None when it is missing or not whole.
+    Windows refuses a file for some milliseconds after it was renamed into
+    place, so a refused one is tried again for :data:`READ_SECONDS`."""
+    deadline = time.monotonic() + READ_SECONDS
+    while True:
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.005)
+        except (OSError, ValueError):
+            return None
+        else:
+            return data if isinstance(data, dict) else None
 
 
 def _answer_paths(path: Path) -> tuple[Path, Path]:
