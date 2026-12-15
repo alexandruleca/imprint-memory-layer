@@ -502,7 +502,7 @@ It marks that vector **provisional** until upkeep replaces it with a local embed
 A missing or unusable vector from that runtime still triggers embedding on arrival, as does any change to the text during redaction.
 
 Full and delta sync forward a provisional vector under its original identity.
-When upkeep replaces it, the device keeps a copy at float16 precision ([ADR 0438](adr/0438-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md)).
+When upkeep replaces it, the device keeps a copy at float16 precision ([ADR 0439](adr/0439-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md)).
 Each peer can advertise its current `embedding_identity` in the encrypted handshake.
 If that identity matches the saved copy, sync sends that vector under its original identity.
 Other peers, including older releases that send no identity, receive the searchable vector as before.

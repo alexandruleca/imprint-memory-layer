@@ -87,7 +87,7 @@ The point carries `vector_provisional=true` and the original `vector_identity`.
 [Sync](sync.md#embedding-profile-compatibility) forwards that identity as `embedding_identity`, so a device using the original runtime can keep the vector as its own.
 
 With `sync.reembed_received=true` (the default), [upkeep](queue.md) replaces provisional vectors in batches of 32 and removes both markers.
-Before replacing a provisional vector from the other shipped runtime, upkeep saves it as little-endian float16 encoded in base64 in `received_vector` and records its original identity in `received_identity` ([ADR 0438](adr/0438-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md)).
+Before replacing a provisional vector from the other shipped runtime, upkeep saves it as little-endian float16 encoded in base64 in `received_vector` and records its original identity in `received_identity` ([ADR 0439](adr/0439-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md)).
 Search uses the new local vector.
 Full and delta sync send the saved copy only to a peer that advertises the same embedding identity as that copy.
 The two payload fields stay local.

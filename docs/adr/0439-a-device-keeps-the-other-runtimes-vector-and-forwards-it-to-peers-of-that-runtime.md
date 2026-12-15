@@ -1,5 +1,5 @@
 ---
-title: ADR 0438 — A device keeps the other runtime's vector and forwards it to peers of that runtime
+title: ADR 0439 — A device keeps the other runtime's vector and forwards it to peers of that runtime
 description: After upkeep re-embeds a synced memory, a peer with the original embedding identity can still receive the original vector at float16 precision.
 ---
 

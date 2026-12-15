@@ -7,7 +7,7 @@ description: A memory synced between the shipped MLX and llama.cpp runtimes can 
 - Date: 2026-12-15
 - Scope: New memories received through paired or one-time sync between the two shipped Qwen3-Embedding-0.6B runtimes
 - Amends: [ADR 0421](0421-paired-devices-on-different-embedding-profiles-re-embed-what-they-receive.md) — when to re-embed a vector from the other shipped runtime
-- Amended by: [ADR 0438](0438-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md) — which vector a device keeps and forwards after upkeep re-embeds a memory
+- Amended by: [ADR 0439](0439-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md) — which vector a device keeps and forwards after upkeep re-embeds a memory
 - Related: [ADR 0201](0201-upkeep-brings-what-is-stored-up-to-date-in-the-idle-slot.md), [ADR 0404](0404-apple-silicon-models-run-on-mlx.md), [ADR 0405](0405-reindex-apple-silicon-workspaces-in-place.md)
 
 ## Context

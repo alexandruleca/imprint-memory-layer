@@ -700,7 +700,7 @@ def _keep_received_vectors(client, coll: str, points: list) -> set[str | int]:
             packed = struct.pack(f"<{config.EMBEDDING_DIM}e", *vector)
             # Save both fields in the same point update that relabels the
             # dense vector, before replacing it. Even a partial batch leaves
-            # each original either still labelled or safely saved (ADR 0438).
+            # each original either still labelled or safely saved (ADR 0439).
             operations.append(qm.SetPayloadOperation(set_payload=qm.SetPayload(points=[point.id], payload={
                 "received_vector": base64.b64encode(packed).decode("ascii"),
                 "received_identity": identity, "vector_identity": REEMBEDDING,
