@@ -80,14 +80,14 @@ istaryo refresh /path/to/project --force
 Snapshot imports require matching collection identities.
 Live sync keeps vectors made with the receiver's profile and embeds new memories from other profiles on arrival ([ADR 0421](adr/0421-paired-devices-on-different-embedding-profiles-re-embed-what-they-receive.md)).
 
-Between the shipped MLX Safetensors and llama.cpp Q8_0 GGUF checkpoints, that work waits for upkeep ([ADR 0436](adr/0436-synced-memories-of-the-other-embedding-runtime-keep-their-vector-until-upkeep-re-embeds-them.md)).
+Between the shipped MLX Safetensors and llama.cpp Q8_0 GGUF checkpoints, that work waits for upkeep ([ADR 0437](adr/0437-synced-memories-of-the-other-embedding-runtime-keep-their-vector-until-upkeep-re-embeds-them.md)).
 The receiver computes the other checkpoint's identity using its own dimensions, token cap, pooling and query instruction.
 A matching, finite vector of the right dimension is immediately searchable if redaction leaves the text unchanged.
 The point carries `vector_provisional=true` and the original `vector_identity`.
 [Sync](sync.md#embedding-profile-compatibility) forwards that identity as `embedding_identity`, so a device using the original runtime can keep the vector as its own.
 
 With `sync.reembed_received=true` (the default), [upkeep](queue.md) replaces provisional vectors in batches of 32 and removes both markers.
-Before replacing a provisional vector from the other shipped runtime, upkeep saves it as little-endian float16 encoded in base64 in `received_vector` and records its original identity in `received_identity` ([ADR 0437](adr/0437-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md)).
+Before replacing a provisional vector from the other shipped runtime, upkeep saves it as little-endian float16 encoded in base64 in `received_vector` and records its original identity in `received_identity` ([ADR 0438](adr/0438-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md)).
 Search uses the new local vector.
 Full and delta sync send the saved copy only to a peer that advertises the same embedding identity as that copy.
 The two payload fields stay local.

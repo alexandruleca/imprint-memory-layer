@@ -66,6 +66,10 @@ class AppleSiliconMigrationTests(unittest.TestCase):
         self.client.delete_payload.return_value.status = models.UpdateStatus.COMPLETED
         with patch("imprint.embeddings.embed_documents_batch", return_value=[[0., 1.], [1., 0.]]):
             migration.run()
+        # Both are relabelled before their vectors are written, so neither is
+        # forwarded as the other runtime's: a migration keeps no saved copy.
+        name, payload, ids = self.client.set_payload.call_args.args
+        self.assertEqual((payload, ids), ({'vector_identity': 're-embedding'}, [1, 2]))
         fields = self.client.scroll.call_args.kwargs['with_payload']
         self.assertFalse(self.client.scroll.call_args.kwargs['with_vectors'])
         expected = ['vector_provisional', 'vector_identity', 'received_identity', 'received_vector']

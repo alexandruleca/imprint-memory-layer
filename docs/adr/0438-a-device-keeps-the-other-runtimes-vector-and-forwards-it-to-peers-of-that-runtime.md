@@ -1,17 +1,17 @@
 ---
-title: ADR 0437 — A device keeps the other runtime's vector and forwards it to peers of that runtime
+title: ADR 0438 — A device keeps the other runtime's vector and forwards it to peers of that runtime
 description: After upkeep re-embeds a synced memory, a peer with the original embedding identity can still receive the original vector at float16 precision.
 ---
 
 - Status: Accepted
 - Date: 2026-12-15
 - Scope: Full and delta sync between the shipped MLX Safetensors and llama.cpp Q8_0 GGUF runtimes with matching encoding settings
-- Amends: [ADR 0436](0436-synced-memories-of-the-other-embedding-runtime-keep-their-vector-until-upkeep-re-embeds-them.md) — which vector a device keeps and forwards after upkeep re-embeds a memory
+- Amends: [ADR 0437](0437-synced-memories-of-the-other-embedding-runtime-keep-their-vector-until-upkeep-re-embeds-them.md) — which vector a device keeps and forwards after upkeep re-embeds a memory
 
 ## Context
 
 T-bwfky describes a memory travelling from one Mac to another through a Linux device.
-Under ADR 0436 the Linux device can forward the Mac's MLX vector until upkeep replaces it with a GGUF vector.
+Under ADR 0437 the Linux device can forward the Mac's MLX vector until upkeep replaces it with a GGUF vector.
 After that, the second Mac receives the GGUF vector provisionally and spends another embedding pass on a memory the first Mac already embedded with MLX.
 
 ## Decision

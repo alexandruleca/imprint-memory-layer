@@ -19,6 +19,7 @@ An automatic update waits while a Dispatched session runs or is being started on
 Each run gets a temp folder of its own on disk, `~/.imprint/tmp/<run id>`, made private to you, and inside the WSL distribution's home for a project that lives there.
 `TMPDIR`, `TMP` and `TEMP` point at it for the client and everything it starts, so build copies, package and build caches, Claude Code's scratch folder and Cursor CLI's sandbox folders land there rather than in `/tmp`, which WSL keeps in memory.
 The prompt names the folder, and the `imprint-dispatch` skill tells sessions to build throwaway copies under `$TMPDIR`.
+It also names the device and platform the session runs on; a worktree in a WSL distribution runs the session in Linux there ([ADR 0436](../adr/0436-agents-know-the-device-and-platform-they-run-on.md)).
 When the run ends, however it ends (done, failed, stopped, past its time limit, or never started), the Dispatcher removes the folder after ending what the client left running, read-only files such as Go's module cache included.
 A folder its run's end could not remove, such as one still in use or one a crash left, Upkeep removes once that run is no longer under way; it removes only the folders of runs this device recorded, never another Istaryo data folder's.
 The Dispatcher starts no session while the disk holding the run temp folders, or `/tmp`, has less than `dispatch.min_free_percent` free (10% by default, `0` never holds), here or in a running WSL distribution its projects live in.

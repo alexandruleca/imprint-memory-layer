@@ -94,11 +94,24 @@ def _with_core_memories(instructions: str) -> str:
     return instructions.rstrip("\n") + block if block else instructions
 
 
+def _with_device(instructions: str) -> str:
+    """One line naming the device and platform the session runs on, after
+    Imprint's own instructions (ADR 0436). A device whose facts cannot be
+    read leaves it out rather than stopping the server."""
+    try:
+        from . import platform_profile
+        line = platform_profile.note()
+    except Exception:
+        return instructions
+    return instructions.rstrip("\n") + "\n" + line + "\n"
+
+
 def _instructions(client: str | None = None) -> str:
-    """The handshake instructions for a client: Imprint's, the user's
-    guidelines, and the skills and personas the client does not load from
-    its own folders (ADR 0170). Without a client name every one is listed."""
-    instructions = _with_core_memories(_CORE_INSTRUCTIONS if _core_tool_profile else _MCP_INSTRUCTIONS)
+    """The handshake instructions for a client: Imprint's, the device it
+    runs on, the user's guidelines, and the skills and personas the client
+    does not load from its own folders (ADR 0170). Without a client name
+    every one is listed."""
+    instructions = _with_core_memories(_with_device(_CORE_INSTRUCTIONS if _core_tool_profile else _MCP_INSTRUCTIONS))
     try:
         from . import skills_tool
         block = skills_tool.index(client)
@@ -494,8 +507,10 @@ def _search_context(workspace: str) -> str | None:
 
 @mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 def device_context(workspace: str = '') -> str:
-    """Current device, working directory, this session's workspace and why,
-    and approved roots. Shared conversation and project memories are portable;
+    """Current device and its platform (OS and version, architecture, Apple
+    Silicon, the WSL distribution, where embeddings run), working directory,
+    this session's workspace and why, and approved roots. Shared
+    conversation and project memories are portable;
     foreign original paths are references. Map projects with
     istaryo workspace map <project> <local-directory>.
     """
@@ -510,7 +525,9 @@ def device_context(workspace: str = '') -> str:
     if 'reason' in _session:
         session = {'session': {'workspace': _session['workspace'], 'why': describe(_session),
                                'project': _session['project']}}
-    return json.dumps({'device': current(), 'working_directory': os.getcwd(), 'workspace': ws, **session,
+    from .platform_profile import current as platform_facts
+    return json.dumps({'device': current(), 'platform': platform_facts(), 'working_directory': os.getcwd(),
+                       'workspace': ws, **session,
                        'roots': [client_path(root) for root in roots(ws)[:50]], **client_context()})
 
 

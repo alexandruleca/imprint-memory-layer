@@ -664,7 +664,7 @@ def local_vector_payload(payload: dict) -> dict:
 
 
 # While Qdrant replaces the searchable vector it can belong to either
-# runtime. No peer can mistake this label for its own (ADR 0436).
+# runtime. No peer can mistake this label for its own (ADR 0437).
 REEMBEDDING = "re-embedding"
 
 
@@ -700,7 +700,7 @@ def _keep_received_vectors(client, coll: str, points: list) -> set[str | int]:
             packed = struct.pack(f"<{config.EMBEDDING_DIM}e", *vector)
             # Save both fields in the same point update that relabels the
             # dense vector, before replacing it. Even a partial batch leaves
-            # each original either still labelled or safely saved (ADR 0437).
+            # each original either still labelled or safely saved (ADR 0438).
             operations.append(qm.SetPayloadOperation(set_payload=qm.SetPayload(points=[point.id], payload={
                 "received_vector": base64.b64encode(packed).decode("ascii"),
                 "received_identity": identity, "vector_identity": REEMBEDDING,
@@ -1074,7 +1074,7 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
     only when its ``tagged_at`` is newer (ADR 0051).
     Keep this device's vectors and provisionally keep usable vectors from
     the other shipped runtime. Embed everything else here from its content
-    under the same ID (ADRs 0421, 0436).
+    under the same ID (ADRs 0421, 0437).
     Content is redacted here as in every write, whatever the sender did: a
     record it changes takes the ID of its redacted content, and its vector,
     computed from the secret, is replaced by an embedding of the redacted

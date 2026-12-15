@@ -107,7 +107,7 @@ def _reading(workspace: str | None):
 
 def _payload_json(payload: dict) -> str:
     # Restore always embeds afresh. In particular a redacted backfill must
-    # never copy a received vector made from the original text (ADR 0437).
+    # never copy a received vector made from the original text (ADR 0438).
     from .vectorstore import local_vector_payload
     return json.dumps(local_vector_payload(payload), ensure_ascii=False, sort_keys=True)
 

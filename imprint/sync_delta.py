@@ -435,7 +435,7 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
                 from .artifacts import sync as artifact_sync
                 keys['artifacts'] = await asyncio.to_thread(artifact_sync.plan, workspace, keys['artifacts'],
                                                             remote.get('artifacts', {}))
-            async for event in _send(channel, workspace, keys, cancel, peer_identity):
+            async for event in _send(channel, workspace, keys, cancel, peer_identity=peer_identity):
                 yield event
         else:
             async for event in _receive(channel, workspace, wanted(remote, local), cancel, result, storing,

@@ -108,7 +108,7 @@ class PlacementSyncTests(ProjectStoreTests):
     def test_rules_and_proposals_go_only_to_a_peer_that_offers_them(self):
         sent = []
 
-        async def send(channel, workspace, keys, cancel):
+        async def send(channel, workspace, keys, cancel, peer_identity=None):
             sent.append(keys)
             yield {'type': 'progress'}
 
