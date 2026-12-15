@@ -33,6 +33,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 import uuid
 from collections import Counter
 from contextlib import contextmanager
@@ -72,6 +73,11 @@ TIDY_CHARS = 40_000
 MODEL_SECONDS = 120
 MAKERS = ('person', 'echo')
 VIEWS = ('active', 'trash')
+# Why a version was kept when the words came from another device.
+ELSEWHERE = 'elsewhere'
+NEWEST_VERSION = 'kept_at DESC, number DESC'
+# How long a Note deleted for good is remembered, so that no paired device brings it back.
+REMOVED_DAYS = 180
 _ID = re.compile(r'[0-9a-f]{32}')
 _READY: set[str] = set()
 
@@ -114,7 +120,7 @@ def _device() -> str:
 
 @contextmanager
 def _db(workspace: str):
-    from .private_store import connect
+    from .private_store import add_column, connect
     path = config.person_notes_db_path(workspace)
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = not path.exists()
@@ -140,6 +146,17 @@ def _db(workspace: str):
                 titled_by TEXT NOT NULL, body TEXT NOT NULL, device TEXT NOT NULL, edited_at REAL NOT NULL,
                 kept_at REAL NOT NULL, reason TEXT NOT NULL)''')
             conn.execute('CREATE INDEX IF NOT EXISTS versions_note ON versions (note_id, number)')
+            # What paired devices merge by (person_notes_sync): when each device
+            # last edited the words, and when the Trash, the picked project and
+            # the summary last changed.
+            for column, kind in (('edits', "TEXT NOT NULL DEFAULT '{}'"), ('binned_at', 'REAL NOT NULL DEFAULT 0'),
+                                 ('picked_at', 'REAL NOT NULL DEFAULT 0'), ('summary_at', 'REAL NOT NULL DEFAULT 0')):
+                add_column(conn, 'notes', column, kind)
+            # When this device first saw it in the Trash: its days there are
+            # counted by this clock, whatever the clock it was deleted by said.
+            add_column(conn, 'notes', 'trashed_here', 'REAL')
+            conn.execute('CREATE TABLE IF NOT EXISTS removed (id TEXT PRIMARY KEY, stamp REAL NOT NULL, '
+                         'edits TEXT NOT NULL, removed_at REAL NOT NULL)')
             conn.commit()
             _READY.add(str(path))
         yield conn
@@ -165,7 +182,11 @@ def _row(conn, note_id: str) -> sqlite3.Row:
 
 def _stamp(previous: float = 0) -> float:
     """Now, or just after ``previous`` when the clock has not moved past it."""
-    return max(time.time(), previous + 0.001)
+    return max(time.time(), _after(previous))
+
+
+def _after(stamp: float) -> float:
+    return stamp + 0.001
 
 
 def _whole(text: str) -> str:
@@ -197,6 +218,13 @@ def heading(title: str, body: str) -> str:
         return title
     first = next((line.strip().lstrip('#').strip() for line in body.splitlines() if line.strip().lstrip('#').strip()), '')
     return first if len(first) <= 80 else first[:79].rstrip() + '…'
+
+
+def _plain(text: str) -> str:
+    """``text`` as it is looked for: one line, without case or accents, so
+    that "masina" finds "mașina"."""
+    folded = unicodedata.normalize('NFKD', ' '.join(text.split()).casefold())
+    return ''.join(char for char in folded if not unicodedata.combining(char))
 
 
 def _runs(text: str) -> Counter:
@@ -235,7 +263,7 @@ def _keep_fullest(conn, row, new_body: str) -> str:
     before this save; returns what to remember until the next."""
     fullest = json.loads(row['fullest']) if row['fullest'] else {key: row[key] for key in _KEPT}
     if _mostly_gone(fullest['body'], new_body):
-        last = conn.execute('SELECT body FROM versions WHERE note_id=? ORDER BY number DESC LIMIT 1', (row['id'],)).fetchone()
+        last = conn.execute(f'SELECT body FROM versions WHERE note_id=? ORDER BY {NEWEST_VERSION} LIMIT 1', (row['id'],)).fetchone()
         # Deleting on and on makes one version, not one at each half.
         if last is None or not _cut_from(last['body'], fullest['body']):
             _keep(conn, {'id': row['id'], **fullest}, 'edited')
@@ -248,7 +276,7 @@ def _keep(conn, row, reason: str) -> None:
     latest version already says the same; at most ``VERSIONS`` stay."""
     if not row['body'].strip() and not row['title']:
         return
-    last = conn.execute('SELECT title, body FROM versions WHERE note_id=? ORDER BY number DESC LIMIT 1',
+    last = conn.execute(f'SELECT title, body FROM versions WHERE note_id=? ORDER BY {NEWEST_VERSION} LIMIT 1',
                         (row['id'],)).fetchone()
     if last is not None and (last['title'], last['body']) == (row['title'], row['body']):
         return
@@ -256,7 +284,7 @@ def _keep(conn, row, reason: str) -> None:
                  'VALUES (?, ?, ?, ?, ?, ?, ?, ?)', (row['id'], row['title'], row['titled_by'], row['body'],
                                                     row['device'], row['edited_at'], time.time(), reason))
     conn.execute('DELETE FROM versions WHERE note_id=? AND number NOT IN '
-                 '(SELECT number FROM versions WHERE note_id=? ORDER BY number DESC LIMIT ?)',
+                 f'(SELECT number FROM versions WHERE note_id=? ORDER BY {NEWEST_VERSION} LIMIT ?)',
                  (row['id'], row['id'], VERSIONS))
 
 
@@ -287,7 +315,7 @@ def _public(workspace: str, row, project: str, *, full: bool = True) -> dict:
             'trashed_at': row['trashed_at'], 'revision': row['revision'],
             'move': _move(workspace, row, project)}
     if row['trashed_at']:
-        note['removed_at'] = row['trashed_at'] + TRASH_DAYS * 86400
+        note['removed_at'] = (row['trashed_here'] or row['trashed_at']) + TRASH_DAYS * 86400
     if not full:
         return {**note, 'excerpt': ' '.join(row['body'].split())[:240]}
     return {**note, 'body': row['body'], 'summary': row['summary'],
@@ -327,9 +355,9 @@ def list_notes(workspace: str | None = None, *, view: str = 'active', query: str
     for row in rows:
         name = projects[source_of(row['id'])]
         counts[name] = counts.get(name, 0) + 1
-    wanted = ' '.join(query.split()).casefold()
+    wanted = _plain(query)
     found = [row for row in rows if (not project or projects[source_of(row['id'])] == project)
-             and (not wanted or wanted in ' '.join(f"{row['title']} {row['body']}".split()).casefold())]
+             and (not wanted or wanted in _plain(f"{row['title']} {row['body']}"))]
     return {'notes': [_public(ws, row, projects[source_of(row['id'])], full=False) for row in found[offset:offset + limit]],
             'total': len(found), 'projects': dict(sorted(counts.items())), 'trashed': trashed}
 
@@ -341,7 +369,7 @@ def versions(note_id: str, workspace: str | None = None) -> list[dict]:
         raise NotFound(note_id)
     with _db(ws) as conn:
         _row(conn, note_id)
-        rows = conn.execute('SELECT * FROM versions WHERE note_id=? ORDER BY number DESC', (note_id,)).fetchall()
+        rows = conn.execute(f'SELECT * FROM versions WHERE note_id=? ORDER BY {NEWEST_VERSION}', (note_id,)).fetchall()
     return [{'number': row['number'], 'title': row['title'], 'heading': heading(row['title'], row['body']),
              'body': row['body'], 'edited_at': row['edited_at'], 'kept_at': row['kept_at'], 'reason': row['reason']}
             for row in rows]
@@ -369,20 +397,23 @@ def create(body: str = '', title: str = '', *, project: str | None = None, made_
         # Before the Note, so that one that could not be placed was not written either.
         _choose(ws, source_of(note_id), project, stored=False)
     with _db(ws) as conn:
-        conn.execute('INSERT INTO notes (id, title, titled_by, body, picked, made_by, device, created_at, edited_at, '
-                     'changed_at, sitting_at, index_at, settle_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                     (note_id, title, 'person' if title else '', body, int(bool(project)), made_by, _device(), now, now,
-                      now, now, now + INDEX_SECONDS, now + SETTLE_SECONDS))
+        device = _device()
+        conn.execute('INSERT INTO notes (id, title, titled_by, body, picked, picked_at, made_by, device, edits, created_at, '
+                     'edited_at, changed_at, sitting_at, index_at, settle_at) '
+                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                     (note_id, title, 'person' if title else '', body, int(bool(project)), now if project else 0, made_by,
+                      device, json.dumps({device: now}), now, now, now, now, now + INDEX_SECONDS, now + SETTLE_SECONDS))
     poke()
     return get(note_id, ws)
 
 
 def update(note_id: str, *, revision: int, title: str | None = None, body: str | None = None, done: bool = False,
-           reason: str = '', workspace: str | None = None) -> dict:
+           reason: str = '', titled_by: str = 'person', workspace: str | None = None) -> dict:
     """Save what the person wrote on ``revision``. ``Changed`` when the Note
     moved on meanwhile (another window, a paired device), so nothing is
     overwritten unseen. ``done`` says they left the Note, so it is titled and
-    placed now. ``reason`` marks a change that replaces the whole text."""
+    placed now. ``reason`` marks a change that replaces the whole text, and
+    ``titled_by`` says who wrote a title that comes back with it."""
     ws = _workspace(workspace)
     title = None if title is None else _clean_title(title)
     body = None if body is None else _clean_body(body)
@@ -404,11 +435,12 @@ def update(note_id: str, *, revision: int, title: str | None = None, body: str |
                 started = 0 if reason else now
             else:
                 fullest = _keep_fullest(conn, row, new_body)
-            titled_by = row['titled_by'] if new_title == row['title'] else 'person' if new_title else ''
-            conn.execute("UPDATE notes SET title=?, titled_by=?, body=?, device=?, edited_at=?, changed_at=?, "
+            titled_by = row['titled_by'] if new_title == row['title'] else titled_by if new_title else ''
+            device = _device()
+            conn.execute("UPDATE notes SET title=?, titled_by=?, body=?, device=?, edits=?, edited_at=?, changed_at=?, "
                          "sitting_at=?, fullest=?, revision=revision+1, index_at=?, settle_at=?, error='' WHERE id=?",
-                         (new_title, titled_by, new_body, _device(), now, now, started, fullest, now + INDEX_SECONDS,
-                          now if done else now + SETTLE_SECONDS, note_id))
+                         (new_title, titled_by, new_body, device, json.dumps({**json.loads(row['edits']), device: now}),
+                          now, now, started, fullest, now + INDEX_SECONDS, now if done else now + SETTLE_SECONDS, note_id))
         elif done:
             conn.execute('UPDATE notes SET settle_at=? WHERE id=? AND settled<revision', (now, note_id))
     poke()
@@ -423,7 +455,8 @@ def restore_version(note_id: str, number: int, *, revision: int, workspace: str 
         version = conn.execute('SELECT * FROM versions WHERE note_id=? AND number=?', (note_id, number)).fetchone()
     if version is None:
         raise NotFound(f'{note_id} version {number}')
-    return update(note_id, revision=revision, title=version['title'], body=version['body'], reason='restored', workspace=ws)
+    return update(note_id, revision=revision, title=version['title'], body=version['body'], reason='restored',
+                  titled_by=version['titled_by'], workspace=ws)
 
 
 def trash(note_id: str, workspace: str | None = None) -> dict:
@@ -441,8 +474,9 @@ def _bin(note_id: str, into: bool, workspace: str | None) -> dict:
         row = _row(conn, note_id)
         if bool(row['trashed_at']) != into:
             now = _stamp(row['changed_at'])
-            conn.execute('UPDATE notes SET trashed_at=?, changed_at=?, revision=revision+1, index_at=?, settle_at=? WHERE id=?',
-                         (now if into else None, now, now, now + SETTLE_SECONDS, note_id))
+            conn.execute('UPDATE notes SET trashed_at=?, trashed_here=?, binned_at=?, changed_at=?, revision=revision+1, '
+                         'index_at=?, settle_at=? WHERE id=?', (now if into else None, time.time() if into else None, now, now,
+                                                                now, now + SETTLE_SECONDS, note_id))
     poke()
     return get(note_id, ws)
 
@@ -451,30 +485,54 @@ def remove(note_id: str, workspace: str | None = None) -> None:
     """Delete a Note in the Trash for good, with its versions, its
     searchable copy and what Organize quoted from it. One restored meanwhile
     stays."""
-    from . import organize
     ws = _workspace(workspace)
     with _db(ws) as conn:
         if not _row(conn, note_id)['trashed_at']:
             raise NoteError('Put the note in the Trash first')
-    # The copy goes first: when that fails, the Note is still here to try again.
-    _unindex(ws, note_id)
-    with _db(ws) as conn:
-        gone = conn.execute('DELETE FROM notes WHERE id=? AND trashed_at IS NOT NULL', (note_id,)).rowcount
-        if gone:
-            conn.execute('DELETE FROM versions WHERE note_id=?', (note_id,))
-    if not gone:
-        renew(ws, [source_of(note_id)])  # What was just deleted may be the copy of the restored Note.
+    if not erase(ws, note_id):
         raise Changed('This note was restored meanwhile, so it was not deleted.')
-    organize.forget(ws, PROJECT, source_of(note_id))
+
+
+def erase(workspace: str, note_id: str, upto: float | None = None, removed_at: float | None = None) -> bool:
+    """Delete a Note that is still in the Trash, or, with ``upto``, one not
+    changed after that stamp: what a paired device deleted at ``removed_at``.
+    Its marker stays for ``REMOVED_DAYS``. Returns whether it went."""
+    from . import organize
+    # The copy goes first: when that fails, the Note is still here to try again.
+    _unindex(workspace, note_id)
+    with _db(workspace) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT * FROM notes WHERE id=?', (note_id,)).fetchone()
+        gone = row is not None and (row['trashed_at'] if upto is None else row['changed_at'] <= upto)
+        if gone:
+            conn.execute('DELETE FROM notes WHERE id=?', (note_id,))
+            conn.execute('DELETE FROM versions WHERE note_id=?', (note_id,))
+            # Just after the Note it deletes, not now: one restored elsewhere meanwhile is the later change.
+            _mark_removed(conn, note_id, _after(row['changed_at']) if upto is None else upto, json.loads(row['edits']), removed_at)
+    if not gone:
+        renew(workspace, [source_of(note_id)])  # What was just deleted may be the copy of a Note that stays.
+        return False
+    organize.forget(workspace, PROJECT, source_of(note_id))
     # Again, for a copy the keeper finished storing in between.
-    _unindex(ws, note_id)
+    _unindex(workspace, note_id)
+    return True
+
+
+def _mark_removed(conn, note_id: str, stamp: float, edits: dict, removed_at: float | None = None) -> None:
+    """``removed_at`` is when it was first deleted for good, on any device, so
+    that its marker ends everywhere and is not handed back and forth."""
+    now = time.time()
+    conn.execute('INSERT OR REPLACE INTO removed (id, stamp, edits, removed_at) VALUES (?, ?, ?, ?)',
+                 (note_id, stamp, json.dumps(edits), now if removed_at is None else min(removed_at, now)))
 
 
 def purge_trash(workspace: str, now: float | None = None) -> int:
     """Delete for good what has been in the Trash for ``TRASH_DAYS``."""
     limit = (time.time() if now is None else now) - TRASH_DAYS * 86400
     with _db(workspace) as conn:
-        due = [row['id'] for row in conn.execute('SELECT id FROM notes WHERE trashed_at IS NOT NULL AND trashed_at<=?', (limit,))]
+        due = [row['id'] for row in conn.execute('SELECT id FROM notes WHERE trashed_at IS NOT NULL AND '
+                                               'COALESCE(trashed_here, trashed_at)<=?', (limit,))]
+        conn.execute('DELETE FROM removed WHERE removed_at<=?', (limit - (REMOVED_DAYS - TRASH_DAYS) * 86400,))
     purged = 0
     for note_id in due:
         try:
@@ -534,7 +592,8 @@ def unpick(source: str, workspace: str) -> None:
 def _set_picked(workspace: str, note_id: str, picked: bool) -> None:
     with _db(workspace) as conn:
         row = _row(conn, note_id)
-        conn.execute('UPDATE notes SET picked=?, changed_at=? WHERE id=?', (int(picked), _stamp(row['changed_at']), note_id))
+        now = _stamp(row['changed_at'])
+        conn.execute('UPDATE notes SET picked=?, picked_at=?, changed_at=? WHERE id=?', (int(picked), now, now, note_id))
 
 
 def decide_move(note_id: str, accept: bool, workspace: str | None = None, *, project: str | None = None) -> dict:
@@ -588,15 +647,12 @@ def renew(workspace: str, sources) -> None:
 
 
 def left(workspace: str, source: str) -> bool:
-    """Whether this source was a Note that is deleted for good: neither it
-    nor a copy is here. A copy alone came from a paired device."""
-    from . import vectorstore as vs
+    """Whether this source was a Note that is deleted for good. A copy whose
+    Note was never here came from a paired device."""
     if not source.startswith(PREFIX) or not _exists(workspace):
         return False
     with _db(workspace) as conn:
-        if conn.execute('SELECT 1 FROM notes WHERE id=?', (source[len(PREFIX):],)).fetchone():
-            return False
-    return not vs.projects_of(source, workspace)
+        return conn.execute('SELECT 1 FROM removed WHERE id=?', (source[len(PREFIX):],)).fetchone() is not None
 
 
 def _store_copy(workspace: str, source: str, text: str) -> tuple[int, str]:
@@ -723,8 +779,9 @@ def summarize(note_id: str, workspace: str | None = None) -> dict:
     if not summary:
         raise ModelUnavailable('The local model gave no usable answer')
     with _db(ws) as conn:
-        conn.execute('UPDATE notes SET summary=?, summary_of=?, changed_at=? WHERE id=?',
-                     (summary, row['revision'], _stamp(row['changed_at']), note_id))
+        now = _stamp(_row(conn, note_id)['changed_at'])
+        conn.execute('UPDATE notes SET summary=?, summary_of=?, summary_at=?, changed_at=? WHERE id=?',
+                     (summary, row['revision'], now, now, note_id))
     return get(note_id, ws)
 
 

@@ -172,6 +172,12 @@ A workspace's [Board](tasks.md) travels with that workspace between paired devic
 
 A workspace's Artifacts travel with it too, as the extra dataset `artifacts`, while **`artifacts.sync`** is on, as it is by default, at both ends ([ADR 0408](adr/0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md)). Its manifest lists each Artifact event and each file a kept Version needs, with how many bytes of it the device holds. Events merge by union, as the Board's do, so Versions published at once on two devices both appear, with the same number, on both. A device sends the files the other device lacks and needs, and those of the new Versions it sends, end-to-end encrypted like the rest: at most 1 MiB of file bytes a stream, each stored and acknowledged before the next, into a partial file kept only once its size and SHA-256 match, so an interrupted transfer resumes where it stopped. No device asks for the files of a pruned Version or a deleted Artifact. A delete is an event and never expires: the Artifact and its files go on the other device, and one sync never deletes more than half of a workspace's Artifacts once that is 200 or more; a larger deletion is refused and reported like memories'. Two Artifacts given the same id on two devices are told apart as Tasks are. A device that turns `artifacts.sync` off keeps what it has and neither sends nor receives Artifacts; a one-shot session does not carry them.
 
+Your [Notes](notes.md) in a workspace travel with it as the extra dataset `notes`, while **`sync.notes`** is on, as it is by default, at both ends ([ADR 0442](adr/0442-notes-sync-by-which-edits-each-device-has-seen.md)).
+A Note goes in its exact words, secrets included, with its versions and its place in the Trash, in batches of at most 4 MiB; one longer than that goes without its oldest versions.
+Each Note carries when each device last edited its words, so a device can tell an edit that saw the other device's words from one that did not, and keeps the second kind as a version.
+A Note deleted for good leaves a marker for 180 days, so a device that was away does not bring it back; one away for longer can.
+A one-time session and snapshot files carry no Notes.
+
 ### Automatic sync between paired devices
 
 A one-time sync stays one-time unless **both** devices enable automatic pairing.

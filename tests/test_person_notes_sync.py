@@ -1,0 +1,408 @@
+"""Notes travel between paired devices: the per-workspace dataset ``notes``.
+Two workspaces of one data directory stand for the two devices, 'default' (A)
+and 'peer' (B), as in test_artifacts_sync."""
+import asyncio
+import itertools
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from imprint import config, organize, person_notes as notes, person_notes_sync as sync, sync_delta, sync_ws, vectorstore as vs
+from test_artifacts_sync import Link
+from test_person_notes import Fixture
+
+SECRET = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'
+TEXT = 'Call the plumber about the kitchen sink before the guests arrive on Friday.'
+A, B = 'default', 'peer'
+
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.device, self.now = 'device-a', time.time() - 40 * 86400
+        for item in (patch.object(config, 'get_data_dir', return_value=Path(directory.name)),
+                     patch.object(notes, '_device', side_effect=lambda: self.device),
+                     patch.object(notes.time, 'time', side_effect=lambda: self.now),
+                     patch.object(notes, '_unindex'),
+                     patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''})):
+            item.start()
+            self.addCleanup(item.stop)
+        os.environ.pop('IMPRINT_SYNC_NOTES', None)
+        notes._READY.clear()
+        self.addCleanup(notes._READY.clear)
+        config.register_workspace(B)
+
+    def on(self, workspace, work, *args, minutes=1, **options):
+        """The person does something on one device, a little later."""
+        self.device, self.now = {A: 'device-a', B: 'device-b'}[workspace], self.now + minutes * 60
+        return work(*args, workspace=workspace, **options)
+
+    def edit(self, workspace, note_id, minutes=1, **change):
+        return self.on(workspace, notes.update, note_id, minutes=minutes,
+                       revision=notes.get(note_id, workspace)['revision'], **change)
+
+    def send(self, source, target):
+        """What ``source`` sends ``target`` in one sync; returns the counts."""
+        self.now += 1
+        local, remote = sync.manifest(source), sync.manifest(target)
+        keys = sync_delta.wanted({'notes': local}, {'notes': remote})['notes']
+        stats = {'inserted': 0, 'updated': 0, 'skipped': 0}
+        for records in sync.export(source, keys):
+            for key, value in sync.import_records(json.loads(json.dumps(records)), target).items():
+                stats[key] += value
+        return stats
+
+    def meet(self, first=A):
+        """Sync both ways until nothing is left to send."""
+        order = itertools.cycle(((first, B if first == A else A), (B if first == A else A, first)))
+        quiet = 0
+        for turn, (source, target) in enumerate(order):
+            quiet = 0 if sum(self.send(source, target).values()) else quiet + 1
+            if quiet == 2:
+                return
+            self.assertLess(turn, 8, 'the devices keep sending each other the same Notes')
+
+    def same(self, note_id):
+        """The Note as both devices show it, after checking they agree."""
+        shown = []
+        for workspace in (A, B):
+            note = notes.get(note_id, workspace)
+            shown.append(({key: note[key] for key in ('title', 'titled_by', 'body', 'summary', 'summary_current', 'picked',
+                                                      'made_by', 'created_at', 'edited_at', 'trashed_at')},
+                          [(v['body'], v['reason']) for v in notes.versions(note_id, workspace)]))
+        self.assertEqual(shown[0], shown[1])
+        self.assertEqual(sync.manifest(A), sync.manifest(B))
+        return shown[0]
+
+    def test_a_note_arrives_word_for_word_with_its_versions(self):
+        note = self.on(A, notes.create, f'The token is {SECRET} until March.', 'Deploy')
+        self.edit(A, note['id'], minutes=30, body=f'The new token is {SECRET} until April, says Dan.')
+        self.meet()
+        shown, versions = self.same(note['id'])
+        self.assertIn(SECRET, shown['body'])
+        self.assertEqual(versions, [(f'The token is {SECRET} until March.', 'edited')])
+        self.edit(B, note['id'], minutes=2, body='Nothing secret any more, only the date in April.')
+        self.meet()
+        self.assertEqual(self.same(note['id'])[0]['body'], 'Nothing secret any more, only the date in April.')
+
+    def test_an_edit_that_saw_the_other_makes_no_version(self):
+        note = self.on(A, notes.create, TEXT)
+        self.meet()
+        for n in range(6):
+            self.edit(A, note['id'], body=f'{TEXT} {n}')
+            self.meet()
+        self.assertEqual(self.same(note['id'])[1], [])
+
+    def test_two_offline_edits_keep_both_texts_whichever_device_sends_first(self):
+        for first in (A, B):
+            note = self.on(A, notes.create, TEXT)
+            self.meet()
+            self.edit(B, note['id'], body=TEXT + ' Written on B.')
+            self.edit(A, note['id'], body=TEXT + ' Written on A, later.')
+            self.meet(first)
+            shown, versions = self.same(note['id'])
+            self.assertEqual(shown['body'], TEXT + ' Written on A, later.')
+            self.assertIn((TEXT + ' Written on B.', 'elsewhere'), versions)
+            for workspace in (A, B):
+                kept = next(v for v in notes.versions(note['id'], workspace) if v['reason'] == 'elsewhere')
+                back = self.on(workspace, notes.restore_version, note['id'], kept['number'],
+                               revision=notes.get(note['id'], workspace)['revision'])
+                self.assertEqual(back['body'], TEXT + ' Written on B.')
+
+    def test_a_title_or_summary_written_later_does_not_beat_the_persons_words(self):
+        note = self.on(A, notes.create, TEXT)
+        self.meet()
+        self.edit(A, note['id'], body=TEXT + ' And pay by card.')
+        self.now += 60
+        with notes._db(B) as conn:
+            conn.execute("UPDATE notes SET title='Sink', titled_by='model', summary='A plumber.', summary_of=revision, "
+                         'summary_at=?, changed_at=? WHERE id=?', (self.now, self.now, note['id']))
+        self.meet(B)
+        shown, _ = self.same(note['id'])
+        self.assertEqual(shown['body'], TEXT + ' And pay by card.')
+        self.assertFalse(shown['summary_current'])
+
+    def test_a_model_title_arrives_and_leaves_an_open_editor_alone(self):
+        note = self.on(A, notes.create, TEXT)
+        self.meet()
+        self.now += 60
+        with notes._db(A) as conn:
+            conn.execute("UPDATE notes SET title='Kitchen sink', titled_by='model', changed_at=?", (self.now,))
+        before = notes.get(note['id'], B)['revision']
+        self.meet()
+        after = notes.get(note['id'], B)
+        self.assertEqual((after['title'], after['titled_by'], after['revision']), ('Kitchen sink', 'model', before))
+        self.assertFalse(after['searchable'])
+
+    def test_an_open_editor_notices_words_from_the_other_device(self):
+        note = self.on(A, notes.create, TEXT)
+        self.meet()
+        self.edit(A, note['id'], body=TEXT + ' Bring tape.')
+        self.meet()
+        with self.assertRaises(notes.Changed):
+            self.on(B, notes.update, note['id'], revision=1, body='Typed over the old text.')
+
+    def test_trash_restore_and_a_picked_project_travel(self):
+        note = self.on(A, notes.create, TEXT)
+        self.meet()
+        self.on(A, notes.trash, note['id'])
+        self.meet()
+        self.assertTrue(self.same(note['id'])[0]['trashed_at'])
+        self.on(B, notes.restore, note['id'])
+        self.meet()
+        self.assertIsNone(self.same(note['id'])[0]['trashed_at'])
+        with patch('imprint.projects.assign'):
+            self.on(B, notes.pick_project, note['id'], 'echo-ui')
+        self.meet()
+        self.assertTrue(self.same(note['id'])[0]['picked'])
+        self.assertEqual(notes.picked_sources(A), {notes.source_of(note['id'])})
+
+    def test_deleted_for_good_is_gone_everywhere_and_stays_gone(self):
+        note = self.on(A, notes.create, TEXT)
+        self.meet()
+        held_since = next(sync.export(B, [note['id']]))
+        self.on(A, notes.trash, note['id'])
+        self.on(A, notes.remove, note['id'])
+        self.meet(B)
+        for workspace in (A, B):
+            with self.assertRaises(notes.NotFound):
+                notes.get(note['id'], workspace)
+            self.assertNotIn(b'plumber', config.person_notes_db_path(workspace).read_bytes())
+        self.assertEqual(sync.manifest(A), sync.manifest(B))
+        # Neither does a device that was away for months bring it back.
+        self.now += 150 * 86400
+        self.assertEqual(sync.import_records(held_since, A), {'inserted': 0, 'updated': 0, 'skipped': 1})
+
+    def test_a_restore_elsewhere_beats_the_thirty_day_purge(self):
+        note = self.on(A, notes.create, TEXT)
+        self.on(A, notes.trash, note['id'])
+        self.meet()
+        self.on(B, notes.restore, note['id'], minutes=20 * 1440)
+        self.now += 11 * 86400
+        self.assertEqual(notes.purge_trash(A), 1)
+        self.meet()
+        self.assertIsNone(self.same(note['id'])[0]['trashed_at'])
+        self.assertEqual(notes.get(note['id'], A)['body'], TEXT)
+
+    def test_words_a_deletion_never_saw_go_to_the_trash_not_away(self):
+        for first in (A, B):
+            note = self.on(A, notes.create, TEXT)
+            self.meet()
+            self.edit(B, note['id'], body=TEXT + ' Only B has this.')
+            self.on(A, notes.trash, note['id'])
+            self.on(A, notes.remove, note['id'])
+            self.meet(first)
+            shown, _ = self.same(note['id'])
+            self.assertEqual(shown['body'], TEXT + ' Only B has this.')
+            self.assertTrue(shown['trashed_at'])
+
+    def test_the_marker_of_a_deleted_note_ends_after_its_days(self):
+        note = self.on(A, notes.create, TEXT)
+        self.on(A, notes.trash, note['id'])
+        self.on(A, notes.remove, note['id'])
+        self.assertIn(note['id'], sync.manifest(A))
+        self.now += (notes.REMOVED_DAYS - 1) * 86400
+        notes.purge_trash(A)
+        self.assertIn(note['id'], sync.manifest(A))
+        self.now += 2 * 86400
+        notes.purge_trash(A)
+        self.assertEqual(sync.manifest(A), {})
+
+    def test_an_ended_marker_is_not_handed_back_and_forth(self):
+        note = self.on(A, notes.create, TEXT)
+        self.meet()
+        self.on(A, notes.trash, note['id'])
+        self.on(A, notes.remove, note['id'])
+        self.now += 10 * 86400
+        self.meet()
+        late = next(sync.export(B, [note['id']]))
+        self.now += (notes.REMOVED_DAYS - 10) * 86400
+        self.assertEqual((sync.manifest(A), sync.manifest(B)), ({}, {}))
+        notes.purge_trash(A)
+        self.assertEqual(sync.import_records(late, A)['skipped'], 1)
+        with notes._db(A) as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM removed').fetchone()[0], 0)
+
+    def test_the_days_in_the_trash_are_counted_by_this_devices_clock(self):
+        for wrong in (-90 * 86400, 400 * 86400):
+            with self.subTest(clock_off_by_days=wrong / 86400):
+                self.now += wrong
+                note = self.on(A, notes.create, TEXT)
+                self.on(A, notes.trash, note['id'])
+                self.now -= wrong
+                self.send(A, B)
+                self.assertTrue(notes.get(note['id'], B)['trashed_at'])
+                self.now += 29 * 86400
+                self.assertEqual(notes.purge_trash(B), 0)
+                self.now += 86400
+                self.assertEqual(notes.purge_trash(B), 1)
+
+    def test_any_mix_of_changes_ends_the_same_on_both(self):
+        """Every order of three changes on each side, synced in between or not."""
+        def edit(workspace, note_id):
+            if not notes.get(note_id, workspace)['trashed_at']:
+                self.edit(workspace, note_id, minutes=12, body=f'{TEXT} {workspace} {self.now}')
+
+        def bin_it(workspace, note_id):
+            self.on(workspace, notes.trash, note_id)
+
+        def unbin(workspace, note_id):
+            self.on(workspace, notes.restore, note_id)
+        acts = (edit, bin_it, unbin)
+        for one, two, three in itertools.product(acts, repeat=3):
+            for between in (False, True):
+                note = self.on(A, notes.create, TEXT)
+                self.meet()
+                one(A, note['id'])
+                two(B, note['id'])
+                if between:
+                    self.send(A, B)
+                three(A, note['id'])
+                edit(B, note['id'])
+                with self.subTest(order=(one.__name__, two.__name__, three.__name__), between=between):
+                    self.meet(B)
+                    self.same(note['id'])
+
+    def test_a_long_note_goes_without_its_oldest_versions_and_settles(self):
+        note = self.on(A, notes.create, 'A' * 3000)
+        for letter in 'BCDEF':
+            self.edit(A, note['id'], minutes=20, body=letter * 3000)
+        with patch.object(sync, 'CHUNK_BYTES', 10_000):
+            self.meet()
+            self.assertEqual([v['body'][0] for v in notes.versions(note['id'], B)], ['E', 'D'])
+            self.edit(B, note['id'], minutes=20, body='G' * 3000)
+            self.meet()
+        self.assertEqual(notes.get(note['id'], A)['body'][0], 'G')
+        self.assertEqual([v['body'][0] for v in notes.versions(note['id'], A)], list('FEDCBA'))
+
+    def test_what_is_not_a_note_is_skipped(self):
+        self.on(A, notes.create, TEXT)
+        record = next(sync.export(A, sync.manifest(A)))[0]
+        for change in ({'id': '../etc'}, {'id': 7}, {'edits': []}, {'edits': {'bad device': 1}}, {'changed_at': float('nan')},
+                       {'changed_at': -1}, {'body': None}, {'body': 'x' * (notes.MAX_BODY + 1)}, {'made_by': 'agent'},
+                       {'titled_by': 'codex'}, {'versions': [{}]}, {'trashed_at': 'now'}, {'summary': 3}):
+            with self.subTest(change=str(change)[:60]):
+                self.assertEqual(sync.import_records([{**record, **change}], B), {'inserted': 0, 'updated': 0, 'skipped': 1})
+        self.assertEqual(sync.import_records(['text', None, {}], B)['skipped'], 3)
+        self.assertEqual(notes.list_notes(B)['total'], 0)
+
+    def test_off_means_neither_sent_nor_taken(self):
+        self.on(A, notes.create, TEXT)
+        with patch.dict(os.environ, {'IMPRINT_SYNC_NOTES': '0'}):
+            self.assertEqual(sync.manifest(A), {})
+            self.assertFalse(sync_delta.extras_offered()['notes'])
+            self.assertNotIn('notes', sync_delta.paired_datasets())
+        self.assertIn('notes', sync_delta.paired_datasets())
+
+    def test_an_older_release_is_sent_none(self):
+        self.assertNotIn('notes', sync_delta.extras_of({'core': True, 'core_tiers': True, 'registry': True, 'tasks': True}))
+        self.assertIn('notes', sync_delta.extras_of({'notes': True}))
+        self.assertNotIn('notes', sync_ws.ONE_SHOT_DATASETS)
+
+    def test_a_note_goes_through_the_paired_exchange(self):
+        note = self.on(A, notes.create, f'The token is {SECRET} until March.')
+        with patch.object(organize, 'manifest', return_value={}):
+            streams = list(sync_delta.export_chunks(A, {'notes': list(sync.manifest(A))}))
+        self.assertEqual(len(streams), 1)
+        path = Path(config.get_data_dir()) / 'stream.jsonl'
+        path.write_text('\n'.join(streams[0]), encoding='utf-8')
+        taken = sync_ws.process_import_buffer(str(path), B, datasets=frozenset(('memories', 'facts', 'notes')))
+        self.assertEqual(taken['notes']['inserted'], 1)
+        self.assertIn(SECRET, notes.get(note['id'], B)['body'])
+        refused = sync_ws.process_import_buffer(str(path), B)
+        self.assertEqual(refused['refused'], {'notes': 1})
+
+    def test_one_exchange_brings_both_devices_to_the_same_notes(self):
+        both = self.on(A, notes.create, TEXT)
+        self.meet()
+        here, there = self.on(A, notes.create, 'Only on A.'), self.on(B, notes.create, 'Only on B.')
+        gone = self.on(A, notes.create, 'Deleted for good.')
+        self.meet()
+        self.on(B, notes.trash, gone['id'])
+        self.on(B, notes.remove, gone['id'])
+        self.edit(A, here['id'], body='Only on A, then edited there.')
+        self.edit(A, both['id'], body=TEXT + ' Written on A.')
+        self.edit(B, both['id'], body=TEXT + ' Written on B, later.')
+
+        async def exchange():
+            link, results = Link(None), ({}, {})
+
+            async def end(side, workspace):
+                async for _ in sync_delta.reconcile(
+                        link.ends[side], workspace, {'notes': sync.manifest(workspace)}, provider=side == 0,
+                        provider_sends=True, consumer_sends=True, cancel=asyncio.Event(), result=results[side],
+                        extras=frozenset({'notes'})):
+                    pass
+            await asyncio.gather(end(0, A), end(1, B))
+            return results
+        with patch.object(organize, 'manifest', return_value={}):
+            results = asyncio.run(exchange())
+            self.assertEqual([result.get('refused') for result in results], [None, None])
+            # Only the newer Note went; A merged its own words into it, and that goes back with the next exchange.
+            for workspace in (A, B):
+                self.assertEqual(notes.get(both['id'], workspace)['body'], TEXT + ' Written on B, later.')
+            asyncio.run(exchange())
+        self.assertEqual(sync.manifest(A), sync.manifest(B))
+        for workspace in (A, B):
+            self.assertEqual({note['id'] for note in notes.list_notes(workspace)['notes']}, {both['id'], here['id'], there['id']})
+            self.assertEqual(notes.get(here['id'], workspace)['body'], 'Only on A, then edited there.')
+            self.assertEqual(notes.get(both['id'], workspace)['body'], TEXT + ' Written on B, later.')
+            self.assertIn((TEXT + ' Written on A.', 'elsewhere'),
+                          [(v['body'], v['reason']) for v in notes.versions(both['id'], workspace)])
+
+
+class CopiesTests(Fixture):
+    """The searchable copy on the device a Note arrives at."""
+
+    def found(self, workspace, note_id):
+        client, coll = vs._ensure_collection(workspace)
+        return '\n'.join(p.payload['content'] for p in client.scroll(coll, limit=500)[0]
+                         if p.payload.get('source') == notes.source_of(note_id))
+
+    def send(self):
+        for records in sync.export(A, list(sync.manifest(A))):
+            sync.import_records(json.loads(json.dumps(records)), B)
+
+    def test_what_arrives_is_searchable_there_redacted_and_follows_each_change(self):
+        config.register_workspace(B)
+        note = notes.create(f'{TEXT} The token is {SECRET}.')
+        self.send()
+        self.keep()
+        self.assertIn('plumber', self.found(B, note['id']))
+        self.assertNotIn(SECRET, self.found(B, note['id']))
+        self.assertTrue(notes.get(note['id'], B)['searchable'])
+        note = notes.update(note['id'], revision=1, body='Order the new tiles for the bathroom floor instead.')
+        self.send()
+        self.keep()
+        self.assertIn('tiles', self.found(B, note['id']))
+        self.assertNotIn('plumber', self.found(B, note['id']))
+        notes.trash(note['id'])
+        self.send()
+        self.keep()
+        self.assertEqual(self.found(B, note['id']), '')
+        notes.restore(note['id'])
+        self.send()
+        self.keep()
+        self.assertIn('tiles', self.found(B, note['id']))
+        notes.trash(note['id'])
+        notes.remove(note['id'])
+        self.send()
+        self.assertEqual(self.found(B, note['id']), '')
+
+    def test_a_device_gives_the_one_it_came_from_time_to_write_the_title(self):
+        config.register_workspace(B)
+        note = notes.create(TEXT)
+        self.send()
+        with notes._db(B) as conn:
+            row = conn.execute('SELECT settle_at FROM notes').fetchone()
+        self.assertGreater(row['settle_at'], time.time() + sync.TITLE_ELSEWHERE_SECONDS - 60)
+        self.assertEqual(notes.get(note['id'], B)['title'], '')
+
+
+if __name__ == '__main__':
+    unittest.main()
