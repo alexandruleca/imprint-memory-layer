@@ -1423,6 +1423,17 @@ def _scroll_points(client, coll: str, flt, fields: list[str]) -> list:
             return found
 
 
+def stored_sources(sources: list[str], workspace: str | None = None) -> set[str]:
+    """Which of these sources have memories."""
+    client, coll = _ensure_collection(workspace)
+    held: set[str] = set()
+    for start in range(0, len(sources), 500):
+        batch = sources[start:start + 500]
+        only = qm.Filter(must=[qm.FieldCondition(key='source', match=qm.MatchAny(any=batch))])
+        held.update(hit.value for hit in client.facet(coll, 'source', facet_filter=only, limit=len(batch), exact=True).hits)
+    return held
+
+
 def projects_of(source: str, workspace: str | None = None) -> set[str]:
     """Every project that holds memories or a snapshot of ``source``."""
     from . import source_snapshots

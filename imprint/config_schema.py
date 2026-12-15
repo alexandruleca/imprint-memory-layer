@@ -737,6 +737,9 @@ SETTINGS: list[Setting] = [
     # where the user turned this on, both of them.
     Setting("sync.recordings", "IMPRINT_SYNC_RECORDINGS", False, bool,
             "Send meeting recordings, their audio included, to paired devices that also turned this on, and receive theirs"),
+    # Notes are the person's own words, between the person's own devices (ADR 0444).
+    Setting("sync.notes", "IMPRINT_SYNC_NOTES", True, bool,
+            "Send your Notes, their exact words included, to paired devices that also sync them, and receive theirs"),
     Setting("sync.reembed_received", "IMPRINT_SYNC_REEMBED_RECEIVED", True, bool,
             "Replace vectors received from the other embedding runtime with this device's own during upkeep"),
 

@@ -189,6 +189,9 @@ GROUPS: tuple[Group, ...] = (
     Group("devices", "Devices", "Your other computers that share this memory.", (
         Item("devices-pair", "Pair another device", "Connect two computers so both hold the same memory.",
              link="/sync/", link_label="Open Devices"),
+        Item("devices-notes", "Share notes between my devices",
+             "Notes travel word for word, passwords you wrote in them included, between devices where this is on, "
+             "on both.", key="sync.notes"),
         Item("devices-recordings", "Share recordings between my devices",
              "Recordings hold other people's voices, so they travel only between devices where you turned this on, "
              "on both.", key="sync.recordings"),

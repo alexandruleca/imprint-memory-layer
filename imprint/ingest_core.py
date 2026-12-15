@@ -15,6 +15,9 @@ from . import tagger, vectorstore as vs
 from .chunker import chunk_file
 from .config_schema import resolve
 
+# Less text than this is not worth finding, and is not stored.
+SHORTEST = 10
+
 
 def store_inline_content(
     content: str,
@@ -54,7 +57,7 @@ def store_inline_content(
         ``(chunks_stored, status)`` where status is ``"stored"``,
         ``"skipped-empty"``, or ``"error: <reason>"``.
     """
-    if not content or len(content.strip()) < 10:
+    if not content or len(content.strip()) < SHORTEST:
         return 0, "skipped-empty"
     from . import source_memory
     document = source_memory.document(content, kind='inline')

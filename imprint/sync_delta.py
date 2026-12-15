@@ -30,14 +30,15 @@ WAIT = 600
 # stopped session (ADR 0122): bounds how long a cancelled sync waits for it.
 FILTER_SLICE = 25
 DATASETS = ('memories', 'facts', 'sources', 'core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks',
-            'artifacts')
+            'artifacts', 'notes')
 # Datasets a device receives only when its handshake offers each: core
 # memories (ADR 0129), placement rules and Organize's proposals (ADR 0134),
 # the memories that wait for LLM tagging (ADR 0138), skills and personas
 # (ADR 0168), meeting recordings, offered only when sync.recordings is on
-# (ADR 0177), the workspace's Board of Tasks (ADR 0209), and its Artifacts,
-# offered while artifacts.sync is on (ADR 0408).
-EXTRAS = ('core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks', 'artifacts')
+# (ADR 0177), the workspace's Board of Tasks (ADR 0209), its Artifacts,
+# offered while artifacts.sync is on (ADR 0408), and the person's Notes,
+# offered while sync.notes is on (ADR 0444).
+EXTRAS = ('core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks', 'artifacts', 'notes')
 # Skills and personas go in streams of at most this many bytes of files.
 REGISTRY_CHUNK_BYTES = 4 * 1024 * 1024
 
@@ -61,10 +62,11 @@ def extras_offered() -> dict[str, bool]:
     tells guidelines from recorded core memories (ADR 0143). ``deletions``:
     it swaps deletions after the manifests (ADR 0176). ``fact_ends``: it can
     update the end of a fact it already holds."""
-    from . import recording_sync
+    from . import person_notes_sync, recording_sync
     from .artifacts import sync as artifact_sync
     return {**{dataset: True for dataset in EXTRAS}, 'recordings': recording_sync.enabled(),
-            'artifacts': artifact_sync.enabled(), 'core_tiers': True, 'deletions': True, 'fact_ends': True}
+            'artifacts': artifact_sync.enabled(), 'notes': person_notes_sync.enabled(),
+            'core_tiers': True, 'deletions': True, 'fact_ends': True}
 
 
 def paired_datasets() -> frozenset:
@@ -129,12 +131,13 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
                for meta in source_snapshots.shareable(source_snapshots.list_metadata(workspace), workspace)}
     # Core memories, skills and personas belong to no workspace: every
     # paired workspace carries them.
-    from . import core_memories, organize, placement_sync, recording_sync, registry, tasks
+    from . import core_memories, organize, person_notes_sync, placement_sync, recording_sync, registry, tasks
     from .artifacts import sync as artifact_sync
     return {'memories': memories, 'facts': facts, 'sources': sources, 'core': core_memories.manifest(),
             'placements': placement_sync.manifest(workspace), 'organize': organize.manifest(workspace),
             'backlog': backlog, 'registry': registry.manifest(), 'recordings': recording_sync.manifest(),
-            'tasks': tasks.sync_manifest(workspace), 'artifacts': artifact_sync.manifest(workspace)}
+            'tasks': tasks.sync_manifest(workspace), 'artifacts': artifact_sync.manifest(workspace),
+            'notes': person_notes_sync.manifest(workspace)}
 
 
 def digest(local: dict, *, fact_ends: bool = False) -> str:
@@ -235,6 +238,12 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
             records = export(workspace, keys[dataset])
             for start in range(0, len(records), CHUNK_RECORDS):
                 yield _stream(**{dataset: records[start:start + CHUNK_RECORDS]})
+
+    # Notes before their searchable copies, so a project the person picked is known first.
+    if keys.get('notes'):
+        from . import person_notes_sync
+        for records in person_notes_sync.export(workspace, keys['notes']):
+            yield _stream(notes=records)
 
     identity = config.embedding_identity()
     mids = keys.get('memories', [])
