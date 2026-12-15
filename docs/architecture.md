@@ -34,6 +34,8 @@ graph LR
         PRJ[projects.py<br/><small>manifest detection</small>]
         QUEUE[queue.py<br/><small>single-slot FIFO<br/>+ dispatcher + cancel</small>]
         API[api.py<br/><small>FastAPI dashboard</small>]
+        ART[artifacts/<br/><small>Versions as events,<br/>sync + Public links</small>]
+        AORIG[Artifact origin<br/><small>127.0.0.1:8421, sandboxed</small>]
     end
 
     subgraph "Daemon"
@@ -48,13 +50,18 @@ graph LR
         PROTO[label_prototypes.npy<br/><small>zero-shot cache</small>]
         QBIN[qdrant-bin/<br/><small>downloaded binary</small>]
         QDB[(queue.sqlite3<br/>+ queue.lock)]
+        ASTORE[artifacts/<br/><small>files by SHA-256<br/>per workspace</small>]
     end
 
     MCP --> VS --> QSRV --> QSTORE
     MCP --> KG --> SQLITE
+    MCP --> ART --> ASTORE
+    API --> ART
+    API --> AORIG --> ASTORE
+    RELAY -.->|Public link requests| API
     VS --> RED
     KG --> RED
-    RED -.opt-in.-> PF[privacy_filter.py<br/><small>ONNX, CPU or GPU</small>]
+    RED -.->|opt-in| PF[privacy_filter.py<br/><small>ONNX, CPU or GPU</small>]
     VS --> QR
     QR --> QBIN
     QR --> QSRV
@@ -71,8 +78,8 @@ graph LR
     QUEUE --> TAG
     TAG --zero-shot--> EMB
     TAG --zero-shot--> PROTO
-    TAG -.LLM opt-in.-> LLM_API[LLM API<br/><small>anthropic/openai/<br/>ollama/vllm/gemini</small>]
-    MCP -.recall.llm, local only.-> LOCAL_LLM[Local model<br/><small>MLX, llama.cpp or loopback<br/>ollama/vllm</small>]
+    TAG -.->|LLM opt-in| LLM_API[LLM API<br/><small>anthropic/openai/<br/>ollama/vllm/gemini</small>]
+    MCP -.->|recall.llm, local only| LOCAL_LLM[Local model<br/><small>MLX, llama.cpp or loopback<br/>ollama/vllm</small>]
     INGEST --> PRJ
     SERVER --> QR
 

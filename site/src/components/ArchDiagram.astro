@@ -5,6 +5,7 @@ const stores = [
   { icon: 'database', title: 'Qdrant', detail: 'vectors · local daemon on 127.0.0.1:6333' },
   { icon: 'clock', title: 'Istaryo graph', detail: 'temporal facts · SQLite per workspace' },
   { icon: 'cpu', title: 'Embeddings', detail: 'Qwen3 via llama.cpp · CPU or any GPU' },
+  { icon: 'layers', title: 'Artifacts', detail: 'versioned pages · sandboxed origin on 127.0.0.1:8421' },
 ] as const;
 
 const optIn = [
@@ -47,18 +48,20 @@ const optIn = [
           <span class="icon-tile"><img src="/logo.svg" alt="" width="22" height="22" /></span>
           <div>
             <div class="font-semibold">Istaryo MCP server</div>
-            <div class="text-sm text-[color:var(--color-text-muted)]">19 tools · hooks · chunker · tagger</div>
+            <div class="text-sm text-[color:var(--color-text-muted)]">12 core / 26 full tools · hooks · chunker · tagger</div>
           </div>
         </div>
 
         <div class="sm:hidden h-6 ml-9 w-px bg-accent-line" aria-hidden="true"></div>
-        <div class="hidden sm:grid grid-cols-3 px-[16%] h-6" aria-hidden="true">
-          <span class="justify-self-start w-px h-full bg-accent-line"></span>
+        <div class="hidden sm:grid xl:hidden grid-cols-2 gap-3 h-6" aria-hidden="true">
           <span class="justify-self-center w-px h-full bg-accent-line"></span>
-          <span class="justify-self-end w-px h-full bg-accent-line"></span>
+          <span class="justify-self-center w-px h-full bg-accent-line"></span>
+        </div>
+        <div class="hidden xl:grid grid-cols-4 gap-3 h-6" aria-hidden="true">
+          {stores.map(() => <span class="justify-self-center w-px h-full bg-accent-line"></span>)}
         </div>
 
-        <ul class="grid gap-3 sm:grid-cols-3">
+        <ul class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {stores.map((s) => (
             <li class="card !bg-[color:var(--color-surface-2)] p-4">
               <Icon name={s.icon} size={18} class="text-ink" />
