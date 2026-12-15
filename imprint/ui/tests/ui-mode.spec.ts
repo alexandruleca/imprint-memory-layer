@@ -5,7 +5,7 @@ import { base } from './ui-fixtures';
 // The simple and the advanced dashboard (ADR 0182): one set of pages shown
 // two ways, chosen by the `ui.mode` setting.
 
-const SIMPLE = ['Home', 'Search', 'Library', 'Recordings', 'About you', 'Chat', 'Echo', 'Reminders', 'Tasks', 'Skills', 'Artifacts', 'Devices', 'Settings'];
+const SIMPLE = ['Home', 'Search', 'Library', 'About you', 'Chat', 'Echo', 'Reminders', 'Recordings', 'Tasks', 'Skills', 'Artifacts', 'Devices', 'Settings'];
 const nav = (page: import('@playwright/test').Page) => page.getByRole('navigation', { name: 'Pages' });
 
 test('the simple dashboard lists the everyday pages under their plain names', async ({ page }) => {
@@ -14,9 +14,7 @@ test('the simple dashboard lists the everyday pages under their plain names', as
   await expect(nav(page).getByRole('link')).toHaveText(SIMPLE);
   await expect(nav(page).getByRole('link', { name: 'Search' })).toHaveAttribute('aria-current', 'page');
   // Its groups are the five umbrellas, as headings, not buttons that fold.
-  for (const umbrella of ['Imprint', 'Echo', 'Forge', 'Mesh', 'Core']) {
-    await expect(nav(page).getByText(umbrella, { exact: true }).first()).toBeVisible();
-  }
+  await expect(nav(page).locator('p[id$="-title"]')).toHaveText(['Imprint', 'Echo', 'Forge', 'Mesh', 'Core']);
   await expect(nav(page).getByRole('button')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Dashboard: Simple' })).toBeVisible();
 });
