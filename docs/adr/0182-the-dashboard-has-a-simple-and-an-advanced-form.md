@@ -5,7 +5,9 @@ description: One dashboard is shown two ways, chosen per device by the ui.mode s
 
 - Status: Amended
 - Date: 2026-11-11
-- Amended by: [ADR 0217](0217-the-simple-dashboard-lists-the-board-as-tasks.md) — the simple dashboard's page list (Tasks is a twelfth page)
+- Amended by:
+  - [ADR 0217](0217-the-simple-dashboard-lists-the-board-as-tasks.md) — the simple dashboard's page list (Tasks is a twelfth page)
+  - [ADR 0441](0441-the-dashboard-navigates-by-a-top-row-of-tabs-with-no-sidebar.md) — the simple dashboard's page list: it is grouped by tab, and Voice keeps its name there instead of Echo
 - Related: [ADR 0183](0183-each-page-has-a-short-tutorial-that-can-be-skipped.md) (tutorials), [ADR 0154](0154-the-dashboard-and-desktop-app-follow-a-light-dark-or-system-theme.md) (the theme, a per-browser choice), [ADR 0130](0130-reorganization-is-proposed-by-a-background-job-and-reviewed.md) and [ADR 0143](0143-agents-receive-generalised-guidelines-core-memories-are-kept-as-records.md) (the decisions Home's inbox makes), [ADR 0089](0089-one-progress-record-for-the-running-job.md) (the running job on every page), [dashboard](../dashboard.md#simple-and-advanced), [configuration](../configuration.md)
 
 ## Context
