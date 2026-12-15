@@ -3,7 +3,7 @@ title: ADR 0432 — The relay and Public links move to quentistaryo.com
 description: The public relay's sync host and Public links move under quentistaryo.com, the relay keeps its own names out of share handling, saved pairings and share tokens read the old relay hosts as the new one, the old hosts are cut once the owner's devices run v0.76.0, and the share domain's Public Suffix List entry waits until the list's registration and user requirements hold.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-14
 - Amends:
   - [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) — the share host: `quentistaryo.com`, with the public relay's sync host under it, without a Public Suffix List entry until the list's requirements hold
@@ -30,14 +30,14 @@ What the move has to work with:
 
 ## Decision
 
-Decided by Alex on 2026-12-14, except the sync host's name.
+Decided by Alex on 2026-12-14, and the sync host's name on 2026-12-15.
 
 ### The hosts
 
 - **Sync host:** `sync.quentistaryo.com`, the default relay host.
 - **Share host:** `quentistaryo.com`. The relay runs with `--public-links quentistaryo.com`, Public links are served at `<id>.quentistaryo.com`, and the apex shows the relay's own page, rebranded.
 
-The sync host's name is still open between `sync.quentistaryo.com` and `sync.istaryo.com`, which would keep the separation of [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md); this record names the first until Alex chooses.
+Alex kept `sync.quentistaryo.com` on 2026-12-15, over `sync.istaryo.com` (see Rejected alternatives).
 The rest of this record calls these the sync host and the share host.
 `quentistaryo.com` is the relay and share domain, not a product.
 It is proxied by Cloudflare with SSL Full, and Traefik serves its own certificate for it on the sys.cloud node, as for `thesoulguard.com`.
@@ -78,6 +78,8 @@ It is proxied by Cloudflare with SSL Full, and Traefik serves its own certificat
 ## Rejected alternatives
 
 - **Submit `quentistaryo.com` to the Public Suffix List now.** The list declines private-section domains registered for less than 2 years beyond the request and projects with fewer than thousands of users ([guidelines](https://github.com/publicsuffix/list/wiki/Guidelines)); the domain has one year and one user.
+- **`sync.istaryo.com` as the sync host.** It would keep sync off the share domain, as [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) had it, so a blocklist entry or suspension of `quentistaryo.com` would not reach sync.
+  Alex kept `sync.quentistaryo.com` on 2026-12-15: v0.76.0 ships it as the default relay host, the relay has answered on it since 2026-12-14 (`/health` reported `status` ok on 2026-12-15), and the invalidation condition below moves sync apart if the share domain is ever flagged.
 - **A grace period before cutting the old hosts.** Alex is the only user of the public relay and its share domain, so once his devices run v0.76.0 nothing else depends on the old hosts.
 
 ## Consequences
