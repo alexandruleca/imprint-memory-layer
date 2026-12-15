@@ -14,7 +14,7 @@ From [go.mod](go.mod):
 
 ## Python Dependencies
 
-Split across [requirements/base.txt](requirements/base.txt), the CPU build of ONNX Runtime in [requirements/cpu.txt](requirements/cpu.txt), and llama.cpp's binding from [requirements/llm.txt](requirements/llm.txt) or its GPU build [requirements/llm-gpu.txt](requirements/llm-gpu.txt), chosen by the install profile. Every installation has all three:
+Split across [requirements/base.txt](requirements/base.txt), the CPU build of ONNX Runtime in [requirements/cpu.txt](requirements/cpu.txt), and one model runtime that depends on the platform. Windows and Linux get llama.cpp's binding from [requirements/llm.txt](requirements/llm.txt) or its GPU build [requirements/llm-gpu.txt](requirements/llm-gpu.txt), chosen by the install profile. Apple Silicon gets MLX from [requirements/mlx.txt](requirements/mlx.txt) instead, and setup removes llama.cpp's binding there ([ADR 0404](docs/adr/0404-apple-silicon-models-run-on-mlx.md)). Every installation has base, cpu and one model runtime; each `.txt` file's `.lock.txt` beside it pins the versions installed:
 
 | Package | License | Profile | Source |
 |---|---|---|---|
@@ -32,7 +32,11 @@ Split across [requirements/base.txt](requirements/base.txt), the CPU build of ON
 | `pypdfium2` | Apache 2.0 / BSD-3-Clause, bundled PDFium and third-party notices in wheel | base | https://github.com/pypdfium2-team/pypdfium2 |
 | `pytesseract` | Apache 2.0 | base (custom language compatibility) | https://github.com/madmaze/pytesseract |
 | `spake2` | MIT | base | https://github.com/warner/python-spake2 |
-| `llama-cpp-python` | MIT | llm or llm-gpu | https://github.com/abetlen/llama-cpp-python |
+| `llama-cpp-python` | MIT | llm or llm-gpu (Windows, Linux) | https://github.com/abetlen/llama-cpp-python |
+| `mlx` | MIT | mlx (Apple Silicon) | https://github.com/ml-explore/mlx |
+| `mlx-lm` | MIT | mlx (Apple Silicon) | https://github.com/ml-explore/mlx-lm |
+| `mlx-audio` | MIT | mlx (Apple Silicon) | https://github.com/Blaizzy/mlx-audio |
+| `llguidance` | MIT | mlx (Apple Silicon) | https://github.com/guidance-ai/llguidance |
 | `kreuzberg` | **ELv2** (not OSI open-source) | opt-in (`ingest.use_kreuzberg=true`) | https://pypi.org/project/kreuzberg/ |
 
 **Kreuzberg is not Apache/MIT.** Kreuzberg is published under the [Elastic License 2.0 (ELv2)](https://www.elastic.co/licensing/elastic-license). ELv2 permits internal and self-hosted use but **prohibits offering kreuzberg's functionality as a hosted/SaaS service** to third parties. Review the full ELv2 terms before enabling `ingest.use_kreuzberg=true` in a multi-tenant deployment. Imprint does not install kreuzberg by default — the user installs it explicitly with `pip install kreuzberg[all]` and opts in via config.

@@ -78,7 +78,7 @@ A session the Dispatcher starts ([ADR 0220](docs/adr/0220-a-dispatcher-starts-ag
 
 The project is licensed under the [Apache License 2.0](LICENSE). This section is a summary only; the **LICENSE** file controls. Contributions submitted as pull requests are normally understood to be offered under the same license in line with GitHub’s terms for user-supplied content—if you need an exception, coordinate with maintainers **before** opening the PR.
 
-The default embedding model has **separate** upstream terms (Gemma); see the [License](README.md#license) section in the README. Do not commit model weights.
+The default embedding model, Qwen3-Embedding-0.6B, has its own upstream terms (Apache-2.0); see the [License](README.md#license) section in the README. Do not commit model weights.
 
 ## Getting help
 

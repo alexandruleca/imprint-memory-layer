@@ -2,7 +2,7 @@
 
 Istaryo is the product: the app, the dashboard, the CLI and the MCP server.
 **Istaryo Imprint** is its local memory engine for Claude Code and the other connected clients.
-The local Qdrant daemon stores Qwen3-Embedding-0.6B GGUF vectors computed by llama.cpp, with verifiable source spans and structured tag payloads.
+The local Qdrant daemon stores Qwen3-Embedding-0.6B vectors, with verifiable source spans and structured tag payloads.
 The command is `istaryo`; `imprint` stays as a permanent alias of the same binary.
 
 ## Working agreement
@@ -54,7 +54,7 @@ Store cross-project findings with `type: "pattern"`.
   It requires the key in `data/qdrant.key`; make clients with `qdrant_runner.client()` ([ADR 0345](docs/adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md)).
   See [vector storage and daemon startup](docs/architecture.md#concurrency-auto-spawned-local-server).
 
-- **Embeddings** use Qwen3-Embedding-0.6B on llama.cpp via [`embeddings.py`](imprint/embeddings.py).
+- **Embeddings** use Qwen3-Embedding-0.6B via [`embeddings.py`](imprint/embeddings.py): on Apple Silicon, MLX runs the Safetensors checkpoint ([`mlx_runtime.py`](imprint/mlx_runtime.py), [ADR 0404](docs/adr/0404-apple-silicon-models-run-on-mlx.md)); on Windows and Linux, llama.cpp runs Qwen's Q8_0 GGUF.
   Read [the embedding profile and rebuild instructions](docs/embeddings.md) before reindexing.
 
 - **Chunker** preserves contiguous source spans in [`chunker.py`](imprint/chunker.py).
