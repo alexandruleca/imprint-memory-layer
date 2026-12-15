@@ -175,7 +175,9 @@ class EmbeddingLoadTests(PlatformCase):
                 patch('imprint.mlx_runtime.enabled', return_value=False), \
                 patch.object(embeddings, '_model_file', return_value=Path('model.gguf')), \
                 patch('imprint.downloads.verify_once'), \
+                patch.object(embeddings, '_pooling', return_value=0), \
                 patch('imprint.llama_runtime.load', return_value=(model, False)):
+            # _pooling imports llama_cpp, which Apple Silicon installs leave out (they embed on MLX).
             embeddings._load()
         self.assertEqual(platform_profile.accelerator(), 'CPU')
 
