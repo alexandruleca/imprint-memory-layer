@@ -40,7 +40,8 @@ def reference_fuse(query, semantic, lexical):
     for mid, row in candidates.items():
         ranks = [rank[mid] for rank in (semantic_rank, lexical_rank, phrase_rank) if mid in rank]
         row['retrieval_score'] = sum(1 / (60 + rank) for rank in ranks)
-        row['match_type'] = 'hybrid' if mid in semantic_rank and mid in lexical_rank else ('lexical' if mid in lexical_rank else 'semantic')
+        row['match_type'] = ('hybrid' if mid in semantic_rank and mid in lexical_rank
+                             else 'semantic' if mid in semantic_rank else 'lexical')
         row['lexical_score'] = round(reference_lexical_score(query, row), 4)
     return sorted(candidates.values(), key=lambda row: (-row['retrieval_score'], -row['lexical_score'], -row.get('similarity', 0), row['id']))
 
@@ -95,8 +96,12 @@ class FusionEquivalenceTests(unittest.TestCase):
                   for query in ('amount_minor rounding', 'integer cents', 'report integer cents')}
         self.assertEqual(ranked['amount_minor rounding']['ident'], 'lexical')
         self.assertEqual(ranked['integer cents']['phrase'], 'lexical')
-        # Every plain word present, the phrase absent: under the floor, ranked by meaning alone.
-        self.assertEqual(ranked['report integer cents']['words'], 'semantic')
+        # Every plain word present, the phrase absent: under the floor it takes no
+        # lexical rank. Here no semantic list ranks it either, so it keeps the label
+        # of the channel that found it rather than claiming a match by meaning.
+        self.assertEqual(ranked['report integer cents']['words'], 'lexical')
+        with_meaning = {r['id']: r['match_type'] for r in retrieval.fuse('report integer cents', [rows[2]], rows)}
+        self.assertEqual(with_meaning['words'], 'semantic')  # a semantic rank labels it by meaning
         self.assertLess(retrieval.lexical_score('report integer cents', rows[2]), retrieval.LEXICAL_RANK_MIN)
 
 

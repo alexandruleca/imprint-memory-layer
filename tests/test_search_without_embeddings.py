@@ -67,6 +67,33 @@ class SearchWithoutEmbeddingsTests(unittest.TestCase):
         self.assertNotIn('sk-proj-AbCdEf', note)
         self.assertIn('[REDACTED:', note)
 
+    def test_no_result_is_labelled_semantic_or_hybrid_without_a_query_vector(self):
+        # Rows the lexical channel found below ADR 0363's floor have no rank in any
+        # list; they were labelled semantic, with similarity 0, as if meaning had
+        # matched them (T-0c71w).
+        from imprint.cli_viz import search_nodes
+        for query in ('auth session', 'rotate_refresh_token launch'):
+            with self.subTest(query=query):
+                notes = []
+                with self.failing():
+                    rows = vs.search(query, workspace='default', notes=notes)
+                    dashboard = search_nodes(query, workspace='default')
+                for found in (rows, dashboard['nodes']):
+                    self.assertTrue(found)
+                    self.assertEqual({row['match_type'] for row in found}, {'lexical'})
+                self.assertEqual(len(notes), 1)
+                self.assertEqual(len(dashboard['notes']), 1)
+        with self.failing():
+            rows = vs.search('rotate_refresh_token launch', workspace='default', notes=[])
+        ranked = {row['id'] for row in rows if row['retrieval_score'] > 0}
+        self.assertEqual(ranked, self.matching)  # the identifier's hits keep their lexical rank
+
+    def test_the_note_shows_once_when_no_result_qualifies(self):
+        with self.failing():
+            text = server.search('auth session')
+        self.assertEqual(text.count('Semantic channel unavailable'), 1)
+        self.assertNotIn('id:', text)
+
     def test_a_credential_crossing_the_notes_length_limit_is_redacted_whole(self):
         key = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'
         error = RuntimeError('x' * 170 + ' token=' + key)  # the key starts at 177 and crosses 200

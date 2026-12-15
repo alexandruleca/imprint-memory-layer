@@ -79,6 +79,9 @@ def fuse(query: str, semantic: list[dict], lexical: list[dict]) -> list[dict]:
     for mid, row in candidates.items():
         ranks = [rank[mid] for rank in (semantic_rank, lexical_rank, phrase_rank) if mid in rank]
         row['retrieval_score'] = sum(1 / (60 + rank) for rank in ranks)
-        row['match_type'] = 'hybrid' if mid in semantic_rank and mid in lexical_rank else ('lexical' if mid in lexical_rank else 'semantic')
+        # A row only the lexical channel found keeps that label even below the
+        # floor: without a semantic rank, nothing scored it by meaning (ADR 0356).
+        row['match_type'] = ('hybrid' if mid in semantic_rank and mid in lexical_rank
+                             else 'semantic' if mid in semantic_rank else 'lexical')
         row['lexical_score'] = round(scored[mid][0], 4)
     return sorted(candidates.values(), key=lambda row: (-row['retrieval_score'], -row['lexical_score'], -row.get('similarity', 0), row['id']))
