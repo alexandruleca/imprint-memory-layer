@@ -737,6 +737,8 @@ SETTINGS: list[Setting] = [
     # where the user turned this on, both of them.
     Setting("sync.recordings", "IMPRINT_SYNC_RECORDINGS", False, bool,
             "Send meeting recordings, their audio included, to paired devices that also turned this on, and receive theirs"),
+    Setting("sync.reembed_received", "IMPRINT_SYNC_REEMBED_RECEIVED", True, bool,
+            "Replace vectors received from the other embedding runtime with this device's own during upkeep"),
 
     # ── Artifacts (ADR 0408) ──────────────────────────────────
     # A Workspace's Artifacts reach every paired device that syncs it; one

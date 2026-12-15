@@ -590,7 +590,8 @@ async def _join(ws, room_id: str, pin: str, identity: dict, wait: float | None =
 # ── Data streaming (sync, not async — called from thread) ────────
 
 MEMORY_FIELDS = ["_mid", "content", "project", "type", "tags", "source",
-                 "chunk_index", "source_mtime", "timestamp", "llm_tagged", "tagged_at", "tag_pending"]
+                 "chunk_index", "source_mtime", "timestamp", "llm_tagged", "tagged_at", "tag_pending",
+                 "vector_identity"]
 
 
 def memory_record(pl: dict, identity: str) -> dict:
@@ -606,7 +607,7 @@ def memory_record(pl: dict, identity: str) -> dict:
         "chunk_index": pl.get("chunk_index", 0),
         "source_mtime": pl.get("source_mtime", 0),
         "timestamp": pl.get("timestamp", 0),
-        "embedding_identity": identity,
+        "embedding_identity": pl.get("vector_identity") or identity,
         **{key: pl[key] for key in TRANSFER_FIELDS if key in pl},
         # The classification and when it was set (ADR 0051); absent
         # until a memory is tagged after creation.
@@ -723,7 +724,8 @@ def process_import_buffer(
     ``on_progress`` is called after each stored batch; an exception it raises
     stops the import there. A memory made with this device's embedding
     profile must carry its vector (every release that streams memories
-    sends them); one made with another profile is embedded here (ADR 0421).
+    sends them). Other profiles may omit it and let this device embed
+    the memory (ADRs 0421, 0437).
     """
     from . import vectorstore as vs
 

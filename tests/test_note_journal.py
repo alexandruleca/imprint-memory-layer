@@ -75,6 +75,20 @@ class NoteJournalTests(indexing.StorageTests):
         present = {pl['_mid'] for pl in vs._scroll_all(['_mid', 'content'])}
         self.assertEqual(present, set(mids))
 
+    def test_restoring_a_provisional_note_gives_it_a_local_vector(self):
+        with patch.object(config, 'sibling_identity', return_value='sibling'):
+            vs.store_batch_precomputed([{'content': 'Travel notes', 'embedding_identity': 'sibling',
+                                         'vector': [0., 1., 0.]}])
+        row, = note_journal.all_payloads()
+        client, coll = vs._ensure_collection()
+        client.delete(coll, [vs._point_uuid(row['mid'])], wait=True)
+        with patch('imprint.queue_lock.acquire', return_value=3), patch('imprint.queue_lock.release'):
+            self.assertEqual(cli_restore.restore_notes(apply=True)['restored'], 1)
+        restored, = vs._scroll_all(True, with_vectors=True)
+        self.assertEqual(restored['_vector'], [1., 0., 0.])
+        self.assertNotIn('vector_identity', restored)
+        self.assertNotIn('vector_provisional', restored)
+
     def test_restore_skips_a_different_embedding_identity(self):
         mid = vs.store('Kept under another identity.', project='p')
         with note_journal._writing('default') as conn:

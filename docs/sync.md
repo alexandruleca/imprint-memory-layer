@@ -136,7 +136,9 @@ Every instance must read the same share tokens and block list, since each checks
 
 **What transfers** (from the selected workspace only):
 
-- Qdrant points — content, metadata **and the stored vector**, streamed in batches. Each record carries the sender's `embedding_identity`. The importer keeps the vector only when that identity is its own. A new memory from a device on another embedding profile, such as an Apple Silicon device on MLX, is embedded on arrival from its content (see [embedding profile compatibility](#embedding-profile-compatibility)). Imports dedup by the record's logical ID.
+- Qdrant points — content, metadata **and the stored vector**, streamed in batches.
+  Each record carries the `embedding_identity` of the runtime that made its vector, even when another device forwards it.
+  The importer checks [embedding profile compatibility](#embedding-profile-compatibility) and deduplicates by logical ID.
 - Tags follow the latest retag. A memory the receiver already has keeps its content and vector, but takes the sender's tags, type and LLM-tagged flag when they were set more recently (`tagged_at`, stamped by `istaryo retag` and background LLM tagging). So a memory created on one machine and retagged on the other gets the new tags on both. Ties keep the local tags. A retag always stamps past the tags it replaced, so the order holds even when the devices' clocks disagree. Memories retagged before this existed carry no stamp and stay as they are until their next retag ([ADR 0051](adr/0051-synced-tags-follow-the-latest-retag.md)).
 - Complete redacted source snapshots and character-span manifests, as bounded compressed checksummed frames after the point batches. Only complete validated transfers publish. Newer source update times win for heads; points still merge without deletions. Purge exclusions and project placement apply: a source a purge excluded is neither offered nor sent, even while an interrupted purge has left its snapshot here. Snapshot bundles include `source-snapshots.jsonl`. See [source memory](source-memory.md) for version compatibility and clock-skew limits.
 - Knowledge graph facts are streamed in batches and deduplicated by `(subject, predicate, object, valid_from)`. An open copy cannot reopen an ended fact. Capable paired devices propagate the latest end time. A pair with an older release exchanges missing facts by key until both devices support updating end times ([ADR 0350](adr/0350-fact-ends-sync-between-capable-peers.md)).
@@ -209,9 +211,9 @@ runs the filter on a GPU and marks what it sent (see
 [secret redaction](#secret-redaction)). A device storing a chunk
 says so every 30 seconds, which counts as progress, and both devices show
 *storing* meanwhile ([ADR 0120](adr/0120-a-device-storing-a-chunk-says-so.md)).
-No embedding call is required. Turning off the app,
-network outages or an unavailable relay delay sync. `watch` is a foreground
-service command; pairing does not silently install a system startup service.
+Whether the receiver needs to embed a memory depends on [embedding profile compatibility](#embedding-profile-compatibility) and redaction.
+Turning off the app, network outages or an unavailable relay delay sync.
+`watch` runs in the foreground and pairing installs no startup service.
 
 **Sync → Paired devices** shows the relay, local/remote workspace, direction,
 last completed sync with what it received and sent, when the devices last found
@@ -489,13 +491,36 @@ Opens the Istaryo dashboard (FastAPI + Next.js) with memory browsing, search, st
 
 ## Embedding profile compatibility
 
-Stream records carry `embedding_identity`. A receiver keeps a sent vector only when its own identity is the same. A memory with another identity or none is embedded on the receiver from its redacted content, under the same ID, so a collection never mixes encodings. An Apple Silicon device on MLX and Linux or Windows devices on llama.cpp therefore sync both ways, as do devices on releases with different default models ([ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md), [ADR 0404](adr/0404-apple-silicon-models-run-on-mlx.md)). A first sync between such devices embeds everything the receiver lacks, which takes a while on a CPU-only device. A memory the receiver already holds only takes newer tags. A vector that claims the receiver's identity but has the wrong dimension or non-finite values fails the chunk before anything is stored ([ADR 0421](adr/0421-paired-devices-on-different-embedding-profiles-re-embed-what-they-receive.md)). Snapshot manifests also carry identity and are checked before recovery: a snapshot restores vectors as they are, so it needs the same profile. Workspace migration retains vectors and therefore requires compatible collections; it is not a model conversion. Raw text/source reingestion is the rebuild path. Identity is a compatibility check, not proof of peer trust.
+For a new memory, the receiver checks the vector's `embedding_identity` against its own.
+A matching vector must have the configured dimension and finite values or the whole chunk fails before any write.
+By default the receiver embeds memories with a different or missing identity from their redacted content ([ADR 0421](adr/0421-paired-devices-on-different-embedding-profiles-re-embed-what-they-receive.md)).
+A memory already held keeps its vector and takes only newer tags.
+
+One exception holds for the shipped MLX Safetensors and llama.cpp Q8_0 GGUF checkpoints of Qwen3-Embedding-0.6B ([ADR 0437](adr/0437-synced-memories-of-the-other-embedding-runtime-keep-their-vector-until-upkeep-re-embeds-them.md)).
+When dimensions, token cap, pooling and query instruction match, the receiver stores a usable vector from the other runtime and searches it at once.
+It marks that vector **provisional** until upkeep replaces it with a local embedding.
+A missing or unusable vector from that runtime still triggers embedding on arrival, as does any change to the text during redaction.
+
+Full and paired sync forward a provisional vector under its original identity.
+For example, when a Linux device forwards a Mac's MLX vector to another Mac, the second Mac keeps it as its own.
+The provisional flag stays on the forwarding device.
+Set `sync.reembed_received=false` to keep using received vectors on this device.
+The default is `true`, and turning it back on lets upkeep catch up.
+While both runtimes' vectors are in the collection, search rankings may differ.
+
+Snapshot recovery and workspace migration retain stored vectors and require compatible collection profiles.
+Reingest the source text to rebuild for a different model.
+An embedding identity checks compatibility and cannot authenticate a peer.
 
 Precomputed imports preserve a supplied logical ID only when it matches the content/project/source identity, with or without the supplied chunk position. This keeps a manually stored note distinct from an indexed chunk at position zero and prevents sync from duplicating a note under a recalculated chunk ID. Conflicting IDs fail before upsert.
 
 ## Secret redaction
 
-A receiving device redacts every memory and fact it imports with its own rules and settings, whatever the sending device did, except that its Privacy Filter trusts a sender's mark (below) ([secret redaction](redaction.md), [ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md)). This also covers peers on releases from before redaction existed. The sender's logical ID is validated against the content as sent, as above. A record that redaction changes is then stored under the ID of its redacted content, and embedded again from the redacted text instead of keeping the sender's vector. Records it leaves unchanged keep their ID and vector.
+A receiving device applies its own redaction rules to every memory and fact it imports ([secret redaction](redaction.md), [ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md)).
+This also covers peers on releases from before redaction existed.
+The receiver validates the logical ID against the content as sent.
+If redaction changes a memory, the receiver computes a new ID and a fresh embedding from the redacted content.
+Otherwise the memory keeps its ID and the [embedding profile rules](#embedding-profile-compatibility) determine whether it keeps the vector.
 
 When the sending device has `redact.privacy_filter` on and its filter runs on a GPU, it runs its redaction, rules and Privacy Filter, over the memories it sends, in full and paired syncs alike, and marks each one the redaction leaves unchanged with the filter it applied: the model's revision and file. A receiver whose filter is on and is that same filter skips the model for a marked memory; it still applies its rules and keeps the most redacted version, as below. An unmarked memory, or one marked with another filter, is filtered on arrival as before. A memory the sender's redaction would change is sent as stored and unmarked, so its ID and vector stay those of its stored content and the receiver redacts, relabels and embeds it again. A device whose filter runs on the CPU marks nothing: the faster side does the work ([ADR 0122](adr/0122-the-sending-device-filters-on-its-gpu.md)). The mark is trusted only because it arrives from a paired device of the same owner over the authenticated, encrypted sync channel. A device on an older release ignores the mark and filters everything; an older sender sends none.
 

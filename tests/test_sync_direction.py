@@ -207,8 +207,68 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
         self.addCleanup(os.unlink, buffer.name)
         return sync_ws.process_import_buffer(buffer.name, workspace)
 
+    def test_a_mac_vector_is_searchable_and_forwarded_to_another_mac_without_embedding(self):
+        from imprint import mlx_runtime, model_profiles, sync_delta
+
+        self.addCleanup(kg._close_all)
+        config.register_workspace('mac')
+        self.enterContext(patch.object(config, 'POOLING', 'auto'))
+        text = 'Meeting notes from the laptop'
+        vector = [0., 1., 0.]
+        with patch.object(mlx_runtime, 'enabled', return_value=False), patch.multiple(
+                config, MODEL_NAME=model_profiles.EMBEDDING_REPO, MODEL_REVISION=model_profiles.EMBEDDING_REVISION,
+                MODEL_FILE=model_profiles.EMBEDDING_FILE):
+            mlx = config.sibling_identity()
+            sent = [{'content': text, 'vector': vector, 'embedding_identity': mlx}]
+            buffer = self.receive(sent)
+            self.assertEqual(self.receive(sent, delta=True), buffer)
+            with patch('imprint.embeddings.embed_documents_batch') as embed:
+                self.assertEqual(self.import_buffer(buffer)['memories']['inserted'], 1)
+                embed.assert_not_called()
+            with patch('imprint.embeddings.embed_query', return_value=vector):
+                hit, = vs.search('minutes', mode='semantic')
+            self.assertEqual((hit['content'], hit['similarity']), (text, 1.0))
+            self.assertIs(hit['vector_provisional'], True)
+            self.assertEqual(hit['vector_identity'], mlx)
+
+            full = sync_ws.stream_export_lines('default')
+            delta, = sync_delta.export_chunks('default', {'memories': [hit['id']]})
+            for lines in (full, delta):
+                record, = json.loads(lines[1])['records']
+                self.assertEqual((record['embedding_identity'], record['vector']), (mlx, vector))
+                self.assertNotIn('vector_provisional', record)
+                self.assertNotIn('vector_identity', record)
+
+        with patch.object(mlx_runtime, 'enabled', return_value=True), patch.multiple(
+                config, MODEL_NAME=mlx_runtime.EMBEDDING[0], MODEL_REVISION=mlx_runtime.EMBEDDING[1],
+                MODEL_FILE=''), patch('imprint.embeddings.embed_documents_batch') as embed:
+            self.assertEqual(config.embedding_identity(), mlx)
+            self.assertEqual(self.import_buffer('\n'.join(delta), 'mac')['memories']['inserted'], 1)
+            embed.assert_not_called()
+            stored, = vs.retrieve_payloads([hit['id']], True, 'mac', with_vectors=True)
+            self.assertEqual(stored['_vector'], vector)
+            self.assertNotIn('vector_identity', stored)
+            self.assertNotIn('vector_provisional', stored)
+
+    def test_missing_or_unusable_sibling_vectors_and_other_profiles_are_embedded_here(self):
+        self.addCleanup(kg._close_all)
+        sent = [{'content': 'missing', 'embedding_identity': 'sibling'},
+                {'content': 'short', 'embedding_identity': 'sibling', 'vector': [1.]},
+                {'content': 'nonfinite', 'embedding_identity': 'sibling', 'vector': [0., float('inf'), 0.]},
+                {'content': 'unrelated', 'embedding_identity': 'custom', 'vector': [0., 1., 0.]},
+                # A sender caught between relabel and marker delete: its vector
+                # may already be the sender's own, whatever runtime it was.
+                {'content': 'mid re-embed', 'embedding_identity': vs.REEMBEDDING, 'vector': [0., 1., 0.]}]
+        with patch.object(config, 'sibling_identity', return_value='sibling'), \
+                patch('imprint.embeddings.embed_documents_batch', return_value=[[1., 0., 0.]] * 5) as embed:
+            self.assertEqual(self.import_buffer(self.receive(sent, delta=True))['memories']['inserted'], 5)
+        embed.assert_called_once_with([record['content'] for record in sent])
+        for stored in vs._scroll_all(True, with_vectors=True):
+            self.assertEqual(stored['_vector'], [1., 0., 0.])
+            self.assertNotIn('vector_identity', stored)
+            self.assertNotIn('vector_provisional', stored)
+
     def test_memories_from_another_embedding_profile_are_stored_and_the_sync_goes_on(self):
-        # A llama.cpp device receiving from an Apple Silicon device on MLX (ADR 0421).
         self.prepare()
         sent = [{'content': 'decided on the Mac', 'project': 'shared', 'source': 'manual', 'chunk_index': 0,
                  'vector': [0.25] * 1024, 'embedding_identity': 'mlx-profile'},

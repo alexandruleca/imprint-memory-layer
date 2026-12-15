@@ -8,8 +8,10 @@ Collection schema:
   - payload: {content, project, type, tags, source, chunk_index, source_mtime,
               timestamp}
     where tags = {lang, layer, kind, domain: [...], topics: [...]}
+    and only provisional points carry vector_identity and vector_provisional
   - payload indexes on project, type, source, source_mtime, timestamp,
-    tags.lang, tags.domain (keyword list), tags.topics (keyword list)
+    tags.lang, tags.domain (keyword list), tags.topics (keyword list),
+    tag_pending and vector_provisional (bool)
 
 Public API (kept stable for callers):
   store, store_batch, search, delete, delete_by_source, get_source_mtimes,
@@ -227,6 +229,7 @@ def _ensure_collection(workspace: str | None = None) -> tuple[QdrantClient, str]
         ("timestamp", qm.PayloadSchemaType.FLOAT),
         # The background tagging backlog (ADR 0067): counted and scanned by it.
         ("tag_pending", qm.PayloadSchemaType.BOOL),
+        ("vector_provisional", qm.PayloadSchemaType.BOOL),
     ]:
         try:
             client.create_payload_index(
@@ -607,23 +610,29 @@ def _point_size_estimate(p: qm.PointStruct) -> int:
     return content_bytes + vec_bytes + meta_bytes
 
 
-def _upsert_chunked(client, coll: str, points: list) -> None:
+def _upsert_chunked(client, coll: str, points: list, workspace: str) -> None:
     """Upsert points in size-bounded sub-batches so we stay under Qdrant's
     32 MB per-request payload limit."""
-    if not points:
-        return
+    def flush(batch):
+        client.upsert(collection_name=coll, points=batch, wait=True)
+        # A later batch or journal write can fail. Schedule each successful
+        # import here, including copies into another workspace.
+        if any((point.payload or {}).get("vector_provisional") for point in batch):
+            from . import upkeep
+            upkeep.received_provisional(workspace)
+
     batch: list = []
     size = 0
     for p in points:
         est = _point_size_estimate(p)
         if batch and (size + est) > _MAX_UPSERT_BYTES:
-            client.upsert(collection_name=coll, points=batch, wait=True)
+            flush(batch)
             batch = []
             size = 0
         batch.append(p)
         size += est
     if batch:
-        client.upsert(collection_name=coll, points=batch, wait=True)
+        flush(batch)
 
 
 def _persist_points(client, coll, points, workspace):
@@ -631,8 +640,49 @@ def _persist_points(client, coll, points, workspace):
     from .workspace_policy import write_guard
     payloads = [point.payload or {} for point in points]
     with write_guard(payloads, workspace):
-        _upsert_chunked(client, coll, points)
+        _upsert_chunked(client, coll, points, workspace)
         note_journal.upsert(payloads, workspace)
+
+
+PROVISIONAL_FIELDS = ["vector_provisional", "vector_identity"]
+
+
+def provisional_filter() -> qm.Filter:
+    return qm.Filter(must=[qm.FieldCondition(key="vector_provisional", match=qm.MatchValue(value=True))])
+
+
+def local_vector_payload(payload: dict) -> dict:
+    """A copied payload whose vector has been recomputed here."""
+    return {key: value for key, value in payload.items() if key not in PROVISIONAL_FIELDS}
+
+
+# The vector_identity of a point whose vector is being replaced: no device
+# has it, so sync forwards such a point as unknown and the receiver embeds it
+# (ADR 0437). The vector and the markers are two writes; between them, or
+# after a failed one, the point names neither runtime.
+REEMBEDDING = "re-embedding"
+
+
+def reembed_points(client, coll: str, points: list) -> None:
+    """Replace vectors in place, clearing provenance only after Qdrant confirms the write."""
+    vectors = embeddings.embed_documents_batch([point.payload["content"] for point in points])
+    marked = [point.id for point in points if any(key in point.payload for key in PROVISIONAL_FIELDS)]
+    if marked:
+        result = client.set_payload(coll, {"vector_identity": REEMBEDDING}, marked, wait=True,
+                                    ordering=qm.WriteOrdering.STRONG)
+        if result.status != qm.UpdateStatus.COMPLETED:
+            raise RuntimeError(f"Qdrant did not finish marking vectors for {coll}: {result.status}")
+    result = client.update_vectors(
+        coll, [qm.PointVectors(id=point.id, vector={config.QDRANT_VECTOR_NAME: vector})
+               for point, vector in zip(points, vectors, strict=True)],
+        wait=True, ordering=qm.WriteOrdering.STRONG,
+    )
+    if result.status != qm.UpdateStatus.COMPLETED:
+        raise RuntimeError(f"Qdrant did not finish writing vectors for {coll}: {result.status}")
+    if marked:
+        result = client.delete_payload(coll, PROVISIONAL_FIELDS, marked, wait=True, ordering=qm.WriteOrdering.STRONG)
+        if result.status != qm.UpdateStatus.COMPLETED:
+            raise RuntimeError(f"Qdrant did not finish clearing vector markers for {coll}: {result.status}")
 
 
 def store_batch(records: list[dict], workspace: str | None = None, *, force: bool = False, imported: bool = False) -> tuple[int, int]:
@@ -969,10 +1019,9 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
                   llm_tagged?, tagged_at?}.
     A record this workspace already has updates only its classification, and
     only when its ``tagged_at`` is newer (ADR 0051).
-    A received vector is kept only when the record's ``embedding_identity`` is
-    this device's: a record made with another embedding profile (an Apple
-    Silicon device on MLX, another model) or with none is embedded here from
-    its content under the same ID, and its vector may be absent (ADR 0421).
+    Keep this device's vectors and provisionally keep usable vectors from
+    the other shipped runtime. Embed everything else here from its content
+    under the same ID (ADRs 0421, 0437).
     Content is redacted here as in every write, whatever the sender did: a
     record it changes takes the ID of its redacted content, and its vector,
     computed from the secret, is replaced by an embedding of the redacted
@@ -985,14 +1034,20 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
     records = [device.prepare(record, imported=True) for record in records]
     import math
     identity = config.embedding_identity()
+    sibling = config.sibling_identity()
 
     def usable(vector) -> bool:
         return (isinstance(vector, list) and len(vector) == config.EMBEDDING_DIM
                 and all(isinstance(value, (int, float)) and math.isfinite(value) for value in vector))
 
-    if any(r.get("embedding_identity") == identity and not usable(r.get("vector")) for r in records):
-        raise ValueError("Precomputed vectors must have the configured dimension and finite values")
-    records = [r if r.get("embedding_identity") == identity else {**r, "vector": None} for r in records]
+    for record in records:
+        sender = record.get("embedding_identity")
+        if sender == identity:
+            if not usable(record.get("vector")):
+                raise ValueError("Precomputed vectors must have the configured dimension and finite values")
+        elif sibling is None or sender != sibling or not usable(record.get("vector")):
+            record["vector"] = None
+
     def record_id(record):
         content, project, source = record["content"], record.get("project", ""), record.get("source", "")
         positioned = _make_id(content, project, source, record.get("chunk_index"))
@@ -1047,7 +1102,7 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
         _retire_superseded(client, coll, records, workspace)
         return 0, len(retagged), len(records) - len(retagged)
 
-    # Redaction changed these, or another embedding profile made their vectors.
+    # Redaction also drops a usable sibling vector when it changes the text.
     unembedded = [r for r in new_records if r["vector"] is None]
     if unembedded:
         vectors = embeddings.embed_documents_batch([r["content"] for r in unembedded])
@@ -1055,12 +1110,10 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
             raise ValueError("Embedding batch returned an incomplete result; no new memories were stored")
         for r, vector in zip(unembedded, vectors):
             r["vector"] = vector
-    foreign = sum(r.get("embedding_identity") != identity for r in new_records)
-    if foreign:
-        logging.getLogger(__name__).info(
-            "Embedded %d received memories here: their sender uses another embedding profile", foreign)
+            r["embedding_identity"] = identity
 
     points: list[qm.PointStruct] = []
+    provisional = 0
     now = time.time()
     from . import origin as write_origin
     for r in new_records:
@@ -1091,6 +1144,9 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
             **{key: r[key] for key in SPAN_FIELDS if key in r},
             **device.provenance(r),
         }
+        if r["embedding_identity"] != identity:
+            payload.update(vector_identity=r["embedding_identity"], vector_provisional=True)
+            provisional += 1
         points.append(
             qm.PointStruct(
                 id=_point_uuid(r["_mid"]),
@@ -1100,6 +1156,10 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
         )
 
     _persist_points(client, coll, points, workspace)
+
+    if unembedded or provisional:
+        logging.getLogger(__name__).info(
+            "Embedded %d received memories here, kept %d vectors provisionally", len(unembedded), provisional)
 
     with _cache_lock:
         _id_caches.pop(coll, None)

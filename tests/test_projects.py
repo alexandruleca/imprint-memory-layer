@@ -139,6 +139,24 @@ class MoveTests(ProjectStoreTests):
         # Graph facts reference the unchanged source key.
         self.assertEqual(kg.query(subject='form')[0]['source'], 'Desktop/a.pdf')
 
+    def test_a_moved_provisional_memory_keeps_its_vector_and_markers(self):
+        # A vector from the other embedding runtime that lost its markers on a
+        # move would pass as this device's own and never be re-embedded.
+        from qdrant_client import models as qm
+        client, coll = vs._ensure_collection('default')
+        rows, _ = client.scroll(coll, limit=1000, with_payload=['source'])
+        moving = [row.id for row in rows if row.payload['source'] == 'Desktop/a.pdf']
+        client.set_payload(coll, {'vector_identity': 'sibling', 'vector_provisional': True}, points=moving)
+        client.update_vectors(coll, [qm.PointVectors(id=point, vector={config.QDRANT_VECTOR_NAME: [0., 1., 0.]})
+                                     for point in moving])
+        projects.move('Desktop', 'branding', ['Desktop/a.pdf'], workspace='default', apply=True)
+        rows, _ = client.scroll(coll, limit=1000, with_payload=True, with_vectors=True)
+        moved = [row for row in rows if row.payload['project'] == 'branding']
+        self.assertEqual(len(moved), 2)
+        for row in moved:
+            self.assertEqual(row.vector[config.QDRANT_VECTOR_NAME], [0., 1., 0.])
+            self.assertEqual((row.payload['vector_identity'], row.payload['vector_provisional']), ('sibling', True))
+
     def test_each_device_keeps_its_placement_through_sync(self):
         config.register_workspace('peer')
         self.sync('default', 'peer')

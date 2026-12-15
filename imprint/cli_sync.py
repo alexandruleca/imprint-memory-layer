@@ -165,6 +165,12 @@ def import_snapshot(
             location=f"file://{snap_file.resolve()}",
         )
         vectorstore._wal_log('import_snapshot', workspace=workspace)
+        # A snapshot carries point payloads, but never the other device's upkeep ledger.
+        provisional, _ = client.scroll(collection_name=coll, scroll_filter=vectorstore.provisional_filter(),
+                                       limit=1, with_payload=False, with_vectors=False)
+        if provisional:
+            from . import upkeep
+            upkeep.received_provisional(workspace)
         from qdrant_client import models as qm
         client.set_payload(collection_name=coll, payload={'source_path_local': False}, points=qm.Filter(), wait=True)
         # Restore SQLite graph DB

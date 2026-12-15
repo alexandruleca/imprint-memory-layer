@@ -416,7 +416,7 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
             if mid != original:
                 superseded[original] = mid
             if mid not in present:
-                prepared.setdefault(mid, {**payload, '_mid': mid})
+                prepared.setdefault(mid, {**vectorstore.local_vector_payload(payload), '_mid': mid})
                 sources.setdefault(mid, original)
         vectors = []
         if prepared:
@@ -436,7 +436,7 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
                 for mid, vector in zip(prepared, vectors)
                 if sources[mid] not in removed and mid not in already
             ]
-            vectorstore._upsert_chunked(client, coll, points)
+            vectorstore._upsert_chunked(client, coll, points, workspace)
             note_journal.upsert((point.payload for point in points), workspace)
             note_journal.forget(list(superseded), workspace)
         result['restored'] = len(points)

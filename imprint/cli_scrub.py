@@ -68,7 +68,8 @@ def _rewrite_memories(client, coll: str, found: list[tuple], workspace: str, pro
             raise ValueError("Embedding batch returned an incomplete result; those memories were left as they were")
         vs._persist_points(client, coll, [
             qm.PointStruct(id=vs._point_uuid(targets[point.id]), vector={config.QDRANT_VECTOR_NAME: vector},
-                           payload={**(point.payload or {}), "_mid": targets[point.id], "content": contents[point.id]})
+                           payload={**vs.local_vector_payload(point.payload or {}),
+                                    "_mid": targets[point.id], "content": contents[point.id]})
             for point, vector in zip(writes, vectors)], workspace)
         vs._journal_existing_notes(client, coll, stored, workspace)
         kept = {vs._point_uuid(target) for target in targets.values()}

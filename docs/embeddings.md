@@ -9,9 +9,18 @@ On Windows and Linux, the default is [Qwen3-Embedding-0.6B](https://huggingface.
 
 ## Apple Silicon upgrades
 
-After upgrading and restarting connected Istaryo clients, open the dashboard to schedule **Reindex workspace embeddings** for each matching Qwen GGUF workspace in local, Istaryo-managed Qdrant. Follow progress, cancel, or retry in **Queue**. Restarting the dashboard also schedules unfinished migrations. Each job runs in a background process and re-embeds the stored text, including manually stored memories and sources that no longer exist. It preserves point IDs, payloads, workspace names and data held in the other stores.
+After upgrading and restarting connected Istaryo clients, open the dashboard to schedule **Reindex workspace embeddings** for each matching Qwen GGUF workspace in local, Istaryo-managed Qdrant.
+Follow progress, cancel, or retry in **Queue**.
+Restarting the dashboard also schedules unfinished migrations.
+Each job runs in a background process and re-embeds the stored text, including manually stored memories and sources that no longer exist.
+It preserves point IDs, memory content, workspace names and data held in the other stores.
 
-Semantic search and indexing in a workspace wait until its job finishes. Repeat batches are safe after a stop because the job changes only vectors and checkpoints completed batches. The Apple Silicon upgrade requires macOS 14+. A backup taken before changing the embedding profile can be used to roll back to the previous runtime. Older precomputed vector snapshots retain their earlier profile.
+Semantic search and indexing in a workspace wait until its job finishes.
+Each completed batch has fresh vectors and any provisional vector markers removed.
+The job checkpoints completed batches and can safely repeat a batch after a stop.
+The Apple Silicon upgrade requires macOS 14+.
+A backup taken before changing the embedding profile can be used to roll back to the previous runtime.
+Older precomputed vector snapshots retain their earlier profile.
 
 For custom or unversioned collections, or a separately managed Qdrant server, keep the original collection and follow the new-workspace instructions below. A custom MLX embedding checkpoint must use the Qwen3 embedding architecture, Safetensors and last-token pooling. Set `model.file` to `auto`. [ADR 0405](adr/0405-reindex-apple-silicon-workspaces-in-place.md)
 
@@ -66,7 +75,22 @@ istaryo refresh /path/to/project --force
 
 `--force` bypasses both unchanged-file hashing and logical-ID vector dedup. It also works for single-file ingest and queued ingest/refresh (`force: true`, optional `batch_size`). The CLI batch size controls source flush grouping; `model.batch_size` controls the texts per embedding call. It preserves source replacement's upsert-before-prune behavior. It cannot resize or relabel an incompatible collection. Indexing failures exit nonzero through the Go CLI rather than printing a successful completion.
 
-Snapshot imports require matching embedding identity; reindex/export from the source using matching settings. Sync does not: a device keeps a received vector only when it was made with its own profile and embeds any other memory it receives from its content ([ADR 0421](adr/0421-paired-devices-on-different-embedding-profiles-re-embed-what-they-receive.md)). An Apple Silicon device on MLX and a llama.cpp device can therefore be paired. Ordinary profile metadata is an interoperability check, not authentication of an untrusted sync peer.
+## Vectors received through sync
+
+Snapshot imports require matching collection identities.
+Live sync keeps vectors made with the receiver's profile and embeds new memories from other profiles on arrival ([ADR 0421](adr/0421-paired-devices-on-different-embedding-profiles-re-embed-what-they-receive.md)).
+
+Between the shipped MLX Safetensors and llama.cpp Q8_0 GGUF checkpoints, that work waits for upkeep ([ADR 0437](adr/0437-synced-memories-of-the-other-embedding-runtime-keep-their-vector-until-upkeep-re-embeds-them.md)).
+The receiver computes the other checkpoint's identity using its own dimensions, token cap, pooling and query instruction.
+A matching, finite vector of the right dimension is immediately searchable if redaction leaves the text unchanged.
+The point carries `vector_provisional=true` and the original `vector_identity`.
+[Sync](sync.md#embedding-profile-compatibility) forwards that identity as `embedding_identity`, so a device using the original runtime can keep the vector as its own.
+
+With `sync.reembed_received=true` (the default), [upkeep](queue.md) replaces provisional vectors in batches of 32 and removes both markers.
+Run `istaryo upkeep` to do this in the foreground or `istaryo upkeep --dry-run` to count the vectors waiting.
+Turning the switch off leaves those vectors searchable and defers the work until you turn it back on.
+Search can mix both runtimes' vectors in the meantime.
+Their effect on cosine similarity and ranking has yet to be measured.
 
 ## Resource controls
 
