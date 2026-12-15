@@ -297,7 +297,7 @@ class WslStartTests(DispatchCase):
         worktree = {'path': '/home/me/.imprint/worktrees/shop/T-1', 'cwd': '/home/me/.imprint/worktrees/shop/T-1',
                     'branch': 'task/1-x', 'base': 'dev', 'base_commit': 'a' * 40, 'tip': 'a' * 40, 'fresh': True,
                     'git_dir': '/home/me/code/shop/.git', 'created': True}
-        started = {}
+        started, prompts = {}, []
         real_popen = subprocess.Popen
 
         def popen(argv, **options):
@@ -320,12 +320,19 @@ class WslStartTests(DispatchCase):
              patch.object(wsl, 'kill', return_value=True) as killed, \
              patch.object(wsl, 'group_alive', side_effect=[True, False, False]), \
              patch.object(wsl, 'call', side_effect=_removes_only) as called, \
-             patch.object(wsl, 'run', return_value='') as ran:
+             patch.object(wsl, 'run', return_value='') as ran, \
+             patch.object(dispatched, 'prompt', side_effect=lambda *a, real=dispatched.prompt, **k:
+                          prompts.append((k, real(*a, **k))) or prompts[-1][1]):
             run, proc = dispatched.start(self.task)
             session = dispatched.Session(run, proc)
             session.stop('was stopped by the person')
             ended = session.step()
 
+        # The session runs in Linux inside the distribution, and its prompt says so (ADR 0436).
+        (asked, text), = prompts
+        self.assertEqual(asked['distro'], DISTRO)
+        device, = [line for line in text.splitlines() if line.startswith('- Device: ')]
+        self.assertIn(f'WSL ({DISTRO})', device)
         # One worktree listing at start; the run's end may also ask for the base's remote (ADR 0329).
         self.assertEqual([c for c in git_run.call_args_list if c.args[1:2] == ('worktree',)],
                          [call(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')])

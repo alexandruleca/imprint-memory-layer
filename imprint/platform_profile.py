@@ -47,8 +47,11 @@ def _version(os_name: str) -> str:
     if os_name == 'windows':
         build = platform.version()
         parts = build.split('.')
-        # Windows 11 still reports release 10; its builds start at 22000.
-        release = '11' if len(parts) >= 3 and parts[2].isdigit() and int(parts[2]) >= 22000 else platform.release()
+        release = platform.release()
+        # Python before 3.12 calls Windows 11 release 10; its builds start at
+        # 22000. A server names its own release (2025Server) and keeps it.
+        if release == '10' and len(parts) >= 3 and parts[2].isdigit() and int(parts[2]) >= 22000:
+            release = '11'
         return f'{release} ({build})' if build else release
     if os_name == 'macos':
         return platform.mac_ver()[0]

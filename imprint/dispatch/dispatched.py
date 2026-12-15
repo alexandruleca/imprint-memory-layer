@@ -468,13 +468,15 @@ def _stopgap_lines(symptom: dict | None, workspace: str) -> list[str]:
     ]
 
 
-def _device_line(folder: str) -> list[str]:
-    """The device and platform the session runs on (ADR 0436): a worktree
-    in a WSL distribution runs the session's tools in Linux there."""
+def _device_line(folder: str, distro: str | None = None) -> list[str]:
+    """The device and platform the session runs on (ADR 0436): a run in a
+    WSL distribution (``distro``, its worktree a Linux path there) or a
+    worktree on a ``\\wsl.localhost`` share runs the session's tools in
+    Linux."""
     try:
         from .. import platform_profile
         facts = platform_profile.current()
-        distribution = git.location(folder)[0] if folder else None
+        distribution = distro or (git.location(folder)[0] if folder else None)
         if distribution:
             facts = {**facts, 'wsl_distribution': distribution, 'session_os': 'linux'}
         return [f"- Device: {_line(facts['device'])}, {_line(platform_profile.describe(facts))}"]
@@ -485,7 +487,7 @@ def _device_line(folder: str) -> list[str]:
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
            note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = (),
            symptom: dict | None = None, live_holder: dict | None = None, landed: dict | None = None,
-           tmp_dir: str = '') -> str:
+           tmp_dir: str = '', distro: str | None = None) -> str:
     """The Dispatched session's prompt: the Task, where to work, its temp
     folder, claim token, Handoff, client sandbox note, and instructions.
     ``landed`` names reviewed commits already held by the base."""
@@ -511,7 +513,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         f'- Workspace: {workspace}: pass workspace="{workspace}" on every Istaryo call',
         f"- Project: {project}: pass project=\"{project}\" when you create a Task",
         where,
-        *_device_line(worktree.get('cwd') or ''),
+        *_device_line(worktree.get('cwd') or '', distro),
         *([f'- Your temp folder: {tmp_dir}, your $TMPDIR: build throwaway copies there, never under a /tmp path '
            'of your own; it goes when this run ends'] if tmp_dir else []),
         *([f"- Base: {worktree['base']} at {worktree['base_commit']}"]
@@ -1316,7 +1318,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         text = prompt(prompt_state, workspace=workspace, worktree=worktree, token=claimed.get('token') or '',
                       role=role, note=runner.note, handoff=handoff, base=review_base,
                       said=persons_comments(state['id'], workspace) if state.get('id') else (),
-                      symptom=symptom, live_holder=live_holder, landed=landed, tmp_dir=tmp_dir)
+                      symptom=symptom, live_holder=live_holder, landed=landed, tmp_dir=tmp_dir,
+                      distro=distro)
         # What the client may do where it runs beyond what every run gets
         # (Codex: loopback behind its proxy), asked of the binary that starts
         # now, in the worktree it starts in: a Codex updated or replaced since

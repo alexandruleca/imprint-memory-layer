@@ -61,6 +61,14 @@ class FactsTests(PlatformCase):
         self.on('Windows', 'AMD64', release='10', version='10.0.19045')
         self.assertEqual(platform_profile.current()['os_version'], '10 (10.0.19045)')
 
+    def test_windows_server_keeps_its_own_release(self):
+        self.on('Windows', 'AMD64', release='2025Server', version='10.0.26100')
+        self.assertEqual(platform_profile.current()['os_version'], '2025Server (10.0.26100)')
+
+    def test_a_python_that_names_windows_11_is_believed(self):
+        self.on('Windows', 'AMD64', release='11', version='10.0.26100')
+        self.assertEqual(platform_profile.current()['os_version'], '11 (10.0.26100)')
+
     def test_a_wsl_client_of_a_windows_server_counts_as_linux(self):
         self.on('Windows', 'AMD64', release='10', version='10.0.26100')
         os.environ['IMPRINT_WSL_DISTRO'] = 'Ubuntu'
@@ -157,6 +165,28 @@ class AcceleratorTests(PlatformCase):
             self.assertEqual(embeddings._llama_label(True), 'GPU: AMD Radeon RX 7900')
         with patch('imprint.llama_runtime.gpus', side_effect=ImportError('no llama_cpp')):
             self.assertEqual(embeddings._llama_label(True), 'GPU')
+
+
+class EmbeddingLoadTests(PlatformCase):
+    def test_loading_the_model_records_where_it_runs(self):
+        from imprint import embeddings
+        model = type('Model', (), {'tokenize': lambda self, text, add_bos=True: [1, 2] if add_bos else [2]})()
+        with patch.object(embeddings, '_model', None), patch.object(embeddings, '_on_gpu', False), \
+                patch('imprint.mlx_runtime.enabled', return_value=False), \
+                patch.object(embeddings, '_model_file', return_value=Path('model.gguf')), \
+                patch('imprint.downloads.verify_once'), \
+                patch('imprint.llama_runtime.load', return_value=(model, False)):
+            embeddings._load()
+        self.assertEqual(platform_profile.accelerator(), 'CPU')
+
+    def test_loading_on_mlx_records_the_apple_gpu(self):
+        from imprint import embeddings
+        mlx = type('Mlx', (), {'on_gpu': True})()
+        with patch.object(embeddings, '_model', None), patch.object(embeddings, '_on_gpu', False), \
+                patch('imprint.mlx_runtime.enabled', return_value=True), \
+                patch('imprint.mlx_runtime.EmbeddingModel', return_value=mlx, create=True):
+            embeddings._load()
+        self.assertEqual(platform_profile.accelerator(), 'MLX GPU (Apple Silicon)')
 
 
 class NoteTests(PlatformCase):

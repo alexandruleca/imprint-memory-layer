@@ -25,8 +25,17 @@ class PromptDeviceTests(LoopCase):
             dispatched.run(self.task)
         self.assertEqual(self.device_lines(), ['- Device: Dalaran, macOS 15.2, arm64 (Apple Silicon)'])
 
-    def test_a_worktree_in_a_wsl_distribution_runs_the_session_in_linux(self):
-        # The run's own folder resolution would ask WSL too, so the line is checked alone.
+    def test_a_run_in_a_wsl_distribution_runs_the_session_in_linux(self):
+        # The Dispatcher's worktree for a WSL project is a Linux path inside the distribution.
+        with patch.object(platform_profile, 'current', return_value=dict(WINDOWS)):
+            text = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
+                                     worktree={'cwd': '/home/alex/.imprint/worktrees/shop/T-abc12',
+                                               'branch': 'task/abc12-fix', 'base': 'dev', 'base_commit': 'a' * 40},
+                                     token='t', distro='Ubuntu')
+        self.assertIn('- Device: Northrend, Windows 11 (10.0.26100), x64; this session runs in WSL (Ubuntu), Linux',
+                      text.splitlines())
+
+    def test_a_worktree_on_a_wsl_share_runs_the_session_in_linux(self):
         folder = '\\\\wsl.localhost\\Ubuntu\\home\\alex\\shop'
         with patch.object(platform_profile, 'current', return_value=dict(WINDOWS)), \
                 patch.object(git, 'location', return_value=('Ubuntu', '/home/alex/shop')) as location:

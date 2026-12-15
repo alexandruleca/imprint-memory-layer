@@ -25,7 +25,7 @@ The handshake instructions (`_instructions` in `imprint/server.py`) reach every 
 `imprint/platform_profile.py` computes the facts, with no network and no GPU probe:
 - **Device:** the device name.
 - **OS:** `windows`, `linux` or `macos`, and the version people say:
-  - Windows 11 is recognized by a build of 22000 or higher, because its release still reads 10;
+  - Windows 11 is recognized by a build of 22000 or higher when Python still calls it release 10, and a server keeps its own release name (`2025Server`);
   - the macOS version;
   - the Linux distribution's `PRETTY_NAME`, falling back to the kernel release.
 - **Architecture:** `x64` or `arm64`.
@@ -45,7 +45,7 @@ Agents get the facts in three places:
   - A WSL session's line adds `; this session runs in WSL (Ubuntu), Linux`.
   - A device whose facts cannot be read leaves the line out.
 - **`device_context`.** It returns the facts as a `platform` object beside `device`.
-- **A Dispatched session's prompt.** It has a `- Device:` line. A worktree in a WSL distribution runs the session in Linux there.
+- **A Dispatched session's prompt.** It has a `- Device:` line. A run in a WSL distribution, whose worktree is a Linux path there, runs the session in Linux.
 
 ## Rejected alternatives
 
@@ -78,16 +78,17 @@ Agents get the facts in three places:
 
 Run on Northrend (WSL2 Ubuntu on Windows 11, x64) on 2026-12-15:
 - `tests/test_platform_profile.py` mocks the platform calls for:
-  - native Windows 11 and Windows 10;
+  - native Windows 11, Windows 10 and Windows Server 2025;
   - a WSL client of a Windows server, and a server inside WSL, with and without its variables;
   - Linux arm64, Linux without `os-release`, and another CPU;
   - Apple Silicon, an x64 build under Rosetta, and an Intel Mac.
 
   It also checks:
-  - the accelerator file and the embedding load's label;
+  - the accelerator file, and that loading the model on llama.cpp or MLX records it;
   - the 200-character limit;
   - the line in the handshake for every client name, before the user's guidelines;
   - `device_context`'s `platform` object.
-- `tests/test_dispatch_platform.py` checks the Dispatched prompt's device line, including the WSL worktree case and a device that cannot be read.
+- `tests/test_dispatch_platform.py` checks the Dispatched prompt's device line: a run in a WSL distribution with its Linux worktree path, a worktree on a `\\wsl.localhost` share, and a device that cannot be read.
+- `tests/test_dispatch_wsl.py` starts a Task in a distribution and checks that its prompt names the distribution.
 
 Not run: the handshake on a real Mac, on Windows on ARM, and through a WSL client of the Windows runtime. The tests mock those platforms.
