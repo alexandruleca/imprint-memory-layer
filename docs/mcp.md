@@ -5,7 +5,7 @@ description: The full and core MCP tool profiles Istaryo exposes to coding agent
 ## MCP Tools
 
 Coding-client MCP sessions expose **twelve core tools** by default: `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`, `artifacts` and `artifact_edit`, with shorter schemas.
-Run `istaryo config set mcp.tools full` on this device and reconnect the client to expose all 24 tools documented on this page.
+Run `istaryo config set mcp.tools full` on this device and reconnect the client to expose all 26 tools documented on this page.
 `IMPRINT_MCP_TOOLS=full` also selects the full profile for a new process.
 Dispatched sessions keep the full tools their prompts need.
 Claude Desktop and OpenClaw registrations pin `IMPRINT_MCP_TOOLS=full` so those apps keep ingestion and graph tools; ChatGPT Desktop shares Codex's entry and uses the core-compatible profile snippet.
@@ -41,6 +41,7 @@ A session in WSL runs in Linux, so its line adds `this session runs in WSL (<dis
 | `read_source` | Read the stored full redacted source with `source`, optional `project`, character `start` and `max_chars` (100–12,000). Continue with returned `version`; default `verify=True` reports missing/changed/extra index chunks. For a file gone from disk, `missing_from_disk` gives the date and the index report marks its missing chunks as expected. Never follows filesystem paths. See [source memory](source-memory.md). |
 | `file_summary` | Chunk count, tags, mtime, first-chunk preview for one source; for a file gone from disk, the date it went missing. Run before `file_chunks` to know the index range. |
 | `file_chunks` | Retrieve chunks of a file by 0-based index range (`start`/`end`), at most 20 chunks and a 12,000-character content budget per call. Continuation guidance is included. Use to inspect indexed slices; use `read_source` for exact full-source text. |
+| `recall` | Several reads in one call: up to 8 `search`, `get_memory`, `neighbors`, `file_chunks`, `file_summary`, `list_sources` and `kg_query` steps, run concurrently and merged by id into one evidence list within one character budget. Without a plan it returns what `search` returns, unless the local model below plans and answers. See [Recall](#recall-several-reads-in-one-call). |
 
 ### Recall: several reads in one call
 
@@ -71,6 +72,7 @@ Use the canonical `memory_id` in recall plan steps: `{"tool":"get_memory","args"
 | `delete` | Remove a memory by id (as returned from `search`/`store`). |
 | `ingest_url` | Fetch an http(s) URL, extract content, chunk + embed + store. Skips unchanged pages (HEAD check against stored ETag/Last-Modified). |
 | `ingest_content` | Chunk + embed + store an inline blob — text, markdown, CSV, JSON, or code (`format="code:python"` etc.). Dedup + replace keyed by `name`: re-sending the same `name` overwrites prior chunks. Valid inline text of 10–99 characters is kept as a single chunk rather than dropped by the file chunker's minimum. Designed for API uploads and external services pushing data into memory. |
+| `purge_sources` | Preview, then purge, a file or directory from one workspace: its indexed copies, the graph facts linked to it, and its re-ingestion, until restored. `kind="source"` matches logical source keys, `kind="path"` recorded absolute paths; `recursive` takes descendants. Preview is the default; `apply=True` needs the user's confirmation and the explicit reviewed workspace. Original files, other workspaces and backups stay. |
 | `use_workspace` | Make a workspace the session's project's workspace on the user's choice: create it if new; in a folder already approved for it, write `.imprint/workspace.json` and switch the session; otherwise ask the person to approve the folder on Needs you. Without a project folder, create only; pass `workspace` per call. |
 
 ### Skills and personas
@@ -99,6 +101,7 @@ The user's skills and personas ([skills](skills.md)) reach every MCP client thro
 | Tool | Purpose |
 |------|---------|
 | `status` | Memory count, active-facts count, per-project breakdown. |
+| `device_context` | Read-only. The current device and its platform (`platform`: OS and version, architecture, Apple Silicon, WSL distribution, where embeddings run), the process's working directory, the session's workspace and why, and approved roots. See [above](#mcp-tools). |
 
 Every tool except `use_workspace` accepts an optional `workspace` argument — omit it to target the session's workspace (see above).
 
