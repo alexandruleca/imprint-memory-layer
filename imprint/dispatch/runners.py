@@ -18,6 +18,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -66,15 +67,21 @@ class Runner:
     auth: tuple[str, ...] = ()
     login: str = ''
     signed_out_marks: tuple[str, ...] = ()
+    # An assignment before that sign-in command which keeps the binary in ``versions`` from handing a terminal
+    # to the program that took its name (ADR 0440).
+    own_terminal: str = ''
 
     def signed_out(self, text: str) -> bool:
         """Whether ``text`` says the client is not signed in."""
         return bool(text) and any(mark in text for mark in self.signed_out_marks)
 
     def login_with(self, binary: str | None) -> str:
-        """The command that signs the client in; by its binary's path where
-        another program may hold its name (ADR 0440)."""
-        return self.login.replace(self.binary, binary, 1) if self.versions and binary else self.login
+        """The command that signs the client in, for a POSIX shell; by its
+        binary's path where another program may hold its name (ADR 0440)."""
+        if not (self.versions and binary):
+            return self.login
+        command = self.login.replace(self.binary, shlex.quote(binary), 1)
+        return f'{self.own_terminal} {command}' if self.own_terminal and self.install_mark in binary else command
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -522,13 +529,16 @@ CODEX = Codex('codex', 'Codex', 'codex', 'dispatch.codex.command', help_args=('e
                     'escalated permissions: the reviewer approves commits on your task branch in your worktree. '
                     'Never escalate a push, a merge, or a command outside your worktree.'))
 # Cursor's installer puts both names on PATH, as links into a folder per
-# version; cursor-agent first, since another tool may be called agent. Another
-# installer may take both names (Grok's does), so each is checked (ADR 0440).
+# version; cursor-agent first, since another tool may be called agent. Cursor
+# CLI itself may switch both names to the Grok CLI, so each is checked. Once it
+# has, its own binary started in a terminal hands over to Grok, unless the
+# variable it sets for that handover is there already (ADR 0440).
 CURSOR = Cursor('cursor', 'Cursor CLI', 'cursor-agent', 'dispatch.cursor.command', also=('agent',),
                 versions='.local/share/cursor-agent/versions',
                 version_line=r'^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9a-f]+$',
                 auth=('status',), login='cursor-agent login',
                 signed_out_marks=('Not logged in', 'Authentication required', 'not authenticated'),
+                own_terminal='CURSOR_AGENT_GROK_HANDOFF=1',
                 required=('--print', '--output-format', 'stream-json', '--sandbox', '--trust', '--add-dir'),
                 note=('Your shell runs in Cursor\'s sandbox: it writes in your worktree, the repository\'s git folder, '
                       '$TMPDIR and /tmp, and nowhere else; build throwaway copies under $TMPDIR. '

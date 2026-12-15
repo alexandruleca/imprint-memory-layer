@@ -551,6 +551,8 @@ FAKE_CURSOR = textwrap.dedent('''\
         signed_in = not os.environ.get('FAKE_SIGNED_OUT')
         print('Logged in as me@example.com' if signed_in else 'Not logged in'); sys.exit(0 if signed_in else 1)
     prompt = sys.stdin.read()
+    if os.environ.get('FAKE_MODE') == 'signed-out':
+        print('Error: Authentication required. Please run agent login first.', file=sys.stderr); sys.exit(1)
     folder = os.environ.get('CURSOR_CONFIG_DIR', '')
     config = json.load(open(os.path.join(folder, 'cli-config.json'))) if folder else None
     open(os.environ['FAKE_RECORD'], 'w').write(json.dumps({{'argv': args, 'prompt': prompt, 'cwd': os.getcwd(),
@@ -846,7 +848,7 @@ class CursorProbeTests(ClientsCase):
             self.assertIn('(exit 9)', self.probe(9))
 
 
-# What Grok's installer left on the owner's device: its own agent-host linked as both of Cursor CLI's names (T-d4bx4).
+# What Cursor CLI's switch to the Grok CLI left on the owner's device: Grok's agent-host linked as both of its names (T-d4bx4).
 GROK_VERSION = 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'
 STUB = textwrap.dedent('''\
     #!{python}
@@ -860,7 +862,7 @@ STUB = textwrap.dedent('''\
 
 @unittest.skipIf(sys.platform == 'win32', "Cursor CLI never runs on native Windows, and its installer's links are POSIX ones")
 class CursorIdentityTests(CursorCase):
-    """Another program holding cursor-agent or agent on PATH, as Grok's installer leaves them."""
+    """Another program holding cursor-agent or agent on PATH, as Cursor CLI's switch to the Grok CLI leaves them."""
 
     def setUp(self):
         super().setUp()
@@ -930,9 +932,25 @@ class CursorIdentityTests(CursorCase):
     def test_signing_in_names_cursors_own_binary_while_another_program_holds_its_name(self):
         self.link('cursor-agent', self.grok)
         newest = self.install('2026.12.14-b001b4d')
-        self.stub(newest, 'signed out', 'Not logged in')
-        # `cursor-agent login` would start the other program.
-        self.assertEqual(self.cursor_found()['reason'], f'Cursor CLI is not signed in here: run `{newest} login`')
+        self.stub(newest, 'cursor', 'Not logged in')
+        # Once Cursor CLI has switched its names, its own binary hands a terminal to Grok, as this one does.
+        stub = newest.read_text()
+        newest.write_text(stub.replace('import os, sys\n', (
+            'import os, sys\n'
+            "if 'login' in sys.argv and 'CURSOR_AGENT_GROK_HANDOFF' not in os.environ:\n"
+            f'    os.execv({str(self.grok)!r}, [{str(self.grok)!r}, *sys.argv[1:]])\n'), 1))
+        reason = self.cursor_found()['reason']
+        self.assertTrue(reason.startswith('Cursor CLI is not signed in here: run `'), reason)
+        self.asked.unlink()
+        subprocess.run(['/bin/sh', '-c', reason.split('`')[1]], check=True, capture_output=True, timeout=30)
+        self.assertEqual(self.questions(), ['cursor login'])  # `cursor-agent login` would start the other program
+
+    def test_the_sign_in_command_is_one_a_shell_reads_as_it_is_meant(self):
+        kept = '/home/a user/.local/share/cursor-agent/versions/2026.12.14-b001b4d/cursor-agent'
+        self.assertEqual(runners.CURSOR.login_with(kept), f"CURSOR_AGENT_GROK_HANDOFF=1 '{kept}' login")
+        self.assertEqual(runners.CURSOR.login_with('/home/me/.local/bin/cursor-agent'), '/home/me/.local/bin/cursor-agent login')
+        self.assertEqual(runners.CURSOR.login_with(None), 'cursor-agent login')
+        self.assertEqual(runners.CODEX.login_with('/opt/codex'), 'codex login')
 
     def test_cursor_on_path_is_used_as_it_is_found_there(self):
         self.link('cursor-agent', self.grok)
@@ -1071,6 +1089,17 @@ class CursorRunTests(CursorCase):
                          'The sandbox refused the test run')
         self.assertFalse(dispatched.client_dir_path(run['id']).exists())
 
+    def test_a_signed_out_cursor_sessions_note_gives_the_sign_in_command_of_the_binary_in_use(self):
+        kept = '/home/me/.local/share/cursor-agent/versions/2026.12.14-b001b4d/cursor-agent'
+        with patch.dict(os.environ, {'FAKE_MODE': 'signed-out'}):
+            started, process = dispatched.start(self.task, client='cursor')
+            with patch.object(clients, 'lookup', return_value=runners.Found(kept)):
+                run = dispatched.watch(started, process)
+        self.assertEqual(run['outcome'], 'failed')
+        comment = [e for e in tasks.history(self.task) if e['kind'] == 'comment'][-1]
+        self.assertIn('does not count toward handing the Task to you', comment['data']['text'])
+        self.assertIn(f'The Dispatcher starts it again once `CURSOR_AGENT_GROK_HANDOFF=1 {kept} login` has signed it in.',
+                      comment['data']['text'])
 
     def test_cursor_log_tail_falls_back_when_the_final_event_has_no_text(self):
         path = store.log_path('cursor-test')

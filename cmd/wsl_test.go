@@ -581,7 +581,7 @@ func TestWSLCursorRegistrationWithoutCursorCLIRecordsItsStoreAndWritesNothing(t 
 	}
 }
 
-// Grok's installer points cursor-agent and agent at its own agent-host: the
+// Cursor CLI can switch cursor-agent and agent to Grok's agent-host: the
 // probe passes over a program that is not Cursor CLI, takes Cursor's own link
 // where one is on PATH, else the newest version Cursor's installer keeps, and
 // records none without one (ADR 0440).
