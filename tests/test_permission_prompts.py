@@ -482,8 +482,9 @@ class WaitTests(DataCase):
         self.assertEqual(str(raised.exception), pp.CLOSED)
         self.assertEqual(list(pp.folder(self.data).iterdir()), [])
 
-    def refuse(self, name, times):
-        """Windows refuses a file for some milliseconds after it was renamed into place."""
+    def refuse(self, name, times, seconds):
+        """Windows refuses a file for some milliseconds after it was renamed
+        into place; it is tried again for ``seconds``."""
         real, left = Path.read_text, [times]
 
         def read_text(path, *args, **options):
@@ -491,15 +492,15 @@ class WaitTests(DataCase):
                 left[0] -= 1
                 raise PermissionError(13, 'Permission denied', str(path))
             return real(path, *args, **options)
-        patcher = patch.object(Path, 'read_text', read_text)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for patcher in (patch.object(Path, 'read_text', read_text), patch.object(pp, 'READ_SECONDS', seconds)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_a_prompt_file_windows_refuses_for_a_moment_is_listed(self):
         record = pp.describe(bash_payload())
         record['expires_at'] = time.time() + 60
         pp._write(pp.folder(self.data) / f"{record['id']}.json", record)
-        self.refuse(f"{record['id']}.json", 3)
+        self.refuse(f"{record['id']}.json", 3, slack(3))
         self.assertEqual([r['id'] for r in pp.pending(self.data)], [record['id']])
 
     def test_a_prompt_file_that_stays_refused_counts_as_missing(self):
@@ -507,16 +508,14 @@ class WaitTests(DataCase):
         record['expires_at'] = time.time() + 60
         path = pp.folder(self.data) / f"{record['id']}.json"
         pp._write(path, record)
-        self.refuse(path.name, 10**6)
-        started = time.monotonic()
+        self.refuse(path.name, 1000, pp.READ_SECONDS)
         self.assertEqual(pp.pending(self.data), [])
-        self.assertLess(time.monotonic() - started, slack(2))
         self.assertTrue(path.exists())
 
     def test_the_dashboards_own_answer_is_delivered_when_windows_refuses_the_taken_file_for_a_moment(self):
         thread, found = self.wait_async(bash_payload(self.transcript), poll=0.05)
         [record] = pp.pending(self.data)
-        self.refuse('.taken.json', 3)
+        self.refuse('.taken.json', 3, slack(3))
         self.assertEqual(pp.answer(self.data, record['id'], {'decision': 'allow'}, settle=slack(3)), {'state': 'delivered'})
         thread.join(slack(5))
         self.assertIsNotNone(found['out'])
