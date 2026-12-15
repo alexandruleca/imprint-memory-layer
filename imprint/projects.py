@@ -547,13 +547,16 @@ def unplace(origin: str, source: str, *, workspace: str | None = None) -> dict:
     return {"workspace": ws, "moved": moved, "project": placement(origin, source, rules)}
 
 
-def assign(origin: str, source: str, target: str, *, workspace: str | None = None) -> dict:
+def assign(origin: str, source: str, target: str, *, workspace: str | None = None, stored: bool = True) -> dict:
     """Place one source of ``origin`` in ``target`` from now on. The rule is
     saved at once, so every later write follows it. The memories already
     stored move now, or in the queue's next ``apply-placements`` job when an
-    ingestion or maintenance job holds the lock. ``target`` may be where the
-    origin's other memories are, which drops the source's own rule."""
-    from . import placement_sync, workspace_policy as policy
+    ingestion or maintenance job holds the lock or the vector store does not
+    answer. ``target`` may be where the origin's other memories are, which
+    drops the source's own rule. ``stored=False``: nothing of the source is
+    stored yet, so there is nothing to move."""
+    import logging
+    from . import placement_sync, queue, workspace_policy as policy
     ws = policy.workspace_name(workspace)
     target = project_name(target)
     with policy._db() as conn:
@@ -563,7 +566,13 @@ def assign(origin: str, source: str, target: str, *, workspace: str | None = Non
         if placement(origin, source, rules) != target:
             rules[(origin, source)] = target
         _save_rules(conn, ws, old, rules)
-    moved = placement_sync.apply(ws, {before}, [source]) if before != target else 0
+    moved = 0
+    if before != target and stored:
+        try:
+            moved = placement_sync.apply(ws, {before}, [source])
+        except Exception as error:
+            logging.getLogger(__name__).warning('Placing %s in %s waits for the queue: %s', source, target, error)
+            queue.submit(placement_sync.COMMAND, {"workspace": ws})
     return {"workspace": ws, "project": target, "from": before, "moved": moved}
 
 

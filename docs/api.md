@@ -235,7 +235,7 @@ A refusal is `{error, code?}`: 400 for what a Note cannot be, 404 for one that i
 | PATCH | `/api/notes/{id}` | Save `{revision, title?, body?, done?}`, where `done: true` says the person has left the Note; or, on its own, `{project}` to pick its project. |
 | DELETE | `/api/notes/{id}` | Move it to the Trash; `?forever=true` deletes one that is there. |
 | POST | `/api/notes/{id}/restore` | Take it out of the Trash. |
-| POST | `/api/notes/{id}/move` | `{accept}`: take or decline the suggested project, or undo a move made by itself. |
+| POST | `/api/notes/{id}/move` | `{accept, project?}`: take or decline the suggested project, or undo a move made by itself. `project` is the one that was shown; 409 when it is another by now. |
 | POST | `/api/notes/{id}/summarize`, `/api/notes/{id}/tidy` | Have the local model write a summary beside the text, or clean the text up (`{revision}`). |
 | GET | `/api/notes/{id}/versions` | Its earlier versions. |
 | POST | `/api/notes/{id}/versions/{n}/restore` | Bring one back (`{revision}`); the text it replaces is kept. |

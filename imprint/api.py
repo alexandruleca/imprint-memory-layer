@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import shutil
 import signal
@@ -2784,6 +2785,15 @@ def registration_path() -> Path:
     return config.get_data_dir() / "imprint_ui.json"
 
 
+def _without_note_searches(record: logging.LogRecord) -> bool:
+    """Keep what the person looks for in their Notes out of the server's log:
+    a Note is where a password is written down, and looked up (ADR 0440)."""
+    args = record.args
+    if isinstance(args, tuple) and len(args) == 5 and str(args[2]).startswith("/api/notes?"):
+        record.args = (*args[:2], "/api/notes", *args[3:])
+    return True
+
+
 class DashboardServer(uvicorn.Server):
     """The dashboard's server, registered while it serves.
 
@@ -2799,6 +2809,7 @@ class DashboardServer(uvicorn.Server):
             NoFraming(app), host=host, port=port, log_level="info", proxy_headers=False,
             ws_max_size=2_000_000, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
         ))
+        logging.getLogger("uvicorn.access").addFilter(_without_note_searches)
         self.restart_requested = False
         app.state.server = self
 

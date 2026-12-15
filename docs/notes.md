@@ -13,10 +13,11 @@ The page is being built: until then Notes are reached through the [API](api.md#n
 
 ## Writing
 
-- Saves less than ten minutes apart count as one sitting. Istaryo keeps the text each sitting started from.
+- Saves less than ten minutes apart count as one sitting, for at most an hour. Istaryo keeps the text each sitting started from.
+- A save that takes away more than half of the text keeps the text before it too, so an accidental paste over everything can be undone later.
 - The last ten versions of a Note can be read and restored. Restoring one keeps the text it replaces.
 - A Note changed in another window is never overwritten: the save is refused until it is read again.
-- A deleted Note goes to the Trash and leaves search. It can be restored for 30 days, then it is gone.
+- A deleted Note goes to the Trash and leaves search. It can be restored for 30 days, then it is gone, and its words are overwritten in the file.
 
 ## What others can see
 
@@ -33,7 +34,7 @@ About 20 seconds after you stop writing, Istaryo looks at which project it is ab
 
 - **A clear match moves the Note by itself.** It names one project's folder, or one project's distinctive name at least twice and no other's. The Note says where it went and why, and you can undo it. `organize.auto_move` turns these moves off.
 - **A weaker match is a suggestion**, which you take or decline on the Note.
-- **A project you picked stays.** So does a Note whose move you undid.
+- **A project you picked stays**, on your paired devices as well. So does a Note whose move you undid.
 
 This happens whether or not Organize runs in the background.
 When [Organize](dashboard.md#organize) runs, it looks at Notes too, with the local model's help, and what it finds is a suggestion.
@@ -44,7 +45,7 @@ A Note also follows `istaryo move`.
 All of this uses the local model only, whichever provider Chat uses, and the model reads the Note with its secrets hidden.
 Nothing here downloads the model: without it, a Note is called by its first line, and the buttons are not offered.
 
-- **Title.** A Note you leave untitled gets one. A title you typed is never replaced.
+- **Title.** A Note you leave untitled gets one. A title you typed is never replaced. When the model gives no usable title after a few tries, the first line stays the title.
 - **Summarize** writes a short summary beside the text. It takes up to 12,000 characters.
 - **Tidy up** fixes punctuation, capitals, paragraphs and false starts, up to 40,000 characters. Your words before it are kept as a version. If the model drops something it should have kept, your Note is left as it was.
 

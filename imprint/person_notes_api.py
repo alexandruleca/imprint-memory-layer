@@ -106,14 +106,15 @@ async def restore(note_id: str, workspace: str | None = None):
 
 @router.post('/{note_id}/move')
 async def decide_move(note_id: str, request: Request, workspace: str | None = None):
-    """Take (``accept``) or decline a suggested project, or undo a move."""
+    """Take (``accept``) or decline a suggested project, or undo a move;
+    ``project`` is the one the person was shown."""
     try:
-        body = await _body(request, 'accept')
+        body = await _body(request, 'accept', 'project')
         if type(body.get('accept')) is not bool:
             raise notes.NoteError('accept must be true or false')
     except notes.NoteError as error:
         return _refused(error)
-    return await _answer(notes.decide_move, note_id, body['accept'], workspace)
+    return await _answer(notes.decide_move, note_id, body['accept'], workspace, project=body.get('project'))
 
 
 @router.post('/{note_id}/summarize')
