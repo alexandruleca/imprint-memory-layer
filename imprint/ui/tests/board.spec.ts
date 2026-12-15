@@ -66,7 +66,8 @@ async function mockBoard(page: Page, tasks: Task[], inbox: { comments?: unknown[
     }
     if (parts.length === 0 && request.method() === 'POST') {
       const made = task({ id: 'T-new01', title: String(body.title), project: String(body.project), status: body.status ?? 'backlog',
-        acceptance: body.acceptance ?? [], tags: body.tags ?? [], kind: body.kind ?? 'task', feature: body.feature ?? null });
+        acceptance: body.acceptance ?? [], tags: body.tags ?? [], kind: body.kind ?? 'task', feature: body.feature ?? null,
+        ...(body.platform !== undefined ? { platform: body.platform } : {}) });
       tasks.push(made);
       return route.fulfill({ json: { task: made } });
     }
@@ -98,7 +99,10 @@ async function mockBoard(page: Page, tasks: Task[], inbox: { comments?: unknown[
       if (found.status !== 'review') found.status = 'ready';
       return route.fulfill({ json: { task: found, read: 1 } });
     }
-    if (parts[1] === 'edit' && body.project) found.project = body.project;
+    if (parts[1] === 'edit') {
+      if (body.project) found.project = body.project;
+      if ('platform' in body) found.platform = body.platform;
+    }
     if (parts[1] === 'link' && body.add_blockers) found.blockers = [...(found.blockers as string[]), ...body.add_blockers];
     if (parts[1] === 'comment') {
       found.comments = [...found.comments, { id: `c${found.comments.length}`, text: body.text, to: body.to, by: { kind: 'user' }, at: now }];
@@ -971,4 +975,66 @@ test('the Features tab is in the simple dashboard too and fits a phone', async (
   await expect(page.getByRole('heading', { name: 'Checkout redesign' })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
+});
+
+test('a Board card shows a platform chip only when the Task has a platform', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, [
+    task({ id: 'T-plat1', title: 'Metal build', status: 'ready', acceptance: ['Builds'], platform: 'macos-arm64' }),
+    task({ id: 'T-plat2', title: 'Any-machine job', status: 'ready', acceptance: ['Runs'] }),
+  ]);
+  await page.goto('/agents/#board');
+  const withPlatform = page.locator('li[data-task="T-plat1"]');
+  await expect(withPlatform.getByText('Apple Silicon')).toBeVisible();
+  await expect(withPlatform.getByText('Apple Silicon')).toHaveAttribute('title', 'Runs only on Apple Silicon');
+  await expect(page.locator('li[data-task="T-plat2"]')).not.toContainText('Apple Silicon');
+  await expect(page.locator('li[data-task="T-plat2"]')).not.toContainText('Windows');
+});
+
+test("the drawer's platform selector sets and clears the Task's platform", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockBoard(page, [
+    task({ id: 'T-plat3', title: 'Portable script', acceptance: ['Runs'], status: 'ready' }),
+  ]);
+  await page.goto('/agents/?task=T-plat3#board');
+  const drawer = page.getByRole('dialog', { name: /Portable script/ });
+  await drawer.getByRole('combobox', { name: 'Platform' }).click();
+  await page.getByRole('option', { name: 'Linux', exact: true }).click();
+  await drawer.getByRole('combobox', { name: 'Platform' }).click();
+  await page.getByRole('option', { name: 'Any', exact: true }).click();
+  expect(asked.filter(a => a.path === '/api/tasks/T-plat3/edit').map(a => a.body)).toEqual([
+    { platform: 'linux' },
+    { platform: null },
+  ]);
+});
+
+test('the create dialog sends platform when chosen and omits it on Any', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockBoard(page, board());
+  await page.goto('/agents/#board');
+
+  await page.getByRole('button', { name: 'New task' }).first().click();
+  let dialog = page.getByRole('dialog', { name: 'New task' });
+  await dialog.getByLabel('Title').fill('Windows-only fix');
+  await dialog.getByLabel('Project').fill('shop');
+  await dialog.getByRole('combobox', { name: 'Platform' }).click();
+  await page.getByRole('option', { name: 'Windows', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Create task' }).click();
+  await expect(page.getByRole('dialog', { name: /Windows-only fix/ })).toBeVisible();
+  const withPlatform = asked.find(a => a.method === 'POST' && a.path === '/api/tasks'
+    && (a.body as { title?: string })?.title === 'Windows-only fix');
+  expect(withPlatform?.body).toMatchObject({ title: 'Windows-only fix', platform: 'windows' });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'New task' }).first().click();
+  dialog = page.getByRole('dialog', { name: 'New task' });
+  await dialog.getByLabel('Title').fill('Runs anywhere');
+  await dialog.getByLabel('Project').fill('shop');
+  await expect(dialog.getByRole('combobox', { name: 'Platform' })).toContainText('Any');
+  await dialog.getByRole('button', { name: 'Create task' }).click();
+  const anyPlatform = asked.find(a => a.method === 'POST' && a.path === '/api/tasks'
+    && (a.body as { title?: string })?.title === 'Runs anywhere');
+  expect(anyPlatform?.body).toMatchObject({ title: 'Runs anywhere', project: 'shop' });
+  expect(anyPlatform?.body).not.toHaveProperty('platform');
 });
