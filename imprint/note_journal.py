@@ -204,9 +204,10 @@ def rebuild(workspace: str | None = None) -> None:
     Stores and deletes change Qdrant and the journal under the policy guard,
     so the journal is replaced under it too. That guard holds every
     workspace's writes, so the slow reads come before it: the ID scan and
-    every note's payload. Under it, a light read says which notes exist and
-    when each was last classified, and a note is read in full again only when
-    it is new since, was classified since or its journal row changed since.
+    every note's payload. Under it, a light read says which notes exist, still
+    as notes, and when each was last classified, and a note is read in full
+    again only when it is new since, was classified since or its journal row
+    changed since.
     """
     from . import vectorstore, workspace_policy
 
@@ -220,9 +221,11 @@ def rebuild(workspace: str | None = None) -> None:
     with workspace_policy.write_guard([], workspace) as rules:
         with _writing(workspace, truncate=True) as conn:
             now = _versions(conn)
-            # Notes stored during discovery have a journal row.
+            # Notes stored during discovery have a journal row. A note a reindex or a received
+            # snapshot made a chunk since keeps its ID, maybe with no row to forget: only notes count.
             live = {payload['_mid']: payload.get('tagged_at') for payload in vectorstore.retrieve_payloads(
-                mids | now.keys(), ['_mid', 'tagged_at'], workspace, batch=_CHECK_BATCH) if payload.get('_mid')}
+                mids | now.keys(), ['_mid', 'tagged_at', 'source_format'], workspace, batch=_CHECK_BATCH)
+                if is_note(payload)}
             # Rows written since the start: at or after it, or at any other time if the clock moved back.
             changed = [mid for mid, tagged_at in live.items()
                        if mid not in notes or notes[mid][0] != tagged_at

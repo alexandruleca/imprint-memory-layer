@@ -464,7 +464,7 @@ class NoteJournalTests(indexing.StorageTests):
             note_journal.rebuild()
         self.assertEqual([call for call in calls if not call[0]], [(False, True, mids)])
         under = [call[1:] for call in calls if call[0]]
-        self.assertEqual(under[0], (['_mid', 'tagged_at'], mids))
+        self.assertEqual(under[0], (['_mid', 'tagged_at', 'source_format'], mids))
         self.assertEqual([ids for fields, ids in under if fields is True and ids], [])
         self.assertEqual(sorted(row['mid'] for row in note_journal.all_payloads()), mids)
 
@@ -481,6 +481,33 @@ class NoteJournalTests(indexing.StorageTests):
         with self.before_the_guard(lambda: vs.delete(snap)):
             note_journal.rebuild()
         self.assertEqual(note_journal.all_payloads(), [])
+
+    def test_rebuild_leaves_out_a_journaled_note_made_a_chunk_after_its_first_read(self):
+        # A received snapshot names the note as its chunk: the point keeps its
+        # ID, gains source_format, and its journal row is forgotten.
+        kept = vs.store('Kept through the import.', project='p')
+        text = 'A note a peer indexed as part of a file.'
+        chunk = vs.store(text, project='p')
+        meta = {'manifest': [{'id': chunk, 'prefix': '', 'start': 0, 'end': len(text)}], 'version': 'v1',
+                'schema': 1, 'indexer_profile': 'test', 'content_hash': 'h'}
+        with self.before_the_guard(lambda: ss._align_received_chunks(meta, text, 'default')):
+            note_journal.rebuild()
+        [payload] = vs.retrieve_payloads([chunk], ['source_format'], 'default')
+        self.assertEqual(payload['source_format'], 1)
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
+
+    def test_rebuild_leaves_out_an_unjournaled_note_made_a_chunk_after_its_first_read(self):
+        # A legacy chunk upkeep has not journaled yet, kept under its ID when
+        # its file is indexed again: with no row to forget and no new
+        # classification, nothing says it changed since the first read.
+        kept = vs.store('Kept through the import.', project='p')
+        [legacy] = self.legacy_chunks(['The file as it reads today.\n'])
+        note_journal.forget([legacy])
+        with self.before_the_guard(lambda: self.index_file('The file as it reads today.\n')):
+            note_journal.rebuild()
+        [payload] = vs.retrieve_payloads([legacy], ['source_format'], 'default')
+        self.assertEqual(payload['source_format'], sm.FORMAT_VERSION)
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
 
     def test_rebuild_keeps_a_note_stored_after_the_first_read(self):
         made = []
