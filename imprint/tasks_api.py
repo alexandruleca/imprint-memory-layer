@@ -11,7 +11,7 @@ from . import config, tasks, tasks_tool
 
 router = APIRouter(prefix="/api/tasks")
 
-# A null platform clears it: any platform can do the work (ADR 0437).
+# A null platform clears it: any platform can do the work (ADR 0438).
 EDITABLE = ('title', 'description', 'project', 'priority', 'acceptance', 'position', 'kind', 'platform')
 
 

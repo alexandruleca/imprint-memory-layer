@@ -99,7 +99,7 @@ class _Places:
         """Whether ``project``'s sessions would run in a WSL distribution:
         where its folder is, or, with none here yet, where setup would clone
         it, so a Linux Task's project is cloned into WSL and a Windows Task's
-        is not (ADR 0437)."""
+        is not (ADR 0438)."""
         if self.place(project):
             return True
         return project in self._missing and self._setup_place() is not None
@@ -116,7 +116,7 @@ class _Places:
 
     def fits(self, state: dict) -> bool:
         """Whether ``state``'s platform is where its session would run (ADR
-        0437): Linux on this device's architecture in a WSL distribution,
+        0438): Linux on this device's architecture in a WSL distribution,
         else this device's own OS and architecture. A Task without one fits
         anywhere, and its folder is not looked up for it."""
         need = state.get('platform')
@@ -147,7 +147,7 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     clients allowed where its project lives
     (``choices`` instead, when given), as the workspace's autonomy allows,
     not a follow-up of a follow-up waiting for the person (ADR 0259), and
-    for the platform its session would run on there (ADR 0437).
+    for the platform its session would run on there (ADR 0438).
 
     When a project has ``dispatch.unlanded_limit`` or more Done Tasks that
     have not landed, Work skips new Ready Tasks there (ADR 0289); Stale
@@ -178,7 +178,7 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
         if landing.work_gated(state, workspace, paused_projects=gated):
             continue
         if not where.fits(state):
-            continue  # it needs a platform its session would not run on here (ADR 0437)
+            continue  # it needs a platform its session would not run on here (ADR 0438)
         here, place = where.choices_for(state['project'])
         client = clients.for_task(state, here, device, workspace=workspace, place=place, role='work')
         if client and not guards.waits_for_person(state['id'], generations):
@@ -212,7 +212,7 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     Board's order, each with its reviewer's ``client``: standalone or of a
     Feature the person lets it work (ADR 0258), not the person's, not held,
     not Blocked or waiting on another Task, not for another device or
-    another platform (ADR 0437), not a follow-up of a follow-up waiting for
+    another platform (ADR 0438), not a follow-up of a follow-up waiting for
     the person (ADR 0259), with no session of its own still running here,
     as autonomy allows."""
     if tasks.autonomy(workspace) == 'off':
@@ -239,7 +239,7 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
         if devices and not any(a.split('@', 1)[1].lower() == device for a in devices):
             continue
         if not where.fits(state):
-            continue  # its review needs the platform the work needs (ADR 0437)
+            continue  # its review needs the platform the work needs (ADR 0438)
         here, place = where.choices_for(state['project'])
         client = guards.reviewer(state, here, workspace, place)
         if client:
@@ -251,7 +251,7 @@ def handbacks(workspace: str, *, choices: list[str] | None = None) -> list[dict]
     """Ready Tasks the review-round limit handed to the person that a
     Shepherd would judge in ``workspace`` (ADR 0271), in the Board's order,
     each with its ``client``: not held, not under way, not for another device
-    or another platform (ADR 0437)."""
+    or another platform (ADR 0438)."""
     device = tasks.device_name()
     where = _Places(workspace, choices)
     found = []
@@ -278,7 +278,7 @@ def refinements(workspace: str, *, choices: list[str] | None = None) -> list[dic
     in the Board's order, each with its ``client``: no acceptance criteria,
     not a Feature, not the person's, not held, not for another device, and
     not refined since the person's last change to it, nor for another
-    platform (ADR 0437)."""
+    platform (ADR 0438)."""
     device = tasks.device_name()
     where = _Places(workspace, choices)
     found = []

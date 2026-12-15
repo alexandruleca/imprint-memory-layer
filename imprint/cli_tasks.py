@@ -59,7 +59,7 @@ def _print(value, as_json: bool, text: str) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2) if as_json else text, flush=True)
 
 
-_PLATFORM_HELP = ('The only platform its work can be done or checked on (ADR 0437): windows, linux or macos, '
+_PLATFORM_HELP = ('The only platform its work can be done or checked on (ADR 0438): windows, linux or macos, '
                   'optionally -x64 or -arm64, such as macos-arm64 (apple-silicon)')
 
 

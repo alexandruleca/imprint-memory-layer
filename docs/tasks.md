@@ -46,7 +46,7 @@ Done and Cancelled Tasks leave the Board 14 days after they end and stay readabl
 
 ### Platform
 
-A Task's platform says where its work can be done or verified ([ADR 0437](adr/0437-tasks-carry-a-platform-that-next-and-the-dispatcher-honour.md)).
+A Task's platform says where its work can be done or verified ([ADR 0438](adr/0438-tasks-carry-a-platform-that-next-and-the-dispatcher-honour.md)).
 It is an OS, `windows`, `linux` or `macos`, optionally with an architecture, `x64` or `arm64`: `windows-x64`, `linux-arm64`, `macos-arm64` and so on.
 `apple-silicon` is stored as `macos-arm64`, `x86_64` and `amd64` as `x64`, and `aarch64` as `arm64`; case does not matter, and anything else is refused with the accepted values.
 A Task has one platform or none, and none means any platform.
@@ -320,7 +320,7 @@ istaryo tasks                                  # the Board, by status
 istaryo tasks list --tag cart --status ready   # filter: --project --feature --tag --status --priority --assignee --holder --text
 istaryo tasks show T-7f3kq                     # one Task; history, handoff likewise
 istaryo tasks create "Fix the total" --ready --criterion "Totals include tax" --tag cart
-istaryo tasks edit T-7f3kq --platform macos-arm64  # only a session on Apple Silicon takes it; --platform "" for any (ADR 0437)
+istaryo tasks edit T-7f3kq --platform macos-arm64  # only a session on Apple Silicon takes it; --platform "" for any (ADR 0438)
 istaryo tasks move T-7f3kq review              # edit, append, tag, assign, link, block, unblock, cancel likewise
 istaryo tasks pickup T-7f3kq                   # Ready for pickup: back to agents, clearing what waits for you on it (ADR 0266)
 istaryo tasks block T-7f3kq "Keep old exports?" --option Keep --option Migrate --recommend 2 --category decision  # a Question (ADR 0256)

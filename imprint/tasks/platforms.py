@@ -1,4 +1,4 @@
-"""Where a Task's work can be done (ADR 0437): its platform matched against
+"""Where a Task's work can be done (ADR 0438): its platform matched against
 where an agent's session runs, and the platform each device publishes on
 the Board.
 

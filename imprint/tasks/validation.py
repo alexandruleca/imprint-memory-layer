@@ -95,7 +95,7 @@ def _priority(value) -> str:
     return priority
 
 
-# A Task's platform (ADR 0437): an OS, optionally with an architecture.
+# A Task's platform (ADR 0438): an OS, optionally with an architecture.
 PLATFORM_OSES = ('windows', 'linux', 'macos')
 PLATFORM_ARCHES = ('x64', 'arm64')
 PLATFORMS = PLATFORM_OSES + tuple(f'{os_name}-{arch}' for os_name in PLATFORM_OSES for arch in PLATFORM_ARCHES)

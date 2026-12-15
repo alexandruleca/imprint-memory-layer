@@ -99,7 +99,7 @@ def create(title: str, *, project: str, description: str = '', status: str = 'ba
     """Put a new Task on the workspace's Board. A Feature (``kind='feature'``)
     groups Tasks and its status follows theirs, so it starts in Backlog
     whatever its criteria (ADR 0242). ``platform`` is the one its work needs
-    (ADR 0437); None is any.
+    (ADR 0438); None is any.
 
     ``generation_session`` attributes Generation to a Dispatched run without
     rewriting the caller's event session (ADR 0375).
@@ -151,7 +151,7 @@ def edit(task: str, *, title=_UNSET, description=_UNSET, project=_UNSET, priorit
          workspace: str | None = None) -> dict:
     """Replace some of a Task's fields; each field keeps its last edit.
     ``kind`` makes a Task a Feature or a Feature without Tasks a Task again;
-    ``platform`` None or empty lets any platform do the work (ADR 0437)."""
+    ``platform`` None or empty lets any platform do the work (ADR 0438)."""
     fields = {}
     if title is not _UNSET:
         fields['title'] = _redacted([_text(title, 'title', TITLE_CHARS, required=True)])[0]

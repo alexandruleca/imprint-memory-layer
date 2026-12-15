@@ -1,4 +1,4 @@
-"""A Task's platform (ADR 0437): the one field a Task's work needs, matched
+"""A Task's platform (ADR 0438): the one field a Task's work needs, matched
 against where an agent's session runs by ``next``, and the platform each
 device publishes on the Board."""
 import contextlib

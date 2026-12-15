@@ -1,5 +1,5 @@
 ---
-title: ADR 0437 — Tasks carry a platform that next and the Dispatcher honour
+title: ADR 0438 — Tasks carry a platform that next and the Dispatcher honour
 description: A Task has one checked platform field, an OS optionally with an architecture; next, a Feature's frontier and the Dispatcher offer it only to a session on that platform, a session in WSL counting as Linux, and each device publishes its own platform on the Board so a Task no device runs says so.
 ---
 

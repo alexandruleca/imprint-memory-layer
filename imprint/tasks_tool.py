@@ -554,7 +554,7 @@ def generation_text(generation: int) -> str:
 
 def with_platform_note(state: dict, workspace: str | None = None) -> dict:
     """``state``, marked ``platform_unserved`` when no device that shares
-    the Board, nor this one, runs the platform it needs (ADR 0437)."""
+    the Board, nor this one, runs the platform it needs (ADR 0438)."""
     if state.get('platform') and not tasks.platform_served(state['platform'], workspace=workspace):
         state['platform_unserved'] = True
     return state
@@ -789,7 +789,7 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
         return inbox_text(tasks.inbox(me['session'], name=me.get('name'), client=me.get('client'),
                                       device=tasks.device_name(), workspace=workspace))
     if action == 'next':
-        # Only Tasks this session's platform can do (ADR 0437): a session in WSL is Linux.
+        # Only Tasks this session's platform can do (ADR 0438): a session in WSL is Linux.
         from . import platform_profile
         here = platform_profile.task_platform()
         if given.get('feature'):

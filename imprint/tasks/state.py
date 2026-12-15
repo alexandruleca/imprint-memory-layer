@@ -30,7 +30,7 @@ def _created(state: dict | None, event: dict) -> dict:
 
 
 # An edited field a newer release added is not applied, nor an unknown key of a
-# created event: so earlier releases ignore 'platform' (ADR 0437).
+# created event: so earlier releases ignore 'platform' (ADR 0438).
 _EDITABLE = ('title', 'description', 'project', 'priority', 'acceptance', 'position', 'kind', 'dispatch', 'platform')
 
 

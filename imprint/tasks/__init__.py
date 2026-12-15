@@ -21,7 +21,7 @@ projection), ``state`` (folding events into a Task's state), ``view``
 ``claims``, ``names``, ``comments``, ``pickup`` (the person's hand-back,
 ADR 0266), ``questions`` (Questions to the person, ADR 0256), ``work`` (what to take next, handoffs),
 ``generations`` (how far dispatched work is from the person's, ADR 0259),
-``platforms`` (where a Task's work can be done, ADR 0437) and
+``platforms`` (where a Task's work can be done, ADR 0438) and
 ``merge`` (events from another device). Callers use the names below.
 """
 

@@ -253,7 +253,7 @@ def _for_agent(assignees: list[str], client: str | None, device: str | None) -> 
 
 
 def _for_platform(state: dict, platform: tuple[str, str] | None) -> bool:
-    """Whether a session on ``platform`` can do it (ADR 0437); None: any can."""
+    """Whether a session on ``platform`` can do it (ADR 0438); None: any can."""
     return platform is None or matches(state.get('platform'), platform)
 
 
@@ -293,7 +293,7 @@ def takeable(*, projects=None, client: str | None = None, device: str | None = N
     the Features the person lets it work (ADR 0258). The Dispatcher can
     defer the local base check to its fresh fetch at launch (ADR 0254).
     ``platform``, the (os, architecture) the agent's session runs on, leaves
-    out Tasks that need another (ADR 0437); None leaves out none."""
+    out Tasks that need another (ADR 0438); None leaves out none."""
     mode = autonomy(workspace)
     if mode == 'off':
         return []
@@ -329,7 +329,7 @@ def next_task(*, project: str, client: str | None = None, device: str | None = N
 def frontier(feature: str, workspace: str | None = None, platform: tuple[str, str] | None = None) -> list[dict]:
     """A Feature's Tasks that can be taken now, in order: Ready or Stale,
     unblocked, unclaimed, not the user's, and for a session on ``platform``
-    when one is named (ADR 0437). Planning skills work it when asked, so the
+    when one is named (ADR 0438). Planning skills work it when asked, so the
     workspace's autonomy does not limit it."""
     with _reading(workspace) as conn:
         uid = _uid(conn, feature)

@@ -131,7 +131,7 @@ def _open(path: Path) -> sqlite3.Connection:
 # a paired device's events as they came but folded the Task without them;
 # once a store's version is behind, the Tasks whose events carry one are
 # projected again, once.
-_FOLD_READS = {1: ('platform',)}  # a Task's platform (ADR 0437)
+_FOLD_READS = {1: ('platform',)}  # a Task's platform (ADR 0438)
 FOLD_VERSION = max(_FOLD_READS)
 
 

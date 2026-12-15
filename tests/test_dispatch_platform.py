@@ -1,5 +1,5 @@
 """A Dispatched session's prompt names the device and platform it runs on (ADR 0436), and the
-Dispatcher takes a Task only where its session would run on the Task's platform (ADR 0437)."""
+Dispatcher takes a Task only where its session would run on the Task's platform (ADR 0438)."""
 
 import json
 from unittest.mock import patch
@@ -63,7 +63,7 @@ def on(facts: dict):
 
 class DispatcherPlatformTests(LoopCase):
     """The Dispatcher takes a Task only where its session would run on the
-    platform the Task needs (ADR 0437)."""
+    platform the Task needs (ADR 0438)."""
 
     def ids(self, states):
         return [state['id'] for state in states]
