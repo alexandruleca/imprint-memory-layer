@@ -200,7 +200,7 @@ function NavLink({ href, label, icon: Icon, active }: NavItem & { active: boolea
         data-tour={`nav-${href === "/" ? "home" : href.slice(1)}`}
         aria-current={active ? "page" : undefined}
         href={href}
-        className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm transition-colors ${
+        className={`flex items-center gap-2.5 px-3 py-1.5 rounded-md text-sm transition-colors ${
           active
             ? "bg-accent text-accent-foreground font-medium"
             : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
@@ -270,19 +270,19 @@ export function Sidebar() {
           </div>
         </div>
       </div>
-      <nav aria-label="Pages" data-tour="sidebar" className="flex-1 p-2 space-y-0.5">
+      <nav aria-label="Pages" data-tour="sidebar" className="flex-1 p-2">
         {groups.map(({ title, items, plain }) => {
           const current = items.some(({ href }) => isActive(href, pathname));
           // The open page's group stays open; the narrow sidebar shows every icon.
           const open = !title || plain || current || !collapsed.includes(title);
           const id = title ? `nav-${title.toLowerCase().replace(/\s+/g, "-")}` : undefined;
           return (
-            <div key={title ?? "main"} className={title ? "pt-2" : undefined}>
+            <div key={title ?? "main"} className={title ? "pt-1.5" : undefined}>
               {title && (
                 <>
                   <div className="mx-3 mb-1 border-t border-border sm:hidden" aria-hidden="true" />
                   {plain ? (
-                    <p id={`${id}-title`} className="hidden px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground sm:block">{title}</p>
+                    <p id={`${id}-title`} className="hidden px-3 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground sm:block">{title}</p>
                   ) : (
                     <button
                       type="button"
@@ -290,7 +290,7 @@ export function Sidebar() {
                       aria-controls={id}
                       disabled={current}
                       onClick={() => toggleCollapsed(title)}
-                      className="hidden w-full items-center gap-1 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground disabled:cursor-default disabled:hover:text-muted-foreground sm:flex"
+                      className="hidden w-full items-center gap-1 px-3 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground disabled:cursor-default disabled:hover:text-muted-foreground sm:flex"
                     >
                       <ChevronRight className={`h-3 w-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />
                       {title}
