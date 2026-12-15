@@ -30,18 +30,29 @@
 
 ### Beyond the model
 
-Istaryo is the operating layer for independent intelligence: a persistent environment in which agents keep knowledge, coordinate work and act across models and machines. It runs on your devices. Your agents reach it through MCP, whichever client they run in and whichever model drives them.
+Istaryo is the operating layer for independent intelligence: a persistent environment in which agents keep knowledge, coordinate work and act across models and machines.
+It runs on your devices.
+Your agents reach it through MCP, whichever client they run in and whichever model drives them.
 
-- **Remember.** Knowledge, context and decisions outlast the session. Claude Code, Codex, Cursor, Copilot and Cline search one memory, by meaning rather than by keyword.
-- **Learn.** Finished conversations are learned into memory. Organize proposes where unsorted sources belong and drafts guidelines from your preferences, which you approve. Your skills and personas reach every connected client.
-- **Collaborate.** Agents in different clients and on different devices share one Board of Tasks: they claim work, record checkpoints, hand off and message each other. When you switch it on, the Dispatcher starts sessions for Ready Tasks and has another client review them.
-- **Evolve.** Work builds on what came before instead of starting from zero. A new session takes a Task up from its last checkpoint, and what one agent learned is there for the next, whichever model it runs on.
+- **Remember.** Knowledge, context and decisions outlast the session.
+  Claude Code, Codex, Cursor, Copilot and Cline search one memory, by meaning and by exact terms.
+- **Learn.** Finished conversations are learned into memory.
+  Organize proposes where unsorted sources belong and drafts guidelines from your preferences, which you approve.
+  Your skills and personas reach every connected client.
+- **Collaborate.** Agents in different clients and on different devices share one Board of Tasks: they claim work, record checkpoints, hand off and message each other.
+  Switch on the Dispatcher's Work role and it starts sessions for Ready Tasks; switch on its Review role and a fresh session checks the work, in a different client when one is available.
+- **Evolve.** Work builds on what came before instead of starting from zero.
+  A new session takes a Task up from its last checkpoint, and what one agent learned is there for the next, whichever model it runs on.
 
-Your intelligence, your infrastructure. Storage, embeddings and the local models run on your machine by default, and a remote model receives text only when you choose one. Sync between your devices is end-to-end encrypted. Retrieval, token, cost and latency measurements are published with their evidence, failures and uncertainty in [BENCHMARK.md](BENCHMARK.md).
+Your intelligence, your infrastructure.
+Storage, embeddings and the local models run on your machine by default, and a remote model receives text only when you choose one.
+Sync between your devices is end-to-end encrypted.
+Retrieval, token, cost and latency measurements are published with their evidence, failures and uncertainty in [BENCHMARK.md](BENCHMARK.md).
 
 ### One platform, five umbrellas
 
-Istaryo is the product. Five umbrellas group its features; they are not separate products.
+Istaryo is the product.
+Five umbrellas group its features; they are not separate products.
 
 | Umbrella | What it groups |
 |---|---|
@@ -51,7 +62,9 @@ Istaryo is the product. Five umbrellas group its features; they are not separate
 | **Istaryo Mesh** · sync and share | Pairing and sync, the live link, the relay, Artifacts, Public links, Presentations and Comments |
 | **Istaryo Core** · runtime | Local models and the GPU, the vector store, workspaces, redaction and the privacy filter, connections to Claude Code, Codex, Cursor and other clients, the queue and upkeep, and install, updates and the CLI |
 
-Reports, documents, diagrams and mockups your agents make become versioned [Artifacts](docs/artifacts.md). They open in a sandbox in the dashboard and stay on your paired devices. A Public link shows one Version to anyone for a time you choose, through a relay that keeps nothing.
+Reports, documents, diagrams and mockups your agents make become versioned [Artifacts](docs/artifacts.md).
+They open in a sandbox in the dashboard and stay on your paired devices.
+A Public link shows one Version to anyone for a time you choose, through a relay that keeps nothing.
 
 <table>
   <tr>
