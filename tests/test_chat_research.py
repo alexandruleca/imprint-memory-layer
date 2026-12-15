@@ -123,6 +123,39 @@ class NotesTests(unittest.TestCase):
                              ('status', {}, '[research stopped] This call was not executed because the time budget ended.'))
         self.assertEqual(chat_research.notes(messages), [])
 
+    def test_a_write_that_failed_comes_first_with_what_was_asked(self):
+        refused = ('take_note', {'text': 'Gate code 4417.', 'title': 'Gate'}, '[tool error] take_note raised: database is locked')
+        found = chat_research.notes(exchange(
+            ('status', {}, 'Four projects.'), refused, refused,
+            ('store', {'content': 'x', 'type': 'odd'}, 'Error: unsupported memory type'),
+            ('set_timer', {'duration': '5m'}, '[research stopped] This call was not executed because the time budget ended.'),
+            ('search', {}, '[tool error] query is required')), writes={'take_note', 'store', 'set_timer'})
+        self.assertEqual([note.label for note in found], ['take_note failed', 'store failed', 'set_timer failed', 'status'])
+        self.assertIn('Not done. take_note raised: database is locked (asked for: {"text": "Gate code 4417."', found[0].text)
+
+    def test_a_failure_is_forgotten_once_the_same_call_worked_not_once_another_did(self):
+        words = {'text': 'Gate code 4417.', 'title': 'Gate'}
+        locked = ('take_note', words, '[tool error] take_note raised: database is locked')
+        repeated = ('take_note', words, '[repeated call] take_note already ran with these arguments')
+        labels = lambda *calls: [note.label for note in chat_research.notes(exchange(*calls), writes={'take_note'})]
+        self.assertEqual(labels(locked, ('take_note', words, 'Saved as "Gate".'), repeated), ['take_note'])
+        self.assertEqual(labels(locked, repeated), ['take_note failed'])
+        self.assertEqual(labels(locked, ('take_note', {**words, 'title': 'Door'}, 'Saved as "Door".')), ['take_note failed', 'take_note'])
+
+    def test_each_result_belongs_to_the_call_of_its_own_round(self):
+        # The local model's calls are numbered from zero again in every round.
+        messages = exchange(('search', {}, '[tool error] query is required'),
+                            ('take_note', {'text': 'x', 'title': 'y'}, '[tool error] No note was saved: disk full'),
+                            ('search', {'query': 'x'}, 'No results.'))
+        for message in messages[1:]:
+            if message['role'] == 'tool':
+                message['tool_call_id'] = 'call00000'
+            else:
+                message['tool_calls'][0]['id'] = 'call00000'
+        (note,) = chat_research.notes(messages, writes={'take_note'})
+        self.assertEqual(note.label, 'take_note failed')
+        self.assertIn('disk full', note.text)
+
     def test_other_tools_become_one_note_named_by_their_subject(self):
         (note,) = chat_research.notes(exchange(('file_summary', '{"source": "api.py"}', 'api.py: 4 chunks, the HTTP routes.')))
         self.assertEqual((note.label, note.text), ('file_summary api.py', 'api.py: 4 chunks, the HTTP routes.'))

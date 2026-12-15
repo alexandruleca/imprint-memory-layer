@@ -450,11 +450,11 @@ TOOLS |= {
 TOOLS["take_note"] = Tool(
     person_notes.tool_take_note,
     "Write a new note on the user's Notes page. Only when the user asks to take a note, note something down or "
-    "write something down for them. For more than about 3,000 characters, do not call it: ask them to paste the text "
+    "write something down for them. For more than about 2,000 characters, do not call it: ask them to paste the text "
     "on the Notes page.",
-    {"text": _param("string", "Everything the user said to write, in their own words and language, with punctuation. "
-                              "Leave out the request itself; add nothing"),
-     "title": _param("string", "What it is about, in the note's language, at most eight words; the user's own title "
+    {"text": _param("string", "Everything the user said to write, copied word for word in the language they used, with "
+                              "punctuation: a Romanian note stays Romanian. Leave out the request itself; add nothing"),
+     "title": _param("string", "What it is about, in the same language as the text, at most eight words; the user's own title "
                                "if they gave one")},
     required=("text", "title"), writes=True, personal=True, once=True, verbatim=True,
 )
@@ -1482,7 +1482,8 @@ def stream_reply(
     found: list = []  # What research found, once it ends (ADR 0127).
     finish_reason = None
     completed_rounds = 0
-    ran: dict[str, int] = {}  # Read calls this reply already ran, by name and arguments.
+    ran: dict[str, int] = {}  # Read and ``once`` calls this reply already ran, by name and arguments.
+    failures: set[str] = set()  # What its failed writes were told.
 
     # Tool rounds and answer generation have separate budgets. In particular,
     # the last batch of results must reach an answer turn (ADRs 0101, 0102).
@@ -1637,9 +1638,12 @@ def stream_reply(
                 result = _trim_tool_result(result)
             yield {"type": "tool_result", "name": call["name"], "result": result}
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
-            # An answer from the user is progress (ADR 0159), like a write that was made.
-            wrote = bool(entry and entry.writes) and not earlier and not result.startswith('[tool error]')
-            round_results.append((result, wrote or call['name'] == ASK_USER))
+            # An answer from the user is progress (ADR 0159), like a write. A write that failed is too, so that the
+            # model can put it right, until it fails in the same way again.
+            progress = bool(entry and entry.writes) and not earlier and result not in failures
+            if progress and chat_research.failed(result):
+                failures.add(result)
+            round_results.append((result, progress or call['name'] == ASK_USER))
         completed_rounds += 1
         budget.observe(round_results)
 

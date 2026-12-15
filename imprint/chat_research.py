@@ -158,37 +158,49 @@ _NOISE = re.compile(r'^(?:Workspace: .*verify live sources before edits\.|More r
 _PROVENANCE = re.compile(r' \| (?:sha256|recorded on|original path \(reference\)|path status|local path \(verify\)):?[^|\n]*')
 
 
+_FAILED = re.compile(r'^(?:\[tool error\]|\[research stopped\]|error:|voice mode is read-only)', re.I)
+
+
+def failed(result: str) -> bool:
+    """Whether a write's result says that nothing was written."""
+    return bool(_FAILED.match(result.lstrip()))
+
+
 def notes(messages: list[dict], per_note: int = 700, *, writes: Collection[str] = ()) -> list[Note]:
     """What this reply's tool results found, after its last user message:
     search hits by memory id, other results whole, empty reads and errors
-    left out. A note several results returned ranks first. The errors of
+    left out. A note several results returned ranks first. The failures of
     ``writes``, the tools that save or change something, come before all of
-    them: the answer must not say that something was saved when it was not."""
+    them unless the same call worked later: the answer must not say that
+    something was saved when it was not."""
     anchor = max(i for i, message in enumerate(messages) if message['role'] == 'user')
-    calls = {call['id']: call.get('function', {}) for message in messages[anchor + 1:]
-             for call in message.get('tool_calls') or []}
+    calls: dict[str, dict] = {}
     found: dict[str, Note] = {}
-    failed: dict[str, Note] = {}
+    undone: dict[str, Note] = {}
     for message in messages[anchor + 1:]:
+        # The local model's call ids start again in each round, so a result belongs to the latest call of its id.
+        calls.update((call['id'], call.get('function', {})) for call in message.get('tool_calls') or [])
         if message['role'] != 'tool':
             continue
         call = calls.get(message.get('tool_call_id'), {})
         name, content = call.get('name', 'tool'), message.get('content', '')
-        if name in writes and content.startswith('[tool error]'):
-            note = _not_done(content, name, call.get('arguments'), per_note)
-            failed[note.key] = note
-            continue
+        if name in writes and not content.startswith('[repeated call]'):
+            asked = call.get('arguments')
+            asked = asked if isinstance(asked, str) else json.dumps(asked or {}, sort_keys=True, ensure_ascii=False)
+            if failed(content):
+                undone[name + asked] = _not_done(content, name, asked, per_note)
+                continue
+            undone.pop(name + asked, None)
         for note in _notes_of(content, name, call.get('arguments'), per_note):
             if note.key in found:
                 found[note.key].hits += 1
             else:
                 found[note.key] = note
     ranked = sorted(enumerate(found.values()), key=lambda item: (-item[1].hits, item[0]))
-    return [*failed.values(), *(note for _, note in ranked)]
+    return [*undone.values(), *(note for _, note in ranked)]
 
 
-def _not_done(text: str, tool: str, args, per_note: int) -> Note:
-    asked = args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False)
+def _not_done(text: str, tool: str, asked: str, per_note: int) -> Note:
     said = f"Not done. {text.removeprefix('[tool error]').strip()[:per_note]} (asked for: {asked[:200]})"
     return Note(f'{tool} failed', said, hashlib.sha256(said.encode()).hexdigest()[:16])
 

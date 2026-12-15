@@ -1,12 +1,13 @@
 """'Echo, take a note' (ADR 0443): Chat and voice write a new Note, and can do
 nothing to one that exists."""
 import json
+import os
 import sqlite3
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from imprint import chat, chat_analysis, config, organize, person_notes as notes
-from test_chat_stream import call_chunk, remote_provider, text_chunk
+from test_chat_stream import LocalModel, call_chunk, llama_binding, remote_provider, text_chunk, tool
 from test_person_notes import Fixture
 
 WORDS = 'Buy two bags of cement and ask Dan for the mixer on Saturday.'
@@ -150,13 +151,37 @@ class ReplyTests(Fixture):
     def test_a_note_that_never_saved_is_not_called_saved(self):
         patience = int(chat._cfg('chat.research_no_progress_rounds'))
         with patch.object(notes, 'create', side_effect=sqlite3.OperationalError('database is locked')):
-            events, requests = self.reply(calls=patience, read_only=True)
-        # Failing again and again is no progress, and the answer that follows is told what was not done.
-        self.assertEqual(len(requests), patience + 1)
+            _, requests = self.reply(calls=patience + 1, read_only=True)
+        # Failing the same way again and again is no progress, and the answer that follows is told what was not done.
+        self.assertEqual(len(requests), patience + 2)
         self.assertFalse(requests[-1].kwargs.get('tools'))
         told = requests[-1].kwargs['messages'][-1]['content']
         self.assertIn('take_note failed\nNot done. take_note raised: database is locked', told)
         self.assertIn(WORDS[:40], told)
+
+    def test_the_local_model_is_told_too(self):
+        # Voice runs on it alone. Its calls are numbered from zero again in every round.
+        patience = int(chat._cfg('chat.research_no_progress_rounds'))
+        call = '<tool_call>\n<function={}>\n<parameter={}>\n{}\n</parameter>\n{}</function>\n</tool_call>'
+        model = LocalModel([call.format('take_note', 'text', WORDS, '<parameter=title>\nCement\n</parameter>\n')],
+                           *[[call.format('search', 'query', f'cement {n}', '')] for n in range(patience)], ['It was not saved.'])
+        with patch.object(notes, 'create', side_effect=sqlite3.OperationalError('database is locked')), \
+                patch.dict(chat.TOOLS, tool('search', Mock(return_value='No results found.'))), \
+                patch.object(chat, '_is_remote_provider', return_value=False), patch.object(chat, '_llama', return_value=object()), \
+                patch.object(chat, '_model_missing', return_value=False), patch.object(chat, '_llm', model), \
+                patch.object(chat, 'load_model', return_value=(model, None)), \
+                patch.dict(os.environ, {'IMPRINT_CHAT_TOOL_FORMAT': 'qwen-xml'}), llama_binding():
+            list(chat.stream_reply([], f'Take a note: {WORDS}', read_only=True))
+        self.assertIn('take_note failed\nNot done. take_note raised: database is locked', model.requests[-1]['messages'][-1]['content'])
+
+    def test_a_mistake_can_be_put_right_after_searches_that_found_nothing(self):
+        patience = int(chat._cfg('chat.research_no_progress_rounds'))
+        turns = [[call_chunk(0, 'search', json.dumps({'query': f'cement {n}'}), f's{n}')] for n in range(patience - 1)]
+        turns += [[call_chunk(0, 'take_note', json.dumps({'text': WORDS, 'title': title}), f'n{title}')] for title in ('', 'Cement')]
+        _, patches = remote_provider(*turns, [text_chunk('Saved as Cement.')])
+        with patches[0], patches[1], patches[2], patch.dict(chat.TOOLS, tool('search', Mock(return_value='No results found.'))):
+            list(chat.stream_reply([], f'Take a note: {WORDS}'))
+        self.assertEqual([note['title'] for note in notes.list_notes()['notes']], ['Cement'])
 
     def test_a_text_too_long_to_reach_the_model_whole_is_refused(self):
         long = ' '.join(f'Line {n} of the minutes.' for n in range(400))

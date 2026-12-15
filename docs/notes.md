@@ -32,7 +32,7 @@ Keep it short:
 
 - Hands-free, Echo takes a short pause for the end, and saves what it heard until then. Hold the button to talk when you need to think in between.
 - One turn of speech holds about 30 seconds.
-- In Chat, paste a text longer than about 3,000 characters on the Notes page instead: Echo would have to write it out again.
+- In Chat, paste a text longer than about 2,000 characters on the Notes page instead: Echo would have to write it out again.
 
 The [small voice model](live-voice.md) cannot take notes.
 
