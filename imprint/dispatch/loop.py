@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 
-from .. import config, processes, tasks
+from .. import config, platform_profile, processes, tasks
 from ..tasks import refinement
 from ..tasks.view import _order as board_order
 from . import (claimcheck, clients, dispatched, folders, guards, landing_session, mending, pr_ci, releases, runners, store,
@@ -58,16 +58,54 @@ def running_runs() -> list[dict]:
     return [run for run in store.unfinished() if dispatched.alive(run)]
 
 
-def _choices_where(project: str, workspace: str, known: dict) -> tuple[list[str], str | None]:
-    """The clients allowed for ``project``'s Tasks, here or inside the WSL
-    distribution its folder is in (ADR 0222), and that place (None: this
-    system), whose Rotation picks among them (ADR 0261). A project without a
-    folder here gets this system's; the pass skips it anyway."""
-    if project not in known:
-        folder = folders.resolve(project, workspace)
-        place = folder.get('distro') if folder['ok'] else None
-        known[project] = (clients.allowed(where=place), place)
-    return known[project]
+class _Places:
+    """Where the sessions of each project's Tasks would run on this device,
+    for one list of Tasks: the WSL distribution the project's folder is in
+    (None: this system, or no folder here, which the pass skips anyway), the
+    clients allowed there, and the platform a Task's own is matched against.
+    Each project's folder is resolved once a list (one git call), and this
+    device's platform read once."""
+
+    def __init__(self, workspace: str, choices: list[str] | None = None):
+        self.workspace, self.choices = workspace, choices
+        self._places: dict[str, str | None] = {}
+        self._allowed: dict[str, list[str]] = {}
+        self._device: tuple[str, str] | None = None
+
+    def place(self, project: str) -> str | None:
+        if project not in self._places:
+            folder = folders.resolve(project, self.workspace)
+            self._places[project] = folder.get('distro') if folder['ok'] else None
+        return self._places[project]
+
+    def choices_for(self, project: str) -> tuple[list[str], str | None]:
+        """The clients allowed for ``project``'s Tasks, here or inside its
+        distribution (ADR 0222), and that place, whose Rotation picks among
+        them (ADR 0261); ``choices`` instead, when the list was given them."""
+        if self.choices is not None:
+            return self.choices, None
+        if project not in self._allowed:
+            self._allowed[project] = clients.allowed(where=self.place(project))
+        return self._allowed[project], self.place(project)
+
+    def fits(self, state: dict) -> bool:
+        """Whether ``state``'s platform is where its session would run (ADR
+        0437): Linux on this device's architecture in a WSL distribution,
+        else this device's own OS and architecture. A Task without one fits
+        anywhere, and its folder is not looked up for it."""
+        need = state.get('platform')
+        if not need:
+            return True
+        if self._device is None:
+            try:
+                facts = platform_profile.current()
+                self._device = facts['os'], facts['arch']
+            except Exception as error:  # a platform this device cannot read matches no Task's
+                print(f'[imprint] dispatcher could not read this device\'s platform: {error}', file=sys.stderr,
+                      flush=True)
+                self._device = '', ''
+        where = ('linux', self._device[1]) if self.place(state['project']) else self._device
+        return tasks.platform_matches(need, where)
 
 
 def _under_way(workspace: str) -> set[str]:
@@ -82,7 +120,8 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     of a Feature the person lets it work (ADR 0258), open to one of the
     clients allowed where its project lives
     (``choices`` instead, when given), as the workspace's autonomy allows,
-    and not a follow-up of a follow-up waiting for the person (ADR 0259).
+    not a follow-up of a follow-up waiting for the person (ADR 0259), and
+    for the platform its session would run on there (ADR 0437).
 
     When a project has ``dispatch.unlanded_limit`` or more Done Tasks that
     have not landed, Work skips new Ready Tasks there (ADR 0289); Stale
@@ -90,7 +129,7 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     run, as do Review, Land and other projects."""
     from .. import landing
     device = tasks.device_name()
-    known: dict = {}
+    where = _Places(workspace, choices)
     found, seen = [], set()
     for client in (choices if choices is not None else runners.RUNNERS):
         # A cached base could be behind its upstream. Start checks against a fresh fetch.
@@ -112,7 +151,9 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
             continue
         if landing.work_gated(state, workspace, paused_projects=gated):
             continue
-        here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
+        if not where.fits(state):
+            continue  # it needs a platform its session would not run on here (ADR 0437)
+        here, place = where.choices_for(state['project'])
         client = clients.for_task(state, here, device, workspace=workspace, place=place, role='work')
         if client and not guards.waits_for_person(state['id'], generations):
             chosen.append({**state, 'client': client, 'role': 'work'})
@@ -144,13 +185,14 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     """Tasks in Review the Dispatcher would review (ADR 0221), in the
     Board's order, each with its reviewer's ``client``: standalone or of a
     Feature the person lets it work (ADR 0258), not the person's, not held,
-    not Blocked or waiting on another Task, not for another device, not a
-    follow-up of a follow-up waiting for the person (ADR 0259), with no
-    session of its own still running here, as autonomy allows."""
+    not Blocked or waiting on another Task, not for another device or
+    another platform (ADR 0437), not a follow-up of a follow-up waiting for
+    the person (ADR 0259), with no session of its own still running here,
+    as autonomy allows."""
     if tasks.autonomy(workspace) == 'off':
         return []
     device = tasks.device_name()
-    known: dict = {}
+    where = _Places(workspace, choices)
     found = []
     generations = tasks.generations(workspace)
     busy = _under_way(workspace)
@@ -170,7 +212,9 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
         devices = [a for a in state['assignees'] if '@' in a]
         if devices and not any(a.split('@', 1)[1].lower() == device for a in devices):
             continue
-        here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
+        if not where.fits(state):
+            continue  # its review needs the platform the work needs (ADR 0437)
+        here, place = where.choices_for(state['project'])
         client = guards.reviewer(state, here, workspace, place)
         if client:
             found.append({**state, 'client': client, 'role': 'review'})
@@ -180,9 +224,10 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
 def handbacks(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     """Ready Tasks the review-round limit handed to the person that a
     Shepherd would judge in ``workspace`` (ADR 0271), in the Board's order,
-    each with its ``client``: not held, not under way, not for another device."""
+    each with its ``client``: not held, not under way, not for another device
+    or another platform (ADR 0437)."""
     device = tasks.device_name()
-    known: dict = {}
+    where = _Places(workspace, choices)
     found = []
     busy = _under_way(workspace)
     kept = tasks.keeping(workspace)
@@ -193,7 +238,9 @@ def handbacks(workspace: str, *, choices: list[str] | None = None) -> list[dict]
         devices = [a for a in state['assignees'] if '@' in a]
         if devices and not any(a.split('@', 1)[1].lower() == device for a in devices):
             continue
-        here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
+        if not where.fits(state):
+            continue
+        here, place = where.choices_for(state['project'])
         client = clients.for_task(state, here, device, workspace=workspace, place=place, role='review')
         if client:
             found.append({**state, 'client': client, 'role': 'review', 'handback': True})
@@ -204,9 +251,10 @@ def refinements(workspace: str, *, choices: list[str] | None = None) -> list[dic
     """Backlog Tasks a refinement would groom in ``workspace`` (ADR 0230),
     in the Board's order, each with its ``client``: no acceptance criteria,
     not a Feature, not the person's, not held, not for another device, and
-    not refined since the person's last change to it."""
+    not refined since the person's last change to it, nor for another
+    platform (ADR 0437)."""
     device = tasks.device_name()
-    known: dict = {}
+    where = _Places(workspace, choices)
     found = []
     busy = _under_way(workspace)
     kept = tasks.keeping(workspace)
@@ -224,7 +272,9 @@ def refinements(workspace: str, *, choices: list[str] | None = None) -> list[dic
             continue
         if guards.refined_since_change(state['id'], workspace):
             continue
-        here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
+        if not where.fits(state):
+            continue
+        here, place = where.choices_for(state['project'])
         client = clients.for_task(state, here, device, workspace=workspace, place=place, role='refine')
         if client:
             found.append({**state, 'client': client, 'role': 'refine'})
