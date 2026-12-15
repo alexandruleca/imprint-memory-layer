@@ -5,7 +5,7 @@ import { base } from './ui-fixtures';
 // The simple and the advanced dashboard (ADR 0182): one set of pages shown
 // two ways, chosen by the `ui.mode` setting.
 
-const SIMPLE = ['Home', 'Chat', 'Search', 'Echo', 'Recordings', 'Reminders', 'Tasks', 'Artifacts', 'Library', 'About you', 'Skills', 'Devices', 'Settings'];
+const SIMPLE = ['Home', 'Search', 'Library', 'Recordings', 'About you', 'Chat', 'Echo', 'Reminders', 'Tasks', 'Skills', 'Artifacts', 'Devices', 'Settings'];
 const nav = (page: import('@playwright/test').Page) => page.getByRole('navigation', { name: 'Pages' });
 
 test('the simple dashboard lists the everyday pages under their plain names', async ({ page }) => {
@@ -13,8 +13,10 @@ test('the simple dashboard lists the everyday pages under their plain names', as
   await page.goto('/search/');
   await expect(nav(page).getByRole('link')).toHaveText(SIMPLE);
   await expect(nav(page).getByRole('link', { name: 'Search' })).toHaveAttribute('aria-current', 'page');
-  // Its groups are headings, not buttons that fold.
-  await expect(nav(page).getByText('Your memory')).toBeVisible();
+  // Its groups are the five umbrellas, as headings, not buttons that fold.
+  for (const umbrella of ['Imprint', 'Echo', 'Forge', 'Mesh', 'Core']) {
+    await expect(nav(page).getByText(umbrella, { exact: true }).first()).toBeVisible();
+  }
   await expect(nav(page).getByRole('button')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Dashboard: Simple' })).toBeVisible();
 });
@@ -29,7 +31,7 @@ test('switching to advanced saves the setting and shows every page', async ({ pa
   // Folded groups keep their links in the page for the narrow sidebar.
   await expect(nav(page).locator('a')).toHaveCount(PAGES.length);
   await expect(nav(page).getByRole('link', { name: 'Dashboard', exact: true })).toBeVisible();
-  await expect(nav(page).getByRole('button', { name: 'Memory' })).toBeVisible();
+  await expect(nav(page).getByRole('button')).toHaveText(['Imprint', 'Echo', 'Forge', 'Mesh', 'Core']);
 
   // The next load draws it at once, before the service has answered.
   await page.route('**/api/ui', () => {});

@@ -34,7 +34,7 @@ import { Hint } from "@/components/hint";
 import type { HaloLayout, LauncherRecorder, LauncherState } from "@/lib/launcher";
 import type { WakeView } from "@/lib/wake";
 import type { WakeReport } from "@/lib/wake-listener";
-import { PAGES, pageName, type Page } from "@/lib/pages";
+import { PAGES, UMBRELLAS, pageName, type Page } from "@/lib/pages";
 import { useUiMode } from "@/lib/ui-mode";
 
 declare global {
@@ -123,27 +123,25 @@ function items(pages: Page[], simple: boolean): NavItem[] {
   return pages.map((page) => ({ href: page.href, label: pageName(page, simple), icon: ICONS[page.href] }));
 }
 
-// Advanced: everyday pages first, without a heading; the rest in groups that collapse.
-const ADVANCED_NAV: { title?: string; items: NavItem[] }[] = [
-  { items: items(PAGES.filter((page) => page.group === "everyday"), false) },
-  { title: "Memory", items: items(PAGES.filter((page) => page.group === "memory"), false) },
-  { title: "Activity", items: items(PAGES.filter((page) => page.group === "activity"), false) },
-  { title: "System", items: items(PAGES.filter((page) => page.group === "system"), false) },
-];
+type NavGroup = { title?: string; plain?: boolean; items: NavItem[] };
 
-// Simple (ADR 0182): the pages with a simple name, in three short runs that
-// never collapse. Chat comes before Search there: asking is the usual start.
-const SIMPLE_ORDER = ["/", "/chat", "/search", "/voice", "/recordings", "/reminders", "/agents", "/artifacts", "/projects", "/core", "/skills", "/sync", "/settings"];
-const SIMPLE_PAGES = SIMPLE_ORDER.map((href) => PAGES.find((page) => page.href === href)!);
-const SIMPLE_NAV: { title?: string; plain?: boolean; items: NavItem[] }[] = [
-  { items: items(SIMPLE_PAGES.filter((page) => page.simpleGroup === "everyday"), true) },
-  { title: "Your memory", plain: true, items: items(SIMPLE_PAGES.filter((page) => page.simpleGroup === "memory"), true) },
-  { title: "This device", plain: true, items: items(SIMPLE_PAGES.filter((page) => page.simpleGroup === "device"), true) },
-];
+// Home first, without a heading; then the five umbrellas in order. Advanced
+// lists every page and its headings fold; simple lists the pages with a simple
+// name under headings that never fold (ADR 0182).
+function nav(simple: boolean): NavGroup[] {
+  const shown = simple ? PAGES.filter((page) => page.simple) : PAGES;
+  return [
+    { items: items(shown.filter((page) => !page.umbrella), simple) },
+    ...UMBRELLAS.map((umbrella) => ({ title: umbrella, plain: simple, items: items(shown.filter((page) => page.umbrella === umbrella), simple) })),
+  ];
+}
+const ADVANCED_NAV = nav(false);
+const SIMPLE_NAV = nav(true);
 
-// Groups the viewer collapsed, remembered per browser; Memory starts open.
-const COLLAPSED_KEY = "imprint.sidebar.collapsed";
-const DEFAULT_COLLAPSED = ["Activity", "System"];
+// Groups the viewer folded, remembered per browser; only Core starts folded.
+// A key of its own, so folds stored for the earlier groups do not carry over.
+const COLLAPSED_KEY = "imprint.sidebar.umbrellas.collapsed";
+const DEFAULT_COLLAPSED: string[] = ["Core"];
 
 // What toggling stored, read back on every render; kept in memory too when
 // storage is unavailable (private window, blocked site data).
@@ -273,8 +271,7 @@ export function Sidebar() {
         </div>
       </div>
       <nav aria-label="Pages" data-tour="sidebar" className="flex-1 p-2 space-y-0.5">
-        {groups.map(({ title, items, ...group }) => {
-          const plain = "plain" in group && group.plain === true;
+        {groups.map(({ title, items, plain }) => {
           const current = items.some(({ href }) => isActive(href, pathname));
           // The open page's group stays open; the narrow sidebar shows every icon.
           const open = !title || plain || current || !collapsed.includes(title);
