@@ -22,7 +22,7 @@ belongs. What is due is read from the store, so a restart loses nothing.
 
 **Versions.** Saves of one sitting are one version: the text it started from
 is kept. So is the text before Tidy up and before restoring, and the longest
-one of a sitting once most of its words are gone. The last ``VERSIONS`` of
+one of a sitting once most of it is gone. The last ``VERSIONS`` of
 each Note stay.
 """
 from __future__ import annotations
@@ -36,6 +36,7 @@ import time
 import uuid
 from collections import Counter
 from contextlib import contextmanager
+from os.path import commonprefix
 
 from . import config
 
@@ -198,36 +199,45 @@ def heading(title: str, body: str) -> str:
     return first if len(first) <= 80 else first[:79].rstrip() + '…'
 
 
-def _words(text: str) -> Counter:
-    """The words of a text, each as often as it occurs. A very long one, as
-    in languages written without spaces, counts by its characters."""
-    words = Counter()
+def _runs(text: str) -> Counter:
+    """Each run of three words of a text, as often as it occurs. Single words
+    turn up in any other text, runs of three hardly ever. A very long word,
+    as in languages written without spaces, counts by runs of three
+    characters."""
+    words, runs = ['', ''], Counter()
     for word in text.split():
-        words.update((word,) if len(word) <= 24 else word)
-    return words
-
-
-def _length(words: Counter) -> int:
-    return sum(len(word) * times for word, times in words.items())
+        if len(word) <= 24:
+            words.append(word)
+        else:
+            runs.update(word[at:at + 3] for at in range(len(word) - 2))
+    runs.update(zip(words, words[1:], words[2:]))
+    return runs
 
 
 def _mostly_gone(old: str, new: str) -> bool:
-    """Whether more than half of the words of ``old`` are not in ``new``."""
+    """Whether more than half of ``old`` is not in ``new``."""
     if len(old) < WORTH_KEEPING:
         return False
-    words = _words(old)
-    return _length(words - _words(new)) > _length(words) / 2
+    held = _runs(old)
+    return (held - _runs(new)).total() > held.total() / 2
+
+
+def _cut_from(text: str, cut: str) -> bool:
+    """Whether ``cut`` is ``text`` with one stretch taken out, so that it says
+    nothing ``text`` does not."""
+    start = len(commonprefix([text, cut]))
+    return start + len(commonprefix([text[start:][::-1], cut[start:][::-1]])) >= len(cut)
 
 
 def _keep_fullest(conn, row, new_body: str) -> str:
     """Within a sitting, the longest text since the last version is kept once
-    most of its words are gone, however many saves that took. ``row`` is the
-    Note before this save; returns what to remember until the next."""
+    most of it is gone, however many saves that took. ``row`` is the Note
+    before this save; returns what to remember until the next."""
     fullest = json.loads(row['fullest']) if row['fullest'] else {key: row[key] for key in _KEPT}
     if _mostly_gone(fullest['body'], new_body):
         last = conn.execute('SELECT body FROM versions WHERE note_id=? ORDER BY number DESC LIMIT 1', (row['id'],)).fetchone()
         # Deleting on and on makes one version, not one at each half.
-        if last is None or _length(_words(fullest['body']) - _words(last['body'])) >= WORTH_KEEPING:
+        if last is None or not _cut_from(last['body'], fullest['body']):
             _keep(conn, {'id': row['id'], **fullest}, 'edited')
         return ''
     return '' if len(new_body) >= len(fullest['body']) else json.dumps(fullest)

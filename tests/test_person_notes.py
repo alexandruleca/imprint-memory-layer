@@ -191,6 +191,40 @@ class StoreTests(Fixture):
             note = notes.update(note['id'], revision=note['revision'], body=body)
         self.assertEqual([v['body'] for v in notes.versions(note['id'])], [longer])
 
+    def test_what_a_sitting_added_is_kept_when_all_of_it_goes(self):
+        """The latest version has most of the text already, but not what is new in it."""
+        bills = [f'Invoice {number}: {100 + number} EUR' for number in range(12)]
+        guests = ['Ana', 'Bob', 'Cleo', 'Dan', 'Eva']
+        dishes = ['salad', 'bread', 'wine', 'cake', 'tea']
+        brought = lambda what: '\n'.join(f'{name} brings the {dish}' for name, dish in zip(guests, what))
+        corrected = [*bills[:3], 'Invoice 3: 9150 EUR', *bills[4:7], 'Invoice 7: 8230 EUR', *bills[8:]]
+        for name, old, changed, after in (
+                ('a line', TEXT, TEXT + '\nDoor code 4417, ask for Dan.', 'oops, something else pasted over the whole note by accident'),
+                ('numbers', '\n'.join(bills), '\n'.join(corrected), ''),
+                ('the order', brought(dishes), brought(dishes[2:] + dishes[:2]), '')):
+            with self.subTest(changed=name):
+                note = notes.create(old)
+                # A day later a new sitting starts, and the old text is a version.
+                with patch.object(notes.time, 'time', return_value=time.time() + 86400):
+                    for body in (changed, after):
+                        note = notes.update(note['id'], revision=note['revision'], body=body)
+                self.assertEqual([v['body'] for v in notes.versions(note['id'])], [changed, old])
+
+    def test_unrelated_text_pasted_over_a_note_keeps_it(self):
+        import pydoc_data.topics
+        everyday = ('Call the bank about the card and ask when the new one will be sent. Then go to the shop for bread, milk and two '
+                    'lamps for the hall. Ask Ana if she can be here on Friday to open the door for the people who look at the heating.')
+        for name, first, pasted in (
+                ('a long document', everyday, '\n'.join(pydoc_data.topics.topics.values())[:400_000]),
+                ('Japanese', '明日の午後三時に歯医者の予約があります。その後で母に電話して、週末の旅行の荷物について相談すること。切符は机の引き出しに入っています。',
+                 '会議の議事録です。来月の売上の目標について話し合いました。田中さんが資料を作って、金曜日までに全員に送ることになりました。次の会議は二週間後の月曜日に行います。場所はまだ決まっていません。' * 3),
+                ('Thai', 'พรุ่งนี้บ่ายสามโมงมีนัดหมอฟันแล้วต้องโทรหาแม่เรื่องกระเป๋าเดินทางสำหรับวันหยุดสุดสัปดาห์ตั๋วอยู่ในลิ้นชักโต๊ะทำงานอย่าลืมบัตรประชาชน',
+                 'บันทึกการประชุมเราคุยกันเรื่องเป้าหมายยอดขายเดือนหน้าสมชายจะเตรียมเอกสารและส่งให้ทุกคนภายในวันศุกร์การประชุมครั้งต่อไปจะมีขึ้นในวันจันทร์อีกสองสัปดาห์' * 3)):
+            with self.subTest(pasted=name):
+                note = notes.create(first)
+                notes.update(note['id'], revision=1, body=pasted)
+                self.assertEqual([v['body'] for v in notes.versions(note['id'])], [first])
+
     def test_small_edits_anywhere_make_no_version(self):
         for body in (self.words(300), '\n'.join('春の庭に桜が咲いています。' * 4 for _ in range(5))):
             note = notes.create(body)
