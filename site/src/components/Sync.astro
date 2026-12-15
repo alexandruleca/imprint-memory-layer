@@ -138,7 +138,8 @@ const details = [
     <p class="mt-5 text-sm text-[color:var(--color-text-dim)] max-w-3xl">
       The relay sees IP addresses and timing, but it can’t read device names or your memories.
       Vectors travel with each record, so a
-      receiving machine on the same embedding model re-embeds nothing; one on another model, such as a Mac on MLX, embeds what it receives.
+      receiving machine on the same embedding model re-embeds nothing. Between a Mac on MLX and a PC on llama.cpp, a new memory
+      is searchable the moment it arrives and is re-embedded in the background, and a Mac's vector reaches your other Mac unchanged.
       <a href="/sync-and-share/" class="underline underline-offset-2 hover:text-ink">See it step by step</a>, or
       <a href="/sync" class="underline underline-offset-2 hover:text-ink">read the sync docs</a>.
     </p>

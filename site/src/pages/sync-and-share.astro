@@ -99,7 +99,7 @@ const faqs = [
   },
   {
     q: 'Do both machines need the same embedding model?',
-    a: 'No. Vectors arrive precomputed, and a machine on the same embedding profile stores them as they are. A machine on another profile, such as a Mac running models on MLX beside a Windows PC on llama.cpp, embeds each new memory it receives itself, so the first sync between them takes longer.',
+    a: 'No. Vectors arrive precomputed, and a machine on the same embedding profile stores them as they are. A Mac running the model on MLX and a Windows or Linux PC running it on llama.cpp keep each other\'s vectors: a new memory is searchable as soon as it arrives, and the receiving machine re-embeds it in the background while it is idle. A PC between two Macs keeps the Mac\'s vector too and passes it on, so your second Mac does not embed it again. A machine on any other profile embeds each new memory it receives itself, so the first sync between them takes longer.',
   },
   {
     q: 'Do deletions sync?',
