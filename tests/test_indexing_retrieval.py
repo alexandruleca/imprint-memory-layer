@@ -638,6 +638,7 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(self.contents(), ['restore this content'])
 
     def test_storage_cleanup_failure_is_visible(self):
+        vs.store_batch(self.records(['content to clean up']))
         with patch.object(self.client, 'delete', side_effect=RuntimeError('storage unavailable')):
             with self.assertRaisesRegex(RuntimeError, 'storage unavailable'):
                 vs.delete_by_source('project/app.py', project='project')

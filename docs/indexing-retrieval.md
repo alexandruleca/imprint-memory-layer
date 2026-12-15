@@ -58,6 +58,7 @@ Pagination is not a snapshot during concurrent writes.
 When the query cannot be embedded (the model is not downloaded, its runtime is blocked or it fails), hybrid search ranks the lexical channel alone ([ADR 0356](adr/0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md)).
 Hybrid search can then still return exact-term matches, and the response carries one note: `Semantic channel unavailable: <reason>. Results are exact-term matches only.`
 The note, not a result's `match_type`, tells that the semantic channel was out.
+Every result is then `lexical`: a row the lexical channel found below its ranking floor ([ADR 0363](adr/0363-shared-words-alone-give-no-lexical-rank.md)) keeps that label with a `retrieval_score` of 0, since nothing scored it by meaning.
 The reason is the error's first line with credentials redacted, cut to 200 characters.
 The `search` tool shows the note with its results, `recall` once at the head of its evidence, and the dashboard's `/api/search` returns it as `notes`, which the dashboard's search page does not show yet.
 `semantic` mode has no channel to fall back on and still raises the error.
