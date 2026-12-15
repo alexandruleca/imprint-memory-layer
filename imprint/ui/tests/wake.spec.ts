@@ -122,8 +122,12 @@ test.describe('the hidden listener page', () => {
 test('in a browser the switch says it needs the desktop app', async ({ page }) => {
   await voiceApi(page);
   await page.goto('/voice/');
-  await page.getByRole('button', { name: 'Companion settings' }).click();
   const wake = page.getByRole('switch', { name: 'Listen for “Hey Echo”', exact: true });
+  // On a busy machine the first click can come before the page's scripts, and then opens nothing.
+  await expect(async () => {
+    if (!await wake.isVisible()) await page.getByRole('button', { name: 'Companion settings' }).click();
+    await expect(wake).toBeVisible({ timeout: 2000 });
+  }).toPass();
   await expect(wake).toHaveAccessibleName('Listen for “Hey Echo”');
   await expect(wake).toBeDisabled();
   await expect(page.getByText('“Hey Echo” needs the Istaryo desktop app.')).toBeVisible();
