@@ -204,7 +204,7 @@ end;
 function ShortcutOpensThisInstall(const Path: string): Boolean;
 var
   Shell, Link: Variant;
-  App, Target: string;
+  App, TargetPath, Arguments: string;
 begin
   Result := False;
   if not FileExists(Path) then Exit;
@@ -212,8 +212,11 @@ begin
   try
     Shell := CreateOleObject('WScript.Shell');
     Link := Shell.CreateShortcut(Path);
-    Target := Lowercase(Link.TargetPath + ' ' + Link.Arguments);
-    Result := Pos(App, Target) > 0;
+    // Pascal Script joins no Variant to a string ("Type mismatch"), so each
+    // property of the COM object is read into a string first.
+    TargetPath := Link.TargetPath;
+    Arguments := Link.Arguments;
+    Result := Pos(App, Lowercase(TargetPath + ' ' + Arguments)) > 0;
   except
     Log('Kept ' + Path + ': could not read it: ' + GetExceptionMessage);
   end;

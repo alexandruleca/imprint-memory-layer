@@ -204,6 +204,20 @@ pkgbuild \
     --scripts "$SCRIPTS_DIR" \
     "$COMPONENT_PKG"
 
+# The component plist above did not keep a relocate list out of v0.76.0's
+# first build; the bundles nested in the app (the Electron helpers and
+# frameworks) are not entries the loop reaches. The list itself goes, so
+# Installer puts every bundle at its path.
+EXPANDED_COMPONENT="$STAGE/component-expanded"
+pkgutil --expand "$COMPONENT_PKG" "$EXPANDED_COMPONENT"
+/usr/bin/perl -0pi -e 's{\s*<relocate\s*/>}{}g; s{\s*<relocate>.*?</relocate>}{}gs' "$EXPANDED_COMPONENT/PackageInfo"
+if grep -q '<relocate' "$EXPANDED_COMPONENT/PackageInfo"; then
+    die "the component package still relocates bundles: $EXPANDED_COMPONENT/PackageInfo"
+fi
+rm -f "$COMPONENT_PKG"
+pkgutil --flatten "$EXPANDED_COMPONENT" "$COMPONENT_PKG"
+rm -rf "$EXPANDED_COMPONENT"
+
 # --- Distribution pkg ---
 info "Building distribution package..."
 DIST_STAGED="$STAGE/distribution.xml"
