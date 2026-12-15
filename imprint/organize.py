@@ -608,11 +608,12 @@ def check(workspace: str, origin: str, source: str, project: str, text: str) -> 
                          mover if bool(_setting('organize.auto_move')) else None)
 
 
-def settle(workspace: str, origin: str, source: str, status: str, target: str = '') -> None:
+def settle(workspace: str, origin: str, source: str, status: str, target: str = '') -> dict | None:
     """Record the person's decision about one source, made where the source is
     shown rather than on the Organize page: ``target``, or what was proposed,
     taken or declined. One Organize never looked at is recorded too, so that
-    neither this device nor a paired one moves it. The caller moves it."""
+    neither this device nor a paired one moves it. The caller moves it.
+    Returns what was held before."""
     if status not in ('accepted', 'rejected'):
         raise ValueError('status must be accepted or rejected')
     now = time.time()
@@ -626,6 +627,24 @@ def settle(workspace: str, origin: str, source: str, status: str, target: str = 
         if target and target != row.get('target'):
             row.update(target=target, method='', strength='', evidence='[]')
         _write(conn, **{**row, 'status': status, 'decided_at': now})
+    return dict(held) if held is not None else None
+
+
+@contextmanager
+def settling(workspace: str, origin: str, source: str, status: str, target: str = ''):
+    """``settle`` around the caller's move of the source. A move that fails
+    takes the decision back, on paired devices too: the source is where it
+    was, and waits or is looked at as before."""
+    held = settle(workspace, origin, source, status, target)
+    try:
+        yield
+    except Exception:
+        row = held or {'workspace': workspace, 'origin': origin, 'source': source, 'status': 'none', 'evidence': '[]',
+                       'chunks': 1, 'created_at': time.time()}
+        row.pop('updated_at', None)
+        with _db() as conn:
+            _write(conn, **row)
+        raise
 
 
 def reword(workspace: str, origin: str, source: str, text: str) -> None:

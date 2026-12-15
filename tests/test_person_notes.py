@@ -831,6 +831,27 @@ class ProjectTests(Fixture):
         after = notes.get(note['id'])
         self.assertEqual((after['project'], after['picked']), ('notes', False))
 
+    def test_a_decision_whose_move_fails_is_taken_back(self):
+        """The Note is looked at again, or asks again, as if nothing had been decided."""
+        fails = patch.object(projects, 'assign', side_effect=RuntimeError('database is locked'))
+        fresh = notes.create(TEXT)
+        with fails, self.assertRaises(RuntimeError):
+            notes.pick_project(fresh['id'], 'echo-ui')
+        self.assertEqual(organize.proposal('default', 'notes', notes.source_of(fresh['id']))['status'], 'none')
+        weak = notes.create(self.WEAK)
+        self.keep()
+        before = notes.get(weak['id'])
+        self.assertEqual(before['move']['state'], 'suggested')
+        held = organize.proposal('default', 'notes', notes.source_of(weak['id']))
+        for decide in (lambda: notes.decide_move(weak['id'], True), lambda: notes.pick_project(weak['id'], 'echo-ui')):
+            with fails, self.assertRaises(RuntimeError):
+                decide()
+            after = notes.get(weak['id'])
+            self.assertEqual((after['move'], after['project'], after['picked']), (before['move'], 'notes', False))
+        # Stamped later than the decision, so a paired device takes it back too.
+        self.assertGreater(organize.proposal('default', 'notes', notes.source_of(weak['id']))['updated_at'], held['updated_at'])
+        self.assertEqual(notes.decide_move(weak['id'], True)['project'], before['move']['project'])
+
     def test_a_pick_reopened_on_the_organize_page_is_a_suggestion_again(self):
         note = notes.create(self.WEAK)
         self.keep()

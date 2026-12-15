@@ -572,11 +572,9 @@ def pick_project(note_id: str, project: str, workspace: str | None = None) -> di
 def _choose(workspace: str, source: str, project: str, *, stored: bool = True) -> None:
     from . import organize
     from .projects import assign
-    if project == PROJECT:
-        organize.settle(workspace, PROJECT, source, 'rejected')
-    else:
-        organize.settle(workspace, PROJECT, source, 'accepted', project)
-    assign(PROJECT, source, project, workspace=workspace, stored=stored)
+    decision = ('rejected',) if project == PROJECT else ('accepted', project)
+    with organize.settling(workspace, PROJECT, source, *decision):
+        assign(PROJECT, source, project, workspace=workspace, stored=stored)
 
 
 def unpick(source: str, workspace: str) -> None:
@@ -611,13 +609,14 @@ def decide_move(note_id: str, accept: bool, workspace: str | None = None, *, pro
         raise Changed('Istaryo suggests another project by now. Look again first.')
     source, moved = source_of(note_id), note['move']['state'] == 'moved'
     # The decision first: an Organize run under way then leaves the Note alone.
-    organize.settle(ws, PROJECT, source, 'accepted' if accept else 'rejected')
+    with organize.settling(ws, PROJECT, source, 'accepted' if accept else 'rejected'):
+        if accept and not moved:
+            assign(PROJECT, source, note['move']['project'], workspace=ws)
+        elif not accept and moved:
+            # Back to where Notes are: the project ``notes``, or where the person moved all of it.
+            assign(PROJECT, source, placed(PROJECT, [''], ws)[''], workspace=ws)
     if accept and not moved:
         _set_picked(ws, note_id, True)
-        assign(PROJECT, source, note['move']['project'], workspace=ws)
-    elif not accept and moved:
-        # Back to where Notes are: the project ``notes``, or where the person moved all of it.
-        assign(PROJECT, source, placed(PROJECT, [''], ws)[''], workspace=ws)
     return get(note_id, ws)
 
 
