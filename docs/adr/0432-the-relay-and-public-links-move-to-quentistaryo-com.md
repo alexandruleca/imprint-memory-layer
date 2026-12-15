@@ -114,6 +114,4 @@ Checked on 2026-12-15 after the cutover, with the relay at v0.76.0 under `--publ
 - Once Alex had updated Dalaran and Outland to v0.76.0, the relay's routes for `sync.alexandruleca.com` and `imprint.alexandruleca.com` were removed at 10:57 UTC: both hosts answer 404, while `sync.quentistaryo.com` reports `status` ok on v0.76.0.
   bedrock's pairings with Northrend, Outland and Dalaran all name `wss://sync.quentistaryo.com` and each synced through it within two minutes of the removal, without pairing again.
   Their DNS records were left in place.
-
-Not yet done on 2026-12-15:
-- A new Public link opened end to end; it waits for Alex, since only the person's dashboard makes one ([ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)).
+- Alex made a new Public link in the dashboard (only the person's dashboard makes one, [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)) and reported that it opened end to end on `quentistaryo.com`.
