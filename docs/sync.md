@@ -259,7 +259,7 @@ The other device is not told. If it comes back, it still holds its pairing and
 keeps trying the paired room, where this device no longer appears, which to it
 looks the same as this device being offline. Each of its attempts ends with
 *The other device hasn't answered since 2026-10-19 14:03; it may be offline or
-have removed this pairing*, with the time of its last contact: after 30 seconds
+have removed this pairing*, with the time of its last contact: after 90 seconds
 when it joins the room (the higher device id), after 10 minutes without an
 answer when it opens the room.
 **Paired devices** shows it as the last connection, and `istaryo sync peers` as
@@ -511,4 +511,8 @@ Nothing besides the memories themselves travels, and nothing derived from a secr
 ## Exchanging at once for the Dispatcher
 
 A device's Dispatcher ([Dispatcher claims](dispatcher/sessions.md)) claims a Task before it starts an agent, and asks the sync worker to exchange with the paired devices of that workspace at once rather than at its next attempt. Each pair's record keeps when its last completed exchange began, so the Dispatcher can wait until an exchange that began after its claim has completed with every pair seen in the last 10 minutes, at most 2 minutes, before it starts the agent. A request to exchange at once is honoured for 150 seconds, so a device that does not answer is not asked again in a loop ([ADR 0224](adr/0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md)).
+
+Only this device starts out of turn: the other one keeps its own minute between attempts.
+When this device joins the paired room (the higher device id), it waits 90 seconds for the other one to answer, longer than that minute, so the exchange meets the other device's next attempt.
+A one-time session waits 30 seconds.
 

@@ -99,6 +99,11 @@ class NoAnswer(HandshakeError):
     longer uses this room. Its error event carries ``no_answer``."""
 
 
+# How long a joining device waits for the other machine to answer the key
+# exchange in a one-time session. Paired attempts wait longer (sync_pairs).
+ANSWER_WAIT = 30.0
+
+
 class PeerNotice(Exception):
     """The peer sent a plaintext notice instead of a sealed frame."""
 
@@ -558,7 +563,7 @@ async def _accept(ws, room_id: str, pin: str) -> tuple[_Channel, dict]:
     return channel, _peer_info(hello)
 
 
-async def _join(ws, room_id: str, pin: str, identity: dict, wait: float | None = 30) -> _Channel:
+async def _join(ws, room_id: str, pin: str, identity: dict, wait: float | None = ANSWER_WAIT) -> _Channel:
     """Consumer side: run the key exchange and send this device's sealed
     HELLO. Raises HandshakeError. ``wait``: how long the other machine may
     take to answer (None: until it joins the room; a live link waits there)."""
@@ -1316,6 +1321,7 @@ async def receive_session(
     *,
     remember: bool = False,
     pairing: dict | None = None,
+    answer_wait: float | None = None,
 ) -> AsyncGenerator[dict, None]:
     """Async generator yielding events for a sync receive (consumer)
     session on ``workspace``.
@@ -1329,6 +1335,9 @@ async def receive_session(
     ``buffer``: where a pulled stream that failed to store is kept, so the
     import can be resumed (:func:`resume_session`); without it a failed
     download is discarded.
+
+    ``answer_wait``: how long the other machine may take to answer the key
+    exchange; ``ANSWER_WAIT`` when not given.
     """
     sid = _session_id()
     cancel = asyncio.Event()
@@ -1343,7 +1352,8 @@ async def receive_session(
             yield {"type": "status", "status": "connected"}
 
             try:
-                channel = await _join(ws, room_id, pin, identity)
+                channel = await _join(ws, room_id, pin, identity,
+                                      wait=ANSWER_WAIT if answer_wait is None else answer_wait)
             except HandshakeError as e:
                 yield {"type": "error", "message": str(e), **({"no_answer": True} if isinstance(e, NoAnswer) else {})}
                 return

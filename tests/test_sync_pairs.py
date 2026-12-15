@@ -541,6 +541,32 @@ class PairedSyncTests(unittest.TestCase):
                 self.assertEqual(json.loads(out.getvalue())[0]['last_error'], pair['last_error'])
             self.scenario(scenario)
 
+    def test_a_joining_device_waits_for_the_other_ones_next_attempt(self):
+        # 'a' < 'b': b joins the room. An exchange asked for out of turn (the
+        # Dispatcher's, ADR 0224) can start while a waits its interval between
+        # attempts; b must still be waiting when a opens the room again, not
+        # give up after a one-time session's wait (T-15ek7).
+        self.assertGreater(sync_pairs.ANSWER_WAIT, sync_pairs.INTERVAL)
+
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint)
+            await self.repeat()
+            seen = sync_pairs.pairs()[0]['last_seen']
+
+            async def attempt():
+                await sync_pairs._attempt(sync_pairs.pairs()[0])
+            with patch.object(sync_ws, 'ANSWER_WAIT', slack(.2)), \
+                    patch.object(sync_pairs, 'ANSWER_WAIT', slack(5)):
+                b = asyncio.create_task(self.at('b', attempt))
+                await asyncio.sleep(slack(.6))  # past a one-time session's wait
+                a = asyncio.create_task(self.at('a', attempt))
+                async with asyncio.timeout(slack(10)):
+                    await asyncio.gather(a, b)
+            pair = await self.at('b', lambda: asyncio.to_thread(lambda: sync_pairs.pairs()[0]))
+            self.assertEqual(pair['last_error'], '')
+            self.assertGreater(pair['last_seen'], seen)
+        self.scenario(scenario)
+
     def test_a_device_that_never_answered_is_counted_from_the_pairing(self):
         async def scenario(endpoint, relay):
             await self.initial(endpoint)

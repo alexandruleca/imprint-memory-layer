@@ -319,6 +319,16 @@ _running: dict[str, tuple[asyncio.Task, str]] = {}
 # keep arriving (ADR 0116).
 ATTEMPT_LIMIT = 600
 
+# Seconds between a pair's automatic attempts, counted from the end of the last one.
+INTERVAL = 60
+
+# How long the joining device (the higher device id) waits for the opening
+# one to answer the key exchange. Longer than the opener's interval: an
+# exchange asked for out of turn, as the Dispatcher asks for one to deliver
+# its claim (ADR 0224), can start while the opener waits between attempts,
+# and must still be in the room when the opener comes back (T-15ek7).
+ANSWER_WAIT = INTERVAL + 30
+
 
 class AttemptFailed(RuntimeError):
     """Why an automatic attempt failed, in words for the paired-device list."""
@@ -430,7 +440,8 @@ async def _attempt(pair):
         raise ValueError('Cannot sync a device with itself')
     provider = identity['fingerprint'] < pair['peer']['fingerprint']
     session = (sync_ws.serve_session(pair['workspace'], policy, relay, pairing=pair) if provider else
-               sync_ws.receive_session(relay, pair['room'], pair['secret'], pair['workspace'], policy, pairing=pair))
+               sync_ws.receive_session(relay, pair['room'], pair['secret'], pair['workspace'], policy, pairing=pair,
+                                       answer_wait=ANSWER_WAIT))
     errors, unanswered = [], False
     loop = asyncio.get_running_loop()
     activity = _Activity(pair['id'])
@@ -476,7 +487,7 @@ async def _attempt(pair):
         raise AttemptFailed(errors[-1])
 
 
-async def watch(*, interval=60, tick=2):
+async def watch(*, interval=INTERVAL, tick=2):
     """Run while the dashboard/service is alive. No real client setup needed.
 
     A process-wide OS file lock prevents CLI and API workers in this data
