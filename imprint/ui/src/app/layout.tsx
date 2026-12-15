@@ -35,8 +35,10 @@ const DASHBOARD_SCRIPT = `(function(){try{var h=location.hash.slice(1).split("&"
 
 // Marks the desktop app's Agents window (ADR 0232) while the HTML is parsed:
 // the prerendered page has the dashboard's navigation, which globals.css then
-// hides until React has left it out.
-const WINDOW_SCRIPT = `(function(){try{if(new URLSearchParams(location.search).get("window")==="agents")document.documentElement.dataset.window="agents"}catch(e){}})()`;
+// hides until React has left it out. The window's session storage keeps the
+// mark for a reload on a page whose address no longer says it; a browser tab
+// goes by its address alone.
+const WINDOW_SCRIPT = `(function(){var k="imprint.window",a=new URLSearchParams(location.search).get("window")==="agents";try{if(a)sessionStorage.setItem(k,"agents");else a=!!window.electronAPI&&sessionStorage.getItem(k)==="agents"}catch(e){}if(a)document.documentElement.dataset.window="agents"})()`;
 
 export const metadata: Metadata = {
   title: "Istaryo",

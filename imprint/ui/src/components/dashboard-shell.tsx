@@ -29,7 +29,8 @@ export function DashboardShell({ children, overlays }: { children: React.ReactNo
       <div className="flex h-full min-w-0 flex-1 flex-col">
         {!floating && (
           <>
-            <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-background focus:p-3">Skip to content</a>
+            {/* Focus only: a hash of its own would replace the Agents page's, which names the open tab. */}
+            <a href="#main-content" onClick={(event) => { event.preventDefault(); document.getElementById("main-content")?.focus(); }} className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-background focus:p-3">Skip to content</a>
             <TopBar />
             <PagesRow />
           </>
