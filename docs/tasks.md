@@ -51,11 +51,11 @@ It is an OS, `windows`, `linux` or `macos`, optionally with an architecture, `x6
 `apple-silicon` is stored as `macos-arm64`, `x86_64` and `amd64` as `x64`, and `aarch64` as `arm64`; case does not matter, and anything else is refused with the accepted values.
 A Task has one platform or none, and none means any platform.
 Set it with `task_edit(action="create", platform="macos-arm64")` or `edit`, with `istaryo tasks create|edit --platform macos-arm64`, or through the dashboard's API; an empty value clears it.
-`get`, `list` and the Board show it, for example `Platform: macos-arm64 (Apple Silicon)`.
+The `tasks` tool's `get`, `list` and `board` and `istaryo tasks` show it, for example `Platform: macos-arm64 (Apple Silicon)`; the dashboard's Board does not show it yet.
 
 A Task with an OS alone matches every architecture of that OS; one with an architecture matches only that architecture.
 An agent's session is matched as the handshake's "This device:" line describes it ([ADR 0436](adr/0436-agents-know-the-device-and-platform-they-run-on.md)): a session inside WSL counts as `linux`, even when its Istaryo server runs on the Windows host, and only a native Windows session counts as `windows`.
-`next` and a Feature's frontier offer a Task with a platform only to a session on it, and the Dispatcher takes it only where its session would run on it.
+`next` and a Feature's frontier offer a Task with a platform only to a session on it, and the Dispatcher takes it only where its session would run on it ([Dispatcher projects](dispatcher/projects.md)).
 
 Each device publishes its OS and architecture on every Board it holds as the synced setting `platform:<device>`, when its dashboard server starts and only where the value changed.
 A Windows device with a WSL distribution counts as both Windows and Linux.

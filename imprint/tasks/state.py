@@ -29,8 +29,8 @@ def _created(state: dict | None, event: dict) -> dict:
     return state
 
 
-# A field this release does not know, from a newer one, is left out, as is an
-# unknown key of a created event: earlier releases leave out 'platform' so.
+# An edited field a newer release added is not applied, nor an unknown key of a
+# created event: so earlier releases ignore 'platform' (ADR 0437).
 _EDITABLE = ('title', 'description', 'project', 'priority', 'acceptance', 'position', 'kind', 'dispatch', 'platform')
 
 
