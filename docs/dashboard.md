@@ -17,7 +17,7 @@ Beside it are three tabs, **Imprint**, **Forge** and **Artifacts**; on the right
 
 | Opened from | Advanced pages | Simple names |
 | --- | --- | --- |
-| Imprint | Search, Projects, Sources, Core memories, Organize, Topics, Graph | Search, Library, About you |
+| Imprint | Search, Notes, Projects, Sources, Core memories, Organize, Topics, Graph | Search, Notes, Library, About you |
 | Forge | Live, Needs you, Board, Features, History, Mend, Skills | Live, Needs you, Board, Features, Skills |
 | Artifacts | Artifacts | Artifacts |
 | Echo | Chat, Voice, Reminders, Recordings | Chat, Voice, Reminders, Recordings |
@@ -30,7 +30,7 @@ Beside it are three tabs, **Imprint**, **Forge** and **Artifacts**; on the right
 **Second row.** The open page and the others opened from the same place, with the open one marked, so each is one click away.
 Live, Needs you (with how many entries wait), Board, Features, History and Mend are the [Agents](#agents) page's tabs, each at its own address.
 Artifacts is one page and has no second row.
-Home's row, **Jump to**, has the daily pages: Search, Projects, Chat, Live agents, Needs you, Board and Artifacts.
+Home's row, **Jump to**, has the daily pages: Search, Notes, Projects, Chat, Live agents, Needs you, Board and Artifacts.
 
 On a phone a button at the start of the second row holds Home and the five places, and the pages scroll sideways beside it: the open one is in view, and an arrow on a fading edge shows that more follow.
 
@@ -86,7 +86,7 @@ Nothing is turned off in either, and every address works in both.
   - *About you:* the session budget and the Recorded and Retired tabs; the others are **To settle**, **Known about you** and **Suggested**.
     `#recorded` and `#retired` still open their tab.
   - *Devices:* the relay field and **Snapshots** (`#snapshots` still opens them); Live sync is **Connect a device**, with **Show a code** and **Enter a code**.
-  - *Voice, Recordings* and *Skills:* nothing.
+  - *Notes, Voice, Recordings* and *Skills:* nothing.
 - **Needs you**, at the top of Home in both dashboards, shows what waits for you: comments agents or Istaryo wrote to you, tasks assigned to you, tasks in Review while no device's Dispatcher reviews, tasks a Dispatched session working on a follow-up made or moved, which wait until you move or edit them ([ADR 0259](adr/0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md)), Stale tasks whose work is on another device or exists only here under a session still running ([ADR 0316](adr/0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)),
   blockers whose work is still waiting to land in a task's base, Dispatcher **Symptoms**,
   including a recorded automatic switch-off until you turn a role on again ([ADR 0309](adr/0309-needs-you-shows-a-dispatcher-switch-off-once.md)),
@@ -160,6 +160,24 @@ Each page is described as the advanced dashboard shows it; [Simple and advanced]
 - **Open full memory** shows the whole memory, and **Read in context** opens its source at that point.
 - **Open in graph** shows the results, with their sources, projects and topics, as a graph scope ([Graph](#graph)).
   A link to `/search/?q=…` (with `project`, `type` or `mode`) searches on arrival.
+
+### Notes
+
+Your own notes: [Notes](notes.md) says what they are, who can read them and how they are filed.
+
+- **The list**, newest first under Today, Yesterday and earlier dates, has **New note**, a search in the words of your notes, a project filter and the **Trash**.
+  The arrow keys move through it.
+  On a phone the list and the note are two steps, with a button back.
+- **The note** is a title and its text, saved as you type.
+  Leave the title empty and the local model writes one, marked **Title by Istaryo** until you type over it.
+  Above it are the project it is filed under, which you can change, and **Undo** when Istaryo moved it there or **Move to …?** when it suggests one.
+- **The bar** at the bottom has **Summarize** and **Tidy up**, and says when the note was saved.
+  The summary appears above the text, and says when the note has changed since it was written.
+  After Tidy up, **Bring back my words** undoes it.
+  Without the [local model](local-models.md) the bar has no buttons, and nothing is downloaded.
+- **Versions**, the clock at the top, shows the note's last ten texts with what is gone from it since marked, and **Restore** brings one back.
+- **The Trash** shows how long each note in it has left, and restores it or deletes it for good.
+- A link to `/notes/?note=<id>` opens that note.
 
 ### Chat
 

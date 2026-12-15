@@ -281,7 +281,7 @@ def _move(workspace: str, row, project: str) -> dict | None:
     if held is None:
         return None
     # The copy starts with the title as a heading; its mark is not the person's.
-    because = held['evidence'][0]['quote'].lstrip('# ') if held['evidence'] else ''
+    because = held['evidence'][0]['quote'].removeprefix('# ') if held['evidence'] else ''
     if held['status'] == 'auto' and held['target'] == project:
         return {'state': 'moved', 'project': project, 'because': because}
     if held['status'] == 'pending' and held['target'] != project:

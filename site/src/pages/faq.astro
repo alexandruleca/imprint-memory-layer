@@ -53,6 +53,10 @@ const faqs: { q: string; a: string; link?: { href: string; text: string } }[] = 
     link: { href: '/artifacts-and-presentations/#questions', text: 'More questions about Artifacts and Presentations' },
   },
   {
+    q: 'Can I write my own notes in it?',
+    a: 'Yes. The dashboard has a Notes page that saves as you type. Leave the title empty and the local model writes one; it can also summarize a note or tidy up its punctuation and false starts, and your own words stay one click away. Only the local model does this, whichever provider Chat uses, and without it the first line is the title. A note that clearly belongs to one of your projects is filed there by itself, with Undo. Your agents can find and read a copy of your notes, with the passwords and keys Istaryo detects hidden, and cannot change the notes themselves. The last ten versions are kept, and a deleted note can be restored for 30 days.',
+  },
+  {
     q: 'Can I share memory across my machines or with my team?',
     a: 'Yes. Use a one-time sync to give a teammate a copy of one workspace. Leave automatic sync off. Pair only trusted devices (`--remember` on both sides). Pairing can also send device-wide core memories (including personal preferences), skills and personas. Recordings sync only if both devices enable recording sync. Both kinds of sync are end-to-end encrypted. The relay sees your content only as ciphertext. Memory deletions follow active pairings only in the approved sending direction. Deleting on a receive-only device leaves the sender’s copy intact. Forget stops future sync and leaves existing copies on both devices.',
   },

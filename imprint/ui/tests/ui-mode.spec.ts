@@ -5,8 +5,8 @@ import { base } from './ui-fixtures';
 // two ways, chosen by the `ui.mode` setting.
 
 // The pages beside Search in each dashboard; navigation.spec.ts covers the other areas.
-const SIMPLE = ['Search', 'Library', 'About you'];
-const ADVANCED = ['Search', 'Projects', 'Sources', 'Core memories', 'Organize', 'Topics', 'Graph'];
+const SIMPLE = ['Search', 'Notes', 'Library', 'About you'];
+const ADVANCED = ['Search', 'Notes', 'Projects', 'Sources', 'Core memories', 'Organize', 'Topics', 'Graph'];
 const nav = (page: import('@playwright/test').Page, area = 'Imprint') => page.getByRole('navigation', { name: `${area} pages` });
 
 test('the simple dashboard lists the everyday pages under their plain names', async ({ page }) => {

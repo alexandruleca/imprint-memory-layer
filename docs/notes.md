@@ -9,14 +9,17 @@ It keeps your exact words on your device, and Istaryo keeps a copy of it that se
 A Note is not a memory, and has nothing to do with the *note journal*, the safety copy of stored memories ([ADR 0399](adr/0399-stored-notes-are-journaled-outside-qdrant.md)).
 [ADR 0441](adr/0441-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md) records why Notes work as they do.
 
-The page is being built: until then Notes are reached through the [API](api.md#notes).
+Open **Notes** under Imprint in the dashboard, or on Home, in the simple dashboard and the advanced one.
+Your notes are listed on the left, newest first, with the one that is open beside them.
+[The page](dashboard.md#notes) describes its controls, and the [API](api.md#notes) is what it uses.
 
 ## Writing
 
+- There is no Save button. What you type is saved less than a second after you stop, every few seconds while you write, and when you leave or close the page. If the save fails, the page says so and tries again by itself.
 - Saves less than ten minutes apart count as one sitting, for at most an hour. Istaryo keeps the text each sitting started from.
 - When more than half of the longest text of a sitting is gone, that text is kept too, whether one save deleted it or many. An accidental paste over everything can be undone later.
 - The last ten versions of a Note can be read and restored. Restoring one keeps the text it replaces.
-- A Note changed in another window is never overwritten: the save is refused until it is read again.
+- A Note changed in another window takes those changes while you have typed nothing yourself. When both windows changed the same words, the ones you are typing stay in the Note, the others become a version, and the Note says so.
 - A deleted Note goes to the Trash and leaves search. It can be restored for 30 days, then it is gone, and its words are overwritten in the file.
 
 ## What others can see
@@ -47,7 +50,7 @@ Nothing here downloads the model: without it, a Note is called by its first line
 
 - **Title.** A Note you leave untitled gets one. A title you typed is never replaced. When the model gives no usable title after a few tries, the first line stays the title.
 - **Summarize** writes a short summary beside the text. It takes up to 12,000 characters.
-- **Tidy up** fixes punctuation, capitals, paragraphs and false starts, up to 40,000 characters. Your words before it are kept as a version. If the model drops something it should have kept, your Note is left as it was.
+- **Tidy up** fixes punctuation, capitals, paragraphs and false starts, up to 40,000 characters. Your words before it are kept as a version, and **Bring back my words** returns to them. **Stop** leaves the Note as it was, after the part the model is at. If the model drops something it should have kept, your Note is left as it was.
 
 ## Where it is stored
 
