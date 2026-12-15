@@ -111,7 +111,7 @@ Store cross-project findings with `type: "pattern"`.
 
 - **Notes** are the person's documents, kept in their exact words by [`person_notes.py`](imprint/person_notes.py); search and agents find the redacted source `note/<id>`.
   They are not the *note journal*, which holds stored memories.
-  Paired devices exchange them through [`person_notes_sync.py`](imprint/person_notes_sync.py) ([ADR 0442](docs/adr/0442-notes-sync-by-which-edits-each-device-has-seen.md)).
+  Paired devices exchange them through [`person_notes_sync.py`](imprint/person_notes_sync.py) ([ADR 0444](docs/adr/0444-notes-sync-by-which-edits-each-device-has-seen.md)).
   See [Notes](docs/notes.md).
 
 - **Recordings** queue local transcription through [`recordings.py`](imprint/recordings.py).

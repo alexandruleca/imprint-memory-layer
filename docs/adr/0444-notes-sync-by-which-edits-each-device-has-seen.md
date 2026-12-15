@@ -1,5 +1,5 @@
 ---
-title: ADR 0442 — Notes sync by which edits each device has seen
+title: ADR 0444 — Notes sync by which edits each device has seen
 description: Paired devices exchange Notes in their exact words, and each Note carries when each device last edited it, so that only words the other device never saw are kept as a version.
 ---
 

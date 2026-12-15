@@ -83,7 +83,7 @@ Each memory's `origin` names the Istaryo write path that stored it; callers cann
 - Board events merge by union, while leases and settings take the newest ([ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md)).
 - Artifact events merge by union too; a file is kept only when its size and SHA-256 match, and one sync deletes at most half of a workspace's Artifacts once that is 200 or more ([ADR 0408](adr/0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md)).
 - Notes compare which edits each device has seen: the words edited last win, and words the winner never saw become a version.
-  Deleting one for good deletes it on the other device too, except words the deletion never saw, which go to the Trash ([ADR 0442](adr/0442-notes-sync-by-which-edits-each-device-has-seen.md)).
+  Deleting one for good deletes it on the other device too, except words the deletion never saw, which go to the Trash ([ADR 0444](adr/0444-notes-sync-by-which-edits-each-device-has-seen.md)).
   Notes travel in their exact words, so a paired device holds the secrets written in them.
 - Skills take the newest change and keep the replaced one in history.
 - Core memories take the newest change, but a received one keeps the tier this device holds, and a guideline is active only with the person's approval stamp ([ADR 0381](adr/0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md)).

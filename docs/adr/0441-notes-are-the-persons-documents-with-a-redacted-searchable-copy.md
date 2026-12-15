@@ -56,7 +56,7 @@ Everything else in Istaryo works from its **searchable copy**: the source `note/
 - Deleting a workspace deletes its Notes, and so does `istaryo wipe`.
 - An agent can still overwrite or delete the searchable copy, as it can any source. The Note itself is untouched, such a copy carries the agent's origin, and the next save puts it right.
 - A copy moved to another workspace with `istaryo migrate` no longer follows its Note.
-- Notes travel between paired devices in their exact words ([ADR 0442](0442-notes-sync-by-which-edits-each-device-has-seen.md)), and their searchable copies as memories.
+- Notes travel between paired devices in their exact words ([ADR 0444](0444-notes-sync-by-which-edits-each-device-has-seen.md)), and their searchable copies as memories.
 
 ## Invalidation conditions
 

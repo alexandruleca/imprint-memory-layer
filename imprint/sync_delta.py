@@ -37,7 +37,7 @@ DATASETS = ('memories', 'facts', 'sources', 'core', 'placements', 'organize', 'b
 # (ADR 0168), meeting recordings, offered only when sync.recordings is on
 # (ADR 0177), the workspace's Board of Tasks (ADR 0209), its Artifacts,
 # offered while artifacts.sync is on (ADR 0408), and the person's Notes,
-# offered while sync.notes is on (ADR 0442).
+# offered while sync.notes is on (ADR 0444).
 EXTRAS = ('core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks', 'artifacts', 'notes')
 # Skills and personas go in streams of at most this many bytes of files.
 REGISTRY_CHUNK_BYTES = 4 * 1024 * 1024
