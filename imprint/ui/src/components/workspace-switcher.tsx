@@ -73,13 +73,13 @@ export function WorkspaceSwitcher() {
         }}
       >
         <DropdownMenuTrigger
-          render={<Button variant="outline" className="max-w-64 bg-card shadow-xs" />}
+          render={<Button variant="outline" className="max-w-64 shrink bg-card shadow-xs max-lg:px-2 sm:min-w-18" />}
           aria-label={active ? `Workspace: ${active}` : "Workspace"}
         >
-          <Layers className="text-muted-foreground" aria-hidden />
-          <span className="hidden font-normal text-muted-foreground md:inline">Workspace</span>
-          <span className="truncate">{active || "…"}</span>
-          <ChevronsUpDown className="size-3.5 text-muted-foreground" aria-hidden />
+          <Layers className="text-muted-foreground sm:max-lg:hidden" aria-hidden />
+          <span className="hidden min-w-0 shrink-[99] overflow-hidden font-normal text-muted-foreground min-[1400px]:inline">Workspace</span>
+          <span className="min-w-0 truncate max-sm:hidden">{active || "…"}</span>
+          <ChevronsUpDown className="size-3.5 text-muted-foreground max-sm:hidden" aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-72">
           <DropdownMenuGroup>

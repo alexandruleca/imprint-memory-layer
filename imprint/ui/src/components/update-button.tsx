@@ -97,10 +97,11 @@ export function UpdateButton() {
 
   return (
     <>
-      <Button onClick={() => setOpen(true)}>
+      <Button onClick={() => setOpen(true)} className="shrink-0 max-lg:px-2" aria-label={busy ? `Updating to ${target}…` : `Update to ${target}`}
+        title={busy ? `Updating to ${target}…` : `Update to ${target}`}>
         {busy ? <Spinner /> : <ArrowUpCircle aria-hidden />}
-        <span className="md:hidden">{busy ? "Updating" : "Update"}</span>
-        <span className="hidden md:inline">{busy ? `Updating to ${target}…` : `Update to ${target}`}</span>
+        <span className="max-lg:hidden min-[1400px]:hidden">{busy ? "Updating" : "Update"}</span>
+        <span className="hidden min-[1400px]:inline">{busy ? `Updating to ${target}…` : `Update to ${target}`}</span>
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent showCloseButton={false} className="gap-0 p-0 sm:max-w-lg">

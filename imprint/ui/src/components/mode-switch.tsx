@@ -34,7 +34,7 @@ export function ModeSwitch() {
         data-tour="mode-switch"
       >
         <Icon aria-hidden />
-        <span className="hidden md:inline">{current.label}</span>
+        <span className="hidden xl:inline">{current.label}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuGroup>
