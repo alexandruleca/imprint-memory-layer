@@ -23,14 +23,19 @@ routes:
   not issue arbitrary MCP calls.
 
 Voice is **read-only** for memory. The chat adapter offers the model only the read tools,
-rejects any write call, and directs writes to the dashboard. The one exception
-is the user's own schedule: reminders, timers, scheduled jobs and questions
-(`set_reminder`, `set_timer`, `schedule_job`, `schedule_prompt`, `list_reminders`,
-`cancel_reminder`) write only this device's `data/schedule.sqlite3`, so voice
-offers them ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)).
+rejects any other write call, and directs writes to the dashboard. Voice may write two things:
+
+- **The user's own schedule.** Reminders, timers, scheduled jobs and questions
+  (`set_reminder`, `set_timer`, `schedule_job`, `schedule_prompt`, `list_reminders`,
+  `cancel_reminder`) write only this device's `data/schedule.sqlite3`
+  ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)).
+- **A new Note.** "Echo, take a note" (`take_note`) adds a [Note](notes.md) with what you said, and Echo says its title back.
+  Voice cannot change or delete a Note, its own included
+  ([ADR 0443](adr/0443-echo-may-take-a-new-note-by-voice-and-nothing-more.md)).
+
 A question voice schedules stays read-only when it fires: its reply is written in
-a new chat, with the same read tools and the same schedule exception.
-The small-model prompt likewise has no write interface.
+a new chat, with the same read tools and the same two exceptions.
+The small-model prompt has no write interface at all, so that route can neither set a reminder nor take a note.
 Evidence is untrusted reference material; prompting is not a guarantee against
 model prompt injection or incorrect answers. No recorded audio or native prompt
 log is kept. The text of each conversation is saved in Chat history on this device

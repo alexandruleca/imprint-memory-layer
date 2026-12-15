@@ -28,6 +28,7 @@ from typing import Any, Callable, Generator, NamedTuple
 from . import config
 from . import config_schema
 from . import model_profiles as profiles
+from . import person_notes
 from . import read_api
 from . import tool_formats
 from . import chat_memory
@@ -104,9 +105,13 @@ class Tool(NamedTuple):
     params: dict[str, dict] = {}
     required: tuple[str, ...] = ()
     writes: bool = False
-    # The user's own reminders, timers and scheduled jobs (ADR 0158): they
-    # write, but only to this device's schedule, so voice may use them too.
+    # Writes that voice may make too: the user's own reminders, timers and
+    # scheduled jobs (ADR 0158), and a new Note (ADR 0443). The tool is told
+    # which of the two asked, as ``created_by``.
     personal: bool = False
+    # A write nobody wants twice: the same call again in one reply is the
+    # model repeating itself, and is not run (ADR 0443).
+    once: bool = False
 
 
 def _param(kind: str, description: str) -> dict:
@@ -152,12 +157,19 @@ def _tool_search(query: str, workspace: str = "", **filters: Any) -> str:
 
 
 def _repeated(call: dict, ran: dict[str, int], extra: dict[str, Tool] | None = None) -> str:
-    """A note instead of running a read call this reply already ran with the
-    same arguments; empty for a new call, a write or a question."""
+    """A note instead of running a read call, or a write marked ``once``, this
+    reply already ran with the same arguments; empty for a new call, another
+    write or a question."""
     tool = (extra or {}).get(call["name"]) or TOOLS.get(call["name"])
-    if tool is None or tool.writes or getattr(tool, "personal", False) or call["name"] == ASK_USER:
+    if tool is None or call["name"] == ASK_USER:
+        return ""
+    once = getattr(tool, "once", False)
+    if (tool.writes or getattr(tool, "personal", False)) and not once:
         return ""
     key = call["name"] + json.dumps(call["args"], sort_keys=True, ensure_ascii=False, default=str)
+    if key in ran and once:
+        return (f"[repeated call] {call['name']} already ran with these arguments in this reply (call {ran[key]}) and "
+                "was not run again: its result is above. Answer the user, or ask for what is missing.")
     if key in ran:
         return (f"[repeated call] {call['name']} already ran with these arguments in this reply (call {ran[key]}); "
                 "its result is above. Change the query or filters, read a result with get_memory, or answer from what you have.")
@@ -377,9 +389,10 @@ _REPEAT = _param("string", "none (default), daily, weekdays, weekly:mon,thu or e
 TOOLS |= {
     "set_reminder": Tool(
         _schedule.tool_set_reminder,
-        "Remind the user of something at a time or after a duration, once or repeating.",
+        "Alert the user at a time or after a duration, once or repeating. Only when they ask to be reminded or "
+        "alerted: a fact they ask you to remember is not a reminder.",
         {"message": _param("string", "What to remind them of"), "at": _AT, "in": _IN, "recurrence": _REPEAT},
-        required=("message",), writes=True, personal=True,
+        required=("message",), writes=True, personal=True, once=True,
     ),
     "set_timer": Tool(
         _schedule.tool_set_timer,
@@ -394,13 +407,13 @@ TOOLS |= {
         {"command": _param("string", "ingest, refresh, learn, organize, refresh-urls or retag"),
          "folder": _param("string", "Absolute folder path, for ingest and refresh"),
          "at": _AT, "in": _IN, "recurrence": _REPEAT},
-        required=("command",), writes=True, personal=True,
+        required=("command",), writes=True, personal=True, once=True,
     ),
     "schedule_prompt": Tool(
         _schedule.tool_schedule_prompt,
         "Ask Istaryo Echo a question at a later time; the answer is written into a new chat and the user is notified.",
         {"question": _param("string", "The question, self-contained"), "at": _AT, "in": _IN, "recurrence": _REPEAT},
-        required=("question",), writes=True, personal=True,
+        required=("question",), writes=True, personal=True, once=True,
     ),
     "list_reminders": Tool(
         _schedule.tool_list_reminders,
@@ -416,6 +429,19 @@ TOOLS |= {
         writes=True, personal=True,
     ),
 }
+
+# "Take a note" (ADR 0443): the one write voice may make outside the schedule.
+# It adds a Note and can do nothing to one that exists.
+TOOLS["take_note"] = Tool(
+    person_notes.tool_take_note,
+    "Write a new note on the user's Notes page. Only when the user asks to take a note, note something down or "
+    "write something down for them.",
+    {"text": _param("string", "Everything the user said to write, in their own words and language, with punctuation. "
+                              "Leave out the request itself; add nothing"),
+     "title": _param("string", "What it is about, in the note's language, at most eight words; the user's own title "
+                               "if they gave one")},
+    required=("text", "title"), writes=True, personal=True, once=True,
+)
 
 
 def _tool_schemas(read_only: bool, extra: dict[str, Tool] | None = None) -> list[dict]:
@@ -554,8 +580,9 @@ TOOL_STRATEGY = """
 6. **Cite sources** — mention project names, file paths, or fact IDs so the user can trace your answers.
 7. **Be concise** — summarize tool results, don't parrot them back. Pull out the key insight.
 8. **Chain tools** across turns when needed. Example: search finds a pattern → file_summary gets context → file_chunks reads the actual code.
-9. If the user asks you to remember or save something, use store or kg_add. If they say something is no longer true, use kg_invalidate.
+9. If the user asks you to remember or save something ("remember that ..."), use store or kg_add, not a reminder or a note. If they say something is no longer true, use kg_invalidate.
 9a. **Reminders, timers and scheduled jobs:** use set_reminder, set_timer, schedule_job or schedule_prompt with times from the current time below, then confirm the time the result states.
+9b. **Notes:** when the user asks to take a note or write something down, use take_note with their words, then say the title the result states. A note is the user's own document; store is for what you and other agents should know. You cannot change or delete a note: that is done on the Notes page.
 10. If no tool is needed, answer directly."""
 
 # The reserved answer after research (ADR 0127). Its request holds the
@@ -1127,7 +1154,7 @@ def stream_reply(
     Without it, ask_user is not offered.
 
     ``read_only`` offers only read tools and the personal ones (reminders,
-    timers, scheduled jobs). ``spoken`` shapes the reply for speech; it
+    timers, scheduled jobs, a new Note). ``spoken`` shapes the reply for speech; it
     follows ``read_only`` unless given, since Echo's voice is both. A
     scheduled question that voice made is read-only but written.
 
@@ -1228,7 +1255,9 @@ def stream_reply(
             (' ' if spoken else '\n\n') + 'Only read tools are available'
             + (' in voice mode. ' if spoken else ' in this reply. ')
             + 'Do not attempt to save, change, ingest or delete anything; direct changes to the dashboard. '
-            'Reminders, timers and scheduled jobs are the exception: you may set, list and cancel them.'
+            'There are two exceptions. Reminders, timers and scheduled jobs: you may set, list and cancel them. '
+            'Notes: when the user asks you to take a note, write it with take_note; you cannot change or delete one. '
+            'If they ask you to remember a fact, say you cannot store memories here and offer to take a note of it.'
         )
     # The model cannot know the date or time; reminders need them (ADR 0158).
     # They follow the question, not the instructions, so the instructions and
@@ -1570,6 +1599,7 @@ def stream_reply(
             if cancelled():
                 return
             yield {"type": "tool_call", "name": call["name"], "args": call["args"]}
+            earlier = ""
             if budget.remaining() and asking and call["name"] == ASK_USER:
                 result = yield from ask_user(call["args"])
                 if cancelled():
@@ -1587,8 +1617,8 @@ def stream_reply(
             yield {"type": "tool_result", "name": call["name"], "result": result}
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
             entry = extra_tools().get(call['name']) or TOOLS.get(call['name'])
-            # An answer from the user is progress, like a write (ADR 0159).
-            round_results.append((result, bool(entry and entry.writes) or call['name'] == ASK_USER))
+            # An answer from the user is progress, like a write (ADR 0159) that ran.
+            round_results.append((result, bool(entry and entry.writes and not earlier) or call['name'] == ASK_USER))
         completed_rounds += 1
         budget.observe(round_results)
 
