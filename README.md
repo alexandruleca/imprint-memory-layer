@@ -26,7 +26,7 @@
 
 ---
 
-![Istaryo UI](screenshots/hero.png)
+![Istaryo dashboard overview: 9,988 memories with a column per month, counts of projects, sources, topics and languages, and the most recently added sources](site/src/assets/dashboard-overview.png)
 
 ### Why Istaryo
 
@@ -34,6 +34,28 @@
 - **Measured usage and visible trade-offs.** Published retrieval, token, estimated cost and latency measurements include paired trial evidence, failures, exact model/corpus versions and uncertainty. See [BENCHMARK.md](BENCHMARK.md).
 - **Runs 100% locally by default.** Qwen3-Embedding-0.6B via llama.cpp, Qdrant vector DB, verifiable source chunking — all on your machine. No API credits consumed unless you opt in.
 - **One command, any host.** Wires into Claude Code, Cursor, Codex CLI, Copilot, or Cline via MCP. Same memory, shared across tools.
+- **Keeps what your agents make for you to look at.** Reports, documents, diagrams and mockups become versioned [Artifacts](docs/artifacts.md) that open in a sandbox in the dashboard and stay on your paired devices. A Public link shows one Version to anyone for a time you choose. It passes through the relay, which keeps nothing.
+
+<table>
+  <tr>
+    <td width="50%"><img src="site/src/assets/dashboard-graph.png" alt="Istaryo dashboard graph: four projects linked by shared topics, with the qdrant topic open in a side panel" /></td>
+    <td width="50%"><img src="site/src/assets/dashboard-search.png" alt="Istaryo dashboard search: six ranked results for a question about Qdrant, the first open with its source, fingerprint and similarity" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Graph: projects linked by the topics they share</sub></td>
+    <td align="center"><sub>Search: ranked results, each with its source</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="site/src/assets/artifacts/library.png" alt="The Artifacts page: eight Artifacts (pages, documents, diagrams and an SVG) with their Version, who made them and when" /></td>
+    <td width="50%"><img src="site/src/assets/artifacts/present.png" alt="Presenting a pricing page: the viewers' pointers over the page and the presenting bar with Callout, Highlight, Arrow, Chapter and Stop" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Artifacts: what your agents made, every Version kept</sub></td>
+    <td align="center"><sub>Present an Artifact live, with everyone's pointers</sub></td>
+  </tr>
+</table>
+
+<p align="center"><sub>The real dashboard, shown with a sample workspace.</sub></p>
 
 **Runs 100% locally. Zero API credits consumed by default.** Everything from embeddings, chunking, tagging, vector search, and the knowledge graph — runs on your machine:
 
@@ -51,9 +73,10 @@ The ingestion flow: scan dir → detect project → chunk files → tag (lang/la
 ```mermaid
 graph TB
     subgraph "Your Machine"
-        CC[Claude Code] -->|MCP tools| MCP[Istaryo MCP Server]
+        CC["Claude Code, Cursor, Codex,<br/>Copilot, Cline"] -->|MCP tools| MCP["Istaryo MCP Server<br/>12 core / 26 full tools"]
         MCP -->|HTTP localhost:6333| QDB[(Qdrant Server<br/>auto-spawned daemon)]
         MCP -->|facts| KG[(SQLite<br/>Imprint Graph)]
+        MCP -->|artifacts / artifact_edit| ART[("Artifacts<br/>every Version's files<br/>by SHA-256")]
         CLI[istaryo CLI] -->|HTTP| QDB
         CC -->|Stop hook| EXT[Auto-Extract<br/>Decisions]
         CC -->|PreCompact hook| SAVE[Save Before<br/>Compression]
@@ -61,24 +84,36 @@ graph TB
         EMB[Qwen3 Embedding GGUF<br/>llama.cpp, GPU/CPU] -->|1024-dim vectors| QDB
         TAG[Tagger<br/>lang/layer/kind/domain/topics] -->|payload| QDB
         CHK[Source character spans<br/>Paragraph / line boundaries] -->|chunks| EMB
+        DASH["Dashboard<br/>127.0.0.1:8420"] -->|search, graph, Board| QDB
+        DASH --> AORIG["Artifact origin<br/>127.0.0.1:8421, sandboxed"]
+        AORIG -->|serves files only| ART
     end
 
     subgraph "Sync Relay"
-        RELAY[istaryo relay<br/>WebSocket forwarder]
+        RELAY["istaryo relay<br/>WebSocket forwarder,<br/>sees only ciphertext"]
+        SHARE["Public link viewer<br/>hosts of its own per link,<br/>keeps nothing"]
     end
 
     subgraph "Other Machine"
         CC2[Claude Code] -->|MCP| MCP2[Istaryo MCP]
         MCP2 --> QDB2[(Qdrant Server)]
+        MCP2 --> ART2[(Artifacts)]
     end
+
+    VISITOR(["Someone you share with"]) -->|Public link| SHARE
+    SHARE -->|asks a paired device<br/>that holds the Version| DASH
 
     CLI -->|sync serve| RELAY
     RELAY -->|sync pull/push| QDB2
+    RELAY -->|Artifacts sync| ART2
 
     style QDB fill:#1a1a3a,stroke:#60a5fa,color:#fff
     style KG fill:#1a1a3a,stroke:#4ecdc4,color:#fff
+    style ART fill:#1a1a3a,stroke:#f59e0b,color:#fff
     style MCP fill:#0d1117,stroke:#a78bfa,color:#fff
     style RELAY fill:#0d1117,stroke:#ff6b6b,color:#fff
+    style SHARE fill:#0d1117,stroke:#ff6b6b,color:#fff
+    style AORIG fill:#0d1117,stroke:#f59e0b,color:#fff
     style EMB fill:#0d1117,stroke:#fbbf24,color:#fff
     style TAG fill:#0d1117,stroke:#34d399,color:#fff
     style CHK fill:#0d1117,stroke:#f472b6,color:#fff
