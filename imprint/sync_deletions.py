@@ -363,8 +363,13 @@ def apply(workspace: str, requested: dict, local: dict, copies: dict | None = No
     # it, so devices beyond compare origin times too.
     deleted = _covered(workspace, asked, said)
     if deleted['memories']:
-        from . import vectorstore as vs
+        from . import person_notes, vectorstore as vs
+        sources = {payload.get('source') or '' for payload in vs.retrieve_payloads(
+            list(deleted['memories']), ['source'], workspace, with_vectors=False)}
         vs.delete_memories(list(deleted['memories']), workspace)
+        # A Note that stays here, as when only one of the two syncs Notes, is stored for search again.
+        # Not at once: the Note itself may arrive, trashed, with this sync.
+        person_notes.renew(workspace, sources, wait=person_notes.INDEX_SECONDS)
     if deleted['recordings']:
         from . import recording_sync
         for rid in deleted['recordings']:

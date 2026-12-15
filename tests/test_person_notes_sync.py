@@ -11,13 +11,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import config, organize, person_notes as notes, person_notes_sync as sync, sync_delta, sync_ws, vectorstore as vs
+from imprint import config, organize, person_notes as notes, person_notes_sync as sync, sync_delta, sync_deletions, sync_ws, \
+    vectorstore as vs
 from test_artifacts_sync import Link
 from test_person_notes import Fixture
 
 SECRET = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'
 TEXT = 'Call the plumber about the kitchen sink before the guests arrive on Friday.'
 A, B = 'default', 'peer'
+DEVICES = {A: 'device-a', B: 'device-b'}
 
 
 class SyncTests(unittest.TestCase):
@@ -25,9 +27,10 @@ class SyncTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.device, self.now = 'device-a', time.time() - 40 * 86400
+        self.ahead = {}  # How far a device's clock is off, in seconds.
         for item in (patch.object(config, 'get_data_dir', return_value=Path(directory.name)),
                      patch.object(notes, '_device', side_effect=lambda: self.device),
-                     patch.object(notes.time, 'time', side_effect=lambda: self.now),
+                     patch.object(notes.time, 'time', side_effect=lambda: self.now + self.ahead.get(self.device, 0)),
                      patch.object(notes, '_unindex'),
                      patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''})):
             item.start()
@@ -39,7 +42,7 @@ class SyncTests(unittest.TestCase):
 
     def on(self, workspace, work, *args, minutes=1, **options):
         """The person does something on one device, a little later."""
-        self.device, self.now = {A: 'device-a', B: 'device-b'}[workspace], self.now + minutes * 60
+        self.device, self.now = DEVICES[workspace], self.now + minutes * 60
         return work(*args, workspace=workspace, **options)
 
     def edit(self, workspace, note_id, minutes=1, **change):
@@ -49,10 +52,13 @@ class SyncTests(unittest.TestCase):
     def send(self, source, target):
         """What ``source`` sends ``target`` in one sync; returns the counts."""
         self.now += 1
+        self.device = DEVICES[source]
         local, remote = sync.manifest(source), sync.manifest(target)
         keys = sync_delta.wanted({'notes': local}, {'notes': remote})['notes']
         stats = {'inserted': 0, 'updated': 0, 'skipped': 0}
-        for records in sync.export(source, keys):
+        batches = list(sync.export(source, keys))
+        self.device = DEVICES[target]
+        for records in batches:
             for key, value in sync.import_records(json.loads(json.dumps(records)), target).items():
                 stats[key] += value
         return stats
@@ -242,6 +248,125 @@ class SyncTests(unittest.TestCase):
                 self.now += 86400
                 self.assertEqual(notes.purge_trash(B), 1)
 
+    def title_by_model(self, workspace, note_id, title='Kitchen sink'):
+        with patch.object(notes, 'model_installed', return_value=True), patch.object(notes, '_ask', return_value={'title': title}):
+            self.on(workspace, lambda **at: notes.write_title(note_id, at['workspace']))
+
+    def test_a_note_from_a_clock_that_runs_ahead_still_keeps_what_is_replaced(self):
+        self.ahead = {'device-a': 3 * 3600}
+        note = self.on(A, notes.create, 'Draft: the very first words about the dinner.')
+        for n in range(12):
+            self.edit(A, note['id'], minutes=12, body=f'Draft {n}: wholly different words, number {n}, about the dinner.')
+        self.meet()
+        before = notes.get(note['id'], B)['body']
+        self.edit(B, note['id'], minutes=5, body='The local model wrote all of it anew.', reason='tidied')
+        self.assertEqual(notes.versions(note['id'], B)[0]['body'], before)
+        self.meet()
+        self.assertEqual(self.same(note['id'])[1][0], (before, 'tidied'))
+
+    def test_sittings_are_counted_by_this_devices_clock(self):
+        for ahead in (0, 5 * 3600, -5 * 3600):
+            with self.subTest(hours=ahead / 3600):
+                self.ahead = {'device-a': ahead}
+                note = self.on(A, notes.create, TEXT)
+                self.meet()
+                for n in range(4):
+                    self.edit(B, note['id'], minutes=40, body=f'{TEXT} Sitting {n}.')
+                    self.edit(B, note['id'], minutes=2, body=f'{TEXT} Sitting {n}, a little more.')
+                self.assertEqual([v['body'] for v in notes.versions(note['id'], B)],
+                                 [f'{TEXT} Sitting {n}, a little more.' for n in (2, 1, 0)] + [TEXT])
+
+    def test_the_searchable_copy_does_not_wait_for_another_devices_clock(self):
+        self.ahead = {'device-a': 5 * 3600}
+        note = self.on(A, notes.create, TEXT)
+        self.meet()
+
+        def due():
+            with notes._db(B) as conn:
+                row = conn.execute('SELECT index_at, settle_at FROM notes').fetchone()
+            return row['index_at'] - self.now, row['settle_at'] - self.now
+        self.edit(B, note['id'], body=TEXT + ' Bring tape.')
+        self.assertEqual([round(wait) for wait in due()], [notes.INDEX_SECONDS, notes.SETTLE_SECONDS])
+        self.edit(B, note['id'], body=TEXT + ' Bring more tape.', done=True)
+        self.assertLessEqual(due()[1], 0)
+        self.on(B, notes.trash, note['id'])
+        self.assertLessEqual(due()[0], 0)
+
+    def test_two_devices_behind_a_notes_stamp_still_exchange_their_edits(self):
+        self.ahead = {'device-a': 5 * 3600}
+        note = self.on(A, notes.create, TEXT)
+        self.meet()
+        self.ahead = {}
+        self.edit(A, note['id'], body=TEXT + ' Written on A.')
+        self.edit(B, note['id'], body=TEXT + ' Written on B.')
+        self.meet()
+        shown, versions = self.same(note['id'])
+        self.assertEqual({shown['body'], *(body for body, _ in versions)} - {TEXT}, {TEXT + ' Written on A.', TEXT + ' Written on B.'})
+
+    def test_a_title_by_the_model_does_not_bring_back_a_deleted_note(self):
+        for first in (A, B):
+            note = self.on(A, notes.create, TEXT)
+            self.meet()
+            self.on(A, notes.trash, note['id'])
+            self.on(A, notes.remove, note['id'])
+            self.title_by_model(B, note['id'])
+            self.assertEqual(notes.get(note['id'], B)['title'], 'Kitchen sink')
+            self.meet(first)
+            for workspace in (A, B):
+                with self.assertRaises(notes.NotFound):
+                    notes.get(note['id'], workspace)
+            self.assertEqual(sync.manifest(A), sync.manifest(B))
+
+    def test_what_the_person_did_after_a_deletion_keeps_the_note(self):
+        note = self.on(A, notes.create, TEXT)
+        self.on(A, notes.trash, note['id'])
+        self.meet()
+        self.on(A, notes.remove, note['id'])
+        marker = next(sync.export(A, [note['id']]))
+        self.on(B, notes.restore, note['id'])
+        # Whichever of the two has the newer stamp.
+        marker[0]['changed_at'] = self.now + 60
+        sync.import_records(marker, B)
+        self.assertIsNone(notes.get(note['id'], B)['trashed_at'])
+        self.meet()
+        self.assertIsNone(self.same(note['id'])[0]['trashed_at'])
+
+    def test_a_deletion_passed_on_says_all_it_had_seen(self):
+        note = self.on(A, notes.create, TEXT)
+        self.meet()
+        with notes._db(A) as conn:  # A third device's edit, which A saw and B did not.
+            conn.execute('UPDATE notes SET edits=?, changed_at=changed_at+1',
+                         (json.dumps({'device-a': self.now, 'device-c': self.now}),))
+        self.on(A, notes.trash, note['id'])
+        self.on(A, notes.remove, note['id'])
+        self.meet()
+        here, there = (next(sync.export(workspace, [note['id']]))[0] for workspace in (A, B))
+        self.assertIn('device-c', there['edits'])
+        self.assertEqual(here, there)
+
+    def test_a_note_trashed_again_elsewhere_has_its_thirty_days_again(self):
+        note = self.on(A, notes.create, TEXT)
+        self.on(A, notes.trash, note['id'])
+        self.meet()
+        self.on(A, notes.restore, note['id'], minutes=20 * 1440)
+        self.on(A, notes.trash, note['id'], minutes=5 * 1440)
+        self.meet()
+        self.now += 10 * 86400
+        self.assertEqual(notes.purge_trash(B), 0)
+        self.now += 20 * 86400
+        self.assertEqual(notes.purge_trash(B), 1)
+
+    def test_a_version_on_screen_can_be_restored_after_a_title_arrived(self):
+        note = self.on(A, notes.create, TEXT)
+        self.edit(A, note['id'], minutes=20, body='Other words about the bathroom tiles and their colour.')
+        self.meet()
+        shown = notes.get(note['id'], B), notes.versions(note['id'], B)
+        self.title_by_model(A, note['id'])
+        self.meet()
+        self.assertEqual(notes.get(note['id'], B)['title'], 'Kitchen sink')
+        back = self.on(B, notes.restore_version, note['id'], shown[1][0]['number'], revision=shown[0]['revision'])
+        self.assertEqual(back['body'], TEXT)
+
     def test_any_mix_of_changes_ends_the_same_on_both(self):
         """Every order of three changes on each side, synced in between or not."""
         def edit(workspace, note_id):
@@ -285,7 +410,9 @@ class SyncTests(unittest.TestCase):
         record = next(sync.export(A, sync.manifest(A)))[0]
         for change in ({'id': '../etc'}, {'id': 7}, {'edits': []}, {'edits': {'bad device': 1}}, {'changed_at': float('nan')},
                        {'changed_at': -1}, {'body': None}, {'body': 'x' * (notes.MAX_BODY + 1)}, {'made_by': 'agent'},
-                       {'titled_by': 'codex'}, {'versions': [{}]}, {'trashed_at': 'now'}, {'summary': 3}):
+                       {'titled_by': 'codex'}, {'versions': [{}]}, {'trashed_at': 'now'}, {'summary': 3},
+                       {'changed_at': 10 ** 400}, {'edits': {'device-a': 10 ** 400}}, {'edited_at': 1e17},
+                       {'removed': True, 'acted_at': 0, 'removed_at': 10 ** 400}):
             with self.subTest(change=str(change)[:60]):
                 self.assertEqual(sync.import_records([{**record, **change}], B), {'inserted': 0, 'updated': 0, 'skipped': 1})
         self.assertEqual(sync.import_records(['text', None, {}], B)['skipped'], 3)
@@ -393,6 +520,19 @@ class CopiesTests(Fixture):
         notes.remove(note['id'])
         self.send()
         self.assertEqual(self.found(B, note['id']), '')
+
+    def test_a_note_that_is_kept_here_stays_searchable_when_its_copy_is_deleted_elsewhere(self):
+        # With sync.notes off there, the Note is trashed on that device only, and its copy's deletion travels.
+        note = notes.create(TEXT)
+        self.keep()
+        client, coll = vs._ensure_collection(A)
+        held = [p.payload for p in client.scroll(coll, limit=500)[0] if p.payload.get('source') == notes.source_of(note['id'])]
+        local = {payload['_mid']: 0.0 for payload in held}
+        gone = sync_deletions.apply(A, {'memories': {mid: time.time() + 60 for mid in local}}, {'memories': local})
+        self.assertEqual(set(gone['memories']), set(local))
+        self.assertEqual((self.found(A, note['id']), notes.get(note['id'])['searchable']), ('', False))
+        self.keep()
+        self.assertIn('plumber', self.found(A, note['id']))
 
     def test_a_device_gives_the_one_it_came_from_time_to_write_the_title(self):
         config.register_workspace(B)

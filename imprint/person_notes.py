@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
 import sqlite3
 import threading
@@ -75,7 +76,7 @@ MAKERS = ('person', 'echo')
 VIEWS = ('active', 'trash')
 # Why a version was kept when the words came from another device.
 ELSEWHERE = 'elsewhere'
-NEWEST_VERSION = 'kept_at DESC, number DESC'
+NEWEST_VERSION = 'kept_at DESC, edited_at DESC, title DESC, body DESC'  # The same on every device.
 # How long a Note deleted for good is remembered, so that no paired device brings it back.
 REMOVED_DAYS = 180
 _ID = re.compile(r'[0-9a-f]{32}')
@@ -155,8 +156,10 @@ def _db(workspace: str):
             # When this device first saw it in the Trash: its days there are
             # counted by this clock, whatever the clock it was deleted by said.
             add_column(conn, 'notes', 'trashed_here', 'REAL')
+            # When this device last saved its words, by the same clock: a sitting ends by it.
+            add_column(conn, 'notes', 'saved_here', 'REAL NOT NULL DEFAULT 0')
             conn.execute('CREATE TABLE IF NOT EXISTS removed (id TEXT PRIMARY KEY, stamp REAL NOT NULL, '
-                         'edits TEXT NOT NULL, removed_at REAL NOT NULL)')
+                         'edits TEXT NOT NULL, acted_at REAL NOT NULL, removed_at REAL NOT NULL)')
             conn.commit()
             _READY.add(str(path))
         yield conn
@@ -181,12 +184,11 @@ def _row(conn, note_id: str) -> sqlite3.Row:
 
 
 def _stamp(previous: float = 0) -> float:
-    """Now, or just after ``previous`` when the clock has not moved past it."""
-    return max(time.time(), _after(previous))
-
-
-def _after(stamp: float) -> float:
-    return stamp + 0.001
+    """When a Note changed, as paired devices compare it: now, or just after
+    ``previous``, its last change, when that was made by a clock ahead of this
+    one. What this device does and when follows its own clock, never a stamp."""
+    # Not the same step on two devices: with equal stamps neither sends its change.
+    return max(time.time(), previous + random.uniform(0.001, 0.002))
 
 
 def _whole(text: str) -> str:
@@ -257,23 +259,27 @@ def _cut_from(text: str, cut: str) -> bool:
     return start + len(commonprefix([text[start:][::-1], cut[start:][::-1]])) >= len(cut)
 
 
-def _keep_fullest(conn, row, new_body: str) -> str:
+def _keep_fullest(conn, row, new_body: str, stamp: float) -> str:
     """Within a sitting, the longest text since the last version is kept once
     most of it is gone, however many saves that took. ``row`` is the Note
-    before this save; returns what to remember until the next."""
+    before this save, made at ``stamp``; returns what to remember until the
+    next."""
     fullest = json.loads(row['fullest']) if row['fullest'] else {key: row[key] for key in _KEPT}
     if _mostly_gone(fullest['body'], new_body):
         last = conn.execute(f'SELECT body FROM versions WHERE note_id=? ORDER BY {NEWEST_VERSION} LIMIT 1', (row['id'],)).fetchone()
         # Deleting on and on makes one version, not one at each half.
         if last is None or not _cut_from(last['body'], fullest['body']):
-            _keep(conn, {'id': row['id'], **fullest}, 'edited')
+            _keep(conn, {'id': row['id'], **fullest}, 'edited', stamp)
         return ''
     return '' if len(new_body) >= len(fullest['body']) else json.dumps(fullest)
 
 
-def _keep(conn, row, reason: str) -> None:
+def _keep(conn, row, reason: str, stamp: float) -> None:
     """Keep the text ``row`` holds as a version, unless it is empty or the
-    latest version already says the same; at most ``VERSIONS`` stay."""
+    latest version already says the same; at most ``VERSIONS`` stay. It is
+    kept at the ``stamp`` of the save that replaces it, which is later than
+    every version a device with a clock ahead of this one made: the ten
+    latest then include it."""
     if not row['body'].strip() and not row['title']:
         return
     last = conn.execute(f'SELECT title, body FROM versions WHERE note_id=? ORDER BY {NEWEST_VERSION} LIMIT 1',
@@ -282,7 +288,7 @@ def _keep(conn, row, reason: str) -> None:
         return
     conn.execute('INSERT INTO versions (note_id, title, titled_by, body, device, edited_at, kept_at, reason) '
                  'VALUES (?, ?, ?, ?, ?, ?, ?, ?)', (row['id'], row['title'], row['titled_by'], row['body'],
-                                                    row['device'], row['edited_at'], time.time(), reason))
+                                                    row['device'], row['edited_at'], stamp, reason))
     conn.execute('DELETE FROM versions WHERE note_id=? AND number NOT IN '
                  f'(SELECT number FROM versions WHERE note_id=? ORDER BY {NEWEST_VERSION} LIMIT ?)',
                  (row['id'], row['id'], VERSIONS))
@@ -399,10 +405,10 @@ def create(body: str = '', title: str = '', *, project: str | None = None, made_
     with _db(ws) as conn:
         device = _device()
         conn.execute('INSERT INTO notes (id, title, titled_by, body, picked, picked_at, made_by, device, edits, created_at, '
-                     'edited_at, changed_at, sitting_at, index_at, settle_at) '
-                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                     'edited_at, changed_at, sitting_at, saved_here, index_at, settle_at) '
+                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                      (note_id, title, 'person' if title else '', body, int(bool(project)), now if project else 0, made_by,
-                      device, json.dumps({device: now}), now, now, now, now, now + INDEX_SECONDS, now + SETTLE_SECONDS))
+                      device, json.dumps({device: now}), now, now, now, now, now, now + INDEX_SECONDS, now + SETTLE_SECONDS))
     poke()
     return get(note_id, ws)
 
@@ -426,21 +432,22 @@ def update(note_id: str, *, revision: int, title: str | None = None, body: str |
             raise Changed('This note was changed somewhere else. Read it again before saving.')
         new_title = row['title'] if title is None else title
         new_body = row['body'] if body is None else body
-        now = _stamp(row['changed_at'])
+        now, stamp = time.time(), _stamp(row['changed_at'])
         if (new_title, new_body) != (row['title'], row['body']):
             started, fullest = row['sitting_at'], ''
-            if reason or now - row['edited_at'] >= SITTING_SECONDS or now - started >= SITTING_LIMIT:
-                _keep(conn, row, reason or 'edited')
+            # A clock that was set back ends the sitting too.
+            if reason or abs(now - row['saved_here']) >= SITTING_SECONDS or abs(now - started) >= SITTING_LIMIT:
+                _keep(conn, row, reason or 'edited', stamp)
                 # A text brought back or tidied is a start of its own: the next save keeps it.
                 started = 0 if reason else now
             else:
-                fullest = _keep_fullest(conn, row, new_body)
+                fullest = _keep_fullest(conn, row, new_body, stamp)
             titled_by = row['titled_by'] if new_title == row['title'] else titled_by if new_title else ''
             device = _device()
             conn.execute("UPDATE notes SET title=?, titled_by=?, body=?, device=?, edits=?, edited_at=?, changed_at=?, "
-                         "sitting_at=?, fullest=?, revision=revision+1, index_at=?, settle_at=?, error='' WHERE id=?",
-                         (new_title, titled_by, new_body, device, json.dumps({**json.loads(row['edits']), device: now}),
-                          now, now, started, fullest, now + INDEX_SECONDS, now if done else now + SETTLE_SECONDS, note_id))
+                         "sitting_at=?, saved_here=?, fullest=?, revision=revision+1, index_at=?, settle_at=?, error='' WHERE id=?",
+                         (new_title, titled_by, new_body, device, json.dumps({**json.loads(row['edits']), device: stamp}),
+                          stamp, stamp, started, now, fullest, now + INDEX_SECONDS, now if done else now + SETTLE_SECONDS, note_id))
         elif done:
             conn.execute('UPDATE notes SET settle_at=? WHERE id=? AND settled<revision', (now, note_id))
     poke()
@@ -473,9 +480,9 @@ def _bin(note_id: str, into: bool, workspace: str | None) -> dict:
     with _db(ws) as conn:
         row = _row(conn, note_id)
         if bool(row['trashed_at']) != into:
-            now = _stamp(row['changed_at'])
+            now, stamp = time.time(), _stamp(row['changed_at'])
             conn.execute('UPDATE notes SET trashed_at=?, trashed_here=?, binned_at=?, changed_at=?, revision=revision+1, '
-                         'index_at=?, settle_at=? WHERE id=?', (now if into else None, time.time() if into else None, now, now,
+                         'index_at=?, settle_at=? WHERE id=?', (stamp if into else None, now if into else None, stamp, stamp,
                                                                 now, now + SETTLE_SECONDS, note_id))
     poke()
     return get(note_id, ws)
@@ -493,22 +500,31 @@ def remove(note_id: str, workspace: str | None = None) -> None:
         raise Changed('This note was restored meanwhile, so it was not deleted.')
 
 
-def erase(workspace: str, note_id: str, upto: float | None = None, removed_at: float | None = None) -> bool:
-    """Delete a Note that is still in the Trash, or, with ``upto``, one not
-    changed after that stamp: what a paired device deleted at ``removed_at``.
-    Its marker stays for ``REMOVED_DAYS``. Returns whether it went."""
+def acted_at(note) -> float:
+    """When the person last did something with a Note besides its words:
+    trashed, restored or placed it, or asked for its summary. A title by the
+    local model, or a merge, is not theirs."""
+    return max(note['binned_at'], note['picked_at'], note['summary_at'])
+
+
+def erase(workspace: str, note_id: str, marker: dict | None = None) -> bool:
+    """Delete a Note that is still in the Trash, or, with the ``marker`` of a
+    paired device that deleted it, one not changed after that. The marker
+    stays for ``REMOVED_DAYS``, as it came, so that it says the same on every
+    device. Returns whether the Note went."""
     from . import organize
     # The copy goes first: when that fails, the Note is still here to try again.
     _unindex(workspace, note_id)
     with _db(workspace) as conn:
         conn.execute('BEGIN IMMEDIATE')
         row = conn.execute('SELECT * FROM notes WHERE id=?', (note_id,)).fetchone()
-        gone = row is not None and (row['trashed_at'] if upto is None else row['changed_at'] <= upto)
+        gone = row is not None and (row['trashed_at'] if marker is None else row['changed_at'] <= marker['changed_at'])
         if gone:
             conn.execute('DELETE FROM notes WHERE id=?', (note_id,))
             conn.execute('DELETE FROM versions WHERE note_id=?', (note_id,))
-            # Just after the Note it deletes, not now: one restored elsewhere meanwhile is the later change.
-            _mark_removed(conn, note_id, _after(row['changed_at']) if upto is None else upto, json.loads(row['edits']), removed_at)
+            # Just after the Note it deletes, not now, and before any change made on another device meanwhile (``_stamp``).
+            _mark_removed(conn, note_id, marker or {'changed_at': row['changed_at'] + 0.0005, 'edits': json.loads(row['edits']),
+                                                    'acted_at': acted_at(row), 'removed_at': time.time()})
     if not gone:
         renew(workspace, [source_of(note_id)])  # What was just deleted may be the copy of a Note that stays.
         return False
@@ -518,12 +534,14 @@ def erase(workspace: str, note_id: str, upto: float | None = None, removed_at: f
     return True
 
 
-def _mark_removed(conn, note_id: str, stamp: float, edits: dict, removed_at: float | None = None) -> None:
-    """``removed_at`` is when it was first deleted for good, on any device, so
-    that its marker ends everywhere and is not handed back and forth."""
-    now = time.time()
-    conn.execute('INSERT OR REPLACE INTO removed (id, stamp, edits, removed_at) VALUES (?, ?, ?, ?)',
-                 (note_id, stamp, json.dumps(edits), now if removed_at is None else min(removed_at, now)))
+def _mark_removed(conn, note_id: str, marker: dict) -> None:
+    """What a deletion for good had seen: the Note's ``edits`` and when the
+    person last did something else with it (``acted_at``). ``removed_at`` is
+    when it was first deleted, on any device, so that its marker ends
+    everywhere and is not handed back and forth."""
+    conn.execute('INSERT OR REPLACE INTO removed (id, stamp, edits, acted_at, removed_at) VALUES (?, ?, ?, ?, ?)',
+                 (note_id, marker['changed_at'], json.dumps(marker['edits']), marker['acted_at'],
+                  min(marker['removed_at'], time.time())))
 
 
 def purge_trash(workspace: str, now: float | None = None) -> int:
@@ -632,16 +650,17 @@ def _unindex(workspace: str, note_id: str) -> None:
     vs.delete_by_source(source_of(note_id), workspace, propagate='all')
 
 
-def renew(workspace: str, sources) -> None:
-    """Store the copies of these sources again, those that are Notes here: a
-    move rewrites the chunks it read, which may be older than what the keeper
-    stored meanwhile. Counted, so that a store under way does not pass for
-    the one asked for."""
+def renew(workspace: str, sources, wait: float = 0) -> None:
+    """Store the copies of these sources again, those that are Notes here,
+    after ``wait`` seconds: a move rewrites the chunks it read, which may be
+    older than what the keeper stored meanwhile, and a paired device may have
+    deleted them. Counted, so that a store under way does not pass for the one
+    asked for."""
     note_ids = [source[len(PREFIX):] for source in sources if source.startswith(PREFIX)]
     if note_ids and _exists(workspace):
         with _db(workspace) as conn:
-            conn.executemany('UPDATE notes SET renewed=renewed+1, indexed=0, index_at=0 WHERE id=?',
-                             [(note_id,) for note_id in note_ids])
+            conn.executemany('UPDATE notes SET renewed=renewed+1, indexed=0, index_at=? WHERE id=?',
+                             [(time.time() + wait if wait else 0, note_id) for note_id in note_ids])
         poke()
 
 

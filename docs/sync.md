@@ -175,7 +175,7 @@ A workspace's Artifacts travel with it too, as the extra dataset `artifacts`, wh
 Your [Notes](notes.md) in a workspace travel with it as the extra dataset `notes`, while **`sync.notes`** is on, as it is by default, at both ends ([ADR 0442](adr/0442-notes-sync-by-which-edits-each-device-has-seen.md)).
 A Note goes in its exact words, secrets included, with its versions and its place in the Trash, in batches of at most 4 MiB; one longer than that goes without its oldest versions.
 Each Note carries when each device last edited its words, so a device can tell an edit that saw the other device's words from one that did not, and keeps the second kind as a version.
-A Note deleted for good leaves a marker for 180 days, so a device that was away does not bring it back; one away for longer can.
+A Note deleted for good leaves a marker for 180 days, so a device that was away does not bring it back; one away for longer can, and so can the sender of a one-way pairing after that time.
 A one-time session and snapshot files carry no Notes.
 
 ### Automatic sync between paired devices

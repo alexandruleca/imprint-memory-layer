@@ -63,5 +63,5 @@ They go end-to-end encrypted, so the relay cannot read them, and only to a paire
 
 - **Edited on one device, then on the other.** The newer words replace the older ones. Nothing is kept twice.
 - **Edited on both before they synced.** The words edited last stay, and the others become a version marked as written elsewhere, which you can restore.
-- **Deleted for good on one device.** It is deleted on the others too, unless it was changed or restored there later. Words the device that deleted it had never seen are not deleted: the Note goes to the Trash instead.
+- **Deleted for good on one device.** It is deleted on the others too, unless you changed or restored it there later. A title the local model gave it there does not keep it. Words the device that deleted it had never seen are not deleted: the Note goes to the Trash instead.
 - **The 30 days in the Trash** count from when each device first saw the Note there, and the first device to reach them deletes it everywhere.

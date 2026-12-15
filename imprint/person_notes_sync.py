@@ -15,16 +15,16 @@ Note whichever merges first. A merge that differs from what arrived counts as
 a change, so it goes back; one that does not takes the arriving stamp, and the
 two are equal.
 
-**Deleting for good** leaves a marker: the stamp and the edits of the Note
-that was deleted, and when, so that it ends on every device after
-``REMOVED_DAYS``. It deletes the Note on a paired device too, unless that
-device changed it later, which keeps it, or holds words the deletion never
-saw, which puts it in the Trash.
+**Deleting for good** leaves a marker: which edits the deleted Note had, when
+the person last did something else with it, and when it was deleted, so that
+the marker ends on every device after ``REMOVED_DAYS``. A Note elsewhere that
+the person did nothing more to is deleted too, whatever the local model or a
+merge changed since. One they restored or placed later stays, and one with
+words the deletion never saw goes to the Trash, unless it changed later still.
 """
 from __future__ import annotations
 
 import json
-import math
 import re
 import time
 
@@ -70,8 +70,14 @@ def _state(conn, row) -> dict:
             'picked': bool(row['picked']), 'picked_at': row['picked_at'],
             'summary': row['summary'], 'summary_at': row['summary_at'],
             'summary_current': bool(row['summary']) and row['summary_of'] == row['revision'],
-            'versions': [{key: version[key] for key in _VERSION} for version in conn.execute(
-                f'SELECT * FROM versions WHERE note_id=? ORDER BY {notes.NEWEST_VERSION}', (row['id'],))]}
+            'versions': sorted(({key: version[key] for key in _VERSION} for version in conn.execute(
+                'SELECT * FROM versions WHERE note_id=?', (row['id'],))), key=_version_order, reverse=True)}
+
+
+def _marker(gone) -> dict:
+    """What is left of a Note deleted for good, as it travels."""
+    return {'changed_at': gone['stamp'], 'edits': json.loads(gone['edits']), 'acted_at': gone['acted_at'],
+            'removed_at': gone['removed_at']}
 
 
 def _size(record: dict) -> int:
@@ -90,8 +96,7 @@ def export(workspace: str, ids) -> list[list[dict]]:
         if record is None:
             if gone is None:
                 continue
-            record = {'id': note_id, 'changed_at': gone['stamp'], 'edits': json.loads(gone['edits']), 'removed': True,
-                      'removed_at': gone['removed_at']}
+            record = {'id': note_id, 'removed': True, **_marker(gone)}
         weight = _size(record)
         while weight > CHUNK_BYTES and record.get('versions'):
             record['versions'].pop()
@@ -111,7 +116,8 @@ def export(workspace: str, ids) -> list[list[dict]]:
 def _time(value, *, optional: bool = False):
     if value is None and optional:
         return None
-    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+    # Up to the year 2286. Much later, a stamp is too large a number to move by a millisecond.
+    if type(value) not in (int, float) or not 0 <= value < 1e10:
         raise ValueError('time')
     return float(value)
 
@@ -142,7 +148,7 @@ def _checked(record) -> dict:
     base = {'id': note_id, 'changed_at': _time(record['changed_at']),
             'edits': {_name(device): _time(at) for device, at in edits.items()}}
     if record.get('removed') is True:
-        return {**base, 'removed': True, 'removed_at': _time(record['removed_at'])}
+        return {**base, 'removed': True, 'acted_at': _time(record['acted_at']), 'removed_at': _time(record['removed_at'])}
     versions, summary = record['versions'], record['summary']
     if not isinstance(versions, list) or not isinstance(summary, str):
         raise ValueError('not a note')
@@ -161,8 +167,18 @@ def _covers(one: dict, other: dict) -> bool:
     return all(one.get(device, 0) >= at for device, at in other.items())
 
 
+def _saw(marker: dict, note: dict) -> bool:
+    """Whether a deletion for good had seen all the person did to this Note."""
+    return _covers(marker['edits'], note['edits']) and notes.acted_at(note) <= marker['acted_at']
+
+
 def _version_order(version: dict):
     return version['kept_at'], version['edited_at'], version['title'], version['body']
+
+
+def _text_of(version) -> tuple:
+    """What makes two versions the same one."""
+    return version['edited_at'], version['title'], version['body']
 
 
 def _merged(a: dict, b: dict) -> dict:
@@ -178,7 +194,7 @@ def _merged(a: dict, b: dict) -> dict:
         words, other = sorted((a, b), key=lambda note: (note['edited_at'], note['body'], note['title']), reverse=True)
         if other['body'].strip() or other['title']:
             versions.append({**{key: other[key] for key in _TEXT}, 'kept_at': words['edited_at'], 'reason': notes.ELSEWHERE})
-    unique = {(v['edited_at'], v['title'], v['body']): v for v in sorted(versions, key=_version_order)}
+    unique = {_text_of(version): version for version in sorted(versions, key=_version_order)}
     trash = max(a, b, key=lambda note: (note['binned_at'], note['trashed_at'] or 0))
     picked = max(a, b, key=lambda note: (note['picked_at'], note['picked']))
     summed = max(a, b, key=lambda note: (note['summary_at'], note['summary'], note['summary_current']))
@@ -209,9 +225,11 @@ def _store(conn, held, note: dict, stamp: float) -> None:
         held['title'] != note['title'] and note['titled_by'] != 'model')
     revision = (held['revision'] + 1 if edited else held['revision']) if held is not None else 1
     retitled = held is not None and held['title'] != note['title']
+    # Trashed once more since, its days start again.
+    trashed_here = held['trashed_here'] if held is not None and held['binned_at'] == note['binned_at'] else None
     values = {**{key: note[key] for key in _TEXT}, 'edits': json.dumps(note['edits']), 'made_by': note['made_by'],
               'created_at': note['created_at'], 'changed_at': stamp, 'trashed_at': note['trashed_at'],
-              'trashed_here': (held['trashed_here'] if held is not None else None) or now if note['trashed_at'] else None,
+              'trashed_here': (trashed_here or now) if note['trashed_at'] else None,
               'binned_at': note['binned_at'], 'picked': int(note['picked']), 'picked_at': note['picked_at'],
               'summary': note['summary'], 'summary_at': note['summary_at'],
               'summary_of': revision if note['summary_current'] else 0, 'revision': revision,
@@ -221,13 +239,24 @@ def _store(conn, held, note: dict, stamp: float) -> None:
               'settled': held['settled'] if held is not None else 0,
               'settle_at': now + (TITLE_ELSEWHERE_SECONDS if edited else 0),
               # What arrived is where this device's next sitting starts, so its words are kept.
-              'sitting_at': 0 if edited else held['sitting_at'], 'error': held['error'] if held is not None else ''}
+              'sitting_at': 0 if edited else held['sitting_at'],
+              'saved_here': held['saved_here'] if held is not None else 0, 'error': held['error'] if held is not None else ''}
     conn.execute(f'INSERT OR REPLACE INTO notes (id, {", ".join(values)}) VALUES (?, {", ".join("?" * len(values))})',
                  (note['id'], *values.values()))
-    conn.execute('DELETE FROM versions WHERE note_id=?', (note['id'],))
-    conn.executemany(f'INSERT INTO versions (note_id, {", ".join(_VERSION)}) VALUES (?, {", ".join("?" * len(_VERSION))})',
-                     [(note['id'], *(version[key] for key in _VERSION)) for version in reversed(note['versions'])])
+    _store_versions(conn, note)
     conn.execute('DELETE FROM removed WHERE id=?', (note['id'],))
+
+
+def _store_versions(conn, note: dict) -> None:
+    """Write a merged Note's versions. One that was here keeps its number: an
+    open page restores it by that."""
+    numbers = {_text_of(row): row['number'] for row in conn.execute('SELECT * FROM versions WHERE note_id=?', (note['id'],))}
+    stay = [(version, numbers.get(_text_of(version))) for version in reversed(note['versions'])]
+    conn.execute(f'DELETE FROM versions WHERE note_id=? AND number NOT IN ({", ".join("?" * len(stay))})',
+                 (note['id'], *(number or 0 for _, number in stay)))
+    conn.executemany(f'INSERT OR REPLACE INTO versions (number, note_id, {", ".join(_VERSION)}) '
+                     f'VALUES (?, ?, {", ".join("?" * len(_VERSION))})',
+                     [(number, note['id'], *(version[key] for key in _VERSION)) for version, number in stay])
 
 
 def _take(workspace: str, record: dict) -> str:
@@ -237,15 +266,7 @@ def _take(workspace: str, record: dict) -> str:
         held = conn.execute('SELECT * FROM notes WHERE id=?', (record['id'],)).fetchone()
         gone = conn.execute('SELECT * FROM removed WHERE id=?', (record['id'],)).fetchone()
         if held is None:
-            if gone is not None and gone['stamp'] >= record['changed_at']:
-                if _covers(json.loads(gone['edits']), record['edits']):
-                    return 'skipped'
-                # Words the deletion here never saw: back, into the Trash.
-                now = notes._stamp(max(gone['stamp'], record['changed_at']))
-                _store(conn, None, {**record, 'trashed_at': record['trashed_at'] or now, 'binned_at': now}, now)
-                return 'inserted'
-            _store(conn, None, record, record['changed_at'])
-            return 'inserted'
+            return _take_back(conn, record, _marker(gone) if gone is not None else None)
         local = _state(conn, held)
         merged = _merged(local, record)
         if _same(merged, record):
@@ -259,6 +280,24 @@ def _take(workspace: str, record: dict) -> str:
     return 'updated'
 
 
+def _take_back(conn, record: dict, marker: dict | None) -> str:
+    """A Note that is not here: new, or deleted for good here before."""
+    stamp = record['changed_at']
+    if marker is not None and _saw(marker, record):
+        if marker['changed_at'] >= stamp:
+            return 'skipped'
+        # Only the local model or a merge changed it since: the deletion goes back as the later change.
+        notes._mark_removed(conn, record['id'], {**marker, 'changed_at': notes._stamp(stamp)})
+        return 'updated'
+    if marker is not None and marker['changed_at'] >= stamp:
+        stamp = notes._stamp(marker['changed_at'])
+        if not _covers(marker['edits'], record['edits']):
+            # Words the deletion never saw: back, into the Trash.
+            record = {**record, 'trashed_at': record['trashed_at'] or stamp, 'binned_at': stamp}
+    _store(conn, None, record, stamp)
+    return 'inserted'
+
+
 def _take_removal(workspace: str, record: dict) -> str:
     """Delete for good here what was deleted for good there."""
     with notes._db(workspace) as conn:
@@ -270,19 +309,23 @@ def _take_removal(workspace: str, record: dict) -> str:
             gone = conn.execute('SELECT stamp FROM removed WHERE id=?', (record['id'],)).fetchone()
             if gone is not None and gone['stamp'] >= record['changed_at']:
                 return 'skipped'
-            notes._mark_removed(conn, record['id'], record['changed_at'], record['edits'], record['removed_at'])
+            notes._mark_removed(conn, record['id'], record)
             return 'updated'
         if held['changed_at'] > record['changed_at']:
-            return 'skipped'  # Changed since: it goes back to the other device.
-        if not _covers(record['edits'], json.loads(held['edits'] or '{}')):
-            # Words the deletion never saw go to the Trash instead.
-            now = notes._stamp(record['changed_at'])
-            conn.execute('UPDATE notes SET trashed_at=COALESCE(trashed_at, ?), trashed_here=COALESCE(trashed_here, ?), '
-                         'binned_at=?, changed_at=?, revision=revision+1, index_at=? WHERE id=?',
-                         (now, time.time(), now, now, now, record['id']))
+            return 'skipped'  # Changed since: it goes to the other device, which decides (``_take_back``).
+        local = _state(conn, held)
+        if not _saw(record, local):
+            now, stamp = time.time(), notes._stamp(record['changed_at'])
+            if _covers(record['edits'], local['edits']):
+                # Restored or placed since the deletion: it stays, and goes back as the later change.
+                conn.execute('UPDATE notes SET changed_at=? WHERE id=?', (stamp, record['id']))
+            else:
+                # Words the deletion never saw go to the Trash instead.
+                conn.execute('UPDATE notes SET trashed_at=COALESCE(trashed_at, ?), trashed_here=COALESCE(trashed_here, ?), '
+                             'binned_at=?, changed_at=?, revision=revision+1, index_at=? WHERE id=?',
+                             (stamp, now, stamp, stamp, now, record['id']))
             return 'updated'
-    return 'updated' if notes.erase(workspace, record['id'], upto=record['changed_at'],
-                                    removed_at=record['removed_at']) else 'skipped'
+    return 'updated' if notes.erase(workspace, record['id'], record) else 'skipped'
 
 
 def import_records(records: list, workspace: str) -> dict[str, int]:
