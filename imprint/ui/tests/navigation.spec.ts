@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { AREAS, PAGES, TAB_AREAS, areaEntries, homeEntries } from '../src/lib/pages';
 import { agentsTab, base } from './ui-fixtures';
 
-// The dashboard's navigation (ADR 0441): a top row with Home, three tabs, the
+// The dashboard's navigation (ADR 0442): a top row with Home, three tabs, the
 // Echo button and the gear, and below it the open page's siblings.
 
 const main = (page: Page) => page.getByRole('navigation', { name: 'Main' });

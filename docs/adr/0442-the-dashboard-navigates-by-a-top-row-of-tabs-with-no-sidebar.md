@@ -1,5 +1,5 @@
 ---
-title: ADR 0441 — The dashboard navigates by a top row of tabs, with no sidebar
+title: ADR 0442 — The dashboard navigates by a top row of tabs, with no sidebar
 description: A top row holds Home, the tabs Imprint, Forge and Artifacts, an Echo button and a gear, and a second row lists the pages beside the open one, the Agents page's tabs among them; this replaces the sidebar in both dashboards and at every width.
 ---
 

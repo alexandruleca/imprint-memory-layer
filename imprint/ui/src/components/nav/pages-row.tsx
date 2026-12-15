@@ -13,7 +13,7 @@ import { NavLink } from "./nav-link";
 import { useNav } from "./use-nav";
 
 /** The row below the top row: the open page and its siblings, each one click
- * away (ADR 0441). On Home, which has none, it lists the daily pages. An area
+ * away (ADR 0442). On Home, which has none, it lists the daily pages. An area
  * of one page needs no row, except on a phone, where the row holds the menu of
  * areas. The desktop app's Agents window has only the Agents page's tabs. */
 export function PagesRow() {

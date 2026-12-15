@@ -23,7 +23,7 @@ export type Tour = {
 };
 
 export const WELCOME: Tour = {
-  // "welcome" pointed at the sidebar, which the rows at the top replaced (ADR 0441).
+  // "welcome" pointed at the sidebar, which the rows at the top replaced (ADR 0442).
   id: "welcome-2",
   steps: [
     {

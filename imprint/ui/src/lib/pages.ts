@@ -4,7 +4,7 @@ import {
   Wrench, type LucideIcon,
 } from "lucide-react";
 
-/** Where a page is reached from (ADR 0441): the top row's three tabs, its Echo
+/** Where a page is reached from (ADR 0442): the top row's three tabs, its Echo
  * button, or its gear (Settings). The pages of one area are each other's
  * siblings, listed in the row below the top row. */
 export const AREAS = ["Imprint", "Forge", "Artifacts", "Echo", "Settings"] as const;

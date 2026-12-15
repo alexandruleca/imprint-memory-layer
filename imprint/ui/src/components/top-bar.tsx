@@ -19,7 +19,7 @@ import { useRememberPage } from "@/components/nav/use-nav";
 import { useAgentsWindow } from "@/lib/agents-window";
 import { useIsElectron } from "@/lib/electron";
 
-/** The top row, above every page (ADR 0441): Home and the tabs, then Echo, the
+/** The top row, above every page (ADR 0442): Home and the tabs, then Echo, the
  * app-wide controls and the gear. In the frameless desktop window its empty
  * space is a drag handle (globals.css). The handle is an empty element, not
  * the bar itself: app-region is inherited, so a draggable bar would also make

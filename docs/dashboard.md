@@ -10,7 +10,7 @@ Every action goes through the [HTTP API](api.md), and every job runs in the acti
 
 ## Layout
 
-Two rows at the top of every page lead to the others ([ADR 0441](adr/0441-the-dashboard-navigates-by-a-top-row-of-tabs-with-no-sidebar.md)).
+Two rows at the top of every page lead to the others ([ADR 0442](adr/0442-the-dashboard-navigates-by-a-top-row-of-tabs-with-no-sidebar.md)).
 
 **Top row.** The logo is Home.
 Beside it are three tabs, **Imprint**, **Forge** and **Artifacts**; on the right are the **Echo** button, the [controls](#controls) and the gear.

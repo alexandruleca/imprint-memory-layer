@@ -8,7 +8,7 @@ description: The simple dashboard lists a twelfth page, Tasks, among its everyda
 - Amends: [ADR 0182](0182-the-dashboard-has-a-simple-and-an-advanced-form.md) — the simple dashboard's page list (eleven pages)
 - Amended by:
   - [ADR 0233](0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md) — its "the Board alone": the Tasks page shows Live beside the Board
-  - [ADR 0441](0441-the-dashboard-navigates-by-a-top-row-of-tabs-with-no-sidebar.md) — the page titled and listed as Tasks: its tabs are listed and titled by their own names
+  - [ADR 0442](0442-the-dashboard-navigates-by-a-top-row-of-tabs-with-no-sidebar.md) — the page titled and listed as Tasks: its tabs are listed and titled by their own names
 - Related: [ADR 0208](0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) (the Board), [ADR 0183](0183-each-page-has-a-short-tutorial-that-can-be-skipped.md) (tutorials), [dashboard](../dashboard.md#simple-and-advanced)
 
 ## Context
