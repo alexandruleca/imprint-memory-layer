@@ -300,7 +300,7 @@ class CoreMemoryTests(unittest.TestCase):
     def test_a_peer_without_core_memories_is_sent_none(self):
         sent = []
 
-        async def send(channel, workspace, keys, cancel):
+        async def send(channel, workspace, keys, cancel, peer_identity=None):
             sent.append(keys)
             yield {'type': 'progress'}
 

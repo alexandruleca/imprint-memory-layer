@@ -488,7 +488,7 @@ class WritePathTests(unittest.TestCase):
 
     def test_redaction_discards_a_sibling_vector_and_its_identity(self):
         secret = self.peer_record(f"Use {SECRETS['github-token']}", [0., 0., 1.])
-        secret['embedding_identity'] = 'sibling'
+        secret.update(embedding_identity='sibling', received_identity='sibling', received_vector='old-secret-vector')
         with patch.object(config, 'sibling_identity', return_value='sibling'), \
                 patch('imprint.embeddings.embed_documents_batch', return_value=[[1., 0., 0.]]) as embed:
             vs.store_batch_precomputed([secret])
@@ -497,6 +497,8 @@ class WritePathTests(unittest.TestCase):
         self.assertEqual(point.vector['dense'], [1., 0., 0.])
         self.assertNotIn('vector_provisional', point.payload)
         self.assertNotIn('vector_identity', point.payload)
+        self.assertNotIn('received_vector', point.payload)
+        self.assertNotIn('received_identity', point.payload)
 
     def sync(self, sender, receiver, privacy_filter_on):
         lines = sync_ws.stream_export_lines(sender)
@@ -676,7 +678,8 @@ class ScrubTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         old = self.legacy(f"Use {SECRETS['github-token']} and {SECRETS['jwt']}",
-                          vector_provisional=True, vector_identity='sibling')
+                          vector_provisional=True, vector_identity='sibling',
+                          received_identity='sibling', received_vector='old-secret-vector')
         self.legacy("Nothing to see here")
         conn = kg._get_conn()
         conn.execute("INSERT INTO facts (subject, predicate, object, valid_from) VALUES (?, ?, ?, ?)",
@@ -706,6 +709,8 @@ class ScrubTests(unittest.TestCase):
         self.assertEqual(scrubbed.vector["dense"], [1., 0., 0.])
         self.assertNotIn("vector_identity", scrubbed.payload)
         self.assertNotIn("vector_provisional", scrubbed.payload)
+        self.assertNotIn("received_identity", scrubbed.payload)
+        self.assertNotIn("received_vector", scrubbed.payload)
         for key, value in {"project": "legacy", "source": "legacy/notes.md", "type": "decision", "timestamp": 11.0,
                            "tagged_at": 12.0, "tags": {"domain": ["infra"]}}.items():
             self.assertEqual(scrubbed.payload[key], value)

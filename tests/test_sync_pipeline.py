@@ -56,7 +56,7 @@ class Export:
         self.most_ahead = 0
         self.lock = threading.Lock()
 
-    def __call__(self, workspace, keys, stop=None):
+    def __call__(self, workspace, keys, stop=None, *, peer_identity=None):
         for n in range(1, self.count + 1):
             with self.lock:
                 self.running += 1

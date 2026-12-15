@@ -148,7 +148,7 @@ class ArtifactsSyncTests(unittest.TestCase):
         self.assertEqual(sync_delta.decode(sync_delta.encode({'memories': {}}))['artifacts'], {})
         sent = []
 
-        async def send(channel, workspace, keys, cancel):
+        async def send(channel, workspace, keys, cancel, peer_identity=None):
             sent.append(keys['artifacts'])
             yield {'type': 'progress'}
 

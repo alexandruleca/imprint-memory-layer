@@ -105,12 +105,18 @@ def _reading(workspace: str | None):
         conn.close()
 
 
+def _payload_json(payload: dict) -> str:
+    # Restore always embeds afresh. In particular a redacted backfill must
+    # never copy a received vector made from the original text (ADR 0439).
+    from .vectorstore import local_vector_payload
+    return json.dumps(local_vector_payload(payload), ensure_ascii=False, sort_keys=True)
+
+
 def _rows(payloads: Iterable[dict]):
     identity = config.embedding_identity()
     for payload in payloads:
         if is_note(payload):
-            yield (payload['_mid'], json.dumps(payload, ensure_ascii=False, sort_keys=True),
-                   identity, time.time())
+            yield (payload['_mid'], _payload_json(payload), identity, time.time())
 
 
 _UPSERT = (
@@ -165,7 +171,7 @@ def backfill_page(mids: Iterable[str], workspace: str, *, dry_run: bool = False)
                 payload = {**live, '_mid': restored_mid, 'content': content}
                 # Forget addresses the original ID. The payload carries the
                 # ID its redacted content takes if the original is lost.
-                rows.append((mid, json.dumps(payload, ensure_ascii=False, sort_keys=True), identity, time.time()))
+                rows.append((mid, _payload_json(payload), identity, time.time()))
             return conn.executemany(
                 'INSERT INTO notes(mid, payload, embedding_identity, updated_at) VALUES(?,?,?,?) '
                 'ON CONFLICT(mid) DO NOTHING', rows).rowcount
@@ -188,7 +194,7 @@ def _prepared(payloads: Iterable[dict]) -> dict[str, tuple]:
     return {payload['_mid']: (payload.get('tagged_at'),
                               {key: payload[key] for key in ('source', 'source_path', 'source_path_local')
                                if key in payload},
-                              json.dumps(payload, ensure_ascii=False, sort_keys=True))
+                              _payload_json(payload))
             for payload in payloads if is_note(payload)}
 
 
@@ -278,7 +284,7 @@ def patch(mid: str, fields: dict, workspace: str | None = None) -> bool:
         payload.update(fields)
         conn.execute(
             'UPDATE notes SET payload=?, updated_at=? WHERE mid=?',
-            (json.dumps(payload, ensure_ascii=False, sort_keys=True), time.time(), mid))
+            (_payload_json(payload), time.time(), mid))
     return True
 
 

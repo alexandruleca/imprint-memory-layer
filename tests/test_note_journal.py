@@ -1,6 +1,7 @@
 """Stored notes are journaled outside Qdrant (ADR 0399)."""
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 import unittest
@@ -81,6 +82,12 @@ class NoteJournalTests(indexing.StorageTests):
                                          'vector': [0., 1., 0.]}])
         row, = note_journal.all_payloads()
         client, coll = vs._ensure_collection()
+        # Even if the journal contains a whole point payload, restore must
+        # discard the old vector's provenance.
+        legacy = {**row['payload'], 'vector_identity': vs.REEMBEDDING, 'vector_provisional': True,
+                  'received_identity': 'sibling', 'received_vector': 'AAAAPAAA'}
+        with note_journal._writing('default') as conn:
+            conn.execute('UPDATE notes SET payload=? WHERE mid=?', (json.dumps(legacy), row['mid']))
         client.delete(coll, [vs._point_uuid(row['mid'])], wait=True)
         with patch('imprint.queue_lock.acquire', return_value=3), patch('imprint.queue_lock.release'):
             self.assertEqual(cli_restore.restore_notes(apply=True)['restored'], 1)
@@ -88,6 +95,8 @@ class NoteJournalTests(indexing.StorageTests):
         self.assertEqual(restored['_vector'], [1., 0., 0.])
         self.assertNotIn('vector_identity', restored)
         self.assertNotIn('vector_provisional', restored)
+        self.assertNotIn('received_identity', restored)
+        self.assertNotIn('received_vector', restored)
 
     def test_restore_skips_a_different_embedding_identity(self):
         mid = vs.store('Kept under another identity.', project='p')

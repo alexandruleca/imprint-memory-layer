@@ -72,7 +72,7 @@ class PairedSyncTests(unittest.TestCase):
             config.register_workspace('from-' + side)
             self.side.reset(token)
 
-    def chunks(self, workspace, keys, count=1, stop=None):
+    def chunks(self, workspace, keys, count=1, stop=None, *, peer_identity=None):
         self.sent.append((self.side.get(), {dataset: k for dataset, k in keys.items() if k}))
         return iter([EXPORT] * count if any(keys.values()) else [])
 
@@ -133,6 +133,23 @@ class PairedSyncTests(unittest.TestCase):
                 endpoint = sync_ws.Relay('ws', f"127.0.0.1:{server.sockets[0].getsockname()[1]}")
                 await fn(endpoint, relay)
         asyncio.run(run())
+
+    def test_both_directions_use_the_current_greeting_for_full_and_delta_export(self):
+        async def scenario(endpoint, relay):
+            self.identities['a']['embedding_identity'] = 'a' * 64
+            self.identities['b']['embedding_identity'] = 'b' * 64
+            await self.initial(endpoint)
+            self.assertEqual(sync_pairs.pairs()[0]['peer']['embedding_identity'], 'b' * 64)
+            self.assertEqual([(c.args[0], c.kwargs['peer_identity']) for c in self.export.call_args_list],
+                             [('from-a', 'b' * 64), ('from-b', 'a' * 64)])
+            # One device changed its profile, the other now runs an older release.
+            self.identities['a']['embedding_identity'] = 'c' * 64
+            del self.identities['b']['embedding_identity']
+            await self.repeat()
+            calls = sync_delta.export_chunks.call_args_list
+            self.assertEqual([(c.args[0], c.kwargs['peer_identity']) for c in calls],
+                             [('from-a', None), ('from-b', 'c' * 64)])
+        self.scenario(scenario)
 
     def test_mutual_opt_in_and_reconnect_without_approval_or_llm(self):
         async def scenario(endpoint, relay):
@@ -1075,7 +1092,7 @@ class PairedSyncTests(unittest.TestCase):
                 return STATS
 
             with patch.object(sync_ws, 'process_import_buffer', side_effect=importer), \
-                 patch.object(sync_delta, 'export_chunks', side_effect=lambda ws, keys, stop=None: self.chunks(ws, keys, 2)):
+                 patch.object(sync_delta, 'export_chunks', side_effect=lambda ws, keys, **kw: self.chunks(ws, keys, 2, **kw)):
                 a, b = await self.attempts()
             self.assertEqual(stored, ['b'])  # the first chunk stays stored
             self.assertIsInstance(a, sync_pairs.AttemptFailed)

@@ -427,7 +427,7 @@ class TasksSyncTests(unittest.TestCase):
     def test_the_board_goes_only_to_a_peer_that_offers_it(self):
         sent = []
 
-        async def send(channel, workspace, keys, cancel):
+        async def send(channel, workspace, keys, cancel, peer_identity=None):
             sent.append(keys)
             yield {'type': 'progress'}
 

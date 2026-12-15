@@ -840,7 +840,7 @@ def _provisional_run(workspace: str, entry: dict, run: Pass) -> bool:
             return True
         started = time.monotonic()
         points, offset = client.scroll(
-            coll, scroll_filter=pending, limit=32, offset=offset, with_vectors=False,
+            coll, scroll_filter=pending, limit=32, offset=offset, with_vectors=True,
             with_payload=['content', *vs.PROVISIONAL_FIELDS])
         if points:
             vs.reembed_points(client, coll, points)

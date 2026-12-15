@@ -8,7 +8,8 @@ Collection schema:
   - payload: {content, project, type, tags, source, chunk_index, source_mtime,
               timestamp}
     where tags = {lang, layer, kind, domain: [...], topics: [...]}
-    and only provisional points carry vector_identity and vector_provisional
+    with vector_identity and vector_provisional while provisional, and
+    received_identity and received_vector for the copy kept by upkeep
   - payload indexes on project, type, source, source_mtime, timestamp,
     tags.lang, tags.domain (keyword list), tags.topics (keyword list),
     tag_pending and vector_provisional (bool)
@@ -21,12 +22,15 @@ Public API (kept stable for callers):
 from __future__ import annotations
 
 import atexit
+import base64
 import gc
 import hashlib
 import json
 import logging
+import math
 import os
 import shutil
+import struct
 import threading
 import time
 import uuid
@@ -644,7 +648,10 @@ def _persist_points(client, coll, points, workspace):
         note_journal.upsert(payloads, workspace)
 
 
-PROVISIONAL_FIELDS = ["vector_provisional", "vector_identity"]
+PROVISIONAL_MARKERS = ["vector_provisional", "vector_identity"]
+RECEIVED_FIELDS = ["received_vector", "received_identity"]
+PROVISIONAL_FIELDS = [*PROVISIONAL_MARKERS, *RECEIVED_FIELDS]
+_SEARCH_PAYLOAD = qm.PayloadSelectorExclude(exclude=RECEIVED_FIELDS)
 
 
 def provisional_filter() -> qm.Filter:
@@ -656,17 +663,62 @@ def local_vector_payload(payload: dict) -> dict:
     return {key: value for key, value in payload.items() if key not in PROVISIONAL_FIELDS}
 
 
-# The vector_identity of a point whose vector is being replaced: no device
-# has it, so sync forwards such a point as unknown and the receiver embeds it
-# (ADR 0437). The vector and the markers are two writes; between them, or
-# after a failed one, the point names neither runtime.
+# While Qdrant replaces the searchable vector it can belong to either
+# runtime. No peer can mistake this label for its own (ADR 0437).
 REEMBEDDING = "re-embedding"
 
 
-def reembed_points(client, coll: str, points: list) -> None:
-    """Replace vectors in place, clearing provenance only after Qdrant confirms the write."""
+def received_vector(encoded: object) -> list[float] | None:
+    """Decode a saved vector for sync, or return None if it is missing or damaged."""
+    if not isinstance(encoded, str):
+        return None
+    try:
+        vector = struct.unpack(f"<{config.EMBEDDING_DIM}e", base64.b64decode(encoded, validate=True))
+    except (ValueError, struct.error):
+        return None
+    return list(vector) if all(map(math.isfinite, vector)) else None
+
+
+def _keep_received_vectors(client, coll: str, points: list) -> set[str | int]:
+    """Save provisional sibling vectors and return the IDs whose saved copies must survive cleanup."""
+    sibling = config.sibling_identity()
+    kept = set()
+    if sibling is None:
+        return kept
+    operations = []
+    for point in points:
+        payload = point.payload
+        if payload.get("vector_provisional") is not True:
+            continue
+        identity = payload.get("vector_identity")
+        if identity == REEMBEDDING and payload.get("received_identity") == sibling and payload.get("received_vector"):
+            # Retrying after either write. The dense vector may already be
+            # ours, so never recapture it under the saved identity.
+            kept.add(point.id)
+        elif identity == sibling and point.vector:
+            vector = point.vector[config.QDRANT_VECTOR_NAME]
+            packed = struct.pack(f"<{config.EMBEDDING_DIM}e", *vector)
+            # Save both fields in the same point update that relabels the
+            # dense vector, before replacing it. Even a partial batch leaves
+            # each original either still labelled or safely saved (ADR 0439).
+            operations.append(qm.SetPayloadOperation(set_payload=qm.SetPayload(points=[point.id], payload={
+                "received_vector": base64.b64encode(packed).decode("ascii"),
+                "received_identity": identity, "vector_identity": REEMBEDDING,
+            })))
+            kept.add(point.id)
+    if operations:
+        results = client.batch_update_points(coll, operations, wait=True, ordering=qm.WriteOrdering.STRONG)
+        if len(results) != len(operations) or any(r.status != qm.UpdateStatus.COMPLETED for r in results):
+            raise RuntimeError(f"Qdrant did not finish saving received vectors for {coll}")
+    return kept
+
+
+def reembed_points(client, coll: str, points: list, *, keep_received: bool = True) -> None:
+    """Replace vectors in place. Upkeep supplies dense vectors to keep for sync."""
     vectors = embeddings.embed_documents_batch([point.payload["content"] for point in points])
-    marked = [point.id for point in points if any(key in point.payload for key in PROVISIONAL_FIELDS)]
+    kept = _keep_received_vectors(client, coll, points) if keep_received else set()
+    marked = [point.id for point in points
+              if point.id not in kept and any(key in point.payload for key in PROVISIONAL_FIELDS)]
     if marked:
         result = client.set_payload(coll, {"vector_identity": REEMBEDDING}, marked, wait=True,
                                     ordering=qm.WriteOrdering.STRONG)
@@ -679,8 +731,10 @@ def reembed_points(client, coll: str, points: list) -> None:
     )
     if result.status != qm.UpdateStatus.COMPLETED:
         raise RuntimeError(f"Qdrant did not finish writing vectors for {coll}: {result.status}")
-    if marked:
-        result = client.delete_payload(coll, PROVISIONAL_FIELDS, marked, wait=True, ordering=qm.WriteOrdering.STRONG)
+    for ids, fields in ((list(kept), PROVISIONAL_MARKERS), (marked, PROVISIONAL_FIELDS)):
+        if not ids:
+            continue
+        result = client.delete_payload(coll, fields, ids, wait=True, ordering=qm.WriteOrdering.STRONG)
         if result.status != qm.UpdateStatus.COMPLETED:
             raise RuntimeError(f"Qdrant did not finish clearing vector markers for {coll}: {result.status}")
 
@@ -1003,7 +1057,6 @@ def first_stored(record: dict, now: float) -> float:
     """When a received memory was first stored (ADR 0200): the time its
     origin device recorded it, else the sender's ``timestamp``, else ``now``.
     Never later than ``now``: a peer's clock may run ahead."""
-    import math
     for key in ("recorded_at", "timestamp"):
         value = record.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
@@ -1032,7 +1085,6 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
     """
     from . import device
     records = [device.prepare(record, imported=True) for record in records]
-    import math
     identity = config.embedding_identity()
     sibling = config.sibling_identity()
 
@@ -1274,16 +1326,16 @@ def search(
         # A query without a vector is an ID-ordered read, like scroll.
         semantic_result, lexical_result = client.query_batch_points(coll, requests=[
             qm.QueryRequest(query=vector, using=config.QDRANT_VECTOR_NAME, filter=flt,
-                            limit=CANDIDATE_LIMIT, with_payload=True),
+                            limit=CANDIDATE_LIMIT, with_payload=_SEARCH_PAYLOAD),
             qm.QueryRequest(filter=_lexical_filter(conditions, terms),
-                            limit=CANDIDATE_LIMIT, with_payload=True),
+                            limit=CANDIDATE_LIMIT, with_payload=_SEARCH_PAYLOAD),
         ])
         hits = semantic_result.points
         first_lexical = lexical_result.points
     else:
         hits = client.query_points(
             collection_name=coll, query=vector, using=config.QDRANT_VECTOR_NAME, query_filter=flt,
-            limit=CANDIDATE_LIMIT, with_payload=True).points
+            limit=CANDIDATE_LIMIT, with_payload=_SEARCH_PAYLOAD).points
 
     def result(point, similarity=0.0):
         payload = point.payload or {}
@@ -1326,7 +1378,7 @@ def _lexical_candidates(
     if first_matches is None:
         first_matches, _ = client.scroll(
             collection_name=coll, scroll_filter=_lexical_filter(conditions, terms),
-            limit=limit, with_payload=True, with_vectors=False,
+            limit=limit, with_payload=_SEARCH_PAYLOAD, with_vectors=False,
         )
     if len(terms) == 1 or len(first_matches) >= limit:
         return first_matches
@@ -1340,7 +1392,7 @@ def _lexical_candidates(
     for term in sorted((term for term in terms if counts[term]), key=counts.__getitem__):
         points, _ = client.scroll(
             collection_name=coll, scroll_filter=_lexical_filter(conditions, [term]),
-            limit=limit, with_payload=True, with_vectors=False,
+            limit=limit, with_payload=_SEARCH_PAYLOAD, with_vectors=False,
         )
         for point in points:
             found.setdefault(point.id, point)
