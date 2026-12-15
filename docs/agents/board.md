@@ -56,5 +56,5 @@ Each column fits the window's height and scrolls on its own, its name and count 
 - On any page, a comment an agent addressed to you, or a Task reaching Review, shows a toast with **Open**; in the desktop app it is also a native notification while the dashboard is not in front.
   Closing the toast leaves the comment unread: it stays on Home's **Needs you** until you open its Task, reply to it, or dismiss it there ([ADR 0241](../adr/0241-a-needs-you-list-shows-what-waits-for-the-person.md)).
   More than three new comments at once are told in one toast that opens the Needs-you tab ([ADR 0265](../adr/0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md)).
-- The simple dashboard lists this page as **Tasks** with Live, Needs you, the Board and Features, without History, the Board's history, lease times, branch and files.
+- The simple dashboard's Board leaves out a Task's history, lease times, branch and files.
   The Agents page's tutorial walks through the tabs, who needs you and the Board's columns.

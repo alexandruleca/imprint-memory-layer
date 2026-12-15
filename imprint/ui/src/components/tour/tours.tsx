@@ -26,8 +26,9 @@ const PAD = 6;
 const READY_MS = 8000;
 
 function control(name: string): HTMLElement | null {
-  const element = document.querySelector<HTMLElement>(`[data-tour="${name}"]`);
-  return element && element.getClientRects().length > 0 ? element : null;
+  // A control can be drawn twice, once for wide windows and once for phones: the one that shows counts.
+  const elements = [...document.querySelectorAll<HTMLElement>(`[data-tour="${name}"]`)];
+  return elements.find((element) => element.getClientRects().length > 0) ?? null;
 }
 
 /** A dialog or sheet of the page is open: tutorials wait behind it. */
@@ -54,7 +55,7 @@ function place(view: View): { left: number; top: number } {
   const above = y - PAD - GAP - ch;
   const right = x + w + PAD + GAP;
   const left = x - PAD - GAP - cw;
-  // A tall control at the window's side (the sidebar): the card goes beside it.
+  // A tall control at the window's side (the list of chats): the card goes beside it.
   const tall = h > vh * 0.5;
   if (tall && right + cw + EDGE <= vw) return { left: right, top: clampY(y + Math.min(h, vh) / 2 - ch / 2) };
   if (tall && left >= EDGE) return { left, top: clampY(y + Math.min(h, vh) / 2 - ch / 2) };

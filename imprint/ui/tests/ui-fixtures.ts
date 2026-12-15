@@ -35,3 +35,11 @@ export async function base(page: Page, ui?: Ui) {
   await page.route('**/api/workspaces', route => route.fulfill({ json: { active: 'default', workspaces: ['default'] } }));
   return ui ? mockUi(page, ui) : [];
 }
+
+/** A tab of the Agents page, which the navigation's second row lists among
+ * Forge's pages, and the desktop app's Agents window on its own (ADR 0442).
+ * Found behind an open drawer too, which hides it from the accessibility tree. */
+export function agentsTab(page: Page, name: string | RegExp) {
+  return page.getByRole('navigation', { name: /^(Forge pages|Agents)$/, includeHidden: true })
+    .getByRole('link', { name, includeHidden: true });
+}

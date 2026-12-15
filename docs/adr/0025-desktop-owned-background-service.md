@@ -8,6 +8,7 @@ description: Show startup progress before Python loads and separate hiding Impri
 - Amended by:
   - [ADR 0050](0050-registered-dashboard-server-and-supervised-restart.md) — desktop-owned services not registering in `imprint_ui.json`; the original rationale below is preserved
   - [ADR 0336](0336-the-desktop-app-takes-over-a-dashboard-server-it-did-not-start.md) — an existing API is no longer reused and left running on Quit; the app stops it and starts its own
+  - [ADR 0442](0442-the-dashboard-navigates-by-a-top-row-of-tabs-with-no-sidebar.md) — Quit in the sidebar: it is in the gear menu
 - Related: [ADR 0007](0007-verified-runtime-and-desktop-baseline.md), [ADR 0024](0024-enforce-local-service-boundaries.md)
 - Restructured: 2026-10-25
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { Lock } from "lucide-react";
 import { canActForPerson, PERSON_ACTING_CLOSED } from "@/lib/api";
 
 /** The secret is fixed for the life of a page load; no subscription needed. */
@@ -18,9 +19,10 @@ export function PersonActingNotice() {
   if (!closed) return null;
   return (
     <div role="note" data-testid="person-acting-closed" title={PERSON_ACTING_CLOSED}
-      className="app-no-drag inline-flex min-w-0 max-w-md items-center gap-2 rounded-full border border-border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
-      <span className="shrink-0 font-medium text-foreground">Read-only</span>
-      <span className="truncate">{PERSON_ACTING_CLOSED}</span>
+      className="app-no-drag inline-flex h-8 max-w-md min-w-8 shrink-[20] items-center gap-2 overflow-hidden rounded-full border border-border bg-muted/50 px-2 text-xs text-muted-foreground sm:min-w-22 sm:px-3">
+      <Lock className="size-3.5 shrink-0 text-foreground sm:hidden" aria-hidden />
+      <span className="shrink-0 font-medium text-foreground max-sm:sr-only">Read-only</span>
+      <span className="truncate max-sm:sr-only">{PERSON_ACTING_CLOSED}</span>
     </div>
   );
 }

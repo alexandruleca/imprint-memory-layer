@@ -218,7 +218,7 @@ See [ADR 0314](adr/0314-the-person-asks-for-a-mending-of-a-task-on-this-device.m
 #### The Mend log and the daily digest
 
 The **Mend log** keeps this device's mendings with their diagnoses, each repair Istaryo performed or refused, and the Tasks each mending filed.
-The advanced dashboard's Agents page shows it on the **Mend** tab, newest first, a page at a time.
+The advanced dashboard shows it under **Forge → Mend**, newest first, a page at a time.
 Each day with entries gets one **Mend digest** in Needs you once the day has ended: its mendings, repairs performed or refused, and the Tasks Mend filed, for the last seven days.
 Dismissing the digest reads it, and it does not come back.
 The log and the digest are this device's own.
@@ -268,7 +268,7 @@ On native Windows, Codex's notice hooks are not installed, so mid-session delive
 
 ## Messages from the dashboard
 
-You can also message any agent running on this device from the Agents page's Live tab, whether it holds a Task or not ([ADR 0245](adr/0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md)).
+You can also message any agent running on this device from **Forge → Live**, whether it holds a Task or not ([ADR 0245](adr/0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md)).
 A Claude Code session that gave Istaryo its cross-session inbox, and whose transcript Istaryo finds to confirm by, gets the message there within seconds, even idle at its prompt; any other session, a Claude Code session without an inbox or a transcript, and a message Claude Code held or that could not be sent within 30 seconds, hears it once through the same notices as comments: on its next Istaryo tool reply, and in Claude Code after its next tool call or on its next prompt, so an idle one hears it only once someone types there.
 When the agent holds a Task, the message is also on the Task as your comment to its holder, already told, so the agent hears it once.
 The agent's **Conversation** panel shows its whole conversation from its transcript with your messages in it and how far each got ([ADR 0244](adr/0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md)), and Live puts agents that need your answer first: a pending choice question, a turn that ended on a question, or a call that may wait for your permission ([ADR 0246](adr/0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)).
@@ -279,8 +279,8 @@ See [Live](agents/live.md).
 [`needs_you.py`](../imprint/needs_you.py) serves `/api/tasks/needs-you`.
 A dismissal is keyed to the version of the reason, so other Task edits leave it in place.
 
-The Agents page's **Board** tab (`/agents/#board`), called **Tasks** in the simple dashboard, shows the same Board: drag cards between statuses, filter and group them, open a Task to change it or comment, and see which agent works on what and what is stuck.
-Comments agents address to you, and Tasks reaching Review, show a toast on any page and, in the desktop app, a native notification; what waits for you stays on **Needs you** until it is dealt with or you dismiss it ([ADR 0241](adr/0241-a-needs-you-list-shows-what-waits-for-the-person.md)): one entry per Task, the first five on Home and above the Board, and the whole list, filtered and paged, on the Agents page's **Needs you** tab (`/agents/#needs-you`, [ADR 0248](adr/0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md)).
+The dashboard's **Board** (under **Forge**, `/agents/#board`) shows the same Board: drag cards between statuses, filter and group them, open a Task to change it or comment, and see which agent works on what and what is stuck.
+Comments agents address to you, and Tasks reaching Review, show a toast on any page and, in the desktop app, a native notification; what waits for you stays on **Needs you** until it is dealt with or you dismiss it ([ADR 0241](adr/0241-a-needs-you-list-shows-what-waits-for-the-person.md)): one entry per Task, the first five on Home and above the Board, and the whole list, filtered and paged, under **Forge → Needs you** (`/agents/#needs-you`, [ADR 0248](adr/0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md)).
 Every unread comment to you is listed, and nothing of a Cancelled Task; a Done Task waits only while its work has not **landed** on the project's base ([ADR 0288](adr/0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md)): the Board, the Task detail and `tasks(action="get")` show `landed` or `not landed: <reason>`, and Needs you's **Waiting to land** group lists each one with its next action and age (entries over a day first, and on the orb and tray).
 A landed answer stays for the same work, and the rest are refreshed in the background, so reading the Board or Needs you never waits for git on every Done Task ([ADR 0302](adr/0302-a-read-answers-landing-from-what-it-knows-and-refreshes-the-rest-in-the-background.md)).
 Landing loads a Done Task's recorded base and starting commit together from its first dispatch checkpoint and caches them for later reads.

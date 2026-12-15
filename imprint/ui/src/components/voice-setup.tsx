@@ -83,7 +83,7 @@ export function VoiceSetupIndicator() {
   if (!state || (!state.busy && !["error", "blocked", "cancelled", "ready"].includes(state.stage))) return null;
   const text = state.busy ? `Echo · ${state.stage === "downloading" ? `${Math.round(state.downloaded / state.total * 100)}%` : "Setting up…"}`
     : state.stage === "ready" ? "Echo ready" : state.stage === "cancelled" ? "Echo setup stopped" : "Echo setup needs attention";
-  return <Link href="/voice/" className="app-no-drag inline-flex min-w-0 items-center gap-2 rounded-full border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground" aria-label={`${text}. View voice setup`}>
+  return <Link href="/voice/" className="app-no-drag inline-flex min-w-8 shrink-[20] items-center gap-2 overflow-hidden rounded-full border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground sm:px-3" aria-label={`${text}. View voice setup`}>
     {state.busy ? <Spinner className="size-3"/> : state.stage === "ready" ? <Check size={13} aria-hidden/> : <CircleAlert size={13} aria-hidden/>}<span className="truncate">{text}</span>
   </Link>;
 }

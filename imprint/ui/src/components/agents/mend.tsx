@@ -12,6 +12,7 @@ import { Timestamp, useNow } from "@/components/timestamp";
 import {
   getMendLog, mendTask, type BoardTask, type MendDigest, type MendFiled, type MendLogEntry, type MendLogPage,
 } from "@/lib/api";
+import { openAgentsTab } from "@/lib/agents-tab";
 import { useCached } from "@/lib/use-cached";
 import { useUiMode } from "@/lib/ui-mode";
 import { cn } from "@/lib/utils";
@@ -98,8 +99,7 @@ export async function mendThisTask(id: string): Promise<boolean> {
 /** Open the Agents page's Mend tab, in place when the page is already open. */
 export function openMendLog() {
   if (window.location.pathname.replace(/\/$/, "") === "/agents") {
-    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#mend`);
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    openAgentsTab("mend");
   } else {
     window.location.assign("/agents/#mend");
   }

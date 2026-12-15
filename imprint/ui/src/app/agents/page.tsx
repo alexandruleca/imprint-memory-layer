@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Bot, ChevronRight, RotateCw, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/split-page";
 import { Timestamp, useNow } from "@/components/timestamp";
@@ -22,7 +21,6 @@ import { LiveView, openTask, tokens } from "@/components/agents/live";
 import { HostedTaskLauncher } from "@/components/agents/hosted";
 import { NeedsYouView } from "@/components/agents/needs-you-view";
 import { MendLogView } from "@/components/agents/mend";
-import { useNeedsYou } from "@/components/home/needs-you";
 import { Switch } from "@/components/ui/switch";
 import { TaskLink } from "@/components/agents/board/links";
 import { SourceReader, type ReaderTarget } from "@/components/source-reader";
@@ -31,31 +29,24 @@ import { SessionDetails } from "@/components/agents/session-details";
 import { SearchFirstPanel } from "@/components/agents/search-first";
 import { StatusDot } from "@/components/agents/status";
 import { getAgents, reopenHosted, type AgentClient, type AgentSession, type AgentsPage } from "@/lib/api";
+import { useAgentsTab } from "@/lib/agents-tab";
+import { AGENTS_TABS, pageName, type AgentsTab } from "@/lib/pages";
 import { useUiMode } from "@/lib/ui-mode";
 import { groupByTime } from "@/lib/time-groups";
 import { useCached } from "@/lib/use-cached";
 import { useStoredFlag } from "@/lib/use-stored";
 import { cn } from "@/lib/utils";
 
-const DESCRIPTION = "Every session an AI client ran with Istaryo: its agent, Tasks, tokens and the tools it called. Calls are kept for 30 days, with their arguments shortened and secrets redacted.";
-const BOARD_DESCRIPTION = "The workspace's Tasks, shared by every connected agent: what is ready, who is working on what, and what is stuck or waiting for you.";
+/** What each tab is for. The navigation lists the tabs as pages (lib/pages.ts), so each is headed by its own name. */
+const DESCRIPTIONS: Record<AgentsTab, string> = {
+  live: "What each agent on this device is doing right now, its Task and its tokens, read from its own transcript without asking any model.",
+  "needs-you": "Everything your agents and the board wait on you for, one entry per task: comments to you, tasks assigned to you or waiting for your review or move, stale work and agents waiting for an answer.",
+  board: "The workspace's Tasks, shared by every connected agent: what is ready, who is working on what, and what is stuck or waiting for you.",
+  features: "Each piece of work planned as a Feature: how far it is, what of it waits for you, and its tasks in the order they can be done. A Feature is Done once its tasks are.",
+  history: "Every session an AI client ran with Istaryo: its agent, Tasks, tokens and the tools it called. Calls are kept for 30 days, with their arguments shortened and secrets redacted.",
+  mend: "What Mend did on this device: each mending's diagnosis, the repairs Istaryo performed or refused, and the tasks a mending filed, newest first.",
+};
 const SIMPLE_DESCRIPTION = "What your AI agents are working on, what is ready for them, and what waits for you.";
-const LIVE_DESCRIPTION = "What each agent on this device is doing right now, its Task and its tokens, read from its own transcript without asking any model.";
-const FEATURES_DESCRIPTION = "Each piece of work planned as a Feature: how far it is, what of it waits for you, and its tasks in the order they can be done. A Feature is Done once its tasks are.";
-const MEND_DESCRIPTION = "What Mend did on this device: each mending's diagnosis, the repairs Istaryo performed or refused, and the tasks a mending filed, newest first.";
-const NEEDS_YOU_DESCRIPTION = "Everything your agents and the board wait on you for, one entry per task: comments to you, tasks assigned to you or waiting for your review or move, stale work and agents waiting for an answer.";
-/** The page's tabs; the address keeps the open one (/agents/#board). */
-const TABS = ["live", "needs-you", "board", "features", "history", "mend"] as const;
-type Tab = (typeof TABS)[number];
-/** The simple dashboard's tabs: no session history (ADR 0217) and no Mend log (ADR 0315). */
-const SIMPLE_TABS: Tab[] = ["live", "needs-you", "board", "features"];
-/** Addresses from before History had its name. */
-const ALIASES: Record<string, Tab> = { sessions: "history" };
-
-function onHashChange(changed: () => void) {
-  window.addEventListener("hashchange", changed);
-  return () => window.removeEventListener("hashchange", changed);
-}
 
 const SESSION_EVENT = "imprint:agents-session";
 
@@ -69,60 +60,29 @@ function linkedSession(): string | null {
   return new URLSearchParams(window.location.search).get("session");
 }
 
-function linkedTab(): Tab {
-  const hash = window.location.hash.slice(1);
-  if ((TABS as readonly string[]).includes(hash)) return hash as Tab;
-  if (ALIASES[hash]) return ALIASES[hash];
-  // A link to a Task without a tab (a notification's) opens it on the Board; one to a reason, the Needs-you list.
-  const search = new URLSearchParams(window.location.search);
-  return search.has("task") ? "board" : search.has("needs") ? "needs-you" : "live";
-}
-
 export default function AgentsPage() {
-  // The static page renders the first tab; the browser then opens the linked one.
-  const linked = useSyncExternalStore(onHashChange, linkedTab, () => "live" as Tab);
-  // The simple dashboard lists this page as Tasks: Live and the Board, its session history left to the advanced one (ADR 0217).
   const { simple } = useUiMode();
-  const tab: Tab = simple && !SIMPLE_TABS.includes(linked) ? "live" : linked;
-  function open(next: Tab) {
-    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#${next}`);
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-  }
-  const description = simple ? SIMPLE_DESCRIPTION : tab === "board" ? BOARD_DESCRIPTION : tab === "live" ? LIVE_DESCRIPTION
-    : tab === "features" ? FEATURES_DESCRIPTION : tab === "needs-you" ? NEEDS_YOU_DESCRIPTION : tab === "mend" ? MEND_DESCRIPTION : DESCRIPTION;
-  // The tab counts what waits, as the list groups it (ADR 0248).
-  const { entries } = useNeedsYou();
+  const tab = useAgentsTab(simple);
+  const title = pageName(AGENTS_TABS.find((candidate) => candidate.hash === tab)!, simple);
+  // Each tab opens at its top, as a page does. In a layout effect, so a tab that then scrolls to what its address names still does.
+  useLayoutEffect(() => { document.getElementById("main-content")?.scrollTo(0, 0); }, [tab]);
   return (
     <div className={cn("mx-auto", tab === "board" ? "max-w-none" : tab === "live" ? "max-w-7xl" : "max-w-5xl")}>
-      <PageHeader title={simple ? "Tasks" : "Agents"} description={description} />
-      <Tabs value={tab} onValueChange={(value) => open(value as Tab)} className="gap-4">
-        <div className="px-4 sm:px-8">
-          <TabsList variant="line" data-tour="agents-tabs" className="w-full justify-start border-b border-border">
-            <TabsTrigger value="live" className="flex-none px-2.5 sm:px-3">Live</TabsTrigger>
-            <TabsTrigger value="needs-you" className="flex-none gap-1.5 px-2.5 sm:px-3">
-              Needs you
-              {entries.length > 0 && (
-                <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px] tabular-nums" aria-label={`${entries.length} waiting`}>{entries.length}</Badge>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="board" className="flex-none px-2.5 sm:px-3">Board</TabsTrigger>
-            <TabsTrigger value="features" className="flex-none px-2.5 sm:px-3">Features</TabsTrigger>
-            {!simple && <TabsTrigger value="history" className="flex-none px-2.5 sm:px-3">History</TabsTrigger>}
-            {!simple && <TabsTrigger value="mend" className="flex-none px-2.5 sm:px-3">Mend</TabsTrigger>}
-          </TabsList>
-        </div>
-        <TabsContent value="live"><LiveView /></TabsContent>
-        <TabsContent value="needs-you"><NeedsYouView /></TabsContent>
-        <TabsContent value="board"><BoardView /></TabsContent>
-        <TabsContent value="features"><FeaturesView /></TabsContent>
-        {!simple && <TabsContent value="history"><SessionsView /></TabsContent>}
-        {!simple && <TabsContent value="mend"><MendLogView /></TabsContent>}
-      </Tabs>
+      <PageHeader title={title} description={simple ? SIMPLE_DESCRIPTION : DESCRIPTIONS[tab]} />
+      <div className="text-sm">
+        {tab === "live" && <LiveView />}
+        {tab === "needs-you" && <NeedsYouView />}
+        {tab === "board" && <BoardView />}
+        {tab === "features" && <FeaturesView />}
+        {tab === "history" && <SessionsView />}
+        {tab === "mend" && <MendLogView />}
+      </div>
       {/* Work on this in Cursor from any Task card or drawer on the page (ADR 0297). */}
       <HostedTaskLauncher />
     </div>
   );
 }
+
 const POLL_MS = 3000;
 const PAGE = 50;
 

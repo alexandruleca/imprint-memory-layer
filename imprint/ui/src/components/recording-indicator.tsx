@@ -24,13 +24,13 @@ export function RecordingIndicator() {
   }, [active]);
   if (!active) return null;
   return (
-    <div role="status" aria-label="Recording" className="flex items-center gap-2 rounded-full border border-destructive/40 bg-destructive/10 py-0.5 pr-1 pl-3 text-xs">
+    <div role="status" aria-label="Recording" className="flex shrink-0 items-center gap-2 rounded-full border border-destructive/40 bg-destructive/10 py-0.5 pr-1 pl-3 text-xs">
       <span className="size-2 animate-pulse rounded-full bg-destructive" aria-hidden />
       <Link href="/recordings/" className="font-medium tabular-nums">
         {recorder.phase === "stopping" ? "Saving…" : `Recording ${clock(((now || recorder.startedAt) - recorder.startedAt) / 1000)}`}
       </Link>
       <Button size="xs" variant="ghost" aria-label="Stop recording" disabled={recorder.phase === "stopping"} onClick={() => void stopMeeting()}>
-        <Square className="fill-current" /> Stop
+        <Square className="fill-current" /> <span className="max-md:hidden">Stop</span>
       </Button>
     </div>
   );

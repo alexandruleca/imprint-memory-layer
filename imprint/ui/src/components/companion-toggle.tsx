@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PictureInPicture2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 
 /** The main process owns this state; closing from the companion or tray must
@@ -21,14 +22,15 @@ export function CompanionToggle() {
     return () => { alive = false; unsubscribe(); };
   }, []);
   if (!available) return null;
-  return <div className="app-no-drag flex items-center gap-2 text-xs text-muted-foreground">
-    <label className="flex items-center gap-2">
+  return <div className="app-no-drag flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+    <label className="flex items-center gap-1.5" title="Floating Echo">
       <Switch checked={open} onCheckedChange={enabled => {
         setError("");
         if (enabled) window.dispatchEvent(new Event("imprint:stop-dashboard-voice"));
         void window.electronAPI?.setCompanionVisible?.(enabled).catch(() => setError("Couldn't change the floating companion. Try again."));
       }}/>
-      Floating Echo
+      <PictureInPicture2 className="size-4 min-[1400px]:hidden" aria-hidden />
+      <span className="max-[1400px]:sr-only">Floating Echo</span>
     </label>
     {error && <span role="status">{error}</span>}
   </div>;

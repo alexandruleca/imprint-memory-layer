@@ -31,7 +31,7 @@ export function useSeenTours(): { seen: string[]; markSeen: (id: string) => void
 type Request = { id: string } | { resume: true };
 const listeners = new Set<(request: Request) => void>();
 
-/** Show a tour now, seen or not: "welcome" or a page's href. */
+/** Show a tour now, seen or not: the welcome by its id, or a page by its href. */
 export function requestTour(id: string) {
   listeners.forEach((listener) => listener({ id }));
 }

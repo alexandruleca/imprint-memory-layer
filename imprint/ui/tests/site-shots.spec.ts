@@ -275,17 +275,6 @@ const SAM_AGENT = { kind: 'agent', name: 'runesmith', client: 'codex', device: '
 const PLAN_BUTTON = { type: 'element', path: 'section:nth-of-type(1) > div:nth-of-type(2) > button:nth-of-type(1)', x: 0.5, y: 0.5 };
 const HEADLINE = { type: 'element', path: 'header:nth-of-type(1) > h1:nth-of-type(1)', x: 0.8, y: 0.3 };
 
-/** The dashboard's content beside its sidebar, which every page shares. */
-async function contentShot(page: Page, name: string) {
-  await settle(page);
-  const box = await page.locator('main').first().boundingBox();
-  if (!box) throw new Error('No main element to capture');
-  const path = join(ASSETS, name);
-  mkdirSync(dirname(path), { recursive: true });
-  const size = page.viewportSize()!;
-  await page.screenshot({ path, animations: 'disabled', caret: 'hide', clip: { x: box.x, y: 0, width: size.width - box.x, height: size.height } });
-}
-
 /** present-fixtures' Artifact, made on alice-laptop for the northwind project. */
 async function northwind(page: Page) {
   const ours = () => JSON.parse(JSON.stringify(detail()).replaceAll('Workbench', ALICE.hostname).replaceAll('"project":"site"', '"project":"northwind"'));
@@ -341,7 +330,7 @@ test('artifacts: the library, as cards with thumbnails', async ({ page, context 
   await page.goto('/artifacts/');
   await expect(page.getByText('Release notes 2.4')).toBeVisible();
   await expect(page.locator('img[src*="/thumbnail"]').first()).toBeVisible();
-  await contentShot(page, 'artifacts/library.png');
+  await windowShot(page, 'artifacts/library.png');
 });
 
 test('artifacts: Comments pinned to spots of the pricing page', async ({ page }) => {
@@ -352,7 +341,7 @@ test('artifacts: Comments pinned to spots of the pricing page', async ({ page })
   await expect(page.getByRole('button', { name: 'Close the panel' })).toBeVisible();
   await expect(page.getByText('Make the Team plan say')).toBeVisible();
   await expect(page.frameLocator('iframe').first().getByText('Simple plans for every team')).toBeVisible();
-  await contentShot(page, 'artifacts/comments.png');
+  await windowShot(page, 'artifacts/comments.png');
 });
 
 test('artifacts: the Share panel with a live Public link', async ({ page }) => {
@@ -397,7 +386,7 @@ test('artifacts: presenting, with three visitors pointing', async ({ page }) => 
   // No ping: its ripple shows 3 s and its "Visitor 3 pinged" toast 6 s, and settle() waits for every toast
   // to go, so the capture would show neither and only wait longer.
   await expect(page.locator('[data-presence-pointer]')).toHaveCount(3, { timeout: 10_000 });
-  await contentShot(page, 'artifacts/present.png');
+  await windowShot(page, 'artifacts/present.png');
 });
 
 test('artifacts: a Demo replaying with its Chapters', async ({ page }) => {
@@ -411,5 +400,5 @@ test('artifacts: a Demo replaying with its Chapters', async ({ page }) => {
   await page.goto('/artifacts/?id=A-demo1');
   await ready(page);
   await page.getByRole('button', { name: 'Close the panel' }).click();
-  await contentShot(page, 'artifacts/demo.png');
+  await windowShot(page, 'artifacts/demo.png');
 });

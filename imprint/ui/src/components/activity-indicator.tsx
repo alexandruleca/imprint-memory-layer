@@ -8,7 +8,7 @@ import { Progress } from "@/components/ui/progress";
 import { describeJob, describeJobPlainly, plainJob, useQueue } from "@/lib/queue";
 import { useUiMode } from "@/lib/ui-mode";
 
-const PILL = "app-no-drag inline-flex min-w-0 max-w-72 items-center gap-2 rounded-full border border-border px-3 py-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50";
+const PILL = "app-no-drag inline-flex max-w-72 min-w-8 shrink-[20] items-center gap-2 overflow-hidden rounded-full border border-border px-2.5 py-1.5 text-xs text-muted-foreground outline-none sm:px-3 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50";
 
 /** The running job and how far it is, above every page (ADR 0089). The
  * advanced dashboard's opens the queue; the simple one's says, in plain
@@ -21,7 +21,7 @@ export function ActivityIndicator() {
   if (!simple) {
     const text = describeJob(job);
     return <Link href="/queue/" data-tour="activity" className={PILL} aria-label={`${text}. Open the queue`}>
-      <Spinner className="size-3"/><span className="truncate">{text}</span>
+      <Spinner className="size-3 shrink-0"/><span className="truncate">{text}</span>
     </Link>;
   }
   const waiting = queue?.queued ?? [];
@@ -29,7 +29,7 @@ export function ActivityIndicator() {
   return (
     <Popover>
       <PopoverTrigger data-tour="activity" className={PILL} aria-label={`${plainJob(job)}. Show what Istaryo is doing`}>
-        <Spinner className="size-3"/><span className="truncate">{plainJob(job)}{percent !== null ? ` · ${percent}%` : ""}</span>
+        <Spinner className="size-3 shrink-0"/><span className="truncate">{plainJob(job)}{percent !== null ? ` · ${percent}%` : ""}</span>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 gap-3 p-3">
         <PopoverHeader>

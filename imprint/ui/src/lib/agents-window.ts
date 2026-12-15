@@ -3,19 +3,16 @@
 import { useSyncExternalStore } from "react";
 
 /** Whether this page runs in the desktop app's Agents window (ADR 0232): the
- * Agents page alone, without the sidebar, opened with ?window=agents. */
+ * Agents page alone, without the dashboard's navigation, opened with
+ * ?window=agents. layout.tsx marks the document as it loads, and the mark
+ * stays when a link leaves the Agents page, so the window keeps its own tabs
+ * as the way back. */
 export function isAgentsWindow(): boolean {
-  try {
-    return new URLSearchParams(window.location.search).get("window") === "agents";
-  } catch {
-    return false;
-  }
+  return document.documentElement.dataset.window === "agents";
 }
 
-function subscribe(changed: () => void) {
-  window.addEventListener("popstate", changed);
-  return () => window.removeEventListener("popstate", changed);
-}
+/** The mark is set once, before React starts. */
+const subscribe = () => () => {};
 
 /** isAgentsWindow, for rendering: false on the prerendered page. */
 export function useAgentsWindow(): boolean {

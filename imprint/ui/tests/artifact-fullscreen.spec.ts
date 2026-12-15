@@ -98,21 +98,21 @@ async function walk(page: Page, key: 'Tab' | 'Shift+Tab') {
   return went;
 }
 
-/** Once full screen has ended nothing is left inert: the page's controls and the sidebar's take the focus again. */
+/** Once full screen has ended nothing is left inert: the page's controls and the navigation's take the focus again. */
 async function reachableAgain(page: Page) {
   await expect(page.locator('[inert]')).toHaveCount(0);
   for (const control of [
     page.getByRole('toolbar', { name: 'Artifact' }).getByRole('button', { name: 'About' }),
-    page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Artifacts' }),
+    page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Artifacts' }),
   ]) {
     await control.focus();
     await expect(control).toBeFocused();
   }
 }
 
-// The top bar's empty space and the sidebar header move the frameless window (globals.css).
-const handles = (page: Page) => page.evaluate(() => ['header > div:first-child', 'aside > div:first-child']
-  .map(s => getComputedStyle(document.querySelector(s)!).getPropertyValue('app-region')));
+// The top row's empty space moves the frameless window (globals.css); Artifacts has no row of pages below it.
+const handles = (page: Page) => page.evaluate(() => [...document.querySelectorAll('[data-drag-handle]')]
+  .map(el => getComputedStyle(el).getPropertyValue('app-region')));
 const anyDrag = (page: Page) => page.evaluate(() => [...document.querySelectorAll('*')]
   .some(el => getComputedStyle(el).getPropertyValue('app-region') === 'drag'));
 
@@ -125,16 +125,16 @@ for (const mode of MODES) {
     await mockPresent(page, { name: 'Alex' });
     await page.goto('/artifacts/?id=A-plans');
     await expect(page.getByRole('toolbar', { name: 'Artifact' })).toBeVisible();
-    await expect.poll(() => handles(page)).toEqual(['drag', 'drag']);
+    await expect.poll(() => handles(page)).toEqual(['drag']);
 
     await enter(page, mode);
     // Chromium hit-tests drag regions ahead of the page and ignores stacking: the handles under the
     // Artifact, where its bar sits at the top of the screen, would move the window instead.
-    await expect.poll(() => handles(page)).toEqual(['no-drag', 'no-drag']);
+    await expect.poll(() => handles(page)).toEqual(['no-drag']);
     expect(await anyDrag(page)).toBe(false);
     await fullBar(page).getByRole('button', { name: 'Exit full screen' }).click();
     await leftFullScreen(page);
-    await expect.poll(() => handles(page)).toEqual(['drag', 'drag']);
+    await expect.poll(() => handles(page)).toEqual(['drag']);
   });
 
   test(`${mode}: Present starts from the full screen bar, and Stop leaves full screen`, async ({ page }) => {
@@ -331,14 +331,16 @@ for (const mode of MODES) {
     }
   });
 
-  // A later review's case: at 800 pixels the page beside the sidebar is narrow enough for the phone's dock, and the
-  // browser's own full screen of that page was not. Ending it left the focus on the body, the dock that had asked for
-  // it made again, and Tab started the dock over.
-  test(`${mode}: at 800 pixels Exit full screen gives the focus back to the dock's Full screen, and Tab goes on from there`, async ({ page }) => {
+  // A later review's case: the page is narrow enough for the phone's dock, and the browser's own full screen of that
+  // page was not, as with a small window on a larger screen. Ending it left the focus on the body, the dock that had
+  // asked for it made again, and Tab started the dock over.
+  test(`${mode}: in a page narrower than the screen Exit full screen gives the focus back to the dock's Full screen, and Tab goes on from there`, async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 720 });
     await inMode(page, mode);
     await mockPresent(page, { name: 'Alex' });
     await page.goto('/artifacts/?id=A-plans');
+    // The test browser's full screen is as wide as its window: a narrower page stands in for the small window.
+    await page.addStyleTag({ content: '#main-content { max-width: 576px; }' });
     const dock = page.getByRole('toolbar', { name: 'Artifact' });
     const open = dock.getByRole('button', { name: 'Full screen' });
     const more = dock.getByRole('button', { name: 'More actions' });

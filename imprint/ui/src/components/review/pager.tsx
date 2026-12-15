@@ -24,7 +24,7 @@ export function pageNumbers(page: number, pages: number): (number | "gap")[] {
 }
 
 /** The pager under a review list: range, rows per page and numbered pages.
- * Named "Pagination": the sidebar is the page's "Pages" navigation.
+ * Named "Pagination": the dashboard's navigation is named for pages ("Imprint pages").
  * Below 512 px of content only "‹ 2 / 5 ›" remains. */
 export function Pager({ page, pages, size, shown, total, onPage, onSize }: {
   page: number; pages: number; size: number; shown: number; total: number;

@@ -3,8 +3,9 @@ title: ADR 0430 — The product is named Istaryo, and its internal names stay im
 description: The product is renamed Istaryo, its features grouped under five umbrellas (Imprint, Echo, Forge, Mesh and Core) that are not products, with `istaryo` as the command and `imprint` as a permanent alias, while the package, environment variables, folders, MCP server key, app ids, release archive names and the project name keep `imprint`.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-14
+- Amended by: [ADR 0442](0442-the-dashboard-navigates-by-a-top-row-of-tabs-with-no-sidebar.md) — its five umbrellas as the groups of the dashboard's navigation: Artifacts is a tab of its own, and Mesh and Core are not named there
 - Related: [ADR 0431](0431-the-website-moves-to-istaryo-com.md) (the website's new domain), [ADR 0432](0432-the-relay-and-public-links-move-to-quentistaryo-com.md) (the relay's and Public links' new domain), [ADR 0179](0179-the-macos-desktop-app-is-com-alexandruleca-imprint-desktop.md) (the desktop app's bundle identifier), [ADR 0055](0055-ad-hoc-signed-macos-desktop-bundle.md) (the ad-hoc signed desktop bundle), [ADR 0193](0193-firefox-capture-is-the-chrome-extension-signed-as-an-unlisted-add-on.md) (the Firefox add-on's id), [ADR 0023](0023-update-by-installation-type.md) (update by installation type), [ADR 0072](0072-projects-name-their-workspace-and-each-device-approves-it.md) (`.imprint/workspace.json`), [ADR 0213](0213-built-in-skills-ship-with-each-release-and-a-fork-replaces-them.md) (built-in skills)
 
 ## Context

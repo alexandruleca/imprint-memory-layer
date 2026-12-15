@@ -236,10 +236,15 @@ test.describe('Projects', () => {
     await expect(page.getByText('1 selected')).toHaveCount(0);
   });
 
-  test('at 800x600 the rail is a select and nothing scrolls sideways', async ({ page }) => {
+  test('in a narrow window the rail is a select and nothing scrolls sideways', async ({ page }) => {
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    // The desktop window's smallest size still has the rail.
     await page.setViewportSize({ width: 800, height: 600 });
     await mockLibrary(page, few);
     await page.goto('/projects/#sources');
+    await expect(page.getByRole('navigation', { name: 'Projects' })).toBeVisible();
+    expect(await sideways()).toBeLessThanOrEqual(0);
+    await page.setViewportSize({ width: 740, height: 600 });
     await expect(page.getByRole('navigation', { name: 'Projects' })).toBeHidden();
     const select = page.getByRole('combobox', { name: 'Project', exact: true });
     await expect(select).toContainText(`storefront (${n(few.projects[0].count)})`);
@@ -249,7 +254,6 @@ test.describe('Projects', () => {
     await expect(page.getByRole('list', { name: 'Sources of chat-archive' })).toBeVisible();
     // Row actions fold to icons that keep their names.
     await expect(page.getByRole('button', { name: 'Move or merge…' })).toBeVisible();
-    const [scroll, width] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
-    expect(scroll).toBeLessThanOrEqual(width);
+    expect(await sideways()).toBeLessThanOrEqual(0);
   });
 });

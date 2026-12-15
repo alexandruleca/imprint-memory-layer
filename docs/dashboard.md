@@ -10,20 +10,33 @@ Every action goes through the [HTTP API](api.md), and every job runs in the acti
 
 ## Layout
 
-**Sidebar.** The pages of the dashboard this device shows (see [Simple and advanced](#simple-and-advanced)), with the installed version at the bottom. Home comes first; the other pages sit under Istaryo's five umbrellas, in the order the [docs](README.md) use:
+Two rows at the top of every page lead to the others ([ADR 0442](adr/0442-the-dashboard-navigates-by-a-top-row-of-tabs-with-no-sidebar.md)).
 
-| Umbrella | Advanced pages | Simple names |
+**Top row.** The logo is Home.
+Beside it are three tabs, **Imprint**, **Forge** and **Artifacts**; on the right are the **Echo** button, the [controls](#controls) and the gear.
+
+| Opened from | Advanced pages | Simple names |
 | --- | --- | --- |
 | Imprint | Search, Projects, Sources, Core memories, Organize, Topics, Graph | Search, Library, About you |
-| Echo | Chat, Voice, Reminders, Recordings | Chat, Echo, Reminders, Recordings |
-| Forge | Agents, Skills | Tasks, Skills |
-| Mesh | Artifacts, Sync | Artifacts, Devices |
-| Core | Settings, Queue, Commands | Settings |
+| Forge | Live, Needs you, Board, Features, History, Mend, Skills | Live, Needs you, Board, Features, Skills |
+| Artifacts | Artifacts | Artifacts |
+| Echo | Chat, Voice, Reminders, Recordings | Chat, Voice, Reminders, Recordings |
+| The gear | Settings, Devices and sync, Queue, Commands | Settings, Devices |
 
-In Advanced a heading folds its group away, and this browser remembers which groups are folded; Core starts folded, and the group of the open page stays open. In Simple the headings never fold.
-On narrow screens the sidebar shows icons only, each with a hint naming the page.
+- A tab opens the page you last used there, which this browser remembers.
+- **Echo** opens a box to ask a question, which starts a new chat, and its four pages.
+- The gear lists its pages, the installed version and, in the desktop app, **Quit Istaryo**.
 
-**Top bar**, on every page:
+**Second row.** The open page and the others opened from the same place, with the open one marked, so each is one click away.
+Live, Needs you (with how many entries wait), Board, Features, History and Mend are the [Agents](#agents) page's tabs, each at its own address.
+Artifacts is one page and has no second row.
+Home's row, **Jump to**, has the daily pages: Search, Projects, Chat, Live agents, Needs you, Board and Artifacts.
+
+On a phone a button at the start of the second row holds Home and the five places, and the pages scroll sideways beside it: the open one is in view, and an arrow on a fading edge shows that more follow.
+
+### Controls
+
+On every page, on the right of the top row; below 1400 pixels wide most of them shorten to icons:
 
 - While a job runs, a pill shows it, for example `Learn conversations · embedding · 3/112 conversations`, and links to Queue.
 - While Echo is being set up, a pill shows its progress and links to Voice.
@@ -56,8 +69,9 @@ Nothing is turned off in either, and every address works in both.
 - **Which one shows** is the `ui.mode` setting of this device, so the browser, the desktop app and Echo's window agree.
   The first start of a version that has it chooses once: Advanced for an installation that had already run a job or served an agent session, Simple for a new one.
   The top-bar menu, the welcome and Settings switch it at any time; another open window follows at once.
-- **Simple lists thirteen pages** under the [sidebar's](#layout) umbrellas: Home (Dashboard); Search, Library (Projects) and About you (Core memories) under Imprint; Chat, Echo (Voice), Reminders and Recordings under Echo; Tasks (the Agents page's Live and Board, [ADR 0217](adr/0217-the-simple-dashboard-lists-the-board-as-tasks.md), [ADR 0233](adr/0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md)) and Skills under Forge; [Artifacts](artifacts.md) and Devices (Sync) under Mesh; Settings under Core.
-  Graph, Topics, Sources, Organize, Queue and Commands are not listed.
+- **Simple lists fewer pages**, under plain names, in the same [two rows](#layout): Library is Projects, About you is Core memories, Devices is Devices and sync and Home is the Dashboard.
+  The Agents page has Live, Needs you, the Board and Features there ([ADR 0217](adr/0217-the-simple-dashboard-lists-the-board-as-tasks.md)).
+  Graph, Topics, Sources, Organize, History, Mend, Queue and Commands are not listed.
   Opened by their address they work, under a note that says the page belongs to the advanced dashboard and offers **Switch to Advanced**.
 - **What Simple leaves out of the shared pages:**
   - *Home:* the commands behind **Add to memory** and its fetch-again and link-following options, the Topics and Languages tiles, and **What is in memory**.
@@ -72,8 +86,7 @@ Nothing is turned off in either, and every address works in both.
   - *About you:* the session budget and the Recorded and Retired tabs; the others are **To settle**, **Known about you** and **Suggested**.
     `#recorded` and `#retired` still open their tab.
   - *Devices:* the relay field and **Snapshots** (`#snapshots` still opens them); Live sync is **Connect a device**, with **Show a code** and **Enter a code**.
-  - *Echo:* nothing.
-    *Recordings* and *Skills:* nothing.
+  - *Voice, Recordings* and *Skills:* nothing.
 - **Needs you**, at the top of Home in both dashboards, shows what waits for you: comments agents or Istaryo wrote to you, tasks assigned to you, tasks in Review while no device's Dispatcher reviews, tasks a Dispatched session working on a follow-up made or moved, which wait until you move or edit them ([ADR 0259](adr/0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md)), Stale tasks whose work is on another device or exists only here under a session still running ([ADR 0316](adr/0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)),
   blockers whose work is still waiting to land in a task's base, Dispatcher **Symptoms**,
   including a recorded automatic switch-off until you turn a role on again ([ADR 0309](adr/0309-needs-you-shows-a-dispatcher-switch-off-once.md)),
@@ -102,7 +115,7 @@ Nothing is turned off in either, and every address works in both.
 Every page has a short tutorial: up to six steps, each a card beside the control it describes, which is outlined while the rest of the page dims ([ADR 0183](adr/0183-each-page-has-a-short-tutorial-that-can-be-skipped.md)).
 The page stays usable under it.
 
-- **The welcome** starts on a new installation: it offers the Simple or Advanced dashboard, which applies as it is chosen, then points at the sidebar, the dashboard switch and the help menu.
+- **The welcome** starts on a new installation: it offers the Simple or Advanced dashboard, which applies as it is chosen, then points at the rows that lead to the pages, the dashboard switch and the help menu.
 - **A page's tutorial** starts the first time the page opens, in the words of the dashboard that is showing; Advanced has steps for what Simple leaves out.
   A step whose control is not on the page (a list without rows, something only the desktop app has) is left out.
 - **Skip**, the ✕ or Escape ends a tutorial; nothing else then starts until another page opens.
@@ -340,7 +353,7 @@ The catalog comes from the server (`GET /api/commands`), so a command added to t
 **Run** queues the command, and its output streams into the panel beside it.
 Leaving the page does not cancel the job.
 
-### Sync
+### Devices and sync
 
 - **Live sync** serves a workspace (two-way, send only or receive only, optionally through a relay) and shows a code to enter on the other device, or receives with such a code.
   The serving device accepts or rejects each request; a push asks before it sends ([sync](sync.md)).
@@ -485,11 +498,11 @@ The floating button also acts as a drag handle.
 - Closing hides the window to the tray and leaves Istaryo running; minimizing leaves it in the taskbar.
   **Settings → Desktop app → Floating orb** (off by default) adds a small floating button while the dashboard is hidden, and then minimizing hides to the tray as well; the button also appears during a recording, whatever the setting, and goes when it ends ([ADR 0174](adr/0174-the-floating-orb-is-off-unless-the-user-turns-it-on.md)).
   Hidden, the dashboard leaves the taskbar, and on macOS the Dock; the floating button and Echo never show there.
-  **Quit Istaryo** (sidebar, tray, or the floating button's menu) stops the app and its background service.
+  **Quit Istaryo** (the gear, the tray, or the floating button's menu) stops the app and its background service.
 - The tray offers what the floating button does, shown or not: **Open Dashboard**, **Open Agents**, **New recording…** (the floating button's panel when it is up, otherwise the Recordings page with its consent box) or **Stop recording**, **Float Echo**, **Turn on “Hey Echo”…** (the explanation first, on the Voice page), a **Floating button** checkbox (the `desktop.floating_orb` setting) and **Quit Istaryo**.
   While “Hey Echo” is on, its first line says whether Istaryo listens, with pause, resume and off.
   The top bar's **Floating Echo** switch shows or hides Echo's window.
-- **The Agents window.** **Open Agents** in the tray, or the floating button's **Agents** action, opens the Agents page (Live, Board and History) in a window of its own, without the sidebar, or brings it forward ([ADR 0232](adr/0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md)).
+- **The Agents window.** **Open Agents** in the tray, or the floating button's **Agents** action, opens the Agents page in a window of its own, with the page's tabs as its only navigation, or brings it forward ([ADR 0232](adr/0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md)).
   It keeps its size and place.
   A reload of the dashboard or Agents window re-attaches the person-acting secret the launcher holds, so answering prompts and switching roles keep working; a browser tab that reloads without the launcher stays read-only and says to reopen from the app or `istaryo ui open` ([ADR 0330](adr/0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md)).
   Closing it closes only it: the dashboard, the floating button and Istaryo stay.
@@ -501,7 +514,7 @@ The floating button also acts as a drag handle.
   **`desktop.notify_waiting`** (off by default) adds a notification each time an agent starts waiting; a click opens the Agents window.
 - The app follows the dashboard's theme choice: its windows, the splash, the floating button's ring and the operating system's own menus and dialogs turn light or dark with it, and the next start opens in it ([ADR 0154](adr/0154-the-dashboard-and-desktop-app-follow-a-light-dark-or-system-theme.md)).
   Echo's floating window keeps its dark glass in both, since it sits over other windows.
-- The window's empty top bar and the sidebar header move it.
+- The empty space of the two rows at the top moves the window.
   While a dialog, menu or popover is open they do not, so the overlay stays usable ([ADR 0039](adr/0039-shadcn-overlays-and-desktop-drag-handles.md)).
 
 ## Design and tests

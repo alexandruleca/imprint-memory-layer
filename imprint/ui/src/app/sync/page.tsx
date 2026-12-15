@@ -658,7 +658,7 @@ function ServePanel({ workspaces }: { workspaces: Workspaces }) {
             </div>
             <p className="mt-3 text-xs text-muted-foreground">
               On the other machine: <code className="font-mono text-foreground">istaryo sync {state.code}</code>, or paste it
-              in Sync → Receive.
+              in Devices and sync → Receive.
             </p>
           </div>
           <Button size="lg" variant="outline" onClick={stop}>
@@ -1227,7 +1227,7 @@ export default function SyncPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-10 sm:py-8">
       <header data-tour="page-header">
-        <h2 className="text-2xl font-semibold tracking-tight">{simple ? "Devices" : "Sync"}</h2>
+        <h1 className="text-2xl font-semibold tracking-tight">{simple ? "Devices" : "Devices and sync"}</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
           {simple
             ? <>Connect your other computers, or a colleague&apos;s, so they hold the same memory. What they exchange is encrypted from end to end: nobody in between can read it.</>

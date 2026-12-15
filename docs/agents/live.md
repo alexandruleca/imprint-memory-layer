@@ -7,7 +7,8 @@ title: Agents Live
 [`agent_conversation.py`](../../imprint/agent_conversation.py) reads the conversation panel, and [`agent_messages.py`](../../imprint/agent_messages.py) keeps messages redacted in `agent_activity.sqlite3`.
 For paired devices the panel uses the [live link](../sync.md#live-link-between-paired-devices).
 [`claude_inbox.py`](../../imprint/claude_inbox.py) handles Claude Code delivery and [`permission_prompts.py`](../../imprint/permission_prompts.py) records pending prompts in `data/prompts/`.
-The page has six tabs, **Live** (the first), **Needs you**, **Board**, **Features**, **History** and **Mend**; the address keeps the open one (`/agents/#live`, `#needs-you`, `#board`, `#features`, `#history`, `#mend`).
+The Agents page (`/agents`) has six tabs, listed as pages under the dashboard's **Forge** tab: **Live** (the first), **Needs you**, **Board**, **Features**, **History** and **Mend**.
+The address keeps the open one (`/agents/#live`, `#needs-you`, `#board`, `#features`, `#history`, `#mend`), the page's title names it, and going back in the browser returns to the one before.
 The simple dashboard leaves History and [Mend](mend.md) out.
 Older `#sessions` addresses open History, a `?task=T-…` link without a tab opens the Task on the Board, and a `?needs=<reason>` link opens Needs you filtered to that reason.
 **Live** shows what each agent on this device is doing right now ([ADR 0233](../adr/0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md)), and on each paired device linked to it ([ADR 0251](../adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md)).
@@ -68,7 +69,7 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
     The **⋯** menu has **Open Task** because the Board syncs.
     History, the floating button and the tray use this device's own agents.
   - **Let `<device>` answer my agents** is off by default.
-    Change it in Live beside this device's agents or under **Paired devices** on Sync.
+    Change it in Live beside this device's agents or under **Paired devices** on Devices and sync.
     The switch applies to the workspace named beside it.
     It lets that peer approve commands, answer questions, send messages and stop Dispatched runs here.
     Remote messages name their source in the conversation and the Task copy.
@@ -76,5 +77,5 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
     A Dispatched stop names its source in the trail, stop reason and Task's end-of-run note. [ADR 0252](../adr/0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)
 - **On other devices** lists, from the Board, the holders whose own device has not shown them: a device that is not linked, offline, still to report, or holding a Task in a workspace the link does not share.
   Each line has the agent's name, client, device (by name when linked), Task and next step, and linked devices that are offline are named with when they were last heard.
-- The simple dashboard lists the page as **Tasks** with Live and the Board, Live first, and token figures behind **Details**.
-  Its Live has **Cursor sessions you started here** and **New Cursor session** too, with the same form and panel ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)).
+- In the simple dashboard, Live has token figures behind **Details**.
+  It has **Cursor sessions you started here** and **New Cursor session** too, with the same form and panel ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)).
