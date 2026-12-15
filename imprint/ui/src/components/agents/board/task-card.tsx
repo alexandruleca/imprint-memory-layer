@@ -14,6 +14,7 @@ import { clientName } from "../format";
 import { canWorkInCursor, workOnInCursor } from "../hosted";
 import { canMend, mendThisTask } from "../mend";
 import { CopyId, copyTask } from "./links";
+import { platformLabel } from "./platform";
 import { ProgressBar } from "./progress";
 
 const PRIORITY_TONE: Record<string, string> = {
@@ -90,8 +91,8 @@ export function TaskCard({ task, now, simple, dragging, showProject = true, show
           )}
         </div>
       )}
-      {/* What holds it up first, then who it is for, then its tags: one wrapping row. */}
-      {(problems.length > 0 || task.tags.length > 0 || task.assignees.length > 0) && (
+      {/* What holds it up first, then who it is for, its platform, then its tags: one wrapping row. */}
+      {(problems.length > 0 || task.tags.length > 0 || task.assignees.length > 0 || task.platform) && (
         <div className="mt-2 flex flex-wrap gap-1">
           {problems.map((p) => (
             <Badge key={p.label} variant="outline" title={p.detail} className={cn("h-5 px-1.5 text-[11px]", TONE[p.tone])}>{p.label}</Badge>
@@ -99,6 +100,10 @@ export function TaskCard({ task, now, simple, dragging, showProject = true, show
           {task.assignees.map((a) => (
             <Badge key={a} variant="outline" className="h-5 px-1.5 text-[11px] font-normal">{a === "user" ? "→ you" : `→ ${a}`}</Badge>
           ))}
+          {task.platform && (
+            <Badge variant="outline" title={`Runs only on ${platformLabel(task.platform)}`}
+              className="h-5 px-1.5 text-[11px] font-normal">{platformLabel(task.platform)}</Badge>
+          )}
           {task.tags.map((tag) => <Badge key={tag} variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">#{tag}</Badge>)}
         </div>
       )}

@@ -1566,6 +1566,8 @@ export type BoardTask = {
   kind: "task" | "feature";
   /** On a Feature: the person lets the Dispatcher work its Tasks (ADR 0258); an older API omits it. */
   dispatch?: boolean;
+  /** OS (and optional arch) this Task runs on; null or missing means any platform. */
+  platform?: string | null;
   position: number | null; acceptance: string[]; tags: string[]; assignees: string[];
   feature: string | null; feature_title: string | null; blockers: string[]; open_blockers: string[]; tasks: string[];
   /** Unix seconds when a ready-to-go Refinement can move to Ready. */
@@ -1612,7 +1614,9 @@ export type TaskDetails = { task: BoardTask; history: TaskEvent[]; handoff: Task
   /** Its Feature, the Feature's Tasks, the Tasks it waits on and those waiting on it, by id. */
   related?: Record<string, RelatedTask> };
 export type NewTask = { title: string; project: string; description?: string; status?: "backlog" | "ready"; priority?: TaskPriority;
-  acceptance?: string[]; tags?: string[]; assignees?: string[]; feature?: string; kind?: "task" | "feature" };
+  acceptance?: string[]; tags?: string[]; assignees?: string[]; feature?: string; kind?: "task" | "feature";
+  /** Omit for any platform; otherwise one of windows / linux / macos (+ optional -x64 / -arm64). */
+  platform?: string };
 /** A Feature, how far it is, and its Tasks in the order they can be worked in. */
 export type FeatureEntry = { feature: BoardTask; summary: ProgressEntry; tasks: BoardTask[] };
 export type FeaturesData = { workspace: string; features: FeatureEntry[] };

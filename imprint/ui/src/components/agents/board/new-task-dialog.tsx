@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { createTask, type BoardOptions, type BoardTask, type TaskPriority } from "@/lib/api";
 import { PRIORITY_LABELS } from "./format";
+import { PLATFORM_ANY, PLATFORM_OPTIONS } from "./platform";
 
 const PRIORITIES: TaskPriority[] = ["P0", "P1", "P2", "P3"];
 const NO_FEATURE = "__none__";
@@ -34,6 +35,7 @@ export function NewTaskDialog({ open, onOpenChange, options, defaultProject, def
   const [project, setProject] = useState(defaultProject);
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("P2");
+  const [platform, setPlatform] = useState(PLATFORM_ANY);
   const [criteria, setCriteria] = useState("");
   const [tags, setTags] = useState("");
   const [assignees, setAssignees] = useState("");
@@ -45,7 +47,7 @@ export function NewTaskDialog({ open, onOpenChange, options, defaultProject, def
   const readyBlocked = ready && lines(criteria).length === 0;
 
   function reset() {
-    setTitle(""); setDescription(""); setPriority("P2"); setCriteria(""); setTags(""); setAssignees("");
+    setTitle(""); setDescription(""); setPriority("P2"); setPlatform(PLATFORM_ANY); setCriteria(""); setTags(""); setAssignees("");
     setFeature(defaultFeature ?? NO_FEATURE); setReady(false); setProblem(null);
   }
 
@@ -53,11 +55,14 @@ export function NewTaskDialog({ open, onOpenChange, options, defaultProject, def
     event.preventDefault();
     setBusy(true);
     try {
+      const chosen = platform === PLATFORM_ANY ? undefined : platform;
       const { task } = await createTask(isFeature
-        ? { title, project, description, priority, acceptance: lines(criteria), tags: words(tags), kind: "feature" }
+        ? { title, project, description, priority, acceptance: lines(criteria), tags: words(tags), kind: "feature",
+            ...(chosen ? { platform: chosen } : {}) }
         : {
           title, project, description, priority, status: ready ? "ready" : "backlog", acceptance: lines(criteria),
           tags: words(tags), assignees: words(assignees), feature: feature === NO_FEATURE ? undefined : feature,
+          ...(chosen ? { platform: chosen } : {}),
         });
       toast.success(`Created ${task.id}`, { description: task.title });
       onCreated(task);
@@ -103,6 +108,14 @@ export function NewTaskDialog({ open, onOpenChange, options, defaultProject, def
                 <SelectContent>{PRIORITIES.map((p) => <SelectItem key={p} value={p}>{PRIORITY_LABELS[p]}</SelectItem>)}</SelectContent>
               </Select>
             </div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${id}-platform`}>Platform</Label>
+            <Select items={PLATFORM_OPTIONS} value={platform}
+              onValueChange={(next) => setPlatform((next as string) ?? PLATFORM_ANY)}>
+              <SelectTrigger id={`${id}-platform`} className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>{PLATFORM_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
+            </Select>
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor={`${id}-description`}>Description</Label>

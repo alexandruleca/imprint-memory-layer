@@ -33,6 +33,7 @@ import { canMend, mendThisTask } from "../mend";
 import { FEATURE_HINTS, PRIORITY_LABELS, STATUS_HINTS, STATUS_LABELS, STATUS_MARKS, ago, who } from "./format";
 import { CopyId, TaskRefs, copyTask, remarkTaskLinks, taskLinkRenderer } from "./links";
 import { lines } from "./new-task-dialog";
+import { PLATFORM_ANY, PLATFORM_OPTIONS, platformLabel } from "./platform";
 import { ProgressSummary } from "./progress";
 
 const PRIORITIES: TaskPriority[] = ["P0", "P1", "P2", "P3"];
@@ -44,7 +45,7 @@ const TASKS_SHOWN = 8;
 const LINK_ORDER: TaskStatus[] = ["in_progress", "review", "ready", "backlog", "done", "cancelled"];
 const FIELD_NAMES: Record<string, string> = {
   title: "the title", description: "the description", project: "the project", priority: "the priority",
-  acceptance: "the acceptance criteria", position: "its place in the column",
+  platform: "the platform", acceptance: "the acceptance criteria", position: "its place in the column",
 };
 const KIND_LABELS: Record<string, string> = {
   created: "created it", edited: "edited", appended: "added to the description", moved: "moved it", tagged: "changed tags",
@@ -194,6 +195,7 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
           </Field>
           <ProjectField task={task} options={options} onSave={(project) => act("edit", { project }, `Project: ${project}`)} />
           <FeatureField task={task} options={options} onLink={(feature) => act("link", { feature })} />
+          <PlatformField task={task} onChange={(platform) => act("edit", { platform })} />
           <p className="-mt-1 text-xs text-muted-foreground sm:col-span-2">
             {feature
               ? <>{FEATURE_HINTS[task.status]}. A Feature is Done once every task of it that was not cancelled is Done.</>
@@ -655,6 +657,27 @@ function ProjectField({ task, options, onSave }: { task: BoardTask; options: Boa
         }}>
         <SelectTrigger aria-label="Project" className="w-full min-w-0"><SelectValue className="truncate" /></SelectTrigger>
         <SelectContent>{items.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}</SelectContent>
+      </Select>
+    </Field>
+  );
+}
+
+/** Which platform this Task runs on; Any clears it (null). */
+function PlatformField({ task, onChange }: { task: BoardTask; onChange: (platform: string | null) => Promise<boolean> }) {
+  const current = task.platform ?? null;
+  const items = current && !PLATFORM_OPTIONS.some((o) => o.value === current)
+    ? [...PLATFORM_OPTIONS, { value: current, label: platformLabel(current) }]
+    : PLATFORM_OPTIONS;
+  return (
+    <Field label="Platform" hint="Agents and the Dispatcher only run it on this platform.">
+      <Select items={items} value={current ?? PLATFORM_ANY}
+        onValueChange={(next) => {
+          if (!next) return;
+          const platform = next === PLATFORM_ANY ? null : String(next);
+          if (platform !== current) void onChange(platform);
+        }}>
+        <SelectTrigger aria-label="Platform" className="w-full min-w-0"><SelectValue /></SelectTrigger>
+        <SelectContent>{items.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
       </Select>
     </Field>
   );
