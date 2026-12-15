@@ -62,8 +62,12 @@ class AppleSiliconMigrationTests(unittest.TestCase):
         self.points[0].payload.update(vector_identity='mlx', vector_provisional=True)
         self.client.scroll.return_value = (self.points, None)
         self.client.delete_payload.return_value.status = models.UpdateStatus.COMPLETED
+        self.client.set_payload.return_value.status = models.UpdateStatus.COMPLETED
         with patch("imprint.embeddings.embed_documents_batch", return_value=[[0., 1.], [1., 0.]]):
             migration.run()
+        # Relabelled before its vector is written, so it is never forwarded as the other runtime's.
+        name, payload, ids = self.client.set_payload.call_args.args
+        self.assertEqual((payload, ids), ({'vector_identity': 're-embedding'}, [1]))
         fields = self.client.scroll.call_args.kwargs['with_payload']
         self.assertIn('vector_provisional', fields)
         self.assertIn('vector_identity', fields)
