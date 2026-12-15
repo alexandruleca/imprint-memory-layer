@@ -103,33 +103,6 @@ test('says how sessions appear before any agent has used Istaryo', async ({ page
   await expect(page.getByText('No agent has used Istaryo yet.')).toBeVisible();
 });
 
-test('the sidebar links to the Agents page', async ({ page }) => {
-  await mockApi(page, []);
-  await page.goto('/queue/');
-  await page.getByRole('link', { name: 'Agents' }).click();
-  await expect(page).toHaveURL(/\/agents\/?$/);
-});
-
-test('the sidebar groups pages under the five umbrellas and remembers which are folded', async ({ page }) => {
-  await mockApi(page, []);
-  await page.goto('/agents/');
-  const pages = page.getByRole('navigation', { name: 'Pages' });
-  const core = pages.getByRole('button', { name: 'Core' });
-  await expect(pages.getByRole('button')).toHaveText(['Imprint', 'Echo', 'Forge', 'Mesh', 'Core']);
-  // Forge holds the open page, so it stays open; Core starts folded.
-  await expect(pages.getByRole('button', { name: 'Forge' })).toBeDisabled();
-  await expect(pages.getByRole('link', { name: 'Skills' })).toBeVisible();
-  await expect(core).toHaveAttribute('aria-expanded', 'false');
-  await expect(pages.getByRole('link', { name: 'Settings' })).toBeHidden();
-  await core.click();
-  await expect(pages.getByRole('link', { name: 'Settings' })).toBeVisible();
-  await pages.getByRole('button', { name: 'Imprint' }).click();
-  await expect(pages.getByRole('link', { name: 'Graph' })).toBeHidden();
-  await page.reload();
-  await expect(pages.getByRole('link', { name: 'Settings' })).toBeVisible();
-  await expect(pages.getByRole('link', { name: 'Graph' })).toBeHidden();
-});
-
 test.describe('session history', () => {
   // Wednesday 18 November 2026, noon in Bucharest; en-GB weeks start on Monday.
   test.use({ timezoneId: 'Europe/Bucharest', locale: 'en-GB' });

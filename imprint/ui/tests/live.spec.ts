@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { base } from './ui-fixtures';
+import { agentsTab, base } from './ui-fixtures';
 
 // Live (ADR 0233): who is working on what on this device, from the API's
 // /api/agents/live, which reads local records and transcripts without a model.
@@ -135,11 +135,11 @@ test('Live opens a Task, a History entry, messages an agent and stops only a Dis
   await page.getByRole('menuitem', { name: 'Open Task' }).click();
   await expect(page).toHaveURL(/\?task=T-aaaa1#board$/);
   // The Board's drawer is modal: the tabs behind it are hidden from the accessibility tree.
-  await expect(page.getByRole('tab', { name: 'Board', includeHidden: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(agentsTab(page, 'Board')).toHaveAttribute('aria-current', 'page');
   await page.goto('/agents/#live');
   await page.locator('li[data-agent="w1"]').getByRole('button', { name: 'More for grimforge' }).click();
   await page.getByRole('menuitem', { name: 'History' }).click();
-  await expect(page.getByRole('tab', { name: 'History', includeHidden: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(agentsTab(page, 'History')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page).toHaveURL(/\?session=w1#history$/);
 });
@@ -178,7 +178,7 @@ test('simple mode shows Live with token figures behind Details', async ({ page }
   await base(page, { mode: 'simple', tutorials: false });
   await mockLive(page);
   await page.goto('/agents/#live');
-  await expect(page.getByRole('tab', { name: 'History' })).toHaveCount(0);
+  await expect(agentsTab(page, 'History')).toHaveCount(0);
   const working = page.locator('li[data-agent="w1"]');
   await expect(working).toContainText('Testing');
   await expect(working).not.toContainText('Context');

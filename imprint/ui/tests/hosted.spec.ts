@@ -376,7 +376,7 @@ for (const width of [1280, 390]) {
     await base(page, { mode: 'simple', tutorials: false });
     const asked = await mockHosted(page);
     await page.goto('/agents/');
-    await expect(page.getByRole('heading', { name: 'Tasks', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Live', level: 1 })).toBeVisible();
     const strip = page.getByRole('region', { name: 'Hosted Cursor sessions' });
     await strip.getByRole('button', { name: 'New Cursor session' }).click();
     const form = page.getByRole('dialog', { name: 'New Cursor session' });

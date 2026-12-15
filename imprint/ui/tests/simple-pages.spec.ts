@@ -94,7 +94,7 @@ test('advanced: Sync keeps the relay and snapshots', async ({ page }) => {
   await advanced(page);
   await page.route('**/api/sync/peers', route => route.fulfill({ json: { peers: [] } }));
   await page.goto('/sync/');
-  await expect(page.getByRole('heading', { name: 'Sync', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Devices and sync', exact: true })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Snapshots' })).toBeVisible();
   await page.getByRole('tab', { name: 'Live sync' }).click();
   await expect(page.getByLabel(/^Relay/)).toBeVisible();

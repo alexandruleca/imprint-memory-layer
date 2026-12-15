@@ -433,7 +433,7 @@ HELP: dict[str, dict[str, str]] = {
     },
     # ── The Dispatcher ───────────────────────────────────────────────────
     "agents.hosted_max": {
-        "help": "How many Cursor sessions you started from the Agents page (New Cursor session) may run at once on this device. Istaryo runs each one and you talk to it in its panel; they have no sandbox, so commands outside Cursor's allowlist ask you there. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
+        "help": "How many Cursor sessions you started from Live (New Cursor session) may run at once on this device. Istaryo runs each one and you talk to it in its panel; they have no sandbox, so commands outside Cursor's allowlist ask you there. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
         "example": "2: to keep at most two hosted Cursor sessions open at a time.",
     },
     "dispatch.concurrency": {
@@ -582,7 +582,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "true: to start a recording or talk to Echo with one click while the dashboard is out of the way.",
     },
     "desktop.notify_waiting": {
-        "help": "In the desktop app, whether a notification says each time an agent on this computer starts waiting for you: its turn ended, or it asked you something. The floating button, its Agents action and the tray show how many wait either way. Off by default, since several agents at once make it noisy. The count comes from the Agents page's Live rules, read from the agents' own transcripts every 30 seconds, and asks no model.",
+        "help": "In the desktop app, whether a notification says each time an agent on this computer starts waiting for you: its turn ended, or it asked you something. The floating button, its Agents action and the tray show how many wait either way. Off by default, since several agents at once make it noisy. The count follows Live's rules, read from the agents' own transcripts every 30 seconds, and asks no model.",
         "example": "true: to hear when an agent needs you while you work in another window.",
     },
     "ui.mode": {

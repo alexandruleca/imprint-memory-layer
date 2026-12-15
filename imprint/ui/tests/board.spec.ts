@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { base } from './ui-fixtures';
+import { agentsTab, base } from './ui-fixtures';
 import { slack } from './slack';
 
 // The Board tab of the Agents page (ADRs 0208-0212): the workspace's Tasks by
@@ -131,7 +131,7 @@ test('the Board tab opens from its address and lays Tasks out by status', async 
   await page.goto('/agents/#board');
   expect((await call).headers()['x-imprint-dashboard']).toBe('test-dashboard-secret');
   await expect(page).toHaveURL(/\/agents\/#board$/);
-  await expect(page.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true');
+  await expect(agentsTab(page, 'Board')).toHaveAttribute('aria-current', 'page');
   for (const [status, count] of [['Backlog', 1], ['Ready', 1], ['In progress', 2], ['Review', 0]] as const) {
     await expect(page.getByRole('region', { name: `${status}, ${count} tasks` })).toBeVisible();
   }
@@ -139,11 +139,11 @@ test('the Board tab opens from its address and lays Tasks out by status', async 
   await expect(working).toContainText('grimforge');
   await expect(page.getByRole('region', { name: 'Done, 0 tasks, folded' })).toBeVisible();
   await expect(page.locator('li[data-task="T-dddd4"]')).toContainText('Stale');
-  await page.getByRole('tab', { name: 'History' }).click();
+  await agentsTab(page, 'History').click();
   await expect(page).toHaveURL(/#history$/);
   // Addresses from before History had its name still open it.
   await page.goto('/agents/#sessions');
-  await expect(page.getByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true');
+  await expect(agentsTab(page, 'History')).toHaveAttribute('aria-current', 'page');
 });
 
 test('a ready-to-go Refinement shows its scheduled move on the Board', async ({ page }) => {
@@ -241,7 +241,7 @@ test('filters and grouping survive a reload', async ({ page }) => {
   await page.getByRole('combobox', { name: 'Group by' }).click();
   await page.getByRole('option', { name: 'Group by project' }).click();
   await page.reload();
-  await expect(page.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true');
+  await expect(agentsTab(page, 'Board')).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('li[data-task="T-aaaa1"]')).toBeVisible();
   await expect(page.locator('li[data-task="T-bbbb2"]')).toHaveCount(0);
   await expect(page.getByRole('region', { name: /^Ready/ }).getByRole('heading', { name: 'shop' })).toBeVisible();
@@ -293,14 +293,14 @@ test("the drawer shows a Task and sends a comment to its holder's agent", async 
   expect(asked.find(a => a.path === '/api/tasks/T-cccc3/comment')?.body).toEqual({ text: 'Use the new retry policy', to: ['grimforge'] });
 });
 
-test('simple mode lists the Board as Tasks, without sessions, history and lease details', async ({ page }) => {
+test('simple mode shows the agents and the Board without session history, the Mend log and lease details', async ({ page }) => {
   await base(page, { mode: 'simple', tutorials: false });
   await mockBoard(page, board());
   await page.goto('/agents/');
-  await expect(page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { name: 'Tasks', level: 1 })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'History' })).toHaveCount(0);
-  await expect(page.getByRole('tab', { name: 'Live' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('navigation', { name: 'Forge pages' }).getByRole('link')).toHaveText(['Live', 'Needs you', 'Board', 'Features', 'Skills']);
+  await expect(page.getByRole('heading', { name: 'Live', level: 1 })).toBeVisible();
+  await expect(agentsTab(page, 'History')).toHaveCount(0);
+  await expect(agentsTab(page, 'Live')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('note')).toHaveCount(0);
   await page.goto('/agents/?task=T-cccc3');
   const drawer = page.getByRole('dialog', { name: /Upload retries/ });
@@ -486,7 +486,7 @@ test('the drawer moves a Task to another project, a known one or a new one', asy
   expect(asked.filter(a => a.path === '/api/tasks/T-aaaa1/edit').map(a => a.body)).toEqual([{ project: 'site' }, { project: 'checkout' }]);
 });
 
-test("in the desktop app a Task alert opens the Agents window; that window alone shows no sidebar and tells nothing twice (ADR 0232)", async ({ page }) => {
+test("in the desktop app a Task alert opens the Agents window; that window alone has only the page's tabs and tells nothing twice (ADR 0232)", async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await page.addInitScript(() => {
     const opened: string[] = [];
@@ -496,14 +496,20 @@ test("in the desktop app a Task alert opens the Agents window; that window alone
   await mockBoard(page, board(), { comments: [{ id: 'c9', task: 'T-cccc3', title: 'Upload retries', text: 'Which bucket should I use?',
     to: ['user'], by: { kind: 'agent', name: 'grimforge', client: 'claude-code' }, at: now - 10 }] });
   await page.goto('/');
-  await expect(page.getByRole('navigation', { name: 'Pages' })).toBeVisible();
-  await page.getByRole('button', { name: 'Open' }).click();
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
   expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(['T-cccc3']);
   await page.goto('/agents/?window=agents#board');
   await expect(page.locator('li[data-task="T-cccc3"]')).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Pages' })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Echo', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Settings and system' })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Agents', exact: true }).getByRole('link')).toHaveText(['Live', 'Needs you', 'Board', 'Features', 'History', 'Mend']);
+  await agentsTab(page, 'Features').click();
+  await expect(page).toHaveURL(/\?window=agents#features$/);
+  await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
   await expect(page.getByText('Which bucket should I use?')).toHaveCount(0);
-  // Without the sidebar, its window buttons are in the top bar: the frameless window can still be closed.
+  // Its window buttons close this window, not the dashboard.
   await page.getByRole('button', { name: 'Close the Agents window' }).click();
   expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toContain('close');
 });
@@ -528,7 +534,7 @@ test('the Features tab lists each Feature with its progress, what waits, and its
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, planned());
   await page.goto('/agents/#features');
-  await expect(page.getByRole('tab', { name: 'Features' })).toHaveAttribute('aria-selected', 'true');
+  await expect(agentsTab(page, 'Features')).toHaveAttribute('aria-current', 'page');
   const open = page.getByRole('list', { name: 'Open Features' });
   const checkout = open.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Checkout redesign' }) });
   await expect(checkout).toContainText('In progress');
@@ -548,7 +554,7 @@ test('the Features tab lists each Feature with its progress, what waits, and its
   await expect(page).toHaveURL(/\?task=T-part2#features$/);
   await page.keyboard.press('Escape');
   await checkout.getByRole('button', { name: 'Show the tasks of Checkout redesign on the Board' }).click();
-  await expect(page.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true');
+  await expect(agentsTab(page, 'Board')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByLabel('Filters on')).toContainText('Feature: Checkout redesign');
   await expect(page.locator('li[data-task="T-part2"]')).toBeVisible();
   await expect(page.locator('li[data-task="T-aaaa1"]')).toHaveCount(0);
@@ -971,7 +977,7 @@ test('the Features tab is in the simple dashboard too and fits a phone', async (
   await base(page, { mode: 'simple', tutorials: false });
   await mockBoard(page, planned());
   await page.goto('/agents/#features');
-  await expect(page.getByRole('tab', { name: 'Features' })).toHaveAttribute('aria-selected', 'true');
+  await expect(agentsTab(page, 'Features')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'Checkout redesign' })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);

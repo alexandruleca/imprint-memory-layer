@@ -266,19 +266,23 @@ test('a finished group offers the next one', async ({ page }) => {
   await expect(echo.getByRole('listitem', { name: 'Desktop/avatar.md' })).toBeFocused();
 });
 
-test('at 800 by 600 the rail is a select and nothing scrolls sideways', async ({ page }) => {
+test('in a narrow window the rail is a select and nothing scrolls sideways', async ({ page }) => {
+  const sideways = () => page.evaluate(() => [document.documentElement, document.getElementById('main-content')!].some(el => el.scrollWidth > el.clientWidth));
+  // The desktop window's smallest size still has the rail.
   await page.setViewportSize({ width: 800, height: 600 });
   await mockOrganize(page, Array.from({ length: 30 }, (_, i) => proposal(`conversation/${i}abcdef`, 'transaction-gateway', 'unassigned', 'name',
     'a long quote that mentions transaction-gateway and keeps going well past the width of the row', { title: `Why does the gateway time out after deploy number ${i}?` })));
   await page.goto('/organize/');
+  await expect(rail(page)).toBeVisible();
+  expect(await sideways()).toBe(false);
+  await page.setViewportSize({ width: 740, height: 600 });
   await expect(page.getByRole('combobox', { name: 'Project' })).toBeVisible();
   await expect(rail(page)).toBeHidden();
   await expect(page.getByRole('tab', { name: 'To review, 33' })).toContainText('Review');
   const rows = reviewList(page).getByRole('listitem');
   await expect(rows.first()).toBeInViewport();
   await expect(rows.first()).toContainText('Why does the gateway time out after deploy number 0?');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  expect(await page.locator('#main-content').evaluate(main => main.scrollWidth <= main.clientWidth)).toBe(true);
+  expect(await sideways()).toBe(false);
   await page.getByRole('combobox', { name: 'Project' }).click();
   await page.getByRole('option', { name: 'checkout-service (2)' }).click();
   await expect(page.locator('[aria-label="Moves to checkout-service"]').getByRole('listitem')).toHaveCount(2);

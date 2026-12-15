@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { base } from './ui-fixtures';
+import { agentsTab, base } from './ui-fixtures';
 
 // The Needs-you list (ADRs 0241, 0248): rows grouped into one entry per Task,
 // the first five on Home and the Board, and the whole list on the Agents
@@ -60,7 +60,7 @@ test('Home shows the first five entries, one per Task, and leads to the whole li
   await expect(many.getByRole('list', { name: 'More for T-many1' }).getByRole('listitem')).toHaveCount(2);
   await card.getByRole('button', { name: '2 comments: show them all' }).click();
   await expect(page).toHaveURL(/\/agents\/\?needs=comment#needs-you$/);
-  await expect(page.getByRole('tab', { name: /Needs you/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(agentsTab(page, /Needs you/)).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('group', { name: 'Reason' }).getByRole('button', { name: 'Comments 2' })).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -68,7 +68,7 @@ test('the tab filters by reason, project and text, and pages ten entries at a ti
   await base(page, { mode: 'advanced', tutorials: false });
   await mockNeedsYou(page);
   await page.goto('/agents/#needs-you');
-  await expect(page.getByRole('tab', { name: /Needs you/ })).toContainText('14');
+  await expect(agentsTab(page, /Needs you/)).toContainText('14');
   const list = page.getByRole('list', { name: 'What needs you' });
   const entries = list.locator(':scope > li');
   await expect(entries).toHaveCount(10);
@@ -248,7 +248,7 @@ test('the Board shows five one-line entries and its See all opens the tab', asyn
   await expect(page).toHaveURL(/#needs-you$/);
   await expect(page.getByRole('navigation', { name: 'Needs-you pages' })).toContainText('1–10 of 14');
   // The fold stays where the person left it.
-  await page.getByRole('tab', { name: 'Board' }).click();
+  await agentsTab(page, 'Board').click();
   await card.getByRole('button', { name: 'Needs you (14)' }).click();
   await expect(card.getByRole('list', { name: 'What needs you' })).toHaveCount(0);
   await page.reload();
@@ -278,7 +278,7 @@ test('the simple dashboard lists the Needs-you tab too', async ({ page }) => {
   await base(page, { mode: 'simple', tutorials: false });
   await mockNeedsYou(page, []);
   await page.goto('/agents/#needs-you');
-  await expect(page.getByRole('tab', { name: /Needs you/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(agentsTab(page, /Needs you/)).toHaveAttribute('aria-current', 'page');
   await expect(page.getByText('Nothing waits for you.')).toBeVisible();
 });
 

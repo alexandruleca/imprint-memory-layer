@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { WELCOME } from '../src/lib/tours';
 import { base } from './ui-fixtures';
 
 // Tutorials (ADR 0183): the welcome on a new installation, then each page's
@@ -16,14 +17,14 @@ test('a new installation is welcomed, chooses its dashboard and is shown around'
 
   // The choice applies as it is made: the pages behind the card change.
   await card(page).getByRole('button', { name: /^Advanced/ }).click();
-  await expect(page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Graph' })).toHaveCount(1);
+  await expect(page.getByRole('navigation', { name: 'Imprint pages' }).getByRole('link', { name: 'Graph' })).toHaveCount(1);
   await card(page).getByRole('button', { name: /^Simple/ }).click();
-  await expect(page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Graph' })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Imprint pages' }).getByRole('link', { name: 'Graph' })).toHaveCount(0);
   expect(writes.map(write => write.value)).toEqual(['advanced', 'simple']);
 
   await card(page).getByRole('button', { name: 'Next' }).click();
   await expect(card(page).getByRole('heading', { name: 'Your pages' })).toBeVisible();
-  await expect(card(page)).toContainText('Home shows what is in your memory');
+  await expect(card(page)).toContainText('The logo is Home, which shows what is in your memory');
   await expect(card(page)).toContainText('2 of 4');
   await card(page).getByRole('button', { name: 'Next' }).click();
   await expect(card(page).getByRole('heading', { name: 'Simple or advanced' })).toBeVisible();
@@ -34,7 +35,7 @@ test('a new installation is welcomed, chooses its dashboard and is shown around'
   await expect(card(page).getByRole('heading', { name: 'A short tutorial on every page' })).toBeVisible();
   await card(page).getByRole('button', { name: 'Done' }).click();
   await expect(card(page)).toHaveCount(0);
-  expect(await seen(page)).toContain('welcome');
+  expect(await seen(page)).toContain(WELCOME.id);
 
   await page.reload();
   await expect(page.getByRole('button', { name: 'Help and tutorials' })).toBeVisible();
@@ -64,7 +65,7 @@ test('Escape and Skip end a tutorial, and nothing else starts until the next pag
   await expect(card(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(card(page)).toHaveCount(0);
-  expect(await seen(page)).toEqual(['welcome']);
+  expect(await seen(page)).toEqual([WELCOME.id]);
   await page.waitForTimeout(800);
   await expect(card(page)).toHaveCount(0);
 });

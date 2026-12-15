@@ -90,7 +90,7 @@ test('a meeting is recorded only with consent, keeps recording across pages, and
   await expect(indicator).toContainText(/Recording 00:\d\d/, media);
   await expect(page.getByRole('button', { name: 'Stop and transcribe' })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Search', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Imprint' }).click();
   await expect(page).toHaveURL(/\/search\/?$/);
   // The clock moving on another page shows the recording went on there.
   await expect(indicator).toContainText(/Recording 00:(?!00)\d\d/, media);

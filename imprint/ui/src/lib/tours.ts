@@ -23,7 +23,8 @@ export type Tour = {
 };
 
 export const WELCOME: Tour = {
-  id: "welcome",
+  // "welcome" pointed at the sidebar, which the rows at the top replaced (ADR 0441).
+  id: "welcome-2",
   steps: [
     {
       title: "Welcome to Istaryo",
@@ -31,15 +32,15 @@ export const WELCOME: Tour = {
       choice: "mode",
     },
     {
-      target: "sidebar",
+      target: "areas",
       title: "Your pages",
-      body: "Every page is one click away here. Home shows what is in your memory; Imprint holds it, Echo answers from it, Forge runs your agents' Tasks, Mesh shares with your devices and Core is this device's settings.",
+      body: "The logo is Home, which shows what is in your memory. Imprint holds it, Forge has your agents and their tasks, and Artifacts what they made for you. The row below lists the pages of the one that is open. Echo answers your questions, and the gear has the settings and your devices.",
       only: "simple",
     },
     {
-      target: "sidebar",
+      target: "areas",
       title: "Your pages",
-      body: "Home comes first. The rest sit under Istaryo's five umbrellas: Imprint (memory), Echo (assistant), Forge (agents), Mesh (sharing) and Core (this device). A heading folds its group away.",
+      body: "The logo is Home. Imprint is the memory, Forge the agents and the Board, Artifacts what they published; a tab reopens the page you last used there, and the row below lists its pages. The Echo button asks the assistant, and the gear opens settings, sync, the queue and commands.",
       only: "advanced",
     },
     {
@@ -199,7 +200,7 @@ export const TOURS: Tour[] = [
     steps: [
       { target: "page-header", only: "simple", title: "Devices",
         body: "Connect another computer so both hold the same memory." },
-      { target: "page-header", only: "advanced", title: "Sync",
+      { target: "page-header", only: "advanced", title: "Devices and sync",
         body: "Share a workspace with another device. Sessions are end-to-end encrypted, through the public relay or your own." },
       { target: "devices-tabs", only: "simple", title: "Paired devices, and connecting one",
         body: "Paired devices lists the computers that stay in step by themselves. Connect a device pairs a new one: one computer shows a code, the other enters it." },
@@ -268,15 +269,15 @@ export const TOURS: Tour[] = [
     ],
   },
   {
-    id: "/agents-5", page: "/agents",
+    id: "/agents-6", page: "/agents",
     steps: [
-      { target: "page-header", only: "simple", title: "Tasks",
+      { target: "page-header", only: "simple", title: "Your agents and their tasks",
         body: "The work your AI agents share: what each is doing now, what is ready for them, and what waits for you." },
-      { target: "page-header", only: "advanced", title: "Agents",
+      { target: "page-header", only: "advanced", title: "Your agents",
         body: "Your AI agents: what each is doing right now, the Board of Tasks they share, and every session they ran." },
-      { target: "agents-tabs", only: "simple", title: "Live, Needs you, Board and Features",
+      { target: "pages-row", only: "simple", title: "Live, Needs you, Board and Features",
         body: "Live shows what each agent on this computer is doing and on which Task. Needs you lists everything waiting on you. Board holds the Tasks: what is ready, who works on what, and what is stuck. Features shows each piece of work and how far it is." },
-      { target: "agents-tabs", only: "advanced", title: "Live, Needs you, Board, Features and History",
+      { target: "pages-row", only: "advanced", title: "Live, Needs you, Board, Features and History",
         body: "Live shows what each agent is doing, its Task and its tokens. Needs you lists everything waiting on you, filtered and paged. Board holds the workspace's Tasks, and Features groups them by piece of work. History lists every session, with what it called and spent." },
       { target: "live-summary", optional: true, title: "Who needs you",
         body: "Agents waiting for you come first, then those at work. Click a count to see only those agents, and switch between cards and a list. Nothing here asks a model: it reads each agent's own transcript." },

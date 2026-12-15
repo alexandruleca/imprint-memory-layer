@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { onAsked } from "@/lib/ask-echo";
 import { useUiMode } from "@/lib/ui-mode";
 import Link from "next/link";
 import { ArrowDown, AudioLines, CircleAlert, Info, PanelLeft } from "lucide-react";
@@ -116,6 +117,8 @@ export default function ChatPage() {
   // Bumped whenever another chat is shown, so late responses for the
   // previous one are dropped.
   const view = useRef(0);
+  // The chat to reopen was settled on: the last one, or a new one for a question.
+  const reopened = useRef(false);
 
   function refreshSessions() {
     void chatsRef.current.refresh();
@@ -171,9 +174,18 @@ export default function ChatPage() {
     getChatStatus().then(setStatus).catch(() => {});
   }, []);
 
+  // A question from the top row's Echo menu starts a chat of its own, in place
+  // of the one that would be reopened.
+  useEffect(() => onAsked((question) => {
+    reopened.current = true;
+    startNew();
+    void ask(question, null);
+    // These only touch refs and state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
+
   // Once the list is known, reopen the chat this browser was last in, else
   // the latest one; with no chats yet, the page starts as a new chat.
-  const reopened = useRef(false);
   useEffect(() => {
     if (reopened.current || !sessions) return;
     reopened.current = true;
@@ -237,11 +249,16 @@ export default function ChatPage() {
     const question = waitingQuestion(turns[turns.length - 1]);
     if (streaming && question?.allowOther) { await answer(question.id, text).catch(() => {}); return; }
     if (streaming) return;
+    await ask(text, activeId);
+  }
+
+  /** Ask in a chat, or in a new one when none is given. */
+  async function ask(text: string, chatId: string | null) {
     const current = view.current;
     setStreaming(true);
     setAtBottom(true);
     setTurns((prev) => [...prev, { role: "user", text }, pendingReply()]);
-    let id = activeId;
+    let id = chatId;
     try {
       if (!id) {
         const session = await createChatSession();

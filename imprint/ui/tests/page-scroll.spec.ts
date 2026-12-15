@@ -6,7 +6,8 @@ import { test, expect, type Page } from '@playwright/test';
 // <main> stays put and the list and the details scroll on their own between
 // the same edges. Narrower, <main> scrolls the page around a capped list. The
 // only other scrollers are deliberate fixed-size panels, such as a job's
-// output. Each page gets enough data here to overflow.
+// output, and the row of pages at the top, which scrolls sideways where it
+// does not fit (navigation.spec.ts). Each page gets enough data here to overflow.
 
 const now = Date.now() / 1000;
 const job = (i: number, status: string) => ({
@@ -31,13 +32,13 @@ async function mockApi(page: Page) {
   await page.route('**/api/stream', route => route.fulfill({ status: 204 }));
 }
 
-/** Every element that scrolls right now, the document included. */
+/** Every element that scrolls right now, the document included and the row of pages left out. */
 function scrollers(page: Page) {
   return page.evaluate(() => {
     const found: string[] = [];
     const doc = document.scrollingElement!;
     if (doc.scrollHeight > doc.clientHeight + 1 || doc.scrollWidth > window.innerWidth) found.push('document');
-    for (const el of document.body.querySelectorAll('*')) {
+    for (const el of document.body.querySelectorAll('*:not(nav[data-tour="pages-row"])')) {
       const style = getComputedStyle(el);
       const y = /auto|scroll/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1;
       const x = /auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1;

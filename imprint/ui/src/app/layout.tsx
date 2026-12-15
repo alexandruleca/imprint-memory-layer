@@ -33,6 +33,11 @@ const THEME_SCRIPT = `(function(){function a(){try{var c=localStorage.getItem("i
 // such as a tab (#board), stays exactly as written.
 const DASHBOARD_SCRIPT = `(function(){try{var h=location.hash.slice(1).split("&"),f=h.filter(function(p){return p.indexOf("dashboard=")===0})[0];if(f===undefined)return;window.__imprintDashboard=new URLSearchParams(f).get("dashboard")||"";var r=h.filter(function(p){return p!==f}).join("&");history.replaceState(history.state,"",location.pathname+location.search+(r?"#"+r:""))}catch(e){}})()`;
 
+// Marks the desktop app's Agents window (ADR 0232) while the HTML is parsed:
+// the prerendered page has the dashboard's navigation, which globals.css then
+// hides until React has left it out.
+const WINDOW_SCRIPT = `(function(){try{if(new URLSearchParams(location.search).get("window")==="agents")document.documentElement.dataset.window="agents"}catch(e){}})()`;
+
 export const metadata: Metadata = {
   title: "Istaryo",
   description: "AI memory dashboard",
@@ -48,6 +53,7 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: DASHBOARD_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: WINDOW_SCRIPT }} />
       </head>
       <body className="h-full bg-background text-foreground flex">
         <TooltipProvider>

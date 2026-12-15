@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { base } from './ui-fixtures';
+import { agentsTab, base } from './ui-fixtures';
 
 // Mend for the person (ADRs 0314, 0315): "Mend this task" on a card's menu and in
 // the drawer, the Agents page's Mend tab with this device's Mend log, and
@@ -146,7 +146,7 @@ for (const width of [1280, 390]) {
     let release!: () => void;
     const { asked } = await mockMend(page, { older: new Promise<void>(done => { release = done; }) });
     await page.goto('/agents/#mend');
-    await expect(page.getByRole('tab', { name: 'Mend' })).toHaveAttribute('aria-selected', 'true');
+    await expect(agentsTab(page, 'Mend')).toHaveAttribute('aria-current', 'page');
     await expect(page.getByText('on northrend · 25 entries')).toBeVisible();
     const items = page.getByRole('list', { name: 'Mend log' }).locator(':scope > li');
     await expect(items).toHaveCount(20);
@@ -222,8 +222,8 @@ for (const width of [1280, 390]) {
     await noSidewaysScroll(page);
 
     await digest.getByRole('button', { name: 'Open the Mend log' }).click();
-    await expect(page.getByRole('tab', { name: 'Mend' })).toHaveAttribute('aria-selected', 'true');
-    await page.getByRole('tab', { name: /Needs you/ }).click();
+    await expect(agentsTab(page, 'Mend')).toHaveAttribute('aria-current', 'page');
+    await agentsTab(page, /Needs you/).click();
     await list.getByRole('button', { name: 'Dismiss: Mend digest for Tue 1 Dec' }).click();
     await expect(digest).toHaveCount(0);
     await expect.poll(() => asked.some(a => a.method === 'POST' && a.path === '/api/tasks/needs-you/dismiss')).toBe(true);
@@ -234,7 +234,7 @@ test('the simple dashboard has no Mend tab, and its digest stays in Needs you', 
   await base(page, { mode: 'simple', tutorials: false });
   await mockMend(page);
   await page.goto('/agents/#needs-you');
-  await expect(page.getByRole('tab', { name: 'Mend' })).toHaveCount(0);
+  await expect(agentsTab(page, 'Mend')).toHaveCount(0);
   const digest = page.getByRole('list', { name: 'What needs you' }).locator('li[data-entry="mend-digest:dev1:2026-12-01"]');
   await expect(digest).toContainText('Blocker links outlive squash merges');
   await expect(digest.getByRole('button', { name: 'Open the Mend log' })).toHaveCount(0);

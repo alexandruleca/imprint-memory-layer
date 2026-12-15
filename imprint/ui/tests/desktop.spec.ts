@@ -5,7 +5,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/version', route => route.fulfill({ json: { version: 'test' } }));
 });
 
-test('desktop sidebar distinguishes hiding the window from quitting Istaryo', async ({ page }) => {
+test("the desktop window's close button hides it, and the gear's Quit stops Istaryo", async ({ page }) => {
   await page.addInitScript(() => {
     const calls: string[] = [];
     Object.assign(window, { desktopCalls: calls, electronAPI: {
@@ -19,16 +19,19 @@ test('desktop sidebar distinguishes hiding the window from quitting Istaryo', as
   await page.goto('/search/');
   await page.getByRole('button', { name: 'Hide window (keep Istaryo running)' }).click();
   expect(await page.evaluate(() => Reflect.get(window, 'desktopCalls'))).toEqual(['hide']);
-  const quit = page.getByRole('button', { name: 'Quit Istaryo', exact: true });
-  await quit.hover();
-  await expect(page.getByText('Quit Istaryo and stop its background service')).toBeVisible();
+  await page.getByRole('button', { name: 'Settings and system' }).click();
+  const quit = page.getByRole('menuitem', { name: 'Quit Istaryo', exact: true });
+  await expect(quit).toContainText('And stop its background service');
   await quit.click();
   expect(await page.evaluate(() => Reflect.get(window, 'desktopCalls'))).toEqual(['hide', 'quit']);
 });
 
 test('browser dashboard has no desktop quit controls', async ({ page }) => {
   await page.goto('/search/');
-  await expect(page.getByRole('button', { name: 'Quit Istaryo', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Settings and system' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Settings' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Quit Istaryo' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Hide window (keep Istaryo running)' })).toHaveCount(0);
 });
 
@@ -51,13 +54,13 @@ test('desktop drag handles stand down while an overlay is open', async ({ page }
   await page.route('**/api/graph?**', route => route.fulfill({ json: {
     scope: 'root', center: '', edges: [], nodes: [{ id: 'proj:a', kind: 'project', label: 'a', count: 1, color: '#4ecdc4' }],
   } }));
-  // The top bar's empty space and the sidebar header (logo and traffic lights).
-  const handles = () => page.evaluate(() => ['header > div:first-child', 'aside > div:first-child']
-    .map(s => getComputedStyle(document.querySelector(s)!).getPropertyValue('app-region')));
+  // The empty space of the top row and of the row of pages below it.
+  const handles = () => page.evaluate(() => [...document.querySelectorAll('[data-drag-handle]')]
+    .map(el => getComputedStyle(el).getPropertyValue('app-region')));
   // app-region is inherited: nothing outside the handles may compute `drag`.
   const strayDrag = () => page.evaluate(() => [...document.querySelectorAll('*')]
     .filter(el => getComputedStyle(el).getPropertyValue('app-region') === 'drag')
-    .filter(el => !el.matches('header > div:first-child') && !el.closest('aside > div:first-child'))
+    .filter(el => !el.matches('[data-drag-handle]'))
     .map(el => el.outerHTML.slice(0, 80)));
   const standsDown = async (overlay: ReturnType<typeof page.getByRole>) => {
     await expect(overlay).toBeVisible();

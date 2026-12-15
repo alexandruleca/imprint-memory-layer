@@ -9,7 +9,7 @@ import { slack } from './slack';
 // marked optional points at a control the page always shows.
 
 const card = (page: Page) => page.locator('[data-tour-card]');
-const welcomed = (page: Page, seen: string[] = ['welcome']) =>
+const welcomed = (page: Page, seen: string[] = [WELCOME.id]) =>
   page.addInitScript((ids) => { if (!localStorage.getItem('imprint.tours.seen')) localStorage.setItem('imprint.tours.seen', JSON.stringify(ids)); }, seen);
 
 test('every page of the dashboard has a tutorial, and no tutorial is for a page that does not exist', () => {
@@ -112,7 +112,7 @@ test("a page's tutorial starts on the first visit, steps through its controls an
   await expect(card(page).getByRole('heading', { name: 'Upcoming' })).toBeVisible();
   await card(page).getByRole('button', { name: 'Done' }).click();
   await expect(card(page)).toHaveCount(0);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('imprint.tours.seen')!))).toEqual(['welcome', '/reminders']);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('imprint.tours.seen')!))).toEqual([WELCOME.id, '/reminders']);
 
   await page.reload();
   await expect(page.getByRole('button', { name: 'New' })).toBeVisible();
@@ -138,12 +138,12 @@ test('moving to another page ends a tutorial without marking it seen, and the ne
   await welcomed(page);
   await page.goto('/search/');
   await expect(card(page).getByRole('heading', { name: 'Search your memory' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Chat' }).click();
-  await expect(card(page).getByRole('heading', { name: 'Ask about anything you added' })).toBeVisible();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('imprint.tours.seen')!))).toEqual(['welcome']);
+  await page.getByRole('navigation', { name: 'Imprint pages' }).getByRole('link', { name: 'Library' }).click();
+  await expect(card(page).getByRole('heading', { name: 'Library' })).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('imprint.tours.seen')!))).toEqual([WELCOME.id]);
   // Skipped here, the search tutorial still waits for the next visit there.
   await card(page).getByRole('button', { name: 'Skip', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Search' }).click();
+  await page.getByRole('navigation', { name: 'Imprint pages' }).getByRole('link', { name: 'Search' }).click();
   await expect(card(page).getByRole('heading', { name: 'Search your memory' })).toBeVisible();
 });
 
