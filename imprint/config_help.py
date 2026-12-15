@@ -569,6 +569,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Whether this device exchanges meeting recordings with paired devices: the audio, the details and the transcript, end-to-end encrypted like the rest of sync. Both devices must turn it on, since recordings hold other people's voices. Once on, finished recordings travel by themselves; the audio goes in 1 MiB pieces, so an interrupted transfer resumes. A recording deleted on one device, or its audio deleted, is deleted on the other too. The transcript's memories sync either way, like any memories. Recordings larger than audio.max_file_size_mb are not received.",
         "example": "true on your laptop and your desktop: record a call on the laptop, listen to it or transcribe it again on the desktop.",
     },
+    "sync.notes": {
+        "help": "Whether this device exchanges your Notes with paired devices: the exact words, secrets in them included, with their versions and the Trash, end-to-end encrypted like the rest of sync, so the relay cannot read them. On by default; both devices must have it on. A Note edited on two devices before they synced keeps the words edited last, and the others stay as a version. One deleted for good is deleted on the other device too. Off, the device keeps the Notes it has and neither sends nor receives any; what search holds of each Note, with its secrets hidden, syncs either way, like any memories.",
+        "example": "false on a shared or work computer that should find what your Notes say but not hold them.",
+    },
     "sync.reembed_received": {
         "help": "Memories synced between the default MLX and llama.cpp runtimes are searchable as soon as they arrive. During upkeep this device embeds them again with its own runtime. Turn this off to keep using the received vectors. Search rankings may differ until this device replaces them.",
         "example": "Turn this off on a busy laptop and back on later to let upkeep catch up.",

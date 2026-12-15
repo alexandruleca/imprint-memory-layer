@@ -95,7 +95,7 @@ const relayNever = ['The code’s secret', 'Device names, users, fingerprints', 
 const faqs = [
   {
     q: 'What exactly is transferred?',
-    a: 'A one-time sync sends one workspace’s memories (including metadata and vectors), facts and saved sources. Paired devices can also sync that workspace’s Board and Artifacts. Even if the workspace is empty, pairing can send device-wide core memories (including personal preferences), skills and personas. Meeting audio syncs only if both devices enable recording sync. Indexed transcripts sync like other memories.',
+    a: 'A one-time sync sends one workspace’s memories (including metadata and vectors), facts and saved sources. Paired devices can also sync that workspace’s Board and Artifacts, and the Notes you wrote in it, word for word, unless you turn off `sync.notes`. Even if the workspace is empty, pairing can send device-wide core memories (including personal preferences), skills and personas. Meeting audio syncs only if both devices enable recording sync. Indexed transcripts sync like other memories.',
   },
   {
     q: 'Do both machines need the same embedding model?',
@@ -133,7 +133,7 @@ const faqs = [
           </h1>
           <p class="lede max-w-xl">
             To give a teammate a copy of one workspace, leave automatic sync off.
-            Pairing can also send your personal preferences, skills and personas, plus recordings if both devices enable recording sync.
+            Pairing can also send your Notes, personal preferences, skills and personas, plus recordings if both devices enable recording sync.
             You choose the device and direction.
             Both kinds of sync are end-to-end encrypted.
           </p>
@@ -284,7 +284,7 @@ istaryo sync f5b9c62d-CYHSeQEC --workspace from-alice</code></pre>
           <div class="eyebrow"><Icon name="laptop" size={14} /> Automatic sync</div>
           <h2 class="h2">Pair only devices you trust.</h2>
           <p class="lede">
-            Paired devices can sync the workspace’s Board and Artifacts as well as device-wide core memories, skills and personas.
+            Paired devices can sync the workspace’s Board, Artifacts and Notes as well as device-wide core memories, skills and personas.
             Recordings travel too if both devices enable recording sync.
             Turn on automatic sync on both devices or add <code class="cmd">--remember</code> to both commands.
             With the dashboard or <code class="cmd">istaryo sync watch</code> running on both, they sync about once a minute in the direction you approved.

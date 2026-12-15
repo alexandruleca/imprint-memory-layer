@@ -142,6 +142,22 @@ class StoreTests(Fixture):
         latest = notes.versions(note['id'])[0]
         self.assertEqual((latest['body'], latest['reason']), ('The second text of the note.', 'restored'))
 
+    def test_a_title_brought_back_keeps_who_wrote_it(self):
+        note = notes.create(TEXT)
+        with notes._db('default') as conn:
+            conn.execute("UPDATE notes SET title='Kitchen sink', titled_by='model'")
+        with patch.object(notes, 'SITTING_SECONDS', 0):
+            note = notes.update(note['id'], revision=1, title='Plumber', body=TEXT + ' Bring tape.')
+        self.assertEqual(note['titled_by'], 'person')
+        back = notes.restore_version(note['id'], notes.versions(note['id'])[0]['number'], revision=note['revision'])
+        self.assertEqual((back['title'], back['titled_by']), ('Kitchen sink', 'model'))
+
+    def test_a_search_finds_words_typed_without_their_accents(self):
+        note = notes.create('Du mașina la service în Brașov.')
+        for query in ('masina', 'MAȘINA', 'in brasov', 'mașina'):
+            with self.subTest(query=query):
+                self.assertEqual([n['id'] for n in notes.list_notes(query=query)['notes']], [note['id']])
+        self.assertEqual(notes.list_notes(query='masinile')['notes'], [])
 
     def test_the_oldest_version_brought_back_outlives_the_next_save(self):
         note = notes.create('The very first text.')
@@ -314,7 +330,7 @@ class SearchableCopyTests(Fixture):
         notes.trash(note['id'])
         notes.trash(recent['id'])
         with notes._db('default') as conn:
-            conn.execute('UPDATE notes SET trashed_at=? WHERE id=?', (time.time() - 30 * 86400 - 60, note['id']))
+            conn.execute('UPDATE notes SET trashed_here=? WHERE id=?', (time.time() - 30 * 86400 - 60, note['id']))
         self.keep(after=0)
         with self.assertRaises(notes.NotFound):
             notes.get(note['id'])
@@ -814,6 +830,27 @@ class ProjectTests(Fixture):
             notes.pick_project(note['id'], 'echo-ui')
         after = notes.get(note['id'])
         self.assertEqual((after['project'], after['picked']), ('notes', False))
+
+    def test_a_decision_whose_move_fails_is_taken_back(self):
+        """The Note is looked at again, or asks again, as if nothing had been decided."""
+        fails = patch.object(projects, 'assign', side_effect=RuntimeError('database is locked'))
+        fresh = notes.create(TEXT)
+        with fails, self.assertRaises(RuntimeError):
+            notes.pick_project(fresh['id'], 'echo-ui')
+        self.assertEqual(organize.proposal('default', 'notes', notes.source_of(fresh['id']))['status'], 'none')
+        weak = notes.create(self.WEAK)
+        self.keep()
+        before = notes.get(weak['id'])
+        self.assertEqual(before['move']['state'], 'suggested')
+        held = organize.proposal('default', 'notes', notes.source_of(weak['id']))
+        for decide in (lambda: notes.decide_move(weak['id'], True), lambda: notes.pick_project(weak['id'], 'echo-ui')):
+            with fails, self.assertRaises(RuntimeError):
+                decide()
+            after = notes.get(weak['id'])
+            self.assertEqual((after['move'], after['project'], after['picked']), (before['move'], 'notes', False))
+        # Stamped later than the decision, so a paired device takes it back too.
+        self.assertGreater(organize.proposal('default', 'notes', notes.source_of(weak['id']))['updated_at'], held['updated_at'])
+        self.assertEqual(notes.decide_move(weak['id'], True)['project'], before['move']['project'])
 
     def test_a_pick_reopened_on_the_organize_page_is_a_suggestion_again(self):
         note = notes.create(self.WEAK)

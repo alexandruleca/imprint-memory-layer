@@ -23,7 +23,7 @@ class DatasetTests(unittest.TestCase):
         self.assertTrue(ok({'kind': 'meta', 'vectors': True, 'datasets': {'memories': 3, 'facts': 2}}, False))
         # An older sender lists every dataset it knows, those it sends none of at 0.
         self.assertTrue(ok({'kind': 'meta', 'vectors': True, 'datasets': {'memories': 1, 'core': 0}}, False))
-        for dataset in ('core', 'registry', 'tasks', 'placements', 'organize', 'backlog', 'recordings', 'artifacts'):
+        for dataset in ('core', 'registry', 'tasks', 'placements', 'organize', 'backlog', 'recordings', 'artifacts', 'notes'):
             with self.subTest(dataset=dataset):
                 self.assertFalse(ok({'kind': 'meta', 'vectors': True, 'datasets': {dataset: 1}}, False))
                 self.assertFalse(ok({'kind': 'batch', 'dataset': dataset, 'records': [{}]}, True))
@@ -51,7 +51,7 @@ class DatasetTests(unittest.TestCase):
                 patch('imprint.artifacts.sync.enabled', return_value=False):
             taken = sync_delta.paired_datasets()
         self.assertEqual(taken, frozenset(('memories', 'facts', 'core', 'placements', 'organize', 'backlog',
-                                           'registry', 'tasks')))
+                                           'registry', 'tasks', 'notes')))
         with patch('imprint.recording_sync.enabled', return_value=True):
             self.assertIn('recordings', sync_delta.paired_datasets())
         with patch('imprint.artifacts.sync.enabled', return_value=True):

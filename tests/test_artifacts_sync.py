@@ -173,7 +173,7 @@ class ArtifactsSyncTests(unittest.TestCase):
         self.assertEqual(len(sent[1]), 4)  # two events and two files
         # An older release reads only the datasets it knows from this device's manifest.
         mine = sync_delta.encode({'memories': {}, 'artifacts': artifact_sync.manifest('default')})
-        with patch.object(sync_delta, 'DATASETS', sync_delta.DATASETS[:-1]):
+        with patch.object(sync_delta, 'DATASETS', tuple(name for name in sync_delta.DATASETS if name != 'artifacts')):
             self.assertNotIn('artifacts', sync_delta.decode(mine))
 
     def test_the_manifest_lists_events_and_the_bytes_held_of_each_file_a_kept_version_needs(self):
