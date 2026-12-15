@@ -27,10 +27,11 @@ It is marked `personal` on the `Tool` registry beside the schedule tools, so bot
 
 - **Create only.** Its parameters are the text and the title. It takes no id, so it cannot reach a Note that exists, and no other chat tool writes to one. Every write to memory or facts stays refused in voice.
 - **The title is settled at once.** The model gives a title with the text, the person's own if they named one, and the tool's result repeats it for Echo to say. The Note keeps it: the keeper writes titles only for Notes without one. It is recorded as the model's, not the person's.
-- **The words are the person's.** The tool asks for everything they said to write, in their language, without the request itself and with nothing added.
-- **Once per reply.** The same `take_note` call again in one reply is the model repeating itself: it does not run, and counts as no progress, so research ends. The reminder, scheduled job and scheduled question tools follow the same rule. ADR 0160 let every write run again; in trials the local model made one `set_reminder` call 44 and 45 times in a reply, which as notes would be 45 copies. A timer may still be set twice.
+- **The words are the person's.** The tool asks for everything they said to write, in their language, without the request itself and with nothing added. The model has to write the text out again to save it, so this is for short notes: the tool's description sends anything over about 3,000 characters to the Notes page. A message that was condensed because it did not fit the model's context is refused, since the model never saw its words.
+- **Once per reply.** The same `take_note` call again in one reply is the model repeating itself: it does not run, and counts as no progress, so research ends. The reminder, scheduled job and scheduled question tools follow the same rule. ADR 0160 let every write run again; in trials the local model made one `set_reminder` call 44 and 45 times in a reply, which as notes would be 45 copies. A timer may still be set twice. A call that broke down, as on a locked database, may be tried again.
+- **A failure is not called a success.** A write that failed is no progress either, and the answer written after research is told what was not done. It used to see only what had worked.
 - **A note, a memory and a reminder are told apart** in the instructions: a note when the person asks to write something down, `store` for a fact to remember, a reminder only when they ask to be alerted. In voice, which cannot store memories, they tell Echo to say so and offer a note.
-- **Otherwise it is a Note like any other:** in the conversation's workspace, marked as made by Echo, redacted in its searchable copy, and looked at by Organize for its project.
+- **Otherwise it is a Note like any other:** in the conversation's workspace, recorded as made by Echo, redacted in its searchable copy, and looked at by Organize for its project.
 
 ## Rejected alternatives
 
@@ -42,11 +43,12 @@ It is marked `personal` on the `Tool` registry beside the schedule tools, so bot
 ## Consequences
 
 - What Echo mishears is saved as heard, becomes searchable and syncs, until the person corrects or deletes it. Echo hears English best.
-- Text that Chat or Echo reads while answering could try to make the model take a note. The worst it gets is an extra Note, marked as made by Echo; it cannot read, change or delete one this way.
+- Hands-free, Echo takes a pause of 0.6 seconds for the end of what was said, and nothing it hears is longer than about 30 seconds. A note told with a pause in it is saved without its second half, which becomes a question of its own. Holding the button to talk avoids the pause, not the 30 seconds. Dictation (Task T-y3m6z) is where longer text belongs.
+- Text that Chat or Echo reads while answering could try to make the model take a note. It can then add Notes, each different one a new one; it cannot read, change or delete one this way. The Note records that Echo made it, but neither the Notes page nor the searchable copy says so yet, so an agent takes it for the person's own (Task T-arrw6).
 - Whatever can reach Chat on this device can add a Note. Reading and changing Notes still need the dashboard's secret.
 - The local model still takes "remember that …" for a reminder (see *Validation*). The instructions did not cure that, and the same happened before this decision.
 - The small voice model route calls no tools, so it cannot take a note.
-- A question scheduled by voice can take a note when it runs, as it can set a reminder.
+- A question scheduled by voice can take a note when it runs, as it can set a reminder. The note goes to the workspace active at that moment, where the answer goes too.
 
 ## Invalidation conditions
 
@@ -56,7 +58,7 @@ It is marked `personal` on the `Tool` registry beside the schedule tools, so bot
 
 ## Validation
 
-- `tests/test_echo_notes.py` runs `take_note` through the chat loop with a scripted model: the Note's text, title, maker and workspace, the same call made twice, voice's refusal of every other write to memory, and the Note's place in Organize. The chat, schedule, voice and Notes suites pass beside it on Linux.
+- `tests/test_echo_notes.py` runs `take_note` through the chat loop with a scripted model: the Note's text, title, maker and workspace, the same call made twice, a save that fails once and one that always fails, a message too long to reach the model whole, voice's refusal of every other write to memory, and the Note's place in Organize. The chat, schedule, voice and Notes suites pass beside it on Linux.
 - The real local model, Qwen3.5-4B Q4_K_M on the CPU under WSL, with typed requests, an empty store and test embeddings, on 2026-12-15 and 2026-12-16:
   - It took a note in each of 9 finished tries, 7 by voice (2 of them in Romanian) and 2 in Chat, with the person's words, and said the title back. It wrote "1.2 bar" once for "one point two bar", and titled a note the person called Garage "Garage: measure the door".
   - After the first one Echo promised a reminder it had not set. The tool's result now says that the note does nothing else, and the promise did not return in the same request.

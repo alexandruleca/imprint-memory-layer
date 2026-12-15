@@ -22,11 +22,18 @@ The page is being built: until then Notes are reached through the [API](api.md#n
 ## Asking Echo
 
 Say "take a note" to [Echo](live-voice.md), or write it in Chat, followed by what to write down.
-Echo saves your words as a new Note and says its title back; the Note shows that Echo made it.
+Echo saves your words as a new Note and says its title back.
 It goes to the workspace of the conversation, and is filed and searchable like any other.
 
 Echo cannot change or delete a Note, its own included ([ADR 0443](adr/0443-echo-may-take-a-new-note-by-voice-and-nothing-more.md)).
 What it misheard you correct on the page.
+
+Keep it short:
+
+- Hands-free, Echo takes a short pause for the end, and saves what it heard until then. Hold the button to talk when you need to think in between.
+- One turn of speech holds about 30 seconds.
+- In Chat, paste a text longer than about 3,000 characters on the Notes page instead: Echo would have to write it out again.
+
 The [small voice model](live-voice.md) cannot take notes.
 
 ## What others can see

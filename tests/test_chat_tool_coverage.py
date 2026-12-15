@@ -134,7 +134,8 @@ class RepeatedCallTests(unittest.TestCase):
     def test_the_same_reminder_or_note_is_not_made_twice_in_a_reply_but_a_timer_may_be(self):
         # Qwen3.5-4B has made one set_reminder call without a time 45 times in a reply.
         ran = {}
-        for name, args in (("set_reminder", {"message": "call Dan"}), ("take_note", {"text": "x", "title": "y"})):
+        for name, args in (("set_reminder", {"message": "call Dan"}), ("take_note", {"text": "x", "title": "y"}),
+                           ("schedule_job", {"command": "organize", "in": "1h"}), ("schedule_prompt", {"question": "q", "in": "1h"})):
             self.assertEqual(chat._repeated({"name": name, "args": args}, ran), "")
             self.assertTrue(chat._repeated({"name": name, "args": args}, ran).startswith(f"[repeated call] {name}"))
         self.assertEqual(chat._repeated({"name": "set_reminder", "args": {"message": "call Dan", "in": "1h"}}, ran), "")

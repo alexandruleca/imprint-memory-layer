@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 
 
@@ -157,25 +158,39 @@ _NOISE = re.compile(r'^(?:Workspace: .*verify live sources before edits\.|More r
 _PROVENANCE = re.compile(r' \| (?:sha256|recorded on|original path \(reference\)|path status|local path \(verify\)):?[^|\n]*')
 
 
-def notes(messages: list[dict], per_note: int = 700) -> list[Note]:
+def notes(messages: list[dict], per_note: int = 700, *, writes: Collection[str] = ()) -> list[Note]:
     """What this reply's tool results found, after its last user message:
     search hits by memory id, other results whole, empty reads and errors
-    left out. A note several results returned ranks first."""
+    left out. A note several results returned ranks first. The errors of
+    ``writes``, the tools that save or change something, come before all of
+    them: the answer must not say that something was saved when it was not."""
     anchor = max(i for i, message in enumerate(messages) if message['role'] == 'user')
     calls = {call['id']: call.get('function', {}) for message in messages[anchor + 1:]
              for call in message.get('tool_calls') or []}
     found: dict[str, Note] = {}
+    failed: dict[str, Note] = {}
     for message in messages[anchor + 1:]:
         if message['role'] != 'tool':
             continue
         call = calls.get(message.get('tool_call_id'), {})
-        for note in _notes_of(message.get('content', ''), call.get('name', 'tool'), call.get('arguments'), per_note):
+        name, content = call.get('name', 'tool'), message.get('content', '')
+        if name in writes and content.startswith('[tool error]'):
+            note = _not_done(content, name, call.get('arguments'), per_note)
+            failed[note.key] = note
+            continue
+        for note in _notes_of(content, name, call.get('arguments'), per_note):
             if note.key in found:
                 found[note.key].hits += 1
             else:
                 found[note.key] = note
     ranked = sorted(enumerate(found.values()), key=lambda item: (-item[1].hits, item[0]))
-    return [note for _, note in ranked]
+    return [*failed.values(), *(note for _, note in ranked)]
+
+
+def _not_done(text: str, tool: str, args, per_note: int) -> Note:
+    asked = args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False)
+    said = f"Not done. {text.removeprefix('[tool error]').strip()[:per_note]} (asked for: {asked[:200]})"
+    return Note(f'{tool} failed', said, hashlib.sha256(said.encode()).hexdigest()[:16])
 
 
 def _notes_of(text: str, tool: str, args, per_note: int) -> list[Note]:

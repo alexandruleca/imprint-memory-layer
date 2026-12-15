@@ -1,10 +1,11 @@
 """'Echo, take a note' (ADR 0443): Chat and voice write a new Note, and can do
 nothing to one that exists."""
 import json
+import sqlite3
 import unittest
 from unittest.mock import patch
 
-from imprint import chat, config, organize, person_notes as notes
+from imprint import chat, chat_analysis, config, organize, person_notes as notes
 from test_chat_stream import call_chunk, remote_provider, text_chunk
 from test_person_notes import Fixture
 
@@ -52,8 +53,9 @@ class TakeNoteTests(Fixture):
         chat._run_tool('take_note', {'text': WORDS, 'title': 'Third', 'workspace': 'elsewhere'}, 'home', True)
         self.assertEqual(notes.list_notes('home')['total'], 3)
 
-    def test_nothing_is_saved_without_words_or_with_a_title_too_long(self):
-        for text, title in (('  \n', 'Empty'), (WORDS, 'x' * (notes.MAX_TITLE + 1))):
+    def test_nothing_is_saved_without_words_or_without_a_fitting_title(self):
+        # Without a title Echo would say the first line, and the keeper would later write another one.
+        for text, title in (('  \n', 'Empty'), (WORDS, ' '), (WORDS, 'x' * (notes.MAX_TITLE + 1))):
             with self.subTest(title=title[:8]):
                 self.assertTrue(take(text, title).startswith('[tool error]'))
         self.assertEqual(notes.list_notes()['total'], 0)
@@ -90,13 +92,23 @@ class VoiceStaysReadOnlyTests(Fixture):
                                  'Voice mode is read-only. Use the dashboard to make changes.')
 
 
+def condensed(analysis, messages, _tools):
+    """Section analysis on a question too long for the context: the model
+    gets notes on it, and the reply keeps the original."""
+    if not analysis.sources:
+        analysis.sources['chat-source-1'] = messages[-1]['content']
+        messages = [*messages[:-1], {**messages[-1], 'content': 'Lossy notes on a long question.'}]
+    return messages
+    yield
+
+
 class ReplyTests(Fixture):
-    def reply(self, calls=1, **options):
+    def reply(self, calls=1, said=f'Take a note: {WORDS}', **options):
         turns = [[call_chunk(0, 'take_note', json.dumps({'text': WORDS, 'title': 'Cement and the mixer'}), f'call-{n}')]
                  for n in range(calls)]
         client, patches = remote_provider(*turns, [text_chunk('Saved as Cement and the mixer.')])
         with patches[0], patches[1], patches[2]:
-            events = list(chat.stream_reply([], f'Take a note: {WORDS}', **options))
+            events = list(chat.stream_reply([], said, **options))
         return events, client.chat.completions.create.call_args_list
 
     def test_a_spoken_request_becomes_a_note_and_the_model_reads_its_title(self):
@@ -120,6 +132,40 @@ class ReplyTests(Fixture):
         # The answer that follows is written without tools, so no more calls can come.
         self.assertFalse(requests[-1].kwargs.get('tools'))
 
+    def test_a_save_that_broke_down_can_be_tried_again(self):
+        create, tries = notes.create, []
+
+        def locked_once(*args, **options):
+            tries.append(args)
+            if len(tries) == 1:
+                raise sqlite3.OperationalError('database is locked')
+            return create(*args, **options)
+        with patch.object(notes, 'create', locked_once):
+            events, _ = self.reply(calls=2, read_only=True)
+        first, second = [event['result'] for event in events if event['type'] == 'tool_result']
+        self.assertEqual(first, '[tool error] take_note raised: database is locked')
+        self.assertIn('Saved as a new note', second)
+        self.assertEqual(notes.list_notes()['total'], 1)
+
+    def test_a_note_that_never_saved_is_not_called_saved(self):
+        patience = int(chat._cfg('chat.research_no_progress_rounds'))
+        with patch.object(notes, 'create', side_effect=sqlite3.OperationalError('database is locked')):
+            events, requests = self.reply(calls=patience, read_only=True)
+        # Failing again and again is no progress, and the answer that follows is told what was not done.
+        self.assertEqual(len(requests), patience + 1)
+        self.assertFalse(requests[-1].kwargs.get('tools'))
+        told = requests[-1].kwargs['messages'][-1]['content']
+        self.assertIn('take_note failed\nNot done. take_note raised: database is locked', told)
+        self.assertIn(WORDS[:40], told)
+
+    def test_a_text_too_long_to_reach_the_model_whole_is_refused(self):
+        long = ' '.join(f'Line {n} of the minutes.' for n in range(400))
+        with patch.object(chat_analysis.SectionAnalysis, 'prepare', condensed):
+            events, _ = self.reply(said=long)
+        [result] = [event['result'] for event in events if event['type'] == 'tool_result']
+        self.assertTrue(result.startswith('[tool error] Nothing was saved'), result)
+        self.assertEqual(notes.list_notes()['total'], 0)
+
     def test_two_different_notes_in_one_reply_are_both_written(self):
         ran = {}
         for title in ('Cement', 'Mixer'):
@@ -130,6 +176,8 @@ class ReplyTests(Fixture):
         instructions = requests[0].kwargs['messages'][0]['content']
         self.assertIn('write it with take_note; you cannot change or delete one', instructions)
         self.assertIn('Do not attempt to save, change, ingest or delete anything', instructions)
+        self.assertIn('say you cannot store memories here and offer to take a note of it', instructions)
+        self.assertIn('9b. **Notes:** when the user asks to take a note', instructions)
 
 
 if __name__ == '__main__':

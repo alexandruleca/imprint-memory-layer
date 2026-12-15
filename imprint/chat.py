@@ -112,6 +112,9 @@ class Tool(NamedTuple):
     # A write nobody wants twice: the same call again in one reply is the
     # model repeating itself, and is not run (ADR 0443).
     once: bool = False
+    # A write that copies the user's message, word for word: not run when the
+    # message was condensed for the model, which then never saw its words.
+    verbatim: bool = False
 
 
 def _param(kind: str, description: str) -> dict:
@@ -156,6 +159,10 @@ def _tool_search(query: str, workspace: str = "", **filters: Any) -> str:
             + "\n".join(block.split("\n\nMore results may exist")[0].rstrip() for block in extra[:_UNFILTERED_EXTRA]))
 
 
+def _call_key(call: dict) -> str:
+    return call["name"] + json.dumps(call["args"], sort_keys=True, ensure_ascii=False, default=str)
+
+
 def _repeated(call: dict, ran: dict[str, int], extra: dict[str, Tool] | None = None) -> str:
     """A note instead of running a read call, or a write marked ``once``, this
     reply already ran with the same arguments; empty for a new call, another
@@ -166,7 +173,7 @@ def _repeated(call: dict, ran: dict[str, int], extra: dict[str, Tool] | None = N
     once = getattr(tool, "once", False)
     if (tool.writes or getattr(tool, "personal", False)) and not once:
         return ""
-    key = call["name"] + json.dumps(call["args"], sort_keys=True, ensure_ascii=False, default=str)
+    key = _call_key(call)
     if key in ran and once:
         return (f"[repeated call] {call['name']} already ran with these arguments in this reply (call {ran[key]}) and "
                 "was not run again: its result is above. Answer the user, or ask for what is missing.")
@@ -175,6 +182,14 @@ def _repeated(call: dict, ran: dict[str, int], extra: dict[str, Tool] | None = N
                 "its result is above. Change the query or filters, read a result with get_memory, or answer from what you have.")
     ran[key] = len(ran) + 1
     return ""
+
+
+def _once_again(call: dict, ran: dict[str, int], result: str) -> None:
+    """Let a ``once`` call that broke down, as on a locked database, be tried
+    again in this reply. One the tool turned down would only be turned down
+    again."""
+    if result.startswith(f"[tool error] {call['name']} raised: "):
+        ran.pop(_call_key(call), None)
 
 
 def _tool_get_memory(memory_id: str = "", id: str = "", workspace: str = "", start: int = 0,
@@ -435,12 +450,13 @@ TOOLS |= {
 TOOLS["take_note"] = Tool(
     person_notes.tool_take_note,
     "Write a new note on the user's Notes page. Only when the user asks to take a note, note something down or "
-    "write something down for them.",
+    "write something down for them. For more than about 3,000 characters, do not call it: ask them to paste the text "
+    "on the Notes page.",
     {"text": _param("string", "Everything the user said to write, in their own words and language, with punctuation. "
                               "Leave out the request itself; add nothing"),
      "title": _param("string", "What it is about, in the note's language, at most eight words; the user's own title "
                                "if they gave one")},
-    required=("text", "title"), writes=True, personal=True, once=True,
+    required=("text", "title"), writes=True, personal=True, once=True, verbatim=True,
 )
 
 
@@ -580,7 +596,7 @@ TOOL_STRATEGY = """
 6. **Cite sources** — mention project names, file paths, or fact IDs so the user can trace your answers.
 7. **Be concise** — summarize tool results, don't parrot them back. Pull out the key insight.
 8. **Chain tools** across turns when needed. Example: search finds a pattern → file_summary gets context → file_chunks reads the actual code.
-9. If the user asks you to remember or save something ("remember that ..."), use store or kg_add, not a reminder or a note. If they say something is no longer true, use kg_invalidate.
+9. If the user asks you to remember something ("remember that ..."), use store or kg_add, not a reminder or a note. If they say something is no longer true, use kg_invalidate.
 9a. **Reminders, timers and scheduled jobs:** use set_reminder, set_timer, schedule_job or schedule_prompt with times from the current time below, then confirm the time the result states.
 9b. **Notes:** when the user asks to take a note or write something down, use take_note with their words, then say the title the result states. A note is the user's own document; store is for what you and other agents should know. You cannot change or delete a note: that is done on the Notes page.
 10. If no tool is needed, answer directly."""
@@ -1484,7 +1500,7 @@ def stream_reply(
             }[finish_reason]
             yield {'type': 'notice', 'code': 'research_complete', 'title': 'Finishing the answer',
                    'text': explanation + ' Answering with the information gathered so far.'}
-            found = chat_research.notes(messages)
+            found = chat_research.notes(messages, writes={name for name, tool in TOOLS.items() if tool.writes})
             messages = _final_messages(messages, found, explanation, spoken=spoken)
         active_offers = (lambda: None) if finalizing else offered_tools
         try:
@@ -1600,14 +1616,19 @@ def stream_reply(
                 return
             yield {"type": "tool_call", "name": call["name"], "args": call["args"]}
             earlier = ""
+            entry = extra_tools().get(call["name"]) or TOOLS.get(call["name"])
             if budget.remaining() and asking and call["name"] == ASK_USER:
                 result = yield from ask_user(call["args"])
                 if cancelled():
                     return
             elif budget.remaining() and (earlier := _repeated(call, ran, extra_tools())):
                 result = earlier
+            elif budget.remaining() and entry and entry.verbatim and question["content"] in analysis.sources.values():
+                result = ("[tool error] Nothing was saved: the user's message was too long to reach you whole, so you "
+                          "cannot copy it. Ask them to paste it on the Notes page.")
             elif budget.remaining():
                 result = _run_tool(call["name"], call["args"], workspace, read_only, extra_tools())
+                _once_again(call, ran, result)
             else:
                 # Complete the provider protocol for pending calls without
                 # starting more work or mutations after a deadline.
@@ -1616,9 +1637,9 @@ def stream_reply(
                 result = _trim_tool_result(result)
             yield {"type": "tool_result", "name": call["name"], "result": result}
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
-            entry = extra_tools().get(call['name']) or TOOLS.get(call['name'])
-            # An answer from the user is progress, like a write (ADR 0159) that ran.
-            round_results.append((result, bool(entry and entry.writes and not earlier) or call['name'] == ASK_USER))
+            # An answer from the user is progress (ADR 0159), like a write that was made.
+            wrote = bool(entry and entry.writes) and not earlier and not result.startswith('[tool error]')
+            round_results.append((result, wrote or call['name'] == ASK_USER))
         completed_rounds += 1
         budget.observe(round_results)
 

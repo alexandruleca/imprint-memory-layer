@@ -8,7 +8,7 @@ searchable copy, the source ``note/<id>``, replaced after each save and
 redacted like every other memory write (ADR 0060): search, chat, agents and
 the local model read that text, never the Note itself. No MCP tool changes a
 Note. Echo may write a new one when the person asks (``tool_take_note``), and
-can neither read, change nor delete one (ADR 0441).
+can neither read, change nor delete one (ADRs 0441, 0443).
 
 **Project.** A Note has no project of its own. Its copy is written under the
 project ``notes`` and the workspace's placement rules (ADR 0036) say where it
@@ -812,12 +812,14 @@ def tidy(note_id: str, *, revision: int, workspace: str | None = None) -> dict:
 
 # ── Echo ────────────────────────────────────────────────────────
 
-def tool_take_note(text: str, title: str = '', *, workspace: str = '', created_by: str = '') -> str:
+def tool_take_note(text: str, title: str, *, workspace: str = '', created_by: str = '') -> str:
     """The chat tool behind "take a note", in Chat and by voice. It only
     adds a Note: what it returns names the Note, and gives no way to reach it
     again. ``created_by``, voice or chat, makes no difference to a Note."""
     if not text.strip():
         return '[tool error] The note is empty. Ask the user what to write.'
+    if not title.strip():
+        return '[tool error] No note was saved: give it a title that says what it is about.'
     try:
         note = create(text, title, made_by='echo', workspace=workspace or None)
     except NoteError as error:
