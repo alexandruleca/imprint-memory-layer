@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Bot, ChevronRight, RotateCw, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -64,6 +64,8 @@ export default function AgentsPage() {
   const { simple } = useUiMode();
   const tab = useAgentsTab(simple);
   const title = pageName(AGENTS_TABS.find((candidate) => candidate.hash === tab)!, simple);
+  // Each tab opens at its top, as a page does. In a layout effect, so a tab that then scrolls to what its address names still does.
+  useLayoutEffect(() => { document.getElementById("main-content")?.scrollTo(0, 0); }, [tab]);
   return (
     <div className={cn("mx-auto", tab === "board" ? "max-w-none" : tab === "live" ? "max-w-7xl" : "max-w-5xl")}>
       <PageHeader title={title} description={simple ? SIMPLE_DESCRIPTION : DESCRIPTIONS[tab]} />

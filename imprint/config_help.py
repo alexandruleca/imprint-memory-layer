@@ -586,7 +586,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "true: to hear when an agent needs you while you work in another window.",
     },
     "ui.mode": {
-        "help": "Which dashboard this device shows. Simple keeps the everyday pages (Home, Chat, Search, Echo, Recordings, Reminders, Library, About you, Skills, Devices, Settings), a short list of settings and plain words; Advanced shows every page and every setting. It only changes what is shown: both read and write the same memories and settings, every address works in both, and nothing is turned off. The first start after this setting arrived chose it once: advanced for an installation that had already been used, simple for a new one. The switch is also in the top bar.",
+        "help": "Which dashboard this device shows. Simple keeps the everyday pages (Home, Chat, Search, Voice, Recordings, Reminders, Library, About you, Skills, Devices, Settings), a short list of settings and plain words; Advanced shows every page and every setting. It only changes what is shown: both read and write the same memories and settings, every address works in both, and nothing is turned off. The first start after this setting arrived chose it once: advanced for an installation that had already been used, simple for a new one. The switch is also in the top bar.",
         "example": "\"advanced\": to see the queue, agent sessions and every setting while you look into a problem; back to \"simple\" afterwards.",
     },
     "ui.tutorials": {

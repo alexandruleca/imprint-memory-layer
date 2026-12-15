@@ -57,6 +57,8 @@ Its page for talking to Echo is called **Voice** there too, since the Echo butto
 **On a phone** one button at the start of the second row holds the areas, and the open page's siblings scroll beside it: the open one is brought into view, and a fading edge with an arrow says where more follow.
 
 **The desktop app's Agents window** has the top row's controls without Home, the tabs, Echo and the gear, and a second row with the Agents page's tabs alone.
+It keeps that row on every page a link there leads to, so the tabs are the way back.
+In both windows the top row keeps an empty stretch at least 44 px wide to drag the window by, however many notices it shows.
 
 **One table lists the pages** (`imprint/ui/src/lib/pages.ts`), each with its names, its area and its icon, and one line adds a page.
 Every row, menu and list of pages is read from it.
@@ -98,11 +100,11 @@ The measurements are those in *Context*.
 
 ## Validation
 
-- Playwright, Chromium on Linux (WSL), against mocked API answers: the whole dashboard suite, 639 tests passed on 2026-12-15 and 12 that write the website's screenshots skipped.
+- Playwright, Chromium on Linux (WSL), against mocked API answers: the whole dashboard suite, 642 tests passed on 2026-12-16 and 12 that write the website's screenshots skipped.
   `navigation.spec.ts` is new and covers:
-  - every page in one area and each row's links in both dashboards, the page a tab reopens, going back between the Agents page's tabs, and a question from the Echo button;
+  - every page in one area and each row's links in both dashboards, the page a tab reopens, going back between the Agents page's tabs and each opening at its top, the Agents window's way back from another page, and a question from the Echo button;
   - the menus closing on Escape, the marked current page, and the phone's row with its open page in view and its edge arrows;
-  - the top row fitting a 360 px phone, and the desktop window at 800, 1024 and 1280 px, with every notice showing.
+  - the top row fitting a 360 px phone, and the desktop window at 800, 1024, 1280 and 1400 px with a running job, an update and Hey Echo showing, its drag handle on Artifacts included.
 - The Board's columns also start at 440 px from the top at 1440×900 in the built dashboard, read from its screenshot.
 - Screenshots of Home, Search, Board, Artifacts, Chat and Settings at 1440 and 390 px wide, light and dark, were looked at.
 - Not run: the desktop app itself (its window and its drag handles were checked only with its interface replaced by a double in the browser), Windows and macOS browsers, a screen reader, and a touch device.

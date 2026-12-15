@@ -103,6 +103,8 @@ test("a page the simple dashboard does not list is not what its tab reopens", as
   await empty(page);
   await page.addInitScript(() => localStorage.setItem('imprint.nav.last', JSON.stringify({ Imprint: '/graph', Forge: 'nonsense' })));
   await page.goto('/reminders/');
+  // The mode is known, and with it which pages the dashboard lists.
+  await expect(row(page, 'Echo').getByRole('link')).not.toHaveCount(0);
   await main(page).getByRole('link', { name: 'Imprint' }).click();
   await expect(page).toHaveURL(/\/search\/$/);
   await main(page).getByRole('link', { name: 'Forge' }).click();
@@ -251,6 +253,40 @@ test('until the mode is known the row of pages is empty and keeps its place, so 
   expect((await page.locator('main').boundingBox())!.y).toBe(before);
 });
 
+test('every tab opens at its top, and the one already open is no step back', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 360 });
+  await base(page, advanced);
+  await empty(page);
+  await needsYou(page, 10);
+  const scroller = page.locator('#main-content');
+  await page.goto('/agents/#needs-you');
+  await expect(page.getByRole('heading', { name: 'Needs you', level: 1 })).toBeVisible();
+  await expect.poll(() => scroller.evaluate(el => { el.scrollTo(0, 400); return el.scrollTop; })).toBeGreaterThan(200);
+  await agentsTab(page, 'Board').click();
+  await expect(page.getByRole('heading', { name: 'Board', level: 1 })).toBeInViewport();
+  expect(await scroller.evaluate(el => el.scrollTop)).toBe(0);
+
+  await agentsTab(page, 'Board').click();
+  await page.goBack();
+  await expect(page).toHaveURL(/#needs-you$/);
+});
+
+test('a link out of the Agents page keeps the Agents window its tabs, the way back', async ({ page }) => {
+  await base(page, advanced);
+  await empty(page);
+  await page.route('**/api/queue**', route => route.fulfill({ json: { queued: [], recent: [], active: { id: 'j1', command: 'learn', state: 'running', phase: 'embedding',
+    processed: 3, total: 112, unit: 'conversations', created_at: 1, started_at: 1 } } }));
+  await page.goto('/agents/?window=agents#board');
+  await page.getByRole('link', { name: /Open the queue/ }).click();
+  await expect(page).toHaveURL(/\/queue\/$/);
+  await expect(main(page)).toHaveCount(0);
+  await expect(gear(page)).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'Agents', exact: true }).getByRole('link', { name: 'Live' }).click();
+  await expect(page).toHaveURL(/\/agents\/#live$/);
+  await expect(page.getByRole('heading', { name: 'Live', level: 1 })).toBeVisible();
+  await expect(main(page)).toHaveCount(0);
+});
+
 test("before its scripts run the Agents window does not show the dashboard's navigation", async ({ page }) => {
   await page.route('**/_next/static/**/*.js', route => route.abort());
   await page.goto('/agents/');
@@ -327,7 +363,7 @@ test('a small phone keeps every control of the top row with a job, an update and
 });
 
 // The desktop window goes down to 800 pixels (ui-electron/main.js).
-for (const width of [800, 1024, 1280]) {
+for (const width of [800, 1024, 1280, 1400]) {
   test(`the desktop window's top row fits ${width} pixels with everything in it`, async ({ page }) => {
     await page.setViewportSize({ width, height: 600 });
     await base(page, advanced);
@@ -352,5 +388,12 @@ for (const width of [800, 1024, 1280]) {
       expect(control.right, control.name).toBeLessThanOrEqual(width);
       if (i) expect(control.left, `${controls[i - 1].name} | ${control.name}`).toBeGreaterThanOrEqual(controls[i - 1].right - 0.5);
     }
+    // Artifacts has no second row, so there the top row alone moves the window.
+    await main(page).getByRole('link', { name: 'Artifacts' }).click();
+    await expect(page).toHaveURL(/\/artifacts\/$/);
+    const handles = page.locator('[data-drag-handle]');
+    await expect(handles).toHaveCount(1);
+    expect((await handles.boundingBox())!.width).toBeGreaterThanOrEqual(40);
+    expect(await page.locator('header').first().evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
   });
 }

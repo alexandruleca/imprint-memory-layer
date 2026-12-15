@@ -247,8 +247,10 @@ test('the Board shows five one-line entries and its See all opens the tab', asyn
   await card.getByRole('button', { name: 'See all 14' }).click();
   await expect(page).toHaveURL(/#needs-you$/);
   await expect(page.getByRole('navigation', { name: 'Needs-you pages' })).toContainText('1–10 of 14');
+  // Opening the tab from the page is a step, as from the navigation (ADR 0441).
+  await page.goBack();
+  await expect(page).toHaveURL(/#board$/);
   // The fold stays where the person left it.
-  await agentsTab(page, 'Board').click();
   await card.getByRole('button', { name: 'Needs you (14)' }).click();
   await expect(card.getByRole('list', { name: 'What needs you' })).toHaveCount(0);
   await page.reload();

@@ -17,6 +17,7 @@ import {
   type NeedsYouList, type TaskStatus,
 } from "@/lib/api";
 import { NeedsYou } from "@/components/home/needs-you";
+import { openAgentsTab } from "@/lib/agents-tab";
 import { useUiMode } from "@/lib/ui-mode";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
@@ -87,23 +88,17 @@ function parseView(raw: string): View {
 
 /** Open the Needs-you tab, on one reason or all of them (ADR 0248). */
 function showNeedsYou(kind?: string) {
-  const url = new URL(window.location.href);
-  url.searchParams.delete("task");
-  if (kind) url.searchParams.set("needs", kind); else url.searchParams.delete("needs");
-  url.hash = "needs-you";
-  window.history.replaceState(null, "", url);
-  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  openAgentsTab("needs-you", (search) => {
+    search.delete("task");
+    if (kind) search.set("needs", kind); else search.delete("needs");
+  });
 }
 
 /** Open the Board on one Feature's Tasks, keeping how the viewer groups it. */
 export function showFeatureOnBoard(feature: string) {
   const current = parseView(readView());
   writeView({ ...current, filters: { feature } });
-  const url = new URL(window.location.href);
-  url.searchParams.delete("task");
-  url.hash = "board";
-  window.history.replaceState(null, "", url);
-  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  openAgentsTab("board", (search) => search.delete("task"));
 }
 
 /** The workspace's Board: what needs the user, a column per status, cards

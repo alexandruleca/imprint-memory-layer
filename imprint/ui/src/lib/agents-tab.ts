@@ -43,9 +43,14 @@ export function useAgentsTab(simple: boolean): AgentsTab {
 }
 
 /** Open a tab while on the Agents page, as a step of its own in the history:
- * the navigation lists tabs as pages, so Back returns to the one before. */
-export function openAgentsTab(tab: string) {
-  if (window.location.hash === `#${tab}`) return;
-  window.history.pushState(null, "", `${window.location.pathname}${window.location.search}#${tab}`);
+ * the navigation lists tabs as pages, so Back returns to the one before.
+ * `address` changes what else the address says, such as the Task it opens;
+ * on the tab already open that replaces the address, for nothing to go back to. */
+export function openAgentsTab(tab: string, address?: (search: URLSearchParams) => void) {
+  const url = new URL(window.location.href);
+  const step = linkedTab() !== tab;
+  address?.(url.searchParams);
+  url.hash = tab;
+  window.history[step ? "pushState" : "replaceState"](null, "", url);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }

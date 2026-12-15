@@ -19,6 +19,7 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Hint } from "@/components/hint";
 import { AgentAccessSwitch } from "@/components/agent-access-switch";
+import { openAgentsTab } from "@/lib/agents-tab";
 import { getPairedDevices } from "@/lib/sync-api";
 import { useNow } from "@/components/timestamp";
 import {
@@ -115,22 +116,13 @@ function quietFor(agent: LiveAgent, now: Date): boolean {
 
 /** Open a Task in the Board's drawer, from any tab of the page. */
 export function openTask(id: string) {
-  const url = new URL(window.location.href);
-  url.searchParams.set("task", id);
-  url.hash = "board";
-  window.history.replaceState(null, "", url);
-  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  openAgentsTab("board", (search) => search.set("task", id));
   window.dispatchEvent(new Event("imprint:board-task"));
 }
 
 /** Open a session's entry in History. */
 function openHistory(id: string) {
-  const url = new URL(window.location.href);
-  url.searchParams.set("session", id);
-  url.searchParams.delete("task");
-  url.hash = "history";
-  window.history.replaceState(null, "", url);
-  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  openAgentsTab("history", (search) => { search.set("session", id); search.delete("task"); });
   window.dispatchEvent(new Event("imprint:agents-session"));
 }
 
