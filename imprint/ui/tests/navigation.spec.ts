@@ -274,6 +274,7 @@ test('every tab opens at its top, and the one already open is no step back', asy
 test('a link out of the Agents page keeps the Agents window its tabs, the way back', async ({ page }) => {
   await base(page, advanced);
   await empty(page);
+  await page.addInitScript(() => Object.assign(window, { electronAPI: { isElectron: true, platform: 'win32', close() {}, quit() {}, minimize() {}, maximize() {} } }));
   await page.route('**/api/queue**', route => route.fulfill({ json: { queued: [], recent: [], active: { id: 'j1', command: 'learn', state: 'running', phase: 'embedding',
     processed: 3, total: 112, unit: 'conversations', created_at: 1, started_at: 1 } } }));
   await page.goto('/agents/?window=agents#board');
@@ -289,6 +290,16 @@ test('a link out of the Agents page keeps the Agents window its tabs, the way ba
   await expect(page).toHaveURL(/\/agents\/#live$/);
   await expect(page.getByRole('heading', { name: 'Live', level: 1 })).toBeVisible();
   await expect(main(page)).toHaveCount(0);
+});
+
+test('a browser tab shows the Agents window only where its address says so', async ({ page }) => {
+  await base(page, advanced);
+  await empty(page);
+  await page.goto('/agents/?window=agents#board');
+  await expect(page.getByRole('navigation', { name: 'Agents', exact: true })).toBeVisible();
+  await page.goto('/queue/');
+  await expect(main(page)).toBeVisible();
+  await expect(gear(page)).toBeVisible();
 });
 
 test('the skip link moves the focus to the page and leaves the open tab open', async ({ page }) => {

@@ -13,7 +13,7 @@ export function clock(seconds: number) {
 }
 
 /** Top-bar notice while a meeting is recorded, on every page, with Stop. In a
- * window narrower than 1400 px it is the dot, the clock and the stop icon. */
+ * window narrower than 1500 px it is the dot, the clock and the stop icon. */
 export function RecordingIndicator() {
   const recorder = useRecorder();
   const [now, setNow] = useState(0);
@@ -25,15 +25,15 @@ export function RecordingIndicator() {
   }, [active]);
   if (!active) return null;
   return (
-    <div role="status" aria-label="Recording" className="flex shrink-0 items-center gap-1 rounded-full border border-destructive/40 bg-destructive/10 py-0.5 pr-1 pl-2 text-xs min-[1400px]:gap-2 min-[1400px]:pl-3">
+    <div role="status" aria-label="Recording" className="flex shrink-0 items-center gap-1 rounded-full border border-destructive/40 bg-destructive/10 py-0.5 pr-1 pl-2 text-xs min-[1500px]:gap-2 min-[1500px]:pl-3">
       <span className="size-2 animate-pulse rounded-full bg-destructive" aria-hidden />
       <Link href="/recordings/" className="font-medium tabular-nums">
         {recorder.phase === "stopping" ? "Saving…" : (
-          <><span className="max-[1400px]:sr-only">Recording </span>{clock(((now || recorder.startedAt) - recorder.startedAt) / 1000)}</>
+          <><span className="max-[1500px]:sr-only">Recording </span>{clock(((now || recorder.startedAt) - recorder.startedAt) / 1000)}</>
         )}
       </Link>
       <Button size="xs" variant="ghost" aria-label="Stop recording" disabled={recorder.phase === "stopping"} onClick={() => void stopMeeting()}>
-        <Square className="fill-current" /> <span className="max-[1400px]:hidden">Stop</span>
+        <Square className="fill-current" /> <span className="max-[1500px]:hidden">Stop</span>
       </Button>
     </div>
   );

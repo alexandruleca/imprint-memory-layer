@@ -220,7 +220,8 @@ test('speakers told apart in a transcript can be renamed, and the transcript fol
 test("a recording leaves the desktop window's top row its gear and a handle to drag it by", async ({ page }) => {
   await mockRecordings(page, { desktop: 'win32' });
   await mockUi(page, { mode: 'advanced', tutorials: false });  // with the secret the desktop app has, so without the read-only note
-  await page.addInitScript(() => Object.assign(window.electronAPI!, { isElectron: true, close() {}, quit() {}, minimize() {}, maximize() {} }));
+  await page.addInitScript(() => Object.assign(window.electronAPI!, { isElectron: true, close() {}, quit() {}, minimize() {}, maximize() {},
+    getCompanionState: async () => ({ open: false, pinned: false }), onCompanionState: () => () => {} }));
   await page.route('**/api/workspaces', route => route.fulfill({ json: { active: 'a-rather-long-workspace-name', workspaces: ['default', 'a-rather-long-workspace-name'] } }));
   await page.route('**/api/update', route => route.fulfill({ json: { current: 'v0.19.0', latest: 'v0.20.0', update_available: true, method: 'windows-setup', running: false, log: [] } }));
   await page.route('**/api/queue**', route => route.fulfill({ json: { queued: [], recent: [], active: { id: 'j1', command: 'learn', state: 'running', phase: 'embedding',
@@ -232,9 +233,10 @@ test("a recording leaves the desktop window's top row its gear and a handle to d
   await expect(indicator).toContainText(/Recording 00:\d\d/, media);
   await expect(page.getByRole('button', { name: 'Update to v0.20.0' })).toBeVisible();
   await expect(page.getByRole('link', { name: /Open the queue/ })).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Floating Echo' })).toBeVisible();
   // "Hey Echo" pauses during a recording, so its notice is never there as well.
   const header = page.locator('header').first();
-  for (const width of [800, 1024, 1280, 1399, 1400]) {
+  for (const width of [800, 1024, 1280, 1400, 1499, 1500]) {
     await page.setViewportSize({ width, height: 600 });
     await expect(indicator.getByRole('button', { name: 'Stop recording' })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('button', { name: 'Settings and system' }), `the gear at ${width}`).toBeInViewport({ ratio: 1 });
