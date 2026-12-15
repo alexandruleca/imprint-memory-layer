@@ -91,7 +91,10 @@ A Public link shows one Version to anyone for a time you choose, through a relay
 
 Imprint's engine runs on your machine and spends no API credits by default: embeddings, chunking, tagging, vector search and the fact graph.
 
-- **Embeddings**: Qwen3-Embedding-0.6B (Qwen's Q8_0 GGUF) via llama.cpp, no network calls, no per-token cost. It runs on a GPU of any vendor through llama.cpp's Vulkan or Metal build when one is found, with no CUDA, and on the CPU otherwise; the local LLM uses the same GPU.
+- **Embeddings**: Qwen3-Embedding-0.6B, run locally with no network calls and no per-token cost.
+  On Windows and Linux, llama.cpp runs Qwen's Q8_0 GGUF on a GPU of any vendor through its Vulkan build when it finds one, with no CUDA, and on the CPU otherwise.
+  On Apple Silicon, MLX runs the pinned Safetensors checkpoint on the Apple GPU through Metal, or on the CPU.
+  The local LLM runs the same way and uses the same GPU.
 - **Vector store**: Qdrant auto-spawned as a local daemon on `127.0.0.1:6333`. Your data never leaves the box unless you sync it to another device.
 - **Chunking**: Contiguous source spans with bounded overlap and complete redacted source snapshots. [Coverage and reconstruction](docs/source-memory.md).
 - **Tagging**: deterministic rules + zero-shot cosine similarity against pre-embedded labels. A local LLM call per chunk if you want it, run in the background so `learn` and `ingest` finish once memories are searchable.
@@ -115,7 +118,7 @@ graph TB
         CC -->|Stop hook| EXT[Auto-Extract<br/>Decisions]
         CC -->|PreCompact hook| SAVE[Save Before<br/>Compression]
         EXT -->|HTTP| QDB
-        EMB[Qwen3 Embedding GGUF<br/>llama.cpp, GPU/CPU] -->|1024-dim vectors| QDB
+        EMB["Qwen3 Embedding, GPU/CPU<br/>Windows, Linux: GGUF on llama.cpp<br/>Apple Silicon: Safetensors on MLX"] -->|1024-dim vectors| QDB
         TAG[Tagger<br/>lang/layer/kind/domain/topics] -->|payload| QDB
         CHK[Source character spans<br/>Paragraph / line boundaries] -->|chunks| EMB
         DASH["Dashboard<br/>127.0.0.1:8420"] -->|search, graph, Board| QDB
@@ -183,7 +186,13 @@ istaryo update -y           # skip confirmation (CI / scripts)
 
 Re-running `install.sh` also works and now prompts before overwriting an existing install. For non-interactive upgrades pass `--yes` or set `IMPRINT_ASSUME_YES=1`.
 
-**Embeddings and the local LLM use a GPU** of any vendor when llama.cpp finds one (`model.device`, default `auto`), through its Vulkan or Metal build; no CUDA is installed. An update that changes the embedding model needs a reindex into a new workspace; see [embeddings and rebuilding](docs/embeddings.md#rebuild-after-upgrading).
+**Embeddings and the local LLM use a GPU** when one is found (`model.device`, default `auto`); no CUDA is installed.
+On Windows and Linux that is llama.cpp's Vulkan build, on a GPU of any vendor; on Apple Silicon it is MLX, on the Apple GPU through Metal.
+
+An update that changes the embedding profile refuses the indexes built with the earlier one.
+On Windows and Linux, reindex into a new workspace; see [rebuild for a different embedding profile](docs/embeddings.md#rebuild-for-a-different-embedding-profile).
+On Apple Silicon, the dashboard reindexes each workspace built with the default Qwen GGUF in place, as a queue job, keeping the workspace, its memories and their IDs; see [Apple Silicon upgrades](docs/embeddings.md#apple-silicon-upgrades).
+A custom embedding model, a custom or unversioned collection and a separately managed Qdrant server stay outside that reindex: keep the original collection and build a new workspace.
 
 ## Supported hosts
 
@@ -348,7 +357,10 @@ Istaryo is licensed under the [Apache License 2.0](LICENSE).
 
 Third-party dependencies retain their own licenses — see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the full table.
 
-**Default models:** [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) for retrieval and optional [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) for tags, summaries and dashboard tools declare Apache-2.0. Istaryo downloads pinned GGUF artifacts on demand. See [embeddings and rebuilding](docs/embeddings.md) and [local helper configuration](docs/local-models.md). Existing indexes require explicit rebuilding; an upgrade does not erase memories.
+**Default models:** [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) for retrieval and optional [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) for tags, summaries and dashboard tools declare Apache-2.0.
+Istaryo downloads pinned artifacts on demand: GGUF files for llama.cpp on Windows and Linux, Safetensors checkpoints for MLX on Apple Silicon.
+See [embeddings and rebuilding](docs/embeddings.md) and [local helper configuration](docs/local-models.md).
+An embedding profile change needs a rebuild, in place on Apple Silicon for the workspaces above and into a new workspace otherwise; an upgrade does not erase memories.
 
 ## Contact
 
