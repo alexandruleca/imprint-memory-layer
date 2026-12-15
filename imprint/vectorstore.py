@@ -1423,11 +1423,6 @@ def _scroll_points(client, coll: str, flt, fields: list[str]) -> list:
             return found
 
 
-def _scroll_matching(client, coll: str, flt, fields: list[str]) -> list[dict]:
-    """The payloads of the points a filter matches."""
-    return [point.payload or {} for point in _scroll_points(client, coll, flt, fields)]
-
-
 def _forget_and_delete(client, coll: str, points: list, workspace: str | None) -> None:
     """Delete ``points`` and the journal rows of the notes among them. Each
     batch's forget and delete hold the policy write guard together: an
@@ -1548,26 +1543,24 @@ def delete_by_source(source: str, workspace: str | None = None, project: str | N
     ``'own'`` for the chunks this device recorded when a newer version of
     the source replaces them, None (a file gone from disk) for none.
     ``keep_snapshot`` keeps the source's snapshot, marked missing from disk,
-    for ``imprint restore`` (ADR 0196); otherwise it goes with the chunks."""
+    for ``imprint restore`` (ADR 0196); otherwise it goes with the chunks.
+
+    The policy write guard is held for one batch at a time, as when a
+    replacement prunes, since a store waits only 10 s for it. A store can
+    land in the source between batches, so the source is read again until
+    nothing of it is left."""
     client, coll = _ensure_collection(workspace)
     conditions = [qm.FieldCondition(key="source", match=qm.MatchValue(value=source))]
     if project is not None:
         conditions.append(qm.FieldCondition(key="project", match=qm.MatchValue(value=project)))
-    from . import note_journal, source_snapshots
-    from .workspace_policy import write_guard
-    with write_guard([], workspace):
-        payloads = _scroll_matching(client, coll, qm.Filter(must=conditions),
-                                    ['_mid', *_PROPAGATE_FIELDS] if propagate else ['_mid'])
-        if propagate:
-            _propagate(workspace, payloads, propagate)
-        note_journal.forget([pl.get('_mid', '') for pl in payloads], workspace)
-        _wal_log("delete_by_source", workspace=workspace, source=source)
-        client.delete(
-            collection_name=coll,
-            points_selector=qm.FilterSelector(
-                filter=qm.Filter(must=conditions)
-            ), wait=True,
-        )
+    from . import source_snapshots
+    _wal_log("delete_by_source", workspace=workspace, source=source)
+    while points := _scroll_points(client, coll, qm.Filter(must=conditions),
+                                   _PROPAGATE_FIELDS if propagate else ['_mid']):
+        for start in range(0, len(points), _GUARDED_BATCH):
+            batch = points[start:start + _GUARDED_BATCH]
+            _propagate(workspace, [point.payload or {} for point in batch], propagate)
+            _forget_and_delete(client, coll, batch, workspace)
     # Invalidate id cache for this collection.
     with _cache_lock:
         _id_caches.pop(coll, None)

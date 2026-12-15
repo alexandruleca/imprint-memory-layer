@@ -352,6 +352,145 @@ class NoteJournalTests(indexing.StorageTests):
         self.assertEqual([count for count in forgets_per_hold if count], [1, 1])
         self.assertEqual([row['payload']['content'] for row in note_journal.all_payloads()], ['Version two.'])
 
+    @contextmanager
+    def deletion_steps(self):
+        """Yield the steps of deletions in the order they ran, as (step, memory
+        IDs, hold): ``record`` (deletions recorded for paired devices),
+        ``forget`` (journal rows) and ``delete`` (the points Qdrant deletes;
+        None for a filter), with the policy guard hold each ran in, counted
+        from 1, or None outside one."""
+        from imprint import sync_deletions
+        steps, holds, current = [], [0], [None]
+        real_guard, real_record, real_forget = policy.write_guard, sync_deletions.record, note_journal.forget
+        client = vs._get_client()
+        real_delete = client.delete
+
+        @contextmanager
+        def guard(records, workspace=None):
+            with real_guard(records, workspace) as rules:
+                holds[0] += 1
+                current[0] = holds[0]
+                try:
+                    yield rules
+                finally:
+                    current[0] = None
+
+        def record(workspace, keys, *args, **kwargs):
+            steps.append(('record', set(keys), current[0]))
+            return real_record(workspace, keys, *args, **kwargs)
+
+        def forget(mids, workspace=None):
+            steps.append(('forget', {mid for mid in mids if mid}, current[0]))
+            return real_forget(mids, workspace)
+
+        def delete(*args, points_selector=None, **kwargs):
+            points = getattr(points_selector, 'points', None)
+            mids = None if points is None else {point.payload['_mid'] for point in client.retrieve(
+                kwargs['collection_name'], ids=points, with_payload=['_mid'], with_vectors=False)}
+            steps.append(('delete', mids, current[0]))
+            return real_delete(*args, points_selector=points_selector, **kwargs)
+
+        with patch.object(policy, 'write_guard', guard), patch.object(sync_deletions, 'record', record), \
+                patch.object(note_journal, 'forget', forget), patch.object(client, 'delete', delete):
+            yield steps
+
+    @staticmethod
+    def stored_mids(source):
+        return {payload['_mid'] for payload in vs._scroll_all(['_mid', 'source']) if payload.get('source') == source}
+
+    @staticmethod
+    def recorded_deletions():
+        from imprint import sync_deletions
+        return set(sync_deletions.held(None))
+
+    def test_deleting_a_source_records_forgets_and_deletes_it_a_batch_at_a_time(self):
+        kept = vs.store('A note from another source.', project='p', source='p/kept.md')
+        old = {vs.store(f'Part {i} of a large source.', project='p', source='p/f.md', chunk_index=i) for i in range(5)}
+        with patch.object(vs, '_GUARDED_BATCH', 2), self.deletion_steps() as steps:
+            self.assertTrue(vs.delete_by_source('p/f.md', project='p', propagate='all'))
+        batches = [mids for step, mids, _ in steps if step == 'forget']
+        self.assertEqual([len(batch) for batch in batches], [2, 2, 1])
+        self.assertEqual(set().union(*batches), old)
+        # Each batch's deletions are recorded before its notes leave the
+        # journal and Qdrant, and name exactly the points it deletes.
+        self.assertEqual([(step, mids) for step, mids, _ in steps],
+                         [(step, batch) for batch in batches for step in ('record', 'forget', 'delete')])
+        self.assertEqual(self.stored_mids('p/f.md'), set())
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
+        self.assertEqual(self.recorded_deletions(), old)
+
+    def test_deleting_a_source_takes_the_guard_a_batch_at_a_time(self):
+        # A store waits only 10 s for the guard, so a large source's deletion lets go between batches (T-nhbxz).
+        vs.store('A note from another source.', project='p', source='p/kept.md')
+        old = {vs.store(f'Part {i} of a large source.', project='p', source='p/f.md', chunk_index=i) for i in range(5)}
+        real, steps_per_hold = policy.write_guard, []
+        with patch.object(vs, '_GUARDED_BATCH', 2), self.rebuilt_after_each_forget() as (forgets, deletes):
+            @contextmanager
+            def guard(records, workspace=None):
+                before = len(forgets), len(deletes)
+                with real(records, workspace) as rules:
+                    yield rules
+                steps_per_hold.append((len(forgets) - before[0], len(deletes) - before[1]))
+
+            with patch.object(policy, 'write_guard', guard):
+                vs.delete_by_source('p/f.md', project='p', propagate='all')
+        self.assertEqual([(len(mids), held) for mids, held in forgets], [(2, True), (2, True), (1, True)])
+        self.assertEqual({mid for mids, _ in forgets for mid in mids}, old)
+        self.assertEqual(deletes, [True, True, True])
+        # One forget and one delete per hold.
+        self.assertEqual([steps for steps in steps_per_hold if steps != (0, 0)], [(1, 1)] * 3)
+
+    def test_a_source_deletion_that_fails_in_its_second_batch_is_finished_by_a_retry(self):
+        kept = vs.store('A note from another source.', project='p', source='p/kept.md')
+        old = {vs.store(f'Part {i} of a large source.', project='p', source='p/f.md', chunk_index=i) for i in range(5)}
+        client = vs._get_client()
+        real_delete, calls = client.delete, []
+
+        def delete(*args, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 2:
+                raise RuntimeError('storage went away')
+            return real_delete(*args, **kwargs)
+
+        with patch.object(vs, '_GUARDED_BATCH', 2), patch.object(client, 'delete', delete), \
+                self.deletion_steps() as steps, self.assertRaisesRegex(RuntimeError, 'storage went away'):
+            vs.delete_by_source('p/f.md', project='p', propagate='all')
+        first, second = [mids for step, mids, _ in steps if step == 'forget']
+        # The first batch is gone. The second left the journal and was
+        # recorded, never the other way round, and its points wait for a retry.
+        self.assertEqual(self.stored_mids('p/f.md'), old - first)
+        self.assertEqual({row['mid'] for row in note_journal.all_payloads()}, {kept} | (old - first - second))
+        self.assertEqual(self.recorded_deletions(), first | second)
+
+        vs.delete_by_source('p/f.md', project='p', propagate='all')
+        self.assertEqual(self.stored_mids('p/f.md'), set())
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
+        self.assertEqual(self.recorded_deletions(), old)
+
+    def test_deleting_a_source_also_deletes_what_is_stored_to_it_meanwhile(self):
+        # A store can land between batches, now that the deletion lets go of
+        # the guard. The deletion looks again until nothing of the source is
+        # left, as when one hold covered it all, so it never leaves part of a
+        # concurrent store behind.
+        old = {vs.store(f'Part {i} of the source.', project='p', source='p/f.md', chunk_index=i) for i in range(2)}
+        real, late = policy.write_guard, []
+
+        @contextmanager
+        def guard(records, workspace=None):
+            with real(records, workspace) as rules:
+                yield rules
+            if not late:
+                late.append(None)
+                late[0] = vs.store('Stored to the source during its deletion.', project='p', source='p/f.md',
+                                   chunk_index=2)
+
+        with patch.object(vs, '_GUARDED_BATCH', 1), patch.object(policy, 'write_guard', guard):
+            vs.delete_by_source('p/f.md', project='p', propagate='all')
+        self.assertNotIn(late[0], old)
+        self.assertEqual(self.stored_mids('p/f.md'), set())
+        self.assertEqual(note_journal.all_payloads(), [])
+        self.assertEqual(self.recorded_deletions(), old | {late[0]})
+
     def legacy_chunks(self, contents):
         """Chunks of p/a.md stored before source snapshots: they have no
         source_format, so upkeep's backfill journals them as notes (ADR 0403)."""
