@@ -140,6 +140,40 @@ var (
 	}
 )
 
+// RelayUsage is the relay's part of the usage text: `istaryo --help` lists
+// it among the commands and `istaryo relay --help` prints it alone.
+const RelayUsage = `  istaryo relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…] [--cloudflare CIDR,…|@FILE]
+                [--public-links HOST (--public-links-tokens FILE | --public-links-open) [--public-links-block FILE]
+                 [--presentation-visitors N]]
+                [--peers DNS-NAME --peer-secret FILE [--peer-port N]]
+                             Run the sync relay server; --ga4-id adds Google Analytics, behind a consent
+                             banner, to its browser page; --privacy-url is the policy the banner links;
+                             --trusted-proxy counts the clients behind those proxies by X-Forwarded-For;
+                             --cloudflare counts a client at one of Cloudflare's ranges by CF-Connecting-IP;
+                             --public-links serves Public links at https://<id>.HOST/ (wildcard DNS + TLS);
+                             HOST is a domain of its own, such as examplelinks.net, on the Public Suffix List;
+                             --public-links-tokens lets only devices with a token from FILE ("<label> <token>"
+                             lines, reread when it changes) share, --public-links-open lets every device share;
+                             --public-links-block takes down the link ids FILE lists, one per line;
+                             --presentation-visitors lets N visitors follow one Presentation (50 by default);
+                             --peers makes the instances DNS-NAME lists (such as tasks.<service>) act as one,
+                             proving themselves with the secret in FILE on the peer port (8431 by default)
+`
+
+// relayHelp reports whether args ask for the relay's usage: -h or --help,
+// not as the value of a flag that takes one.
+func relayHelp(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; {
+		case arg == "-h" || arg == "--help":
+			return true
+		case relayValueFlags[arg]:
+			i++
+		}
+	}
+	return false
+}
+
 // relayArgs spells every "--flag=value" of the relay's as "--flag value",
 // and refuses a --public-links flag it does not know, one that takes no
 // value given one, and a flag that takes a value given last with none: a
@@ -168,6 +202,12 @@ func relayArgs(args []string) ([]string, error) {
 }
 
 func Relay(args []string, version string) {
+	// Asking for help prints the flags and starts nothing: a relay started by
+	// accident on a server is a second relay nobody meant to run.
+	if relayHelp(args) {
+		fmt.Print("Usage:\n" + RelayUsage)
+		return
+	}
 	args, err := relayArgs(args)
 	if err != nil {
 		output.Fail(err.Error())

@@ -159,23 +159,7 @@ Usage:
   istaryo sync import <dir>   Import snapshot bundle from another device
   istaryo sync peers          List paired devices; enable|disable <id> resumes|pauses one,
                              forget <id> unpairs on both devices, remove <id> on this one now
-  istaryo relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…] [--cloudflare CIDR,…|@FILE]
-                [--public-links HOST (--public-links-tokens FILE | --public-links-open) [--public-links-block FILE]
-                 [--presentation-visitors N]]
-                [--peers DNS-NAME --peer-secret FILE [--peer-port N]]
-                             Run the sync relay server; --ga4-id adds Google Analytics, behind a consent
-                             banner, to its browser page; --privacy-url is the policy the banner links;
-                             --trusted-proxy counts the clients behind those proxies by X-Forwarded-For;
-                             --cloudflare counts a client at one of Cloudflare's ranges by CF-Connecting-IP;
-                             --public-links serves Public links at https://<id>.HOST/ (wildcard DNS + TLS);
-                             HOST is a domain of its own, such as examplelinks.net, on the Public Suffix List;
-                             --public-links-tokens lets only devices with a token from FILE ("<label> <token>"
-                             lines, reread when it changes) share, --public-links-open lets every device share;
-                             --public-links-block takes down the link ids FILE lists, one per line;
-                             --presentation-visitors lets N visitors follow one Presentation (50 by default);
-                             --peers makes the instances DNS-NAME lists (such as tasks.<service>) act as one,
-                             proving themselves with the secret in FILE on the peer port (8431 by default)
-  istaryo ui [--port N]      Dashboard UI foreground (FastAPI + Next.js; Ctrl+C to stop)
+%[3]s  istaryo ui [--port N]      Dashboard UI foreground (FastAPI + Next.js; Ctrl+C to stop)
   istaryo ui start [--port N]  Start the UI server detached in the background
   istaryo ui stop            Stop the running UI server (also the desktop app's)
   istaryo ui status          Show UI server pid + reachability
@@ -244,5 +228,5 @@ Examples:
   istaryo ingest ~/code
   istaryo sync serve --relay sync.example.com
   istaryo sync sync.example.com/7f3a9c21-Ab3xY9Kq
-`, cmd.ClientTargets(), cmd.WSLTargets())
+`, cmd.ClientTargets(), cmd.WSLTargets(), cmd.RelayUsage)
 }

@@ -1054,3 +1054,51 @@ func TestRelayArgsRefuseAValueFlagWithNothingAfterIt(t *testing.T) {
 		t.Fatalf("relayArgs refused a flag with its value: %v", err)
 	}
 }
+
+// `istaryo relay --help` on a server must not start a second relay nobody
+// meant to run: it prints every flag the relay takes and returns.
+func TestRelayHelpPrintsItsFlagsWithoutStartingARelay(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"-h"}, {"--port", "0", "--help"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			read, write, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout := os.Stdout
+			os.Stdout = write
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				Relay(args, "test")
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				os.Stdout = stdout
+				t.Fatalf("relay %v kept running instead of printing its usage", args)
+			}
+			os.Stdout = stdout
+			write.Close()
+			printed, _ := io.ReadAll(read)
+			for flag := range relayValueFlags {
+				if !strings.Contains(string(printed), flag) {
+					t.Errorf("usage does not name %s:\n%s", flag, printed)
+				}
+			}
+			for flag := range relayShareFlags {
+				if !strings.Contains(string(printed), flag) {
+					t.Errorf("usage does not name %s", flag)
+				}
+			}
+		})
+	}
+}
+
+func TestRelayHelpIsNotReadFromAFlagsValue(t *testing.T) {
+	if relayHelp([]string{"--privacy-url", "--help"}) {
+		t.Error("--help as --privacy-url's value was read as a request for help")
+	}
+	if !relayHelp([]string{"--port", "8430", "-h"}) {
+		t.Error("-h after a flag's value was not read as a request for help")
+	}
+}
