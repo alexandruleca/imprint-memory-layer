@@ -255,10 +255,13 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
         sent = [{'content': 'missing', 'embedding_identity': 'sibling'},
                 {'content': 'short', 'embedding_identity': 'sibling', 'vector': [1.]},
                 {'content': 'nonfinite', 'embedding_identity': 'sibling', 'vector': [0., float('inf'), 0.]},
-                {'content': 'unrelated', 'embedding_identity': 'custom', 'vector': [0., 1., 0.]}]
+                {'content': 'unrelated', 'embedding_identity': 'custom', 'vector': [0., 1., 0.]},
+                # A sender caught between relabel and marker delete: its vector
+                # may already be the sender's own, whatever runtime it was.
+                {'content': 'mid re-embed', 'embedding_identity': vs.REEMBEDDING, 'vector': [0., 1., 0.]}]
         with patch.object(config, 'sibling_identity', return_value='sibling'), \
-                patch('imprint.embeddings.embed_documents_batch', return_value=[[1., 0., 0.]] * 4) as embed:
-            self.assertEqual(self.import_buffer(self.receive(sent, delta=True))['memories']['inserted'], 4)
+                patch('imprint.embeddings.embed_documents_batch', return_value=[[1., 0., 0.]] * 5) as embed:
+            self.assertEqual(self.import_buffer(self.receive(sent, delta=True))['memories']['inserted'], 5)
         embed.assert_called_once_with([record['content'] for record in sent])
         for stored in vs._scroll_all(True, with_vectors=True):
             self.assertEqual(stored['_vector'], [1., 0., 0.])
