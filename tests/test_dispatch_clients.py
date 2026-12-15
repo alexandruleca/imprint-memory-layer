@@ -948,7 +948,9 @@ class CursorIdentityTests(CursorCase):
     def test_the_sign_in_command_is_one_a_shell_reads_as_it_is_meant(self):
         kept = '/home/a user/.local/share/cursor-agent/versions/2026.12.14-b001b4d/cursor-agent'
         self.assertEqual(runners.CURSOR.login_with(kept), f"CURSOR_AGENT_GROK_HANDOFF=1 '{kept}' login")
-        self.assertEqual(runners.CURSOR.login_with('/home/me/.local/bin/cursor-agent'), '/home/me/.local/bin/cursor-agent login')
+        # A link to Cursor CLI on PATH hands a terminal over too.
+        self.assertEqual(runners.CURSOR.login_with('/home/me/bin/cursor-agent'),
+                         'CURSOR_AGENT_GROK_HANDOFF=1 /home/me/bin/cursor-agent login')
         self.assertEqual(runners.CURSOR.login_with(None), 'cursor-agent login')
         self.assertEqual(runners.CODEX.login_with('/opt/codex'), 'codex login')
 

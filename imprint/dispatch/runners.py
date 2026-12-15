@@ -67,8 +67,8 @@ class Runner:
     auth: tuple[str, ...] = ()
     login: str = ''
     signed_out_marks: tuple[str, ...] = ()
-    # An assignment before that sign-in command which keeps the binary in ``versions`` from handing a terminal
-    # to the program that took its name (ADR 0440).
+    # An assignment before that sign-in command which keeps the client's binary from handing a terminal to the
+    # program that took its name (ADR 0440).
     own_terminal: str = ''
 
     def signed_out(self, text: str) -> bool:
@@ -81,7 +81,7 @@ class Runner:
         if not (self.versions and binary):
             return self.login
         command = self.login.replace(self.binary, shlex.quote(binary), 1)
-        return f'{self.own_terminal} {command}' if self.own_terminal and self.install_mark in binary else command
+        return f'{self.own_terminal} {command}' if self.own_terminal else command
 
     @property
     def names(self) -> tuple[str, ...]:
