@@ -155,7 +155,7 @@ An automatic `main` Release requires successful push CI on the Release run's own
 Rerun the cancelled push CI with `gh run rerun <ci-run-id>`.
 After CI passes on that commit, rerun the failed Release gate with `gh run rerun <release-run-id> --failed`.
 
-CI jobs have explicit deadlines: 60 minutes each, 90 for the native test jobs, and 150 for the one emulating arm64 (see [CI runners](ci-runners.md)). On the Linux runners, Playwright installs Chromium and its system libraries with `npx playwright install --with-deps chromium`. Browser tests still launch Chromium and fail if required runtime libraries are missing.
+CI jobs have explicit deadlines: 60 minutes each, 120 for the native Windows tests, and 180 for the job emulating arm64 (see [CI runners](ci-runners.md)). On the Linux runners, Playwright installs Chromium and its system libraries with `npx playwright install --with-deps chromium`. Browser tests still launch Chromium and fail if required runtime libraries are missing.
 
 The separate [nightly Trivy security scan](security-scanning.md) checks source, dependency locks, configuration and secrets daily at 01:23 UTC, publishes reports and fails on high/critical findings. It also has a manual trigger.
 

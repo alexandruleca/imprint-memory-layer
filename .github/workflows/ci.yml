@@ -44,7 +44,9 @@ jobs:
     needs: dashboard
     # The Python suite runs in parallel workers (ADR 0333); this catches hangs, not slow runs.
     # Linux arm64 is tested nightly for each release instead (ADR 0334).
-    timeout-minutes: 60
+    # Windows gets longer: its VM shares bedrock with the Linux jobs and the nightly
+    # arm64 emulation. The suite usually takes 33 to 41 minutes there, and ran past 45.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 120 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -122,7 +124,7 @@ jobs:
       - run: python -m pip check
       # Parallel workers, packed by scripts/test-durations.json (ADR 0333). Each runs with
       # faulthandler, so a crash or a hang prints every thread's Python stack.
-      - run: python scripts/run-tests.py -v
+      - run: python scripts/run-tests.py -v ${{ runner.os == 'Windows' && '--timeout 5400' || '' }}
       # The dashboard static export is not tracked; the smoke serves it. It is
       # the same on every platform, so it is built once.
       - uses: actions/download-artifact@v4
