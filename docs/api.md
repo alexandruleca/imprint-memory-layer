@@ -224,7 +224,7 @@ curl -s "http://localhost:8420/api/search?q=chunking&project=imprint&type=decisi
 ### Notes
 
 The person's own [Notes](notes.md).
-Every route here, `GET` included, needs the dashboard's secret ([ADR 0440](adr/0440-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md)), and takes `?workspace=`, the active one by default.
+Every route here, `GET` included, needs the dashboard's secret ([ADR 0441](adr/0441-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md)), and takes `?workspace=`, the active one by default.
 A refusal is `{error, code?}`: 400 for what a Note cannot be, 404 for one that is not there, 409 with `code: "changed"` when the Note is no longer at the `revision` sent, and 503 with `code: "model"` when the local model is not installed or gave no usable answer.
 
 | Method | Path | Purpose |

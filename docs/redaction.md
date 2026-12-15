@@ -32,7 +32,7 @@ Two paths send text unchanged:
 - **Recall's local planning.** Its evidence is already-redacted memory, and its model runs on this computer.
 - **The dashboard chat.** What you type goes to the provider you chose, as you wrote it. Memories its tools read go to that provider as stored: one written since redaction existed holds placeholders, but one stored earlier, or under fewer rules, keeps its secrets until you [scrub](#data-stored-before-istaryo-scrub) it. Memories it stores pass the write step. The running summary of a long conversation is the exception: what its summarizer reads and what it writes are redacted, so the stored summary holds no secret ([ADR 0141](adr/0141-chat-summarizes-what-no-longer-fits-and-can-look-back.md)).
 
-One store keeps the person's text as written: a Note's own words, secrets included, stay in `person_notes.sqlite3` on their device, which only their dashboard reads ([ADR 0440](adr/0440-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md)).
+One store keeps the person's text as written: a Note's own words, secrets included, stay in `person_notes.sqlite3` on their device, which only their dashboard reads ([ADR 0441](adr/0441-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md)).
 `istaryo scrub` does not change them.
 
 Whole secret files (`.env*`, SSH keys, `.key`/`.p12`/`.pfx`) are still skipped by ingest, as before.

@@ -7,7 +7,7 @@ A **Note** is a document you write in Istaryo.
 It keeps your exact words on your device, and Istaryo keeps a copy of it that search, Chat and your agents can find.
 
 A Note is not a memory, and has nothing to do with the *note journal*, the safety copy of stored memories ([ADR 0399](adr/0399-stored-notes-are-journaled-outside-qdrant.md)).
-[ADR 0440](adr/0440-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md) records why Notes work as they do.
+[ADR 0441](adr/0441-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md) records why Notes work as they do.
 
 The page is being built: until then Notes are reached through the [API](api.md#notes).
 

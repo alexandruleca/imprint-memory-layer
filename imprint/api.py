@@ -2787,7 +2787,7 @@ def registration_path() -> Path:
 
 def _without_note_searches(record: logging.LogRecord) -> bool:
     """Keep what the person looks for in their Notes out of the server's log:
-    a Note is where a password is written down, and looked up (ADR 0440)."""
+    a Note is where a password is written down, and looked up (ADR 0441)."""
     args = record.args
     if isinstance(args, tuple) and len(args) == 5 and str(args[2]).startswith("/api/notes?"):
         record.args = (*args[:2], "/api/notes", *args[3:])

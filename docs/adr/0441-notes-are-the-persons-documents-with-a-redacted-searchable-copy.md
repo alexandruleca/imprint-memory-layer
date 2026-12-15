@@ -1,5 +1,5 @@
 ---
-title: ADR 0440 — Notes are the person's documents with a redacted searchable copy
+title: ADR 0441 — Notes are the person's documents with a redacted searchable copy
 description: A Note keeps the person's exact words in a store of its own, and search, agents and the local model only ever see a redacted copy that each save replaces and the placement rules put in a project.
 ---
 

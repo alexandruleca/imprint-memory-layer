@@ -10,7 +10,7 @@ description: Person-acting dashboard writes require a per-launch secret that onl
   - [ADR 0330](0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md) — credential lifetime across a reload of an already-authorised page
   - [ADR 0344](0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md) — the list of routes that require the secret: the Board, core memories, Organize, skills, sync, settings and updates
   - [ADR 0377](0377-the-dashboard-secret-travels-in-a-one-shot-file-not-argv-or-the-environment.md) — launcher hand-off is a one-shot 0600 file; the secret itself never sits in argv or the process environment
-  - [ADR 0440](0440-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md) — reading Notes needs the secret too
+  - [ADR 0441](0441-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md) — reading Notes needs the secret too
 - Related: [ADR 0024](0024-enforce-local-service-boundaries.md) (loopback peer/Host/Origin), [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md), [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md), [ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md), [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md)
 
 ## Context
