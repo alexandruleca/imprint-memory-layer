@@ -30,7 +30,7 @@ Coding-client sessions list **twelve core tools** by default (`mcp.tools=core`):
 | `get_memory` | Read one memory by public ID; content bounded to 12,000 characters |
 | `read_source` | A source's complete redacted text from its snapshot, paged; `verify=True` checks its chunks against the index |
 | `store` | Persist a memory before acknowledgement; deterministic tags and explicit domain tags |
-| `device_context` | Current device, working directory, the session's workspace and why, and approved roots |
+| `device_context` | Current device and its platform (OS, architecture, WSL, where embeddings run; ADR 0436), working directory, the session's workspace and why, and approved roots |
 | `skills` | The user's skills and personas: `list`, or `get` one's file (read-only; ADR 0170) |
 | `skill_edit` | Create or change a skill or persona (`create`/`edit`, `state` disabled/active); written into the clients' folders at once |
 | `tasks` | Read the workspace's Board: `board`/`list`/`get`/`history`, `next` (the standalone Task to take unasked; a Feature's frontier when asked), `handoff`, `inbox`, `progress` (how long is left) |

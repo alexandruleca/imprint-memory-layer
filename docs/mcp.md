@@ -23,6 +23,12 @@ In a core session, ask the person to run `istaryo workspace use <name>` in the p
 
 The read-only `device_context(workspace="")` tool reports the current device, process cwd, the session's workspace and why, and approved roots. The handshake includes current device/cwd; retrieval labels origin and foreign-versus-local paths. Shared conversations stay searchable across devices. See [device provenance](devices.md).
 
+Every client's handshake instructions carry one line naming the device and the platform the session runs on, after Istaryo's own text and before the user's guidelines ([ADR 0436](adr/0436-agents-know-the-device-and-platform-they-run-on.md)):
+`This device: Dalaran, macOS 15.2, arm64 (Apple Silicon); embeddings on MLX GPU (Apple Silicon).`
+It names the OS and its version, the architecture (`x64` or `arm64`), Apple Silicon, the WSL distribution a session runs in, and where embeddings ran when the model last loaded on this device.
+A session in WSL runs in Linux, so its line adds `this session runs in WSL (<distribution>), Linux` even when its server runs on the Windows host.
+`device_context` returns the same facts as its `platform` object: `device`, `os`, `os_version`, `arch`, `apple_silicon`, `wsl_distribution`, `session_os` and `accelerator`.
+
 ### Search & retrieval
 
 | Tool | Purpose |

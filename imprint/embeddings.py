@@ -92,6 +92,7 @@ def _load(download: bool = True):
             _on_gpu = _model.on_gpu
             if config.DEVICE == "gpu" and not _on_gpu:
                 print("istaryo: MLX Metal is unavailable; embedding on the CPU", file=sys.stderr)
+            _record_accelerator("MLX GPU (Apple Silicon)" if _on_gpu else "MLX CPU")
             return _model
         path = _model_file(download)
         from . import model_profiles as profiles
@@ -112,7 +113,29 @@ def _load(download: bool = True):
         _specials = len(model.tokenize(b"a")) - len(model.tokenize(b"a", add_bos=False))
         _on_gpu = on_gpu
         _model = model
+        _record_accelerator(_llama_label(on_gpu))
         return model
+
+
+def _llama_label(on_gpu: bool) -> str:
+    """Where llama.cpp put the embedding model, in the doctor's words."""
+    if not on_gpu:
+        return "CPU"
+    try:
+        from . import llama_runtime
+        gpu = llama_runtime.choose(str(config.GPU_DEVICE), llama_runtime.gpus())
+    except Exception:
+        gpu = None
+    return f"GPU: {gpu.name}" if gpu else "GPU"
+
+
+def _record_accelerator(label: str) -> None:
+    """Tell agents where embeddings run (ADR 0436); never fails the load."""
+    try:
+        from . import platform_profile
+        platform_profile.record_accelerator(label)
+    except Exception:
+        pass
 
 
 def on_gpu() -> bool:

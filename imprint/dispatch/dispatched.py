@@ -468,6 +468,20 @@ def _stopgap_lines(symptom: dict | None, workspace: str) -> list[str]:
     ]
 
 
+def _device_line(folder: str) -> list[str]:
+    """The device and platform the session runs on (ADR 0436): a worktree
+    in a WSL distribution runs the session's tools in Linux there."""
+    try:
+        from .. import platform_profile
+        facts = platform_profile.current()
+        distribution = git.location(folder)[0] if folder else None
+        if distribution:
+            facts = {**facts, 'wsl_distribution': distribution, 'session_os': 'linux'}
+        return [f"- Device: {_line(facts['device'])}, {_line(platform_profile.describe(facts))}"]
+    except Exception:  # the prompt goes out without it rather than not at all
+        return []
+
+
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
            note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = (),
            symptom: dict | None = None, live_holder: dict | None = None, landed: dict | None = None,
@@ -497,6 +511,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         f'- Workspace: {workspace}: pass workspace="{workspace}" on every Istaryo call',
         f"- Project: {project}: pass project=\"{project}\" when you create a Task",
         where,
+        *_device_line(worktree.get('cwd') or ''),
         *([f'- Your temp folder: {tmp_dir}, your $TMPDIR: build throwaway copies there, never under a /tmp path '
            'of your own; it goes when this run ends'] if tmp_dir else []),
         *([f"- Base: {worktree['base']} at {worktree['base_commit']}"]
