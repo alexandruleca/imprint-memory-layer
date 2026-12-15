@@ -138,6 +138,7 @@ _CORE_ARGUMENT_HINTS = {
         'to': 'Comment recipients such as user, holder or an agent name',
         'text': 'Append, comment, block reason or checkpoint',
         'category': 'Question category; security, data-loss, spending and access wait for the person',
+        'platform': 'windows, linux or macos, optionally -x64 or -arm64; "" for any',
     },
     'skills': {'path': 'File inside the named skill'},
     'skill_edit': {'files': 'Map of relative paths to contents; null removes a file'},
@@ -1100,6 +1101,7 @@ def task_edit(
     feature: str | None = None,
     blockers: list[str] | None = None,
     kind: str = "",
+    platform: str | None = None,
     add: list[str] | None = None,
     remove: list[str] | None = None,
     text: str = "",
@@ -1143,6 +1145,9 @@ def task_edit(
         blockers: For create, the Tasks that must be Done first
         kind: For create or edit, "feature" for a Feature, which groups Tasks and whose status
               follows theirs (create it, then its Tasks with feature=its id); default "task"
+        platform: For create or edit, the only platform the work can be done or checked on, where next
+                  alone offers it: "windows", "linux" or "macos", optionally with "-x64" or "-arm64"
+                  ("macos-arm64"; "apple-silicon" means that); a session in WSL is linux; "" for any
         add: For tag, assign or link, the tags, assignees or blocking Tasks to add
         remove: For tag, assign or link, those to remove
         text: For append, the text; for block, the reason; for checkpoint, what is done
@@ -1168,12 +1173,14 @@ def task_edit(
         return tasks_tool.create(title=title or "", project=tasks_tool.project(project or "", _board_project()),
                                  description=description or "", status=status, priority=priority or "",
                                  acceptance=acceptance, tags=tags, assignees=assignees, feature=feature or "",
-                                 blockers=blockers, kind=kind, actor=who, workspace=workspace)
+                                 blockers=blockers, kind=kind, platform=platform or "", actor=who,
+                                 workspace=workspace)
     return tasks_tool.change(action, task, actor=who, workspace=workspace, title=title, description=description,
                              project=project, status=status, priority=priority, position=position,
                              acceptance=acceptance, feature=feature, add=add, remove=remove, text=text,
                              token=token, branch=branch, commit=commit, files=files, next_step=next_step, to=to,
-                             kind=kind or None, options=options, recommendation=recommendation, category=category)
+                             kind=kind or None, options=options, recommendation=recommendation, category=category,
+                             platform=platform)
 
 
 # ── Artifacts (ADRs 0406, 0410) ──────────────────────────────────────────

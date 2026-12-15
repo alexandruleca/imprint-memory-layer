@@ -9,7 +9,7 @@ import uuid
 from .actors import _actor
 from .state import _set_changes
 from .store import _append, _draw_id, _project, _state, _uid, _writing
-from .validation import ASSIGNEES, CRITERION_CHARS, TAGS, TEXT_CHARS, TITLE_CHARS, _assignees, _criteria, _limit, _priority, _project_name, _question, _redacted, STATUS_LABELS, status_ref, _tags, _text
+from .validation import ASSIGNEES, CRITERION_CHARS, TAGS, TEXT_CHARS, TITLE_CHARS, _assignees, _criteria, _limit, _platform, _priority, _project_name, _question, _redacted, STATUS_LABELS, status_ref, _tags, _text
 from .view import _view
 
 
@@ -94,11 +94,12 @@ def _check_blockers(conn: sqlite3.Connection, uid: str, blockers: list[str]) -> 
 
 def create(title: str, *, project: str, description: str = '', status: str = 'backlog', priority: str = 'P2',
            acceptance=(), tags=(), assignees=(), feature: str | None = None, blockers=(), kind: str = 'task',
-           actor: dict | None = None, workspace: str | None = None,
+           platform: str | None = None, actor: dict | None = None, workspace: str | None = None,
            generation_session: str | None = None) -> dict:
     """Put a new Task on the workspace's Board. A Feature (``kind='feature'``)
     groups Tasks and its status follows theirs, so it starts in Backlog
-    whatever its criteria (ADR 0242).
+    whatever its criteria (ADR 0242). ``platform`` is the one its work needs
+    (ADR 0437); None is any.
 
     ``generation_session`` attributes Generation to a Dispatched run without
     rewriting the caller's event session (ADR 0375).
@@ -110,6 +111,7 @@ def create(title: str, *, project: str, description: str = '', status: str = 'ba
     criteria = _criteria(acceptance)
     status = status_ref(status)
     kind = _kind(kind)
+    platform = _platform(platform)
     if status not in ('backlog', 'ready'):
         raise ValueError('a new task starts in backlog or ready')
     if kind == 'feature' and status != 'backlog':
@@ -122,6 +124,8 @@ def create(title: str, *, project: str, description: str = '', status: str = 'ba
             'assignees': _assignees(assignees)}
     if kind == 'feature':
         data['kind'] = kind  # A Task's events stay as earlier releases wrote them.
+    if platform:
+        data['platform'] = platform
     if isinstance(generation_session, str) and generation_session:
         data['generation_session'] = generation_session
     with _writing(workspace) as conn:
@@ -143,9 +147,11 @@ _UNSET = object()
 
 
 def edit(task: str, *, title=_UNSET, description=_UNSET, project=_UNSET, priority=_UNSET, acceptance=_UNSET,
-         position=_UNSET, kind=_UNSET, actor: dict | None = None, workspace: str | None = None) -> dict:
+         position=_UNSET, kind=_UNSET, platform=_UNSET, actor: dict | None = None,
+         workspace: str | None = None) -> dict:
     """Replace some of a Task's fields; each field keeps its last edit.
-    ``kind`` makes a Task a Feature or a Feature without Tasks a Task again."""
+    ``kind`` makes a Task a Feature or a Feature without Tasks a Task again;
+    ``platform`` None or empty lets any platform do the work (ADR 0437)."""
     fields = {}
     if title is not _UNSET:
         fields['title'] = _redacted([_text(title, 'title', TITLE_CHARS, required=True)])[0]
@@ -161,6 +167,8 @@ def edit(task: str, *, title=_UNSET, description=_UNSET, project=_UNSET, priorit
         fields['position'] = None if position is None else float(position)
     if kind is not _UNSET:
         fields['kind'] = _kind(kind)
+    if platform is not _UNSET:
+        fields['platform'] = _platform(platform)
     if not fields:
         raise ValueError('Nothing to change: pass a field to edit')
 

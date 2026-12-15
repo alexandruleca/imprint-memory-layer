@@ -178,11 +178,15 @@ def _number(value) -> float:
 def _setting_ok(key: str, value) -> bool:
     """The settings a device takes from another: the workspace's autonomy,
     whether each device's Dispatcher is on (ADR 0220), where each project is
-    cloned from (ADR 0253), and a Done Task's landing answer (ADR 0288)."""
+    cloned from (ADR 0253), each device's platform (ADR 0437), and a Done
+    Task's landing answer (ADR 0288)."""
     if key == 'autonomy':
         return value in ('off', 'stale', 'ready')
     if re.fullmatch(r'keep:[A-Za-z0-9_-]{8,128}', key):  # a device keeping to itself (ADR 0272)
         return value in ('on', 'off')
+    if key.startswith('platform:'):  # the OS and architecture a device runs (ADR 0437)
+        from .platforms import setting_ok
+        return setting_ok(key, value)
     if key.startswith('project:') and 8 < len(key) <= 8 + 256 and isinstance(value, str) and len(value) <= 2048:
         from .work import clean_branch, clean_remote
         try:

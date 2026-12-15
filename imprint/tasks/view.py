@@ -155,6 +155,7 @@ class _View:
     def public(self, state: dict) -> dict:
         shown = {key: value for key, value in state.items() if key not in ('uid', 'appended', '_landing_at')}
         shown['description'] = '\n\n'.join(part for part in [state['description'], *state['appended']] if part)
+        shown['platform'] = state.get('platform')  # a projection stored by an earlier release has none (ADR 0437)
         shown['feature'] = self.id(state['feature'])
         shown['feature_title'] = self.by_uid[state['feature']]['title'] if shown['feature'] else None
         shown['blockers'] = [i for i in map(self.id, state['blockers']) if i]

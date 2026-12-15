@@ -11,7 +11,8 @@ from . import config, tasks, tasks_tool
 
 router = APIRouter(prefix="/api/tasks")
 
-EDITABLE = ('title', 'description', 'project', 'priority', 'acceptance', 'position', 'kind')
+# A null platform clears it: any platform can do the work (ADR 0437).
+EDITABLE = ('title', 'description', 'project', 'priority', 'acceptance', 'position', 'kind', 'platform')
 
 
 def _refused(error: Exception) -> JSONResponse:
@@ -299,7 +300,7 @@ async def create(request: Request):
                             priority=str(body.get('priority') or 'P2'), acceptance=_list(body, 'acceptance'),
                             tags=_list(body, 'tags'), assignees=_list(body, 'assignees'),
                             feature=str(body.get('feature') or '') or None, blockers=_list(body, 'blockers'),
-                            kind=str(body.get('kind') or 'task'))
+                            kind=str(body.get('kind') or 'task'), platform=body.get('platform'))
     except (ValueError, LookupError, PermissionError) as error:
         return _refused(error)
     return {'task': made}
