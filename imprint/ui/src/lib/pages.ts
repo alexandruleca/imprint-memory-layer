@@ -1,6 +1,6 @@
 import {
   Activity, AlarmClock, AudioLines, Bot, Disc3, FileCode, FolderOpen, History, Inbox, Layers, LayoutDashboard, ListOrdered,
-  MessageSquare, Network, Puzzle, RefreshCw, Search, Settings, Shapes, Sparkles, SquareKanban, Tags, Terminal, WandSparkles,
+  MessageSquare, Network, NotebookPen, Puzzle, RefreshCw, Search, Settings, Shapes, Sparkles, SquareKanban, Tags, Terminal, WandSparkles,
   Wrench, type LucideIcon,
 } from "lucide-react";
 
@@ -49,6 +49,7 @@ export type AgentsTab = (typeof AGENTS_TABS)[number]["hash"];
 export const PAGES: readonly Page[] = [
   { href: "/", label: "Dashboard", simple: "Home", icon: LayoutDashboard },
   { href: "/search", label: "Search", simple: "Search", area: "Imprint", icon: Search, home: true },
+  { href: "/notes", label: "Notes", simple: "Notes", area: "Imprint", icon: NotebookPen, home: true },
   { href: "/projects", label: "Projects", simple: "Library", area: "Imprint", icon: FolderOpen, home: true },
   { href: "/sources", label: "Sources", area: "Imprint", icon: FileCode },
   { href: "/core", label: "Core memories", simple: "About you", area: "Imprint", icon: Sparkles },

@@ -88,6 +88,14 @@ class Changed(NoteError):
     """The Note is no longer the revision the change was made on."""
 
 
+class InTrash(NoteError):
+    """A Note in the Trash cannot be changed."""
+
+
+class Stopped(NoteError):
+    """The person stopped Tidy up."""
+
+
 class ModelUnavailable(NoteError):
     """The local model is not installed, or did not give a usable answer."""
 
@@ -272,7 +280,8 @@ def _move(workspace: str, row, project: str) -> dict | None:
     held = organize.proposal(workspace, PROJECT, source_of(row['id']))
     if held is None:
         return None
-    because = held['evidence'][0]['quote'] if held['evidence'] else ''
+    # The copy starts with the title as a heading; its mark is not the person's.
+    because = held['evidence'][0]['quote'].lstrip('# ') if held['evidence'] else ''
     if held['status'] == 'auto' and held['target'] == project:
         return {'state': 'moved', 'project': project, 'because': because}
     if held['status'] == 'pending' and held['target'] != project:
@@ -378,11 +387,13 @@ def create(body: str = '', title: str = '', *, project: str | None = None, made_
 
 
 def update(note_id: str, *, revision: int, title: str | None = None, body: str | None = None, done: bool = False,
-           reason: str = '', workspace: str | None = None) -> dict:
+           keep: bool = False, reason: str = '', workspace: str | None = None) -> dict:
     """Save what the person wrote on ``revision``. ``Changed`` when the Note
     moved on meanwhile (another window, a paired device), so nothing is
     overwritten unseen. ``done`` says they left the Note, so it is titled and
-    placed now. ``reason`` marks a change that replaces the whole text."""
+    placed now. ``keep`` keeps the text this replaces as a version: it was
+    written in another window, and this one is saved over it. ``reason`` marks
+    a change that replaces the whole text."""
     ws = _workspace(workspace)
     title = None if title is None else _clean_title(title)
     body = None if body is None else _clean_body(body)
@@ -390,7 +401,7 @@ def update(note_id: str, *, revision: int, title: str | None = None, body: str |
         conn.execute('BEGIN IMMEDIATE')
         row = _row(conn, note_id)
         if row['trashed_at']:
-            raise NoteError('This note is in the Trash. Restore it to change it.')
+            raise InTrash('This note is in the Trash. Restore it to change it.')
         if type(revision) is not int or revision != row['revision']:
             raise Changed('This note was changed somewhere else. Read it again before saving.')
         new_title = row['title'] if title is None else title
@@ -398,8 +409,8 @@ def update(note_id: str, *, revision: int, title: str | None = None, body: str |
         now = _stamp(row['changed_at'])
         if (new_title, new_body) != (row['title'], row['body']):
             started, fullest = row['sitting_at'], ''
-            if reason or now - row['edited_at'] >= SITTING_SECONDS or now - started >= SITTING_LIMIT:
-                _keep(conn, row, reason or 'edited')
+            if reason or keep or now - row['edited_at'] >= SITTING_SECONDS or now - started >= SITTING_LIMIT:
+                _keep(conn, row, reason or ('elsewhere' if keep else 'edited'))
                 # A text brought back or tidied is a start of its own: the next save keeps it.
                 started = 0 if reason else now
             else:
@@ -767,14 +778,43 @@ def _pieces(text: str) -> list[str]:
     return [*pieces, rest] if rest else pieces
 
 
+# The Notes being tidied up now, each with what stops it.
+_tidying: dict[tuple[str, str], threading.Event] = {}
+_tidying_lock = threading.Lock()
+
+
+def stop_tidying(note_id: str, workspace: str | None = None) -> bool:
+    """Leave the Note as it is: the piece the model is at is its last. False
+    when it was not being tidied up, or was done already."""
+    with _tidying_lock:
+        stopped = _tidying.get((_workspace(workspace), note_id))
+        if stopped:
+            stopped.set()
+    return stopped is not None
+
+
 def tidy(note_id: str, *, revision: int, workspace: str | None = None) -> dict:
     """Fix a Note's punctuation, capitals, paragraphs and false starts, as
     dictated text needs, without changing what it says. The text before is
     kept as a version. Secrets are hidden from the model and put back; when
     the model drops one, or answers with much less or more than it was
-    given, nothing changes."""
-    from .redaction import _PLACEHOLDER, redact
+    given, nothing changes. Nor does it once ``stop_tidying`` was called:
+    ``Stopped``."""
     ws = _workspace(workspace)
+    stopped = threading.Event()
+    with _tidying_lock:
+        if (ws, note_id) in _tidying:
+            raise NoteError('This note is being tidied up already')
+        _tidying[ws, note_id] = stopped
+    try:
+        return _tidy(ws, note_id, revision, stopped)
+    finally:
+        with _tidying_lock:
+            del _tidying[ws, note_id]
+
+
+def _tidy(ws: str, note_id: str, revision: int, stopped: threading.Event) -> dict:
+    from .redaction import _PLACEHOLDER, redact
     with _db(ws) as conn:
         row = _row(conn, note_id)
     if revision != row['revision']:
@@ -788,6 +828,8 @@ def tidy(note_id: str, *, revision: int, workspace: str | None = None) -> dict:
     secrets = iter(_secrets(body, hidden))
     done = []
     for piece in _pieces(hidden):
+        if stopped.is_set():
+            break
         if not piece.strip():
             done.append(piece)
             continue
@@ -803,7 +845,11 @@ def tidy(note_id: str, *, revision: int, workspace: str | None = None) -> dict:
         # Between two pieces stays what was there: an empty line, a space or nothing.
         before, after = piece[:len(piece) - len(piece.lstrip())], piece[len(piece.rstrip()):]
         done.append(before + _PLACEHOLDER.sub(lambda _: next(secrets), text) + after)
-    return update(note_id, revision=revision, body=''.join(done), reason='tidied', workspace=ws)
+    # Asked and saved in one step, so "stopped" is never said of a note that is then changed.
+    with _tidying_lock:
+        if stopped.is_set():
+            raise Stopped('Tidy up was stopped. Your note is as it was.')
+        return update(note_id, revision=revision, body=''.join(done), reason='tidied', workspace=ws)
 
 
 # ── The keeper ──────────────────────────────────────────────────

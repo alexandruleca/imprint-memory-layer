@@ -1,0 +1,510 @@
+import { test, expect, type Page } from '@playwright/test';
+import { NOTES, NotesApi, openNotes, stored } from './notes-fixtures';
+
+test.use({ locale: 'en-GB', timezoneId: 'Europe/Bucharest' });
+
+const list = (page: Page) => page.getByRole('navigation', { name: 'Notes', exact: true });
+const row = (page: Page, name: string | RegExp) => list(page).getByRole('button', { name });
+const text = (page: Page) => page.getByRole('textbox', { name: 'Note', exact: true });
+const title = (page: Page) => page.getByRole('textbox', { name: 'Title' });
+const saved = (page: Page) => page.getByTestId('note-saved');
+const bar = (page: Page) => page.getByRole('group', { name: 'This note' });
+/** Nothing is waiting to be saved any more. */
+const settle = async (page: Page) => { await page.clock.runFor(1000); await expect(saved(page)).toBeVisible(); };
+
+test.describe('writing', () => {
+  test('the last edited note is open, and typing saves only what changed', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(list(page).getByRole('heading')).toHaveText(['Today', 'Yesterday', 'Last month']);
+    await expect(row(page, /Tour of the workshop/)).toHaveAttribute('aria-current', 'true');
+    await expect(title(page)).toHaveValue('Tour of the workshop');
+    await expect(saved(page)).toHaveText('Saved today at 16:18. Agents can read your notes, not change them.');
+    expect(new URL(page.url()).searchParams.get('note')).toBe('tour');
+
+    await text(page).press('Control+End');
+    await text(page).pressSequentially(' Bye.');
+    await expect(bar(page)).toContainText('Saving…');
+    await settle(page);
+    expect(api.saves).toEqual([{ revision: 4, body: expect.stringMatching(/finishing room\. Bye\.$/) }]);
+    expect(api.get('tour').title).toBe('Tour of the workshop');
+  });
+
+  test('a new note is made by its first word, gets its address, and is named once it is left', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await page.getByRole('button', { name: 'New note' }).click();
+    await expect(text(page)).toBeFocused();
+    await expect(row(page, 'New note Nothing written yet')).toBeVisible();
+    await page.clock.runFor(10_000);
+    expect(api.saves).toEqual([]);
+
+    await text(page).pressSequentially('buy oil for the saw');
+    await expect(row(page, /buy oil for the saw/)).toHaveAttribute('aria-current', 'true');
+    await settle(page);
+    expect(api.saves).toEqual([{ title: '', body: 'buy oil for the saw' }]);
+    await expect(list(page).getByRole('button', { name: /buy oil/ })).toHaveCount(1);
+    await expect.poll(() => new URL(page.url()).searchParams.get('note')).toBe('made-1');
+
+    await row(page, /Van service/).click();
+    await expect(title(page)).toHaveValue('Van service in January');
+    await expect.poll(() => api.saves.at(-1)).toEqual({ revision: 1, done: true });
+  });
+
+  test('a title by the local model appears, says so, and a title typed over it stays', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await row(page, /Van service/).click();
+    await expect(page.getByText('Title by Istaryo. Type your own and it stays.')).toBeVisible();
+
+    await page.getByRole('button', { name: 'New note' }).click();
+    await text(page).pressSequentially('the band saw needs oil');
+    await settle(page);
+    // The model writes the title without a new revision, while the person goes on typing.
+    Object.assign(api.get('made-1'), { title: 'Oil for the band saw', titled_by: 'model' });
+    await text(page).pressSequentially(' and a belt');
+    await settle(page);
+    await expect(title(page)).toHaveValue('Oil for the band saw');
+    expect(api.get('made-1')).toMatchObject({ title: 'Oil for the band saw', titled_by: 'model', body: 'the band saw needs oil and a belt' });
+
+    await title(page).fill('Saw');
+    await expect(page.getByText('Title by Istaryo.')).toHaveCount(0);
+    await settle(page);
+    expect(api.saves.at(-1)).toEqual({ revision: 2, title: 'Saw' });
+  });
+
+  test('what another window wrote is shown, and words written in both are both kept', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(text(page)).toHaveValue(/band saw/);
+    api.change('tour', { body: 'Written on the laptop.' });
+    await page.clock.runFor(6000);
+    await expect(text(page)).toHaveValue('Written on the laptop.');
+
+    api.change('tour', { body: 'Written on the laptop again.' });
+    await text(page).fill('Written here.');
+    await settle(page);
+    expect(api.get('tour').body).toBe('Written here.');
+    expect(api.saves.at(-1)).toEqual({ revision: 6, body: 'Written here.', keep: true });
+    await expect(page.getByText('This note was also changed in another window or on another device.')).toBeVisible();
+    await page.getByRole('button', { name: 'See it' }).click();
+    await expect(page.getByTestId('note-version')).toHaveText('Written on the laptop again.');
+    await expect(page.getByRole('complementary', { name: 'Versions' }).getByRole('button', { name: /From another window or device/ })).toBeVisible();
+  });
+
+  test('another window’s title does not touch the text being written', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(text(page)).toHaveValue(/band saw/);
+    api.change('tour', { title: 'Tour on Friday' });
+    await text(page).fill('Only the text.');
+    await settle(page);
+    expect(api.get('tour')).toMatchObject({ title: 'Tour on Friday', body: 'Only the text.' });
+    expect(api.saves.at(-1)).not.toHaveProperty('keep');
+    await expect(title(page)).toHaveValue('Tour on Friday');
+    await expect(page.getByText('also changed in another window')).toHaveCount(0);
+  });
+
+  test('words that cannot be saved stay, across notes and pages, and are saved once the server answers', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    api.fail = { method: 'PATCH', path: /tour/, with: 'down' };
+    await text(page).fill('Not lost.');
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toHaveText('Not saved. Istaryo could not be reached.');
+    await row(page, /Van service/).click();
+    await expect(title(page)).toHaveValue('Van service in January');
+    await page.getByRole('link', { name: 'Search', exact: true }).first().click();
+    await expect(page).toHaveURL(/search/);
+    await page.goBack();
+    await row(page, /Tour of the workshop/).click();
+    await expect(text(page)).toHaveValue('Not lost.');
+    api.fail = null;
+    await page.clock.runFor(6000);
+    await expect(saved(page)).toBeVisible();
+    expect(api.get('tour').body).toBe('Not lost.');
+  });
+
+  test('a refusal is shown with a way to try again', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    api.fail = { method: 'PATCH', path: /tour/, with: 400, error: 'A note has at most 500,000 characters' };
+    await text(page).fill('Too long, it says.');
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toHaveText('Not saved. A note has at most 500,000 characters');
+    const tries = api.saves.length;
+    await page.clock.runFor(20_000);
+    expect(api.saves.length).toBe(tries);
+    api.fail = null;
+    await bar(page).getByRole('button', { name: 'Try again' }).click();
+    await expect(saved(page)).toBeVisible();
+    expect(api.get('tour').body).toBe('Too long, it says.');
+  });
+
+  test('closing the page right after a word saves it, by a request that outlives the page', async ({ page }) => {
+    const api = new NotesApi();
+    await page.addInitScript(() => {
+      const sent: boolean[] = [], { fetch } = window;
+      Object.assign(window, { sent });
+      window.fetch = (input, init) => { if (init?.method === 'PATCH') sent.push(!!init.keepalive); return fetch(input, init); };
+    });
+    await openNotes(page, api);
+    await text(page).fill('Last words.');
+    expect(api.saves).toEqual([]);
+    // Playwright sees no request of a page that is gone, so the page is only told that it goes.
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    await expect.poll(() => api.get('tour').body).toBe('Last words.');
+    expect(api.saves).toEqual([{ revision: 4, body: 'Last words.', done: true }]);
+    expect(await page.evaluate(() => (window as unknown as { sent: boolean[] }).sent)).toEqual([true]);
+  });
+
+  test('the browser asks before words are lost, and only then', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    const asks = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await text(page).fill('Short words are sent on.');
+    expect(await asks()).toBe(false);
+    api.fail = { method: 'PATCH', path: /tour/, with: 'down' };
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toBeVisible();
+    expect(await asks()).toBe(true);
+    api.fail = null;
+    await page.clock.runFor(6000);
+    await expect(saved(page)).toBeVisible();
+    expect(await asks()).toBe(false);
+    await text(page).fill('long '.repeat(20_000));
+    expect(await asks()).toBe(true);
+  });
+
+  test('a note deleted for good somewhere else becomes a new one when it was being written', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(text(page)).toHaveValue(/band saw/);
+    api.notes = api.notes.filter(note => note.id !== 'tour');
+    await text(page).fill('Still mine.');
+    await settle(page);
+    expect(api.get('made-1')).toMatchObject({ title: 'Tour of the workshop', body: 'Still mine.' });
+  });
+});
+
+test.describe('the local model', () => {
+  test('Summarize writes beside the text, and says when the text has changed since', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await bar(page).getByRole('button', { name: 'Summarize' }).click();
+    const summary = page.getByRole('region', { name: 'Summary' });
+    await expect(summary).toContainText('A walk through the workshop, with one question for Maria.');
+    await expect(summary.getByRole('heading')).toHaveText('Summary by Istaryo');
+    await text(page).press('Control+End');
+    await text(page).pressSequentially('!');
+    await expect(summary.getByRole('heading')).toHaveText('Summary by Istaryo. The note has changed since.');
+    await settle(page);
+    await expect(summary.getByRole('heading')).toHaveText('Summary by Istaryo. The note has changed since.');
+    await row(page, /Van service/).click();
+    await expect(bar(page).getByRole('button', { name: 'Summarize' })).toBeDisabled();
+  });
+
+  test('Tidy up saves first, locks the text meanwhile, and the person’s words come back', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await row(page, /Van service/).click();
+    await expect(title(page)).toHaveValue('Van service in January');
+    let go = () => {};
+    api.hold = { path: /tidy$/, until: new Promise(resolve => { go = resolve; }) };
+    await text(page).fill('call the garage about the van');
+    await bar(page).getByRole('button', { name: 'Tidy up' }).click();
+    await expect(bar(page)).toContainText('Tidying up. You can write again when it is done.');
+    await expect(text(page)).not.toBeEditable();
+    expect(api.get('service').body).toBe('call the garage about the van');
+    go();
+    await expect(text(page)).toHaveValue('Call the garage about the van.');
+    await expect(text(page)).toBeEditable();
+    await page.getByRole('button', { name: 'Bring back my words' }).click();
+    await expect(text(page)).toHaveValue('call the garage about the van');
+    await expect(page.getByText('Tidied up. Your own words are kept.')).toHaveCount(0);
+  });
+
+  test('Tidy up can be stopped, and the note stays as it was', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    const before = api.get('tour').body;
+    let go = () => {};
+    api.hold = { path: /tidy$/, until: new Promise(resolve => { go = resolve; }) };
+    await bar(page).getByRole('button', { name: 'Tidy up' }).click();
+    await bar(page).getByRole('button', { name: 'Stop' }).click();
+    await expect(bar(page)).toContainText('Stopping.');
+    go();
+    await expect(bar(page).getByRole('button', { name: 'Tidy up' })).toBeVisible();
+    await expect(text(page)).toHaveValue(before);
+    await expect(page.getByText('Tidied up.')).toHaveCount(0);
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+  });
+
+  test('what the model could not do is said, and changes nothing', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    api.fail = { method: 'POST', path: /tidy$/, with: 503, error: 'The local model changed more than it should have, so your note was left as it is' };
+    await bar(page).getByRole('button', { name: 'Tidy up' }).click();
+    await expect(page.locator('[data-sonner-toast]')).toContainText('The note was not tidied up');
+    await expect(page.locator('[data-sonner-toast]')).toContainText('so your note was left as it is');
+    await expect(text(page)).toBeEditable();
+  });
+
+  test('without the model there are no buttons for it, only when the note was saved', async ({ page }) => {
+    const api = new NotesApi();
+    api.model = false;
+    await openNotes(page, api);
+    await expect(saved(page)).toBeVisible();
+    await expect(bar(page).getByRole('button')).toHaveCount(0);
+    await page.getByRole('button', { name: 'New note' }).click();
+    await expect(title(page)).toHaveAttribute('placeholder', 'Title');
+  });
+});
+
+test.describe('projects', () => {
+  test('a suggested project is taken with one click, or declined', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(row(page, /Quiz questions/).getByRole('img', { name: 'Istaryo suggests a project' })).toBeVisible();
+    await row(page, /Quiz questions/).click();
+    await expect(page.getByRole('status').getByText('It says “the Bookworm quiz”').filter({ visible: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Move to bookworm?' }).click();
+    await expect(page.getByRole('combobox', { name: 'Project', exact: true })).toHaveText('bookworm');
+    expect(api.get('quiz')).toMatchObject({ project: 'bookworm', picked: true, move: null });
+    await expect(row(page, /Quiz questions/)).toContainText('bookworm');
+    await expect(row(page, /Quiz questions/).getByRole('img')).toHaveCount(0);
+  });
+
+  test('a move Istaryo made says why and can be undone', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await row(page, /Weak passwords/).click();
+    await expect(page.getByText('Moved here by itself: it says “The Bookworm sign-up”').filter({ visible: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(page.getByRole('combobox', { name: 'Project', exact: true })).toHaveText('notes');
+    expect(api.get('weak')).toMatchObject({ project: 'notes', move: null });
+  });
+
+  test('the person picks a project, for a saved note and for a new one', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    const picker = page.getByRole('combobox', { name: 'Project', exact: true });
+    await picker.click();
+    await expect(page.getByRole('option')).toHaveText(['atlas', 'bookworm', 'notes', 'woodshop']);
+    await page.getByRole('option', { name: 'atlas' }).click();
+    await expect(picker).toHaveText('atlas');
+    expect(api.get('tour')).toMatchObject({ project: 'atlas', picked: true });
+
+    await page.getByRole('button', { name: 'New note' }).click();
+    await picker.click();
+    await page.getByRole('option', { name: 'bookworm' }).click();
+    await text(page).fill('Cover ideas');
+    await settle(page);
+    expect(api.saves.at(-1)).toEqual({ title: '', body: 'Cover ideas', project: 'bookworm' });
+  });
+
+  test('the list is searched and narrowed to a project', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await page.getByRole('searchbox', { name: 'Find a note' }).fill('garage');
+    await page.clock.runFor(300);
+    await expect(list(page).getByRole('button')).toHaveText([/Van service in January/]);
+    await page.getByRole('searchbox', { name: 'Find a note' }).fill('zebra');
+    await page.clock.runFor(300);
+    await expect(list(page)).toContainText('No note matches.');
+    await page.getByRole('searchbox', { name: 'Find a note' }).fill('');
+    await page.clock.runFor(300);
+    await page.getByRole('combobox', { name: 'Show a project' }).click();
+    await page.getByRole('option', { name: 'bookworm 1' }).click();
+    await expect(list(page).getByRole('button')).toHaveText([/Weak passwords/]);
+  });
+
+  test('a long list is read in parts', async ({ page }) => {
+    const api = new NotesApi(Array.from({ length: 260 }, (_, i) => stored({ id: `n${i}`, title: `Note ${i}`, edited_at: 1_797_000_000 - i * 60 })));
+    await openNotes(page, api);
+    await expect(list(page).getByRole('button', { name: /^Note / })).toHaveCount(50);
+    for (const count of [100, 150, 200, 250, 260]) {
+      await list(page).getByRole('button', { name: /Show more/ }).click();
+      await expect(list(page).getByRole('button', { name: /^Note / })).toHaveCount(count);
+    }
+    await expect(list(page).getByRole('button', { name: /Show more/ })).toHaveCount(0);
+  });
+});
+
+test.describe('versions and the Trash', () => {
+  test('an older version shows what is gone since, and comes back', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await page.getByRole('button', { name: 'Versions' }).click();
+    const versions = page.getByRole('complementary', { name: 'Versions' });
+    await expect(versions.getByRole('button', { name: /at/ })).toHaveText(['Today at 13:20Before Tidy up', 'Yesterday at 16:20']);
+    await expect(versions.getByRole('button', { name: /Today at 13:20/ })).toBeFocused();
+    await expect(page.getByText('The marked part is not in it now.')).toBeVisible();
+    await expect(page.getByTestId('note-version').locator('mark')).toHaveText('Skip the finishing room.');
+    await expect(bar(page)).toHaveCount(0);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('note-version')).toHaveText('bench, band saw');
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    await expect(text(page)).toHaveValue('bench, band saw');
+    await expect(versions).toHaveCount(0);
+    expect(api.get('tour').versions[0]).toMatchObject({ reason: 'restored', title: 'Tour of the workshop' });
+  });
+
+  test('a note without versions says so', async ({ page }) => {
+    await openNotes(page, new NotesApi(), { address: '/notes/?note=service' });
+    await page.getByRole('button', { name: 'Versions' }).click();
+    await expect(page.getByText('This note has no earlier versions yet.')).toBeVisible();
+    await expect(text(page)).toBeVisible();
+  });
+
+  test('a note goes to the Trash and comes back with Undo, or from the Trash', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    const bin = async () => {
+      await page.getByRole('button', { name: 'More', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Move to Trash' }).click();
+    };
+    await expect(title(page)).toHaveValue('Tour of the workshop');
+    await bin();
+    await expect(row(page, /Tour of the workshop/)).toHaveCount(0);
+    await expect(title(page)).toHaveValue('Van service in January');
+    await page.locator('[data-sonner-toast]').getByRole('button', { name: 'Undo' }).click();
+    await expect(title(page)).toHaveValue('Tour of the workshop');
+    await bin();
+    await page.getByRole('button', { name: /^Trash 2/ }).click();
+    const trash = page.getByRole('navigation', { name: 'Trash' });
+    await expect(trash.getByRole('button')).toHaveText([/Tour of the workshop.*30 days left/, /Old list.*27 days left/]);
+    await expect(page.getByText('In Trash. Deleted for good in 30 days.')).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Note', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    await expect(row(page, /Tour of the workshop/)).toHaveAttribute('aria-current', 'true');
+    await expect(text(page)).toBeFocused();
+    expect(api.get('tour').trashed_at).toBeNull();
+  });
+
+  test('deleting for good asks first, and Escape keeps the note', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await page.getByRole('button', { name: /^Trash 1/ }).click();
+    await page.getByRole('button', { name: 'Delete now' }).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('“Old list” and its versions will be gone.');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(api.get('old')).toBeTruthy();
+    await page.getByRole('button', { name: 'Delete now' }).click();
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByText('Trash is empty.')).toBeVisible();
+    expect(api.get('old')).toBeUndefined();
+  });
+
+  test('words written while the note went to the Trash elsewhere are saved by restoring it', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(text(page)).toHaveValue(/band saw/);
+    api.change('tour', { trashed_at: 1_797_000_000 });
+    await text(page).fill('Wait, I need this.');
+    await page.clock.runFor(1000);
+    await expect(page.getByText('Your last words here are not saved. Restore the note and they are.')).toBeVisible();
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    await expect(text(page)).toHaveValue('Wait, I need this.');
+    await expect.poll(() => api.get('tour')).toMatchObject({ body: 'Wait, I need this.', trashed_at: null });
+  });
+});
+
+test.describe('the page', () => {
+  test('the first visit explains itself beside an empty note', async ({ page }) => {
+    const api = new NotesApi([]);
+    await openNotes(page, api);
+    await expect(page.getByText('There is no Save button.')).toBeVisible();
+    await expect(page.getByText('Your notes will be listed here, newest first.')).toBeVisible();
+    await expect(page.getByRole('searchbox')).toHaveCount(0);
+    await text(page).fill('First!');
+    await expect(page.getByText('There is no Save button.')).toHaveCount(0);
+    await settle(page);
+    await expect(row(page, /First!/)).toHaveCount(1);
+    await expect(page.getByRole('searchbox')).toBeVisible();
+  });
+
+  test('a link opens its note, and a note that is gone says so', async ({ page }) => {
+    await openNotes(page, new NotesApi(), { address: '/notes/?note=quiz' });
+    await expect(title(page)).toHaveValue('Quiz questions');
+    await page.goto('/notes/?note=nobody');
+    await expect(page.getByText('This note was deleted, or is in another workspace.')).toBeVisible();
+  });
+
+  test('without the dashboard’s secret nothing is asked for or shown', async ({ page }) => {
+    const asked: string[] = [];
+    await page.route('**/api/**', route => { asked.push(new URL(route.request().url()).pathname); return route.fulfill({ json: {} }); });
+    await page.goto('/notes/');
+    await expect(page.getByRole('heading', { name: 'Your notes open in your own dashboard' })).toBeVisible();
+    expect(asked.filter(path => path.startsWith('/api/notes'))).toEqual([]);
+  });
+
+  test('a list that cannot be read says so and is read again', async ({ page }) => {
+    const api = new NotesApi();
+    api.fail = { method: 'GET', path: /^$/, with: 500, error: 'The database is locked' };
+    await openNotes(page, api);
+    await expect(page.getByText('Your notes could not be read. The database is locked')).toBeVisible();
+    api.fail = null;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(title(page)).toHaveValue('Tour of the workshop');
+  });
+
+  test('the notes are not left in the browser’s storage', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await text(page).fill('the safe opens with 4711');
+    await settle(page);
+    const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+    expect(kept).not.toContain('4711');
+    expect(kept).not.toContain('Tour of the workshop');
+  });
+
+  test('the keyboard walks the list and goes on to the text', async ({ page }) => {
+    await openNotes(page, new NotesApi());
+    await row(page, /Tour of the workshop/).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(row(page, /Van service/)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(title(page)).toHaveValue('Van service in January');
+    await expect(text(page)).toBeFocused();
+    await title(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(text(page)).toBeFocused();
+    await expect(title(page)).toHaveValue('Van service in January');
+  });
+
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+    test('the list and the note take turns, and nothing is cut or too small to touch', async ({ page }) => {
+      const api = new NotesApi(NOTES());
+      await openNotes(page, api, { ui: { mode: 'simple', tutorials: false } });
+      await expect(text(page)).toBeHidden();
+      await row(page, /Quiz questions/).tap();
+      await expect(title(page)).toHaveValue('Quiz questions');
+      await expect(list(page)).toBeHidden();
+      await expect(page.getByRole('button', { name: 'Back to the list' })).toBeFocused();
+      const small = await page.locator('main').evaluate(main => [...main.querySelectorAll<HTMLElement>('button,[role=combobox]')]
+        .filter(el => { const box = el.getBoundingClientRect(); return box.width > 1 && (box.width < 40 || box.height < 40); })
+        .map(el => el.getAttribute('aria-label') || el.textContent));
+      expect(small).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.getByRole('button', { name: 'Back to the list' }).tap();
+      await expect(row(page, /Quiz questions/)).toBeFocused();
+      await page.getByRole('button', { name: 'New note' }).tap();
+      await text(page).fill('From the phone');
+      await settle(page);
+      expect(api.get('made-1').body).toBe('From the phone');
+    });
+
+    test('with the keyboard up, the text keeps some room above the bar', async ({ page }) => {
+      await openNotes(page, new NotesApi(), { address: '/notes/?note=tour' });
+      await expect(page.locator('meta[name="viewport"]')).toHaveAttribute('content', /interactive-widget=resizes-content/);
+      await page.setViewportSize({ width: 390, height: 420 });
+      const field = await text(page).boundingBox(), under = await bar(page).boundingBox();
+      expect(under!.y - field!.y).toBeGreaterThan(48);
+    });
+  });
+});

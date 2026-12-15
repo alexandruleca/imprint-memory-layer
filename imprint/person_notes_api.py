@@ -34,9 +34,13 @@ async def _answer(work, *args, **options):
     try:
         return await asyncio.to_thread(work, *args, **options)
     except notes.NotFound:
-        return JSONResponse({'error': 'This note does not exist'}, status_code=404)
+        return JSONResponse({'error': 'This note does not exist', 'code': 'missing'}, status_code=404)
     except notes.Changed as error:
         return JSONResponse({'error': str(error), 'code': 'changed'}, status_code=409)
+    except notes.InTrash as error:
+        return JSONResponse({'error': str(error), 'code': 'trashed'}, status_code=400)
+    except notes.Stopped as error:
+        return JSONResponse({'error': str(error), 'code': 'stopped'}, status_code=409)
     except notes.ModelUnavailable as error:
         return JSONResponse({'error': str(error), 'code': 'model'}, status_code=503)
     except ValueError as error:
@@ -74,9 +78,10 @@ async def get(note_id: str, workspace: str | None = None):
 @router.patch('/{note_id}')
 async def update(note_id: str, request: Request, workspace: str | None = None):
     """Save the title or text (with the ``revision`` they were written on;
-    ``done`` when the person left the note), or pick its project."""
+    ``done`` when the person left the note, ``keep`` to keep the text this
+    replaces as a version), or pick its project."""
     try:
-        body = await _body(request, 'title', 'body', 'revision', 'done', 'project')
+        body = await _body(request, 'title', 'body', 'revision', 'done', 'keep', 'project')
         if 'project' in body and len(body) > 1:
             raise notes.NoteError('Change the project on its own')
     except notes.NoteError as error:
@@ -84,7 +89,8 @@ async def update(note_id: str, request: Request, workspace: str | None = None):
     if 'project' in body:
         return await _answer(notes.pick_project, note_id, body['project'], workspace)
     return await _answer(notes.update, note_id, revision=body.get('revision'), title=body.get('title'),
-                         body=body.get('body'), done=body.get('done') is True, workspace=workspace)
+                         body=body.get('body'), done=body.get('done') is True, keep=body.get('keep') is True,
+                         workspace=workspace)
 
 
 @router.delete('/{note_id}')
@@ -129,6 +135,15 @@ async def tidy(note_id: str, request: Request, workspace: str | None = None):
     except notes.NoteError as error:
         return _refused(error)
     return await _answer(notes.tidy, note_id, revision=body.get('revision'), workspace=workspace)
+
+
+@router.post('/{note_id}/tidy/stop')
+async def stop_tidying(note_id: str, workspace: str | None = None):
+    """The request that tidies answers ``stopped``; closing it would not
+    reach the server's code."""
+    def work():
+        return {'stopping': notes.stop_tidying(note_id, workspace)}
+    return await _answer(work)
 
 
 @router.get('/{note_id}/versions')
