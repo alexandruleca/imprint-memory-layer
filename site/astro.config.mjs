@@ -99,6 +99,7 @@ export default defineConfig({
         {
           label: 'Istaryo Imprint',
           items: [
+            { label: 'Notes', slug: 'notes' },
             { label: 'Browser extension (preview)', slug: 'browser-extension' },
             { label: 'MCP tools', slug: 'mcp' },
             { label: 'Indexing and retrieval', slug: 'indexing-retrieval' },

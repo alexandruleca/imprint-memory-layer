@@ -13,6 +13,7 @@ ORIGINS = frozenset({
     'agent-store', 'agent-ingest', 'learned', 'indexed', 'captured',
     'export', 'model-summary', 'recording', 'sync-legacy',
     'artifact',  # an Artifact's latest Version (ADR 0406)
+    'note',  # the searchable copy of a Note the person wrote
 })
 
 # Trust bands shown next to origin (T4 highest). Derived only.
@@ -55,6 +56,8 @@ def for_write(record: dict, *, imported: bool = False) -> str:
         return 'recording'
     if source_type == 'artifact':
         return 'artifact'
+    if source_type == 'note':
+        return 'note'
     if source_type in _INGEST_TYPES:
         return 'agent-ingest'
     if source.startswith('profile/') or (kind == 'summary' and source.startswith('session/')):
@@ -67,6 +70,8 @@ def trust(result: dict) -> str:
     if result.get('approved_at') or result.get('person_authored'):
         return 'T4'
     origin = result.get('origin') or for_write(result)
+    if origin == 'note':
+        return 'T4'
     source_type = str(result.get('source_type') or '')
     if origin == 'indexed' and result.get('source_hash'):
         return 'T3'

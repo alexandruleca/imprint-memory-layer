@@ -461,7 +461,7 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
     change. An interrupted run leaves duplicates, never losses, and running
     again finishes it. Returns how many memories moved."""
     from qdrant_client import models as qm
-    from . import config, note_journal, source_snapshots, vectorstore as vs
+    from . import config, note_journal, person_notes, source_snapshots, vectorstore as vs
     from .device import origin_project
     from .project_associations import accepted
     from .workspace_policy import write_guard
@@ -473,7 +473,7 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
     if sources is not None:
         must.append(qm.FieldCondition(key="source", match=qm.MatchAny(any=sorted(sources))))
     client, coll = vs._ensure_collection(workspace)
-    stale, origins, offset = [], {}, None
+    stale, origins, moved, offset = [], {}, set(), None
     while True:
         points, offset = client.scroll(collection_name=coll, scroll_filter=qm.Filter(must=must) if must else None,
                                        limit=256, offset=offset, with_payload=["project", "source", "origin_project"],
@@ -484,6 +484,7 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
             origins.setdefault((payload.get("project", ""), source), origin)
             if placement(origin, source, rules) != payload.get("project", ""):
                 stale.append(point.id)
+                moved.add(source)
         if offset is None:
             break
     associations = accepted(workspace) if stale else {}
@@ -526,6 +527,8 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
             snapshot = source_snapshots.get(metadata['source'], metadata['project'], workspace)
             source_snapshots.publish(source_snapshots.rehome(snapshot, placed), workspace)
             source_snapshots.remove(metadata['source'], metadata['project'], workspace, preserve_associations=True)
+            moved.add(metadata['source'])
+    person_notes.renew(workspace, moved)
     return len(stale)
 
 
@@ -545,6 +548,44 @@ def unplace(origin: str, source: str, *, workspace: str | None = None) -> dict:
     vs._wal_log("move", workspace=ws, project=old[(origin, source)], target=placement(origin, source, rules),
                 chunks=moved, sources=1)
     return {"workspace": ws, "moved": moved, "project": placement(origin, source, rules)}
+
+
+def assign(origin: str, source: str, target: str, *, workspace: str | None = None, stored: bool = True) -> dict:
+    """Place one source of ``origin`` in ``target`` from now on. The rule is
+    saved at once, so every later write follows it. The memories already
+    stored move now, or in the queue's next ``apply-placements`` job when an
+    ingestion or maintenance job holds the lock or the vector store does not
+    answer. ``target`` may be where the origin's other memories are, which
+    drops the source's own rule. ``stored=False``: nothing of the source is
+    stored yet, so there is nothing to move."""
+    import logging
+    from . import placement_sync, queue, workspace_policy as policy
+    ws = policy.workspace_name(workspace)
+    target = project_name(target)
+    with policy._db() as conn:
+        old = _placement_rules(conn, ws)
+        before = placement(origin, source, old)
+        rules = {key: value for key, value in old.items() if key != (origin, source)}
+        if placement(origin, source, rules) != target:
+            rules[(origin, source)] = target
+        _save_rules(conn, ws, old, rules)
+    moved = 0
+    if before != target and stored:
+        try:
+            moved = placement_sync.apply(ws, {before}, [source])
+        except Exception as error:
+            logging.getLogger(__name__).warning('Placing %s in %s waits for the queue: %s', source, target, error)
+            queue.submit(placement_sync.COMMAND, {"workspace": ws})
+    return {"workspace": ws, "project": target, "from": before, "moved": moved}
+
+
+def placed(origin: str, sources: list[str], workspace: str | None = None) -> dict[str, str]:
+    """The project each of ``origin``'s ``sources`` is placed in."""
+    from . import workspace_policy as policy
+    ws = policy.workspace_name(workspace)
+    with policy._db(immediate=False) as conn:
+        rules = _placement_rules(conn, ws)
+    return {source: placement(origin, source, rules) for source in sources}
 
 
 def locked(action: str, function, *args, **options):

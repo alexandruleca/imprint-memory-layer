@@ -42,6 +42,10 @@ _Avoid_: namespace, collection
 A codebase or body of work under its canonical name, the same on every device.
 _Avoid_: repo, folder
 
+**Note**:
+A document the person writes and edits in Istaryo, kept in their exact words and changed only by them; search and agents find its redacted copy.
+_Avoid_: memory (what agents, files and conversations store; the *note journal* is the safety copy of those), document, page
+
 **Client**:
 An application an agent runs in and that connects to Istaryo, such as Claude Code, Codex or Cursor.
 _Avoid_: harness, tool, app

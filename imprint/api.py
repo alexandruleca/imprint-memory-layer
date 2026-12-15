@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import shutil
 import signal
@@ -173,6 +174,8 @@ from .voice_api import router as voice_router
 app.include_router(voice_router)
 from .schedule_api import router as schedule_router
 app.include_router(schedule_router)
+from .person_notes_api import router as notes_router
+app.include_router(notes_router)
 from .tasks_api import router as tasks_router
 app.include_router(tasks_router)
 from .artifacts_api import router as artifacts_router
@@ -246,6 +249,9 @@ async def _start_queue_dispatcher():
     # Reminders, timers and scheduled jobs fire from this process (ADR 0158).
     from . import schedule
     schedule.start(run_prompt=_scheduled_prompt)
+    # The person's Notes are made searchable, titled and placed from this process.
+    from . import person_notes
+    person_notes.start()
     # The Dispatcher starts agent sessions for Tasks where the person switched it on (ADR 0220).
     from .dispatch import loop as dispatch_loop
     try:
@@ -272,8 +278,9 @@ async def _start_queue_dispatcher():
 async def _stop_sync_worker():
     from .voice_api import shutdown
     await shutdown()
-    from . import schedule
+    from . import person_notes, schedule
     schedule.stop()
+    await asyncio.to_thread(person_notes.stop)
     from .dispatch import loop as dispatch_loop
     await asyncio.to_thread(dispatch_loop.stop)
     # Hosted sessions belong to this server: they end with it, their process groups included (ADR 0278).
@@ -2778,6 +2785,15 @@ def registration_path() -> Path:
     return config.get_data_dir() / "imprint_ui.json"
 
 
+def _without_note_searches(record: logging.LogRecord) -> bool:
+    """Keep what the person looks for in their Notes out of the server's log:
+    a Note is where a password is written down, and looked up (ADR 0441)."""
+    args = record.args
+    if isinstance(args, tuple) and len(args) == 5 and str(args[2]).startswith("/api/notes?"):
+        record.args = (*args[:2], "/api/notes", *args[3:])
+    return True
+
+
 class DashboardServer(uvicorn.Server):
     """The dashboard's server, registered while it serves.
 
@@ -2793,6 +2809,7 @@ class DashboardServer(uvicorn.Server):
             NoFraming(app), host=host, port=port, log_level="info", proxy_headers=False,
             ws_max_size=2_000_000, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
         ))
+        logging.getLogger("uvicorn.access").addFilter(_without_note_searches)
         self.restart_requested = False
         app.state.server = self
 

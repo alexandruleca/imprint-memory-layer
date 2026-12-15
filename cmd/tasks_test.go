@@ -13,9 +13,10 @@ func TestRemoveWorkspaceDatabasesTakesOnlyThatWorkspace(t *testing.T) {
 	dir := t.TempDir()
 	mine := []string{"imprint_graph_work.sqlite3", "tasks_work.sqlite3", "notes_work.sqlite3",
 		"tasks_work.sqlite3-wal", "tasks_work.sqlite3-shm", "artifacts_work.sqlite3", "artifacts_work.sqlite3-wal",
+		"person_notes_work.sqlite3", "person_notes_work.sqlite3-wal",
 		filepath.Join("artifacts", "work", "ab", "abcd")}
 	theirs := []string{"imprint_graph.sqlite3", "tasks.sqlite3", "notes.sqlite3", "tasks_workshop.sqlite3",
-		"artifacts.sqlite3", filepath.Join("artifacts", "default", "ab", "abcd"),
+		"artifacts.sqlite3", "person_notes.sqlite3", filepath.Join("artifacts", "default", "ab", "abcd"),
 		filepath.Join("artifacts", "workshop", "ab", "abcd")}
 	for _, name := range append(append([]string{}, mine...), theirs...) {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
@@ -40,7 +41,7 @@ func TestRemoveWorkspaceDatabasesTakesOnlyThatWorkspace(t *testing.T) {
 		t.Errorf("the workspace's Artifact files folder was not removed")
 	}
 	if got := workspaceDatabases("default"); got[1] != "tasks.sqlite3" || got[2] != "notes.sqlite3" ||
-		got[3] != "artifacts.sqlite3" {
+		got[3] != "artifacts.sqlite3" || got[4] != "person_notes.sqlite3" {
 		t.Errorf("the default workspace's stores are %q", got)
 	}
 }

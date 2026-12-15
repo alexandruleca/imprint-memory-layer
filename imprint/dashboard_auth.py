@@ -62,6 +62,9 @@ _PERSON_ACTIONS = (
     # ADR 0407: what the person does to Artifacts (delete, Keep, restore,
     # rename, describe, tag, pin, move); agents change them through MCP.
     ("POST", re.compile(r"^/api/artifacts/.+$")),
+    # The person's Notes: only they change them, and reading needs the secret
+    # too, since a Note holds their exact words. Agents read the redacted copy.
+    (("GET", "HEAD", *_WRITES), re.compile(r"^/api/notes(/.*)?$")),
 )
 
 

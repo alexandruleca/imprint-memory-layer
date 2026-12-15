@@ -157,6 +157,7 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		"imprint_graph*     (knowledge graphs)",
 		"tasks*.sqlite3     (Boards of Tasks)",
 		"notes*.sqlite3     (stored note journals)",
+		"person_notes*.sqlite3 (the Notes you wrote)",
 		"artifacts*.sqlite3 (Artifacts)",
 		"artifacts/         (Artifact files)",
 		"wal*.jsonl         (write-ahead logs)",
@@ -226,8 +227,8 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		}
 	}
 
-	// Remove Boards, note journals and Artifacts with their SQLite sidecars.
-	for _, pattern := range []string{"tasks*.sqlite3*", "notes*.sqlite3*", "artifacts*.sqlite3*"} {
+	// Remove Boards, note journals, the person's Notes and Artifacts with their SQLite sidecars.
+	for _, pattern := range []string{"tasks*.sqlite3*", "notes*.sqlite3*", "person_notes*.sqlite3*", "artifacts*.sqlite3*"} {
 		matches, _ := filepath.Glob(filepath.Join(dataDir, pattern))
 		for _, name := range matches {
 			if err := os.Remove(name); err != nil {

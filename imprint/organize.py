@@ -36,6 +36,10 @@ from . import config
 CATCH_ALLS = frozenset({'', 'unassigned', 'general', 'personal', 'conversations', 'urls',
                         'Desktop', 'Documents', 'Downloads', 'Code', 'code', 'Projects', 'projects', 'repos', 'src'})
 PROFILE_SOURCE = 'profile/'
+# The person's Notes start in this project, and only they are looked at there:
+# a project of the user's own with the same name is left alone.
+NOTES = 'notes'
+NOTE_SOURCE = re.compile(r'note/[0-9a-f]{32}')
 SOURCE_CHARS = 6000
 # A proposal's states. ``auto``: moved by itself (ADR 0133); ``none``: looked
 # at, nothing to propose. Decided ones are not looked at again.
@@ -281,15 +285,23 @@ def _catch_all(project: str) -> bool:
     return project in CATCH_ALLS or project.endswith('-convos')
 
 
+def _unplaced(project: str, source: str) -> bool:
+    """Whether ``source`` sits where Organize looks for a better project: in a
+    catch-all, or, for one of the person's Notes, where Notes start."""
+    return _catch_all(project) or (project == NOTES and bool(NOTE_SOURCE.fullmatch(source)))
+
+
 def catch_all_sources(workspace: str) -> list[dict]:
     """The sources in catch-all projects, newest first: origin, source,
     project, their chunks' text in order, and their newest timestamp."""
+    from . import person_notes
     from .device import origin_project
     groups: dict[tuple[str, str], dict] = {}
     fields = ['project', 'origin_project', 'source', 'content', 'chunk_index', 'timestamp']
-    for payload in _scroll(workspace, {'must': [_match('project', catch_alls(workspace))]}, fields):
+    picked = person_notes.picked_sources(workspace)
+    for payload in _scroll(workspace, {'must': [_match('project', [*catch_alls(workspace), NOTES])]}, fields):
         source = payload.get('source') or ''
-        if not source:
+        if not source or source in picked or not _unplaced(payload.get('project') or '', source):
             continue
         key = (origin_project(payload), source)
         group = groups.setdefault(key, {'origin': key[0], 'source': source, 'project': payload.get('project') or '',
@@ -321,7 +333,20 @@ def _source_text(group: dict, workspace: str) -> tuple[str, dict]:
 def _candidates(workspace: str) -> dict[str, str]:
     """Known projects a source may move to, with their registered folders."""
     from .project_associations import catalog
-    return {name: path for name, path in catalog(workspace).items() if not _catch_all(name)}
+    return {name: path for name, path in catalog(workspace).items()
+            if not _catch_all(name) and (name != NOTES or path or _own_notes_project(workspace))}
+
+
+def _own_notes_project(workspace: str) -> bool:
+    """Whether the user has a project of their own called ``notes``, beside
+    the Notes that start in one."""
+    return any(not NOTE_SOURCE.fullmatch(payload.get('source') or '')
+               for payload in _scroll(workspace, {'must': [_match('project', [NOTES])]}, ['project', 'source']))
+
+
+def _elsewhere(candidates: dict[str, str], project: str) -> dict[str, str]:
+    """The candidates a source in ``project`` can move to."""
+    return {name: path for name, path in candidates.items() if name != project}
 
 
 def _project_counts(workspace: str) -> dict[str, int]:
@@ -477,6 +502,163 @@ def _model_placement(llm, text: str, candidates: dict[str, str], known: dict[str
     return None
 
 
+def _fingerprint(text: str, candidates: dict[str, str], model: bool) -> str:
+    """What an analysis read: the same text and candidates are not read again."""
+    return hashlib.sha256(json.dumps([text, sorted(candidates), model]).encode()).hexdigest()
+
+
+def _record_found(workspace: str, group: dict, text: str, fingerprint: str, found, mover=None) -> str:
+    """Record what looking at a source found, and return its status. Strong
+    evidence moves the source through ``mover`` (ADR 0133); without one, or
+    when the move is refused, it waits like any other proposal. Looking takes
+    time, with the model minutes: what the person decided meanwhile stays,
+    and the answer is ``decided``. A Note they deleted for good meanwhile
+    leaves nothing here."""
+    from . import person_notes
+    base = {'workspace': workspace, 'origin': group['origin'], 'source': group['source'], 'chunks': group['chunks'],
+            'fingerprint': fingerprint, 'created_at': time.time(), 'evidence': '[]'}
+    if _decided(workspace, group):
+        return 'decided'
+    if found is None:
+        return 'none' if _write_found(**base, status='none') else 'decided'
+    target, method, quote, strong = found
+    status, decided = 'pending', None
+    if strong and mover is not None:
+        try:
+            mover(target)
+            status, decided = 'auto', time.time()
+        except ValueError:
+            pass
+    written = _write_found(**{**base, 'target': target, 'method': method, 'status': status, 'decided_at': decided,
+                              'strength': 'strong' if strong else 'weak', 'preview': ' '.join(text.split())[:240],
+                              'evidence': json.dumps([{'quote': ' '.join(quote.split())[:400]}])})
+    if not written:
+        if status == 'auto':
+            _put_back(workspace, group)
+        return 'decided'
+    if person_notes.left(workspace, group['source']):
+        forget(workspace, group['origin'], group['source'])
+        return 'none'
+    return status
+
+
+def _put_back(workspace: str, group: dict) -> None:
+    """The person decided about a source while it was being moved by itself:
+    place it where they said, or leave it where it was when they declined."""
+    from .projects import assign
+    key, followed = (workspace, group['origin'], group['source']), None
+    while (held := proposal(*key)) is not None and held['status'] in DECIDED and held != followed:
+        assign(group['origin'], group['source'], group['project'] if held['status'] == 'rejected' else held['target'],
+               workspace=workspace)
+        followed = held  # Read again: they may have changed their mind meanwhile.
+
+
+def _decided(workspace: str, group: dict) -> bool:
+    held = proposal(workspace, group['origin'], group['source'])
+    return held is not None and held['status'] in DECIDED
+
+
+def _write_found(**row) -> bool:
+    """Write what a look found, unless the source was decided meanwhile."""
+    with _db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        held = conn.execute('SELECT status FROM proposals WHERE workspace=? AND origin=? AND source=?',
+                            (row['workspace'], row['origin'], row['source'])).fetchone()
+        if held is not None and held['status'] in DECIDED:
+            return False
+        _write(conn, **row)
+    return True
+
+
+def proposal(workspace: str, origin: str, source: str) -> dict | None:
+    """What Organize holds about one source: its status, target, evidence
+    and the version a decision names; None when it never looked at it."""
+    with _db() as conn:
+        row = conn.execute('SELECT * FROM proposals WHERE workspace=? AND origin=? AND source=?',
+                           (workspace, origin, source)).fetchone()
+    if row is None:
+        return None
+    return {**{key: row[key] for key in ('status', 'target', 'method', 'strength', 'updated_at', 'fingerprint')},
+            'evidence': json.loads(row['evidence'] or '[]')}
+
+
+def check(workspace: str, origin: str, source: str, project: str, text: str) -> str:
+    """Look at one source as soon as it is written, whether or not Organize
+    runs in the background: by folder path and name only, never the model.
+    Strong evidence moves it when ``organize.auto_move`` is on; weaker
+    evidence waits as a proposal. A decided source is left alone, and a
+    proposal the model made stays until Organize reads the source again.
+    Returns the source's status."""
+    from . import projects
+    held = proposal(workspace, origin, source)
+    if held is not None and held['status'] in DECIDED:
+        return held['status']
+    candidates = _elsewhere(_candidates(workspace), project)
+    fingerprint = _fingerprint(text, candidates, False)
+    if held is not None and held['fingerprint'] == fingerprint:
+        return held['status']
+    found = _deterministic({'text': text, 'metadata': {'kind': 'document'}}, candidates) if candidates else None
+    if found is None and held is not None and held['status'] == 'pending' and held['method'] == 'local-model':
+        return 'pending'
+
+    def mover(target):
+        projects.assign(origin, source, target, workspace=workspace)
+    group = {'origin': origin, 'source': source, 'project': project, 'chunks': 1}
+    return _record_found(workspace, group, text, fingerprint, found,
+                         mover if bool(_setting('organize.auto_move')) else None)
+
+
+def settle(workspace: str, origin: str, source: str, status: str, target: str = '') -> None:
+    """Record the person's decision about one source, made where the source is
+    shown rather than on the Organize page: ``target``, or what was proposed,
+    taken or declined. One Organize never looked at is recorded too, so that
+    neither this device nor a paired one moves it. The caller moves it."""
+    if status not in ('accepted', 'rejected'):
+        raise ValueError('status must be accepted or rejected')
+    now = time.time()
+    with _db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        held = conn.execute('SELECT * FROM proposals WHERE workspace=? AND origin=? AND source=?',
+                            (workspace, origin, source)).fetchone()
+        row = {'workspace': workspace, 'origin': origin, 'source': source, 'chunks': 1, 'created_at': now,
+               'evidence': '[]', **(dict(held) if held is not None else {})}
+        row.pop('updated_at', None)
+        if target and target != row.get('target'):
+            row.update(target=target, method='', strength='', evidence='[]')
+        _write(conn, **{**row, 'status': status, 'decided_at': now})
+
+
+def reword(workspace: str, origin: str, source: str, text: str) -> None:
+    """The source says ``text`` now (redacted; empty once it left search):
+    stop showing words of it that are gone. A decision stays; a proposal whose
+    evidence is gone does not, and the source is looked at again. It is stamped
+    just after what it rewords, so a decision made meanwhile on a paired
+    device is the later one."""
+    preview, said = ' '.join(text.split())[:240], ' '.join(text.split())
+    with _db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT * FROM proposals WHERE workspace=? AND origin=? AND source=?',
+                           (workspace, origin, source)).fetchone()
+        if row is None:
+            return
+        held = json.loads(row['evidence'] or '[]')
+        evidence = [item for item in held if item['quote'] and item['quote'] in said]
+        changed = {**dict(row), 'evidence': json.dumps(evidence), 'preview': preview if row['preview'] else ''}
+        if row['status'] == 'pending' and held and not evidence:
+            changed.update(status='none', target='', method='', strength='', preview='', fingerprint='')
+        if changed != dict(row):
+            _write(conn, **{**changed, 'updated_at': float(row['updated_at'] or 0) + 0.001})
+
+
+def forget(workspace: str, origin: str, source: str) -> None:
+    """Drop what Organize holds about a source that was deleted for good, its
+    quotes included. The row stays, so this reaches paired devices."""
+    with _db() as conn:
+        conn.execute("UPDATE proposals SET status='none', target='', method='', strength='', evidence='[]', preview='', "
+                     "fingerprint='', decided_at=NULL, updated_at=? WHERE workspace=? AND origin=? AND source=?",
+                     (_stamp(conn, workspace, origin, source), workspace, origin, source))
+
+
 def propose_placements(workspace: str, llm=None, task=None, *, should_stop=None,
                        limit: int | None = PLACEMENTS) -> dict:
     """Proposals for catch-all sources, at most ``limit`` analysed. A strong
@@ -509,36 +691,23 @@ def propose_placements(workspace: str, llm=None, task=None, *, should_stop=None,
             break
         key = (group['origin'], group['source'])
         text, snapshot = _source_text(group, workspace)
-        fingerprint = hashlib.sha256(json.dumps([text, sorted(candidates), llm is not None]).encode()).hexdigest()
+        options = _elsewhere(candidates, group['project'])
+        fingerprint = _fingerprint(text, options, llm is not None)
         row = held.get(key)
         if row is not None and (row['status'] in DECIDED or row['fingerprint'] == fingerprint):
             continue
         analysed += 1
         if task is not None:
             task.update(detail=group['source'])
-        found = _deterministic(snapshot, candidates)
+        found = _deterministic(snapshot, options)
         if found is None and llm is not None:
-            placed = _model_placement(llm, text, candidates, known)
+            placed = _model_placement(llm, text, options, known)
             found = (*placed, False) if placed else None
-        base = {'workspace': workspace, 'origin': key[0], 'source': key[1], 'chunks': group['chunks'],
-                'fingerprint': fingerprint, 'created_at': time.time(), 'evidence': '[]'}
-        if found is None:
-            with _db() as conn:
-                _write(conn, **base, status='none')
-            continue
-        target, method, quote, strong = found
-        status, decided = 'pending', None
-        if strong and auto:
-            try:
-                move(group['project'], target, [group['source']], workspace=workspace, apply=True)
-                status, decided = 'auto', time.time()
-                result['moved'] += 1
-            except ValueError:
-                pass
-        with _db() as conn:
-            _write(conn, **{**base, 'target': target, 'method': method, 'status': status, 'decided_at': decided,
-                            'strength': 'strong' if strong else 'weak', 'preview': ' '.join(text.split())[:240],
-                            'evidence': json.dumps([{'quote': ' '.join(quote.split())[:400]}])})
+
+        def mover(target, group=group):
+            move(group['project'], target, [group['source']], workspace=workspace, apply=True)
+        if _record_found(workspace, group, text, fingerprint, found, mover if auto else None) == 'auto':
+            result['moved'] += 1
     with _db() as conn:
         result['pending'] = conn.execute("SELECT COUNT(*) FROM proposals WHERE workspace=? AND status='pending'",
                                          (workspace,)).fetchone()[0]
@@ -859,7 +1028,8 @@ def review(workspace: str | None = None) -> dict:
     ws = _workspace(workspace)
     with _db() as conn:
         rows = [dict(r) for r in conn.execute(
-            "SELECT * FROM proposals WHERE workspace=? AND status!='none' "
+            # Without a target: a Note pinned to where it started, which its own page shows.
+            "SELECT * FROM proposals WHERE workspace=? AND status!='none' AND target!='' "
             "ORDER BY status='pending' DESC, target, created_at DESC", (ws,))]
         run = conn.execute('SELECT finished_at, summary FROM runs WHERE workspace=?', (ws,)).fetchone()
         last_pass = conn.execute('SELECT finished_at FROM passes WHERE workspace=?', (ws,)).fetchone()
@@ -929,7 +1099,7 @@ def decide(workspace: str, items: list[dict], accept: bool) -> dict:
             from .device import origin_project
             project = next((p.get('project') or '' for p in _scroll(ws, {'must': [_match('source', [source])]},
                                                                     ['project', 'origin_project', 'source'], limit=50)
-                            if origin_project(p) == origin and _catch_all(p.get('project') or '')), None)
+                            if origin_project(p) == origin and _unplaced(p.get('project') or '', source)), None)
             if project is None:
                 failed.append({**item, 'error': 'the source is no longer in a catch-all'})
                 continue
@@ -984,6 +1154,7 @@ def reopen(workspace: str, items: list[dict]) -> dict:
     is stamped, so it reaches paired devices (ADR 0134). Moves Organize made
     by itself are moved back with ``undo``, and a pending proposal has
     nothing to reopen."""
+    from . import person_notes
     from .projects import locked, unplace
     ws = _workspace(workspace)
     done, failed = 0, []
@@ -1007,6 +1178,7 @@ def reopen(workspace: str, items: list[dict]) -> dict:
             conn.execute("UPDATE proposals SET status='pending', decided_at=NULL, updated_at=? "
                          "WHERE workspace=? AND origin=? AND source=?",
                          (_stamp(conn, ws, origin, source), ws, origin, source))
+        person_notes.unpick(source, ws)
         done += 1
     return {'reopened': done, 'failed': failed}
 
@@ -1084,7 +1256,7 @@ def _signature(workspace: str) -> str:
         return client.count(coll, count_filter=qm.Filter(must=[qm.FieldCondition(
             key=key, match=qm.MatchValue(value=value))]), exact=True).count
 
-    catch = sorted((name, size) for name, size in counts.items() if _catch_all(name))
+    catch = sorted((name, size) for name, size in counts.items() if _catch_all(name) or name == NOTES)
     stale = _stale(workspace, counts) if _model_available() else []
     return hashlib.sha256(json.dumps([catch, count('project', ''), sorted(_candidates(workspace)),
                                       count('type', 'preference'), stale, bool(_setting('organize.auto_move'))

@@ -218,6 +218,7 @@ A guideline that arrives active without your approval stamp waits under **Propos
 **Run Organize** queues a job that writes a short profile of each project, finds a project for memories sitting in catch-alls (no project, Desktop, Code, unassigned, URLs, desktop conversations), records core memories and drafts guidelines from them, noting newer ones that contradict older ones ([ADR 0130](adr/0130-reorganization-is-proposed-by-a-background-job-and-reviewed.md), [ADR 0143](adr/0143-agents-receive-generalised-guidelines-core-memories-are-kept-as-records.md), [ADR 0144](adr/0144-newer-core-memories-that-contradict-older-ones-wait-for-the-user.md));
 its menu runs it **without the local helper**, which keeps to the folder-path and project-name evidence.
 With `organize.background` on, Organize also runs by itself when the queue is idle, after background tagging, and looks only at what changed ([ADR 0132](adr/0132-organize-runs-in-the-idle-slot-after-background-tagging.md)).
+Your [Notes](notes.md#where-a-note-is-filed) that still sit in the project `notes` are looked at too, and each also soon after you save it, whether or not this is on.
 
 The strip under the title says whether it runs by itself and when it last passed, whether strong matches move by themselves, the progress of a running pass, and what holds moves back.
 It also gives the last run and links to the guideline proposals and the conflicts waiting on Core memories.

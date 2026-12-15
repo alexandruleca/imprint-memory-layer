@@ -109,6 +109,10 @@ Store cross-project findings with `type: "pattern"`.
 - **Organize** proposes placements and drafts guidelines through [`organize.py`](imprint/organize.py).
   See [Organize](docs/dashboard.md#organize).
 
+- **Notes** are the person's documents, kept in their exact words by [`person_notes.py`](imprint/person_notes.py); search and agents find the redacted source `note/<id>`.
+  They are not the *note journal*, which holds stored memories.
+  See [Notes](docs/notes.md).
+
 - **Recordings** queue local transcription through [`recordings.py`](imprint/recordings.py).
   See [Recordings](docs/dashboard.md#recordings) and the [audio pipeline](docs/audio-ingestion.md).
 

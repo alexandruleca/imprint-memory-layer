@@ -279,6 +279,15 @@ def notes_db_path(workspace: str | None = None) -> Path:
     return get_data_dir() / f"notes_{ws}.sqlite3"
 
 
+def person_notes_db_path(workspace: str | None = None) -> Path:
+    """The workspace's Notes, which the person writes on the Notes page.
+    ``notes_db_path`` is another store: the journal of stored memories."""
+    ws = workspace or get_active_workspace()
+    if ws == "default":
+        return get_data_dir() / "person_notes.sqlite3"
+    return get_data_dir() / f"person_notes_{ws}.sqlite3"
+
+
 def wal_path(workspace: str | None = None) -> Path:
     ws = workspace or get_active_workspace()
     if ws == "default":
