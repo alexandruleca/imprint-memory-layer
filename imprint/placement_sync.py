@@ -97,10 +97,11 @@ def import_records(records: list, workspace: str) -> dict[str, int]:
     return stats
 
 
-def apply(workspace: str, projects: set[str] | None = None) -> int:
-    """Place the memories in ``projects`` (all when None) by the current
-    rules now, holding the ingestion lock; when a job holds it, queue that
-    for after it. Returns how many memories moved now."""
+def apply(workspace: str, projects: set[str] | None = None, sources: list[str] | None = None) -> int:
+    """Place the memories in ``projects`` (all when None), narrowed to
+    ``sources``, by the current rules now, holding the ingestion lock; when a
+    job holds it, queue that for after it. Returns how many memories moved
+    now."""
     from . import queue_lock, workspace_policy as policy
     from .projects import _apply_rules, _placement_rules
     fd = queue_lock.acquire(COMMAND, '', block=False)
@@ -111,7 +112,7 @@ def apply(workspace: str, projects: set[str] | None = None) -> int:
     try:
         with policy._db(immediate=False) as conn:
             rules = _placement_rules(conn, workspace)
-        return _apply_rules(workspace, rules, projects)
+        return _apply_rules(workspace, rules, projects, sources)
     finally:
         queue_lock.release(fd)
 

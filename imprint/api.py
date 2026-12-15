@@ -173,6 +173,8 @@ from .voice_api import router as voice_router
 app.include_router(voice_router)
 from .schedule_api import router as schedule_router
 app.include_router(schedule_router)
+from .person_notes_api import router as notes_router
+app.include_router(notes_router)
 from .tasks_api import router as tasks_router
 app.include_router(tasks_router)
 from .artifacts_api import router as artifacts_router
@@ -246,6 +248,9 @@ async def _start_queue_dispatcher():
     # Reminders, timers and scheduled jobs fire from this process (ADR 0158).
     from . import schedule
     schedule.start(run_prompt=_scheduled_prompt)
+    # The person's Notes are made searchable, titled and placed from this process.
+    from . import person_notes
+    person_notes.start()
     # The Dispatcher starts agent sessions for Tasks where the person switched it on (ADR 0220).
     from .dispatch import loop as dispatch_loop
     try:
@@ -272,8 +277,9 @@ async def _start_queue_dispatcher():
 async def _stop_sync_worker():
     from .voice_api import shutdown
     await shutdown()
-    from . import schedule
+    from . import person_notes, schedule
     schedule.stop()
+    await asyncio.to_thread(person_notes.stop)
     from .dispatch import loop as dispatch_loop
     await asyncio.to_thread(dispatch_loop.stop)
     # Hosted sessions belong to this server: they end with it, their process groups included (ADR 0278).
