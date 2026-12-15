@@ -19,10 +19,27 @@ The page is being built: until then Notes are reached through the [API](api.md#n
 - A Note changed in another window is never overwritten: the save is refused until it is read again.
 - A deleted Note goes to the Trash and leaves search. It can be restored for 30 days, then it is gone, and its words are overwritten in the file.
 
+## Asking Echo
+
+Say "take a note" to [Echo](live-voice.md), or write it in Chat, followed by what to write down.
+Echo saves your words as a new Note and says its title back.
+It goes to the workspace of the conversation, and is filed and searchable like any other.
+
+Echo cannot change or delete a Note, its own included ([ADR 0443](adr/0443-echo-may-take-a-new-note-by-voice-and-nothing-more.md)).
+What it misheard you correct on the page.
+
+Keep it short:
+
+- Hands-free, Echo takes a short pause for the end, and saves what it heard until then. Hold the button to talk when you need to think in between.
+- One turn of speech holds about 30 seconds.
+- In Chat, paste a text longer than about 2,000 characters on the Notes page instead: Echo would have to write it out again.
+
+The [small voice model](live-voice.md) cannot take notes.
+
 ## What others can see
 
 Only your dashboard can read or change a Note, and it needs the secret that the desktop app or `istaryo ui open` gives it.
-There is no tool for agents to do so.
+There is no tool for agents to do so, and Chat and Echo can only add one.
 
 What agents, search and Chat find is the **searchable copy**, the source `note/<id>`.
 It is replaced a few seconds after each save, with [secrets hidden](redaction.md) like every other memory.

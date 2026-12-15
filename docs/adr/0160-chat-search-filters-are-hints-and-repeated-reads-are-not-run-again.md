@@ -3,8 +3,9 @@ title: ADR 0160 — Chat's search filters are hints, and repeated reads are not 
 description: When the chat model filters a search by tags it guessed, the result also lists up to three matches the filters left out; a read call repeated with the same arguments in one reply returns a note pointing to the earlier result instead of running again.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-08
+- Amended by: [ADR 0443](0443-echo-may-take-a-new-note-by-voice-and-nothing-more.md) — an identical note, reminder, scheduled job or scheduled question is not made twice in one reply either
 - Related: [ADR 0102](0102-chat-research-follows-progress-and-resource-budgets.md) (no-progress patience, which the note feeds), [ADR 0157](0157-chat-research-is-charged-for-the-work-each-request-does.md) (research token charges), [local models](../local-models.md#how-chat-researches)
 
 ## Context

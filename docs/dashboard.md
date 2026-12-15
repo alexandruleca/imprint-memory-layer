@@ -421,7 +421,7 @@ Records a call or meeting: your microphone and, if you choose, what this compute
 ### Reminders
 
 [`schedule.py`](../imprint/schedule.py) runs the scheduler thread in the dashboard API and records each occurrence once across restarts.
-The `personal` tools are available to Chat and Echo and supply the only writes that read-only voice can make.
+The `personal` tools are available to Chat and Echo and, with `take_note` for a new [Note](notes.md), supply the only writes that read-only voice can make.
 The current local time follows the question in each chat request, keeping the instructions as a reusable prefix that the local model can restore from its in-memory checkpoint.
 
 Reminders, timers, scheduled jobs and questions for Istaryo ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)).

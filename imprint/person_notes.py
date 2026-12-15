@@ -7,7 +7,8 @@ Qdrant, ADR 0399.) Each workspace's Notes live in ``person_notes[_<ws>]
 searchable copy, the source ``note/<id>``, replaced after each save and
 redacted like every other memory write (ADR 0060): search, chat, agents and
 the local model read that text, never the Note itself. No MCP tool changes a
-Note.
+Note. Echo may write a new one when the person asks (``tool_take_note``), and
+can neither read, change nor delete one (ADRs 0441, 0443).
 
 **Project.** A Note has no project of its own. Its copy is written under the
 project ``notes`` and the workspace's placement rules (ADR 0036) say where it
@@ -70,7 +71,9 @@ SUMMARY_CHARS = 12_000
 TIDY_PIECE = 2500
 TIDY_CHARS = 40_000
 MODEL_SECONDS = 120
-MAKERS = ('person', 'echo')
+# Who can make a Note, and whose title it then has.
+_TITLERS = {'person': 'person', 'echo': 'model'}
+MAKERS = tuple(_TITLERS)
 VIEWS = ('active', 'trash')
 _ID = re.compile(r'[0-9a-f]{32}')
 _READY: set[str] = set()
@@ -360,6 +363,7 @@ def picked_sources(workspace: str) -> set[str]:
 
 def create(body: str = '', title: str = '', *, project: str | None = None, made_by: str = 'person',
            workspace: str | None = None) -> dict:
+    """Write a new Note. One made by Echo has Echo's title, not the person's."""
     if made_by not in MAKERS:
         raise NoteError(f'made_by must be one of {", ".join(MAKERS)}')
     ws, title, body = _workspace(workspace), _clean_title(title), _clean_body(body)
@@ -371,7 +375,7 @@ def create(body: str = '', title: str = '', *, project: str | None = None, made_
     with _db(ws) as conn:
         conn.execute('INSERT INTO notes (id, title, titled_by, body, picked, made_by, device, created_at, edited_at, '
                      'changed_at, sitting_at, index_at, settle_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                     (note_id, title, 'person' if title else '', body, int(bool(project)), made_by, _device(), now, now,
+                     (note_id, title, _TITLERS[made_by] if title else '', body, int(bool(project)), made_by, _device(), now, now,
                       now, now, now + INDEX_SECONDS, now + SETTLE_SECONDS))
     poke()
     return get(note_id, ws)
@@ -804,6 +808,24 @@ def tidy(note_id: str, *, revision: int, workspace: str | None = None) -> dict:
         before, after = piece[:len(piece) - len(piece.lstrip())], piece[len(piece.rstrip()):]
         done.append(before + _PLACEHOLDER.sub(lambda _: next(secrets), text) + after)
     return update(note_id, revision=revision, body=''.join(done), reason='tidied', workspace=ws)
+
+
+# ── Echo ────────────────────────────────────────────────────────
+
+def tool_take_note(text: str, title: str, *, workspace: str = '', created_by: str = '') -> str:
+    """The chat tool behind "take a note", in Chat and by voice. It only
+    adds a Note: what it returns names the Note, and gives no way to reach it
+    again. ``created_by``, voice or chat, makes no difference to a Note."""
+    if not text.strip():
+        return '[tool error] The note is empty. Ask the user what to write.'
+    if not title.strip():
+        return '[tool error] No note was saved: give it a title that says what it is about.'
+    try:
+        note = create(text, title, made_by='echo', workspace=workspace or None)
+    except NoteError as error:
+        return f'[tool error] No note was saved: {error}'
+    return (f'Saved as a new note titled "{note["heading"]}", on the Notes page. Tell the user it is saved and say '
+            'its title. The note does nothing else: promise no reminder or other step you have not taken.')
 
 
 # ── The keeper ──────────────────────────────────────────────────
