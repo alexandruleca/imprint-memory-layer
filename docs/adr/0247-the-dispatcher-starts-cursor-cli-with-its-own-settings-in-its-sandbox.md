@@ -6,7 +6,9 @@ description: Cursor CLI becomes the third client the Dispatcher starts, in print
 - Status: Amended
 - Date: 2026-11-28
 - Amends: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) — its "Runners": a third runner, for Cursor CLI, with what a run writes before it starts; its "Available": a client whose sandbox cannot run where it was found is unavailable; and its refused flags: `--approve-mcps` and `--sandbox disabled` for every runner
-- Amended by: [ADR 0269](0269-the-dispatcher-starts-cursor-cli-on-macos-where-its-sandbox-runs.md) — its "Sandbox" for macOS: a probe instead of a refusal; and its "What the marker cannot reach": on macOS the marker is read too
+- Amended by:
+  - [ADR 0269](0269-the-dispatcher-starts-cursor-cli-on-macos-where-its-sandbox-runs.md) — its "Sandbox" for macOS: a probe instead of a refusal; and its "What the marker cannot reach": on macOS the marker is read too
+  - [ADR 0440](0440-cursor-cli-is-told-from-other-programs-that-take-its-name.md) — its "Command": how Cursor CLI is found when another program holds its names
 - Related: [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (the worktree), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (the CLI refuses Dispatched sessions), [ADR 0052](0052-learn-cursor-conversations-from-their-folder-names.md) (Cursor's conversations are learned from its projects folder)
 
 ## Context

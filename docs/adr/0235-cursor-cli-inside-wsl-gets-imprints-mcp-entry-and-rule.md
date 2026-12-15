@@ -10,6 +10,7 @@ description: When Cursor CLI is on a WSL distribution's login PATH, registering 
 - Amended by:
   - [ADR 0236](0236-cursor-gets-imprints-hooks-wherever-it-runs-and-one-hook-answers-each-event.md) — hooks: a registration with Cursor CLI writes Imprint's Cursor hooks into the profile's `~/.cursor/hooks.json` through the launcher
   - [ADR 0264](0264-cursors-imprint-entry-forwards-the-sessions-workspace-and-dispatcher-run.md) — the `imprint` entry's `env` forwards `IMPRINT_WORKSPACE` and `IMPRINT_DISPATCH_RUN` from the session
+  - [ADR 0440](0440-cursor-cli-is-told-from-other-programs-that-take-its-name.md) — its "Detection": a name on PATH counts only when it is Cursor CLI, else the newest version Cursor's installer keeps is taken
 - Related: [ADR 0026](0026-windows-installer-wsl-client-bridge.md) (the WSL bridge), [ADR 0091](0091-wsl-homes-with-a-connected-client-get-the-imprint-command.md) (the `imprint` command in WSL homes), [ADR 0214](0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md) (the short rules block), [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (a client the Dispatcher starts must be connected to Imprint)
 
 ## Context

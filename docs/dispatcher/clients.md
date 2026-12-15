@@ -5,6 +5,9 @@ title: Dispatcher clients and sandboxes
 A dispatched session receives its claim token in a prompt carrying the built-in `imprint-dispatch` skill.
 The launchers in [`runners.py`](../../imprint/dispatch/runners.py) use `claude -p --permission-mode auto`, `codex exec --approve-for-me` and `cursor-agent -p --sandbox enabled --trust` for their respective clients.
 The Cursor settings copy is selected with `CURSOR_CONFIG_DIR`.
+Cursor CLI is `cursor-agent`, else `agent`, on PATH, only when that program is Cursor's: its file lies in Cursor's install folder, or its `--version` reads like `2026.12.14-b001b4d`.
+Another program with the name, such as Grok, is passed over for the newest version in `~/.local/share/cursor-agent/versions`; with none there, the client list names the program that holds the name ([ADR 0440](../adr/0440-cursor-cli-is-told-from-other-programs-that-take-its-name.md)).
+`dispatch.cursor.command`, when set, is used as it is.
 
 It hands Tasks assigned to no client to the clients you allow in turn, one after another, and each review to the next client that did not do the work; set `dispatch.default_client` to send every unassigned Task to one client instead ([ADR 0261](../adr/0261-the-dispatcher-hands-new-work-to-its-clients-in-turn.md)).
 Each session-starting role (Work, Review, Refine, and Land's landing sessions, and Mend once it exists) may pin its own client on the Board's strip or with `istaryo tasks dispatch client <role> <client|any>`; the default is any client, by the rotation below.

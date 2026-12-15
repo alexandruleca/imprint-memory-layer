@@ -2014,7 +2014,8 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             runner = runners.RUNNERS.get(run['client'])
             if runner and runner.signed_out(tail):
                 clients.forget(run.get('distro'))  # checked again before its next run, so it waits until signed in
-                text += f' The Dispatcher starts it again once `{runner.login}` has signed it in.'
+                login = runner.login_with(clients.binary(runner, run.get('distro')))
+                text += f' The Dispatcher starts it again once `{login}` has signed it in.'
         if tail:
             text += f'\n\nThe end of its log:\n\n{tail}'
         tasks.comment(task, text, actor=SYSTEM, workspace=workspace, dispatch=_tag(run, outcome, not uncounted))
