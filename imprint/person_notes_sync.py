@@ -218,11 +218,12 @@ def _same(merged: dict, record: dict) -> bool:
 
 
 def _store(conn, held, note: dict, stamp: float) -> None:
-    """Write a merged Note. The revision moves only when what the person
-    edits did, so that a window open on it notices."""
+    """Write a merged Note. The revision moves when what the person edits did,
+    so that a window open on it notices; not for the title the local model
+    gives a Note without one."""
     now = time.time()
     edited = held is None or (held['body'], held['trashed_at']) != (note['body'], note['trashed_at']) or (
-        held['title'] != note['title'] and note['titled_by'] != 'model')
+        held['title'] != note['title'] and (held['title'] or note['titled_by'] != 'model'))
     revision = (held['revision'] + 1 if edited else held['revision']) if held is not None else 1
     retitled = held is not None and held['title'] != note['title']
     # Trashed once more since, its days start again.

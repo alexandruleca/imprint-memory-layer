@@ -654,18 +654,30 @@ def _unindex(workspace: str, note_id: str) -> None:
     vs.delete_by_source(source_of(note_id), workspace, propagate='all')
 
 
-def renew(workspace: str, sources, wait: float = 0) -> None:
-    """Store the copies of these sources again, those that are Notes here,
-    after ``wait`` seconds: a move rewrites the chunks it read, which may be
-    older than what the keeper stored meanwhile, and a paired device may have
-    deleted them. Counted, so that a store under way does not pass for the one
-    asked for."""
+def renew(workspace: str, sources) -> None:
+    """Store the copies of these sources again, those that are Notes here: a
+    move rewrites the chunks it read, which may be older than what the keeper
+    stored meanwhile, and a paired device may have deleted them. Counted, so
+    that a store under way does not pass for the one asked for."""
     note_ids = [source[len(PREFIX):] for source in sources if source.startswith(PREFIX)]
     if note_ids and _exists(workspace):
         with _db(workspace) as conn:
-            conn.executemany('UPDATE notes SET renewed=renewed+1, indexed=0, index_at=? WHERE id=?',
-                             [(time.time() + wait if wait else 0, note_id) for note_id in note_ids])
+            conn.executemany('UPDATE notes SET renewed=renewed+1, indexed=0, index_at=0 WHERE id=?',
+                             [(note_id,) for note_id in note_ids])
         poke()
+
+
+def missing(workspace: str) -> set[str]:
+    """The sources of the Notes whose copy was stored and is gone, except
+    those the person purged."""
+    from . import vectorstore as vs, workspace_policy
+    from .ingest_core import SHORTEST
+    purged = workspace_policy.exclusion_rules(workspace)
+    with _db(workspace) as conn:
+        sources = [source_of(row['id']) for row in conn.execute(
+            'SELECT id, title, body FROM notes WHERE trashed_at IS NULL AND indexed>=revision')
+            if len(_text(row)) >= SHORTEST and not workspace_policy.is_excluded(source=source_of(row['id']), rules=purged)]
+    return set(sources) - vs.stored_sources(sources, workspace)
 
 
 def left(workspace: str, source: str) -> bool:
@@ -950,6 +962,8 @@ class Keeper:
         # By step, workspace and Note: the state that failed, how often, and when to try again.
         self._failures: dict[tuple[str, str, str], tuple[tuple[int, int], int, float]] = {}
         self._purged = 0.0
+        # By workspace: the copies that were gone an hour ago.
+        self._missing: dict[str, set[str]] = {}
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name='notes', daemon=True)
@@ -995,6 +1009,19 @@ class Keeper:
         state, _, at = self._failures.get((action, workspace, row['id']), (None, 0, 0.0))
         return at if state == (row['revision'], row['renewed']) else 0.0
 
+    def _renew_missing(self, workspace: str) -> None:
+        """Store again what a paired device that does not sync Notes deleted.
+        Only what was gone an hour ago too: a device that replaced the text
+        deletes the old copy before its new one arrives, and storing this
+        Note's text in between would bring back words the person replaced."""
+        try:
+            gone = missing(workspace)
+        except Exception as error:  # The memories cannot be read now; everything else goes on.
+            log.warning('Looking for missing copies of notes in %s failed: %s', workspace, error)
+            return
+        renew(workspace, gone & self._missing.get(workspace, set()))
+        self._missing[workspace] = gone
+
     def step(self) -> float:
         """Do what is due; returns how long to sleep."""
         now, upcoming = self.clock(), []
@@ -1002,6 +1029,7 @@ class Keeper:
             self._purged = now
             for workspace in filter(_exists, config.get_known_workspaces()):
                 purge_trash(workspace, now)
+                self._renew_missing(workspace)
         for workspace in filter(_exists, config.get_known_workspaces()):
             for action, done, at, work in (('index', 'indexed', 'index_at', index), ('settle', 'settled', 'settle_at', settle)):
                 with _db(workspace) as conn:

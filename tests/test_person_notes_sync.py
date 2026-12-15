@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import config, organize, person_notes as notes, person_notes_sync as sync, sync_delta, sync_deletions, sync_ws, \
-    vectorstore as vs
+    vectorstore as vs, workspace_policy
 from test_artifacts_sync import Link
 from test_person_notes import Fixture
 
@@ -444,6 +444,24 @@ class SyncTests(unittest.TestCase):
         refused = sync_ws.process_import_buffer(str(path), B)
         self.assertEqual(refused['refused'], {'notes': 1})
 
+    def test_an_open_page_notices_each_change_of_the_title_but_the_local_models_first(self):
+        note = self.on(A, notes.create, TEXT)
+        self.meet()
+        revision = lambda: notes.get(note['id'], B)['revision']
+        shown = revision()
+        with notes._db(A) as conn:  # As `settle` does.
+            conn.execute("UPDATE notes SET title='Plumber', titled_by='model', changed_at=?", (self.now,))
+        self.meet()
+        self.assertEqual((notes.get(note['id'], B)['title'], revision()), ('Plumber', shown))
+        self.edit(A, note['id'], minutes=90, title='Kitchen sink')
+        self.meet()
+        self.assertEqual((notes.get(note['id'], B)['title'], revision()), ('Kitchen sink', shown + 1))
+        before = notes.versions(note['id'], A)[0]
+        self.assertEqual((before['title'], before['body']), ('Plumber', TEXT))
+        self.on(A, notes.restore_version, note['id'], before['number'], revision=notes.get(note['id'], A)['revision'])
+        self.meet()
+        self.assertEqual((notes.get(note['id'], B)['title'], revision()), ('Plumber', shown + 2))
+
     def test_one_exchange_brings_both_devices_to_the_same_notes(self):
         both = self.on(A, notes.create, TEXT)
         self.meet()
@@ -521,18 +539,55 @@ class CopiesTests(Fixture):
         self.send()
         self.assertEqual(self.found(B, note['id']), '')
 
-    def test_a_note_that_is_kept_here_stays_searchable_when_its_copy_is_deleted_elsewhere(self):
-        # With sync.notes off there, the Note is trashed on that device only, and its copy's deletion travels.
-        note = notes.create(TEXT)
-        self.keep()
+    def hours(self):
+        """A keeper, and what lets another hour pass for it."""
+        clock = [time.time()]
+        keeper = notes.Keeper(clock=lambda: clock[0])
+
+        def hour():
+            clock[0] += 3600
+            for _ in range(3):
+                keeper.step()
+        hour()
+        return hour
+
+    def deleted_elsewhere(self, note_id):
+        """A paired device that does not sync Notes deleted the memories of this Note's copy."""
         client, coll = vs._ensure_collection(A)
-        held = [p.payload for p in client.scroll(coll, limit=500)[0] if p.payload.get('source') == notes.source_of(note['id'])]
-        local = {payload['_mid']: 0.0 for payload in held}
+        local = {p.payload['_mid']: 0.0 for p in client.scroll(coll, limit=500)[0]
+                 if p.payload.get('source') == notes.source_of(note_id)}
         gone = sync_deletions.apply(A, {'memories': {mid: time.time() + 60 for mid in local}}, {'memories': local})
         self.assertEqual(set(gone['memories']), set(local))
-        self.assertEqual((self.found(A, note['id']), notes.get(note['id'])['searchable']), ('', False))
-        self.keep()
+        self.assertEqual(self.found(A, note_id), '')
+
+    def test_a_note_that_is_kept_here_is_searchable_again_after_its_copy_is_deleted_elsewhere(self):
+        note, short = notes.create(TEXT), notes.create('Milk')
+        binned, purged = notes.create(TEXT + ' Not any more.'), notes.create(TEXT + ' Out of search.')
+        notes.trash(binned['id'])
+        hour = self.hours()
+        self.deleted_elsewhere(note['id'])
+        self.deleted_elsewhere(purged['id'])
+        workspace_policy.exclude(notes.source_of(purged['id']), 'source', False, A)
+        for _ in range(3):
+            hour()
         self.assertIn('plumber', self.found(A, note['id']))
+        with notes._db(A) as conn:
+            renewed = {row['id']: row['renewed'] for row in conn.execute('SELECT id, renewed FROM notes')}
+        # Once; and what is to have no copy is left alone.
+        self.assertEqual(renewed, {note['id']: 1, short['id']: 0, binned['id']: 0, purged['id']: 0})
+
+    def test_words_replaced_on_a_device_whose_notes_do_not_come_here_stay_replaced(self):
+        # With sync.notes off here, that device's copy arrives as memories: first the old ones go, then the new ones come.
+        note = notes.create(TEXT)
+        hour = self.hours()
+        self.deleted_elsewhere(note['id'])
+        hour()
+        self.assertEqual(self.found(A, note['id']), '')
+        notes._store_copy(A, notes.source_of(note['id']), 'Order the new tiles for the bathroom floor instead.')
+        for _ in range(3):
+            hour()
+        self.assertIn('tiles', self.found(A, note['id']))
+        self.assertNotIn('plumber', self.found(A, note['id']))
 
     def test_a_device_gives_the_one_it_came_from_time_to_write_the_title(self):
         config.register_workspace(B)
