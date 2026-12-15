@@ -66,7 +66,10 @@ export class NotesApi {
   /** Change a note as another window, a device or the local model would. */
   change(id: string, words: Partial<Stored>, reason = '') {
     const note = this.get(id);
-    if (reason) note.versions.unshift({ number: (note.versions[0]?.number ?? 0) + 1, title: note.title, body: note.body, edited_at: note.edited_at, reason });
+    const last = note.versions[0];
+    // As the API: the same text is not kept twice, and what it was kept for last counts.
+    if (reason && last?.title === note.title && last.body === note.body) last.reason = reason;
+    else if (reason) note.versions.unshift({ number: (last?.number ?? 0) + 1, title: note.title, body: note.body, edited_at: note.edited_at, reason });
     Object.assign(note, words, { revision: note.revision + 1 });
   }
 

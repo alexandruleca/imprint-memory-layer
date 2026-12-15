@@ -69,9 +69,8 @@ function Notes({ workspace }: { workspace: string }) {
   useEffect(() => { latest.current = { show, draft, workspace }; });
 
   useEffect(() => {
-    const stop = guardDrafts();
+    guardDrafts();
     return () => {
-      stop();
       if (latest.current.draft) void leaveDraft(latest.current.draft);
     };
   }, []);

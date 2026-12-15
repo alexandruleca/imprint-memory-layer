@@ -13,7 +13,7 @@
  *   (another window, a paired device), the fields the person did not touch take
  *   the newer words; where both changed, the person's are saved over the
  *   others, which stay as a version (`clash`). Nothing is asked and nothing lost.
- * - A save that fails is tried again by itself when the server was not reached.
+ * - A save that fails is tried again by itself, unless the server refused the words.
  */
 import {
   ApiError, changedSinceShown, createNote, decideNoteMove, getNote, getNoteVersions, pickNoteProject, removeNote, restoreNote,
@@ -65,6 +65,8 @@ export class NoteDraft {
   readonly workspace: string;
   /** Started here, not opened from the list. */
   readonly made: boolean;
+  /** On the page now, so it is not forgotten. */
+  open = true;
   id: string | null;
   gone = false;
   body = "";
@@ -89,6 +91,8 @@ export class NoteDraft {
   private touched = false;
   private left = false;
   private keep = false;
+  /** Being deleted for good, with whatever was written in it. */
+  private removing = false;
   /** What is on its way to the server. */
   private sent: Words | null = null;
   /** The first reading, for what waits for the words. */
@@ -221,7 +225,10 @@ export class NoteDraft {
       const fields = FIELDS.filter((field) => words[field] !== this.saved[field]);
       const tell = this.left && !!this.note && (this.touched || !!fields.length);
       // A new Note is made by its first word, not by a space.
-      if (!tell && (!fields.length || this.blank)) break;
+      if (!tell && (!fields.length || this.blank)) {
+        this.error = "";
+        break;
+      }
       this.saving = true;
       this.sent = words;
       this.since = 0;
@@ -269,7 +276,7 @@ export class NoteDraft {
       }
     }
     if (note && code(cause) === "missing") {
-      this.gone = !this.unsaved;
+      this.gone = !this.unsaved || this.removing;
       if (this.gone) return false;
       // Deleted for good somewhere else: the words typed here become a Note of their own.
       this.note = this.id = null;
@@ -278,7 +285,7 @@ export class NoteDraft {
       return true;
     }
     if (note && code(cause) === "trashed") this.note = { ...note, trashed_at: note.trashed_at ?? Date.now() / 1000 };
-    if (!(cause instanceof ApiError)) this.schedule(RETRY_MS);
+    if (!(cause instanceof ApiError) || cause.status >= 500) this.schedule(RETRY_MS);
     return this.refused(said(cause));
   }
 
@@ -327,7 +334,15 @@ export class NoteDraft {
     this.changed();
   }
   async remove() {
-    if (this.note) await removeNote(this.workspace, this.note.id);
+    this.removing = true;
+    try {
+      if (this.note) await removeNote(this.workspace, this.note.id);
+    } catch (cause) {
+      this.removing = false;
+      throw cause;
+    }
+    clearTimeout(this.timer);
+    this.saved = { title: this.title, body: this.body };
     this.gone = true;
     this.changed();
   }
@@ -411,7 +426,8 @@ function headingOf(title: string, body: string): string {
   return first.length <= 80 ? first : `${first.slice(0, 79).trimEnd()}…`;
 }
 
-const said = (cause: unknown) => (cause instanceof ApiError ? cause.message : "Istaryo could not be reached.");
+export const UNREACHED = "Istaryo could not be reached.";
+const said = (cause: unknown) => (cause instanceof ApiError ? cause.message : UNREACHED);
 /** What the API calls the refusal: `missing`, `trashed`, `changed`, `stopped`, `model`. */
 const code = (cause: unknown) => (cause instanceof ApiError ? cause.body.code : undefined);
 
@@ -431,6 +447,7 @@ export function newDraft(workspace: string): NoteDraft {
 export function openDraft(workspace: string, id: string): NoteDraft {
   const known = [...drafts.values()].find((draft) => draft.workspace === workspace && draft.id === id && !draft.gone);
   if (known) {
+    known.open = true;
     void known.refresh();
     return known;
   }
@@ -442,26 +459,27 @@ export function openDraft(workspace: string, id: string): NoteDraft {
 
 /** The person went on to something else: it is saved, titled and placed, and then forgotten unless something is left to do. */
 export async function leaveDraft(draft: NoteDraft) {
+  draft.open = false;
   await draft.save({ left: true });
-  if (draft.settled && drafts.get(draft.key) === draft) drafts.delete(draft.key);
+  // The person may have come back to it meanwhile.
+  if (!draft.open && draft.settled && drafts.get(draft.key) === draft) drafts.delete(draft.key);
 }
 
-/** Saves what is left when the page goes away, and asks before words are lost. Returns how to stop. */
-export function guardDrafts(): () => void {
+let guarded = false;
+
+/** Saves what is left when the page goes away, and asks before words are lost. It stays for as long as
+ * the dashboard is open: words of a Note that was left may still wait while another page is shown. */
+export function guardDrafts(): void {
+  if (guarded) return;
+  guarded = true;
   const save = (left: boolean) => { for (const draft of drafts.values()) if (draft.unsaved) void draft.save({ left }); };
   const away = () => save(true);
   // A phone may end the page once it is out of sight, without another word.
   const hidden = () => { if (document.visibilityState === "hidden") save(false); };
   const ask = (event: BeforeUnloadEvent) => {
-    // The desktop app has no dialog for this and would just refuse to close.
-    if (!window.electronAPI && [...drafts.values()].some((draft) => draft.atRisk)) event.preventDefault();
+    if ([...drafts.values()].some((draft) => draft.atRisk)) event.preventDefault();
   };
   window.addEventListener("pagehide", away);
   window.addEventListener("beforeunload", ask);
   document.addEventListener("visibilitychange", hidden);
-  return () => {
-    window.removeEventListener("pagehide", away);
-    window.removeEventListener("beforeunload", ask);
-    document.removeEventListener("visibilitychange", hidden);
-  };
 }

@@ -11,6 +11,14 @@ const saved = (page: Page) => page.getByTestId('note-saved');
 const bar = (page: Page) => page.getByRole('group', { name: 'This note' });
 /** Nothing is waiting to be saved any more. */
 const settle = async (page: Page) => { await page.clock.runFor(1000); await expect(saved(page)).toBeVisible(); };
+/** Whether closing or reloading the page now asks the person first. */
+const asks = (page: Page) => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+/** Holds the answers for `path` back; the result lets them go. */
+const hold = (api: NotesApi, path: RegExp) => {
+  let go = () => {};
+  api.hold = { path, until: new Promise(resolve => { go = resolve; }) };
+  return () => { api.hold = null; go(); };
+};
 
 test.describe('writing', () => {
   test('the last edited note is open, and typing saves only what changed', async ({ page }) => {
@@ -161,19 +169,112 @@ test.describe('writing', () => {
   test('the browser asks before words are lost, and only then', async ({ page }) => {
     const api = new NotesApi();
     await openNotes(page, api);
-    const asks = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
     await text(page).fill('Short words are sent on.');
-    expect(await asks()).toBe(false);
+    expect(await asks(page)).toBe(false);
     api.fail = { method: 'PATCH', path: /tour/, with: 'down' };
     await page.clock.runFor(1000);
     await expect(bar(page).getByRole('alert')).toBeVisible();
-    expect(await asks()).toBe(true);
+    expect(await asks(page)).toBe(true);
     api.fail = null;
     await page.clock.runFor(6000);
     await expect(saved(page)).toBeVisible();
-    expect(await asks()).toBe(false);
+    expect(await asks(page)).toBe(false);
     await text(page).fill('long '.repeat(20_000));
-    expect(await asks()).toBe(true);
+    expect(await asks(page)).toBe(true);
+  });
+
+  test('words of a note that was left are still asked about, and saved, on another page', async ({ page }) => {
+    const api = new NotesApi();
+    // The desktop app turns the page's wish to stay into a question of its own.
+    await page.addInitScript(() => Object.assign(window, { electronAPI: { isElectron: true, platform: 'win32', close() {}, quit() {}, minimize() {}, maximize() {} } }));
+    await openNotes(page, api);
+    api.fail = { method: 'PATCH', path: /tour/, with: 'down' };
+    await text(page).fill('An hour of writing.');
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toBeVisible();
+    await page.getByRole('link', { name: 'Search', exact: true }).first().click();
+    await expect(page).toHaveURL(/search/);
+    await expect(text(page)).toHaveCount(0);
+    expect(await asks(page)).toBe(true);
+    api.fail = null;
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    await expect.poll(() => api.get('tour').body).toBe('An hour of writing.');
+    await expect.poll(() => asks(page)).toBe(false);
+  });
+
+  test('a note opened again while leaving it was still saving is looked after as before', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(text(page)).toHaveValue(/band saw/);
+    const go = hold(api, /^\/tour/);
+    await text(page).fill('First words.');
+    await row(page, /Van service/).click();
+    await expect(title(page)).toHaveValue('Van service in January');
+    await row(page, /Tour of the workshop/).click();
+    await expect(text(page)).toHaveValue('First words.');
+    go();
+    await settle(page);
+    api.fail = { method: 'PATCH', path: /tour/, with: 'down' };
+    await text(page).fill('More words.');
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toBeVisible();
+    expect(await asks(page)).toBe(true);
+    await row(page, /Van service/).click();
+    await expect(title(page)).toHaveValue('Van service in January');
+    await row(page, /Tour of the workshop/).click();
+    await expect(text(page)).toHaveValue('More words.');
+  });
+
+  test('a save the server broke off is tried again by itself', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    api.fail = { method: 'PATCH', path: /tour/, with: 500, error: 'The database is locked' };
+    await text(page).fill('Saved in the end.');
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toHaveText('Not saved. The database is locked');
+    api.fail = null;
+    await page.clock.runFor(6000);
+    await expect(saved(page)).toBeVisible();
+    expect(api.get('tour').body).toBe('Saved in the end.');
+  });
+
+  test('taking back the words that could not be saved leaves nothing to say', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    const { body } = api.get('tour');
+    api.fail = { method: 'PATCH', path: /tour/, with: 400, error: 'A note has at most 500,000 characters' };
+    await text(page).fill('Too long, it says.');
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toBeVisible();
+    await text(page).fill(body);
+    await bar(page).getByRole('button', { name: 'Try again' }).click();
+    await expect(saved(page)).toBeVisible();
+  });
+
+  test('the caret stays at its word when another window’s text arrives', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(text(page)).toHaveValue(/band saw/);
+    const { body } = api.get('tour');
+    const before = (words: string) => text(page).evaluate((area: HTMLTextAreaElement, words) => {
+      area.focus();
+      area.setSelectionRange(area.value.indexOf(words), area.value.indexOf(words));
+    }, words);
+    await before('Maria');
+    api.change('tour', { body: `Bring gloves.\n${body}\nThen coffee.` });
+    await page.clock.runFor(6000);
+    await expect(text(page)).toHaveValue(/^Bring gloves\.[\s\S]*Then coffee\.$/);
+    await page.keyboard.type('Anna or ');
+    await settle(page);
+    expect(api.get('tour').body).toContain('Ask Anna or Maria about');
+
+    await before('Maria');
+    api.change('tour', { body: api.get('tour').body.replace('Then coffee.', 'Then tea.') });
+    await page.clock.runFor(6000);
+    await expect(text(page)).toHaveValue(/Then tea\.$/);
+    await page.keyboard.type('Eve or ');
+    await settle(page);
+    expect(api.get('tour').body).toContain('Ask Anna or Eve or Maria about');
   });
 
   test('a note deleted for good somewhere else becomes a new one when it was being written', async ({ page }) => {
@@ -209,12 +310,12 @@ test.describe('the local model', () => {
     await openNotes(page, api);
     await row(page, /Van service/).click();
     await expect(title(page)).toHaveValue('Van service in January');
-    let go = () => {};
-    api.hold = { path: /tidy$/, until: new Promise(resolve => { go = resolve; }) };
+    const go = hold(api, /tidy$/);
     await text(page).fill('call the garage about the van');
     await bar(page).getByRole('button', { name: 'Tidy up' }).click();
     await expect(bar(page)).toContainText('Tidying up. You can write again when it is done.');
     await expect(text(page)).not.toBeEditable();
+    await expect(title(page)).not.toBeEditable();
     expect(api.get('service').body).toBe('call the garage about the van');
     go();
     await expect(text(page)).toHaveValue('Call the garage about the van.');
@@ -224,12 +325,24 @@ test.describe('the local model', () => {
     await expect(page.getByText('Tidied up. Your own words are kept.')).toHaveCount(0);
   });
 
+  test('the words before this Tidy up come back, not those before an earlier one', async ({ page }) => {
+    const api = new NotesApi();
+    const tour = api.get('tour');
+    // Pasted over and undone: the latest version says what the note says.
+    tour.versions.unshift({ number: 3, title: tour.title, body: tour.body, edited_at: tour.edited_at, reason: 'edited' });
+    const { body } = tour;
+    await openNotes(page, api);
+    await bar(page).getByRole('button', { name: 'Tidy up' }).click();
+    await expect(text(page)).toHaveValue(`${body}.`);
+    await page.getByRole('button', { name: 'Bring back my words' }).click();
+    await expect(text(page)).toHaveValue(body);
+  });
+
   test('Tidy up can be stopped, and the note stays as it was', async ({ page }) => {
     const api = new NotesApi();
     await openNotes(page, api);
     const before = api.get('tour').body;
-    let go = () => {};
-    api.hold = { path: /tidy$/, until: new Promise(resolve => { go = resolve; }) };
+    const go = hold(api, /tidy$/);
     await bar(page).getByRole('button', { name: 'Tidy up' }).click();
     await bar(page).getByRole('button', { name: 'Stop' }).click();
     await expect(bar(page)).toContainText('Stopping.');
@@ -399,6 +512,36 @@ test.describe('versions and the Trash', () => {
     expect(api.get('old')).toBeUndefined();
   });
 
+  for (const saving of [false, true]) {
+    test(`a note deleted for good stays deleted with words here unsaved${saving ? ', even on their way' : ''}`, async ({ page }) => {
+      const api = new NotesApi();
+      await openNotes(page, api);
+      await expect(text(page)).toHaveValue(/band saw/);
+      api.change('tour', { trashed_at: 1_797_000_000 });
+      await text(page).fill('Never mind.');
+      await page.clock.runFor(1000);
+      await expect(page.getByText('Your last words here are not saved.')).toBeVisible();
+      const go = hold(api, /^\/tour/);
+      await page.getByRole('button', { name: 'Delete now' }).click();
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+      await expect.poll(() => api.calls.at(-1)).toBe('DELETE /tour');
+      if (saving) {
+        // The window goes out of sight, which saves what is left.
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await expect.poll(() => api.calls.at(-1)).toBe('PATCH /tour');
+      }
+      go();
+      await expect(title(page)).toHaveValue('Van service in January');
+      await page.clock.runFor(10_000);
+      await expect(row(page, /Never mind|Tour of the workshop/)).toHaveCount(0);
+      expect(api.notes.map(note => note.id)).toEqual(['service', 'quiz', 'weak', 'old']);
+      expect(await asks(page)).toBe(false);
+    });
+  }
+
   test('words written while the note went to the Trash elsewhere are saved by restoring it', async ({ page }) => {
     const api = new NotesApi();
     await openNotes(page, api);
@@ -460,6 +603,38 @@ test.describe('the page', () => {
     const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
     expect(kept).not.toContain('4711');
     expect(kept).not.toContain('Tour of the workshop');
+  });
+
+  test('the open row says what the list knows until its note is read', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(title(page)).toHaveValue('Tour of the workshop');
+    const go = hold(api, /^\/weak$/);
+    await row(page, /Weak passwords/).click();
+    await expect(page.getByRole('status', { name: 'Loading the note' })).toBeVisible();
+    const open = list(page).locator('[aria-current="true"]');
+    await expect(open).toContainText('Weak passwords');
+    await expect(open).toContainText('bookworm');
+    await expect(open.getByRole('img', { name: 'Moved by Istaryo' })).toBeVisible();
+    go();
+    await expect(title(page)).toHaveValue('Weak passwords');
+    await expect(open).toContainText('Weak passwords');
+  });
+
+  test('after Move to Trash the focus is on the note that took its place; without the server it says why not', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    const bin = async () => {
+      await page.getByRole('button', { name: 'More', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Move to Trash' }).click();
+    };
+    api.fail = { method: 'DELETE', path: /tour/, with: 'down' };
+    await bin();
+    await expect(page.locator('[data-sonner-toast]')).toContainText('The note was not moved to the TrashIstaryo could not be reached.');
+    api.fail = null;
+    await bin();
+    await expect(title(page)).toHaveValue('Van service in January');
+    await expect(row(page, /Van service/)).toBeFocused();
   });
 
   test('the keyboard walks the list and goes on to the text', async ({ page }) => {

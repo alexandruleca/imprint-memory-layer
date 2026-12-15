@@ -15,11 +15,11 @@ Your notes are listed on the left, newest first, with the one that is open besid
 
 ## Writing
 
-- There is no Save button. What you type is saved less than a second after you stop, every few seconds while you write, and when you leave or close the page. If the save fails, the page says so and tries again by itself.
+- There is no Save button. What you type is saved less than a second after you stop, every few seconds while you write, and when you leave or close the page. If the save fails, the page says so and tries again by itself. Closing or reloading the dashboard before it succeeds asks you first, whichever page is open. Quitting the desktop app does not ask.
 - Saves less than ten minutes apart count as one sitting, for at most an hour. Istaryo keeps the text each sitting started from.
 - When more than half of the longest text of a sitting is gone, that text is kept too, whether one save deleted it or many. An accidental paste over everything can be undone later.
 - The last ten versions of a Note can be read and restored. Restoring one keeps the text it replaces.
-- A Note changed in another window takes those changes while you have typed nothing yourself. When both windows changed the same words, the ones you are typing stay in the Note, the others become a version, and the Note says so.
+- A Note changed in another window takes those changes while you have typed nothing yourself. When both windows changed the text, the text you are typing stays in the Note, even where the changes were in different paragraphs; the other text becomes a version, and the Note says so. The same goes for the title.
 - A deleted Note goes to the Trash and leaves search. It can be restored for 30 days, then it is gone, and its words are overwritten in the file.
 
 ## What others can see

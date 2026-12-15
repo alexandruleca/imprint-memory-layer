@@ -131,7 +131,7 @@ async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
-    throw new ApiError(refusalMessage(res.status, detail, `Request failed (${res.status})`), detail);
+    throw new ApiError(refusalMessage(res.status, detail, `Request failed (${res.status})`), detail, res.status);
   }
   return res.json();
 }
@@ -139,9 +139,12 @@ async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
 /** A refused request, with the JSON body the server explained it in. */
 export class ApiError extends Error {
   readonly body: Record<string, unknown>;
-  constructor(message: string, body: Record<string, unknown>) {
+  /** The HTTP status; 0 where it was not kept. */
+  readonly status: number;
+  constructor(message: string, body: Record<string, unknown>, status = 0) {
     super(message);
     this.body = body;
+    this.status = status;
   }
 }
 

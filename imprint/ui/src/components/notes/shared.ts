@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { clockTime, dayLabel } from "@/components/timestamp";
 import { periodStarts } from "@/lib/time-groups";
-import type { DraftView, NoteDraft } from "@/lib/note-draft";
+import { UNREACHED, type DraftView, type NoteDraft } from "@/lib/note-draft";
 
 // Fingers get 44 px; a mouse keeps the dashboard's sizes.
 export const TOUCH = "pointer-coarse:h-11";
@@ -24,7 +24,7 @@ export const focusOn = (...selectors: string[]) => requestAnimationFrame(() => {
 });
 export const NOTE_TEXT = "#note-text";
 export const NOTE_BACK = "#notes-back";
-export const OPEN_ROW = 'nav [aria-current="true"]';
+export const OPEN_ROW = '[data-row][aria-current="true"]';
 /** Into the note: its text, or on a phone Back, which brings up no keyboard. */
 export const focusNote = () => (isWide() ? focusOn(NOTE_TEXT, NOTE_BACK) : focusOn(NOTE_BACK));
 
@@ -61,6 +61,8 @@ export async function attempt<T>(work: () => Promise<T>, failure: string): Promi
   try {
     return await work();
   } catch (cause) {
-    toast.error(failure, { description: cause instanceof Error ? cause.message : String(cause) });
+    // `fetch` fails with a TypeError, and the browser's own words, when no answer came.
+    const why = cause instanceof TypeError ? UNREACHED : cause instanceof Error ? cause.message : String(cause);
+    toast.error(failure, { description: why });
   }
 }

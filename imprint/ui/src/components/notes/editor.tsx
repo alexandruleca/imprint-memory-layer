@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AlignLeft, ArrowLeft, FolderClosed, History, MoreHorizontal, Sparkles, Trash2, WandSparkles, X } from "lucide-react";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -25,6 +25,9 @@ const MAX_TITLE = 200;
 /** Tidy up goes through a text this long in several parts. */
 const LONG = 5000;
 const COLUMN = "mx-auto w-full max-w-[44rem] px-5 sm:px-8";
+
+/** The local model, or a version, is about to replace the words: what is typed now would be lost or stop it. */
+const isLocked = (note: DraftView) => note.busy === "tidy" || note.busy === "restore";
 
 function ProjectPicker({ draft, note }: { draft: NoteDraft; note: DraftView }) {
   const { names } = useProjectNames({ order: "name" });
@@ -71,13 +74,44 @@ function MoveNotice({ draft, note, className }: { draft: NoteDraft; note: DraftV
   );
 }
 
+/** Where a place in the text `before` is in `after`, which was changed around it. */
+function follow(at: number, before: string, after: string) {
+  const most = Math.min(before.length, after.length);
+  let start = 0, end = 0;
+  while (start < most && before[start] === after[start]) start++;
+  while (end < most - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  if (at <= start) return at;
+  if (at >= before.length - end) return at + after.length - before.length;
+  // Changed on both sides of it: to its own line, if that is still there.
+  const from = before.lastIndexOf("\n", at - 1) + 1, [line] = before.slice(from).split("\n", 1);
+  const found = line.trim() ? `\n${after}\n`.indexOf(`\n${line}\n`) : -1;
+  return found >= 0 ? found + at - from : Math.min(at, after.length - end);
+}
+
+/** Keeps the caret at its word when the text changes by another hand: the browser would put it at the end. */
+function useCaret(draft: NoteDraft, body: string) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const was = useRef<{ text: string; start: number; end: number } | null>(null);
+  useEffect(() => draft.subscribe(() => {
+    const area = field.current;
+    // What was typed is in the field already.
+    if (area && area === document.activeElement && area.value !== draft.body) was.current = { text: area.value, start: area.selectionStart, end: area.selectionEnd };
+  }), [draft]);
+  useLayoutEffect(() => {
+    if (was.current) field.current?.setSelectionRange(follow(was.current.start, was.current.text, body), follow(was.current.end, was.current.text, body));
+    was.current = null;
+  }, [body]);
+  return field;
+}
+
 /** The text. A copy behind it gives the field its height, so the page scrolls and not the field. */
 function NoteText({ draft, note, className }: { draft: NoteDraft; note: DraftView; className?: string }) {
+  const field = useCaret(draft, note.body);
   const shared = "col-start-1 row-start-1 min-w-0 whitespace-pre-wrap break-words";
   return (
     <div className={cn("grid", className)} data-tour="note-text">
       <div aria-hidden className={cn(shared, "pointer-events-none invisible")}>{note.body}{"​"}</div>
-      <textarea id={NOTE_TEXT.slice(1)} aria-label="Note" value={note.body} readOnly={note.busy === "tidy" || note.busy === "restore"} placeholder="Write here."
+      <textarea ref={field} id={NOTE_TEXT.slice(1)} aria-label="Note" value={note.body} readOnly={isLocked(note)} placeholder="Write here."
         onChange={(e) => draft.write({ body: e.target.value })}
         className={cn(shared, "resize-none overflow-hidden bg-transparent outline-none placeholder:text-muted-foreground")} />
     </div>
@@ -269,7 +303,7 @@ export function NoteEditor({ draft, model, firstUse, now, onBack, onTrash, onRes
             ) : (
               <>
                 <MoveNotice draft={draft} note={note} className="mb-4 flex flex-wrap xl:hidden" />
-                <textarea aria-label="Title" rows={1} maxLength={MAX_TITLE} value={note.title} placeholder={model ? "Title, or leave it to Istaryo" : "Title"}
+                <textarea aria-label="Title" rows={1} maxLength={MAX_TITLE} readOnly={isLocked(note)} value={note.title} placeholder={model ? "Title, or leave it to Istaryo" : "Title"}
                   onChange={(e) => draft.write({ title: e.target.value.replace(/\n/g, " ") })}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); focusOn(NOTE_TEXT); } }}
                   className="field-sizing-content block w-full shrink-0 resize-none bg-transparent text-2xl font-semibold tracking-tight text-balance outline-none placeholder:font-medium placeholder:text-muted-foreground/70" />

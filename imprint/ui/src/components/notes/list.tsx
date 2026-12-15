@@ -21,13 +21,15 @@ function Row({ heading, active = false, meta, onOpen }: { heading: string; activ
   );
 }
 
-/** The open note's row says what is in its fields, before it is saved and the list read again. */
+/** The open note's row says what is in its fields, before it is saved and the list read again.
+ * Until the note is read, it says what the list does. */
 function OpenRow({ draft, row, now, onOpen }: { draft: NoteDraft; row?: NoteRow; now: Date; onOpen: (byKey: boolean) => void }) {
   const note = useDraft(draft);
   const at = row?.edited_at ?? note.note?.edited_at;
+  const { heading, project, move } = note.note || !row ? { ...note, move: note.note?.move ?? null } : row;
   return (
-    <Row heading={note.heading} active onOpen={onOpen} meta={note.blank ? "Nothing written yet" : row?.trashed_at ? `${timeLeft(row.removed_at, now)} left`
-      : at === undefined ? "Saving…" : <RowMeta at={at} project={note.project} move={note.note?.move ?? null} now={now} />} />
+    <Row heading={heading} active onOpen={onOpen} meta={note.blank ? "Nothing written yet" : row?.trashed_at ? `${timeLeft(row.removed_at, now)} left`
+      : at === undefined ? "Saving…" : <RowMeta at={at} project={project} move={move} now={now} />} />
   );
 }
 

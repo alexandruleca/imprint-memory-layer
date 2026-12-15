@@ -580,6 +580,22 @@ class LocalModelTests(Fixture):
         kept = notes.versions(note['id'])[0]
         self.assertEqual((kept['body'], kept['reason']), (body, 'tidied'))
 
+    def test_tidy_up_marks_a_version_that_already_holds_the_words_before(self):
+        self.answering(*[lambda prompt: {'text': prompt.split('NOTE:\n')[1].replace('um ', '')}] * 2)
+        note = notes.tidy(notes.create('um so the fence is green')['id'], revision=1)
+        body = 'um so the fence is blue and um the gate is red'
+        note = notes.update(note['id'], revision=note['revision'], body=body)
+        # Pasted over everything, and taken back.
+        for text in ('Pasted.', body):
+            note = notes.update(note['id'], revision=note['revision'], body=text)
+        before = notes.versions(note['id'])
+        self.assertEqual((before[0]['body'], before[0]['reason']), (body, 'edited'))
+        notes.tidy(note['id'], revision=note['revision'])
+        after = notes.versions(note['id'])
+        self.assertEqual((after[0]['body'], after[0]['reason']), (body, 'tidied'))
+        self.assertGreater(after[0]['kept_at'], before[0]['kept_at'])
+        self.assertEqual(after[1:], before[1:])
+
     def test_tidy_up_changes_nothing_when_the_model_drops_a_secret_or_text(self):
         body = f'um so the token is {SECRET} and and it expires in march i think'
         self.answering({'text': 'The token is secret and it expires in March, I think. Remember to rotate it.'},

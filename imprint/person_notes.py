@@ -254,15 +254,19 @@ def _keep_fullest(conn, row, new_body: str) -> str:
 def _keep(conn, row, reason: str) -> None:
     """Keep the text ``row`` holds as a version, unless it is empty or the
     latest version already says the same; at most ``VERSIONS`` stay."""
+    now = time.time()
     if not row['body'].strip() and not row['title']:
         return
-    last = conn.execute('SELECT title, body FROM versions WHERE note_id=? ORDER BY number DESC LIMIT 1',
+    last = conn.execute('SELECT number, title, body FROM versions WHERE note_id=? ORDER BY number DESC LIMIT 1',
                         (row['id'],)).fetchone()
     if last is not None and (last['title'], last['body']) == (row['title'], row['body']):
+        if reason != 'edited':
+            # The page brings back the words before Tidy up by this reason.
+            conn.execute('UPDATE versions SET reason=?, kept_at=? WHERE number=?', (reason, now, last['number']))
         return
     conn.execute('INSERT INTO versions (note_id, title, titled_by, body, device, edited_at, kept_at, reason) '
                  'VALUES (?, ?, ?, ?, ?, ?, ?, ?)', (row['id'], row['title'], row['titled_by'], row['body'],
-                                                    row['device'], row['edited_at'], time.time(), reason))
+                                                    row['device'], row['edited_at'], now, reason))
     conn.execute('DELETE FROM versions WHERE note_id=? AND number NOT IN '
                  '(SELECT number FROM versions WHERE note_id=? ORDER BY number DESC LIMIT ?)',
                  (row['id'], row['id'], VERSIONS))
