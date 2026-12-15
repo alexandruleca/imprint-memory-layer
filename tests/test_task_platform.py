@@ -131,6 +131,25 @@ class FieldTests(BoardCase):
         self.assertIsNone(tasks.get(made)['platform'])
         self.assertIsNone(tasks.listing()[0]['platform'])
 
+    def test_a_store_an_earlier_release_folded_is_projected_again_once_on_upgrade(self):
+        # An earlier release keeps a peer's events whole but folds 'platform'
+        # away; this release's first open projects such Tasks again.
+        mac = tasks.create('Build the Mac app', project='shop', status='ready', acceptance=['ok'],
+                           platform='macos-arm64')['id']
+        from imprint.tasks import store
+        with store._writing(None) as conn:
+            conn.execute("UPDATE tasks SET state = json_remove(state, '$.platform')")
+            conn.execute('PRAGMA user_version = 0')
+        self.assertEqual(tasks.get(mac)['platform'], 'macos-arm64')
+        self.assertIsNone(tasks.next_task(project='shop', platform=('linux', 'x64')))
+        with store._reading(None) as conn:
+            self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], store.FOLD_VERSION)
+            # Once: a projection that loses the field later is not folded again.
+            conn.execute("UPDATE tasks SET state = json_remove(state, '$.platform')")
+        with patch.object(store, '_project', wraps=store._project) as project:
+            self.assertIsNone(tasks.get(mac)['platform'])
+        project.assert_not_called()
+
     def test_keys_a_release_does_not_know_are_left_out_as_earlier_releases_leave_out_platform(self):
         # state.py reads a created event's known keys alone and applies an edit's known fields alone,
         # so an earlier release folds 'platform' away as this one folds a newer release's 'gpu'.

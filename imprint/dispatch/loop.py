@@ -69,6 +69,8 @@ class _Places:
     def __init__(self, workspace: str, choices: list[str] | None = None):
         self.workspace, self.choices = workspace, choices
         self._places: dict[str, str | None] = {}
+        self._missing: set[str] = set()
+        self._setup: tuple[str | None] | None = None
         self._allowed: dict[str, list[str]] = {}
         self._device: tuple[str, str] | None = None
 
@@ -76,7 +78,31 @@ class _Places:
         if project not in self._places:
             folder = folders.resolve(project, self.workspace)
             self._places[project] = folder.get('distro') if folder['ok'] else None
+            if folder.get('missing'):
+                self._missing.add(project)
         return self._places[project]
+
+    def _setup_place(self) -> str | None:
+        """Where this device would set up a project it has no folder for
+        (``setup.place``, ADR 0253), read once a list."""
+        if self._setup is None:
+            from . import setup
+            try:
+                self._setup = (setup.place(self.workspace),)
+            except Exception as error:  # this system, as when no distribution holds the projects
+                print(f'[imprint] dispatcher could not tell where projects are set up: {error}', file=sys.stderr,
+                      flush=True)
+                self._setup = (None,)
+        return self._setup[0]
+
+    def _in_wsl(self, project: str) -> bool:
+        """Whether ``project``'s sessions would run in a WSL distribution:
+        where its folder is, or, with none here yet, where setup would clone
+        it, so a Linux Task's project is cloned into WSL and a Windows Task's
+        is not (ADR 0437)."""
+        if self.place(project):
+            return True
+        return project in self._missing and self._setup_place() is not None
 
     def choices_for(self, project: str) -> tuple[list[str], str | None]:
         """The clients allowed for ``project``'s Tasks, here or inside its
@@ -104,7 +130,7 @@ class _Places:
                 print(f'[imprint] dispatcher could not read this device\'s platform: {error}', file=sys.stderr,
                       flush=True)
                 self._device = '', ''
-        where = ('linux', self._device[1]) if self.place(state['project']) else self._device
+        where = ('linux', self._device[1]) if self._in_wsl(state['project']) else self._device
         return tasks.platform_matches(need, where)
 
 

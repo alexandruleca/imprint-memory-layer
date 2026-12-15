@@ -36,6 +36,7 @@ A value this release cannot read, such as one a newer release wrote, matches no 
 - **`next`.** `tasks(action="next")` and a Feature's frontier (`next` with `feature`) offer a Task with a platform only to a session on it; its empty answer says that Tasks for other platforms are left out.
 - **The Dispatcher.** Work, Review, the Shepherd's hand-backs and Refine skip a Task whose platform does not match where its session would run ([`loop.py`](../../imprint/dispatch/loop.py)).
   - That place is Linux on the device's architecture when the project's resolved folder is in a WSL distribution (`folders.resolve(...)['distro']`), else the device's own OS and architecture.
+  - A project with no folder on the device yet is matched where setup would clone it (`setup.place`, ADR 0253): in WSL when all of a Windows runtime's projects live in one distribution, so a Linux Task's project is cloned there and a Windows Task's is not.
   - Each project's folder is resolved once per list; with the clients given, a Task without a platform looks up no folder.
   - Land and Mend are not filtered: they act on work already done.
 
@@ -64,6 +65,7 @@ A value this release cannot read, such as one a newer release wrote, matches no 
 
 - An agent sets the platform when work can only be done or verified on one, and `next` and the Dispatcher stop handing it to sessions that cannot do it.
 - Older releases ignore the field: `state.py` reads a created event's known keys alone and applies only the fields in `_EDITABLE`, so an earlier release folds `platform` away, and its `next` and Dispatcher still offer such a Task anywhere until it updates.
+- The events keep the field, so the first open of a store by this release projects again, once, every Task whose events carry a platform, and records that in the store's `user_version` (`_FOLD_READS` in `tasks/store.py`, as the Artifacts store does for event kinds); a Task an earlier release folded is then matched by its platform at once.
   `tests/test_task_platform.py` shows the same fold dropping a key this release does not know.
 - An earlier release refuses the `platform:<device>` setting as one it does not know; the note on a Task is then missing that device until it updates.
 - A Board created after the dashboard started gets this device's setting at the dashboard's next start; this device and the reading session always count for the note.
@@ -84,11 +86,11 @@ Run in WSL2 (Ubuntu 26.04.1 LTS, x64) on Northrend on 2026-12-15:
   - accepted, aliased, cleared and refused values, and matching by OS and architecture;
   - create, edit and clear through the tasks module, `task_edit`, `istaryo tasks` and `/api/tasks`, and the Board's JSON;
   - the `get`, list and Board text;
-  - a projection stored by an earlier release, and the fold dropping unknown keys;
+  - a projection stored by an earlier release, projected again once on upgrade, and the fold dropping unknown keys;
   - `next` with sessions mocked as Windows x64, WSL, Linux, an Intel Mac and Apple Silicon, and a Feature's frontier;
   - the `platform:<device>` setting: publishing once until it changes, only on Boards that exist, WSL on Windows, and refusing malformed values from a paired device;
   - the no-match note, with this device, a WSL session and a Windows device with WSL counting.
-- `tests/test_dispatch_platform.py` checks Work, Review, hand-backs and Refine skipping a Task for another platform, a WSL project folder counting as Linux, one folder lookup per project, and a device whose platform cannot be read.
+- `tests/test_dispatch_platform.py` checks Work, Review, hand-backs and Refine skipping a Task for another platform, a WSL project folder counting as Linux, a project with no folder matched where setup would clone it, one folder lookup per project, and a device whose platform cannot be read.
 
 Not run: a Mac, Windows on ARM or a native Windows dashboard publishing its own setting; the tests mock those platforms.
 The dashboard's start was not run against a real data directory.

@@ -97,6 +97,21 @@ class DispatcherPlatformTests(LoopCase):
             tasks.edit(self.task, platform='linux-x64')
             self.assertEqual(loop.candidates('default', choices=['claude-code']), [])
 
+    def test_a_project_without_a_folder_is_matched_where_setup_would_clone_it(self):
+        from imprint.dispatch import setup
+        missing = {'ok': False, 'project': 'shop', 'missing': True, 'reason': 'No folder is known for shop'}
+        store.switch('default', True)
+        for place, fits, other in (('Ubuntu', 'linux', 'windows'), (None, 'windows', 'linux')):
+            with self.subTest(place=place), on(WINDOWS), \
+                    patch.object(loop.folders, 'resolve', return_value=dict(missing)), \
+                    patch.object(setup.folders, 'resolve', return_value=dict(missing)), \
+                    patch.object(setup, 'place', return_value=place) as where:
+                tasks.edit(self.task, platform=fits)
+                self.assertEqual(setup.wanted('default', {'work'}), ['shop'])
+                tasks.edit(self.task, platform=other)
+                self.assertEqual(setup.wanted('default', {'work'}), [])
+            where.assert_called_with('default')
+
     def test_reviews_skip_a_task_for_another_platform(self):
         tasks.move(self.task, 'review', actor=tasks.USER)
         tasks.edit(self.task, platform='linux-x64')

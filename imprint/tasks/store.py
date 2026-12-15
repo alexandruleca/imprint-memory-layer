@@ -4,6 +4,7 @@ the projection of each Task's state."""
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import sqlite3
 import time
@@ -14,6 +15,8 @@ from pathlib import Path
 from .. import config, event_clock
 from ..sqlite_wal import enable_wal
 from .state import _fold
+
+log = logging.getLogger(__name__)
 
 
 STATUSES = ('backlog', 'ready', 'in_progress', 'review', 'done', 'cancelled')
@@ -115,7 +118,40 @@ def _open(path: Path) -> sqlite3.Connection:
     from ..private_store import add_column
     add_column(conn, 'leases', 'received_at', 'REAL NOT NULL DEFAULT 0')
     add_column(conn, 'leases', 'stamped_at', 'REAL')
+    if conn.execute('PRAGMA user_version').fetchone()[0] < FOLD_VERSION:
+        try:
+            _fold_again(conn)
+        except sqlite3.OperationalError as error:  # another process held the store too long: the next open does it
+            log.warning('Board store %s: could not project older events again yet: %s', path, error)
     return conn
+
+
+# Event fields each release of the fold began to read, by the store's
+# ``user_version`` that release brings. An older release kept such fields of
+# a paired device's events as they came but folded the Task without them;
+# once a store's version is behind, the Tasks whose events carry one are
+# projected again, once.
+_FOLD_READS = {1: ('platform',)}  # a Task's platform (ADR 0437)
+FOLD_VERSION = max(_FOLD_READS)
+
+
+def _fold_again(conn: sqlite3.Connection) -> None:
+    """Project again the Tasks holding event fields an older release of the
+    fold did not read (``_FOLD_READS``), then record the fold's version.
+    Another process that got there first leaves nothing to do."""
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        held = conn.execute('PRAGMA user_version').fetchone()[0]
+        fields = sorted({field for version, read in _FOLD_READS.items() if version > held for field in read})
+        if fields:
+            carries = ' OR '.join(f"json_extract(data, '$.{field}') IS NOT NULL" for field in fields)
+            for row in conn.execute(f'SELECT DISTINCT task FROM events WHERE {carries} ORDER BY task').fetchall():
+                _project(conn, row['task'])
+            conn.execute(f'PRAGMA user_version = {FOLD_VERSION}')
+    except BaseException:
+        conn.execute('ROLLBACK')
+        raise
+    conn.execute('COMMIT')
 
 
 @contextmanager
