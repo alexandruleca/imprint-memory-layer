@@ -154,7 +154,7 @@ function AutoSyncOption({ checked, onChange }: { checked: boolean; onChange: (v:
         <span className="block font-medium">Enable automatic sync with this device</span>
         <span className="block text-xs text-muted-foreground">
           After this session, keep the workspace in step whenever both devices run Istaryo. Both devices must opt in;
-          only this workspace and the approved direction are remembered.
+          only this workspace and the approved direction are remembered. The notes you wrote in it travel too, word for word.
         </span>
       </span>
     </label>
