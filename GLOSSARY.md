@@ -209,7 +209,7 @@ What an Artifact is and how it is shown: page, document, diagram, svg, image, co
 _Avoid_: type, format, mime type
 
 **Deck**:
-An Artifact of Kind deck: HTML slides shown one at a time in 16:9, each a top-level `<section>` with its own id; speaker notes may sit in `notes.json` and never leave the person's devices through a Public link, Presentation or Demo.
+An Artifact of Kind deck: HTML slides shown one at a time in 16:9, each a top-level `<section>` with its own id, and optional speaker notes that stay on the person's devices.
 _Avoid_: slideshow, presentation (a Presentation is live through a Public link), slides (for the Artifact as a whole)
 
 **Public link**:

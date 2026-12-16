@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import artifacts, artifacts_api, artifacts_tool, cli_artifacts
-from imprint.artifacts import bundle, comments, deck, demos, origin, store, sync as artifact_sync, thumbnails
+from imprint.artifacts import bundle, comments, deck, demos, origin, search, store, sync as artifact_sync, thumbnails
 from imprint.tasks import USER
 
 import test_artifacts_sync
@@ -184,6 +184,11 @@ class DeckTests(ArtifactsTestCase):
             self.assertEqual(kept.read('notes.json').decode(), NOTES)
         self.assertIn('notes.json', cli_artifacts._show_text(state, state['versions'][0], 'default'))
         self.assertIn(('notes.json', NOTES.encode()), cli_artifacts._read_version(state, state['versions'][0], 'default'))
+
+    def test_search_holds_the_slides_and_not_the_notes(self):
+        found = search.text(make_deck())
+        self.assertIn('Ship Monday.', found)
+        self.assertNotIn(SECRET, found)
 
     def test_a_deck_deleted_or_pruned_gives_up_its_notes(self):
         state = make_deck()
