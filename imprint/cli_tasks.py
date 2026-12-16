@@ -192,7 +192,7 @@ def _parser() -> argparse.ArgumentParser:
                                 help="Pin a client for a session-starting role, or any for Rotation "
                                      "(work, review, refine, land, mend)")
     client.add_argument('role', help='The role: work, review, refine, land or mend')
-    client.add_argument('client', help='A client (claude-code, codex, cursor) or any')
+    client.add_argument('client', help='A client (claude-code, codex, cursor, opencode) or any')
     keep = actions.add_parser('keep', parents=[common],
                               help='Keep to this device: take only Tasks made on it, and have paired devices leave '
                                    'those alone (ADR 0272)')

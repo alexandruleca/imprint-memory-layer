@@ -162,7 +162,7 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 	script := wslLauncher(p, bp, "imprint-wsl")
 	for _, part := range []string{"wslpath -u", "exec \"$python\"", "--data-dir", "--cwd \"$PWD\"", "\"$@\"",
 		// Claude Code's conversation, so the Windows server holds claims as it (ADR 0210).
-		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\"",
+		"--client-session \"${CLAUDE_CODE_SESSION_ID:-${IMPRINT_CLIENT_SESSION:-}}\"",
 		// Claude Code's inbox reaches the Windows server, which relays messages to it (ADR 0245).
 		// and a Dispatched run's marker, so its hooks leave its calls alone (ADR 0277),
 		// and what Grok's entry says of its session (ADR 0446).

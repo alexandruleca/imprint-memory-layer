@@ -334,7 +334,7 @@ istaryo tasks dispatch on                      # shortcut: the Work and Review r
 istaryo tasks dispatch refine on               # shortcut: the Refine role, Backlog refinement, on or off (ADR 0230)
 istaryo tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher work this Feature's Tasks; off stops it (ADR 0258)
 istaryo tasks dispatch status                  # its roles, running sessions, what it would take next
-istaryo tasks dispatch run T-7f3kq             # start a Dispatched session on it now and wait, within the daily and concurrency limits; --client codex or cursor, --review (ADRs 0220, 0229)
+istaryo tasks dispatch run T-7f3kq             # start a Dispatched session on it now and wait, within the daily and concurrency limits; --client codex, cursor or opencode, --review (ADRs 0220, 0229)
 istaryo tasks dispatch stop 46b07b86f855       # stop a running Dispatched session
 istaryo tasks dispatch repoint-base T-7f3kq <published-tip>  # record the project base after porting and pushing a Task
 istaryo tasks mend T-7f3kq                     # ask for a mending of it on this device now and wait for its diagnosis; refused in a Dispatched session (ADR 0314)

@@ -3,7 +3,7 @@ title: Dispatcher clients and sandboxes
 ---
 
 A dispatched session receives its claim token in a prompt carrying the built-in `imprint-dispatch` skill.
-The launchers in [`runners.py`](../../imprint/dispatch/runners.py) use `claude -p --permission-mode auto`, `codex exec --approve-for-me` and `cursor-agent -p --sandbox enabled --trust` for their respective clients.
+The launchers in [`runners.py`](../../imprint/dispatch/runners.py) use `claude -p --permission-mode auto`, `codex exec --approve-for-me`, `cursor-agent -p --sandbox enabled --trust` and, inside Istaryo's own sandbox, `opencode run --standalone` for their respective clients.
 The Cursor settings copy is selected with `CURSOR_CONFIG_DIR`.
 Cursor CLI is `cursor-agent`, else `agent`, on PATH, only when that program is Cursor's: its file lies in Cursor's install folder, or its `--version` reads like `2026.12.14-b001b4d`.
 Another program with the name, such as Grok, is passed over for the newest version in `~/.local/share/cursor-agent/versions`; with none there, the client list names the program that holds the name ([ADR 0440](../adr/0440-cursor-cli-is-told-from-other-programs-that-take-its-name.md)).
@@ -14,12 +14,20 @@ Each session-starting role (Work, Review, Refine, and Land's landing sessions, a
 A Task assigned to a client still goes there; otherwise the role's pin, then `dispatch.default_client`, then the clients in turn.
 When Review is pinned to the client that did the work, the next allowed client reviews that Task, and the strip says so.
 When a role's pinned client cannot run here, that role falls back to the clients in turn and the strip says so ([ADR 0261](../adr/0261-the-dispatcher-hands-new-work-to-its-clients-in-turn.md), [ADR 0298](../adr/0298-each-dispatcher-role-may-pin-its-own-client.md)).
-It starts Claude Code, Codex and Cursor CLI, each only through a one-shot mode with an OS sandbox or a check of each action and never with a bypass flag ([ADR 0222](../adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)); clients without one, such as OpenCode, are listed where they are installed and never started.
+It starts Claude Code, Codex, Cursor CLI and OpenCode, each only through a one-shot mode with an OS sandbox or a check of each action and never with a bypass flag ([ADR 0222](../adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)); clients without one, such as Cline, are listed where they are installed and never started.
 Each can write in its run's temp folder, its `$TMPDIR`: Claude Code and Cursor CLI get it with `--add-dir` as a working folder of their own (Cursor CLI's sandbox otherwise refuses it), and Codex as its only entry in `writable_roots` ([ADR 0324](../adr/0324-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md); checked on Linux in WSL with Claude Code 2.1.332, Codex 0.171 and Cursor CLI 2026.12.02).
 Codex gets no write access to the repository's git folder, which holds the settings and hooks git runs outside any sandbox; its commits go through the escalation its note asks for, which Codex's automatic review approves ([ADR 0347](../adr/0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md)).
 Cursor CLI runs only where its sandbox can (on Linux, a kernel with Landlock; on macOS, Seatbelt, [ADR 0269](../adr/0269-the-dispatcher-starts-cursor-cli-on-macos-where-its-sandbox-runs.md); never on native Windows), with a copy of your Cursor settings that keeps its allow-list, allows Istaryo's tools and attributes no commit to Cursor; your own settings file is never written ([ADR 0247](../adr/0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md)).
 On Linux and inside WSL, a Linux build of Codex runs with its network proxy and a permission profile that lets commands bind and connect on a loopback of their own, so tests that start their own local servers (Playwright, API tests) run, while the services running on your computer and every outside address stay out of reach; on Windows Codex's sandbox already allows loopback, so its command line is unchanged there, as it is for a Windows Codex that WSL would start, a Codex started through a wrapper script,
 or one whose node comes from an empty or relative PATH entry ([ADR 0260](../adr/0260-dispatched-codex-sessions-may-reach-loopback-addresses.md)).
+
+OpenCode has no sandbox, so it runs inside Istaryo's ([ADR 0448](../adr/0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md), [ADR 0451](../adr/0451-dispatched-opencode-works-on-copies-with-a-model-the-person-set.md)): on Linux and in WSL with bubblewrap (`bwrap`) installed, never on native Windows or macOS ([ADR 0449](../adr/0449-istaryo-starts-grok-and-opencode-only-where-its-sandbox-holds.md)).
+It uses the `model` your `opencode.json` sets, and is unavailable, with the reason, while none is set or that model cannot be used.
+Each session gets copies of your settings and sign-in that end with it; your own files are not changed.
+An action your settings ask about for everything, such as any edit, is allowed inside the sandbox; one you singled out, such as `git push *`, is refused.
+Your other MCP servers, and OpenCode's tools that publish pages or make pictures and videos, are off.
+OpenCode is found on PATH or in a folder its installers use, such as `~/.opencode/bin`; `dispatch.opencode.command` names another place.
+Once Istaryo is connected to it, OpenCode takes its turn among your clients: untick it on the Board's strip when its model is too small for your Tasks.
 
 Before claiming work, the Dispatcher checks that the selected client command still matches the detected command and runs the client's sandbox check again where it has one.
 If that check fails, the executable cannot start, or the client exits with an error on its own, the next selection and status read recheck clients at that location. This also applies to Mend.
