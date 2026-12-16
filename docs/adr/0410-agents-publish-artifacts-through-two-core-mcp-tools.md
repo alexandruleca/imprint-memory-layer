@@ -7,7 +7,7 @@ description: The core profile gains artifacts to read and artifact_edit to publi
 - Date: 2026-12-12
 - Amended by:
   - [ADR 0456](0456-a-publish-reads-the-file-it-checked.md) — how a file given by path is read
-  - [ADR 0469](0469-a-canvas-keeps-a-board-and-an-html-file-per-screen.md) — canvas publication checks every screen and get lists the screens
+  - [ADR 0470](0470-a-canvas-keeps-a-board-and-an-html-file-per-screen.md) — canvas publication checks every screen and get lists the screens
 - Related: [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md), [ADR 0393](0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), [ADR 0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md), [ADR 0168](0168-skills-and-personas-are-kept-once-and-synced-to-paired-devices.md), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md)
 
 ## Context

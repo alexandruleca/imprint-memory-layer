@@ -97,7 +97,7 @@ Unknown fields and duplicate JSON keys are refused.
 
 Search indexes the latest board’s page names, titles, notes and the visible text of its listed screens.
 A device on v0.78.0 keeps the Version history and files and shows the JSON source.
-See [ADR 0469](adr/0469-a-canvas-keeps-a-board-and-an-html-file-per-screen.md).
+See [ADR 0470](adr/0470-a-canvas-keeps-a-board-and-an-html-file-per-screen.md).
 
 ## Versions
 

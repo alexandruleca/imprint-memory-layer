@@ -30,7 +30,7 @@ MAX_FILES = 200
 MAX_PATH = 240
 
 # The Kinds a Version can be today, and the ones reserved for later (ADR 0406,
-# amended by ADR 0457 for decks and ADR 0469 for canvases).
+# amended by ADR 0457 for decks and ADR 0470 for canvases).
 KINDS = ('page', 'document', 'diagram', 'svg', 'image', 'code', 'deck', canvas.KIND)
 RESERVED_KINDS = ()
 # A Demo, a saved Presentation (ADR 0419): Imprint makes its Versions when the

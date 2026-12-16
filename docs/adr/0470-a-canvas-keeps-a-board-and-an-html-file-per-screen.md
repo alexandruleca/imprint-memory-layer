@@ -1,5 +1,5 @@
 ---
-title: ADR 0469 — A canvas keeps a board and an HTML file per screen
+title: ADR 0470 — A canvas keeps a board and an HTML file per screen
 description: A canvas Version carries its screen layout, notes and links in board.json and the content of each screen in an individual HTML file.
 ---
 
