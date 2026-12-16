@@ -1,12 +1,12 @@
 ---
-title: ADR 0446 — After a claim hold, reviews and work go before the next mending
+title: ADR 0447 — After a claim hold, reviews and work go before the next mending
 description: A mending still goes first in a pass, except right after a mending whose claim did not reach a paired device, so that one slow device cannot keep every other Task from being tried.
 ---
 
 - Status: Accepted
 - Date: 2026-12-16
 - Amends: [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) — a mending's place in the pass after one that could not be claimed
-- Related: [ADR 0352](0352-dispatch-waits-for-outbound-board-delivery.md) (the hold), [ADR 0445](0445-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) (claims over the live link)
+- Related: [ADR 0352](0352-dispatch-waits-for-outbound-board-delivery.md) (the hold), [ADR 0446](0446-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) (claims over the live link)
 
 ## Context
 
