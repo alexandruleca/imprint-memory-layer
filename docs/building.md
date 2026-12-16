@@ -136,6 +136,13 @@ writes a `.zip.sha256` sidecar. See [ADR 0030](adr/0030-chrome-extension-release
 
 Use the **Build release artifacts** manual workflow on main or dev for a build-only validation run. It does not publish. A branch-policy job rejects any other source ref before packaging starts. Native checks run on the owner's runners ([CI runners](ci-runners.md)): Linux x64 and emulated ARM64 and the Windows VMs on bedrock, and Apple silicon jobs on the laptop; local verification results and outstanding platform checks are in [platform validation](platform-validation.md).
 
+On a push to `dev` or `main`, CI compares the push's starting and ending commits.
+A change under `installers/` or to `.github/workflows/build-release.yml` adds two native installer checks.
+The Windows runner installs Inno Setup and compiles `installers/windows/imprint.iss` with a stub executable.
+The Apple silicon runner builds a minimal package with `installers/macos/build-pkg.sh`, expands it and rejects a missing component PackageInfo or any `<relocate>` list.
+These checks neither install nor publish the packages.
+Pull requests, manual CI runs and unrelated pushes skip both jobs ([ADR 0112](adr/0112-ci-runs-on-the-owners-machines.md)).
+
 Branch push and PR CI run Go checks, Python dependency/unit/runtime checks on five native targets, dashboard lint/production build/Playwright, Electron navigation/service/lifecycle tests and workflow linting. Electron packaging/archive-content checks belong to the release workflow on main and dev; container builds/smoke run only on main. A pull request's newer push cancels its older CI run. Signing/notarization and interactive GUI/tray checks remain separate release requirements; see [installer limitations](../installers/README.md).
 
 A started CI run for a push to `dev` or `main` is not cancelled by a newer push: GitHub keeps one running and one pending run per branch, and a newer push replaces the pending one, so each finished run is a verdict on everything merged up to its commit ([ADR 0294](adr/0294-ci-on-dev-and-main-runs-to-completion.md)). A commit whose pending run was replaced gets no verdict of its own; on `main`, that cancellation can fail the release gate for the same commit.

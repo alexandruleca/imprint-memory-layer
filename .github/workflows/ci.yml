@@ -200,10 +200,31 @@ jobs:
       - run: bash scripts/smoke-container.sh imprint-ci:local
 
   workflows:
+    outputs:
+      installers: ${{ steps.paths.outputs.installers }}
     runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["imprint-pr"]' || '["self-hosted", "linux", "x64"]') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Check installer inputs across the whole push
+        if: github.event_name == 'push'
+        id: paths
+        env:
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          if [[ "$BEFORE" == 0000000000000000000000000000000000000000 ]]; then
+            echo 'installers=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BEFORE"
+          if git diff --quiet "$BEFORE" HEAD -- installers/ .github/workflows/build-release.yml; then
+            echo 'installers=false' >> "$GITHUB_OUTPUT"
+          else
+            # Only status 1 means a difference. A failed comparison must fail CI.
+            test "$?" -eq 1
+            echo 'installers=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -213,3 +234,46 @@ jobs:
         run: python3 scripts/test-release-versioning.py
       - name: Branch-tests gate and cancel regression
         run: python3 scripts/test-ci-branch-tests.py
+
+  installer-windows:
+    needs: workflows
+    if: github.event_name == 'push' && needs.workflows.outputs.installers == 'true'
+    runs-on: [self-hosted, windows, x64, imprint-windows]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Compile the Windows installer with a minimal release tree
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'release'
+          New-Item -ItemType Directory -Path "$src\bin" | Out-Null
+          Copy-Item LICENSE $src
+          Set-Content -Path "$src\bin\imprint.exe" -Value "test executable"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DImprintVersion=0.0.1 "/DImprintSource=$src" "/O$env:RUNNER_TEMP" installers\windows\imprint.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with $LASTEXITCODE" }
+
+  installer-macos:
+    needs: workflows
+    if: github.event_name == 'push' && needs.workflows.outputs.installers == 'true'
+    runs-on: [self-hosted, macOS, ARM64, imprint-apple-silicon]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and inspect a minimal Apple silicon package
+        shell: bash
+        run: |
+          src="$RUNNER_TEMP/release"
+          mkdir -p "$src/bin"
+          cp LICENSE "$src/"
+          cp /usr/bin/true "$src/bin/imprint"
+          ./installers/macos/build-pkg.sh --version 0.0.1 --arch arm64 --source "$src" --out "$RUNNER_TEMP/test.pkg"
+          pkgutil --expand-full "$RUNNER_TEMP/test.pkg" "$RUNNER_TEMP/expanded"
+          info=$(find "$RUNNER_TEMP/expanded" -name PackageInfo -path '*imprint-component.pkg*' -print -quit)
+          test -s "$info"
+          if grep -q '<relocate' "$info"; then
+            echo "::error::the package relocates its app"
+            exit 1
+          fi
