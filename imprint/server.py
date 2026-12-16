@@ -338,7 +338,7 @@ class _ActivityLog(Middleware):
     """Record the client and each tool call for the Agents page (ADR 0117).
 
     A client on protocol 2026-07-28 may skip initialize: OpenCode names
-    itself in server/discover (ADR 0464), and one that sends its details only
+    itself in server/discover (ADR 0467), and one that sends its details only
     with each request is named by its first tool call.
     """
 

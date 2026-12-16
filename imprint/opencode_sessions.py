@@ -24,7 +24,7 @@ for what OpenCode wrote into it itself (synthetic and system messages, skills,
 compaction summaries) and ``tool`` for a shell command the user ran. What
 OpenCode is still writing waits until it is whole. OpenCode 2 also says when a
 turn ended (``opencode.turn``) and what each reply used (``opencode.usage``,
-the session's tokens so far), for Live (ADR 0464).
+the session's tokens so far), for Live (ADR 0467).
 
 An export changes only when its session did (its ``time_updated``), so an
 unchanged session keeps its file's modification time and learning skips it.

@@ -858,7 +858,7 @@ for (const [mode, width] of [['advanced', 1280], ['simple', 390]] as const) {
   });
 }
 
-// Grok's and OpenCode's sessions (ADR 0464): a terminal can go on with another
+// Grok's and OpenCode's sessions (ADR 0467): a terminal can go on with another
 // conversation, and OpenCode has one server for several at once.
 test('the conversation panel starts over when a Grok session goes on with another conversation', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });

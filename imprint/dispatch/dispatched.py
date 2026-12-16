@@ -816,7 +816,7 @@ def _remove_client_dir(run_id: str) -> None:
 
 
 def _keep_conversation(run: dict) -> None:
-    """What a client wrote to the run's temp folder is learned and shown after it too (ADR 0464)."""
+    """What a client wrote to the run's temp folder is learned and shown after it too (ADR 0467)."""
     try:
         from .. import dispatched_sessions
         dispatched_sessions.keep(run)

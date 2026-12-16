@@ -18,7 +18,7 @@ once the step's tools have run, and records no time, result, model or usage
 (ADR 0262): its records are timed by when they were read, its tool calls
 are finished when read, and it has no tokens. Grok's and OpenCode's
 conversations come from their databases, exported to files of one format
-(``session_log``, ADR 0464), with times, results, model and tokens.
+(``session_log``, ADR 0467), with times, results, model and tokens.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ _NAMED_TOOLS = {'TodoWrite': 'Planning', 'todowrite': 'Planning', 'SendMessage':
                 'Monitor': 'Watching a command', 'Await': 'Watching a command'}
 # Cursor's names are Shell, Read and Grep (seen in its transcripts, ADR 0262),
 # and StrReplace, Delete and EditNotebook, which its hooks document. Grok has
-# the same; OpenCode's are in lower case (both seen in their databases, ADR 0464).
+# the same; OpenCode's are in lower case (both seen in their databases, ADR 0467).
 _EDIT_TOOLS = {'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'StrReplace', 'Delete', 'EditNotebook', 'edit', 'write', 'patch'}
 _READ_TOOLS = {'Read', 'ReadFile', 'Grep', 'Glob', 'LS', 'NotebookRead', 'read', 'grep', 'glob', 'list'}
 _WEB_TOOLS = {'WebFetch', 'WebSearch', 'web_search', 'web_fetch', 'webfetch', 'websearch'}

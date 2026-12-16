@@ -18,7 +18,7 @@ no time but the ``<timestamp>`` before the person's words (ADR 0262). So a
 Cursor entry has no time, except a prompt's and, while the panel is open,
 that of a line read as new, timed by the file's last write (ADR 0276).
 Grok's and OpenCode's conversations are read from the files their databases
-are exported to, with every time and result (ADR 0464).
+are exported to, with every time and result (ADR 0467).
 """
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
 """Transcripts Istaryo writes of the sessions a client keeps in a database
-(ADR 0464): Grok's and OpenCode's.
+(ADR 0467): Grok's and OpenCode's.
 
 Learning, Live, the conversation panel and History all read a session as a
 file that only grows, as Claude Code and Codex write theirs. So a session is

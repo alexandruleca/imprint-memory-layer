@@ -1,5 +1,5 @@
 """Grok's and OpenCode's sessions on Live, in the conversation panel and in
-History (ADR 0464), from recordings of real sessions."""
+History (ADR 0467), from recordings of real sessions."""
 import os
 import time
 import unittest

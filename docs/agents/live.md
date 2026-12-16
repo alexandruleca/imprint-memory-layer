@@ -28,7 +28,7 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   - the Task it holds, as Working on, Reviewing or Taking over, with its last checkpoint's next step;
   - its context in use (with a bar where the client reports its window, as Codex does), its tokens in one line (all input with its cached share, and output; the split and thinking in the tooltip), and its last three actions.
 - A row in **List** shows the agent, what it is doing (or what it asks you), its Task, its context in use, and **Message**, **Conversation**, its menu and **Stop**, for many agents at a glance.
-- An agent **needs your answer** by any of three rules, read from its transcript ([ADR 0246](../adr/0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)): a choice question it asked is pending (Claude Code's AskUserQuestion or a plan to approve, Codex's request_user_input), shown with its options and "Answer it in its terminal"; its turn ended on a question, shown as "Asked you something" with the question quoted, until you prompt it again;
+- An agent **needs your answer** by any of three rules, read from its transcript ([ADR 0246](../adr/0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)): a choice question it asked is pending (Claude Code's AskUserQuestion or a plan to approve, Codex's request_user_input, Grok's AskQuestion, OpenCode's question), shown with its options and "Answer it in its terminal"; its turn ended on a question, shown as "Asked you something" with the question quoted, until you prompt it again;
   or a shell command, an edit or a web fetch has had no result for a minute, shown as "May be waiting for your permission in its terminal" with the call, which a long test run also triggers since the transcript cannot show a permission prompt.
   Questions are redacted and cut at 300 characters.
   The floating button, the tray and **Needs you** count these agents with those waiting for you.
@@ -38,6 +38,14 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   Istaryo pairs Cursor sessions with hook records by folder and start time.
   A paired record stays with its session through disconnect and across midnight while it is still in the matching window.
   A guess made before a session's own record arrives can give way to it.
+- **Grok** and **OpenCode** sessions read the same way from an export of their databases ([ADR 0467](../adr/0467-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md)).
+  A question either asks with its own tool shows with its options; it is answered in the terminal.
+  After `/new` in Grok the card and the panel go on with the new conversation.
+  OpenCode has one Istaryo server for all conversations in a folder.
+  The card shows the one at work, else the one used last, and others at work or used in the last 15 minutes have a card each.
+  Those further cards take no message, because it would reach the server and not that conversation.
+  OpenCode runs commands without asking unless you set it otherwise, so one that runs long is not shown as waiting for your permission.
+  Sessions of OpenCode 1 do not show their steps.
 - A Claude Code permission prompt or question is answered on the card itself ([ADR 0249](../adr/0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md)): **Allow**, **Allow always** (Claude Code's own suggestion, named below the buttons), **Deny** with an optional reason the agent reads; a question's options, several where it allows, or your own typed answer.
   The terminal still asks too, and the first answer counts; one given in the terminal leaves the card within seconds.
   The conversation panel shows the same controls below the conversation.
@@ -56,7 +64,7 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   It shows the end first, **Load earlier** reads further back, and every 2.5 seconds it adds the complete lines written since.
   Your messages appear where you sent them with their state, marked **seen** once their text shows up in the transcript, and a box at the bottom sends another.
   Nothing read is kept, synced or sent to a model.
-  Claude Code, Codex and Cursor CLI sessions have it.
+  Claude Code, Codex, Cursor CLI, Grok and OpenCode sessions have it.
   - A **Cursor CLI** session's panel ([ADR 0276](../adr/0276-the-conversation-panel-reads-cursor-cli-sessions-without-tool-results-or-seen-marks.md)) shows your words from Cursor's `<user_query>`, without its `<timestamp>`, and a line at each turn's end, in red with its status when the turn did not succeed.
     Cursor records no tool results, so a tool row opens to its input and says so, and is never shown as running.
     Cursor records no times either: a prompt shows when Cursor says it was sent (to the minute), what Cursor writes while the panel is open shows about when it was written, and the rest shows no time.

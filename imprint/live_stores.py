@@ -1,5 +1,5 @@
 """Grok's and OpenCode's running sessions, for Live, the conversation panel
-and History (ADR 0464).
+and History (ADR 0467).
 
 Both clients keep their conversations in a database, which is exported to a
 file that only grows (``grok_sessions``, ``opencode_sessions``). Here each

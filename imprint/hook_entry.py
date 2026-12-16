@@ -168,7 +168,7 @@ def learn_later(transcript, *options, **variables):
     It loads no code from the folder it starts in: in a session's folder that
     holds another version of Istaryo, that version learned, against this one's
     data (ADR 0450). ``variables`` are set in its environment, for a caller
-    that is not the session's own hook (ADR 0464)."""
+    that is not the session's own hook (ADR 0467)."""
     project = Path(__file__).resolve().parent.parent
     detach = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
               if os.name == 'nt' else {'start_new_session': True})

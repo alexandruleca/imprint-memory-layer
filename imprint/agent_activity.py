@@ -154,7 +154,7 @@ def _connect() -> sqlite3.Connection:
     for column in ("hosted_id", "hosted_run"):
         if column not in columns:
             conn.execute(f"ALTER TABLE agent_sessions ADD COLUMN {column} TEXT")
-    # ADR 0464: the processes above a Grok session's server, one of which its conversation's
+    # ADR 0467: the processes above a Grok session's server, one of which its conversation's
     # lease names; and, for a conversation an OpenCode server held, that server's session.
     for column in ("client_pids", "served_by"):
         if column not in columns:
@@ -465,13 +465,13 @@ def save_totals(session_id: str, *, model: str | None, transcript: str | None, t
 
 def set_transcript(session_id: str, transcript: str) -> None:
     """Where a running session's conversation is, so that History finds it
-    once the session has ended (ADR 0464)."""
+    once the session has ended (ADR 0467)."""
     _write("UPDATE agent_sessions SET transcript = ? WHERE id = ?", (transcript, session_id))
 
 
 def record_served(session_id: str, server: dict, *, started_at: float, last_seen: float, transcript: str) -> None:
     """A conversation that an OpenCode server's session held and that is over,
-    as a session of History's own (ADR 0464). One that was used again since is
+    as a session of History's own (ADR 0467). One that was used again since is
     counted anew."""
     _write("INSERT INTO agent_sessions (id, pid, client, client_version, directory, workspace, started_at, last_seen, ended_at,"
            " transcript, served_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen,"
@@ -526,7 +526,7 @@ def _filters(client: str | None, query: str | None, project: str | None = None, 
     (no call, no agent name, under :data:`BRIEF_SECONDS`)."""
     sql, params = "", []
     if substantial:
-        # Hosted Cursor sessions (ADR 0283), OpenCode's conversations and Grok sessions with one (ADR 0464) are
+        # Hosted Cursor sessions (ADR 0283), OpenCode's conversations and Grok sessions with one (ADR 0467) are
         # never brief empty MCP probes.
         sql += (" AND (EXISTS (SELECT 1 FROM agent_calls c WHERE c.session_id = s.id)"
                 " OR s.agent_name IS NOT NULL OR s.hosted_id IS NOT NULL OR s.served_by IS NOT NULL"
@@ -574,7 +574,7 @@ def page_sessions(limit: int = 50, before: str | None = None, *, client: str | N
     limit = max(1, min(limit, 500))
     # MCP bridges of hosted Cursor sessions are not History rows of their own (ADR 0283).
     bridge = " AND (s.hosted_run IS NULL OR s.hosted_id IS NOT NULL)"
-    # Nor is an OpenCode server whose conversations have rows and that called nothing (ADR 0464).
+    # Nor is an OpenCode server whose conversations have rows and that called nothing (ADR 0467).
     bridge += (" AND (s.ended_at IS NULL OR NOT EXISTS (SELECT 1 FROM agent_sessions o WHERE o.served_by = s.id)"
                " OR EXISTS (SELECT 1 FROM agent_calls c WHERE c.session_id = s.id))")
     with connection() as conn:

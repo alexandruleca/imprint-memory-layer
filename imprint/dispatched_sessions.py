@@ -1,5 +1,5 @@
 """The conversation of a Dispatched Grok or OpenCode run, kept when the run
-ends (ADR 0464).
+ends (ADR 0467).
 
 Such a run's client keeps its database in the run's own temp folder, which
 goes with the run (ADRs 0324, 0455, 0463). :func:`keep` exports the

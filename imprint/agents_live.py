@@ -15,7 +15,7 @@ Transcripts are found by the path the client's SessionStart or Stop hook
 recorded, else by Claude Code's layout (folder and conversation id), else,
 for Codex, by matching the folder and start time to a rollout, and for
 Cursor to a transcript in its folder's ``agent-transcripts`` (ADR 0262).
-Grok's and OpenCode's come from their databases (``live_stores``, ADR 0464).
+Grok's and OpenCode's come from their databases (``live_stores``, ADR 0467).
 A finished session matches only evidence from its own lifespan. They are
 read only when Live is asked for, and only the bytes added since the last
 read.

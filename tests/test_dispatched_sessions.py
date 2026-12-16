@@ -1,4 +1,4 @@
-"""What a Dispatched Grok or OpenCode run said outlives its temp folder (ADR 0464)."""
+"""What a Dispatched Grok or OpenCode run said outlives its temp folder (ADR 0467)."""
 import os
 import shutil
 import tempfile

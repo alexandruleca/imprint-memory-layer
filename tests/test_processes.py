@@ -31,7 +31,7 @@ class ProcessTests(unittest.TestCase):
             self.assertFalse(is_alive(pid))
 
     def test_ancestors_are_the_processes_above_the_nearest_first(self):
-        """Grok's lease names the worker above Istaryo's server (ADR 0464)."""
+        """Grok's lease names the worker above Istaryo's server (ADR 0467)."""
         ask = 'import json, sys; sys.path.insert(0, sys.argv[1]); from imprint.processes import ancestors; print(json.dumps(ancestors()))'
         relay = 'import subprocess, sys; print(subprocess.run([sys.executable, *sys.argv[1:]], capture_output=True, text=True, check=True).stdout)'
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
