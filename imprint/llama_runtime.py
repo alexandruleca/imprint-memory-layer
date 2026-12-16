@@ -10,6 +10,11 @@ is no discrete one: their memory is the system's and says nothing about
 speed. They can still be named, for an integrated GPU faster than an
 external card (ADR 0125).
 
+``GGML_VK_VISIBLE_DEVICES`` hides GPUs from every program that runs llama.cpp.
+People set it for another one, such as Ollama, and its index names a different
+GPU, or none, once an external GPU is unplugged. Importing this module drops
+it from the process, before llama.cpp reads it (ADR 0460).
+
 Device facts come from ggml's device registry, which the binding loads but
 does not wrap. The list here holds the discrete GPUs in registry order, then
 the integrated ones. llama.cpp's own list leaves out integrated GPUs when a
@@ -35,11 +40,15 @@ import contextlib
 import ctypes
 import io
 import json
+import os
 import sys
 import threading
 import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
+
+# llama.cpp reads it once, when it first lists devices. cmd/setup.go drops it too.
+os.environ.pop("GGML_VK_VISIBLE_DEVICES", None)
 
 # enum ggml_backend_dev_type
 _GPU, _IGPU = 1, 2
@@ -104,6 +113,13 @@ def cpu_profile() -> bool:
         return False
 
 
+def gpu_build() -> bool:
+    """Whether the installed llama.cpp is a GPU build, with or without a GPU
+    it can use: the build ships its GPU backend as a library of its own."""
+    import llama_cpp
+    return any((Path(llama_cpp.__file__).parent / "lib").glob("*ggml-vulkan*"))
+
+
 def why_cpu(setting: str, available: list[Gpu], cpu_build: str) -> str:
     """Why ``choose(setting, available)`` chose no GPU, for Settings and doctor.
     An index can outlive its GPU: unplugging an external GPU renumbers the
@@ -113,6 +129,8 @@ def why_cpu(setting: str, available: list[Gpu], cpu_build: str) -> str:
     if available:
         listed = ", ".join(str(gpu.index) for gpu in available)
         return f"model.gpu_device {setting} names none of the GPUs llama.cpp lists ({listed})"
+    if not gpu_build():
+        return "llama.cpp's CPU build is installed, because setup found no GPU it can use (istaryo setup checks again)"
     return "llama.cpp found no GPU it can use"
 
 

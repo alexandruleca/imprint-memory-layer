@@ -8,7 +8,9 @@ description: Embeddings and the local LLM load whole onto one GPU, the one model
 - Amends:
   - [ADR 0045](0045-setting-choices-and-gpu-auto-select.md) — `model.gpu_device` indexes the GPUs llama.cpp offloads to, and `auto` is the discrete GPU with the most memory
   - [ADR 0049](0049-llama-gpu-offload-through-vulkan-wheels.md) — a model no longer splits across GPUs
-- Amended by: [ADR 0125](0125-integrated-gpus-can-be-chosen-beside-a-discrete-one.md) — which GPUs `model.gpu_device` can name, and how a model is put on the chosen GPU
+- Amended by:
+  - [ADR 0125](0125-integrated-gpus-can-be-chosen-beside-a-discrete-one.md) — which GPUs `model.gpu_device` can name, and how a model is put on the chosen GPU
+  - [ADR 0460](0460-istaryo-ignores-the-vulkan-device-variable-set-for-other-programs.md) — `GGML_VK_VISIBLE_DEVICES` is dropped, not only unused
 - Related: [ADR 0086](0086-embeddings-run-on-llama-cpp-without-cuda.md)
 
 ## Context

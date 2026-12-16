@@ -3,6 +3,8 @@ import ctypes
 import gc
 import inspect
 import io
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -50,7 +52,8 @@ class WhyCpuTests(unittest.TestCase):
         with patch.object(llama_runtime, 'cpu_profile', return_value=False):
             self.assertEqual(llama_runtime.why_cpu('1', [Gpu(0, 'AMD Radeon(TM) 8060S Graphics', 98304, True)], 'cpu build'),
                              'model.gpu_device 1 names none of the GPUs llama.cpp lists (0)')
-            self.assertEqual(llama_runtime.why_cpu('auto', [], 'cpu build'), 'llama.cpp found no GPU it can use')
+            with patch.object(llama_runtime, 'gpu_build', return_value=True):
+                self.assertEqual(llama_runtime.why_cpu('auto', [], 'cpu build'), 'llama.cpp found no GPU it can use')
         with patch.object(llama_runtime, 'cpu_profile', return_value=True):
             self.assertEqual(llama_runtime.why_cpu('auto', [], 'cpu build'), 'cpu build')
 
@@ -78,6 +81,46 @@ class WhyCpuTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(detail, 'CPU: model.gpu_device 1 names none of the GPUs llama.cpp lists (0)')
         self.assertIn('model.gpu_device auto', action)
+
+
+@unittest.skipIf(mlx_runtime.enabled(), "The Apple Silicon runtime uses MLX")
+class GpuBuildTests(unittest.TestCase):
+    """Setup puts the CPU build in when its check finds no GPU; the reason then
+    is the installed build, not what llama.cpp finds now (2026-12-16)."""
+
+    def test_the_gpu_build_is_told_by_its_vulkan_library(self):
+        for names, expected in ((['ggml-cpu.dll', 'ggml-vulkan.dll'], True), (['libggml-cpu.so', 'libggml-vulkan.so'], True),
+                                (['ggml-cpu.dll', 'ggml-base.dll'], False)):
+            with tempfile.TemporaryDirectory() as package:
+                (Path(package) / 'lib').mkdir()
+                for name in names:
+                    (Path(package) / 'lib' / name).touch()
+                with patch.object(llama_cpp, '__file__', str(Path(package) / '__init__.py')):
+                    self.assertEqual(llama_runtime.gpu_build(), expected, names)
+
+    def test_doctor_tells_a_missing_gpu_build_from_one_that_found_no_gpu(self):
+        from imprint import doctor
+        for gpu_build, reason in ((False, "llama.cpp's CPU build is installed, because setup found no GPU it can use "
+                                          "(istaryo setup checks again)"),
+                                  (True, 'llama.cpp found no GPU it can use')):
+            for device, ok in (('auto', True), ('gpu', False)):
+                with patch.object(llama_runtime, 'gpus', return_value=[]), \
+                        patch.object(llama_runtime, 'cpu_profile', return_value=False), \
+                        patch.object(llama_runtime, 'gpu_build', return_value=gpu_build), \
+                        patch.object(config, 'GPU_DEVICE', '0'), patch.object(config, 'DEVICE', device):
+                    _, passed, detail, action = doctor._embedding_device_check()
+                self.assertEqual((passed, detail), (ok, 'CPU: ' + reason))
+                self.assertEqual('tries the GPU build again' in action, not ok and not gpu_build)
+
+
+class VisibleDevicesTests(unittest.TestCase):
+    def test_a_variable_set_for_another_program_does_not_hide_the_gpu(self):
+        # In a fresh process, as llama.cpp reads it once, before it lists devices.
+        found = subprocess.run(
+            [sys.executable, '-c', 'import os, imprint.llama_runtime; print(os.environ.get("GGML_VK_VISIBLE_DEVICES"))'],
+            env={**os.environ, 'GGML_VK_VISIBLE_DEVICES': '1'}, cwd=Path(__file__).parents[1],
+            capture_output=True, text=True, encoding='utf-8', check=True)
+        self.assertEqual(found.stdout.strip(), 'None')
 
 
 class CpuProfileTests(unittest.TestCase):
