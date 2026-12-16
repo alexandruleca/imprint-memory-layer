@@ -106,9 +106,17 @@ hidden='.ssh
 .local/share/opencode
 .local/share/keyrings
 .password-store'
+# The Windows drives a WSL distribution mounts, one per line.
+drives=$(while IFS=' ' read -r source target kind rest; do
+	case $source in [A-Za-z]:*) ;; *) continue ;; esac
+	case $kind in 9p | drvfs | virtiofs) printf '%b\n' "$(printf %s "$target" | sed 's/\\/\\0/g')" ;; esac
+done </proc/mounts)
+within() { for folder in $2; do case $1/ in "$folder"/*) return 0 ;; esac; done; return 1; }
 for name in $hidden; do
 	case "$lines$shown$lines" in *"$lines$name$lines"*) continue ;; esac
 	path=$(readlink -f -- "$home/$name") || continue
+	# A link to the Windows home: the whole drive is hidden below.
+	! within "$path" "$drives" || continue
 	case "$cwd/ $tmp/" in "$path"/* | *" $path"/*) continue ;; esac
 	if [ -d "$path" ]; then
 		set -- --tmpfs "$path" "$@"
@@ -122,11 +130,7 @@ done
 set -- --ro-bind-try /mnt/wsl/resolv.conf /mnt/wsl/resolv.conf "$@"
 [ ! -d /mnt/wsl ] || set -- --tmpfs /mnt/wsl "$@"
 [ ! -d /mnt/wslg ] || set -- --tmpfs /mnt/wslg "$@"
-while IFS=' ' read -r source target kind rest; do
-	case $source in [A-Za-z]:*) ;; *) continue ;; esac
-	case $kind in 9p | drvfs | virtiofs) set -- --tmpfs "$(printf '%b' "$(printf %s "$target" | sed 's/\\/\\0/g')")" "$@" ;; esac
-done </proc/mounts
-IFS=$lines
+for drive in $drives; do set -- --tmpfs "$drive" "$@"; done
 
 # /run holds sockets that run commands for whoever reaches them: Docker, the person's systemd and D-Bus, WSL.
 set -- --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run \

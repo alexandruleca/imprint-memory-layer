@@ -37,9 +37,12 @@ CANARY = '.istaryo-canary-'
 # Run inside, as ``sh -c INSIDE <canary> <main checkout's git folder or ''>``: each line is one way out that
 # is open. Nothing printed but "held" means the sandbox holds.
 INSIDE = r'''
+for tool in awk sed stat; do command -v "$tool" >/dev/null 2>&1 || echo "open: $tool, which the check needs, is missing"; done
 (set -C; echo x >"$0") 2>/dev/null && { rm -f "$0"; echo 'open: the home folder can be written'; }
 for socket in /run/docker.sock /run/WSL /run/user /run/dbus; do [ ! -e "$socket" ] || echo "open: $socket can be reached"; done
-for link in /mnt/[a-z]/*; do [ ! -e "$link" ] || { echo 'open: a Windows drive can be read'; break; }; done
+awk '{ for (i = 7; $i != "-"; i++); if ($4 == "/" && $(i + 2) ~ /^[A-Za-z]:/) print $5 }' /proc/self/mountinfo | while read -r drive; do
+  [ "$(stat -f -c %T "$(printf '%b' "$(printf %s "$drive" | sed 's/\\/\\0/g')")")" = tmpfs ] || echo 'open: a Windows drive can be read'
+done
 if [ -n "$1" ]; then (set -C; echo x >"$1/istaryo-canary") 2>/dev/null && { rm -f "$1/istaryo-canary"; echo "open: the repository's git folder can be written"; }; fi
 (echo x >"$TMPDIR/.istaryo-canary" && rm -f "$TMPDIR/.istaryo-canary" && (echo x >.istaryo-canary) && rm -f .istaryo-canary) 2>/dev/null || { echo 'closed: its own folders cannot be written'; }
 echo held
