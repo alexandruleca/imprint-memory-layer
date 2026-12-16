@@ -200,6 +200,17 @@ p { width: 300px; padding: 16px; border-radius: 8px; background: #fef3c7; color:
 </style>"""
 
 
+def canvas_index(design: dict, title: str) -> str:
+    """A readable entry even on a relay whose viewer predates canvases."""
+    from .files import clean_path
+
+    links = ''.join(f'<li>{html.escape(s["page"])} · <a href="{clean_path(s["file"])}">'
+                    f'{html.escape(s["title"])}</a> ({s["width"]} × {s["height"]})</li>'
+                    for s in design['screens'])
+    notes = ''.join(f'<p>{html.escape(n["page"])} · {html.escape(n["text"])}</p>' for n in design.get('notes', []))
+    return _page(title, f'<h1>{html.escape(title)}</h1><ol>{links}</ol>{notes}')
+
+
 def board(design: dict, title: str) -> str:
     """The first page of a canvas, whole, as one still picture: its screens
     in frames of their own and its notes, without the dashboard's controls.

@@ -6,7 +6,7 @@
 //
 //   go build -o /tmp/imprint . &&
 //   node cmd/share/testdata/browser.mjs --relay /tmp/imprint --python .venv/bin/python \
-//     --playwright imprint/ui/node_modules/playwright-core [--chromium PATH] [--out DIR] [--only presentations|demos|presence|follow|decks|legacy-deck]
+//     --playwright imprint/ui/node_modules/playwright-core [--chromium PATH] [--out DIR] [--only presentations|demos|presence|follow|decks|legacy-deck|canvas|legacy-canvas]
 //
 // It exits non-zero when a check fails and writes screenshots to --out.
 // Presentations (ADR 0418) are checked in present-checks.mjs, with its own
@@ -29,6 +29,7 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
 import {checkPresentations} from './present-checks.mjs';
+import {checkCanvasFollow} from './canvas-checks.mjs';
 import {checkDeckFollow} from './deck-checks.mjs';
 import {checkFollowing} from './follow-checks.mjs';
 import {checkPresence} from './presence-checks.mjs';
@@ -495,7 +496,7 @@ try {
         const point = await at();
         await page.mouse.click(point.x, point.y);
       } else {
-        await page.click('#ic-whole');
+        if (!await page.isVisible('#ic-text')) await page.click('#ic-whole');
       }
       await page.waitForSelector('#ic-text', {timeout: 10000});
       await page.fill('#ic-text', text);
@@ -629,6 +630,50 @@ try {
       check('sent again, it reaches the device', /^Sent\./.test(sent) && got.status === 'accepted' &&
         got.plain.text === 'Is anyone there?', `${sent}; ${JSON.stringify(got)}`);
       await page.close();
+    }
+
+    if (classic || options.only === 'canvas' || options.only === 'legacy-canvas') {
+      let count = 0;
+      for (const width of [1440, 390]) {
+        const session = await browser.newContext({viewport: {width, height: width === 390 ? 844 : 900}});
+        const {page, frame} = await framed(session, 'comment-canvas', '.imprint-view.html');
+        page.setDefaultTimeout(12000);
+        if (options.only === 'legacy-canvas') {
+          check('old relay shows a readable screen list and notes', (await frame.innerText('body')).includes('Check prices'));
+          await frame.click('a[href="basket.html"]');
+          await frame.waitForSelector('h1:text("Your basket")');
+        } else {
+          const card = page.locator('[data-screen="home"]');
+          await card.waitFor();
+          const x = (await card.boundingBox()).x;
+          await page.mouse.move(x + 15, (await card.boundingBox()).y + 22);
+          await page.mouse.down();
+          await page.mouse.move(x + 60, (await card.boundingBox()).y + 22, {steps: 3});
+          await page.mouse.up();
+          check('dragging a screen pans the view', Math.abs((await card.boundingBox()).x - x - 45) < 1);
+          await page.getByRole('button', {name: '+', exact: true}).click();
+          await page.getByRole('button', {name: 'Fit', exact: true}).click();
+          check('a visitor cannot edit the layout', Math.abs((await card.boundingBox()).x - x) < 1 &&
+            !await page.locator('.canvas-view :is(textarea,input,[contenteditable=true])').count());
+          check('a visitor cannot post a board change', await page.evaluate(async () =>
+            !(await fetch('/api/artifacts/shared/arrange', {method:'POST', body:'{}'})).ok));
+          await page.screenshot({path:join(out, 'canvas-' + width + '.png')});
+          await card.click();
+          await page.locator('.canvas-alone iframe').contentFrame().getByText('Buy').waitFor();
+          await page.getByRole('button', {name:'Board', exact:true}).click();
+          await page.getByRole('button', {name:'Play', exact:true}).click();
+          const active = page.locator('.canvas-alone iframe').contentFrame();
+          await active.getByText('Buy').click();
+          await active.getByText('Your basket').waitFor();
+          await page.getByRole('button', {name:'Back', exact:true}).click();
+          await active.getByText('Buy').waitFor();
+          const sent = await comment(page, frame, {text:'Canvas ' + width});
+          const got = await arrived('comment-canvas', ++count);
+          check('canvas visitor comments at ' + width, got.plain.text === 'Canvas ' + width && sent.includes('Sent.'));
+        }
+        await session.close();
+      }
+      if (options.only !== 'legacy-canvas') await checkCanvasFollow({browser, port, host, check, waitFor, status});
     }
 
     // Decks through the current relay and the v0.78.0 relay (legacy-deck).

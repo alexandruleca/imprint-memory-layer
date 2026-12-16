@@ -148,6 +148,7 @@ export type CommentedParts = {
   frame: RefObject<HTMLIFrameElement | null>; onLoad: () => void; marker: string | null; overlay: ReactNode;
   presenter: ReactNode;
   presentSlide?: (id: string, title: string) => void;
+  canvas: import("./canvas-pins").CanvasTools;
   comment: {
     /** Comment mode takes spots; a Demo's player has none (ADR 0419). */
     can: boolean; on: boolean; disabled: boolean; title?: string; toggle: () => void;
@@ -197,8 +198,8 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<ArtifactComment | null>(null);
   const viewable = !!shown.view;
-  // A Demo's player has no pin tool (ADR 0419), nor does a canvas's board: their Comments are on the whole Artifact.
-  const pinnable = shown.kind !== "demo" && shown.kind !== "canvas";
+  const pinnable = shown.kind !== "demo";
+  const [canvasFocus, focusCanvas] = useState<DrawnPin | null>(null);
 
   // Numbered in the order they were made, as their pins show.
   const labels = useMemo(() => new Map(comments.map((comment, index) => [comment.id, index + 1])), [comments]);
@@ -261,6 +262,11 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
     focusing.current = null;
   }, [answer, shown.entry, post]);
   const show = (id: string) => {
+    if (shown.kind === "canvas") {
+      const pin = drawn.find((entry) => entry.id === id);
+      if (pin) focusCanvas({ ...pin });
+      return;
+    }
     focusing.current = id;
     ask();
   };
@@ -414,7 +420,7 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
           {listed.map((comment) => (
             <CommentItem key={comment.id} comment={comment} label={labels.get(comment.id) ?? 0} shown={shown} now={now} busy={busy}
               missing={missing.includes(comment.id)} selected={selected === comment.id}
-              visitors={!(presentation.recording || presentable) || comment.state !== "open" || !comment.here ? null
+              visitors={shown.kind === "canvas" || !(presentation.recording || presentable) || comment.state !== "open" || !comment.here ? null
                 : presentation.hidden.includes(comment.id) ? "hidden" : "shown"}
               onVisitors={() => presentation.toggleHidden(comment.id)}
               onShow={() => { setSelected(comment.id); show(comment.id); }}
@@ -434,6 +440,12 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
             showing={presentation.phase === "live" && !presentation.away} canAsk={presentation.canLocate} locate={presentation.locate} />
         ),
         presentSlide: presentation.presentSlide,
+        canvas: {
+          pins: drawn, commenting, focus: canvasFocus, present: presentation.presentCanvas,
+          take: (pin) => { if (commenting) { setCommenting(false); setDraft({ pin }); onReveal?.(); } },
+          open: (id) => { if (labels.has(id)) { setSelected(id); onReveal?.(); } },
+          cancel: () => setCommenting(false),
+        },
         presenter: (
           <PresenterBar version={shown.number}
             presentation={{ ...presentation, pick: (shape) => { setCommenting(false); presentation.pick(shape); } }} />

@@ -160,6 +160,10 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
   }, []);
 
   function toFrame(payload: Parameters<typeof toBridge>[0]) {
+    if (shown.kind === "canvas" && payload.type === "snapshot") {
+      session.current?.takeSnapshot([]);
+      return;
+    }
     // The frame's origin is opaque, so no target origin names it.
     frame.current?.contentWindow?.postMessage(toBridge(payload), "*");
   }
@@ -286,13 +290,13 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
       return;
     }
     // Every batch posted is kept for a Demo, beside the presented Version's files, which the Demo carries.
-    const recording = new DemoRecording(shown.size);
+    const recording = shown.kind === "canvas" ? null : new DemoRecording(shown.size);
     recorder.current = recording;
-    setUsage(recording.usage());
+    setUsage(recording?.usage() ?? null);
     const created = new PresentSession({
       name: person, version: shown.id, entry: shown.entry, origin,
       send: (batch) => {
-        keep(recording, batch);
+        if (recording) keep(recording, batch);
         return postPresentFrames(artifact.id, asked.link, batch, workspace);
       },
       askSnapshot: () => toFrame({ type: "snapshot" }),
@@ -500,8 +504,8 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     }))
     : []), [phase, comments, hidden, labels, name]);
   useEffect(() => {
-    if (phase === "live") session.current?.showComments(shownComments);
-  }, [phase, shownComments]);
+    if (phase === "live" && shown.kind !== "canvas") session.current?.showComments(shownComments);
+  }, [phase, shownComments, shown.kind]);
 
   /** Opens a page of the Version in the frame under the presented folder, as the Version's own links do. */
   function openPage(target: string) {
@@ -568,6 +572,8 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
   const recording = phase === "live" || phase === "stopping";
   return {
     phase, name, visitors, tool, draft, annotations, chapter, notice, hidden, page, away, confirmed, probe, usage, unsaved, saved,
+    canvas: shown.kind === "canvas",
+    presentCanvas: phase === "live" && shown.kind === "canvas" ? (view: import("@/lib/present-protocol").CanvasView) => session.current?.showCanvas(view) : undefined,
     /** Who is at the Presentation (ADR 0425): the store the layer above the frame and the Visitors list read. */
     presence, files, goTo, asking, askEveryone,
     /** Whether the page in the frame is the page shown and answered the latest ask: visitors' spots go only there. */
@@ -818,7 +824,7 @@ export function PresenterBar({ presentation, version }: { presentation: Presenta
         {usage && phase !== "starting" && <DemoMeter usage={usage} />}
         {!onEntry && !away && <span className="truncate text-xs text-muted-foreground" aria-label="Page">{page}</span>}
         <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
-        {SHAPES.map(({ shape, label, icon: Icon }) => (
+        {!presentation.canvas && SHAPES.map(({ shape, label, icon: Icon }) => (
           <Button key={shape} size="sm" variant={tool === shape ? "default" : "outline"} aria-pressed={tool === shape}
             disabled={phase !== "live" || away} onClick={() => { setChaptering(false); presentation.pick(shape); }}>
             <Icon /> {label}

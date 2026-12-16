@@ -36,7 +36,7 @@
   const BATCH_SEALED = 64 * 1024 * 1024;
   const BATCH_PLAIN = 256 * 1024 * 1024;
   const KINDS = new Set(['meta', 'rr', 'where', 'annotation', 'chapter', 'comment', 'end',
-    'presence', 'pointers', 'ping', 'follow', 'place', 'pointer']);
+    'presence', 'pointers', 'ping', 'follow', 'place', 'pointer', 'canvas']);
 
   const utf8 = new TextEncoder();
 
@@ -254,6 +254,15 @@
         const page = text(event.page, PAGE_CHARS);
         if (page !== null) meta.page = page;
         return meta;
+      }
+      case 'canvas': {
+        const view = event.view;
+        const id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value);
+        if (!view || !id(view.page) || (view.screen !== null && !id(view.screen))) return null;
+        const {page, screen, x, y, width, height} = view;
+        if (![x, y, width, height].every(v => Number.isFinite(v) && Math.abs(v) <= 100000000)) return null;
+        if (!screen && (width <= 0 || height <= 0)) return null;
+        return {k: 'canvas', view: {page, screen, x, y, width, height}};
       }
       case 'rr': {
         const e = event.e;

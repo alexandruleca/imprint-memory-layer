@@ -228,6 +228,8 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None,
     if opened and presented:
         # Every page the person opens while presenting: Annotations take their spots from the pin tool.
         data = with_present_tool(with_pin_tool(data, found['kind'] if entry else 'page'))
+    elif opened and not entry and found['kind'] == canvas.KIND and 'pin' in asked:
+        data = with_pin_tool(data, 'page')
     elif opened and entry and 'pin' in asked and not board:
         data = with_pin_tool(data, found['kind'])
     if media.startswith('text/') or media in ('application/javascript', 'application/json', 'image/svg+xml'):
