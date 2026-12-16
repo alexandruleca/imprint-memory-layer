@@ -156,7 +156,7 @@ def pin_session(payload):
         os.environ['IMPRINT_WORKSPACE'] = policy.resolve(_cwd(payload), session=True)['workspace']
 
 
-def learn_later(transcript, *options):
+def learn_later(transcript, *options, **variables):
     """Start the conversation's learner and return without waiting (ADR 0077).
 
     The learner is detached on purpose: it may wait behind other jobs for the
@@ -167,13 +167,14 @@ def learn_later(transcript, *options):
 
     It loads no code from the folder it starts in: in a session's folder that
     holds another version of Istaryo, that version learned, against this one's
-    data (ADR 0450)."""
+    data (ADR 0450). ``variables`` are set in its environment, for a caller
+    that is not the session's own hook (ADR 0464)."""
     project = Path(__file__).resolve().parent.parent
     detach = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
               if os.name == 'nt' else {'start_new_session': True})
     env = {key: value for key, value in os.environ.items() if key != 'IMPRINT_DISPATCH_RUN'}
     subprocess.Popen([sys.executable, '-P', '-m', 'imprint.session_learn', *options, transcript], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**env, 'PYTHONPATH': str(project)},
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**env, **variables, 'PYTHONPATH': str(project)},
                      cwd=project, **detach)
 
 

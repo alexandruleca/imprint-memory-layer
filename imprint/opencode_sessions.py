@@ -82,6 +82,12 @@ def databases(store: str | os.PathLike | None = None) -> list[Path]:
     return sorted(found)
 
 
+def dispatched_id(conversation: str) -> str:
+    """OpenCode's own id of a Dispatched run's session, as its runner names it
+    (``dispatch/opencode.py``); one that is OpenCode's already stays."""
+    return conversation if conversation.startswith('ses_') else 'ses_' + conversation.replace('-', '')
+
+
 def export_root() -> Path:
     from .config import get_data_dir
     return get_data_dir() / 'opencode_sessions'

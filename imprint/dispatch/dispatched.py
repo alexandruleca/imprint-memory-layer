@@ -807,6 +807,16 @@ def _remove_client_dir(run_id: str) -> None:
     shutil.rmtree(client_dir_path(run_id), ignore_errors=True)  # a file still open on Windows stays: harmless
 
 
+def _keep_conversation(run: dict) -> None:
+    """What a client wrote to the run's temp folder is learned and shown after it too (ADR 0464)."""
+    try:
+        from .. import dispatched_sessions
+        dispatched_sessions.keep(run)
+    except Exception as error:  # its conversation must not keep the run from being recorded
+        print(f"[imprint] dispatcher could not keep the conversation of run {run.get('id')}: {type(error).__name__}: {error}",
+              file=sys.stderr, flush=True)
+
+
 def _remove_temp(run: dict) -> None:
     """The run's temp folder goes with it (ADR 0324); what cannot go now, Upkeep sweeps later."""
     try:
@@ -1896,6 +1906,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         return run  # Already recorded, by whoever saw it end first.
     workspace, task = run['workspace'], run['task']
     _remove_client_dir(run_id)  # the client has ended, or never started
+    _keep_conversation(run)
     _remove_temp(run)
     _tell_moved_refs(run)
     stop_reason = run.get('stop_reason')
