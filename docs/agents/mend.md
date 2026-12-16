@@ -16,6 +16,6 @@ A mending is a Dispatched session of the Mend role that diagnoses why the flow s
 - **Mend this task**, on a Task card's menu and at the top of its drawer, asks for a mending of that Task on this device now, with or without a symptom ([ADR 0314](../adr/0314-the-person-asks-for-a-mending-of-a-task-on-this-device.md)).
   A toast says it started, or why it did not, such as another mending already running or a daily limit reached.
   Features and Cancelled Tasks do not offer it.
-- Each ended day with entries leaves one **Mend digest** in Needs you: the day's mendings, its repairs and decisions, done or refused, how many Tasks it left with you, its first entries and the Tasks Mend filed.
-  **Open the Mend log** opens this tab; dismissing the digest reads it.
+- Each ended day with entries leaves one **Mend digest** in Needs you: the day's mendings, its repairs and decisions, done or refused, how many Tasks it left with you, each decision it made for you, its other first entries and the Tasks Mend filed.
+  **See or change its decisions** opens what Mend settled in [Needs you](needs-you.md), and **Open the Mend log** opens this tab; dismissing the digest reads it.
 - The simple dashboard has no Mend tab: the digest in Needs you lists the day's entries, and **Mend this task** is on its cards too.

@@ -14,6 +14,7 @@ See [branches, base merges and worktrees](worktrees.md) for how a session starts
 
 With Mend on, a due symptom starts a [mending](../tasks.md#mending) before other Dispatched session starts in the pass, except right after a mending whose claim did not reach a paired device ([ADR 0452](../adr/0452-after-a-claim-hold-the-other-kinds-of-start-go-first.md)).
 With **Decides for you** on as well, a mending may settle what waits for you but does not need you ([Deciding for you](../tasks.md#deciding-for-you), [ADR 0491](../adr/0491-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md)), and what has waited a while starts one, after the due symptoms ([ADR 0494](../adr/0494-what-waits-for-the-person-wakes-mend-in-batches.md)).
+Needs you lists each decision, and you can change it there ([ADR 0497](../adr/0497-needs-you-says-why-an-entry-needs-the-person-and-lists-what-mend-settled.md)).
 A mending never changes a repository itself.
 A Task that needs work it sends to a Work session, which the device that ran the mending starts even while its Work role is off; no other Task is worked there ([ADR 0496](../adr/0496-mend-sends-a-task-that-needs-work-to-a-work-session.md)).
 When `dispatch.failure_limit` sessions fail in a row, those sessions stop too, until you switch Mend or another role off and on.

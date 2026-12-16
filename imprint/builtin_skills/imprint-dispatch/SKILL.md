@@ -94,7 +94,7 @@ Your prompt says whether the person lets you decide for them. When it does, sett
 
 1. **Read before you decide.** Find what the Task, the person's comments, the repository and earlier decisions say. The reason names that evidence.
 2. **Leave with the person** what needs them, whatever form it takes, a comment or a plain block included: security, deleting or overwriting data, spending, something only they have or can do, a choice of taste, a merge into a default branch, a release, and anything they said to stop or hold. Say in your diagnosis what they must do.
-3. **Decide on one thing at a time**, and stop once the Task can move. Istaryo settles one Task for the same reason at most twice, then leaves it with the person.
+3. **Decide on one thing at a time**, and stop once the Task can move. Istaryo settles one Task for the same reason at most twice, and never again once the person changed such a decision; then it stays with them.
 4. **When Istaryo refuses**, do not try another decision to the same end: put the refusal in your diagnosis.
 
 ### When things wait for the person
