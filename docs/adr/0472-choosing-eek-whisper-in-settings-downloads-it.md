@@ -1,5 +1,5 @@
 ---
-title: ADR 0468 — Choosing Eek Whisper in Settings downloads it
+title: ADR 0472 — Choosing Eek Whisper in Settings downloads it
 description: Eek Whisper is a choice for Echo and for recordings in both dashboards, and choosing it starts the download instead of asking for a command first.
 ---
 

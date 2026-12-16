@@ -358,7 +358,7 @@ def _tool_state(tool: str) -> Callable[[], tuple[Choice, ...]]:
 
 
 def _speech_models(key: str, *others: Choice, until: str) -> Callable[[], tuple[Choice, ...]]:
-    """The other models, then Eek Whisper, which choosing downloads (ADR 0468).
+    """The other models, then Eek Whisper, which choosing downloads (ADR 0472).
     Once chosen it says how far the download is or why it failed, and
     ``until`` says what happens meanwhile."""
     def options() -> tuple[Choice, ...]:
@@ -1286,7 +1286,7 @@ def cli_set(key: str, value: str, until_tasks: str = '', until_commits: str = ''
 def _install_tool(key: str, value: Any) -> None:
     """Turning on an optional tool installs it now (ADR 0121); a failure is
     the setting's effect, which _print_effect reports. Choosing Eek Whisper
-    downloads it the same way (ADR 0468)."""
+    downloads it the same way (ADR 0472)."""
     from . import dictation
     if key in dictation.SETTINGS and value == dictation.BACKEND and not dictation.installed():
         print("  Downloading Eek Whisper…", flush=True)

@@ -36,7 +36,7 @@ and decoded PCM are never copied into that model cache.
 
 **Eek Whisper Turbo (trial)** adds a fourth choice for Romanian, English and speech mixing the two.
 It requires [access to the model](https://huggingface.co/eek/whisper-turbo-ro-en) and a Hugging Face login or read token.
-Choosing it in Settings downloads about 787 MiB and verifies all five files; the choice shows how far that is, or why it failed ([ADR 0468](adr/0468-choosing-eek-whisper-in-settings-downloads-it.md)).
+Choosing it in Settings downloads about 787 MiB and verifies all five files; the choice shows how far that is, or why it failed ([ADR 0472](adr/0472-choosing-eek-whisper-in-settings-downloads-it.md)).
 In the simple dashboard it is **Recordings → Transcription quality → Romanian and English**.
 If you already [installed it for Echo](live-voice.md#try-romanian-and-english-speech-recognition), both use that copy.
 Istaryo removes the model's temporary speaker labels before building transcripts and timing individual words for recordings.

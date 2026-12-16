@@ -91,7 +91,7 @@ After normal Echo setup, you can try [Eek Whisper Turbo](https://huggingface.co/
 
 Choosing it downloads and verifies about 787 MiB, unless recordings already use the model.
 The choice shows how far the download is, or why it failed.
-Echo hears with LFM until the files are there ([ADR 0468](adr/0468-choosing-eek-whisper-in-settings-downloads-it.md)).
+Echo hears with LFM until the files are there ([ADR 0472](adr/0472-choosing-eek-whisper-in-settings-downloads-it.md)).
 A new token tries a refused download again.
 
 In a terminal, `istaryo config set voice.stt_backend whisper-turbo-ro-en` chooses and downloads it too.

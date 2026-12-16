@@ -11,7 +11,7 @@ description: Echo questions and audio transcription can use the same local Whisp
   - [ADR 0096](0096-cpu-whisper-runtime-for-audio-imports.md) — a gated model in a pinned subfolder is an explicit choice
 - Amended by:
   - [ADR 0462](0462-dictation-writes-at-the-cursor.md) — continuous dictation and explicit installation in the dashboard
-  - [ADR 0468](0468-choosing-eek-whisper-in-settings-downloads-it.md) — choosing the model in Settings downloads it, and LFM hears until it is there
+  - [ADR 0472](0472-choosing-eek-whisper-in-settings-downloads-it.md) — choosing the model in Settings downloads it, and LFM hears until it is there
 - Related: [ADR 0178](0178-whisper-large-v3-is-the-default-transcription-model.md) (Large v3 stays the default), [ADR 0137](0137-echo-wakes-on-hey-echo-from-a-hidden-desktop-listener.md) (the wake listener), [ADR 0400](0400-echo-can-speak-with-an-optional-cpu-model.md) (speech output)
 
 ## Context

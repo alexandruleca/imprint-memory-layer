@@ -1,7 +1,7 @@
 """Optional Romanian and English microphone recognition on the local CPU.
 
 Choosing the model in Settings downloads it in the background, and the choice
-says how far that is or why it failed (ADR 0468)."""
+says how far that is or why it failed (ADR 0472)."""
 from __future__ import annotations
 
 import argparse

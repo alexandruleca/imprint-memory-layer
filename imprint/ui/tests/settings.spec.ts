@@ -457,7 +457,7 @@ test('the Dispatcher section shows this device\'s gh calls and the GitHub budget
   await expect(budget).toContainText(/REST: 4,990 of 5,000 left, resets at/);
 });
 
-test('choosing the Romanian and English speech model shows its download until it is there (ADR 0468)', async ({ page }) => {
+test('choosing the Romanian and English speech model shows its download until it is there (ADR 0472)', async ({ page }) => {
   const lfm = { value: 'lfm', label: 'LFM (default)', detail: 'English', unavailable: '' };
   const eek = { value: 'whisper-turbo-ro-en', label: 'Eek Whisper Turbo (trial)', detail: 'Romanian and English', unavailable: '', working: false };
   const setting = { key: 'voice.stt_backend', value: 'lfm', default: 'lfm', type: 'str', source: 'default',

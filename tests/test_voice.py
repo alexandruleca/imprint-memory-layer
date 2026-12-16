@@ -602,7 +602,7 @@ class VoiceRunsToCompletionTests(unittest.TestCase):
                 self.assertIn({"id": 1, "type": "user", "text": "Ce oră este?"}, events)
                 hear.assert_called_once_with(base64.b64decode(first)[44:])
                 self.assertNotIn("audio", voice.sessions.current().turns[1].message)
-                installed.return_value = False  # chosen, still downloading: LFM hears (ADR 0468)
+                installed.return_value = False  # chosen, still downloading: LFM hears (ADR 0472)
                 ws.send_json({"type": "turn", "id": 2, "audio": second})
                 events = self.until(ws, lambda e: e["type"] in ("done", "error", "ignored"))
                 self.assertIn({"id": 2, "type": "user", "text": "What time is it?"}, events)

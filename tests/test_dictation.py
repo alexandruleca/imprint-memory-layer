@@ -41,7 +41,7 @@ class DictationTests(unittest.TestCase):
 
 
 class ChosenInSettingsTests(unittest.TestCase):
-    """Choosing the model downloads it, and the choice says how that goes (ADR 0468)."""
+    """Choosing the model downloads it, and the choice says how that goes (ADR 0472)."""
 
     def setUp(self):
         self.root = tempfile.TemporaryDirectory()
