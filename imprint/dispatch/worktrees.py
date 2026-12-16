@@ -172,6 +172,10 @@ def _fresh_base(folder: dict, base: str, target: str | None = None,
     ``refresh_error``) stays the start, since the Blockers were checked
     against it; only its source and reason are worked out."""
     path = folder['path']
+    if target is not None:
+        from .guards import is_feature_branch
+        if is_feature_branch(base):
+            return target, None, 'remote', f"{base}'s remote tip, refreshed for this run"
     if not folder.get('branch') and base == folder['commit']:
         return target or base, refresh_error, 'detached', "the folder's detached HEAD"
     checked_out = base == folder.get('branch')

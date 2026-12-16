@@ -956,7 +956,16 @@ def takeover(state: dict, folder: dict, workspace: str, *, doing: str = 'take th
     from . import git
     handoff = tasks.handoff(state['id'], workspace=workspace)
     commit = handoff.get('commit')
-    why = fetch_work(state['id'], folder, workspace, handoff) if commit else None
+    base = recorded_base(state['id'], workspace) if commit else None
+    why = None
+    if is_feature_branch(base):
+        from . import feature_work
+        try:
+            feature_work.fetch_pair(folder, base, handoff, workspace)
+        except git.GitError as error:
+            return False, {**handoff, 'fetch_error': str(error)}
+    elif commit:
+        why = fetch_work(state['id'], folder, workspace, handoff)
     if not commit or git.has_commit(folder['path'], commit):
         return True, handoff
     if wait_for_push and why != NO_UPSTREAM and push_may_follow(state):
