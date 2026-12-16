@@ -69,6 +69,8 @@ def _embedding_device_check() -> tuple[str, bool, str, str]:
         action = 'Run istaryo profile set auto to use a GPU when llama.cpp finds one.'
     elif available:
         action = 'Pick a GPU in Settings → GPU, or run istaryo config set model.gpu_device auto.'
+    elif not llama_runtime.gpu_build():
+        action = 'Update the GPU driver and run istaryo setup, which tries the GPU build again, or set model.device to auto.'
     else:
         action = 'Update the GPU driver (Vulkan on Windows and Linux) and run istaryo setup, or set model.device to auto.'
     if config.DEVICE == 'gpu':
