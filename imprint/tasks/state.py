@@ -148,7 +148,7 @@ def _blocked(state: dict, event: dict) -> dict:
 def _answered(state: dict, event: dict) -> dict:
     """The person's answer to a Question, or Imprint's assumption of its
     recommendation once its wait is over (ADR 0256), or Mend's choice of an
-    option (ADR 0490). An assumption applies only to an unanswered
+    option (ADR 0491). An assumption applies only to an unanswered
     ``decision`` Question, or an ``access`` one when Mend made it, whatever
     a device sends; the person's first answer stands, and replaces an
     assumption, which is kept beside it."""

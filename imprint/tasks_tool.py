@@ -509,7 +509,7 @@ def _who(person: dict) -> str:
     if person.get('kind') == 'user':
         return 'the user'
     if person.get('kind') == 'system':
-        return person.get('name') or 'Istaryo'  # Mend signs what it decides (ADR 0490)
+        return person.get('name') or 'Istaryo'  # Mend signs what it decides (ADR 0491)
     name = person.get('name') or 'an agent'
     client = person.get('client')
     return f'{name} ({client})' if client else name

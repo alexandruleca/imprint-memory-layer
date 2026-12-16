@@ -163,7 +163,7 @@ def _prepare(conn: sqlite3.Connection) -> None:
                 conn.execute("INSERT INTO roles SELECT workspace, 'refine', enabled, changed_at FROM refine_switches")
     conn.execute('CREATE TABLE IF NOT EXISTS land_policy (workspace TEXT PRIMARY KEY,'
                  ' pr_only INTEGER NOT NULL, handbacks INTEGER NOT NULL, handback_only INTEGER NOT NULL)')
-    # Whether Mend may decide for the person in a workspace on this device; no row is off (ADR 0490).
+    # Whether Mend may decide for the person in a workspace on this device; no row is off (ADR 0491).
     conn.execute('CREATE TABLE IF NOT EXISTS mend_policy (workspace TEXT PRIMARY KEY, decides INTEGER NOT NULL,'
                  ' changed_at REAL NOT NULL)')
     conn.execute('CREATE TABLE IF NOT EXISTS rotation (workspace TEXT NOT NULL, place TEXT NOT NULL, last TEXT NOT NULL,'
@@ -405,7 +405,7 @@ def set_roles(workspace: str, wanted, *, legacy: set[str] | None = None, review_
 
 def mend_decides(workspace: str) -> bool:
     """Whether the person lets Mend decide for them in ``workspace`` on this
-    device (ADR 0490); off until they switch it on. It is not a role: paired
+    device (ADR 0491); off until they switch it on. It is not a role: paired
     devices are not told, and it says nothing while Mend is off."""
     with closing(_connect()) as conn:
         row = conn.execute('SELECT decides FROM mend_policy WHERE workspace = ?', (workspace,)).fetchone()

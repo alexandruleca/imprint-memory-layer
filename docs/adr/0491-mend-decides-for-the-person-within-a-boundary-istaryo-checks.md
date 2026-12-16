@@ -1,5 +1,5 @@
 ---
-title: ADR 0490 — Mend decides for the person, within a boundary Istaryo checks
+title: ADR 0491 — Mend decides for the person, within a boundary Istaryo checks
 description: With the person's switch on, a running mending asks for one of seven decisions on a Task that waits for the person; Istaryo makes it as Mend with its reason, or refuses what needs the person.
 ---
 

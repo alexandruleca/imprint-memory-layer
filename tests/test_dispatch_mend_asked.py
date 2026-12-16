@@ -106,7 +106,7 @@ class AskTests(BoardCase):
     def test_no_mcp_tool_starts_a_mending(self):
         from imprint import server
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        # Both ask from inside a running mending (ADRs 0313, 0490); they start none.
+        # Both ask from inside a running mending (ADRs 0313, 0491); they start none.
         self.assertEqual(sorted(name for name in tools if 'mend' in name.lower()), ['mend_decide', 'mend_repair'])
         from imprint.dispatch import repairs
         with self.assertRaisesRegex(repairs.RepairError, 'only for a running mending'):

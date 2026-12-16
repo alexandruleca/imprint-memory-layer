@@ -6,7 +6,7 @@ it, or moved it out of Backlog, while working a Task of Generation 0. 2: a
 Dispatched session did so while working a Task of Generation 1 or 2; the
 Dispatcher leaves those to the person. The person moving or editing a Task
 makes it Generation 0 again; a Dispatched session never lowers one. Mend may
-release a Task of Generation 2, which makes it 1 (ADR 0490).
+release a Task of Generation 2, which makes it 1 (ADR 0491).
 
 A Task's Generation depends on the Generation, at that moment, of the Task
 the Dispatched session that made or moved it was started for (its first

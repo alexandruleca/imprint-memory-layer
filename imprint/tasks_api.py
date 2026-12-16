@@ -215,7 +215,7 @@ async def dispatch_switch(request: Request):
     choice, made on the Board (agents have no tool for it). ``roles`` sets
     exactly the roles on (ADR 0237); ``role_clients`` pins a client per
     session-starting role; ``mend_decides`` lets Mend decide for the person
-    (ADR 0490); ``on`` and ``refine`` are the older switches, kept as
+    (ADR 0491); ``on`` and ``refine`` are the older switches, kept as
     shortcuts. With ``roles``, ``until_tasks``, ``until_commits`` or
     ``until_date`` marks the switch temporary (a stopgap, ADR 0331).
 

@@ -7,7 +7,7 @@ description: A running mending requests one of five repairs through mend_repair;
 - Date: 2026-12-02
 - Amends: [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md) — the five checked repairs from that design are now a tool
   - [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) — mending sessions may ask for those repairs; diagnosis and comment-only claim rules stay
-- Amended by: [ADR 0490](0490-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md) — `mend_decide`, a second tool for decisions, logged with the repairs
+- Amended by: [ADR 0491](0491-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md) — `mend_decide`, a second tool for decisions, logged with the repairs
 - Related: [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md), [ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md), [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md), [the Board](../tasks.md)
 
 ## Context

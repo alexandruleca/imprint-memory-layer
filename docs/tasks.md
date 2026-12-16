@@ -294,7 +294,7 @@ These stay with you:
 Each decision is signed **Mend** on the Task, with its reason, and the Task's history keeps what it replaced.
 The Mend log and the day's digest list them.
 A paired device on an earlier release still shows an `access` Question Mend settled as waiting.
-See [ADR 0490](adr/0490-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md).
+See [ADR 0491](adr/0491-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md).
 
 #### Asking for a mending
 
@@ -439,7 +439,7 @@ istaryo tasks dispatch roles review,land     # what this device's Dispatcher doe
 istaryo tasks dispatch roles work,review --until-tasks T-99bj7  # a temporary switch: Mend asks you to switch Land back once the installed release carries T-99bj7 (ADR 0331)
 istaryo tasks dispatch on                      # shortcut: the Work and Review roles on; `off` switches every role off (ADR 0220)
 istaryo tasks dispatch refine on               # shortcut: the Refine role, Backlog refinement, on or off (ADR 0230)
-istaryo tasks dispatch mend-decides on         # with Mend on: let it settle what waits for you but does not need you; off stops it (ADR 0490)
+istaryo tasks dispatch mend-decides on         # with Mend on: let it settle what waits for you but does not need you; off stops it (ADR 0491)
 istaryo tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher work this Feature's Tasks; off stops it (ADR 0258)
 istaryo tasks branches T-2b9h0 opt-out         # each Task of this Feature lands on the base (ADR 0453)
 istaryo tasks branches T-2b9h0 pause           # hold the Feature's landing; resume continues it

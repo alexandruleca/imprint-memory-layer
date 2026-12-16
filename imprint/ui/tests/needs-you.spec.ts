@@ -324,7 +324,7 @@ test('a Question is answered in its entry: an option, or the person\'s own words
   await expect(page.getByText('The work followed a different assumption, so it goes back to Ready.')).toBeVisible();
 });
 
-test('a Question Mend settled says so with its reason, and the person can still change it (ADR 0490)', async ({ page }) => {
+test('a Question Mend settled says so with its reason, and the person can still change it (ADR 0491)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const question = { id: 'q5', text: 'Which Mac runs the check?', options: ['The build server', 'Your laptop'], recommendation: 1,
     category: 'access', assumed: 'The build server', assumed_at: now - 600, until: null, why: 'It needs nothing from you.' };

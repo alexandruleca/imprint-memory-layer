@@ -55,7 +55,7 @@ function mergeMendHead(prev: MendLoaded, head: MendLogPage): MendLoaded {
   };
 }
 
-/** What each outcome of a mending or repair is called (ADRs 0311, 0315; repairs: ADR 0313; decisions: ADR 0490). */
+/** What each outcome of a mending or repair is called (ADRs 0311, 0315; repairs: ADR 0313; decisions: ADR 0491). */
 const OUTCOMES: Record<string, { label: string; tone: string }> = {
   mended: { label: "Diagnosed", tone: "border-border text-muted-foreground" },
   failed: { label: "No diagnosis", tone: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" },

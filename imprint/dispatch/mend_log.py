@@ -3,7 +3,7 @@
 ``mending.add_log`` writes one entry per mending on this device (ADR 0311),
 and a repair Imprint performs or refuses is an entry too, with the outcome
 ``performed`` or ``refused`` (Mend 4, ADR 0313), as is a decision Mend made
-for the person or was refused (ADR 0490). This module reads the log for the Agents page,
+for the person or was refused (ADR 0491). This module reads the log for the Agents page,
 newest first and a page at a time, records the Tasks each mending filed, and
 makes one Needs-you digest per local day that has ended: that day's
 mendings, repairs and decisions, done or refused, and the Tasks filed. The digest
@@ -33,7 +33,7 @@ DIGEST_DAYS = 7
 DIGEST_LINES = 8
 DIGEST_KIND = 'digest'
 DIGEST_PREFIX = 'mend-digest:'
-PERFORMED, REFUSED = 'performed', 'refused'  # a repair's or a decision's outcomes (ADRs 0313, 0490)
+PERFORMED, REFUSED = 'performed', 'refused'  # a repair's or a decision's outcomes (ADRs 0313, 0491)
 MENDED = 'mended'
 REASON_CHARS = 240
 LINE_CHARS = 200

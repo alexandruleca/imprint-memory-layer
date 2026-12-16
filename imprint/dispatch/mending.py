@@ -540,7 +540,7 @@ def finish_mending(run: dict, state: dict | None, label: str | None = None, *,
         if filed:
             logged_diagnosis += f'\n\nFiled {filed}; once it lands, Istaryo reruns the waiting runs once.'
     from . import repairs
-    refused = repairs.refusals_for(run['id'])  # repairs (ADR 0313) and decisions (ADR 0490)
+    refused = repairs.refusals_for(run['id'])  # repairs (ADR 0313) and decisions (ADR 0491)
     if refused:
         lines = [f"- {entry.get('detail') or entry.get('diagnosis')}" for entry in refused]
         block = 'Refused repairs and decisions:\n' + '\n'.join(lines)

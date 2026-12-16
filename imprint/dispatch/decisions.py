@@ -1,4 +1,4 @@
-"""What Mend may decide for the person: a running mending asks, Istaryo checks and acts (ADR 0490).
+"""What Mend may decide for the person: a running mending asks, Istaryo checks and acts (ADR 0491).
 
 ``mend_decide`` reaches this module. It accepts a decision only from a running
 mending, only while the person has Mend and "Decides for you" on for the

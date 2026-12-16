@@ -200,7 +200,7 @@ def _parser() -> argparse.ArgumentParser:
     keep.add_argument('state', choices=('on', 'off'))
     decides = actions.add_parser('mend-decides', parents=[common],
                                  help='Let Mend decide for you what does not need you, beside the Mend role, or stop '
-                                      'it (ADR 0490)')
+                                      'it (ADR 0491)')
     decides.add_argument('state', choices=('on', 'off'))
     feature = actions.add_parser('feature', parents=[common],
                                  help="Let every device's Dispatcher work a Feature's Tasks, or stop it (ADR 0258)")

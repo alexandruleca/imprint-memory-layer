@@ -1,4 +1,4 @@
-"""What Mend decides on a Task for the person (ADR 0490).
+"""What Mend decides on a Task for the person (ADR 0491).
 
 A settlement is one write Istaryo makes as itself on a running mending's word
 (``dispatch.decisions`` checks who asks and the person's switch): the change,
@@ -101,7 +101,7 @@ def settled(events: list[dict], decision: str) -> int:
 
 
 def _refuse_persons(at: _Settling, decision: str) -> None:
-    """The boundary every decision keeps (ADR 0490)."""
+    """The boundary every decision keeps (ADR 0491)."""
     state, asked = at.state, pending(at.state)
     if at.uid in at.view.features:
         raise ValueError(f"{state['id']} is a Feature: its status follows its Tasks, so decide on those")

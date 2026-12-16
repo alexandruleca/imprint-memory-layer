@@ -1,4 +1,4 @@
-"""What Mend decides for the person: mend_decide, its switch and its boundary (ADR 0490 / T-pvt2w)."""
+"""What Mend decides for the person: mend_decide, its switch and its boundary (ADR 0491 / T-pvt2w)."""
 
 from __future__ import annotations
 

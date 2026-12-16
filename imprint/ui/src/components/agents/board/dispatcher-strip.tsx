@@ -412,7 +412,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     void change({ keep: on }, on ? "This device keeps to itself" : "This device takes any task again");
   }
 
-  /** Whether Mend decides for the person here (ADR 0490), the switch beside Mend. */
+  /** Whether Mend decides for the person here (ADR 0491), the switch beside Mend. */
   function toggleDecides(on: boolean) {
     void change({ mend_decides: on }, on ? "Mend decides what does not need you" : "Mend only diagnoses and repairs");
   }

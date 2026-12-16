@@ -730,7 +730,7 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
   await expect(pills.getByRole('button', { name: 'Work', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('Mend has a switch to decide for the person, off until they tick it (ADR 0490)', async ({ page }) => {
+test('Mend has a switch to decide for the person, off until they tick it (ADR 0491)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
   const changes = await mockDispatch(page, { mend_decides: false });
