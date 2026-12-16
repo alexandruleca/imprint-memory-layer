@@ -44,6 +44,7 @@ func SetupCopilot(backend func() backendPaths) {
 	} else {
 		output.Skip("imprint MCP server already registered in " + registry)
 	}
+	protectEntries(copilotRegistrations()[1:], bp.ProjectDir) // what setup wrote before ADR 0057
 
 	rules := filepath.Join(home, "copilot-instructions.md")
 	output.Info("Checking Copilot instructions...")

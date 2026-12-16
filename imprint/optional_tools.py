@@ -110,7 +110,8 @@ def _install_kreuzberg() -> None:
     else:
         command = [sys.executable, "-P", "-m", "pip", *args]
     try:
-        done = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=_INSTALL_TIMEOUT_S)
+        done = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env,
+                              cwd=Path(sys.prefix).parent, timeout=_INSTALL_TIMEOUT_S)  # not the person's folder: its uv.toml would count
     except (OSError, subprocess.TimeoutExpired) as error:
         raise InstallFailed(f"installing kreuzberg failed: {error}") from error
     if done.returncode != 0:

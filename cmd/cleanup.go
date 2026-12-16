@@ -274,20 +274,29 @@ func claudeNamesFormerProject(project string) bool {
 	return false
 }
 
-// unprotectedClaudeEntry reports whether Claude Code starts this runtime as
-// releases before ADR 0449 registered it, loading modules from the folder it
-// starts in, and returns the entry's environment for setup to keep. An entry
-// the person wrote in another way stays theirs.
-func unprotectedClaudeEntry(project string) (map[string]any, bool) {
-	registrations := claudeCodeRegistrations()
-	value, err := registeredEntry(registrations[len(registrations)-1]) // the one Claude Code reads
-	entry, _ := value.(map[string]any)
-	args, _ := entry["args"].([]any)
-	if err != nil || !namesProject(entry["command"], project) || !slices.Equal(args, mcpServerArgs()[1:]) {
-		return nil, false
+// protectEntries puts -P into the entries an earlier release wrote, whose server
+// loads modules from the folder the client starts it in (ADR 0449). Everything
+// else in such an entry stays, and so does an entry the person wrote in another way.
+func protectEntries(registrations []clientCleanup, project string) {
+	for _, r := range registrations {
+		value, err := registeredEntry(r)
+		if err != nil {
+			if content, _ := os.ReadFile(r.registry); strings.Contains(string(content), `"imprint"`) {
+				output.Warn("Could not check the entry in " + err.Error() + ". If it starts Python with -m, put -P before that.")
+			}
+			continue
+		}
+		entry, _ := value.(map[string]any)
+		args, _ := entry["args"].([]any)
+		if !namesProject(entry["command"], platform.VenvDir(project)) || !slices.Equal(args, mcpServerArgs()[1:]) {
+			continue
+		}
+		if _, err := jsonutil.EnsureMCPServerNested(r.registry, r.keys, "imprint", map[string]any{"args": mcpServerArgs()}); err != nil {
+			output.Warn("Could not update " + r.registry + ": " + err.Error())
+			continue
+		}
+		output.Success("The MCP server in " + r.registry + " loads no code from your projects' folders now")
 	}
-	env, _ := entry["env"].(map[string]any)
-	return env, true
 }
 
 func cleanupClient(c clientCleanup, project string) error {

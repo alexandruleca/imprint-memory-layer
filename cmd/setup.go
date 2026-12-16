@@ -3,7 +3,6 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -500,7 +499,9 @@ func llamaOffloads(venvPython string) bool {
 // isolated from any other uv user on the machine. Uninstalling Imprint
 // removes these dirs too. UV_PYTHON_INSTALL_DIR is respected by
 // `uv python install` + implicit downloads done by `uv venv`; the wheel
-// cache gets its own dir via UV_CACHE_DIR.
+// cache gets its own dir via UV_CACHE_DIR. UV_WORKING_DIR keeps uv from the
+// folder setup is started in, whose uv.toml could name another package index;
+// the person's own uv settings still count.
 func scopeUv(projectDir string) {
 	pyInstallDir := platform.UvPythonInstallDir(projectDir)
 	uvCache := platform.UvCacheDir(projectDir)
@@ -508,6 +509,7 @@ func scopeUv(projectDir string) {
 	os.MkdirAll(uvCache, 0755)
 	os.Setenv("UV_PYTHON_INSTALL_DIR", pyInstallDir)
 	os.Setenv("UV_CACHE_DIR", uvCache)
+	os.Setenv("UV_WORKING_DIR", platform.MutableBaseDir(projectDir))
 }
 
 // resolveInstallProfile picks the install profile.
@@ -818,31 +820,21 @@ func SetupClaudeCode(backend func() backendPaths) {
 
 	output.Info("Checking MCP server registration...")
 	former := claudeNamesFormerProject(bp.ProjectDir)
-	env, unprotected := unprotectedClaudeEntry(bp.ProjectDir)
-	if mcpOut, err := runner.RunCapture("claude", "mcp", "list"); err == nil && strings.Contains(mcpOut, "imprint") && !former && !unprotected {
+	protectEntries(claudeCodeRegistrations(), bp.ProjectDir)
+	if mcpOut, err := runner.RunCapture("claude", "mcp", "list"); err == nil && strings.Contains(mcpOut, "imprint") && !former {
 		output.Skip("MCP server 'imprint' already registered")
 	} else {
 		if former {
 			// A release before the rename registered the runtime in
 			// Imprint.app, whose link goes once nothing names it (ADR 0434).
 			output.Info("Moving the MCP server's registration from Imprint.app to Istaryo.app...")
-		} else if unprotected {
-			output.Info("Registering the MCP server again, so that it loads no code from your project's folder...")
-		}
-		if former || unprotected {
 			runner.RunCapture("claude", "mcp", "remove", "--scope", "user", "imprint")
 		}
 		if mcpOut, err := runner.RunCapture("claude", "mcp", "list"); err == nil && strings.Contains(mcpOut, "mempalace") {
 			runner.RunCapture("claude", "mcp", "remove", "mempalace")
 		}
 		output.Info("Registering MCP server with Claude Code (user scope)...")
-		args := []string{"mcp", "add", "--scope", "user", "imprint", "-e", "PYTHONPATH=" + bp.ProjectDir}
-		for _, name := range slices.Sorted(maps.Keys(env)) {
-			if value, ok := env[name].(string); ok && name != "PYTHONPATH" {
-				args = append(args, "-e", name+"="+value)
-			}
-		}
-		args = append(args, "--", bp.VenvPython)
+		args := []string{"mcp", "add", "--scope", "user", "imprint", "-e", "PYTHONPATH=" + bp.ProjectDir, "--", bp.VenvPython}
 		for _, arg := range mcpServerArgs() {
 			args = append(args, arg.(string))
 		}

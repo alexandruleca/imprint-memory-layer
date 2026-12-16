@@ -1,15 +1,19 @@
 package cmd
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/hunter/imprint/internal/jsonutil"
+	"github.com/hunter/imprint/internal/platform"
 	"github.com/hunter/imprint/internal/runner"
 )
 
@@ -156,35 +160,57 @@ func stringList(value any) []string {
 	return words
 }
 
-// An update runs setup, which gives Claude Code the protected command in place
-// of the one an earlier release registered, and keeps what the person added.
-func TestSetupRegistersClaudeCodeAgainWhenItStartsTheServerUnprotected(t *testing.T) {
+// An update runs setup, which puts -P into the entry an earlier release wrote
+// for Claude Code or VS Code and leaves the rest of it as the person has it.
+func TestSetupProtectsTheEntriesOfEarlierReleases(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	project := filepath.Join(home, "runtime")
-	python := filepath.Join(project, ".venv", "bin", "python")
-	entry := func(command string, args ...any) map[string]any {
-		return map[string]any{"type": "stdio", "command": command, "args": args, "env": map[string]any{"PYTHONPATH": project, "MINE": "kept"}}
+	for name, value := range map[string]string{"HOME": home, "USERPROFILE": home, "APPDATA": filepath.Join(home, "AppData", "Roaming"), "CLAUDE_CONFIG_DIR": ""} {
+		t.Setenv(name, value)
 	}
+	entry := func(project, command string, args ...any) map[string]any {
+		return map[string]any{"command": command, "args": args, "env": map[string]any{"PYTHONPATH": project, "MINE": "a&b"}, "timeout": 5.0}
+	}
+	checkout := filepath.Join(home, "runtime")
 	for name, test := range map[string]struct {
-		entry map[string]any
-		want  bool
+		project string
+		entry   map[string]any
+		want    []any
 	}{
-		"an earlier release's":      {entry(python, "-m", "imprint"), true},
-		"this release's":            {entry(python, mcpServerArgs()...), false},
-		"another installation's":    {entry("/elsewhere/python", "-m", "imprint"), false},
-		"one the person wrote anew": {entry("/usr/bin/nice", python, "-m", "imprint"), false},
+		"an earlier release's":          {checkout, entry(checkout, platform.VenvPython(checkout), "-m", "imprint"), mcpServerArgs()},
+		"an earlier macOS package's":    {packageProject, entry(packageProject, platform.VenvPython(packageProject), "-m", "imprint"), mcpServerArgs()},
+		"this release's":                {checkout, entry(checkout, platform.VenvPython(checkout), mcpServerArgs()...), mcpServerArgs()},
+		"another installation's":        {checkout, entry("/elsewhere", "/elsewhere/.venv/bin/python", "-m", "imprint"), []any{"-m", "imprint"}},
+		"one the person wrote in a way": {checkout, entry(checkout, "/usr/bin/nice", platform.VenvPython(checkout), "-m", "imprint"), []any{platform.VenvPython(checkout), "-m", "imprint"}},
 	} {
-		writeClaudeJSON(t, home, test.entry)
-		env, got := unprotectedClaudeEntry(project)
-		if got != test.want || got && env["MINE"] != "kept" {
-			t.Errorf("%s entry: %v, %v", name, got, env)
+		for _, r := range append(claudeCodeRegistrations(), copilotRegistrations()[1]) {
+			if err := jsonutil.WriteJSON(r.registry, map[string]any{"mine": "kept", r.keys[0]: map[string]any{"imprint": test.entry}}); err != nil {
+				t.Fatal(err)
+			}
+			protectEntries([]clientCleanup{r}, test.project)
+			want := maps.Clone(test.entry)
+			want["args"] = test.want
+			got, err := jsonutil.ReadJSON(r.registry)
+			if err != nil || !reflect.DeepEqual(got, map[string]any{"mine": "kept", r.keys[0]: map[string]any{"imprint": want}}) {
+				t.Errorf("%s entry in %s became %v, %v", name, r.registry, got, err)
+			}
 		}
 	}
+	// Setup says so when it cannot read a file that names Istaryo, and goes on.
+	broken := copilotRegistrations()[1]
+	writeCleanupFixture(t, broken.registry, "{ // mine\n \"servers\": {\"imprint\": {}}}")
+	protectEntries([]clientCleanup{broken}, checkout)
+	if got := readFile(t, broken.registry); !strings.Contains(got, "// mine") {
+		t.Errorf("a file setup cannot read became %q", got)
+	}
+}
+
+func TestSetupOfClaudeCodeAndCopilotProtectsTheirEntries(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		return // the fake claude is a shell script
+		t.Skip("the fake claude is a shell script")
+	}
+	home := t.TempDir()
+	for name, value := range map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": "", "COPILOT_HOME": ""} {
+		t.Setenv(name, value)
 	}
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
@@ -193,22 +219,46 @@ func TestSetupRegistersClaudeCodeAgainWhenItStartsTheServerUnprotected(t *testin
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	writeClaudeJSON(t, home, entry(python, "-m", "imprint"))
-	SetupClaudeCode(func() backendPaths {
-		return backendPaths{ProjectDir: project, VenvPython: python, DataDir: filepath.Join(home, "data")}
-	})
-	got := readFile(t, calls)
-	remove := strings.Index(got, "mcp remove --scope user imprint\n")
-	add := strings.Index(got, "mcp add --scope user imprint -e PYTHONPATH="+project+" -e MINE=kept -- "+python+" -P -m imprint\n")
-	if remove < 0 || add < remove {
-		t.Fatalf("claude ran:\n%s", got)
+	project := filepath.Join(home, "runtime")
+	registries := []clientCleanup{claudeCodeRegistrations()[0], copilotRegistrations()[1]}
+	for _, r := range registries {
+		if err := jsonutil.WriteJSON(r.registry, map[string]any{r.keys[0]: map[string]any{"imprint": map[string]any{
+			"command": platform.VenvPython(project), "args": []any{"-m", "imprint"}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backend := func() backendPaths {
+		return backendPaths{ProjectDir: project, VenvPython: platform.VenvPython(project), DataDir: filepath.Join(home, "data")}
+	}
+	SetupClaudeCode(backend)
+	SetupCopilot(backend)
+	for _, r := range registries {
+		entry, err := registeredEntry(r)
+		if err != nil || !slices.Equal(entry.(map[string]any)["args"].([]any), mcpServerArgs()) {
+			t.Errorf("%s holds %v, %v", r.registry, entry, err)
+		}
+	}
+	if got := readFile(t, calls); strings.Contains(got, "mcp remove") || strings.Contains(got, "mcp add") {
+		t.Errorf("setup took a working entry out to register it again:\n%s", got)
+	}
+}
+
+// uv reads uv.toml from the folder it runs in, and setup runs where the person stands.
+func TestSetupsUvWorksInIstaryosFolder(t *testing.T) {
+	for _, name := range []string{"UV_PYTHON_INSTALL_DIR", "UV_CACHE_DIR", "UV_WORKING_DIR"} {
+		t.Setenv(name, "")
+	}
+	project := t.TempDir()
+	scopeUv(project)
+	if got := os.Getenv("UV_WORKING_DIR"); got != project {
+		t.Errorf("uv works in %q", got)
 	}
 }
 
 // Go starts Python through runner.Python, which protects it. A start that
 // goes around it would load code from the folder the person stands in.
 func TestNoPythonStartsAroundTheRunner(t *testing.T) {
-	around := regexp.MustCompile(`(exec\.Command|runner\.Run\w*)\([^\n]*"-[cm]", ?"?(imprint|import|from |pip|venv)`)
+	around := regexp.MustCompile(`(exec\.Command\w*|runner\.Run\w*)\((.*\b([Vv]env|[Hh]ost)?[Pp]ython\w*\b|.*"-[cm]", ?"?(imprint|import|from |pip|venv))`)
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) < 20 {
 		t.Fatal(files, err)
@@ -218,7 +268,7 @@ func TestNoPythonStartsAroundTheRunner(t *testing.T) {
 			continue
 		}
 		for number, line := range strings.Split(readFile(t, file), "\n") {
-			if around.MatchString(line) || strings.Contains(line, `"-m", "imprint"`) && !strings.Contains(line, `"-P", "-m", "imprint"`) {
+			if around.MatchString(line) && !strings.Contains(line, `"--version"`) || strings.Contains(line, `"-m", "imprint"`) && !strings.Contains(line, `"-P", "-m", "imprint"`) {
 				t.Errorf("%s:%d starts Python without -P: %s", file, number+1, strings.TrimSpace(line))
 			}
 		}

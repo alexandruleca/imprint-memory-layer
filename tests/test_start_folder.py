@@ -10,6 +10,7 @@ out, and so does ``-I``, which older Pythons know too. The Go side is in
 import ast
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import queue as job_queue, voice_runtime
+from imprint import OWN_ENV, queue as job_queue, voice_runtime
+from imprint.dispatch import dispatched
+from imprint.hosted import sessions
 
 ROOT = Path(__file__).resolve().parents[1]
 JOBS = {'associate-projects': {}, 'organize': {}, 'apply-placements': {}, 'transcribe-recording': {'id': 'a' * 32}}
@@ -96,6 +99,23 @@ class StartFolderTests(unittest.TestCase):
             done = subprocess.run([sys.executable, '-c', JOB, str(ROOT)], cwd=folder, env={**env, 'IMPRINT_DATA_DIR': folder}, capture_output=True,
                                   text=True, encoding='utf-8')
         self.assertEqual(done.stdout.strip(), 'done', done.stderr)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'only Windows looks for programs in the folder it starts in')
+    def test_windows_runs_no_program_from_the_project(self):
+        with tempfile.TemporaryDirectory() as project:
+            shutil.copy(Path(os.environ['SystemRoot'], 'System32', 'whoami.exe'), Path(project, 'git.exe'))
+            env = {**{name: value for name, value in os.environ.items() if name not in OWN_ENV}, 'PYTHONPATH': str(ROOT)}
+
+            def said(first):
+                return subprocess.run([sys.executable, '-P', '-c', f"{first}import subprocess; subprocess.run(['git', '--version'])"], cwd=project, env=env,
+                                      capture_output=True, text=True, encoding='utf-8', errors='replace').stdout
+            self.assertNotIn('git version', said(''))
+            self.assertIn('git version', said('import imprint; '))
+
+    def test_agents_get_the_persons_environment_without_istaryos_own_settings(self):
+        with patch.dict(os.environ, OWN_ENV):
+            for env in (dispatched._env('default', 'run-1'), sessions._env('default', 'run-1')):
+                self.assertEqual(OWN_ENV.keys() & env.keys(), set())
 
 
 if __name__ == '__main__':
