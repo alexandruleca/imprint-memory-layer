@@ -26,6 +26,7 @@ LINK = re.compile(r'\[ADR (\d{4})\]\((\d{4}-[a-z0-9-]+\.md)\)')
 # "ADR 0305", "ADRs 0305 and 0306", "ADRs 0305-0307, 0310": every number in such a run.
 MENTION = re.compile(r'\bADRs?(?:\s|&nbsp;)+\d{4}\b(?!-[a-z])'
                      r'(?:(?:\s*[-–,/]\s*|\s+(?:and|or|to)\s+)\d{4}\b(?!-[a-z]))*')
+NUMBER_LINK = re.compile(r'\[\d{4}\](?=\((?:[^)\s]*/)?(\d{4}-[a-z0-9-]+\.md)[#)])')
 NUMBER = re.compile(r'\b\d{4}\b')
 IN_FORCE = ('Accepted', 'Amended')
 TIMEOUT = 60
@@ -231,6 +232,13 @@ def rewrite(text: str, renumbered: dict[str, str]) -> str:
     """``text`` with each renumbered record's filename and ``ADR NNNN`` mentions changed."""
     if not renumbered:
         return text
+    # Resolve labels against the original targets before replacing filenames.
+    # A branch may move 0448 to 0449 and 0449 to 0450 in the same pass.
+    def label(match: re.Match) -> str:
+        replacement = renumbered.get(match[1])
+        return f'[{replacement[:4]}]' if replacement else match[0]
+
+    text = NUMBER_LINK.sub(label, text)
     numbers = {old[:4]: new[:4] for old, new in renumbered.items()}
     text = MENTION.sub(lambda match: NUMBER.sub(lambda n: numbers.get(n.group(0), n.group(0)), match.group(0)),
                        text)

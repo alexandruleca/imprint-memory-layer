@@ -175,6 +175,14 @@ class AdrRecordTests(unittest.TestCase):
                                  self.records[number].links("Amended by"))
         self.assertEqual(set(entries("Open proposals")), {n for n, r in self.records.items() if r.status == "Proposed"})
 
+    def test_numeric_links_show_the_number_of_the_record_they_open(self):
+        link = re.compile(r"\[(\d{4})\]\(((?:[^)\s]*/)?(\d{4})-[a-z0-9-]+\.md)(?:#[^)]*)?\)")
+        for page in ADR.parent.rglob("*.md"):
+            for label, target, number in link.findall(prose(page.read_text(encoding="utf-8"))):
+                if (page.parent / target).resolve().parent == ADR:
+                    with self.subTest(page=page.name, target=target):
+                        self.assertEqual(label, number)
+
     def test_relative_links_resolve(self):
         for page in sorted(ADR.glob("*.md")):
             for target in re.findall(r"\]\(([^)\s]+)\)", prose(page.read_text(encoding="utf-8"))):
