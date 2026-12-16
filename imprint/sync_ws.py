@@ -766,7 +766,12 @@ def process_import_buffer(
         # A memory older than a deletion this device holds stays deleted,
         # whoever sends it (ADR 0176).
         from . import sync_deletions
+        from .workspace_policy import exclusion_rules, record_excluded, workspace_name
         refused = sync_deletions.blocked(workspace, records)
+        # So does a source the person purged here, and the rest still arrives. The
+        # sender's paths name no file of this device, whatever it says of them.
+        purged = exclusion_rules(workspace_name(workspace))
+        refused |= {r.get("id") for r in records if record_excluded({**r, "source_path_local": False}, purged)}
         if refused:
             stats["memories"]["skipped"] += len(refused)
             records = [r for r in records if r.get("id") not in refused]

@@ -446,6 +446,40 @@ class ImportGuardTests(StoreCase):
         self.assertEqual([p['id'] for p in store.call_args.args[0]], ['e' * 16])
         self.assertEqual(stats['memories'], {'inserted': 1, 'updated': 0, 'skipped': 1})
 
+    def arrive(self, *records):
+        """Memories as another device sends them, with its own paths marked as local to it."""
+        from imprint import sync_ws
+        stream = Path(tempfile.mkdtemp()) / 'stream.jsonl'
+        self.addCleanup(lambda: stream.unlink(missing_ok=True))
+        stream.write_text('\n'.join(json.dumps(frame) for frame in [
+            {'kind': 'batch', 'dataset': 'memories', 'records': [
+                {'id': vs._make_id(text, 'project', source), 'content': text, 'project': 'project', 'source': source, 'vector': [1., 0., 0.],
+                 'recorded_at': time.time() + 60, 'source_path': path, 'source_path_local': True,
+                 'source_device': {'id': 'otherdevice', 'name': 'other', 'os': 'linux'}}
+                for source, text, path in records]},
+            {'kind': 'done'}]))
+        return sync_ws.process_import_buffer(str(stream), self.workspace)['memories']
+
+    def sources(self):
+        client, coll = vs._ensure_collection()
+        return {p.payload['source'] for p in client.scroll(coll, limit=100, with_payload=['source'])[0]}
+
+    def test_a_source_purged_here_and_changed_elsewhere_stays_out_and_the_rest_still_arrives(self):
+        from imprint import purge
+        self.store(['the plan as it was'], source='project/plan.md')
+        purge.purge('project/plan.md', kind='source', apply=True)
+        taken = self.arrive(('project/plan.md', 'the plan, changed over there', ''), ('project/later.md', 'a later document', ''))
+        self.assertEqual(taken, {'inserted': 1, 'updated': 0, 'skipped': 1})
+        self.assertEqual(self.sources(), {'project/later.md'})
+        self.assertEqual(self.arrive(('project/plan.md', 'changed once more', '')), {'inserted': 0, 'updated': 0, 'skipped': 1})
+
+    def test_a_folder_purged_here_is_not_the_other_devices_folder_of_the_same_name(self):
+        from imprint import purge
+        with tempfile.TemporaryDirectory() as folder:
+            purge.purge(folder, kind='path', apply=True)
+            taken = self.arrive(('project/app.py', 'their own copy of the project', f'{folder}/app.py'))
+        self.assertEqual((taken['inserted'], self.sources()), (1, {'project/app.py'}))
+
 
 class PeerClockTests(StoreCase):
     """A deletion's time from another device is held to at most a day past

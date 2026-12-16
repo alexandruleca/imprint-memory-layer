@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import config, organize, person_notes as notes, person_notes_sync as sync, sync_delta, sync_deletions, sync_ws, \
+from imprint import config, organize, person_notes as notes, person_notes_sync as sync, purge, sync_delta, sync_deletions, sync_ws, \
     vectorstore as vs, workspace_policy
 from test_artifacts_sync import Link
 from test_person_notes import Fixture
@@ -575,6 +575,29 @@ class CopiesTests(Fixture):
             renewed = {row['id']: row['renewed'] for row in conn.execute('SELECT id, renewed FROM notes')}
         # Once; and what is to have no copy is left alone.
         self.assertEqual(renewed, {note['id']: 1, short['id']: 0, binned['id']: 0, purged['id']: 0})
+
+    def test_a_note_purged_from_search_on_one_device_does_not_stop_what_comes_after_it(self):
+        config.register_workspace(B)
+        note = notes.create(TEXT)
+        self.send()
+        hour = self.hours()
+        purge.purge(notes.source_of(note['id']), workspace=B, kind='source', apply=True)
+        self.deleted_elsewhere(note['id'])
+        for _ in range(3):
+            hour()
+        self.assertIn('plumber', self.found(A, note['id']))  # Stored again, as the Note is still here.
+        later = notes.create('Order the new tiles for the bathroom floor.')
+        hour()
+        client, coll = vs._ensure_collection(A)
+        mids = [p.payload['_mid'] for p in client.scroll(coll, limit=500)[0] if p.payload['source'].startswith('note/')]
+        self.assertEqual(len(mids), 2)
+        path = Path(config.get_data_dir()) / 'stream.jsonl'
+        for stream in sync_delta.export_chunks(A, {'memories': mids}):
+            path.write_text('\n'.join(stream), encoding='utf-8')
+            sync_ws.process_import_buffer(str(path), B)
+        self.assertIn('tiles', self.found(B, later['id']))
+        self.assertEqual(self.found(B, note['id']), '')
+        self.assertIn('plumber', notes.get(note['id'], B)['body'])  # Out of search, not gone.
 
     def test_words_replaced_on_a_device_whose_notes_do_not_come_here_stay_replaced(self):
         # With sync.notes off here, that device's copy arrives as memories: first the old ones go, then the new ones come.
