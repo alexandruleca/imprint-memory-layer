@@ -526,7 +526,7 @@ class Dispatcher:
                 except Exception as error:
                     print(f'[imprint] dispatcher could not move ready-to-go Tasks in {workspace}: {error}',
                           file=sys.stderr, flush=True)
-            try:  # Tasks Mend sent to work as often as it may wait for the person (ADR 0495)
+            try:  # Tasks Mend sent to work as often as it may wait for the person (ADR 0496)
                 mend_work.leave_spent(workspace)
             except Exception as error:
                 print(f'[imprint] dispatcher could not leave Tasks from Mend with the person in {workspace}: {error}',
@@ -867,7 +867,7 @@ class Dispatcher:
     def _called_off(self, workspace: str, role: str, *, handback: bool = False,
                     ordered: str | None = None) -> str | None:
         """Why a run waiting for its claim to travel must not start after all (T-2tsmh).
-        ``ordered`` names the Task Mend sent to work here while Work is off (ADR 0495)."""
+        ``ordered`` names the Task Mend sent to work here while Work is off (ADR 0496)."""
         if self._stopping.is_set():
             return 'the dashboard server is stopping'
         roles = store.roles(workspace)

@@ -69,6 +69,7 @@ def _numbered(instructions: str) -> str:
 
 def _start_work(task: str, given: dict, common: dict) -> dict:
     from . import mend_work
+    settlements.keep_boundary(task, 'start_work', workspace=common['workspace'])  # before anything asks git
     if why := mend_work.refusal(tasks.get(task, workspace=common['workspace']), common['workspace']):
         raise ValueError(why)
     return settlements.start_work(task, _numbered(given['instructions']), **common)

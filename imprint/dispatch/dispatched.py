@@ -522,7 +522,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
     """The Dispatched session's prompt: the Task, where to work, its temp
     folder, claim token, Handoff, client sandbox note, and instructions.
     ``landed`` names reviewed commits already held by the base, ``order``
-    what Mend sent the session to do (ADR 0495)."""
+    what Mend sent the session to do (ADR 0496)."""
     doing = {'work': 'work on', 'review': 'review', 'refine': 'refine',
              'shepherd': 'judge whether the person is needed on', 'landing': 'land',
              'mend': 'mend'}[role]

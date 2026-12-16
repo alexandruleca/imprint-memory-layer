@@ -1,4 +1,4 @@
-"""The Work sessions Mend sends Tasks to (ADR 0495).
+"""The Work sessions Mend sends Tasks to (ADR 0496).
 
 A mending reads a throwaway copy and changes no repository. When what a Task
 needs is work, it decides ``start_work`` with numbered instructions, and the

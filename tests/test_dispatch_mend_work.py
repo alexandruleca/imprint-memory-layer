@@ -1,4 +1,4 @@
-"""Mend sends a Task that needs work to a Work session (ADR 0495 / T-26g3w)."""
+"""Mend sends a Task that needs work to a Work session (ADR 0496 / T-26g3w)."""
 
 import json
 import os

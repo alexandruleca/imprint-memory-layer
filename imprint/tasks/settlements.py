@@ -191,6 +191,15 @@ def _refuse_persons(at: _Settling, decision: str) -> None:
                               'it stays with the person now')
 
 
+def keep_boundary(task: str, decision: str, *, workspace: str | None = None) -> None:
+    """Raise what refuses ``decision`` on ``task`` as it stands, for a caller
+    with slower checks of its own to run before the write asks again."""
+    with _reading(workspace) as conn:
+        uid, view = _uid(conn, task), _view(conn)
+        _refuse_persons(_Settling(conn, uid, view.by_uid[uid], view, _events(conn, uid), lambda kind, data: None),
+                        decision)
+
+
 def _settle(task: str, decision: str, change: Callable[[_Settling], _Settled], *, why: str, run: str,
             workspace: str | None, check: Callable[[dict], None] | None) -> dict:
     """Make one decision as Mend, or raise and change nothing. ``check(state)``
@@ -277,7 +286,7 @@ def _to_agents(at: _Settling, status: str) -> None:
 
 def start_work(task: str, instructions: str, *, why: str, run: str, workspace: str | None = None, check=None) -> dict:
     """Send a Task that needs work to a Work session, with what the mending
-    found as its instructions (ADR 0495). The Dispatcher starts the session
+    found as its instructions (ADR 0496). The Dispatcher starts the session
     (``dispatch.mend_work``); this only makes the Task Ready for it. What the
     person has not scheduled, Backlog, stays theirs."""
     instructions = _redacted([_text(instructions, 'instructions', TEXT_CHARS, required=True)])[0]

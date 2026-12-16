@@ -946,7 +946,7 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
 
 
 def _mending() -> bool:
-    """Whether this server runs for a Mend session (ADRs 0311, 0495)."""
+    """Whether this server runs for a Mend session (ADRs 0311, 0496)."""
     if not os.environ.get('IMPRINT_DISPATCH_RUN'):
         return False
     from .dispatch import repairs
