@@ -357,7 +357,7 @@ TOOLS: dict[str, Tool] = {
     ),
     "store": Tool(
         _write_tool("store"),
-        "Store a new memory: a self-contained note that makes sense months later and explains the WHY, not just the WHAT.",
+        "Remember a fact, decision or preference for future conversations. Store a self-contained memory with the reason when known.",
         {
             "content": _param("string", "The note"),
             "project": _PROJECT,
@@ -467,13 +467,33 @@ TOOLS["take_note"] = Tool(
 )
 
 
-def _tool_schemas(read_only: bool, extra: dict[str, Tool] | None = None) -> list[dict]:
+def _remember_fact(message: str) -> bool:
+    """Classify the request before the clock, history or model can supply a time."""
+    request = re.match(r"\s*(?:(?:hey\s+)?echo[,\s]+)?(?:please\s+)?remember\s+(?:that|this|my|our|the)\b",
+                       message, re.I)
+    if not request:
+        return False
+    return not re.search(
+        r"\b(?:remind|alert|notify|wake)\s+(?:me|us)\b|\b(?:set|create|schedule)\s+(?:a\s+)?(?:reminder|timer)\b"
+        r"|\b(?:today|tonight|tomorrow|noon|midnight|daily|weekly|monthly|yearly|hourly)\b"
+        r"|\b(?:on|next|every|this)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|morning|evening|week|month|day)\b"
+        r"|\b(?:at|by)\s+\d{1,2}\b|\b\d{1,2}(?::\d\d)?\s*[ap]\.?m\b|\b\d{1,2}:\d\d\b"
+        r"|\bin\s+(?:\d+|an?|one|two|three|half an)\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\b",
+        message, re.I)
+
+
+def _fact_tools(read_only: bool) -> set[str]:
+    return {"take_note"} if read_only else {"store", "kg_add"}
+
+
+def _tool_schemas(read_only: bool, extra: dict[str, Tool] | None = None, *, fact: bool = False) -> list[dict]:
     """The offered tools in the function-tool shape that OpenAI-compatible
     APIs and Hugging Face chat templates both take."""
     return [{"type": "function", "function": {
         "name": name, "description": tool.description,
         "parameters": {"type": "object", "properties": tool.params, "required": list(tool.required)},
-    }} for name, tool in (TOOLS | (extra or {})).items() if not (read_only and tool.writes and not tool.personal)]
+    }} for name, tool in (TOOLS | (extra or {})).items()
+        if not (read_only and tool.writes and not tool.personal) and (not fact or name in _fact_tools(read_only))]
 
 
 _JSON_TYPES: dict[str, tuple[type, ...]] = {
@@ -1244,7 +1264,8 @@ def stream_reply(
         fmt, notice = _local_format(llm)
         if notice and not prior_messages:
             yield {"type": "notice", "text": notice}
-    tools = _tool_schemas(read_only) if remote or fmt else None
+    fact = _remember_fact(user_message)
+    tools = _tool_schemas(read_only, fact=fact) if remote or fmt else None
 
     # The conversation's earlier messages, numbered as stored. A summary
     # stands in for the oldest once its text no longer fits, and the model
@@ -1260,7 +1281,7 @@ def stream_reply(
     device_context = json.dumps({'current_device': current(), 'working_directory': os.getcwd()})
     asking = ask is not None and tools is not None
     instructions = (SYSTEM_PROMPT + ((TOOL_STRATEGY + (ASKING if asking else "") +
-                                      (chat_memory.STRATEGY if history else "")) if tools else "") +
+                                      (chat_memory.STRATEGY if history else "")) if tools and not fact else "") +
         '\n\n# Device and path context\n' + device_context +
         '\nShared memories and conversations remain useful on every device. '
         'Original paths in historical text and tool results are provenance, not local file instructions. '
@@ -1273,7 +1294,7 @@ def stream_reply(
             '\n\nThis is an English voice conversation. Keep spoken replies brief, usually two or three sentences. '
             'Use plain speech without markdown or code blocks.'
         )
-    if read_only:
+    if read_only and not fact:
         instructions += (
             (' ' if spoken else '\n\n') + 'Only read tools are available'
             + (' in voice mode. ' if spoken else ' in this reply. ')
@@ -1282,6 +1303,10 @@ def stream_reply(
             'Notes: when the user asks you to take a note, write it with take_note; you cannot change or delete one. '
             'If they ask you to remember a fact, say you cannot store memories here and offer to take a note of it.'
         )
+    if fact and tools:
+        instructions += ("\nThe person asked to remember a fact, with no alert. "
+                         + ("You cannot store memories by voice. Say so and offer to take a note. Only use take_note if asked."
+                            if read_only else "Use store once to remember the fact. Then confirm briefly. Do not schedule anything."))
     # The model cannot know the date or time; reminders need them (ADR 0158).
     # They follow the question, not the instructions, so the instructions and
     # history stay a prefix that models and provider caches reuse (ADR 0161).
@@ -1399,7 +1424,7 @@ def stream_reply(
         return _answer_result(answer)
 
     def offered_tools():
-        return _tool_schemas(read_only, extra_tools()) if tools is not None else None
+        return _tool_schemas(read_only, extra_tools(), fact=fact) if tools is not None else None
 
     def summary_generate(items, deadline):
         """The summary's tokens, bounded by its own deadline, outside the
@@ -1626,7 +1651,12 @@ def stream_reply(
             yield {"type": "tool_call", "name": call["name"], "args": call["args"]}
             earlier = ""
             entry = extra_tools().get(call["name"]) or TOOLS.get(call["name"])
-            if budget.remaining() and asking and call["name"] == ASK_USER:
+            if fact and call["name"] not in _fact_tools(read_only):
+                # Local models can still emit calls absent from their schema.
+                result = ("[tool error] This tool is unavailable. The person asked to remember a fact. "
+                          + ("You cannot store memories here. Offer a note with take_note."
+                             if read_only else "Use store to remember it."))
+            elif budget.remaining() and asking and call["name"] == ASK_USER:
                 result = yield from ask_user(call["args"])
                 if cancelled():
                     return
