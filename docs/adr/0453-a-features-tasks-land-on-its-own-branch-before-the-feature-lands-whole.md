@@ -3,7 +3,7 @@ title: ADR 0453 — A Feature's Tasks land on its own branch before the Feature 
 description: When dispatch.feature_branches is on, each new Feature gets a Feature branch that its Tasks merge into; Land never merges those Tasks onto the project base alone, Blockers inside the Feature count once on that branch, and older releases that ignore the Board's branches field still avoid the project base when the Task's recorded base is the Feature branch.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-16
 - Amends:
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — what Land merges into: a Task of a Feature in branch mode waits for the Feature to land; it is never merged into the project base alone

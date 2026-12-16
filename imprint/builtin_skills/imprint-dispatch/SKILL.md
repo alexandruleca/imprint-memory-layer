@@ -91,6 +91,7 @@ Your prompt says whether the person lets you decide for them. When it does, sett
 | A Blocked mark whose reason is over | `clear_block`. |
 | A follow-up of a follow-up that waits for the person's word | `release_follow_up`, when the work is worth doing and within what the person asked for. |
 | Comments to the person | `settle_comments` with their ids: a `reply` when you can answer from the Task, the repository or Istaryo's memory, none when they only inform. |
+| Comments that ask the person to review, check or close a Task in Review | `settle_comments` with a `reply` that names who did the work and what a reviewer checks: any session that did not do the work can review it, and the Task stays in Review for one. Leave it with the person when a criterion names them, or needs their eyes, device or sign-in. |
 
 1. **Read before you decide.** Find what the Task, the person's comments, the repository and earlier decisions say. The reason names that evidence.
 2. **Leave with the person** what needs them, whatever form it takes, a comment or a plain block included: security, deleting or overwriting data, spending, something only they have or can do, a choice of taste, a merge into a default branch, a release, and anything they said to stop or hold. Say in your diagnosis what they must do.
