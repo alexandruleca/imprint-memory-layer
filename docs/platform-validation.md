@@ -441,7 +441,7 @@ See [ADR 0235](adr/0235-cursor-cli-inside-wsl-gets-imprints-mcp-entry-and-rule.m
 | Check | Result | Notes |
 | --- | --- | --- |
 | Profile probe through `wsl.exe` | Passed | The login shell found `/home/alexa/.local/bin/cursor-agent`; the whole probe took 0.16 s. A home without Cursor CLI gave an empty line. |
-| `wsl setup --distribution Ubuntu-26.04 --target cursor` | Passed | Wrote `~/.cursor/imprint-wsl` (mode 700), `~/.cursor/mcp.json` with the `imprint` entry, and `~/.cursor/rules/imprint.mdc` (the short block); journaled `cursor_cli`. The launcher's `probe` ran the Windows interpreter. |
+| `wsl setup --distribution Ubuntu-26.04 --target cursor` | Passed | Wrote `~/.cursor/imprint-wsl` (mode 700), `~/.cursor/mcp.json` with the `imprint` entry, and `~/.cursor/rules/imprint.mdc` (the short block; `rules/imprint/imprint.mdc` since 2026-12-16); journaled `cursor_cli`. The launcher's `probe` ran the Windows interpreter. |
 | `agent mcp list`, `agent mcp list-tools imprint` | Passed | `imprint: ready`, 23 tools. |
 | `agent -p --approve-mcps --trust` calling `search` | Passed | Returned a stored memory's id once `Mcp(imprint:search)` was allowed in the workspace's `.cursor/cli.json`. Without that, print mode rejected the call ("User rejected MCP: imprint-search"). |
 | Interactive `agent` calling `search` (pseudo-terminal) | Passed | With the request typed 25 s after start. With the request passed on the command line, the session looked for Istaryo's tools about 5 s after start and called it "in an error state". |
