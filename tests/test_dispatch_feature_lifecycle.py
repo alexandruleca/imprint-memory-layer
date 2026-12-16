@@ -40,7 +40,10 @@ class FeatureLifecycleTests(CombinedCase):
         self.assertEqual(proof['head'], git.remote_tip(str(repo), 'origin', self.branch))
         tasks.feature_branches.verification(tasks.get(self.feature), 'api', 'queued',
                                             dict(proof, review='passed'), workspace='default')
+        stages = {r['project']: r['stage'] for r in self.reports()}
+        self.assertEqual(stages, {'api': 'dependency', 'shop': 'queued'})
         tasks.feature_branches.pause(self.feature, 'shop')
+        self.assertFalse(any('position' in r for r in self.reports()))
         self.assertIsNone(self.dispatcher.land())
         tasks.feature_branches.resume(self.feature, 'shop')
         self.assertEqual(self.dispatcher.land()['project'], 'shop')
@@ -57,6 +60,8 @@ class FeatureLifecycleTests(CombinedCase):
         latest = self.move_base('external.txt', 'new')
         self.task = self.child(blockers=[old])
         self.assertEqual(self.entry()['landing'], 'open')
+        report, = self.reports()
+        self.assertEqual((report['merged'], report['total']), (0, 1))
         self.assertTrue(landing.of(tasks.get(old))['landed'])
         with patch.dict(os.environ, {'FAKE_WRITE': '{"later.txt":"second"}'}):
             self.person_done()
@@ -155,6 +160,9 @@ class FeatureLifecycleTests(CombinedCase):
         self.assertIn(self.task, pull['body'])
         self.assertIn(tasks.get(self.task)['title'], pull['body'])
         self.assertIn(url, tasks_tool.detail(tasks.get(self.feature)))
+        report, = self.reports()
+        self.assertEqual(report['stage'], 'pull')
+        self.assertNotIn('position', report)
         self.dispatcher.land()
         create.assert_called_once()
         self.assertEqual(self.remote('dev'), base)
@@ -178,12 +186,13 @@ class FeatureLifecycleTests(CombinedCase):
         from imprint.api import app
         return dashboard_client(app)
 
-    def test_the_dashboard_distinguishes_waiting_from_a_live_publication(self):
-        api = self.dashboard()
+    def reports(self):
+        rows = self.dashboard().get('/api/tasks/features').json()['features']
+        return next(e for e in rows if e['feature']['id'] == self.feature)['repositories']
 
+    def test_the_dashboard_distinguishes_waiting_from_a_live_publication(self):
         def repo():
-            rows = api.get('/api/tasks/features').json()['features']
-            return next(e for e in rows if e['feature']['id'] == self.feature)['repositories'][0]
+            return self.reports()[0]
 
         self.merged()
         self.assertEqual((repo()['merged'], repo()['total'], repo()['stage']), (1, 1, 'review'))

@@ -83,6 +83,7 @@ def attach(entries: list[dict], workspace: str) -> None:
             report = dict(project=project, stage=stage, merged=merged, total=len(group),
                           remaining=sum(t['status'] != 'done' for t in group),
                           can_opt_out=enabled and feature['status'] != 'cancelled' and not entry.get('branch')
+                          and not feature.get('branch_default')
                           and not tasks.feature_branches.feature_has_started(feature, workspace))
             reports.append(report)
             if stage in ('landing', 'queued'):

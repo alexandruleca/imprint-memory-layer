@@ -375,7 +375,7 @@ def set_mode(feature: str, project: str, mode: str, *, actor: dict | None = None
         if state.get('kind') != 'feature' and not _is_feature(conn, uid):
             raise ValueError(f"{state['id']} is not a Feature")
         # A stale dashboard tab must not change the workflow after a claim or manual start.
-        if before_start and _any_started(conn, _view(conn).tasks_of.get(uid, [])):
+        if before_start and (state.get('branch_default') or _any_started(conn, _view(conn).tasks_of.get(uid, []))):
             raise ValueError('A Task has already started in this Feature.')
         if mode == 'branch' and repo_entry(state, project).get('mode') != 'branch':
             children = _view(conn).tasks_of.get(uid, [])

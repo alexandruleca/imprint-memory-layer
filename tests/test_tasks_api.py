@@ -208,7 +208,8 @@ class TasksApiTests(unittest.TestCase):
             return self.api.get('/api/tasks/features').json()['features'][0]['repositories'][0]
 
         from imprint.api import app
-        self.assertIn(TestClient(app).post(url, json=body).status_code, (401, 403))
+        untrusted = TestClient(app, base_url="http://127.0.0.1:8420", client=("127.0.0.1", 1234))
+        self.assertIn(untrusted.post(url, json=body).status_code, (401, 403))
         for bad in [dict(workspace='other'), dict(project='other'), dict(action='bogus')]:
             self.assertEqual(self.api.post(url, json={**body, **bad}).status_code, 400)
         self.assertEqual(self.api.post(f'/api/tasks/{child}/branch', json=body).status_code, 400)
@@ -222,6 +223,10 @@ class TasksApiTests(unittest.TestCase):
         self.assertFalse(status()['can_opt_out'])
         self.assertEqual(self.api.post(url, json=dict(body, action='opt-out')).status_code, 400)
         self.assertTrue(tasks.feature_branches.lands_as_branch(uid, 'shop'))
+        # Even moving the first Task elsewhere cannot undo the initial choice.
+        tasks.link(child, feature='')
+        self.assertFalse(status()['can_opt_out'])
+        self.assertEqual(self.api.post(url, json=dict(body, action='opt-out')).status_code, 400)
 
     @patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'true'})
     def test_the_dashboard_opts_out_only_the_selected_project(self):
@@ -235,6 +240,21 @@ class TasksApiTests(unittest.TestCase):
         self.assertTrue(tasks.feature_branches.lands_as_branch(uid, 'docs'))
         entry = self.api.get('/api/tasks/features').json()['features'][0]
         self.assertEqual([r['project'] for r in entry['repositories']], ['docs'])
+
+    @patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'true'})
+    def test_a_done_feature_waiting_to_land_stays_visible_past_the_archive_date(self):
+        import time
+
+        uid = self.create('Checkout', kind='feature')['id']
+        child = self.create('Taxes', feature=uid)['id']
+        tasks.move(child, 'done')
+        name = f'feature/{uid[2:]}-checkout'
+        tasks.feature_branches.record(uid, 'shop', branch=name, base='dev', landing='review')
+        with patch('time.time', return_value=time.time() + 16 * 86400):
+            shown = self.api.get('/api/tasks/features').json()['features']
+            self.assertEqual([e['feature']['id'] for e in shown], [uid])
+            tasks.feature_branches.record(uid, 'shop', landing='landed')
+            self.assertEqual(self.api.get('/api/tasks/features').json()['features'], [])
 
 
 if __name__ == '__main__':

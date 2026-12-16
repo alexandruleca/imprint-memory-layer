@@ -73,6 +73,8 @@ Features cannot be claimed or moved to another status by hand ([ADR 0242](adr/02
 The dashboard's **Features** tab shows each Feature's status, progress and Tasks; **Show on Board** filters the Board to those Tasks.
 Board columns contain Tasks, while the terminal Board lists Features beside the columns.
 Finished Features are folded separately and, like finished Tasks, are archived after 14 days.
+A Feature with a shared branch still waiting to land stays in view.
+The [landing queue and progress cards](agents/features.md#landing-queue) show what each project is waiting for and let you pause or resume landing.
 
 When `dispatch.feature_branches` is on, each new Feature can carry a Feature branch per repository on the Board (`branches`: branch name, base, mode, pause and landing state), synced as events ([ADR 0453](adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
 This setting is off by default.
