@@ -43,7 +43,7 @@ Each Artifact has one **Kind**, which says how it is shown:
 | `code` | Source code in any language | Highlighted by Istaryo |
 | `demo` | A saved Presentation: `demo.json` and the recorded events | Replayed by Istaryo's player, with a timeline and Chapters ([Demos](#demos)) |
 | `deck` | HTML whose slides are top-level `<section>` elements, each with its own `id`; optional speaker notes in `notes.json` | One 16:9 slide at a time ([Decks](#decks)) |
-| `canvas` | `board.json` and a separate HTML file for each [screen](#canvases) | Board source and a screen list for agents |
+| `canvas` | `board.json` and a separate HTML file for each [screen](#canvases) | A board of live screens beside their list ([Canvases](#canvases)) |
 
 The Kind follows from the entry file's name unless the agent names one.
 A deck must be published with `kind="deck"`: an HTML entry alone is still a page.
@@ -57,7 +57,7 @@ A canvas is a multi-screen design kept in one [Version](#versions).
 Publish `kind="canvas"` with a top-level `board.json` and a separate HTML file for each screen.
 The files can share styles, scripts and images in that Version.
 The screen list in `artifacts(action="get")` gives the id, title, page, size and path of each screen.
-The current viewer shows the board source.
+The [dashboard](#looking-at-a-canvas) shows them as live pages on a board.
 
 This example belongs alongside `views/browse.html` and `views/basket.html`.
 The first screen has a button with the id `buy`.
@@ -107,6 +107,41 @@ Search indexes the latest board’s page names, titles, notes and the visible te
 A device on v0.78.0 keeps the Version history and files and shows the JSON source.
 See [ADR 0470](adr/0470-a-canvas-keeps-a-board-and-an-html-file-per-screen.md).
 
+### Looking at a canvas
+
+The dashboard shows one page of the canvas as a board, with its screens and notes at their places and a list of every page and screen beside it ([ADR 0482](adr/0482-the-dashboard-draws-a-canvas-and-runs-the-screens-in-view.md)).
+It starts with the whole page in view.
+
+- **Move around.** Drag the board, scroll, or swipe with two fingers on a trackpad.
+  On a touch screen, drag with one finger.
+- **Zoom.** Hold Ctrl (⌘ on a Mac) and scroll, pinch, or use the buttons below the board.
+  **Fit** brings the whole page back into view, and the percentage shows it at 100%.
+- **Pick a screen** on the board or in the list, which brings it into view.
+  **Screens** hides or restores the list, which a phone shows below the board.
+- **Open a screen** alone at its real size with **Open screen** or a double-click.
+  There you can use it like any page.
+  **Previous screen** and **Next screen** go through its page, and **Back to the board** returns to where you were.
+
+| Key on the board | What it does |
+| --- | --- |
+| Arrow keys | Move the board |
+| `+` and `-` | Zoom in and out |
+| `0` | Fit the page into view |
+| Page Up and Page Down | Show the previous or next page of the canvas |
+| Enter | Open the picked screen |
+| Escape | Go back to the board from an open screen |
+
+A screen's scripts run while the screen is in or close to the view and large enough to make out.
+It stops when you move away, and starts afresh when you return.
+The screens on the board do not answer clicks: open one to use it.
+Each runs in a sandbox of its own, where it can read neither the dashboard nor another screen.
+
+A new Version keeps your page, position, picked screen and open screen while they still exist.
+[Full screen](#the-artifacts-page) hides the list until you press **Screens**.
+
+Comments on a canvas are for the whole Artifact for now.
+A [Public link](#public-links) to a canvas still shows the board's JSON source, and **Present** is not offered.
+
 ## Versions
 
 A Version never changes: an edit publishes a new one, numbered one higher, with a one-line note on what changed and who made it (the agent, its client, its device and the Task it worked on).
@@ -134,6 +169,7 @@ In the container image, publish the port next to the dashboard's, `-p 127.0.0.1:
 
 Each Version gets a 640×400 PNG thumbnail for its card in the library.
 A device that holds a Version without one renders it in the background, one at a time, with an installed Chrome or Edge, or in a hidden window of the desktop app, loading it from the Artifact origin under the same sandbox.
+A canvas's thumbnail is the first page of its board, drawn without running the screens' scripts.
 A picture is scaled without a browser, and an agent may send its own thumbnail, such as a screenshot it already took.
 Thumbnails sync with their Version, and while a Version has none its card shows its Kind and description.
 

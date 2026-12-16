@@ -3,8 +3,9 @@ title: ADR 0407 — Artifacts run on a second loopback origin, in a sandbox
 description: The dashboard server serves Artifact files on a second loopback port with a strict content security policy, and the dashboard shows them in a sandboxed frame that cannot reach Imprint's API.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-12
+- Amended by: [ADR 0482](0482-the-dashboard-draws-a-canvas-and-runs-the-screens-in-view.md) — a canvas's files may be framed by the Artifact origin too
 - Related: [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md), [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)
 
 ## Context

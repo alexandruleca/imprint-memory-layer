@@ -212,6 +212,10 @@ _Avoid_: type, format, mime type
 An Artifact of Kind deck: HTML slides shown one at a time in 16:9, each a top-level `<section>` with its own id, and optional speaker notes that stay on the person's devices.
 _Avoid_: slideshow, presentation (a Presentation is live through a Public link), slides (for the Artifact as a whole)
 
+**Canvas**:
+An Artifact of Kind canvas: a design of several screens, each an HTML file at a place on a board, with notes between them, grouped into pages.
+_Avoid_: board (the Board holds Tasks; a canvas's board is only its layout), whiteboard, mockup (for the Artifact as a whole)
+
 **Public link**:
 An address anyone can open, for a limited time, that shows one Version of an Artifact outside the person's devices.
 _Avoid_: share link, share code, permalink
