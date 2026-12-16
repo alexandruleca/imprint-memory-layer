@@ -31,6 +31,7 @@ from collections.abc import Iterator
 from hashlib import sha256
 
 from . import config, tasks
+from .page_reading import page_reading
 
 DISMISSED = 'read:dismissed:'
 REASON_CHARS = 240
@@ -436,7 +437,7 @@ def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     """Everything waiting for the person, newest first: comments from every
     workspace, the rest from the workspace on show. ``live``: Live's report
     when the caller has just read it (``agents_live.live``)."""
-    with tasks.one_reading():
+    with page_reading():
         return _rows(workspace, live)
 
 

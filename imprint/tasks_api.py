@@ -8,6 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from . import config, tasks, tasks_tool
+from .page_reading import page_reading
 
 router = APIRouter(prefix="/api/tasks")
 
@@ -57,7 +58,7 @@ def board(project: str = "", feature: str = "", tag: str = "", status: str = "",
     try:
         found = tasks_tool.filters(project=project, feature=feature, tag=tag, status=status, priority=priority,
                                    assignee=assignee, holder=holder, text=text)
-        with tasks.one_reading():
+        with page_reading():
             shown = tasks.listing(archived=archived, **found)
             every = tasks.listing(archived=archived) if found else shown
         workspace = config.get_active_workspace()

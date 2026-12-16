@@ -10,10 +10,10 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
-from contextvars import ContextVar
 from pathlib import Path
 
 from .. import config, event_clock
+from ..page_reading import Connection, connection, forget
 from ..sqlite_rows import fetch
 from ..sqlite_wal import enable_wal
 from .state import _fold
@@ -186,7 +186,7 @@ def _reading(workspace: str | None):
     if not path.exists():
         yield None
         return
-    conn = _open(path)
+    conn = connection(str(path), lambda: _open(path))
     conn.board = str(path)
     try:
         yield conn
@@ -206,40 +206,15 @@ def _writing(workspace: str | None):
             conn.execute('ROLLBACK')
             raise
         conn.execute('COMMIT')
-        if (kept := _kept.get()) is not None:
-            kept.pop(str(path), None)  # what is read next sees this change
+        forget(('board', str(path)))  # what is read next sees this change
     finally:
         conn.close()
 
 
-class _Connection(sqlite3.Connection):
+class _Connection(Connection):
     """A connection that knows the store it reads for a caller (``_reading``);
     None on one that writes, which always reads the store itself."""
     board: str | None = None
-
-
-# The Boards a caller inside ``one_reading`` has read, by store.
-_kept: ContextVar[dict | None] = ContextVar('imprint_board_reading', default=None)
-
-
-@contextmanager
-def one_reading():
-    """Read each workspace's Board once for everything inside: a page that
-    asks about many Tasks sees them all as they stood at one moment, and
-    does not read every Task again for each question. A change made inside
-    is seen by what is read after it; another process's change is not.
-
-    For reads that answer a page. Code that decides on a claim or changes
-    the Board reads it afresh, outside. Rows returned inside may share their
-    lists, so none is changed in place."""
-    if _kept.get() is not None:
-        yield
-        return
-    token = _kept.set({})
-    try:
-        yield
-    finally:
-        _kept.reset(token)
 
 
 def _tick(conn: sqlite3.Connection) -> str:

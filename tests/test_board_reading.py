@@ -11,8 +11,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import agent_activity, config, processes, shared_reads, sqlite_rows, tasks, thread_switching
+from imprint import agent_activity, config, config_schema, page_reading as reading, processes, shared_reads, sqlite_rows
+from imprint import tasks, thread_switching
 from imprint.dispatch import status, store as dispatch_store
+from imprint.page_reading import page_reading
 from imprint.tasks import store, view
 
 from test_dispatch_api import DispatchApiCase
@@ -57,7 +59,7 @@ class BusyThreadTests(BoardCase):
         thread.start()
         try:
             started = time.perf_counter()
-            with tasks.one_reading(), store._reading(None) as conn:
+            with page_reading(), store._reading(None) as conn:
                 read = view._view(conn)
             took = time.perf_counter() - started
         finally:
@@ -152,7 +154,7 @@ class OneReadingTests(BoardCase):
     def test_tasks_read_together_come_from_one_read_of_the_board(self):
         ids = [tasks.create(f'Task {n}', project='shop')['id'] for n in range(4)]
         with patch.object(view, '_states', wraps=view._states) as reads:
-            with tasks.one_reading():
+            with page_reading():
                 listed = {s['id']: s for s in tasks.listing()}
                 self.assertEqual([tasks.get(i) for i in ids], [listed[i] for i in ids])
             self.assertEqual(reads.call_count, 1)
@@ -161,23 +163,37 @@ class OneReadingTests(BoardCase):
 
     def test_a_change_made_inside_is_seen_by_what_is_read_next(self):
         task = tasks.create('Before', project='shop')['id']
-        with tasks.one_reading():
+        with page_reading():
             self.assertEqual(tasks.get(task)['title'], 'Before')
             tasks.edit(task, title='After')
             self.assertEqual(tasks.get(task)['title'], 'After')
             added = tasks.create('Added', project='shop')['id']
             self.assertIn(added, [s['id'] for s in tasks.listing()])
 
+    def test_a_tasks_history_is_read_once_and_again_after_a_change(self):
+        task = tasks.create('Here', project='shop')['id']
+        with patch.object(view, '_events', wraps=view._events) as reads, page_reading():
+            self.assertEqual(tasks.history(task), tasks.history(task))
+            self.assertEqual(reads.call_count, 1)
+            tasks.edit(task, title='There')
+            self.assertEqual(len(tasks.history(task)), 2)
+
+    def test_a_task_lists_the_tasks_it_blocks(self):
+        blocker = tasks.create('First', project='shop')['id']
+        later = [tasks.create(f'Later {n}', project='shop', blockers=[blocker])['id'] for n in range(2)]
+        self.assertEqual(tasks.get(blocker)['blocking'], sorted(later))
+        self.assertEqual(tasks.get(later[0])['blocking'], [])
+
     def test_a_task_not_on_the_board_is_still_said_to_be_missing(self):
         task = tasks.create('Here', project='shop')['id']
-        with tasks.one_reading():
+        with page_reading():
             tasks.get(task)
             with self.assertRaisesRegex(LookupError, 'No task T-zzzzz'):
                 tasks.get('T-zzzzz')
 
     def test_another_thread_reads_the_board_itself(self):
         task = tasks.create('Before', project='shop')['id']
-        with tasks.one_reading():
+        with page_reading():
             tasks.get(task)
 
             def change():
@@ -189,6 +205,59 @@ class OneReadingTests(BoardCase):
             thread.join()
             self.assertEqual((seen, tasks.get(task)['title']), (['After'], 'Before'))
         self.assertEqual(tasks.get(task)['title'], 'After')
+
+    def test_settings_and_workspaces_are_read_once_and_again_after_a_change(self):
+        with patch.object(config_schema, '_load_config', wraps=config_schema._load_config) as settings, \
+                patch.object(config, '_read_workspace_config', wraps=config._read_workspace_config) as workspaces:
+            with page_reading():
+                before = config_schema.resolve('tasks.stale_minutes')[0]
+                self.assertEqual(config_schema.resolve('tasks.stale_minutes')[0], before)
+                self.assertEqual(config.get_known_workspaces(), config.get_known_workspaces())
+                self.assertEqual((settings.call_count, workspaces.call_count), (1, 1))
+                config_schema.set_value('tasks.stale_minutes', str(before + 5))
+                self.assertEqual(config_schema.resolve('tasks.stale_minutes')[0], before + 5)
+                config.register_workspace('forge')
+                self.assertIn('forge', config.get_known_workspaces())
+            read = settings.call_count
+            config_schema.resolve('tasks.stale_minutes')
+            config_schema.resolve('tasks.stale_minutes')
+            self.assertEqual(settings.call_count, read + 2)  # outside, each read is its own
+
+    def test_a_store_keeps_one_connection_while_a_page_reads_and_closes_it_after(self):
+        dispatch_store.recent()  # makes the store
+        with patch.object(dispatch_store, '_open', wraps=dispatch_store._open) as opened:
+            with page_reading():
+                dispatch_store.recent()
+                dispatch_store.unfinished()
+                conn = dispatch_store._connect()
+                conn.close()
+                self.assertEqual(opened.call_count, 1)
+            with self.assertRaisesRegex(sqlite3.ProgrammingError, 'closed'):
+                conn.execute('SELECT 1')
+            dispatch_store.recent()
+            self.assertEqual(opened.call_count, 2)
+
+    def test_a_kept_connection_ends_the_transaction_its_last_user_left_open(self):
+        task = tasks.create('Here', project='shop')['id']
+        with page_reading():
+            with store._reading(None) as outer:
+                self.assertEqual(view.project_of(task), 'shop')  # begins a transaction of its own
+                self.assertTrue(outer.in_transaction)  # one is still reading
+            self.assertFalse(outer.in_transaction)
+            self.assertEqual(view.project_of(task), 'shop')
+
+    def test_a_thread_given_the_pages_context_reads_for_itself(self):
+        import contextvars
+        dispatch_store.recent()
+        with page_reading():
+            mine = dispatch_store._connect()
+            theirs = []
+            thread = threading.Thread(target=contextvars.copy_context().run,
+                                      args=(lambda: theirs.extend([reading.current(), dispatch_store.recent()]),))
+            thread.start()
+            thread.join()
+            self.assertEqual(theirs, [None, []])
+            mine.close()
 
     def test_a_store_replaced_by_an_empty_file_gets_its_tables_again(self):
         tasks.create('Old', project='shop')

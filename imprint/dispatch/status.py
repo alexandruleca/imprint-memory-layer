@@ -11,6 +11,7 @@ from contextlib import nullcontext
 
 from .. import landing, tasks
 from ..device import current
+from ..page_reading import page_reading
 from . import base_ci, claimcheck, clients, folders, git, github, guards, loop, setup, store, symptoms, worktrees
 
 
@@ -150,7 +151,7 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False,
     ``REUSE_FOR`` seconds (T-r2w21). A client check budget permits a partial
     status and reports locations whose checks did not finish."""
     max_age = 0.0 if refresh else REUSE_FOR
-    with folders.reuse(max_age), landing.cached_only(), tasks.one_reading():
+    with folders.reuse(max_age), landing.cached_only(), page_reading():
         places = folders.distributions(workspace, max_age=max_age)
         snapshot = (nullcontext([]) if client_check_seconds is None else
                     clients.status_snapshot(places, refresh=refresh, seconds=client_check_seconds))
