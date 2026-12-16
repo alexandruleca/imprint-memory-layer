@@ -115,13 +115,14 @@ export function useOpenTask() {
  * entry or many through one call, whatever workspaces they belong to (ADR 0248).
  */
 export function useNeedsYou() {
+  const { board } = useUiMode();
   // A failed or slow answer is tried again at the list's own pace, not every few seconds.
   const list = useCached<NeedsYouList>("tasks-needs-you", () => getNeedsYou(),
     { refreshInterval: 15_000, retryMs: 15_000, persist: false });
   const [gone, setGone] = useState<Set<string>>(new Set());
   // An older API answers without the list: nothing to show.
   const ready = !!list.data && Array.isArray(list.data.rows);
-  const rows = ready ? list.data!.rows.filter((row) => !gone.has(row.id)) : [];
+  const rows = ready ? list.data!.rows.filter((row) => !gone.has(row.id) && (board || row.kind === "answer" || row.kind === "workspace")) : [];
 
   /** Dismiss rows in one call; true once every one is dismissed, false when the call failed and they are back. */
   async function dismiss(dropped: NeedsYouRow[]): Promise<boolean> {

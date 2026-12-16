@@ -9,15 +9,15 @@ import { useStoredString } from "@/lib/use-stored";
 
 /** Where the viewer is, as the navigation shows it. */
 export function useNav() {
-  const { simple, known } = useUiMode();
-  const agentsTab = useAgentsTab(simple);
+  const { simple, known, board } = useUiMode();
+  const agentsTab = useAgentsTab(simple, board);
   const page = pageAt(usePathname());
   const isOpen = (candidate: Page) => candidate === page;
   return {
     /** The open page's area; none on Home. */
     area: page?.area,
     home: page?.href === "/",
-    simple,
+    simple, board,
     /** The mode can be drawn; until then nothing is that differs between the two dashboards. */
     known,
     isOpen,
@@ -39,9 +39,9 @@ function parse(raw: string | null): Record<string, unknown> {
 
 /** Keep each area's last open page in this browser, for useAreaPages. */
 export function useRememberPage() {
-  const { area, simple, known, isCurrent } = useNav();
+  const { area, simple, known, board, isCurrent } = useNav();
   const [raw, store] = useStoredString(LAST_KEY);
-  const current = area && known ? areaEntries(area, simple).find(isCurrent)?.href : undefined;
+  const current = area && known ? areaEntries(area, simple, board).find(isCurrent)?.href : undefined;
   useEffect(() => {
     const last = parse(raw);
     if (area && current && last[area] !== current) store(JSON.stringify({ ...last, [area]: current }));
@@ -51,11 +51,11 @@ export function useRememberPage() {
 /** The page an area opens on: the one last open there, while the dashboard
  * shown still lists it, else the area's first. */
 export function useAreaPages(): (area: Area) => NavEntry {
-  const { simple } = useNav();
+  const { simple, board } = useNav();
   const [raw] = useStoredString(LAST_KEY);
   const last = parse(raw);
   return (area) => {
-    const entries = areaEntries(area, simple);
+    const entries = areaEntries(area, simple, board);
     return entries.find((entry) => entry.href === last[area]) ?? entries[0];
   };
 }

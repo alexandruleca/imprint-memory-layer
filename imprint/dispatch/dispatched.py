@@ -1032,6 +1032,9 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     may omit a Board Task (device symptom) and never claims: a claim
     checkpoint with no branch would empty the Handoff, and claiming a
     Stale Task would release it to Ready (ADR 0311)."""
+    from .. import board_device
+    if not board_device.enabled():
+        raise ValueError(board_device.OFF)
     from . import claimcheck, mending
     workspace = _workspace(workspace)
     skip_claim = False
@@ -1482,6 +1485,9 @@ def _wait_turn(on_wait, cancelled) -> None:
 
 
 def _call_off(cancelled) -> None:
+    from .. import board_device
+    if not board_device.enabled():
+        raise Cancelled(board_device.OFF)
     why = cancelled() if cancelled else None
     if why:
         raise Cancelled(why)
@@ -1518,8 +1524,11 @@ class Session:
 
     def step(self) -> dict | None:
         """None while the session runs; the run's record once it has ended."""
+        from .. import board_device
         if self.running():
-            if time.time() - self.run['started_at'] > self.limit:
+            if not board_device.enabled():
+                self.stop(board_device.OFF)
+            elif time.time() - self.run['started_at'] > self.limit:
                 self.stop(f'ran past its {self.limit / 60:g}-minute limit and was stopped', stopped=False)
             elif time.monotonic() - self.checked >= LOST_CHECK and (ended := self._claim_ended()):
                 self.stop(ended[0], stopped=ended[1])

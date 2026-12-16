@@ -466,6 +466,13 @@ class Dispatcher:
                 print(f"[imprint] dispatcher could not take on run {run['id']}: {error}", file=sys.stderr, flush=True)
 
     def tick(self) -> None:
+        from .. import board_device
+        if not board_device.enabled():
+            # Keep watching through finish() to push and release stopped work.
+            # A separate CLI watcher stops its own session in step() too.
+            self.recover()
+            self.watch()
+            return
         try:
             dispatched.stop_past_deadline()
         except Exception as error:
@@ -507,6 +514,9 @@ class Dispatcher:
         for a while (``claimcheck.defer``); after that the kinds that come later
         in this order go before it there, or one slow device would keep them
         from ever being tried."""
+        from .. import board_device
+        if not board_device.enabled():
+            return None
         claimcheck.report_links()
         workspaces = store.switched_on_workspaces()
         for workspace in workspaces:

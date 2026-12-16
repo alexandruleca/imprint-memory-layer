@@ -649,6 +649,8 @@ SETTINGS: list[Setting] = [
             "Move sources with strong evidence without review; weaker proposals still wait"),
 
     # ── The Board (ADRs 0210, 0211) ───────────────────────────
+    Setting("tasks.enabled", "IMPRINT_TASKS_ENABLED", True, bool,
+            "Allow Board work on this device, including its WSL distributions. Board data keeps syncing when off."),
     Setting("tasks.lease_minutes",    "IMPRINT_TASKS_LEASE_MINUTES",    15,  int,
             "Minutes a claim lasts without its holder's Istaryo renewing it; then the Task is Stale"),
     Setting("tasks.stalling_minutes", "IMPRINT_TASKS_STALLING_MINUTES", 60,  int,
@@ -894,6 +896,8 @@ def read_config_for_change() -> dict:
 
 def write_config(cfg: dict) -> None:
     """Atomic write of config.json. Prunes empty groups."""
+    from . import board_device
+    before = board_device.enabled()
     # Prune empty nested dicts
     pruned = {k: v for k, v in cfg.items() if v or not isinstance(v, dict)}
     p = _config_path()
@@ -914,6 +918,8 @@ def write_config(cfg: dict) -> None:
             pass
         raise
     page_reading.forget("settings")
+    if board_device.enabled() != before:
+        board_device.changed()
 
 
 def _get_nested(d: dict, key: str) -> tuple[Any, bool]:

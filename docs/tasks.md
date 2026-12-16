@@ -14,6 +14,25 @@ Together with each device's **Dispatcher**, which starts agent sessions for Task
 A workspace's Board travels to your paired devices with the rest of that workspace ([sync](sync.md)), so an agent on one computer sees, claims and comments on the Tasks an agent on another put there.
 A one-shot `istaryo sync` session and snapshot files do not carry it.
 
+## Board work on this device
+
+In **Settings → Forge**, switch **Board work on this device** off or on in either dashboard mode.
+The same choice from a terminal is `istaryo config set tasks.enabled false` or `istaryo config set tasks.enabled true`.
+It defaults to on and covers all workspaces and the WSL clients served by a Windows installation.
+Each paired device makes its own choice ([ADR 0485](adr/0485-board-work-is-a-device-choice.md)).
+
+Turning it off stops the Dispatcher on this device.
+The usual Stop path pushes committed work and releases Dispatched claims.
+Interactive agents stop renewing their claims, which can go Stale.
+The Board keeps syncing in both directions.
+Turning it back on shows the current Board and resumes the previously selected roles.
+
+The dashboard hides Board, Features, Mend, Dispatcher controls and Task entries in Needs you.
+Live agents, History, hosted Cursor sessions, permission requests and Skills remain available.
+MCP clients lose `tasks` and `task_edit` and stop receiving Board notices.
+Reconnect a client that does not refresh its tool list after a change.
+The two Board skills are withdrawn from managed client folders on this device.
+
 ## Tasks
 
 [`imprint/tasks/`](../imprint/tasks/__init__.py) projects immutable events ordered by a hybrid logical clock into each workspace's Board in `data/tasks[_<ws>].sqlite3`.
@@ -57,7 +76,10 @@ A Task with an OS alone matches every architecture of that OS; one with an archi
 An agent's session is matched as the handshake's "This device:" line describes it ([ADR 0436](adr/0436-agents-know-the-device-and-platform-they-run-on.md)): a session inside WSL counts as `linux`, even when its Istaryo server runs on the Windows host, and only a native Windows session counts as `windows`.
 `next` and a Feature's frontier offer a Task with a platform only to a session on it, and the Dispatcher takes it only where its session would run on it ([Dispatcher projects](dispatcher/projects.md)).
 
-Each device publishes its OS and architecture on every Board it holds as the synced setting `platform:<device>`, when its dashboard server starts and only where the value changed.
+Each device publishes its OS and architecture on every Board it holds as the synced setting `platform:<device>`, when its dashboard server starts or Board work changes, and only where the value changed.
+The Dispatcher shows which paired devices have Board work off.
+When all devices matching a Task's platform have it off, the Task details say so.
+This status is read-only and can lag until the next sync.
 A Windows device with a WSL distribution counts as both Windows and Linux.
 When no device that published its platform, nor this device or session, runs a Task's platform, its `get` view says so: `No paired device runs macos-arm64 yet.`
 

@@ -571,6 +571,9 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                 </div>
               </div>
             </>}
+            {data.board_off?.map((name) => (
+              <p key={name} className="text-xs text-muted-foreground">Board work is off on {name}.</p>
+            ))}
             {data.devices.length > 0 && (
               <ul className="flex flex-wrap items-center gap-1.5 px-2 pt-2 text-xs text-muted-foreground" aria-label="Also on">
                 <li>Also on</li>

@@ -449,8 +449,11 @@ def _rows(workspace: str | None, live: dict | None) -> dict:
     active = workspace or config.get_active_workspace()
     workspaces = [active, *(w for w in config.get_known_workspaces() if w != active)]
     from .dispatch import mend_log, symptoms
-    found = [*_comments(workspaces), *_task_rows(active), *_answers(active, live),
-             *symptoms.needs_you_rows(active), *mend_log.needs_you_rows(active), *_workspace_requests(active)]
+    from . import board_device
+    found = [*_answers(active, live), *_workspace_requests(active)]
+    if board_device.enabled():
+        found.extend([*_comments(workspaces), *_task_rows(active),
+                      *symptoms.needs_you_rows(active), *mend_log.needs_you_rows(active)])
     # A comment is read and a workspace request declined; nothing marks them dismissed.
     dismissed = set(_dismissed([r for r in found if r['kind'] not in ('comment', 'workspace')], active))
     found = [r for r in found if r['id'] not in dismissed]
