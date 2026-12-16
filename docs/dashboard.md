@@ -473,6 +473,7 @@ What agents published for you to look at ([Artifacts](artifacts.md)).
   Each one opens, downloads, copies its link, is kept from pruning (**Keep**) or restored as the newest Version.
   An older Version says so above the frame, with **Open the latest** and **Restore this Version**.
 - **Compare** shows two Versions of a text file line by line, removed lines red and added lines green, with three unchanged lines around each change.
+- A canvas opens as a board of live screens beside a list of its pages and screens, and any screen opens alone at its real size ([Looking at a canvas](artifacts.md#looking-at-a-canvas)).
 - Home shows the four newest Artifacts.
 
 ### Voice

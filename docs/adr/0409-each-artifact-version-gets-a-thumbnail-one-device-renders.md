@@ -3,8 +3,9 @@ title: ADR 0409 — Each Artifact Version gets a thumbnail one device renders
 description: The first device able to render a Version screenshots it with a headless Chrome or Edge, else the desktop app's offscreen window, and the thumbnail syncs with the Version.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-12
+- Amended by: [ADR 0487](0487-the-dashboard-draws-a-canvas-and-runs-the-screens-in-view.md) — a canvas's thumbnail is a still of its first page
 - Related: [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md), [ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md), [ADR 0408](0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md), [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)
 
 ## Context

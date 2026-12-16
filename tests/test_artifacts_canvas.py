@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from imprint import artifacts, artifacts_tool
-from imprint.artifacts import search, sync
+from imprint.artifacts import origin, search, sync
 from test_artifacts import AGENT, OTHER, DESCRIPTION, GITHUB_TOKEN, ArtifactsTestCase
 import test_artifacts_search
 import test_artifacts_sync
@@ -185,6 +185,55 @@ class CanvasSyncTests(unittest.TestCase):
                                  capture_output=True, encoding='utf-8', timeout=120)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(json.loads(ran.stdout), [[v['id'], 'canvas', v['files']] for v in state['versions']])
+
+
+class StillTests(ArtifactsTestCase):
+    """The board's still (its first page, for thumbnails) and the screens the dashboard frames."""
+    ANCESTORS = ('http://127.0.0.1:8420',)
+
+    def get(self, state, path, query=''):
+        with patch.dict(origin._state, ancestors=self.ANCESTORS):
+            status, body, headers = origin.respond('GET', f'/{origin.TOKEN}/default/{state["id"]}/{state["latest"]}/{path}', query,
+                                                   '127.0.0.1:8421', '127.0.0.1', 'iframe')
+        headers = dict(headers)
+        return status, body.decode(), dict(part.split(' ', 1) for part in headers['Content-Security-Policy'].split('; '))
+
+    def canvas(self, layout, **extra):
+        return self.make(title='Shop preview', kind='canvas', files={**files(layout), **extra})
+
+    def test_the_still_frames_the_first_page_alone_and_runs_no_script(self):
+        layout = board()
+        layout['screens'].insert(1, {**screen('mail', 'Receipt "<b>"', 0), 'page': 'Emails'})
+        layout['notes'][0]['text'] = '<script>alert(1)</script>'
+        state = self.canvas(layout, **{'views/mail.html': '<p>Thanks</p>'})
+        status, page, policy = self.get(state, 'board.json', 'view')
+        self.assertEqual(status, 200)
+        self.assertEqual(page.count('<iframe'), 2)
+        self.assertIn('src="views/browse.html"', page)
+        self.assertNotIn('mail.html', page)
+        self.assertIn('&lt;script&gt;alert(1)', page)
+        self.assertNotIn('<script', page)
+        self.assertNotIn('script-src', policy)
+        self.assertEqual(policy['default-src'], "'none'")
+        self.assertEqual(policy['frame-src'], f'http://127.0.0.1:8421/{origin.TOKEN}/default/{state["id"]}/{state["latest"]}/')
+
+    def test_a_screen_keeps_the_sandbox_and_only_the_dashboard_and_the_still_frame_it(self):
+        state = self.canvas(board())
+        _, page, policy = self.get(state, 'views/browse.html')
+        self.assertEqual(page, files()['views/browse.html'])
+        self.assertEqual(policy['sandbox'], origin.SANDBOX)
+        self.assertEqual(policy['frame-ancestors'], 'http://127.0.0.1:8420 http://127.0.0.1:8421')
+        ordinary = self.make(files={'index.html': '<p>Page</p>'})
+        self.assertEqual(self.get(ordinary, 'index.html')[2]['frame-ancestors'], 'http://127.0.0.1:8420')
+
+    def test_a_board_this_device_cannot_read_shows_its_source(self):
+        state = self.canvas(board())
+        with patch.object(origin, 'get_file', return_value=b'{"screens": []}'):
+            status, page, policy = self.get(state, 'board.json', 'view')
+        self.assertEqual(status, 200)
+        self.assertIn('screens', page)
+        self.assertNotIn('<iframe', page)
+        self.assertEqual(policy['sandbox'], origin.SANDBOX)
 
 
 OLD_DEVICE = '''

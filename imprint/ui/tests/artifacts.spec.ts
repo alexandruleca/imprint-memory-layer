@@ -879,7 +879,7 @@ test('full screen fills the screen with the Artifact, and Exit full screen or th
   expect(await fullBox(page).evaluate((box) => getComputedStyle(box).borderRadius)).toBe('0px');
   await exit.click();
   await expect(fullBox(page)).toHaveCount(0);
-  expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
   await expect(enter).toBeFocused();
 
   // The browser leaves it (its own Escape): the page follows.
