@@ -817,7 +817,10 @@ def _next_queued() -> dict | None:
 # When the dispatcher next looks at the backlog, and what holds it back:
 # after a cancel, the backlog size it was cancelled at (it resumes once that
 # changes); after a failure, a time.
-_background: dict[str, Any] = {"due": 0.0, "hold_count": None, "hold_until": 0.0}
+_background: dict[str, Any] = {"due": 0.0, "hold_count": None, "hold_until": 0.0,
+                               "batch_since": None, "resume": False}
+TAG_BATCH_SIZE = 3
+TAG_BATCH_WAIT_SECONDS = 120.0
 BACKLOG_POLL_SECONDS = 30.0
 FAILURE_PAUSE_SECONDS = 1800.0
 _KEEP_BACKGROUND_RUNS = 20
@@ -877,7 +880,7 @@ def _upkeep_due() -> int:
         return 0
 
 
-def _work_total() -> int | None:
+def _work_total(*, batch: bool = False) -> int | None:
     """What the background job has to do: memories waiting for LLM tagging
     while it is on, workspaces Organize has not seen as they are, and
     upkeep steps with work left."""
@@ -887,7 +890,17 @@ def _work_total() -> int | None:
         tagging = None
     if tagging is None:
         return None
-    return tagging + (_organize_due() if _organizing() else 0) + (_upkeep_due() if _upkeeping() else 0)
+    other = (_organize_due() if _organizing() else 0) + (_upkeep_due() if _upkeeping() else 0)
+    if batch:
+        # Only delay a new process needed solely for a small tag backlog.
+        if not other and 0 < tagging < TAG_BATCH_SIZE and not _background["resume"]:
+            now = time.monotonic()
+            if _background["batch_since"] is None:
+                _background["batch_since"] = now
+            if now - _background["batch_since"] < TAG_BATCH_WAIT_SECONDS:
+                return None
+        _background.update(batch_since=None, resume=False)
+    return tagging + other
 
 
 def _held(pending: int) -> bool:
@@ -912,7 +925,7 @@ def _startable_backlog() -> int | None:
             return None
     if queue_lock.read_holder() is not None and not queue_lock.clear_stale():
         return None
-    pending = _work_total()
+    pending = _work_total(batch=True)
     if not pending or _held(pending):
         return None
     _background["hold_count"] = None
@@ -945,6 +958,7 @@ async def _run_background_if_due(after_job) -> bool:
     # once would race that process for it.
     _background["due"] = time.time() + BACKLOG_POLL_SECONDS
     status = (get_job(job_id) or {}).get("status")
+    _background["resume"] = status == "yielded"
     if status == "cancelled":
         _background["hold_count"] = await loop.run_in_executor(None, _work_total)
     elif status == "failed":
@@ -1079,6 +1093,8 @@ async def _run_job(job: dict, after_job=None) -> None:
         # holds its stdout back in blocks, so a scan's first lines appeared
         # only after minutes of work.
         env["PYTHONUNBUFFERED"] = "1"
+        if command == BACKGROUND:
+            env["IMPRINT_BACKGROUND_START"] = str(time.monotonic())
 
         # A job has no terminal: a prompt reads end-of-file instead of
         # waiting for an answer nobody can give.

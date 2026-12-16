@@ -431,7 +431,8 @@ def _chunks(workspace: str, source: str) -> int:
 def _data_run(workspace: str, entry: dict, run: Pass) -> bool:
     from . import data_files
     from .long_paths import os_path
-    candidates = _candidates(workspace, entry, time.time())
+    now = time.time()
+    candidates = _candidates(workspace, entry, now)
     running = _running()
     waiting: set[str] = set()
     skipped = entry.setdefault('skipped', {})
@@ -466,6 +467,10 @@ def _data_run(workspace: str, entry: dict, run: Pass) -> bool:
         run.rest(time.monotonic() - started)
     if waiting:
         print(f'  Files in {", ".join(sorted(waiting))} wait until WSL runs it.', flush=True)
+    # The scan retried every expired candidate or recorded its stopped WSL
+    # distribution. Missing or ineligible heads must not wake every poll.
+    cutoff = now - RETRY_DAYS * 86400
+    entry['skipped'] = {key: item for key, item in skipped.items() if float(item.get('at') or 0) >= cutoff}
     entry['waiting'] = sorted(waiting)
     entry['checked'] = _data_signature(workspace)
     run.save()

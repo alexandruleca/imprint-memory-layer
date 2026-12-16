@@ -332,10 +332,14 @@ class WorkerTests(BacklogCase):
 
     def test_it_does_nothing_while_llm_tagging_is_off(self):
         self.store(['one'])
-        with patch.dict(os.environ, {'IMPRINT_LLM_TAGS': '0'}), \
+        out = io.StringIO()
+        with patch.dict(os.environ, {'IMPRINT_LLM_TAGS': '0', 'IMPRINT_BACKGROUND_START': '100'}), \
+                patch('imprint.tag_backlog.time.monotonic', return_value=104.5), contextlib.redirect_stdout(out), \
                 patch('imprint.tagger.build_payload_tags') as classify:
             self.assertEqual(tag_backlog.run('a' * 32), 0)
         classify.assert_not_called()
+        self.assertIn('ready in 4.50 s', out.getvalue())
+        self.assertIn('Tagged 0 memories', out.getvalue())
 
     def test_it_covers_every_workspace_the_active_one_first(self):
         config.register_workspace('other')

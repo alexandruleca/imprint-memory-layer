@@ -814,6 +814,17 @@ class DataFileStepTests(Store):
         with patch('imprint.upkeep.time.time', return_value=later):
             self.assertIn(('default', 'data-files'), upkeep.due(fresh=True))
 
+    def test_an_expired_retry_without_a_candidate_does_not_restart_the_worker_forever(self):
+        (self.folder / 'fixtures' / 'plan.json').unlink()
+        self.run_upkeep()
+        self.assertIn(self.source, self.ledger('data-files')['skipped'])
+        later = time.time() + (upkeep.RETRY_DAYS + 1) * 86400
+        with patch('imprint.upkeep.time.time', return_value=later), patch.object(device, 'current', return_value=B):
+            self.assertIn(('default', 'data-files'), upkeep.due(fresh=True))
+            self.run_upkeep()
+            self.assertNotIn(('default', 'data-files'), upkeep.due(fresh=True))
+            self.assertNotIn(self.source, self.ledger('data-files')['skipped'])
+
     def test_lowering_the_size_setting_looks_again(self):
         self.run_upkeep()
         self.assertEqual(upkeep.due(fresh=True), [])
