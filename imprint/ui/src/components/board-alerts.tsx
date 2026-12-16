@@ -2,6 +2,7 @@
 
 import { isAgentsWindow } from "@/lib/agents-window";
 import { useEffect, useRef } from "react";
+import { useUiMode } from "@/lib/ui-mode";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { getTaskInbox, markTaskCommentsRead, type TaskInbox } from "@/lib/api";
@@ -47,6 +48,10 @@ function notifyDesktop(title: string, body: string, onClick: () => void) {
  * Needs-you list (ADR 0241); closing a toast leaves it there. A Task in
  * Review is told once. */
 export function BoardAlerts() {
+  return useUiMode().board ? <Alerts /> : null;
+}
+
+function Alerts() {
   const router = useRouter();
   const inbox = useCached<TaskInbox>("tasks-inbox", () => getTaskInbox(), { refreshInterval: 15_000, persist: false });
   const shown = useRef(new Set<string>());

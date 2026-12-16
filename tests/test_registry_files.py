@@ -319,6 +319,24 @@ class RegistryFilesTests(unittest.TestCase):
                                [self.wsl['cursor_agents'], self.wsl['claude_agents']],
                                require_skills=[self.wsl['cursor']])}]
 
+    def test_board_switch_hides_only_board_skills_in_local_and_wsl_profiles_without_a_marker(self):
+        from imprint import board_device, config_schema
+        clients = self.wsl_clients()
+        folders = (self.shared, self.claude_skills, self.wsl['cursor'], self.wsl['claude'], self.wsl['shared'])
+        registry.create('skill', skill())
+        with patch.object(registry, 'BUILTINS', Path(registry.__file__).parent / 'builtin_skills'), \
+                patch.object(registry_files, '_running', return_value=['Ubuntu']), \
+                patch.object(registry_files, '_clients', return_value=clients):
+            before = registry.manifest()
+            self.apply(clients)
+            for enabled in (True, False, True):
+                config_schema.set_value('tasks.enabled', str(enabled))
+                for folder in folders:
+                    for name in board_device.SKILLS:
+                        self.assertEqual((folder / name / 'SKILL.md').is_file(), enabled, folder)
+                    self.assertTrue((folder / 'deploy' / 'SKILL.md').is_file())
+                self.assertEqual(registry.manifest(), before)
+
     def test_a_wsl_profiles_home_is_written_through_the_windows_runtime(self):
         clients = self.wsl_clients()
         item = registry.create('skill', skill())

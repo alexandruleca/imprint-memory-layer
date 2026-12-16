@@ -8,6 +8,8 @@ Coding-client MCP sessions expose **twelve core tools** by default: `search`, `r
 Run `istaryo config set mcp.tools full` on this device and reconnect the client to expose all 26 tools documented on this page.
 `IMPRINT_MCP_TOOLS=full` also selects the full profile for a new process.
 Dispatched sessions keep the full tools their prompts need.
+When [Board work on this device](tasks.md#board-work-on-this-device) is off, both profiles omit `tasks` and `task_edit`.
+Connected clients receive a tool-list change notification and calls using stale names are refused.
 Claude Desktop and OpenClaw registrations pin `IMPRINT_MCP_TOOLS=full` so those apps keep ingestion and graph tools; ChatGPT Desktop shares Codex's entry and uses the core-compatible profile snippet.
 Codex's MCP entry lists `IMPRINT_DISPATCH_RUN`, `IMPRINT_WORKSPACE` and `IMPRINT_DISPATCH_DEADLINE` in `env_vars` so Dispatched Codex runs still receive those pins through Codex's short stdio allowlist.
 The profile changes tool visibility; each tool's existing checks still apply.

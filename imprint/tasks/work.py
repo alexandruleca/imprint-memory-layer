@@ -75,16 +75,18 @@ def dispatching(workspace: str | None = None) -> list[dict]:
     with _reading(workspace) as conn:
         rows = conn.execute('SELECT key, value, updated_at FROM settings WHERE key LIKE ?',
                             (f'{DISPATCHING}%',)).fetchall() if conn else []
+    from . import platforms
+    off = {d['device'] for d in platforms.devices(workspace) if d.get('board') is False}
     found = []
     for row in rows:
         try:
             value = json.loads(row['value'])
-            on = bool(value['on'])
+            on = bool(value['on']) and row['key'][len(DISPATCHING):] not in off
             roles = value.get('roles')
             roles = sorted({r for r in roles if isinstance(r, str) and _ROLE.fullmatch(r)}) \
                 if isinstance(roles, list) else (list(_SWITCH_ROLES) if on else [])
             found.append({'device': row['key'][len(DISPATCHING):], 'name': str(value['name']), 'on': on,
-                          'roles': roles, 'at': float(row['updated_at']),
+                          'roles': roles if on else [], 'at': float(row['updated_at']),
                           'review_branches': value.get('review_branches') is not False})
         except (ValueError, KeyError, TypeError):
             continue

@@ -896,6 +896,8 @@ def read_config_for_change() -> dict:
 
 def write_config(cfg: dict) -> None:
     """Atomic write of config.json. Prunes empty groups."""
+    from . import board_device
+    before = board_device.enabled()
     # Prune empty nested dicts
     pruned = {k: v for k, v in cfg.items() if v or not isinstance(v, dict)}
     p = _config_path()
@@ -916,6 +918,8 @@ def write_config(cfg: dict) -> None:
             pass
         raise
     page_reading.forget("settings")
+    if board_device.enabled() != before:
+        board_device.changed()
 
 
 def _get_nested(d: dict, key: str) -> tuple[Any, bool]:

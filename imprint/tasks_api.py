@@ -105,7 +105,10 @@ def progress(project: str = "", feature: str = ""):
 def inbox():
     """Comments agents addressed to the user, unread, and the Tasks waiting
     in Review: what the dashboard notifies about (ADR 0212)."""
+    from . import board_device
     active = config.get_active_workspace()
+    if not board_device.enabled():
+        return {'workspace': active, 'comments': [], 'review': []}
     try:
         # Comments from every workspace, each saying which (a Dispatcher's switch-off or hand-off
         # elsewhere still tells); Tasks in Review from the workspace on show.
@@ -319,6 +322,7 @@ def details(task_id: str):
         state = {**tasks.get(task_id), 'generation': tasks.generation(task_id)}
         from . import landing
         landing.attach([state])
+        tasks_tool.with_platform_note(state)
         return {'task': state, 'history': tasks.history(task_id),
                 'handoff': tasks.handoff(task_id), 'related': tasks.related(task_id)}
     except (ValueError, LookupError) as error:

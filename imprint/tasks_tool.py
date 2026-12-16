@@ -594,8 +594,13 @@ def generation_text(generation: int) -> str:
 def with_platform_note(state: dict, workspace: str | None = None) -> dict:
     """``state``, marked ``platform_unserved`` when no device that shares
     the Board, nor this one, runs the platform it needs (ADR 0438)."""
-    if state.get('platform') and not tasks.platform_served(state['platform'], workspace=workspace):
-        state['platform_unserved'] = True
+    from .tasks import platforms
+    if state.get('platform'):
+        match = platforms.availability(state['platform'], workspace)
+        if match == 'off':
+            state['platform_board_off'] = True
+        elif match == 'unknown':
+            state['platform_unserved'] = True
     return state
 
 
@@ -608,7 +613,9 @@ def detail(state: dict, *, guide: bool = False, workspace: str | None = None) ->
         lines.extend(instructions(state, workspace))
     if state.get('platform'):
         lines.append(f"Platform: {tasks.platform_label(state['platform'])}")
-        if state.get('platform_unserved'):
+        if state.get('platform_board_off'):
+            lines.append('Board work is off on every device that matches this platform.')
+        elif state.get('platform_unserved'):
             lines.append(f"No paired device runs {one_line(state['platform'])} yet.")
     if state.get('ready_at') is not None:
         lines.append(f"Ready to go: moves to Ready at {_when(state['ready_at'])}")

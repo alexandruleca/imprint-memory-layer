@@ -200,7 +200,7 @@ GROUPS: tuple[Group, ...] = (
                  Option("Claude Code", "", {"dispatch.default_client": "claude-code"}),
                  Option("Codex", "", {"dispatch.default_client": "codex"}),
              )),
-    ), advanced=(("settings-dispatch", "Dispatcher"), ("settings-tasks", "Board"))),
+    ), advanced=(("settings-dispatch", "Dispatcher"), ("settings-tasks", "Forge"))),
     Group("devices", "Devices", "Your other computers that share this memory.", (
         Item("devices-pair", "Pair another device", "Connect two computers so both hold the same memory.",
              link="/sync/", link_label="Open Devices"),
@@ -313,9 +313,13 @@ def _visible(item: Item) -> bool:
 
 def catalog() -> list[dict]:
     """The groups with each item's current state, for the simple settings page."""
+    from . import board_device
+    board = board_device.enabled()
     return [{"id": group.id, "title": group.title, "desc": group.desc,
-             "advanced": [{"id": section, "title": title} for section, title in group.advanced],
-             "items": [_item(item) for item in group.items if _visible(item)]}
+             "advanced": [{"id": section, "title": title} for section, title in group.advanced
+                          if board or section != "settings-dispatch"],
+             "items": [_item(item) for item in group.items
+                       if (board or group.id != "agents" or item.id == "board-work") and _visible(item)]}
             for group in GROUPS]
 
 

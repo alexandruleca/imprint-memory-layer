@@ -51,7 +51,7 @@ export function SimpleSettings() {
     try {
       const answer = await applySimpleSetting(item.id, choice);
       settings.mutate({ groups: answer.groups });
-      if (answer.keys.some((key) => key.startsWith("ui."))) await refreshUiState();
+      if (answer.keys.some((key) => key.startsWith("ui.") || key === "tasks.enabled")) await refreshUiState();
     } catch (error) {
       toast.error(`Could not change “${item.title}”`, { description: message(error) });
     } finally {

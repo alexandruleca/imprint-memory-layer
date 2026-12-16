@@ -59,7 +59,8 @@ def switch_state(workspace: str) -> dict:
     the client pinned to each, Keep to this device and the stopgaps. Read
     from the stores alone, so a switch answers at once and the Board's strip
     fetches the rest of the status in the background (ADR 0337)."""
-    roles = store.roles(workspace)
+    from .. import board_device
+    roles = store.roles(workspace) if board_device.enabled() else set()
     kept = tasks.keeping(workspace)
     here = current()['id']
     return {
@@ -166,9 +167,10 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False,
 
 
 def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str], pending: list[str]) -> dict:
+    from .. import board_device
     here = current()['id']
     kept = tasks.keeping(workspace)
-    roles = store.roles(workspace)
+    roles = store.roles(workspace) if board_device.enabled() else set()
     shown = roles or set(store.SWITCH_ROLES)
     listed = clients.listing(refresh=refresh, workspace=workspace, places=places)
     landings, waiting = _landings(workspace) if 'land' in roles else ([], [])
@@ -249,6 +251,8 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         'base_ci_notes': base_ci.status_notes(workspace),
         # Projects where Work starts no new Ready Task while reviewed work waits to land (ADR 0289).
         'paused': (landing.paused(workspace) if 'work' in roles else []),
+        'board_off': [d['name'] for d in tasks.device_platforms(workspace)
+                      if d['device'] != here and d.get('board') is False],
         'devices': [{**d, 'roles': _display_roles(d), 'keep': d['device'] in kept} for d in tasks.dispatching(workspace)
                     if d['on'] and d['device'] != here],
         # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299).

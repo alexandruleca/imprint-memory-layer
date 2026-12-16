@@ -23,6 +23,16 @@ class DispatchApiCase(DispatchCase):
 
 
 class StripTests(DispatchApiCase):
+    def test_a_paired_device_with_board_off_is_status_only(self):
+        tasks.announce_platform(record={'os': 'linux', 'arch': 'x64', 'name': 'Here'})
+        tasks.announce_dispatching('aa11bb22', 'Laptop', True, roles=['review'])
+        tasks.sync_import([{'type': 'setting', 'key': 'platform:aa11bb22', 'updated_at': 1.0,
+                            'value': json.dumps({'os': 'macos', 'arch': 'arm64', 'name': 'Laptop', 'board': False})}])
+        shown = self.api.get('/api/tasks/dispatch').json()
+        self.assertEqual(shown['board_off'], ['Laptop'])
+        self.assertEqual(shown['devices'], [])
+        self.assertIn('Board work is off on Laptop', cli_tasks._dispatch_status_text(shown))
+
     def test_the_strip_starts_off_and_says_what_would_be_taken(self):
         shown = self.api.get('/api/tasks/dispatch').json()
 

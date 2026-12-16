@@ -202,15 +202,15 @@ Every Istaryo process reads the token when it downloads, so a token saved in the
 | **Recall (MCP tool)** | | |
 | `recall.llm` | `false` | Let the local model plan recall reads and answer from the evidence |
 | `recall.llm_timeout_sec` | `30` | Seconds one recall waits for the local model (planning and answering together) |
-| **The Board** (dashboard: Settings, Board; simple: Agents) | | |
+| **Forge** (Settings in both dashboard modes) | | |
 | `tasks.lease_minutes` | `15` | Minutes an agent's claim on a Task lasts without its Istaryo renewing it; then the Task is Stale and can be taken over. Env `IMPRINT_TASKS_LEASE_MINUTES` ([ADR 0210](adr/0210-claims-are-leases-held-by-the-agent-session.md)) |
 | `tasks.stalling_minutes` | `60` | Minutes without progress from its holder before a claimed Task is marked Stalling. Env `IMPRINT_TASKS_STALLING_MINUTES` ([ADR 0210](adr/0210-claims-are-leases-held-by-the-agent-session.md)) |
 | `tasks.stale_minutes` | `120` | Minutes without progress from its holder before a claimed Task is Stale and its claim released. Env `IMPRINT_TASKS_STALE_MINUTES` ([ADR 0210](adr/0210-claims-are-leases-held-by-the-agent-session.md)) |
-| `tasks.enabled` | `true` | Board work on this device across workspaces, including WSL. Off stops the Dispatcher and hides Board tools and notices while Tasks keep syncing. Env `IMPRINT_TASKS_ENABLED`. |
+| `tasks.enabled` | `true` | Board work on this device across workspaces, including WSL. Off stops the Dispatcher and hides Board tools and notices while Tasks keep syncing. Env `IMPRINT_TASKS_ENABLED`. [Switching off and on](tasks.md#board-work-on-this-device). |
 | `tasks.autonomy` | `ready` | What agents take unasked: `off`, `stale` (Stale Tasks only) or `ready` (Ready and Stale), in their own project; `istaryo tasks autonomy` sets a workspace's own. Env `IMPRINT_TASKS_AUTONOMY` ([ADR 0211](adr/0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md)) |
 | `organize.background` | `false` | Organize new and changed memories when the queue is idle, after background tagging ([ADR 0132](adr/0132-organize-runs-in-the-idle-slot-after-background-tagging.md)) |
 | `organize.auto_move` | `true` | Move catch-all sources, and your [Notes](notes.md#where-a-note-is-filed), with strong evidence without review; weaker proposals still wait ([ADR 0133](adr/0133-strong-placements-apply-by-themselves.md)) |
-| **The Dispatcher** (dashboard: Settings, Dispatcher; simple: Agents) | | |
+| **The Dispatcher** (advanced Settings under Dispatcher, simple Settings under Forge) | | |
 | `dispatch.concurrency` | `1` | Dispatched sessions that may run at once on this device, across workspaces, `0` to `8`; `0` starts none. Env `IMPRINT_DISPATCH_CONCURRENCY` ([ADR 0220](adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)) |
 | `dispatch.session_minutes` | `60` | Minutes a Dispatched session may run before the Dispatcher stops it and counts it failed, `5` to `1440`, from its client's start (the claim's wait for paired devices does not count). Env `IMPRINT_DISPATCH_SESSION_MINUTES` ([ADR 0220](adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)) |
 | `dispatch.daily_limit` | `10` | Dispatched sessions the Dispatcher starts a day on this device, `0` to `500`, counted from midnight; a run whose client never started does not count. Env `IMPRINT_DISPATCH_DAILY_LIMIT` ([ADR 0220](adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)) |

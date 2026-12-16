@@ -3,7 +3,6 @@
 import asyncio
 import contextvars
 import sys
-import weakref
 from types import SimpleNamespace
 from typing import Annotated, Literal
 from pydantic import Field
@@ -143,26 +142,30 @@ class _BoardTools(Transform):
 
 
 mcp.add_transform(_BoardTools())
-_watches = set()
 
 
-async def _watch_board(session_ref, previous):
-    """A CLI or another process may switch the Board while this client is idle."""
-    while session_ref() is not None:
+async def _watch_board(connection, previous):
+    """The CLI and dashboard write the same device setting as this server reads."""
+    while True:
         await asyncio.sleep(2)
         current = board_device.enabled()
-        if current == previous:
-            continue
-        session = session_ref()
-        if session is None:
-            return
-        try:
-            await session.send_tool_list_changed()
-        except Exception as error:
-            print(f'[imprint] Board tool list notification failed: {error}', file=sys.stderr, flush=True)
-            return
-        del session
-        previous = current
+        if current != previous:
+            await connection.send_tool_list_changed()
+            previous = current
+
+
+def _watch_connection(context):
+    # FastMCP 4 wraps each request in a fresh ServerSession. The underlying
+    # SDK connection carries state and cleanup across requests until close.
+    # In-process introspection (mcp.list_tools) has no transport.
+    request = getattr(context.fastmcp_context, 'request_context', None)
+    session = getattr(request, 'session', None)
+    connection = getattr(session, '_connection', None)
+    if connection is None or 'imprint.board' in connection.state:
+        return
+    watch = asyncio.create_task(_watch_board(connection, board_device.enabled()), context=contextvars.Context())
+    connection.state['imprint.board'] = watch
+    connection.exit_stack.callback(watch.cancel)
 
 
 _CORE_ARGUMENT_HINTS = {
@@ -485,18 +488,17 @@ class _ClientInstructions(Middleware):
         return result.model_copy(update={'instructions': fitted}) if result.instructions != fitted else result
 
     async def on_initialize(self, context, call_next):
+        _watch_connection(context)
         result = await call_next(context)
-        if context.fastmcp_context is not None:
-            # Do not keep the request context or a disconnected session alive.
-            session = weakref.ref(context.fastmcp_context.session)
-            watch = asyncio.create_task(_watch_board(session, board_device.enabled()), context=contextvars.Context())
-            _watches.add(watch)
-            watch.add_done_callback(_watches.discard, context=contextvars.Context())
         try:
             info = _client_info(getattr(context.message, 'params', None))
             return self._fit(result, getattr(info, 'name', None))
         except Exception:
             return result
+
+    async def on_list_tools(self, context, call_next):
+        _watch_connection(context)
+        return await call_next(context)
 
     async def on_discover(self, context, call_next):
         result = await call_next(context)

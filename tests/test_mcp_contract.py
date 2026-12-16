@@ -9,6 +9,30 @@ from fastmcp import Client
 
 
 class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
+    async def test_connected_clients_get_the_new_board_tool_list(self):
+        import asyncio
+        from imprint import board_device, config_schema
+
+        changed = asyncio.Event()
+
+        async def message(notification):
+            if getattr(notification, "method", None) == "notifications/tools/list_changed":
+                changed.set()
+
+        with tempfile.TemporaryDirectory() as data, patch.dict(os.environ, {"IMPRINT_DATA_DIR": data}), \
+                patch("imprint.registry_files.apply_quietly"):
+            async with Client(server.mcp, message_handler=message, mode="legacy") as client:
+                before = {tool.name for tool in await client.list_tools()}
+                self.assertTrue(board_device.TOOLS <= before)
+                for setting, expected in [("false", before - board_device.TOOLS), ("true", before)]:
+                    changed.clear()
+                    config_schema.set_value("tasks.enabled", setting)
+                    await asyncio.wait_for(changed.wait(), 6)
+                    self.assertEqual({tool.name for tool in await client.list_tools()}, expected)
+                    if setting == "false":
+                        with self.assertRaisesRegex(Exception, "Unknown tool|not found"):
+                            await client.call_tool("tasks", {"action": "list"})
+
     async def test_stdio_lists_core_by_default_full_by_setting_and_full_when_dispatched(self):
         import sys
         from pathlib import Path
@@ -48,6 +72,14 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
                         tools = await client.list_tools()
                         shown = {tool.name for tool in tools}
                         self.assertEqual(shown, full if profile in ('full', 'dispatched') else core)
+                        # The CLI writes in another process, while this server
+                        # keeps the same stdio connection and tool profile.
+                        with patch.dict(os.environ, {**env, 'IMPRINT_DISPATCH_RUN': ''}), \
+                                patch('imprint.registry_files.apply_quietly'):
+                            config_schema.set_value('tasks.enabled', 'false')
+                            self.assertEqual({t.name for t in await client.list_tools()}, shown - {'tasks', 'task_edit'})
+                            config_schema.set_value('tasks.enabled', 'true')
+                            self.assertEqual({t.name for t in await client.list_tools()}, shown)
                         if profile == 'default':
                             self.assertIn('istaryo config set mcp.tools full', client.instructions)
                             for name in ('file_chunks', 'neighbors', 'graph_scope', 'use_workspace', 'ingest_content'):

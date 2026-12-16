@@ -90,6 +90,20 @@ class PromptNoticeTests(unittest.TestCase):
         self.assertFalse(self.prepared().exists())
         self.assertEqual(tasks_tool.notices(client='claude-code'), '')  # ...and a tool reply does not repeat it.
 
+    def test_board_off_withdraws_prepared_comments_without_marking_them_read(self):
+        from imprint import config_schema
+        tasks.comment(self.task, '@grimforge hold this', workspace='default')
+        tasks_tool.refresh_prompt_notices(client='claude-code')
+        self.assertTrue(self.prepared().exists())
+        with patch('imprint.registry_files.apply_quietly'):
+            config_schema.set_value('tasks.enabled', 'false')
+            self.assertEqual(self.hook().stdout, '')
+            tasks_tool.refresh_prompt_notices(client='claude-code')
+            self.assertFalse(self.prepared().exists())
+            self.assertEqual(tasks_tool.notices(client='claude-code'), '')
+            config_schema.set_value('tasks.enabled', 'true')
+            self.assertIn('hold this', tasks_tool.notices(client='claude-code'))
+
     def test_what_a_tool_reply_told_leaves_no_file_behind(self):
         tasks.comment(self.task, '@grimforge look here', workspace='default')
         tasks_tool.refresh_prompt_notices(client='claude-code')
