@@ -96,6 +96,16 @@ Your prompt says whether the person lets you decide for them. When it does, sett
 3. **Decide on one thing at a time**, and stop once the Task can move. Istaryo settles one Task for the same reason at most twice, then leaves it with the person.
 4. **When Istaryo refuses**, do not try another decision to the same end: put the refusal in your diagnosis.
 
+### When things wait for the person
+
+When your prompt lists what waits for the person (symptom `waiting`), you look at up to ten entries of their Needs-you list, Task by Task, before they do. The rules above hold, with these changes:
+
+1. **Take the Tasks in the order given**, and only those: Istaryo refuses a decision on any other. Read each Task, its history and what it waits on before you decide.
+2. **End each Task one of two ways.** Settle it, with `mend_decide` or a checked repair. Or leave it: `mend_decide(decision="leave_with_person", task="T-…", reason="…")`, where the reason is one sentence that tells the person what it needs from them, such as "Merge pull request 41 into main: only you may." They read it in place of a diagnosis comment, so write no comment for these Tasks.
+3. **When Istaryo refuses a decision**, leave the Task with the person and say what they must decide.
+4. **Keep to what the entries need.** A Task that needs work gets numbered instructions (`hand_back`, or the `comment_instructions` repair), not an investigation of its code.
+5. End your last message with `MEND: diagnosis — ` and one sentence on what you settled and what you left.
+
 ## Refining
 
 When your prompt says you are to **refine** the Task, it waits in Backlog without acceptance criteria, and you make it ready for the person to decide on. Your worktree is a throwaway copy of the project: read it, change nothing in it, make no commits. The Dispatcher returns the Task to Backlog when the run ends. A complete Refinement can schedule its move to Ready (ADR 0257).

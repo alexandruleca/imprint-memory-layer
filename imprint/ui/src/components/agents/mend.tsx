@@ -68,12 +68,13 @@ const KINDS: Record<string, string> = {
   asked: "Asked by you", pass_over: "Passed over", failures: "Failed runs", switch_off: "Switched off",
   not_landed: "Not landed", deploy_conflicts: "Deploy conflicts", ci_failed: "CI failed on the base",
   pr_ci_failed: "Pull request checks failed", base_flake: "Same failure on several pull requests",
-  base_moved_broke: "Broke when its base moved", release_due: "Waits for a release",
+  base_moved_broke: "Broke when its base moved", release_due: "Waits for a release", waiting: "Waited for you",
 };
 
 const count = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 function outcome(entry: Pick<MendLogEntry, "outcome" | "decision">) {
+  if (entry.decision === "leave_with_person" && entry.outcome === "performed") return { ...OUTCOMES.mended, label: "Left with you" };
   if (entry.decision && entry.outcome === "performed") return { ...OUTCOMES.performed, label: "Decided for you" };
   if (entry.decision && entry.outcome === "refused") return { ...OUTCOMES.refused, label: "Decision refused" };
   return OUTCOMES[entry.outcome ?? ""] ?? { label: entry.outcome ?? "Running", tone: "border-border text-muted-foreground" };

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from math import inf
 
 from .actors import SYSTEM, _actor
 from .store import _append, _events, _uid, _writing
@@ -12,8 +13,9 @@ from .view import history
 RESULT_AGE = 7 * 24 * 3600
 
 
-def _attempts(events: list[dict], key: str, now: float) -> list[dict]:
-    """Replay the first reservation in Board order, then one retry after a failure."""
+def _attempts(events: list[dict], key: str, now: float, kept: float | None = RESULT_AGE) -> list[dict]:
+    """Replay the first reservation in Board order, then one retry after a failure.
+    A result stands for ``kept`` seconds, or for good when None."""
     attempts = []
     for event in events:
         data = event['data']
@@ -30,7 +32,8 @@ def _attempts(events: list[dict], key: str, now: float) -> list[dict]:
                 attempts.pop()
             elif outcome in ('failed', 'mended') and isinstance(data.get('text'), str):
                 attempts[-1].update(outcome=outcome, diagnosis=data['text'],
-                                    deadline=event['recorded_at'] + RESULT_AGE)
+                                    deadline=inf if kept is None else event['recorded_at'] + kept,
+                                    left=bool(data.get('left')))
     return _current(attempts, now)
 
 
@@ -42,19 +45,24 @@ def _available(attempts: list[dict]) -> bool:
     return not attempts or (len(attempts) == 1 and attempts[0]['outcome'] == 'failed')
 
 
-def attempts(task: str, key: str, workspace: str) -> list[dict]:
-    return _attempts(history(task, workspace=workspace), key, time.time())
+def attempts(task: str, key: str, workspace: str, *, kept: float | None = RESULT_AGE) -> list[dict]:
+    return _attempts(history(task, workspace=workspace), key, time.time(), kept)
 
 
 def available(task: str, key: str, workspace: str) -> bool:
     return _available(attempts(task, key, workspace))
 
 
-def claim(task: str, key: str, workspace: str, *, duration: float) -> dict | None:
+def available_in(events: list[dict], key: str, *, kept: float | None = RESULT_AGE) -> bool:
+    """``available`` for a Task whose ``events`` the caller has read."""
+    return _available(_attempts(events, key, time.time(), kept))
+
+
+def claim(task: str, key: str, workspace: str, *, duration: float, kept: float | None = RESULT_AGE) -> dict | None:
     with _writing(workspace) as conn:
         uid = _uid(conn, task)
         now = time.time()
-        if not _available(_attempts(_events(conn, uid), key, now)):
+        if not _available(_attempts(_events(conn, uid), key, now, kept)):
             return None
         return _append(conn, uid, 'mend_claimed', {'key': key, 'deadline': now + duration}, _actor(SYSTEM))
 
@@ -64,12 +72,18 @@ def holds(task: str, key: str, workspace: str, claim_id: str) -> bool:
     return bool(found and found[-1]['id'] == claim_id and found[-1]['outcome'] is None)
 
 
-def finish(task: str, key: str, workspace: str, claim_id: str, outcome: str, diagnosis: str) -> None:
+def finish(task: str, key: str, workspace: str, claim_id: str, outcome: str, diagnosis: str, *,
+           kept: float | None = RESULT_AGE, left: bool = False) -> bool:
+    """End a reservation with what came of it; False when it had ended or lost.
+    ``left``: the mending left the matter with the person, and ``diagnosis`` says why."""
     text = _redacted([diagnosis[:4000]])[0]
     with _writing(workspace) as conn:
         uid = _uid(conn, task)
         events = _events(conn, uid)
-        found = _attempts(events, key, time.time())
-        if found and found[-1]['id'] == claim_id and found[-1]['outcome'] is None:
+        found = _attempts(events, key, time.time(), kept)
+        standing = bool(found and found[-1]['id'] == claim_id and found[-1]['outcome'] is None)
+        if standing:
             _append(conn, uid, 'mend_finished',
-                    {'key': key, 'claim': claim_id, 'outcome': outcome, 'text': text}, _actor(SYSTEM))
+                    {'key': key, 'claim': claim_id, 'outcome': outcome, 'text': text, **({'left': True} if left else {})},
+                    _actor(SYSTEM))
+    return standing
