@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import config
+from .sqlite_rows import fetch
 
 KINDS = ('preference', 'instruction', 'fact')
 STATES = ('proposed', 'active', 'retired')
@@ -475,7 +476,7 @@ def used_budget() -> int:
 
 def manifest() -> dict[str, float]:
     with _db() as conn:
-        return {row['id']: float(row['updated_at']) for row in conn.execute('SELECT id, updated_at FROM core')}
+        return {row['id']: float(row['updated_at']) for row in fetch(conn, 'SELECT id, updated_at FROM core')}
 
 
 def export(ids) -> list[dict]:

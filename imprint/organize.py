@@ -28,6 +28,7 @@ import time
 from contextlib import contextmanager
 
 from . import config
+from .sqlite_rows import fetch
 
 # Projects that say where a memory came from rather than what it is about:
 # no project, the learner's fallbacks, URLs, and folders named after where
@@ -1373,8 +1374,8 @@ def _key(origin: str, source: str) -> str:
 
 def manifest(workspace: str) -> dict[str, float]:
     with _db() as conn:
-        return {_key(row['origin'], row['source']): float(row['updated_at'] or 0) for row in conn.execute(
-            'SELECT origin, source, updated_at FROM proposals WHERE workspace=?', (workspace,))}
+        return {_key(row['origin'], row['source']): float(row['updated_at'] or 0) for row in fetch(
+            conn, 'SELECT origin, source, updated_at FROM proposals WHERE workspace=?', (workspace,))}
 
 
 def export(workspace: str, keys) -> list[dict]:

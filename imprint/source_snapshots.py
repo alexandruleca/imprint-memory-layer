@@ -11,6 +11,7 @@ import time
 import zlib
 
 from . import config, source_memory as sm
+from .sqlite_rows import fetch
 
 MAX_BYTES = 64 * 1024 * 1024
 PART_BYTES = 48 * 1024
@@ -348,8 +349,21 @@ def list_metadata(workspace=None):
     if not (config.get_data_dir() / 'source-snapshots.sqlite3').exists():
         return []
     with _db() as conn:
-        return [json.loads(row['metadata']) for row in conn.execute(
-            'SELECT metadata FROM heads WHERE workspace=? ORDER BY project, source', (_workspace(workspace),))]
+        # In one fetch, as ``sqlite_rows`` does; the manifests are JSON already.
+        found = conn.execute("SELECT group_concat(metadata, ',') FROM (SELECT metadata FROM heads WHERE workspace=? "
+                             'ORDER BY project, source)', (_workspace(workspace),)).fetchone()[0]
+    return json.loads(f'[{found}]') if found else []
+
+
+def list_versions(workspace=None) -> list[dict]:
+    """What sync compares of every head: its project, source, update time and
+    provenance, without parsing the rest of its manifest."""
+    if not (config.get_data_dir() / 'source-snapshots.sqlite3').exists():
+        return []
+    with _db() as conn:
+        heads = fetch(conn, "SELECT project, source, updated_at, json_extract(metadata, '$.provenance') AS provenance "
+                            'FROM heads WHERE workspace=? ORDER BY project, source', (_workspace(workspace),))
+    return [{**head, 'provenance': json.loads(head['provenance'] or '{}')} for head in heads]
 
 
 _heads: list = [None, []]
