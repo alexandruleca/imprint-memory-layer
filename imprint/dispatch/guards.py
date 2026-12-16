@@ -291,30 +291,13 @@ FETCH_EVERY = 60.0
 # pushed since (T-ef2d4).
 _fetched: dict[tuple[str, ...], float] = {}
 NO_UPSTREAM = 'no upstream'
-_BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
-
-
-_REPOINTED_BASE = re.compile(r'^Repointed the Task base to (\S+) at ([0-9a-f]{40,64})\.$')
-
 def branch_base(task: str, workspace: str | None) -> tuple[str, str, str | None] | None:
     """The explicit base correction, or the first Dispatcher branch origin (ADR 0223)."""
     try:
         history = tasks.history(task, workspace=workspace)
     except LookupError:
         return None
-    for event in reversed(history):
-        if event['kind'] == 'checkpoint' and event.get('actor') == 'system':
-            text = event['data'].get('text')
-            tip = event['data'].get('commit')
-            corrected = _REPOINTED_BASE.fullmatch(text) if isinstance(text, str) else None
-            if corrected and isinstance(tip, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', tip):
-                return corrected.group(1), corrected.group(2), tip
-    for event in history:
-        if event['kind'] == 'checkpoint' and (event['session'] or '').startswith('dispatch:'):
-            made = _BASE_BRANCH.search(event['data'].get('text') or '')
-            if made:
-                return made.group(1), made.group(2), None
-    return None
+    return tasks.work.checkpoint_base(history)
 
 
 def branch_origin(task: str, workspace: str | None) -> tuple[str, str] | None:
@@ -335,9 +318,10 @@ def made_from(task: str, workspace: str | None) -> str | None:
 
 
 # The branches a project's work goes into, whatever the repository calls its
-# integration branch; a Task's own branch is never one (ADR 0268).
+# integration branch; a Task's or Feature's own branch is never one (ADR 0268).
 MAINLINES = ('dev', 'develop', 'main', 'master', 'trunk')
 TASK_BRANCH = 'task/'
+is_feature_branch = tasks.feature_branches.is_feature_branch
 
 
 def is_task_branch(branch: str | None) -> bool:
@@ -364,20 +348,22 @@ def project_base(folder: dict, workspace: str | None, *, network: bool = True, l
         return checked
     candidates = []
     source = tasks.project_source(folder['project'], workspace=workspace) if folder.get('project') else None
-    if source:
+    if source and not is_task_branch(source['base']) and not is_feature_branch(source['base']):
         candidates.append(source['base'])
     tracked = git.listed_remote(listing, checked) if listing is not None else git.upstream_remote(path, checked)
     default = git.default_branch(path, (checked and tracked) or 'origin', network=network, listing=listing)
     if default:
         candidates.append(default)
     for name in dict.fromkeys([*candidates, *MAINLINES]):
-        if not is_task_branch(name) and (name in listing['heads'] if listing is not None else _local_branch(path, name)):
+        if (not is_task_branch(name) and not is_feature_branch(name)
+                and (name in listing['heads'] if listing is not None else _local_branch(path, name))):
             return name
     if checked is None:
         return folder['commit']
-    if not is_task_branch(checked):
+    if not is_task_branch(checked) and not is_feature_branch(checked):
         return checked
-    raise ValueError(f"{folder.get('project') or path}: its folder {path} is on {checked}, a Task's branch, and it has "
+    kind = "a Feature's" if is_feature_branch(checked) else "a Task's"
+    raise ValueError(f"{folder.get('project') or path}: its folder {path} is on {checked}, {kind} branch, and it has "
                      f"no main branch ({', '.join(MAINLINES)}) to start new work from: check one out there")
 
 

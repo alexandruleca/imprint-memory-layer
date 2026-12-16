@@ -349,7 +349,7 @@ A **deck** is HTML an agent publishes with `kind="deck"`.
 Each slide is a `<section>` that is a direct child of `<body>`, with its own `id` (a letter, then letters, digits, `_` or `-`).
 Istaryo refuses a deck with no slides, or with missing or duplicate ids, and says what to change.
 Optional speaker notes live in `notes.json` beside the entry: an object from slide id to text.
-That file stays on your devices: a Public link's bundle, a Presentation's stream and a Demo leave it out ([ADR 0448](adr/0448-a-deck-is-html-slides-shown-one-at-a-time.md)).
+That file stays on your devices: a Public link's bundle, a Presentation's stream and a Demo leave it out ([ADR 0454](adr/0454-a-deck-is-html-slides-shown-one-at-a-time.md)).
 
 When you open a deck, the Artifact origin adds Istaryo's deck script, which shows one 16:9 slide scaled to the frame.
 Arrow keys, Space, Home and End move between slides; a swipe works at phone width.

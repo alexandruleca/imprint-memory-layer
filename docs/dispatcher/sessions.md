@@ -2,7 +2,9 @@
 title: Dispatcher claims, stopping, failures and limits
 ---
 
-Before it starts one, its claim must reach the paired devices. The Dispatcher requests an exchange and waits up to two minutes for every enabled peer seen in the last ten minutes to confirm outbound Board reconciliation. A local receive-only pairing or a peer's confirmed pause holds claims before a Task is taken. If delivery fails during a claim, the Dispatcher releases the Task and waits two minutes before retrying. The CLI status and Board strip show which peer holds claims in the workspace ([ADR 0352](../adr/0352-dispatch-waits-for-outbound-board-delivery.md)).
+Before it starts one, its claim must reach the paired devices. A device with a [live link](../sync.md#live-link-between-paired-devices) stores the claim and answers with its own record of the Task and its Blockers, and is asked the same before a Stale Task is taken over ([ADR 0451](../adr/0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md)).
+For every other enabled peer seen in the last ten minutes, or when the link fails, the Dispatcher requests an exchange and waits up to two minutes for it to confirm outbound Board reconciliation. A local receive-only pairing or a peer's confirmed pause holds claims before a Task is taken.
+If delivery fails during a claim, the Dispatcher releases the Task and waits two minutes before retrying. The CLI status and Board strip show which peer holds claims in the workspace ([ADR 0352](../adr/0352-dispatch-waits-for-outbound-board-delivery.md)).
 The Dispatcher also leaves the client unstarted when another device's earlier claim won, you switch the Dispatcher off, or the dashboard server stops while the claim travels.
 At the start of a controlled dashboard shutdown, the server records the stop reason for sessions it watches, before waiting for HTTP requests.
 If it exits before recording their final outcomes, the next Dispatcher records the interrupted sessions as stopped without counting them toward failure limits ([ADR 0220](../adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)).

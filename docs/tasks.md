@@ -74,6 +74,16 @@ The dashboard's **Features** tab shows each Feature's status, progress and Tasks
 Board columns contain Tasks, while the terminal Board lists Features beside the columns.
 Finished Features are folded separately and, like finished Tasks, are archived after 14 days.
 
+When `dispatch.feature_branches` is on, each new Feature can carry a Feature branch per repository on the Board (`branches`: branch name, base, mode, pause and landing state), synced as events ([ADR 0453](adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
+This setting is off by default.
+Features that already had a started Task when the setting was turned on keep landing each Task on the project base.
+A manual start counts even if you moved the Task back to Ready.
+The first start records the default for all repositories, including ones added later.
+Work in branch mode waits for a matching Feature base before writing git checkpoints so older devices read the correct target.
+You can move a Task with existing Git work into a branched Feature or repository only if its recorded base matches that Feature branch.
+Until branch creation is available, leave the setting off or opt out to continue landing per Task.
+The person opts a Feature out, or pauses its landing, with `istaryo tasks branches FEATURE opt-out|pause|resume` (refused inside a Dispatched session).
+
 ## Claims
 
 An agent takes a Task by **claiming** it, which moves a Backlog or Ready Task to In progress.
@@ -150,7 +160,9 @@ This check uses the claims known to the device accepting the change.
 A claim is a lease, not a lock, and the Board runs work at least once, not exactly once.
 Two devices can claim a Task within the same minute, and a takeover can overlap a holder that was only slow; the earlier claim holds and the other holder is told to stop, but its work stays on its branch.
 Landing a branch whose work the base already holds changes nothing. The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) has the rest.
-Before a Dispatched client starts, each enabled peer seen in the last ten minutes must complete an outbound Board reconciliation that began after the claim. A known peer pause, a local receive-only pairing, or a recent peer whose last exchange failed holds new claims before they are made. A timeout ends the pass and delays the next claim attempt. Dispatcher status shows the reason for the workspace's hold only while a role is on. See [ADR 0352](adr/0352-dispatch-waits-for-outbound-board-delivery.md).
+Before a Dispatched client starts, its claim must reach the paired devices that are there. A device with a [live link](sync.md#live-link-between-paired-devices) stores the claim and answers with its own record of the Task and its Blockers, usually within seconds. It is asked the same before a Stale Task is taken over, since its holder's renewals may not have synced.
+Any other device seen in the last ten minutes must complete a sync of the Board that began after the claim, within two minutes. A known pause, a local receive-only pairing, or a device without a link whose last sync failed holds new claims before they are made.
+A timeout ends the pass and delays the next claim by two minutes; the kinds of start that come later in a pass then go before the one that timed out. Dispatcher status shows the reason for the workspace's hold only while a role is on. See ADRs [0352](adr/0352-dispatch-waits-for-outbound-board-delivery.md), [0448](adr/0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) and [0449](adr/0452-after-a-claim-hold-the-other-kinds-of-start-go-first.md).
 
 ## Dispatched sessions
 
@@ -169,7 +181,7 @@ Concurrency for session starts is taken when the run is recorded, so the CLI and
 
 ### Mending
 
-With **Mend** on, a due symptom starts a **mending** on a throwaway read-only copy of the project before other Dispatched session starts in that pass.
+With **Mend** on, a due symptom starts a **mending** on a throwaway read-only copy of the project before other Dispatched session starts in that pass, except right after a mending whose claim did not reach a paired device ([ADR 0452](adr/0452-after-a-claim-hold-the-other-kinds-of-start-go-first.md)).
 Mend is off by default; the Board strip and `istaryo tasks dispatch roles` switch it on, and Settings sets its daily cap.
 The Dispatcher uses the usual client choice (role pin, then default, then Rotation).
 Each device runs one mending at a time.
@@ -333,6 +345,8 @@ istaryo tasks dispatch roles work,review --until-tasks T-99bj7  # a temporary sw
 istaryo tasks dispatch on                      # shortcut: the Work and Review roles on; `off` switches every role off (ADR 0220)
 istaryo tasks dispatch refine on               # shortcut: the Refine role, Backlog refinement, on or off (ADR 0230)
 istaryo tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher work this Feature's Tasks; off stops it (ADR 0258)
+istaryo tasks branches T-2b9h0 opt-out         # each Task of this Feature lands on the base (ADR 0453)
+istaryo tasks branches T-2b9h0 pause           # hold the Feature's landing; resume continues it
 istaryo tasks dispatch status                  # its roles, running sessions, what it would take next
 istaryo tasks dispatch run T-7f3kq             # start a Dispatched session on it now and wait, within the daily and concurrency limits; --client codex or cursor, --review (ADRs 0220, 0229)
 istaryo tasks dispatch stop 46b07b86f855       # stop a running Dispatched session

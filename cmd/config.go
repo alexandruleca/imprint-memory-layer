@@ -33,7 +33,7 @@ func Config(args []string) {
 	}
 
 	runPy := func(code string) {
-		out, err := runner.RunCaptureEnv(venvPython, envVars, "-c", code)
+		out, err := runner.PythonOutput(venvPython, envVars, "-c", code)
 		out = strings.TrimRight(out, "\n")
 		if out != "" {
 			fmt.Println(out)

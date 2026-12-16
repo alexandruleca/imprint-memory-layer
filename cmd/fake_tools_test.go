@@ -51,6 +51,9 @@ func fakeTool(log string, args []string) int {
 			f.Close()
 		}
 	}
+	if len(args) > 0 && args[0] == "-P" { // what runner.Python gives every start
+		args = args[1:]
+	}
 	if len(args) > 1 && args[0] == "pip" { // uv pip <verb> --python <venv python> ...
 		args = append([]string{args[1]}, args[4:]...)
 	}

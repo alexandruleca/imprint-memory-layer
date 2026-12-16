@@ -28,7 +28,7 @@ import threading
 import time
 import uuid
 
-from .. import dashboard_auth, git_isolation, processes, tasks
+from .. import OWN_ENV, dashboard_auth, git_isolation, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from ..tasks.text import indented, one_line
@@ -66,9 +66,9 @@ RENEW_EVERY = 60.0
 POLL = 2.0
 LOG_TAIL = 1500
 # Variables of the process that starts a session that must not reach it: a
-# client's own session markers, the WSL bridge's, and refused ones.
+# client's own session markers, the WSL bridge's, Istaryo's own and refused ones.
 _DROPPED_ENV = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SSE_PORT',
-                'IMPRINT_CLIENT_SESSION', dashboard_auth.ENV, dashboard_auth.FILE_ENV, *runners.REFUSED_ENV)
+                'IMPRINT_CLIENT_SESSION', *OWN_ENV, dashboard_auth.ENV, dashboard_auth.FILE_ENV, *runners.REFUSED_ENV)
 
 
 class ClaimLost(LookupError):
@@ -1044,6 +1044,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         raise ValueError(reason)
     if task and (reason := claimcheck.hold_reason(workspace)):
         raise ClaimUnconfirmed(reason)
+    if state.get('stale') and role != 'mend':
+        state = still_stale(state, workspace, on_wait=lambda: _wait_turn(on_wait, cancelled))
     if state.get('id'):
         under = next((r for r in store.unfinished() if r['task'] == state['id'] and r['workspace'] == workspace
                       and r['role'] != 'mend'), None)
@@ -1200,9 +1202,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         raise
 
     def waiting():
-        if on_wait:
-            on_wait()
-        _call_off(cancelled)
+        _wait_turn(on_wait, cancelled)
     try:
         if role == 'mend' and task:
             reservation = mending.board_mend.claim(
@@ -1215,7 +1215,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             mend_refs['mend_claim'] = reservation['id']
             run['refs'] = json.dumps(mend_refs)
             store.update(run_id, refs=run['refs'])
-            delivery_problem = claimcheck.exchange(workspace, time.time(), on_wait=waiting)
+            delivery_problem = claimcheck.exchange(workspace, time.time(), task=task, on_wait=waiting)
             if delivery_problem:
                 raise ClaimUnconfirmed(delivery_problem)
             if not mending.holds_claim(run):
@@ -1244,6 +1244,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             if current.get('blocked') or current.get('open_blockers') or \
                     guards.blocker_commits(current, workspace) != commits:
                 raise Cancelled('its Blockers changed while the claim travelled')
+            if role == 'work' and tasks.feature_branches.blocks_task_landing(current, workspace):
+                entry = tasks.feature_branches.repo_entry(current['feature'], current['project'], workspace=workspace)
+                if not guards.is_feature_branch(base) or base != entry.get('branch'):
+                    raise Cancelled('Work needs a matching Feature branch as its base. Wait for it or opt out.')
         if landing:
             current_handoff = tasks.handoff(state['id'], workspace=workspace)
             if (current_handoff['task']['status'] != 'done' or 'user' in current_handoff['task']['assignees']
@@ -1380,6 +1384,32 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         ended = finish(run_id, None, reason=f'could not start: {error}')
         raise StartFailed(f"{state['id']} could not start: {error}", ended) from error
     return {**run, 'pid': proc.pid, 'pid_started': identity, 'started_at': began}, proc
+
+
+def still_stale(state: dict, workspace: str, *, on_wait=None) -> dict:
+    """``state``, a Task Stale here, as the linked devices know it now.
+    PermissionError when its holder works there after all, or the Task moved
+    on; ClaimUnconfirmed, holding the workspace, when a device could not be
+    asked and does not sync either."""
+    from . import claimcheck
+    was = state['status']
+    if reason := claimcheck.refresh(state['id'], workspace, on_wait):
+        claimcheck.defer(workspace, reason)
+        raise ClaimUnconfirmed(reason)
+    state = tasks.get(state['id'], workspace=workspace)
+    if state.get('holder') and not state.get('stale'):
+        raise PermissionError(f"{state['id']} is held by {tasks.label(state['holder'])} on "
+                              f"{state['holder'].get('device') or 'another device'}, which is still at work")
+    if state['status'] != was:
+        raise PermissionError(f"{state['id']} moved to {tasks.STATUS_LABELS.get(state['status'], state['status'])} "
+                              'on another device')
+    return state
+
+
+def _wait_turn(on_wait, cancelled) -> None:
+    if on_wait:
+        on_wait()
+    _call_off(cancelled)
 
 
 def _call_off(cancelled) -> None:

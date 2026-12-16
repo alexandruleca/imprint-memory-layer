@@ -434,7 +434,7 @@ class RecordingTests(unittest.TestCase):
 
     def test_the_queue_runs_transcription_for_a_valid_id_only(self):
         self.assertEqual(job_queue._build_argv('transcribe-recording', {'id': 'a' * 32})[1:],
-                         ['-m', 'imprint.recordings', 'transcribe', 'a' * 32])
+                         ['-P', '-m', 'imprint.recordings', 'transcribe', 'a' * 32])
         with self.assertRaisesRegex(ValueError, 'recording ID'):
             job_queue._build_argv('transcribe-recording', {'id': '../x'})
 

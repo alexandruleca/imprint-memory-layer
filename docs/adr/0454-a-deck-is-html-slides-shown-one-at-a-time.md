@@ -1,5 +1,5 @@
 ---
-title: ADR 0448 — A deck is HTML slides shown one at a time
+title: ADR 0454 — A deck is HTML slides shown one at a time
 description: Kind deck is an HTML entry of top-level section slides with unique ids; Istaryo adds a deck script that shows one 16:9 slide at a time; speaker notes live in notes.json and never leave through a Public link, Presentation or Demo.
 ---
 

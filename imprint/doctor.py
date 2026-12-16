@@ -232,8 +232,8 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
             from fastmcp import Client
             from fastmcp.client.transports import StdioTransport
             with tempfile.TemporaryDirectory(prefix='imprint-doctor-') as directory:
-                transport = StdioTransport(command=sys.executable, args=['-m', 'imprint'], cwd=str(project_dir),
-                                           env=os.environ.copy(), log_file=Path(directory) / 'mcp.log')
+                transport = StdioTransport(command=sys.executable, args=['-P', '-m', 'imprint'], cwd=str(project_dir),
+                                           env={**os.environ, 'PYTHONPATH': str(project_dir)}, log_file=Path(directory) / 'mcp.log')
                 async with Client(transport) as client:
                     return len(await client.list_tools())
         try:

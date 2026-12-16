@@ -54,6 +54,7 @@ import re
 import threading
 
 from .. import event_clock, peer_clock
+from ..sqlite_rows import fetch
 from ..tasks.actors import ACTORS, SYSTEM, _actor
 from . import comments as C, demos as D, files as F
 from .bundle import link_id, unb64
@@ -141,8 +142,8 @@ def manifest(workspace: str) -> dict[str, float]:
     with reading(workspace) as conn:
         if conn is None:
             return {}
-        found = {f"e:{row['id']}": 0.0 for row in conn.execute('SELECT id FROM events')}
-        needed = [row['sha'] for row in conn.execute('SELECT DISTINCT sha FROM refs')]
+        found = {f"e:{row['id']}": 0.0 for row in fetch(conn, 'SELECT id FROM events')}
+        needed = [row['sha'] for row in fetch(conn, 'SELECT DISTINCT sha FROM refs')]
     found.update({f'f:{sha}': _held(workspace, sha) for sha in needed})
     return found
 

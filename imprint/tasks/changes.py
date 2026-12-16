@@ -186,6 +186,9 @@ def edit(task: str, *, title=_UNSET, description=_UNSET, project=_UNSET, priorit
                                  'cannot become a Feature until that claim ends')
         if 'acceptance' in fields and not fields['acceptance'] and state['status'] == 'ready' and not feature:
             raise ValueError('A Ready task keeps at least one acceptance criterion')
+        if 'project' in fields and fields['project'] != state['project'] and state['checkpoints']:
+            from .feature_branches import check_checkpoint
+            check_checkpoint(conn, {**state, 'project': fields['project']})
     return _change(task, 'edited', fields, actor, workspace, check)
 
 
@@ -258,6 +261,9 @@ def move(task: str, status: str, *, position: float | None = None, actor: dict |
             if actor['session'] in (state['worked_by'], state.get('submitted_by')):
                 raise PermissionError('The session that did the work does not mark it Done: '
                                       'another session or the user does')
+        if status in ('in_progress', 'review', 'done'):
+            from .feature_branches import starting
+            starting(conn, state)
     return _change(task, 'moved', data, actor, workspace, check)
 
 
@@ -303,7 +309,11 @@ def link(task: str, *, feature=_UNSET, add_blockers=(), remove_blockers=(), acto
         data = {}
         if feature is not _UNSET:
             data['feature'] = _uid(conn, feature) if feature else None
-            _check_feature(conn, uid, data['feature'], _state(conn, uid).get('kind'))
+            state = _state(conn, uid)
+            _check_feature(conn, uid, data['feature'], state.get('kind'))
+            if data['feature'] != state['feature'] and state['checkpoints']:
+                from .feature_branches import check_checkpoint
+                check_checkpoint(conn, {**state, 'feature': data['feature']})
         if add_blockers:
             data['add_blockers'] = [_uid(conn, b) for b in add_blockers]
             _check_blockers(conn, uid, data['add_blockers'])

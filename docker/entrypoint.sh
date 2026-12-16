@@ -18,10 +18,10 @@ shift || true
 
 case "$CMD" in
     api)
-        exec python -m imprint.api --container-bind --host 0.0.0.0 --port "${IMPRINT_PORT:-8420}" --no-browser "$@"
+        exec python -P -m imprint.api --container-bind --host 0.0.0.0 --port "${IMPRINT_PORT:-8420}" --no-browser "$@"
         ;;
     mcp)
-        exec python -m imprint
+        exec python -P -m imprint
         ;;
     shell)
         exec sh "$@"

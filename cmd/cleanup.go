@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/hunter/imprint/internal/configfile"
@@ -271,6 +272,31 @@ func claudeNamesFormerProject(project string) bool {
 		}
 	}
 	return false
+}
+
+// protectEntries puts -P into the entries an earlier release wrote, whose server
+// loads modules from the folder the client starts it in (ADR 0450). Everything
+// else in such an entry stays, and so does an entry the person wrote in another way.
+func protectEntries(registrations []clientCleanup, project string) {
+	for _, r := range registrations {
+		value, err := registeredEntry(r)
+		if err != nil {
+			if content, _ := os.ReadFile(r.registry); strings.Contains(string(content), `"imprint"`) {
+				output.Warn("Could not check the entry in " + err.Error() + ". If it starts Python with -m, put -P before that.")
+			}
+			continue
+		}
+		entry, _ := value.(map[string]any)
+		args, _ := entry["args"].([]any)
+		if !namesProject(entry["command"], platform.VenvDir(project)) || !slices.Equal(args, mcpServerArgs()[1:]) {
+			continue
+		}
+		if _, err := jsonutil.EnsureMCPServerNested(r.registry, r.keys, "imprint", map[string]any{"args": mcpServerArgs()}); err != nil {
+			output.Warn("Could not update " + r.registry + ": " + err.Error())
+			continue
+		}
+		output.Success("The MCP server in " + r.registry + " loads no code from your projects' folders now")
+	}
 }
 
 func cleanupClient(c clientCleanup, project string) error {

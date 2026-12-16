@@ -39,6 +39,7 @@ import time
 from contextlib import contextmanager
 
 from . import config, peer_clock
+from .sqlite_rows import fetch
 
 # Datasets whose deletions travel. Recordings belong to the device, not to a
 # workspace: their deletions are kept once and every paired workspace carries them.
@@ -178,7 +179,8 @@ def _kept(conn, table: str, column: str, workspace: str, dataset: str, refusals:
         query += f' UNION ALL SELECT key, {column} FROM refusals WHERE workspace = ? AND dataset = ? ' \
                  f'AND {column} IS NOT NULL'
         params += [workspace, dataset]
-    return dict(conn.execute(f'SELECT key, max({column}) FROM ({query}) GROUP BY key', params).fetchall())
+    return {row['key']: row['latest'] for row in fetch(
+        conn, f'SELECT key, max({column}) AS latest FROM ({query}) GROUP BY key', params)}
 
 
 def held(workspace: str | None, dataset: str = 'memories', *, refusals: bool = False) -> dict[str, float]:

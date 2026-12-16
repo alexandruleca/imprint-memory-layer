@@ -104,7 +104,7 @@ func TestSetupGrokConnectsReconnectsAndDisconnects(t *testing.T) {
 	servers := doc["mcp_servers"].(map[string]any)
 	entry, _ := servers["imprint"].(map[string]any)
 	env, _ := entry["env"].(map[string]any)
-	if entry["command"] != bp.VenvPython || !slices.Equal(entry["args"].([]any), []any{"-m", "imprint"}) || servers["other"] == nil ||
+	if entry["command"] != bp.VenvPython || !slices.Equal(entry["args"].([]any), mcpServerArgs()) || servers["other"] == nil ||
 		doc["ui"].(map[string]any)["theme"] != "mine" || !strings.Contains(first[0], "# my settings") {
 		t.Fatalf("config.toml = %s", first[0])
 	}

@@ -149,7 +149,7 @@ class ManifestTests(unittest.TestCase):
              patch.object(config, 'get_data_dir', return_value=Path(directory)), \
              patch.dict(imprint_graph._conns, clear=True), \
              patch.object(vectorstore, '_scroll_all', return_value=[]), \
-             patch.object(source_snapshots, 'list_metadata', return_value=[]):
+             patch.object(source_snapshots, 'list_versions', return_value=[]):
             try:
                 config.register_workspace('peer')
                 imprint_graph.import_fact(fact, 'default')
@@ -194,7 +194,7 @@ class ManifestTests(unittest.TestCase):
 
         with patch.object(vectorstore, '_scroll_all', side_effect=scroll), \
              patch.object(imprint_graph, '_connection', connection), \
-             patch.object(source_snapshots, 'list_metadata',
+             patch.object(source_snapshots, 'list_versions',
                           return_value=[{'project': 'p', 'source': 's', 'updated_at': 3}]), \
              patch.object(core_memories, 'manifest', return_value={'c' * 32: 4.0}), \
              patch('imprint.placement_sync.manifest', return_value={'["o", ""]': 5.0}), \

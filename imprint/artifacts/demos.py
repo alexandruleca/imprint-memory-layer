@@ -37,7 +37,7 @@ import re
 from urllib.parse import unquote
 
 from ..tasks.actors import USER, _actor
-from . import deck as Deck, files as F
+from . import files as F
 from .state import version_of
 from .store import VERSION_ID, append, get_file, project, reading, remove_unneeded, state_of, uid_of, \
     workspace_name, writing
@@ -389,9 +389,6 @@ def _carried(version: dict, text: str, room_files: int, room_bytes: int) -> tupl
     never carried: every paired device would refuse the whole Version."""
     rows, too_long = [], []
     for item in version['files']:
-        # Speaker notes never leave the person's devices (ADR 0448).
-        if Deck.is_notes(item['path']):
-            continue
         if len(PRESENTED + item['path']) > F.MAX_PATH:
             too_long.append(item['path'])
             continue

@@ -20,7 +20,7 @@ func Disable(args []string) {
 	uiStop(nil)
 	python := platform.VenvPython(project)
 	if platform.FileExists(python) {
-		out, err := runner.RunCaptureEnv(python, []string{"PYTHONPATH=" + project, "IMPRINT_DATA_DIR=" + platform.DataDir(project)}, "-c", `from imprint import qdrant_runner as q; print('stopped' if q.stop() else 'not running')`)
+		out, err := runner.PythonOutput(python, []string{"PYTHONPATH=" + project, "IMPRINT_DATA_DIR=" + platform.DataDir(project)}, "-c", `from imprint import qdrant_runner as q; print('stopped' if q.stop() else 'not running')`)
 		if err != nil {
 			output.Fail("Could not stop Qdrant: " + err.Error() + ": " + out)
 		}
@@ -51,7 +51,7 @@ func Enable(args []string) {
 	venvPython := platform.VenvPython(projectDir)
 	dataDir := platform.DataDir(projectDir)
 	if platform.FileExists(venvPython) {
-		out, _ := runner.RunCaptureEnv(venvPython,
+		out, _ := runner.PythonOutput(venvPython,
 			[]string{"PYTHONPATH=" + projectDir, "IMPRINT_DATA_DIR=" + dataDir},
 			"-c", `from imprint import qdrant_runner as q; h,p=q.ensure_running(download_now=True); print(f'qdrant ready at {h}:{p}')`)
 		output.Info(out)

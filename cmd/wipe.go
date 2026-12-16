@@ -103,7 +103,7 @@ func wipeSingleWorkspace(projectDir, dataDir, workspace string, force bool) {
 			"IMPRINT_DATA_DIR=" + dataDir,
 		}
 		output.Info("deleting collection: " + coll)
-		out, err := runner.RunCaptureEnv(venvPython, envVars,
+		out, err := runner.PythonOutput(venvPython, envVars,
 			"-c", fmt.Sprintf(`
 from imprint import qdrant_runner, source_snapshots
 source_snapshots.remove(workspace=%q)
@@ -194,7 +194,7 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 			"IMPRINT_DATA_DIR=" + dataDir,
 		}
 		output.Info("stopping Qdrant server...")
-		runner.RunCaptureEnv(venvPython, envVars,
+		runner.PythonOutput(venvPython, envVars,
 			"-c", `from imprint import qdrant_runner as q; q.stop()`)
 	}
 
@@ -270,7 +270,7 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 			"IMPRINT_DATA_DIR=" + dataDir,
 		}
 		output.Info("restarting Qdrant server...")
-		out, err := runner.RunCaptureEnv(venvPython, envVars,
+		out, err := runner.PythonOutput(venvPython, envVars,
 			"-c", `from imprint import qdrant_runner as q; h,p=q.ensure_running(download_now=True); print(f"running at {h}:{p}")`)
 		if err != nil {
 			output.Warn("server restart failed: " + err.Error() + "\n" + out)

@@ -35,7 +35,7 @@ from typing import Iterator
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import deck as D, files as F, render
+from . import files as F, render
 from .store import get_file, workspace_name
 
 
@@ -113,7 +113,7 @@ def pack(state: dict, version: dict | str, workspace: str | None, expires_at: in
     if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)):
         raise ValueError('expires_at is a Unix time in seconds')
     entries, contents = [], []
-    for item in D.without_notes(found['files']):
+    for item in found['files']:
         data = get_file(ws, item['sha256'])
         if F.digest(data) != item['sha256']:
             raise LookupError(f'This device\'s copy of {item["path"]} does not match its SHA-256')

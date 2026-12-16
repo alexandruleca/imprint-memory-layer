@@ -143,8 +143,8 @@ async def _prepare(args, *, identity: dict) -> dict:
     forwarded = {k: v for k, v in os.environ.items() if k.startswith("IMPRINT_") or k in {
         "HF_TOKEN", "HF_HOME", "HF_HUB_CACHE", "XDG_CACHE_HOME", "LD_LIBRARY_PATH", "CUDA_VISIBLE_DEVICES",
     }}
-    forwarded.update(IMPRINT_DATA_DIR=str(data_dir), IMPRINT_WORKSPACE=args.workspace)
-    transport = StdioTransport(command=sys.executable, args=["-m", "imprint"], env=forwarded,
+    forwarded.update(PYTHONPATH=str(Path(__file__).resolve().parent.parent), IMPRINT_DATA_DIR=str(data_dir), IMPRINT_WORKSPACE=args.workspace)
+    transport = StdioTransport(command=sys.executable, args=["-P", "-m", "imprint"], env=forwarded,
                                cwd=str(Path(__file__).resolve().parent.parent), keep_alive=False)
     async with Client(transport, timeout=args.timeout, init_timeout=min(args.timeout, 30)) as client:
         session = await prepare_session(client, workspace=args.workspace, queries=args.query,
