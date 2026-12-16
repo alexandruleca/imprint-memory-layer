@@ -131,7 +131,7 @@ class GrokTests(StoreCase):
         before = folder.stat()
         self.lease(conversation, 800, BEGAN + 2)
         os.utime(folder, ns=(before.st_atime_ns, before.st_mtime_ns))
-        with patch.object(live_stores, '_LEASES', 0):
+        with patch.object(live_stores, '_LEASES', -1):  # due even within one tick of the clock
             self.live(self.now)
         self.assertEqual(agents_live.conversation(sid)['conversation'], conversation.id)
 

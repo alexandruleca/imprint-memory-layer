@@ -383,6 +383,14 @@ class ServerHookTests(Served):
             self.assertNotEqual(notices.stamp(ONE), before)
         looked.assert_not_called()
 
+    def test_two_calls_within_one_tick_of_the_clock_leave_different_stamps(self):
+        with patch.object(notices.time, 'time_ns', return_value=1797454602920080000):
+            texts = []
+            for _ in range(2):
+                notices.leave_stamp(ONE, 'PostToolUse')
+                texts.append(notices.stamp(ONE)[1])
+        self.assertEqual(len(set(texts)), 2)
+
     def test_what_names_no_conversation_or_event_gets_nothing(self):
         for conversation, event in (('../../etc', 'PostToolUse'), (None, 'PostToolUse'), (ONE, 'Stop'), (ONE, None)):
             with self.subTest(conversation=conversation, event=event):

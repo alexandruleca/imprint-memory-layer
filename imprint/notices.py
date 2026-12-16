@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import sys
 import threading
 import time
@@ -183,9 +184,11 @@ def stamp(conversation: str) -> tuple[int, str] | None:
 
 
 def leave_stamp(conversation: str, event: str) -> None:
-    """What a hook's script leaves, for a hook that is a call of this server."""
+    """What a hook's script leaves, for a hook that is a call of this server.
+    The random part tells two calls apart within one tick of the clock, which
+    is 15 ms on Windows."""
     folder().mkdir(parents=True, exist_ok=True)
-    (folder() / f'{conversation}.hook').write_text(f'{event} {time.time_ns()}', encoding='utf-8')
+    (folder() / f'{conversation}.hook').write_text(f'{event} {time.time_ns()} {secrets.token_hex(4)}', encoding='utf-8')
 
 
 def root_of(conversation: str) -> str:
