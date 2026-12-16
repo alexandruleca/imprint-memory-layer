@@ -3,7 +3,7 @@ title: Dispatcher clients and sandboxes
 ---
 
 A dispatched session receives its claim token in a prompt carrying the built-in `imprint-dispatch` skill.
-The launchers in [`runners.py`](../../imprint/dispatch/runners.py) use `claude -p --permission-mode auto`, `codex exec --approve-for-me`, `cursor-agent -p --sandbox enabled --trust` and, inside Istaryo's own sandbox, `opencode run --standalone` for their respective clients.
+The launchers in [`runners.py`](../../imprint/dispatch/runners.py) use `claude -p --permission-mode auto`, `codex exec --approve-for-me`, `cursor-agent -p --sandbox enabled --trust` and, inside Istaryo's own sandbox, `opencode run --standalone` and `grok -p --permission-mode auto` for their respective clients.
 The Cursor settings copy is selected with `CURSOR_CONFIG_DIR`.
 Cursor CLI is `cursor-agent`, else `agent`, on PATH, only when that program is Cursor's: its file lies in Cursor's install folder, or its `--version` reads like `2026.12.14-b001b4d`.
 Another program with the name, such as Grok, is passed over for the newest version in `~/.local/share/cursor-agent/versions`; with none there, the client list names the program that holds the name ([ADR 0440](../adr/0440-cursor-cli-is-told-from-other-programs-that-take-its-name.md)).
@@ -14,9 +14,8 @@ Each session-starting role (Work, Review, Refine, and Land's landing sessions, a
 A Task assigned to a client still goes there; otherwise the role's pin, then `dispatch.default_client`, then the clients in turn.
 When Review is pinned to the client that did the work, the next allowed client reviews that Task, and the strip says so.
 When a role's pinned client cannot run here, that role falls back to the clients in turn and the strip says so ([ADR 0261](../adr/0261-the-dispatcher-hands-new-work-to-its-clients-in-turn.md), [ADR 0298](../adr/0298-each-dispatcher-role-may-pin-its-own-client.md)).
-It starts Claude Code, Codex, Cursor CLI and OpenCode, each only through a one-shot mode with an OS sandbox or a check of each action and never with a bypass flag ([ADR 0222](../adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)).
-OpenCode starts only on Linux and in WSL, inside Istaryo's sandbox, and stays unavailable with the reason on native Windows and, until a profile is tried there, on macOS ([ADR 0449](../adr/0449-istaryo-starts-grok-and-opencode-only-where-its-sandbox-holds.md), [ADR 0448](../adr/0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md)).
-The same will hold for Grok, which connects and learns where it runs and is not started yet.
+It starts Claude Code, Codex, Cursor CLI, OpenCode and Grok, each only through a one-shot mode with an OS sandbox or a check of each action and never with a bypass flag ([ADR 0222](../adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)).
+OpenCode and Grok start only on Linux and in WSL, inside Istaryo's sandbox, and stay unavailable with the reason on native Windows and, until a profile is tried there, on macOS ([ADR 0449](../adr/0449-istaryo-starts-grok-and-opencode-only-where-its-sandbox-holds.md), [ADR 0448](../adr/0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md)).
 Clients still without a safe mode, such as Cline and OpenClaw, are listed where they are installed and never started.
 Each can write in its run's temp folder, its `$TMPDIR`: Claude Code and Cursor CLI get it with `--add-dir` as a working folder of their own (Cursor CLI's sandbox otherwise refuses it), and Codex as its only entry in `writable_roots` ([ADR 0324](../adr/0324-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md); checked on Linux in WSL with Claude Code 2.1.332, Codex 0.171 and Cursor CLI 2026.12.02).
 Codex gets no write access to the repository's git folder, which holds the settings and hooks git runs outside any sandbox; its commits go through the escalation its note asks for, which Codex's automatic review approves ([ADR 0347](../adr/0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md)).
@@ -31,6 +30,15 @@ An action your settings or the project's ask about for everything, such as any e
 Your other MCP servers, and OpenCode's tools that publish pages or make pictures and videos, are off.
 OpenCode is found on PATH or in a folder its installers use, such as `~/.opencode/bin`; `dispatch.opencode.command` names another place.
 Once Istaryo is connected to it, OpenCode takes its turn among your clients: untick it on the Board's strip when its model is too small for your Tasks.
+
+Grok has a sandbox and has its model review each action, but its sandbox leaves your keys, Docker and Windows programs in reach, so it runs inside Istaryo's too, in the same places as OpenCode ([ADR 0460](../adr/0460-dispatched-grok-has-a-home-of-its-own-and-borrows-the-sign-in.md)).
+Each session gets a Grok folder of its own that ends with it; your `~/.grok` is not changed.
+From your settings it takes the model, the sign-in, what leaves your computer, which tools there are, and what you refuse or want to be asked about, in Claude Code's settings too.
+Everything else stays behind: what you always approve, hooks, plugins, your other MCP servers, and pictures and videos.
+When an action needs an approval, Grok is told that nobody can give one and goes another way.
+Your sign-in is shown to the session and never copied, so a session starts only when the sign-in outlasts it by half an hour; otherwise the client list says to run `grok login`, or to open Grok once.
+`dispatch.grok.command` names Grok's binary when it is neither on PATH nor in `~/.grok/bin`.
+Once Istaryo is connected to it, Grok takes its turn among your clients; untick it on the Board's strip to leave it out.
 
 Before claiming work, the Dispatcher checks that the selected client command still matches the detected command and runs the client's sandbox check again where it has one.
 If that check fails, the executable cannot start, or the client exits with an error on its own, the next selection and status read recheck clients at that location. This also applies to Mend.

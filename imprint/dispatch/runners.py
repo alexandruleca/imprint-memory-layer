@@ -9,7 +9,7 @@ found (Cursor CLI's sandbox), what a run needs written before it starts
 (Cursor CLI's own settings, ADR 0247), and builds its exact command line;
 every command line is checked against the refused flags before it runs.
 A client without either, or whose own sandbox leaves ways out, runs inside
-Istaryo's (OpenCode, ADR 0455; Grok, ADR 0458).
+Istaryo's (OpenCode, ADR 0455; Grok, ADR 0460).
 Adding a client is one entry in ``RUNNERS``.
 """
 
