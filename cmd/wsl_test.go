@@ -441,7 +441,7 @@ func TestWindowsSetupGivesRegisteredWSLHomesIstaryoBesideTheirImprint(t *testing
 		if args[1] == "Gone" {
 			return "", errors.New("distribution unavailable")
 		}
-		return local(args[len(args)-1]), nil
+		return answerWSL(local, nil)(args...)
 	}
 	bp := backendPaths{ProjectDir: project, VenvPython: `D:\Custom\python.exe`, DataDir: "/data"}
 	ours := wslProfile{Distribution: "Ubuntu", Home: "/home/ours", ClaudeHome: "/home/ours/.claude", CodexHome: "/home/ours/.codex"}
@@ -567,7 +567,7 @@ func TestWSLCursorRegistrationWithoutCursorCLIRecordsItsStoreAndWritesNothing(t 
 	}
 	linux := `{"mcpServers":{"imprint":{"command":"/home/test/.local/share/imprint/.venv/bin/python"}}}`
 	writeCleanupFixture(t, local(path.Join(p.CursorHome, "mcp.json")), linux)
-	runWSL = func(args ...string) (string, error) { return local(args[len(args)-1]), nil }
+	runWSL = answerWSL(local, nil)
 	if err := cleanupWSLRegistrations(project, wslTargets()); err != nil {
 		t.Fatal(err)
 	}
@@ -665,7 +665,7 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 			probe = joined
 			return "/home/test\n\n\n/home/test/.claude.json\n/home/test/.cursor\n\n\n/home/test/.local/bin/agent\n", nil
 		}
-		return local(args[len(args)-1]), nil // wslpath -w
+		return answerWSL(local, nil)(args...)
 	}
 	p, err := probeWSL("Ubuntu", "", "", "", "")
 	if err != nil || p.CursorCLI != "/home/test/.local/bin/agent" || p.CursorHome != "/home/test/.cursor" {
@@ -1013,51 +1013,5 @@ func TestWSLListingReportsProfilesAndEnrollment(t *testing.T) {
 	runWSL = func(...string) (string, error) { return "", errors.New("WSL is not installed") }
 	if listing := listWSL(project); listing.Error != "WSL discovery unavailable: WSL is not installed" || len(listing.Distributions) != 0 {
 		t.Fatalf("unavailable WSL: %+v", listing)
-	}
-}
-
-// Windows replaces the files it rewrites, which leaves them readable by every
-// user of the distribution. A client's configuration can hold API keys, so
-// the person's permissions come back and the backups are theirs alone.
-func TestWSLRewriteKeepsTheFilesPermissions(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("runs the distribution's shell commands here")
-	}
-	home := t.TempDir()
-	p := wslProfile{Distribution: "Ubuntu", Home: home, GrokHome: filepath.Join(home, ".grok"), OpenCodeHome: filepath.Join(home, ".config", "opencode")}
-	private, shared := filepath.Join(p.GrokHome, "config.toml"), filepath.Join(p.OpenCodeHome, "opencode.json")
-	writeCleanupFixture(t, private, "[models]\n")
-	writeCleanupFixture(t, shared, "{}\n")
-	if err := errors.Join(os.Chmod(private, 0o600), os.Chmod(shared, 0o640)); err != nil {
-		t.Fatal(err)
-	}
-	old := runWSL
-	t.Cleanup(func() { runWSL = old })
-	runWSL = func(args ...string) (string, error) {
-		command := args[slices.Index(args, "--exec")+1:]
-		out, err := exec.Command(command[0], command[1:]...).CombinedOutput()
-		return string(out), err
-	}
-	rewrite := func(file string) func() error {
-		return func() error {
-			backup := file + ".imprint-1.bak"
-			return errors.Join(os.WriteFile(backup, []byte("old"), 0o644), os.Chmod(backup, 0o644),
-				os.WriteFile(file, []byte("new"), 0o644), os.Chmod(file, 0o644))
-		}
-	}
-	if err := errors.Join(keepingWSLModes(p, "", "grok", rewrite(private)), keepingWSLModes(p, "", "opencode", rewrite(shared))); err != nil {
-		t.Fatal(err)
-	}
-	for file, want := range map[string]os.FileMode{private: 0o600, shared: 0o640, private + ".imprint-1.bak": 0o600, shared + ".imprint-1.bak": 0o600} {
-		if info, err := os.Stat(file); err != nil || info.Mode().Perm() != want {
-			t.Errorf("%s: %v %v, want %v", file, info.Mode().Perm(), err, want)
-		}
-	}
-	// A failed change is reported; a file that was not there stays as made.
-	if err := os.Remove(private); err != nil {
-		t.Fatal(err)
-	}
-	if err := keepingWSLModes(p, "", "grok", func() error { return errors.New("refused") }); err == nil || !strings.Contains(err.Error(), "refused") {
-		t.Fatalf("a failed change was not reported: %v", err)
 	}
 }

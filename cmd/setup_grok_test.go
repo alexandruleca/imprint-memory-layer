@@ -331,6 +331,9 @@ func wslFixture(t *testing.T) (root string, local func(string) string) {
 func TestWSLGrokRegistration(t *testing.T) {
 	root, local := wslFixture(t)
 	project := filepath.Join(root, "runtime")
+	old := runWSL
+	t.Cleanup(func() { runWSL = old })
+	runWSL = answerWSL(local, nil)
 	p := wslProfile{Distribution: "Ubuntu", Home: "/home/o'brien", ClaudeHome: "/home/o'brien/.claude", GrokHome: "/home/o'brien/.grok"}
 	bp := backendPaths{ProjectDir: project, VenvPython: filepath.Join(project, "python"), DataDir: filepath.Join(project, "data")}
 	config := local(path.Join(p.GrokHome, "config.toml"))
@@ -473,7 +476,7 @@ func TestDisconnectingClaudeCodeInWSLGivesGrokItsRules(t *testing.T) {
 	project := filepath.Join(root, "runtime")
 	old := runWSL
 	t.Cleanup(func() { runWSL = old })
-	runWSL = func(args ...string) (string, error) { return local(args[len(args)-1]), nil } // wslpath -w
+	runWSL = answerWSL(local, nil)
 	p := wslProfile{Distribution: "Ubuntu", Home: "/home/test", ClaudeHome: "/home/test/.claude", GrokHome: "/home/test/.grok"}
 	bp := backendPaths{ProjectDir: project, VenvPython: filepath.Join(project, "python"), DataDir: filepath.Join(project, "data")}
 	for _, target := range []string{"claude-code", "grok"} {

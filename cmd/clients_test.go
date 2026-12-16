@@ -205,7 +205,9 @@ func TestDisconnectingOneClientKeepsOtherWSLSelections(t *testing.T) {
 		if strings.Contains(strings.Join(args, " "), "imprint-probe") {
 			return "/home/me\n/home/me/.claude\n/home/me/.codex\n/home/me/.claude.json\n/home/me/.cursor\n\n\n", nil
 		}
-		return filepath.Join(root, "profiles", filepath.FromSlash(strings.TrimPrefix(args[len(args)-1], "/"))), nil
+		return answerWSL(func(value string) string {
+			return filepath.Join(root, "profiles", filepath.FromSlash(strings.TrimPrefix(value, "/")))
+		}, nil)(args...)
 	}
 	if err := cleanupWSLRegistrations(project, []string{"claude-code"}); err != nil {
 		t.Fatal(err)

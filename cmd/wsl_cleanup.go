@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/hunter/imprint/internal/configfile"
-	"github.com/hunter/imprint/internal/output"
 )
 
 type wslRegistration struct {
@@ -123,24 +121,7 @@ func cleanupWSLRegistrations(project string, targets []string) error {
 		}
 		local, err := wslProfileMapper(r.Profile, r.User)
 		if err == nil {
-			content, readErr := os.ReadFile(local(path.Join(dir, "imprint-wsl")))
-			if readErr != nil && !os.IsNotExist(readErr) {
-				err = readErr
-			} else if readErr == nil && !strings.Contains(string(content), shellQuote(wslBridge(project))) {
-				// A newer/different installation owns the shared launcher now.
-				output.Skip("Preserving another runtime's WSL bridge in " + r.Profile.Distribution)
-			} else {
-				err = keepingWSLModes(r.Profile, r.User, r.Target, func() error { return removeWSLProfile(r.Profile, r.Target, local) })
-			}
-		}
-		if err == nil && r.Target != "grok" {
-			err = settleWSLGrokRules(project, r.Profile, local)
-		}
-		if err == nil {
-			err = releaseWSLCommand(project, r, local)
-		}
-		if err == nil {
-			err = saveWSLRegistration(project, r, true)
+			err = unregisterWSLClient(project, r, local, true)
 		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("WSL %s (%s): %w", r.Profile.Distribution, r.Target, err))
