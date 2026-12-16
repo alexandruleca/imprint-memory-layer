@@ -31,6 +31,7 @@ from . import page_reading
 from . import tool_formats
 from . import model_profiles
 from .model_profiles import EMBEDDING_DIM, EMBEDDING_REPO, HELPER_REPO, HELPER_FILE
+from .text_files import read_text
 
 
 @dataclass(frozen=True)
@@ -717,7 +718,7 @@ SETTINGS: list[Setting] = [
     # the imprint skill; these clients get the full block anyway. Upkeep
     # adds a client whose agents stopped searching first.
     Setting("instructions.full_rules", "IMPRINT_INSTRUCTIONS_FULL_RULES", "", str,
-            "Comma-separated clients that get the full Istaryo rules block instead of the short one (claude-code, codex, cursor, copilot, opencode)"),
+            "Comma-separated clients that get the full Istaryo rules block instead of the short one (claude-code, codex, cursor, copilot, opencode, grok)"),
 
     # ── Upkeep (ADR 0201) ─────────────────────────────────────
     # The idle slot's last step: what is stored, brought up to the current
@@ -815,7 +816,7 @@ class ConfigFileError(ValueError):
 def _load_config() -> dict:
     p = _config_path()
     try:
-        text = p.read_text()
+        text = read_text(p)
     except FileNotFoundError:
         return {}
     except OSError as e:

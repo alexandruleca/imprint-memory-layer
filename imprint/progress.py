@@ -56,7 +56,7 @@ def write_progress(
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, suffix=".tmp")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
         os.replace(tmp, p)
     except Exception:
@@ -78,7 +78,7 @@ def read_progress() -> dict | None:
     """Read progress file.  Returns None if missing, unreadable, or PID dead."""
     p = progress_path()
     try:
-        data = json.loads(p.read_text())
+        data = json.loads(p.read_text(encoding='utf-8'))
     except (OSError, json.JSONDecodeError):
         return None
 

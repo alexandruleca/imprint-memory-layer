@@ -109,7 +109,7 @@ def run_worker(root: Path, job_id: str) -> int:
             if problem:
                 emit({"stage": "blocked", "problem": problem})
                 return 2
-            with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
+            with open(os.devnull, "w", encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet):
                 if not mlx_runtime.enabled() and voice_bundle.available():
                     voice_bundle.install(root, progress=emit, download_prefix=f".voice-{job_id}-")
                 else:

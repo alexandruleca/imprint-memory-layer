@@ -114,10 +114,7 @@ func TestCleanupWSLJournalRetriesAndPreservesForeignBridge(t *testing.T) {
 	bp := backendPaths{ProjectDir: project, VenvPython: filepath.Join(project, "python"), DataDir: filepath.Join(project, "data")}
 	old := runWSL
 	t.Cleanup(func() { runWSL = old })
-	runWSL = func(args ...string) (string, error) {
-		value := args[len(args)-1]
-		return local(value), nil
-	}
+	runWSL = answerWSL(local, nil)
 	if err := applyWSLProfile(p, bp, "codex", local, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +136,7 @@ func TestCleanupWSLJournalRetriesAndPreservesForeignBridge(t *testing.T) {
 	if len(records) != 1 {
 		t.Fatal("retry journal lost")
 	}
-	runWSL = func(args ...string) (string, error) { return local(args[len(args)-1]), nil }
+	runWSL = answerWSL(local, nil)
 	if err := cleanupWSLRegistrations(project, []string{"codex"}); err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +289,9 @@ func TestCleanupMigratesLegacySelectionBesideCustomProfile(t *testing.T) {
 			probed = true
 			return "/default\n\n/default/.codex\n/default/.claude.json\n\n\n\n", nil
 		}
-		return filepath.Join(root, "profiles", filepath.FromSlash(strings.TrimPrefix(args[len(args)-1], "/"))), nil
+		return answerWSL(func(value string) string {
+			return filepath.Join(root, "profiles", filepath.FromSlash(strings.TrimPrefix(value, "/")))
+		}, nil)(args...)
 	}
 	if err := cleanupWSLRegistrations(project, []string{"codex"}); err != nil {
 		t.Fatal(err)

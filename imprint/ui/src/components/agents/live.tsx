@@ -17,7 +17,9 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList } from "@/components/ui/tabs";
 import { Hint } from "@/components/hint";
+import { CountTab } from "@/components/review/review-header";
 import { AgentAccessSwitch } from "@/components/agent-access-switch";
 import { openAgentsTab } from "@/lib/agents-tab";
 import { getPairedDevices } from "@/lib/sync-api";
@@ -114,6 +116,27 @@ function quietFor(agent: LiveAgent, now: Date): boolean {
   return agent.state === "idle" && now.getTime() / 1000 - agent.activity.since > DIM_AFTER;
 }
 
+/** Which projects Live lists: those being worked on, or those with only idle agents. The address keeps the second
+ * (/agents/?projects=idle#live), so a reload and a link open it. */
+type LiveProjects = "active" | "idle";
+const PROJECTS_PARAM = "projects";
+
+/** The projects someone works on: with an agent that works, waits for you or needs your answer, or that holds a Task,
+ * on any device shown. The others' agents are only left open. */
+function activeProjects(agents: LiveAgent[]): Set<string> {
+  return new Set(agents.filter((a) => a.state !== "idle" || a.task).map((a) => a.project || ""));
+}
+
+function useLiveProjects(): [LiveProjects, (next: LiveProjects) => void] {
+  // Live shows once its report is read, in the browser, so the first render can read the address.
+  const [shown, setShown] = useState<LiveProjects>(() => typeof window !== "undefined"
+    && new URLSearchParams(window.location.search).get(PROJECTS_PARAM) === "idle" ? "idle" : "active");
+  return [shown, (next) => {
+    setShown(next);
+    openAgentsTab("live", (search) => { if (next === "idle") search.set(PROJECTS_PARAM, next); else search.delete(PROJECTS_PARAM); });
+  }];
+}
+
 /** Open a Task in the Board's drawer, from any tab of the page. */
 export function openTask(id: string) {
   openAgentsTab("board", (search) => search.set("task", id));
@@ -149,6 +172,7 @@ export function LiveView() {
   const [talking, setTalking] = useState<Talking | null>(null);
   const [filter, setFilter] = useState<LiveFilter | null>(null);
   const [layout, setLayout] = useLayout();
+  const [projects, setProjects] = useLiveProjects();
   if (!live.data) {
     return (
       <div className="space-y-4 px-4 sm:px-8" aria-busy={!live.error}>
@@ -181,7 +205,16 @@ export function LiveView() {
   const shownFilter = filter && counts[filter] > 0 ? filter : null;
   const pick = (agents: LiveAgent[], elsewhere: boolean) => shownFilter === "others" ? (elsewhere ? agents : [])
     : shownFilter ? agents.filter((a) => a.state === shownFilter) : agents;
-  const agentsShown = pick(data.agents, false);
+  const active = activeProjects(everyone);
+  // Without an agent there is nothing to split: the page then says so whatever the address asks for.
+  const tab = everyone.length > 0 ? projects : "active";
+  const tabbed = everyone.length > 0 && !shownFilter;
+  const idleProjects = new Set(everyone.map((a) => a.project || "").filter((project) => !active.has(project))).size;
+  // A chip counts and shows its agents in every project; without one, the tab says which projects show.
+  const listed = (agents: LiveAgent[]) => shownFilter ? agents : agents.filter((a) => active.has(a.project || "") === (tab === "active"));
+  const agentsShown = listed(pick(data.agents, false));
+  // What was asked for shows open: the idle projects, or the idle agents alone.
+  const unfolded = shownFilter ? shownFilter === "idle" : tab === "idle";
   const conversationDevice = talking?.remote && (devices.find((d) => d.fingerprint === talking.remote?.fingerprint)
     ?? { ...talking.remote, online: false });
   const open = talking ? (talking.remote ? remoteOpen(talking, devices) : data.agents.find((a) => a.id === talking.id)) ?? null : null;
@@ -194,25 +227,56 @@ export function LiveView() {
       {/* Cursor sessions Imprint hosts: started, talked to and stopped here (ADR 0278), in the simple dashboard's Tasks too (ADR 0297). */}
       <HostedSessions now={now} />
       <AgentAccess />
-      {data.agents.length === 0 ? shownFilter !== "others" && (
-        <Empty className="border border-border bg-card">
-          <EmptyHeader>
-            <EmptyMedia variant="icon"><Bot aria-hidden /></EmptyMedia>
-            <EmptyTitle>No agents are running on this device.</EmptyTitle>
-            <EmptyDescription>
-              An agent shows here while its client is open with Istaryo connected: what it is doing, its Task and its tokens, read from
-              its own transcript. Nothing here asks a model.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : <AgentGroups agents={agentsShown} {...groups} />}
-      {reporting.map((device) => {
-        const agents = pick(device.agents, true);
-        return (!shownFilter || agents.length > 0) && <DeviceAgents key={device.fingerprint} device={device} agents={agents} {...groups} />;
-      })}
-      {(data.others.length > 0 || devices.some((d) => !d.online)) && (!shownFilter || shownFilter === "others") && (
-        <Others data={data} devices={devices} now={now} />
-      )}
+      <Tabs value={tab} onValueChange={(next) => setProjects(next as LiveProjects)} className="gap-5">
+        {tabbed && (
+          <div className="border-b border-border">
+            <TabsList variant="line" aria-label="Projects" className="h-9 justify-start">
+              <CountTab value="active" name="Active projects" count={active.size} />
+              <CountTab value="idle" name="Idle projects" count={idleProjects} />
+            </TabsList>
+          </div>
+        )}
+        {/* One panel for both tabs, and for a chip, which hides them: an agent's card keeps what is typed in it. */}
+        <TabsContent value={tab} className="space-y-5" {...(tabbed ? {} : { role: "presentation", tabIndex: undefined, "aria-labelledby": undefined })}>
+          {tabbed && (tab === "active" ? active.size === 0 : idleProjects === 0) && (
+            <Empty className="border border-border bg-card">
+              <EmptyHeader>
+                <EmptyMedia variant="icon"><Moon aria-hidden /></EmptyMedia>
+                <EmptyTitle>{tab === "active" ? "No project is being worked on right now." : "No project is idle."}</EmptyTitle>
+                <EmptyDescription>
+                  {tab === "active"
+                    ? "Every running agent is idle and none holds a Task. A project comes back here when one of its agents starts."
+                    : "Each project with a running agent is being worked on."}
+                </EmptyDescription>
+              </EmptyHeader>
+              <Button variant="outline" size="sm" onClick={() => setProjects(tab === "active" ? "idle" : "active")}>
+                {tab === "active" ? `Show ${idleProjects} idle ${idleProjects === 1 ? "project" : "projects"}` : "Show active projects"}
+              </Button>
+            </Empty>
+          )}
+          {data.agents.length === 0 ? shownFilter !== "others" && (shownFilter || tab === "active") && (
+            <Empty className="border border-border bg-card">
+              <EmptyHeader>
+                <EmptyMedia variant="icon"><Bot aria-hidden /></EmptyMedia>
+                <EmptyTitle>No agents are running on this device.</EmptyTitle>
+                <EmptyDescription>
+                  An agent shows here while its client is open with Istaryo connected: what it is doing, its Task and its tokens, read from
+                  its own transcript. Nothing here asks a model.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : <AgentGroups agents={agentsShown} unfolded={unfolded} {...groups} />}
+          {reporting.map((device) => {
+            const agents = listed(pick(device.agents, true));
+            // A device with nothing to list is named among the active projects only, where Live opens.
+            return (agents.length > 0 || (!shownFilter && tab === "active"))
+              && <DeviceAgents key={device.fingerprint} device={device} agents={agents} unfolded={unfolded} {...groups} />;
+          })}
+          {(data.others.length > 0 || devices.some((d) => !d.online)) && (shownFilter ? shownFilter === "others" : tab === "active") && (
+            <Others data={data} devices={devices} now={now} />
+          )}
+        </TabsContent>
+      </Tabs>
       <Sheet open={!!open} onOpenChange={(o) => { if (!o) setTalking(null); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
           {open && ((open.hosted || open.client === "cursor-hosted") && !talking?.remote
@@ -243,16 +307,20 @@ function agentCount(n: number): string {
   return `${n} ${n === 1 ? "agent" : "agents"}`;
 }
 
-/** Agents grouped by project, those that need your answer first; those idle for over 30 minutes fold away. */
-function AgentGroups({ agents, remote, now, simple, layout, onChanged, onConversation }: GroupProps & { agents: LiveAgent[]; remote?: Remote }) {
+/** Agents grouped by project, those that need your answer first; those idle for over 30 minutes fold away, unless
+ * `unfolded`: the idle projects hold little else. */
+function AgentGroups({ agents, remote, unfolded = false, now, simple, layout, onChanged, onConversation }: GroupProps & {
+  agents: LiveAgent[]; remote?: Remote; unfolded?: boolean;
+}) {
   const projects = [...new Set(agents.map((a) => a.project || ""))];
   const Heading = remote ? "h3" : "h2";
   return projects.map((project) => {
     const mine = agents.filter((a) => (a.project || "") === project)
       .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.activity.since - a.activity.since);
     // Agents idle for over 30 minutes (a client left open) fold away, so those at work come first.
-    const quiet = mine.filter((a) => quietFor(a, now));
-    const active = mine.filter((a) => !quietFor(a, now));
+    const folds = (agent: LiveAgent) => !unfolded && quietFor(agent, now);
+    const quiet = mine.filter(folds);
+    const active = mine.filter((a) => !folds(a));
     const card = (agent: LiveAgent) => layout === "list"
       ? <AgentRow key={agent.id} agent={agent} now={now} remote={remoteFor(remote, agent)} onChanged={onChanged}
         onConversation={() => onConversation(agent, remote)} />
@@ -304,7 +372,7 @@ function AgentAccess() {
 
 /** A linked device's agents under its name, with the same cards and rows as this device's, as its last report
  * carried them (ADR 0251), with actions this device was granted (ADR 0252). */
-function DeviceAgents({ device, agents, ...props }: GroupProps & { device: LiveDevice; agents: LiveAgent[] }) {
+function DeviceAgents({ device, agents, ...props }: GroupProps & { device: LiveDevice; agents: LiveAgent[]; unfolded: boolean }) {
   return (
     <section aria-label={`On ${device.name}, ${agentCount(agents.length)}`} data-device={device.fingerprint} className="space-y-3">
       <h2 className="flex items-baseline gap-2 text-sm font-semibold">
@@ -313,7 +381,9 @@ function DeviceAgents({ device, agents, ...props }: GroupProps & { device: LiveD
         <span className="text-xs font-normal text-muted-foreground tabular-nums">{agents.length}</span>
       </h2>
       {agents.length === 0
-        ? <p className="text-xs text-muted-foreground">No agents are running on {device.name}.</p>
+        ? <p className="text-xs text-muted-foreground">
+            {device.agents.length > 0 ? `Only idle projects on ${device.name}.` : `No agents are running on ${device.name}.`}
+          </p>
         : <AgentGroups agents={agents} remote={device} {...props} />}
       {device.truncated > 0 && (
         <p className="text-xs text-muted-foreground">{agentCount(device.truncated)} more did not fit in {device.name}&apos;s report.</p>

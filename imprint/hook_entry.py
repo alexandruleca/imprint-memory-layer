@@ -29,6 +29,25 @@ def _cwd(payload):
     return root if isinstance(root, str) and root else None
 
 
+def is_grok(payload):
+    """Whether Grok sent this payload (ADR 0446). Grok runs Claude Code's
+    hooks beside its own, and its payloads carry Claude Code's fields, its own
+    camelCase ones and no version; ``workspaceRoot`` is only Grok's."""
+    return isinstance(payload, dict) and 'workspaceRoot' in payload and 'hookEventName' in payload
+
+
+def _client_of(payload):
+    """The client whose hook this is, as the client table names it, or None:
+    Cursor and Grok say it in their payload, Codex and Claude Code by the
+    folder that holds the transcript."""
+    if 'cursor_version' in payload:
+        return 'cursor'
+    if is_grok(payload):
+        return 'grok'
+    transcript = str(payload.get('transcript_path') or '').replace('\\', '/')
+    return 'codex' if '/.codex/' in transcript else 'claude-code' if '/.claude/' in transcript else None
+
+
 def read_payload():
     """The hook's JSON payload, or None. Cursor on Windows puts UTF-8 byte
     order marks before it, one or two depending on the computer (ADR 0236)."""
@@ -46,7 +65,7 @@ ONCE_KEEP_SECONDS = 86400
 
 @contextmanager
 def _claims_locked(claims):
-    """Hold the lock under which a Cursor event's claim is checked, taken and
+    """Hold the lock under which an event's claim is checked, taken and
     swept, so that no hook decides on a claim another is changing (ADR 0236).
     The lock file sits beside the claims folder, never swept with them."""
     with open(claims.parent / 'once.lock', 'a+b') as file:
@@ -100,28 +119,29 @@ def _sweep_claims(claims, now):
 
 def first_hook(payload, data_dir):
     """Whether this is the first of Imprint's hooks to answer this event of a
-    Cursor turn. Cursor also runs Claude Code's hooks, so where both clients
-    are connected Imprint's hook for an event runs twice, at the same moment;
-    the first one acts and the other stays silent (ADR 0236). The claim names
-    the session, event and generation; one older than ONCE_SECONDS belongs
-    to an earlier occurrence, so a resumed session is told again. Claims are
-    checked, renewed and swept under one lock. Other clients' payloads, and
-    anything that cannot be told apart, always act."""
-    if not isinstance(payload, dict) or 'cursor_version' not in payload:
+    Cursor or Grok turn. Both also run Claude Code's hooks, so where Claude
+    Code is connected too Imprint's hook for an event can run twice; the first
+    one acts and the other stays silent (ADRs 0236, 0446). The claim names
+    the session, event and turn (Cursor's generation, Grok's prompt); one
+    older than ONCE_SECONDS belongs to an earlier occurrence, so a resumed
+    session is told again. Claims are checked, renewed and swept under one
+    lock. Other clients' payloads, and anything that cannot be told apart,
+    always act."""
+    if not isinstance(payload, dict) or not ('cursor_version' in payload or is_grok(payload)):
         return True
     session = payload.get('session_id') or payload.get('conversation_id')
     event = payload.get('hook_event_name')
     if not (isinstance(session, str) and session and isinstance(event, str) and event):
         return True
     now = time.time()
-    key = '\n'.join((session, event, str(payload.get('generation_id') or '')))
+    key = '\n'.join((session, event, str(payload.get('generation_id') or payload.get('promptId') or '')))
     claims = Path(data_dir) / '.sessions' / 'once'
     try:
         claims.mkdir(parents=True, exist_ok=True)
         with _claims_locked(claims):
             if not _claim_event(claims / hashlib.sha256(key.encode()).hexdigest(), now):
                 return False
-            if event == 'sessionStart':
+            if event.lower() == 'sessionstart':
                 _sweep_claims(claims, now)
     except OSError:
         return True  # a second reminder is better than none
@@ -143,12 +163,17 @@ def learn_later(transcript, *options):
     queue lock, and clients stop a hook that outlives its timeout but not the
     processes it started. It inherits the session's workspace and paths, but
     not a Dispatched run's marker: stopping the run ends what carries it, and
-    the learner is meant to outlive the session (ADR 0247)."""
+    the learner is meant to outlive the session (ADR 0247).
+
+    It runs in Imprint's own folder: ``-m`` looks for modules in the current
+    one first, so in a session's folder that holds another version of Imprint
+    that version learned, against this one's data."""
     detach = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
               if os.name == 'nt' else {'start_new_session': True})
     env = {key: value for key, value in os.environ.items() if key != 'IMPRINT_DISPATCH_RUN'}
     subprocess.Popen([sys.executable, '-m', 'imprint.session_learn', *options, transcript], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **detach)
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**env, 'PYTHONSAFEPATH': '1'},
+                     cwd=Path(__file__).resolve().parent.parent, **detach)
 
 
 def remember_transcript(payload):
@@ -156,21 +181,19 @@ def remember_transcript(payload):
     Agents page's Live view (ADR 0233). One small write; it never fails the
     hook. A WSL client's path is kept as this runtime reads it.
 
-    Cursor names no transcript at sessionStart: its conversation is recorded
-    then without one, so the record's time is the session's start, and its
-    first stop names the path (ADR 0262)."""
+    Cursor and Grok name no transcript when a session starts: the
+    conversation is recorded then without one, so the record's time is the
+    session's start, and its first stop names the path (ADRs 0262, 0446)."""
     try:
         session = payload.get('session_id') or payload.get('conversation_id')
         transcript = payload.get('transcript_path')
-        cursor = 'cursor_version' in payload
-        if not (isinstance(session, str) and session and (cursor or isinstance(transcript, str) and transcript)):
+        client = _client_of(payload)
+        if not (isinstance(session, str) and session
+                and (client in ('cursor', 'grok') or isinstance(transcript, str) and transcript)):
             return
         transcript = transcript if isinstance(transcript, str) else ''
         from imprint import agent_activity
         from imprint.wsl_paths import native_path
-        normalized = transcript.replace('\\', '/')
-        client = ('cursor' if cursor else 'codex' if '/.codex/' in normalized
-                  else 'claude-code' if '/.claude/' in normalized else None)
         cwd = _cwd(payload)
         agent_activity.record_transcript(session, client, native_path(cwd) if cwd else None,
                                          native_path(transcript) if transcript else '')
@@ -197,12 +220,9 @@ def session_context(payload):
     try:  # The project's Board (ADRs 0211, 0212); it must never cost the session its reminder.
         from imprint import tasks_tool
         session = payload.get('session_id') or payload.get('conversation_id')
-        transcript = str(payload.get('transcript_path') or '').replace('\\', '/')
-        client = ('cursor' if 'cursor_version' in payload else 'codex' if '/.codex/' in transcript
-                  else 'claude-code' if '/.claude/' in transcript else None)
         board = tasks_tool.session_start(_cwd(payload), resolution['workspace'],
                                          session if isinstance(session, str) else None, resolution.get('project'),
-                                         client)
+                                         _client_of(payload))
     except Exception:
         board = ''
     return f'{REMINDER} {told}' + (f'\n\n{board}' if board else '')
@@ -332,14 +352,17 @@ def read_reminder(action, payload, sentinel):
     read's result; Cursor's permission hook can only allow or deny, so
     there it comes from a postToolUse hook instead."""
     reminded = sentinel.with_name(sentinel.name + '.reminded')
-    if sentinel.exists() or reminded.exists():
+    if sentinel.exists():
         return 0
     cursor = action == 'cursor-post-read' or payload.get('hook_event_name') == 'preToolUse' or 'cursor_version' in payload
     if action == 'pre-read' and cursor:
         return 0
     try:
         reminded.parent.mkdir(parents=True, exist_ok=True)
-        reminded.touch()
+        # Exclusive: of two hooks answering one read (first_hook), one reminds.
+        reminded.touch(exist_ok=False)
+    except FileExistsError:
+        return 0
     except OSError:
         pass
     if cursor:

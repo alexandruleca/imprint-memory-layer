@@ -27,6 +27,10 @@ so an unchanged session keeps its file's modification time and learning skips
 it. Exports of sessions no longer in their database are removed. Subagent
 sessions (those with a parent) are not learned, as no other client's are.
 
+A database inside a WSL distribution, read by Istaryo on Windows, is copied
+first: OpenCode keeps it in write-ahead mode, which SQLite cannot open over
+the distribution's network share (ADR 0447).
+
 Stdlib only: the OpenCode plugin's learner reads a session through it.
 """
 from __future__ import annotations
@@ -35,8 +39,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
-from contextlib import closing
+import tempfile
+import time
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
 SESSION = 'opencode.session'
@@ -47,7 +54,12 @@ _MANIFEST = 'manifest.json'
 
 
 def data_dir() -> Path:
-    """OpenCode's data directory, as OpenCode resolves it."""
+    """OpenCode's data directory, as OpenCode resolves it. For a session in a
+    WSL distribution, the default one in the home the bridge names."""
+    home = os.environ.get('IMPRINT_WSL_HOME')
+    if os.environ.get('IMPRINT_WSL_DISTRO') and home:
+        from .wsl_paths import native_path
+        return Path(native_path(f'{home}/.local/share/opencode'))
     base = os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local' / 'share')
     return Path(base) / 'opencode'
 
@@ -75,11 +87,58 @@ def _export_dir(database: Path) -> Path:
     return export_root() / key
 
 
-def _connect(database: Path) -> sqlite3.Connection:
-    # Read-only: OpenCode owns the database and may be writing to it.
-    conn = sqlite3.connect(f'{database.resolve().as_uri()}?mode=ro', uri=True, timeout=10)
-    conn.row_factory = sqlite3.Row
-    return conn
+def _on_share(database: Path) -> bool:
+    return str(database).startswith('\\\\')
+
+
+def _state(database: Path, log: Path) -> tuple:
+    """What a checkpoint changes: the database file and its log's header.
+    Commits in between only append to the log."""
+    stat = database.stat()
+    try:
+        with open(log, 'rb') as file:
+            header = file.read(32)
+    except FileNotFoundError:
+        header = b''
+    return stat.st_size, stat.st_mtime_ns, header
+
+
+def _copy(database: Path, directory: Path, attempts: int = 5) -> Path:
+    """Copy a database and its write-ahead log while OpenCode may be writing
+    to it; again when a checkpoint ran in between, since the two files would
+    then be of different times, or when OpenCode quit, which takes the log
+    away."""
+    log = database.with_name(database.name + '-wal')
+    copy = directory / 'opencode.db'
+    for attempt in range(attempts):
+        try:
+            before = _state(database, log)
+            shutil.copyfile(database, copy)
+            if before[2]:
+                shutil.copyfile(log, directory / 'opencode.db-wal')
+            else:
+                (directory / 'opencode.db-wal').unlink(missing_ok=True)
+            if _state(database, log) == before:
+                return copy
+        except FileNotFoundError:
+            pass
+        time.sleep(0.2 * (attempt + 1))
+    raise sqlite3.OperationalError(f'{database} kept changing while it was copied')
+
+
+@contextmanager
+def _connect(database: Path):
+    """A read-only connection: OpenCode owns the database and may be writing
+    to it."""
+    place = tempfile.TemporaryDirectory(prefix='imprint-opencode-') if _on_share(database) else nullcontext()
+    with place as folder:
+        if folder:
+            conn = sqlite3.connect(_copy(database, Path(folder)), timeout=10)
+        else:
+            conn = sqlite3.connect(f'{database.resolve().as_uri()}?mode=ro', uri=True, timeout=10)
+        conn.row_factory = sqlite3.Row
+        with closing(conn):
+            yield conn
 
 
 def _tables(conn) -> set[str]:
@@ -236,7 +295,7 @@ def _export_database(database: Path, only: str | None = None) -> list[Path]:
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     manifest = _load_manifest(directory)
     exported = []
-    with closing(_connect(database)) as conn:
+    with _connect(database) as conn:
         tables = _tables(conn)
         sessions = _sessions(conn, tables)
         for session in sessions:
@@ -281,16 +340,21 @@ def export(store: str | os.PathLike | None = None) -> list[Path]:
 
 def export_session(session_id: str, store: str | os.PathLike | None = None) -> Path | None:
     """Export one session, wherever its database is; its transcript's path,
-    or None when no database in the data directory has it."""
+    or None when no database in the data directory has it. One that could not
+    be read is named by its error when no other has the session."""
     if not SESSION_ID.match(session_id or ''):
         return None
+    failure = None
     for database in databases(store):
         try:
             found = _export_database(database, only=session_id)
-        except sqlite3.Error:
+        except sqlite3.Error as error:
+            failure = error
             continue
         if found:
             return found[0]
+    if failure:
+        raise failure
     return None
 
 

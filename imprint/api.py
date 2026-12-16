@@ -417,7 +417,7 @@ def api_version():
         try:
             out = subprocess.check_output(
                 [job_queue.find_imprint_binary(), "version"],
-                stderr=subprocess.STDOUT, timeout=5, text=True,
+                stderr=subprocess.STDOUT, timeout=5, text=True, encoding="utf-8", errors="replace",
             ).strip()
         except Exception:
             return {"version": "unknown"}
@@ -1584,7 +1584,9 @@ def _described(job: dict | None) -> dict | None:
 def api_queue(recent_limit: int = 20):
     data = job_queue.list_queue(recent_limit=recent_limit)
     background = _background_state()
+    from . import learning_health
     return {
+        "learning": learning_health.repeated(),
         "active": _described(_active_from_any_source()),
         "queued": [_described(job) for job in data["queued"]],
         "recent": [_described(job) for job in data["recent"]],
@@ -2622,7 +2624,7 @@ async def api_sync_approve(request: Request):
 
 def _is_wsl() -> bool:
     try:
-        with open("/proc/version") as f:
+        with open("/proc/version", encoding="utf-8") as f:
             return "microsoft" in f.read().lower()
     except OSError:
         return False

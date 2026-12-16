@@ -7,21 +7,22 @@ import { ArrowRight, CircleAlert, CircleCheck, FolderInput, GitCompareArrows, Sp
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  ApiError, changeCoreMemory, changedSinceShown, decideOrganize, getCoreMemories, getOrganize, reopenOrganize, resolveCoreConflict,
-  retryJob, type CoreKeep, type CoreMemory, type OrganizeProposal,
+  ApiError, changeCoreMemory, changedSinceShown, decideOrganize, enqueueCommand, getCoreMemories, getOrganize, reopenOrganize,
+  resolveCoreConflict, retryJob, type CoreKeep, type CoreMemory, type OrganizeProposal,
 } from "@/lib/api";
-import { ago } from "@/lib/queue";
+import { ago, describeLearning } from "@/lib/queue";
 import type { QueueResponse } from "@/lib/types";
 import { useCached } from "@/lib/use-cached";
 import { useNow } from "@/components/home/activity";
 
 /** Home's inbox in the simple dashboard (ADR 0182): what waits for the
- * user's yes or no, in one list. A job that did not finish, sources Organize
- * would move to a project, guidelines it drafted and newer statements that
- * contradict older ones. Each decision is the same write the Organize and
- * Core memories pages make, and can be undone from its toast. A move or an
- * approval names the version shown; one that changed meanwhile comes back
- * with its new text for a new decision (ADR 0382). */
+ * user's yes or no, in one list. A job that did not finish, conversations
+ * that keep failing to be learned, sources Organize would move to a project,
+ * guidelines it drafted and newer statements that contradict older ones.
+ * Each decision is the same write the Organize and Core memories pages make,
+ * and can be undone from its toast. A move or an approval names the version
+ * shown; one that changed meanwhile comes back with its new text for a new
+ * decision (ADR 0382). */
 
 const SHOWN = 3;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -49,6 +50,8 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
     && m.conflicts.some((c) => c.resolution === "") && !gone.includes(`conflict:${m.id}`));
   const failed = queue?.recent?.find((job) => job.status === "failed" && (job.ended_at ?? 0) > now / 1000 - 86400
     && !gone.includes(`job:${job.id}`));
+  const unlearned = (queue?.learning ?? []).map((problem) => ({ ...describeLearning(problem), step: problem.step, workspace: problem.workspace }))
+    .filter((problem) => !gone.includes(problem.id));
   const workspace = organize.data?.workspace ?? "";
 
   async function decide(key: string, choice: Choice) {
@@ -90,7 +93,7 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
     if (answer.failed?.length) throw new ApiError(answer.failed[0].error, answer.failed[0]);
   }
 
-  const total = proposals.length + drafts.length + conflicts.length + (failed ? 1 : 0);
+  const total = proposals.length + drafts.length + conflicts.length + unlearned.length + (failed ? 1 : 0);
 
   return (
     <Card className="gap-3" data-tour="home-review">
@@ -116,6 +119,12 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
                 onChoose={(choice) => void decide(`job:${failed.id}`, choice)}
                 more={{ href: "/queue/", label: "Details" }} />
             )}
+            {unlearned.map((problem) => (
+              <Row key={problem.id} icon={CircleAlert} tone="problem" busy={busy !== null} title={problem.title} detail={problem.detail}
+                choices={problem.step === "conversation"
+                  ? [{ label: "Try again", primary: true, done: "Trying again", run: () => enqueueCommand("learn", { workspace: problem.workspace }) }] : []}
+                onChoose={(choice) => void decide(problem.id, choice)} />
+            ))}
             {proposals.slice(0, SHOWN).map((p) => (
               <Row key={proposalKey(p)} icon={FolderInput} busy={busy !== null} revised={revised.includes(proposalKey(p))}
                 title={p.title || basename(p.source)}

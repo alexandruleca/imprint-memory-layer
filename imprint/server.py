@@ -12,6 +12,7 @@ from mcp.types import TextContent
 
 from . import config
 from . import imprint_graph as kg
+from . import session_env
 from . import vectorstore as vs
 from .read_api import (
     RELEVANCE_LEXICAL_MIN, RELEVANCE_THRESHOLD, chunk_rows, fact_rows, file_chunks, file_summary,
@@ -328,7 +329,10 @@ class _ActivityLog(Middleware):
         if info is None or self.named:
             return
         from . import agent_activity
-        agent_activity.name_client(getattr(info, 'name', None), getattr(info, 'version', None))
+        announced = getattr(info, 'name', None)
+        name = session_env.client_name(announced)
+        # Grok announces Cursor's name and version (ADR 0446): keep neither.
+        agent_activity.name_client(name, getattr(info, 'version', None) if name == announced else None)
         self.named = True
 
     async def on_initialize(self, context, call_next):
@@ -377,7 +381,8 @@ class _ClientInstructions(Middleware):
     client that does not gets every one."""
 
     @staticmethod
-    def _fit(result, name):
+    def _fit(result, announced):
+        name = session_env.client_name(announced)
         if result is None or not name:
             return result
         fitted = _instructions(name)
@@ -1031,12 +1036,12 @@ def skill_edit(
 # ── The Board (ADRs 0208-0212) ────────────────────────────────────────────
 
 def _calling_client(ctx: Context | None) -> str | None:
-    """The client of this connection, as it named itself."""
+    """The client of this connection, as its MCP entry or it named itself."""
     try:
         info = _client_info(getattr(getattr(ctx, 'session', None), 'client_params', None))
-        return getattr(info, 'name', None)
+        return session_env.client_name(getattr(info, 'name', None))
     except Exception:
-        return None
+        return session_env.client_name(None)
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})

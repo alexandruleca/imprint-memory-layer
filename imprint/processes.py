@@ -121,7 +121,7 @@ def _ps_start(pid: int, *, stable: bool) -> str | None:
     import subprocess
     env = {**os.environ, **_STABLE_PS} if stable else None
     try:
-        out = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True,
+        out = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True, encoding='utf-8', errors='replace',
                              timeout=5, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -159,7 +159,7 @@ def stopped(pid: int | None) -> bool:
         return text[text.rfind(')') + 2:].startswith('T')
     import subprocess
     try:
-        out = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True, timeout=5)
+        out = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=5)
     except (OSError, subprocess.SubprocessError):
         return False
     return out.returncode == 0 and out.stdout.strip().startswith('T')

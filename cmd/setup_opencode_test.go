@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hunter/imprint/internal/instructions"
 	"github.com/hunter/imprint/internal/jsonutil"
@@ -152,5 +154,69 @@ func TestOpenCodeServersLayoutIsReadAndCleaned(t *testing.T) {
 	data, _ = jsonutil.ReadJSON(config)
 	if data["mcp"].(map[string]any)["servers"].(map[string]any)["imprint"] == nil {
 		t.Fatal("disconnect removed another runtime's entry")
+	}
+}
+
+// The plugin loads in both major versions of OpenCode: 2 takes a default
+// export with an id and setup(), 1 takes server(). Version 2 tells every
+// plugin instance about every session, and only the one in the session's own
+// directory hands it over.
+func TestOpenCodePluginHandsOverSessionsInBothVersions(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	hook := write("hook.mjs", `import { appendFileSync, readFileSync } from "node:fs"
+appendFileSync(process.argv[2], readFileSync(0, "utf8") + "\n")
+`)
+	handed := filepath.Join(dir, "handed.log")
+	write("imprint.mjs", openCodePlugin(node, hook, handed))
+	host := write("host.mjs", `import plugin from "./imprint.mjs"
+const sessions = { one: "/a", two: "/b" }
+const cleanups = []
+for (const directory of ["/a", "/b"]) {
+  cleanups.push(await plugin.setup({
+    location: { directory },
+    session: { get: async ({ sessionID }) => {
+      if (!sessions[sessionID]) throw new Error("no such session")
+      return { location: { directory: sessions[sessionID] } }
+    } },
+    event: { async *subscribe({ types }) {
+      for (const [type, sessionID] of [["session.execution.started", "started"], ["session.execution.succeeded", "gone"],
+        ["session.execution.succeeded", "one"], ["session.execution.interrupted", "two"]])
+        if (types.includes(type)) yield { type, data: { sessionID } }
+    } },
+  }))
+}
+const { event } = await plugin.server({ directory: "/c" })
+await event({ event: { type: "session.status", properties: { sessionID: "busy", status: { type: "busy" } } } })
+await event({ event: { type: "session.status", properties: { sessionID: "three", status: { type: "idle" } } } })
+await event({ event: { type: "session.idle", properties: { sessionID: "three" } } })
+setTimeout(() => cleanups.forEach((stop) => stop()), 50)
+if (plugin.id !== "imprint") throw new Error("id: " + plugin.id)
+`)
+	if out, err := exec.Command(node, host).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := []string{`{"session_id":"one","cwd":"/a"}`, `{"session_id":"three","cwd":"/c"}`, `{"session_id":"two","cwd":"/b"}`}
+	var got []string
+	// The hooks are detached, so they may finish after the host.
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		content, _ := os.ReadFile(handed)
+		if got = strings.Fields(string(content)); len(got) >= len(want) {
+			break
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("handed over %v, want %v", got, want)
 	}
 }

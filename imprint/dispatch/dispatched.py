@@ -721,7 +721,7 @@ def _marked_on_macos(run_id: str, variable: str = 'IMPRINT_DISPATCH_RUN') -> lis
     person's processes only (ADR 0269)."""
     marker = f'{variable}={run_id}'
     try:
-        listed = subprocess.run(['ps', '-E', '-ww', '-x', '-o', 'pid=,command='], capture_output=True, text=True,
+        listed = subprocess.run(['ps', '-E', '-ww', '-x', '-o', 'pid=,command='], capture_output=True, text=True, encoding='utf-8', errors='replace',
                                 timeout=10, check=False).stdout
     except (OSError, subprocess.SubprocessError):
         return []

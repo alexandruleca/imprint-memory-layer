@@ -95,6 +95,32 @@ test("another workspace's cached summary is never shown", async ({ page }) => {
   await expect(hero(page).getByText('222', { exact: true })).toBeVisible();
 });
 
+test('conversations that keep failing to be learned are named until they are learned', async ({ page }) => {
+  await base(page);
+  await page.route('**/api/dashboard**', route => route.fulfill({ json: summary() }));
+  const learning = [{ client: 'claude-code', name: 'Claude Code', step: 'conversation', workspace: 'studio', conversations: 2, runs: 12,
+    since: now() - 3 * 3600, last: now() - 300, error: 'UnexpectedResponse: 401 (Unauthorized)' }];
+  const queue = { active: null as Record<string, unknown> | null, queued: [], recent: [], learning };
+  await page.route('**/api/queue?**', route => route.fulfill({ json: queue }));
+  let asked: unknown;
+  await page.route('**/api/commands/learn', route => {
+    asked = route.request().postDataJSON();
+    queue.active = { id: 'l1', command: 'learn', label: 'Learn conversations', status: 'running', body: {}, created_at: now(), started_at: now(), ended_at: null };
+    return route.fulfill({ json: { job_id: 'l1', position: 0 } });
+  });
+  await page.goto('/');
+  const notice = page.getByRole('listitem').filter({ hasText: 'Claude Code conversations are not being learned' });
+  await expect(notice).toContainText('2 conversations in the workspace studio, 12 failed runs: the first 3 h ago, the last 5 min ago. UnexpectedResponse: 401 (Unauthorized)');
+  await notice.getByRole('button', { name: 'Learn now' }).click();
+  await expect.poll(() => asked).toEqual({ workspace: 'studio' });
+  await expect(notice.getByRole('button', { name: 'Learning' })).toBeDisabled({ timeout: slack(8_000) });
+
+  queue.active = null;
+  queue.learning = [];
+  await expect(notice).toHaveCount(0, { timeout: slack(8_000) });
+  await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
+});
+
 test('a finished job and the refresh button fetch the summary again', async ({ page }) => {
   await base(page);
   const queue = { active: null as Record<string, unknown> | null, queued: [], recent: [] as Record<string, unknown>[] };

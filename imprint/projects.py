@@ -233,7 +233,7 @@ def _extract_name(manifest_path: Path, manifest: str, project_dir: Path) -> str:
     """Extract canonical project name from a manifest file."""
     try:
         if manifest == "package.json":
-            data = json.loads(manifest_path.read_text())
+            data = json.loads(manifest_path.read_text(encoding='utf-8'))
             name = data.get("name", "")
             # Strip npm scope prefix (@org/name → name)
             if "/" in name:
@@ -241,26 +241,26 @@ def _extract_name(manifest_path: Path, manifest: str, project_dir: Path) -> str:
             return name or project_dir.name
 
         if manifest == "go.mod":
-            content = manifest_path.read_text()
+            content = manifest_path.read_text(encoding='utf-8')
             match = re.search(r"^module\s+(.+)$", content, re.MULTILINE)
             if match:
                 # Use last path segment: github.com/user/repo → repo
                 return match.group(1).strip().rsplit("/", 1)[-1]
 
         if manifest == "pyproject.toml":
-            content = manifest_path.read_text()
+            content = manifest_path.read_text(encoding='utf-8')
             match = re.search(r'name\s*=\s*"([^"]+)"', content)
             if match:
                 return match.group(1)
 
         if manifest == "Cargo.toml":
-            content = manifest_path.read_text()
+            content = manifest_path.read_text(encoding='utf-8')
             match = re.search(r'name\s*=\s*"([^"]+)"', content)
             if match:
                 return match.group(1)
 
         if manifest == "composer.json":
-            data = json.loads(manifest_path.read_text())
+            data = json.loads(manifest_path.read_text(encoding='utf-8'))
             name = data.get("name", "")
             if "/" in name:
                 name = name.split("/")[-1]

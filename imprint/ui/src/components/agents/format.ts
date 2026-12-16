@@ -14,6 +14,7 @@ const CLIENT_NAMES: Record<string, string> = {
   "cursor-hosted": "Cursor (hosted)",
   copilot: "GitHub Copilot",
   opencode: "OpenCode",
+  grok: "Grok",
   cline: "Cline",
   "claude-desktop": "Claude Desktop",
 };

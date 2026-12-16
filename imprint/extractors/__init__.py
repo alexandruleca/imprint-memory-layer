@@ -22,6 +22,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Callable
 
+from ..text_files import read_text
+
 
 class ExtractorUnavailable(RuntimeError):
     """Raised when an extractor's optional dep isn't installed."""
@@ -190,8 +192,7 @@ _PROSE_TEXT_EXTS = {".md", ".txt", ".rst", ".mdx"}
 
 
 def _extract_text(path: str) -> ExtractedDoc:
-    with open(path, "r", errors="ignore") as f:
-        text = f.read()
+    text = read_text(path)
     ext = os.path.splitext(path)[1].lower()
     mime = "text/markdown" if ext in {".md", ".mdx"} else "text/plain"
     return ExtractedDoc(text=text, mime=mime, metadata={}, chunk_mode=None)
