@@ -3,7 +3,7 @@ title: ADR 0449 — Istaryo starts Grok and OpenCode only where its sandbox hold
 description: Both clients connect, learn and show on Live on every system they run on; sessions Istaryo starts itself, Dispatched and hosted, run only on Linux and in WSL inside Istaryo's sandbox, and are unavailable with the reason on native Windows and, until a profile is tried there, on macOS.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-16
 - Amends: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) — its list of clients that are never started: OpenCode leaves it once its runner is in, and is eligible only inside Istaryo's sandbox
 - Amended by: [ADR 0499](0499-seatbelt-confines-dispatched-clients-on-apple-silicon.md) — macOS eligibility for Dispatched Grok and OpenCode sessions
