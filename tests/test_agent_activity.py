@@ -345,7 +345,7 @@ class MiddlewareTests(AgentActivityCase, unittest.IsolatedAsyncioTestCase):
         self.assertIn('nope', broken['error'])
 
     async def test_a_client_that_only_discovers_is_named_before_its_first_call(self):
-        # OpenCode skips initialize (protocol 2026-07-28) and may never call a tool (ADR 0462).
+        # OpenCode skips initialize (protocol 2026-07-28) and may never call a tool (ADR 0464).
         app = FastMCP('t')
         app.add_middleware(server._ActivityLog())
         sid = aa.start_session('/work', 'default')

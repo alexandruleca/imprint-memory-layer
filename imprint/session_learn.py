@@ -26,7 +26,7 @@ OpenCode has no Stop hook: Imprint's OpenCode plugin starts the learner when a
 session goes idle, and the session is exported from OpenCode's database once
 it has settled (ADR 0124). Grok's Stop hook names a transcript without tool
 results or times, so a Grok session is exported from its database as well
-(ADR 0462).
+(ADR 0464).
 """
 
 import hashlib
@@ -55,7 +55,7 @@ def slot_path(transcript: str) -> Path:
 def learn(transcript: str, export=None) -> None:
     """Learn ``transcript`` once its session settles. ``export``, when given,
     writes the transcript after the wait and returns its path, or None when
-    there is nothing to learn (a session kept in a database, ADRs 0124, 0462)."""
+    there is nothing to learn (a session kept in a database, ADRs 0124, 0464)."""
     slot = slot_path(transcript)
     waiting = queue_lock.try_lock(slot)
     if waiting is None:

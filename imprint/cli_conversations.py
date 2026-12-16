@@ -180,7 +180,7 @@ def store_transcripts(client: str, root: Path) -> list[Path]:
         from . import opencode_sessions
         return opencode_sessions.export(root)
     if client == "grok":
-        # One SQLite database per session, exported likewise (ADR 0462).
+        # One SQLite database per session, exported likewise (ADR 0464).
         from . import grok_sessions
         return grok_sessions.export(root)
     return [*root.glob("sessions/**/rollout-*.jsonl"), *root.glob("archived_sessions/rollout-*.jsonl")]

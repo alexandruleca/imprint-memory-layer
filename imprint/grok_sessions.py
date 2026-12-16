@@ -1,4 +1,4 @@
-"""Grok's sessions as transcripts Istaryo can read (ADR 0462).
+"""Grok's sessions as transcripts Istaryo can read (ADR 0464).
 
 Grok keeps each session in a folder of its own under its home
 (``$GROK_HOME``, default ``~/.grok``): ``agent-host/sessions/<id>/``, or
