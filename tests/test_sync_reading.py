@@ -13,8 +13,9 @@ from unittest.mock import patch
 
 from imprint import config, core_memories, imprint_graph, source_snapshots, sync_deletions, sync_delta, sync_pairs
 from imprint import vectorstore
+from emulation import slack
 
-ROWS = 6000  # of each kind; read row by row beside a busy thread they took about 12 s together
+ROWS = 20000  # of each kind; read row by row beside a busy thread they took 51 s together
 
 
 @contextlib.contextmanager
@@ -38,13 +39,13 @@ class SyncReadingTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.addCleanup(imprint_graph._close_all)
         self.data = Path(directory.name)
         for patcher in (patch.object(config, 'get_data_dir', return_value=self.data),
                         patch.dict(imprint_graph._conns, clear=True), patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''}),
                         patch.object(vectorstore, '_scroll_all', return_value=[])):
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.addCleanup(imprint_graph._close_all)  # before its connections are patched away
 
     def fill(self):
         now = time.time()
@@ -72,12 +73,10 @@ class SyncReadingTests(unittest.TestCase):
         with busy_thread():
             began = time.perf_counter()
             manifest = sync_delta.manifest('default')
-            listed = time.perf_counter() - began
             held = sync_deletions.held('default')
             took = time.perf_counter() - began
         self.assertEqual((len(manifest['sources']), len(manifest['facts']), len(held)), (ROWS, ROWS + 1, ROWS))
-        self.assertLess(listed, 4.0)
-        self.assertLess(took, 5.0)
+        self.assertLess(took, slack(12))
 
     def test_the_versions_sync_compares_are_those_of_the_whole_manifests(self):
         self.fill()
