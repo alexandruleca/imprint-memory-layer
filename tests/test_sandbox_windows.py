@@ -594,7 +594,18 @@ except OSError as error:
                                               tmp=str(waiting), server={'argv': [sandbox.python(), '-I', '-S', str(server)], 'env': {}}),
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env,
                                  creationflags=subprocess.CREATE_NO_WINDOW)
-        self.addCleanup(first.kill)
+
+        def stop():
+            # The run's processes end after the kill returns, and its server holds the log until then.
+            first.kill()
+            first.wait(30)
+            for _ in range(100):
+                try:
+                    (waiting / '.tools' / 'server.log').unlink(missing_ok=True)
+                    break
+                except PermissionError:
+                    time.sleep(0.1)
+        self.addCleanup(stop)
         connect = waiting / '.tools' / 'connect.py'
         for _ in range(300):
             if connect.exists() and 'NAME' in connect.read_text(encoding='utf-8'):
