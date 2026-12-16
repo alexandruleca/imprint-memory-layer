@@ -245,9 +245,13 @@ istaryo restore <dir> [--to <out>] [--all] [--overwrite] [--apply]
 istaryo restore --project <name> --to <out> [--apply]
                            # preview writing indexed files back from their snapshots, e.g. after a lost
                            # folder; --apply writes only what is missing (--all/--overwrite for the rest)
+istaryo restore --notes [--apply]
+                           # re-embed journaled notes the collection lacks
 istaryo upkeep [--dry-run] # bring stored memories up to date now, as the idle queue does
 istaryo tasks [list|show|create|move|comment|next|inbox|...]
                            # the workspace's Board of Tasks that agents and you track work with
+istaryo skills [list|show|add|found|adopt|enable|disable|remove|fork|reset|apply]
+                           # your skills and personas in every client; fork or reset a built-in one
 istaryo artifacts [list|show|open|export|delete] [--workspace <name>]
                            # what agents made for you to look at: list (--project/--kind/--tag), show a Version
                            # and its history, open it in the dashboard, export a Version's files to a folder or

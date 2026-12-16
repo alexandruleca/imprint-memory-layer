@@ -21,6 +21,14 @@ Every change is a new **Version**, so you can open, compare, keep, restore or li
 [ADR 0425](adr/0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) what visitors share in them and
 [ADR 0419](adr/0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) Demos.
 
+The code is in [`imprint/artifacts/`](../imprint/artifacts/__init__.py):
+[`origin.py`](../imprint/artifacts/origin.py) serves the sandbox,
+[`links.py`](../imprint/artifacts/links.py) keeps Public links,
+[`bundle.py`](../imprint/artifacts/bundle.py) encrypts the Version a link serves,
+[`share_provider.py`](../imprint/artifacts/share_provider.py) answers the relay's requests for it and
+[`presentations.py`](../imprint/artifacts/presentations.py) runs Presentations.
+The relay's side is in [`sync.md`](sync.md#peer-sync).
+
 ## Kinds
 
 Each Artifact has one **Kind**, which says how it is shown:

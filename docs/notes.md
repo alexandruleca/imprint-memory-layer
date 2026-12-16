@@ -110,6 +110,8 @@ Nothing here downloads the model: without it, a Note is called by its first line
 
 ## Where it is stored
 
+[`person_notes.py`](../imprint/person_notes.py) keeps the Notes, and search and agents find each one's redacted copy as the source `note/<id>`.
+While a Note is open, the page keeps its words in [`note-draft.ts`](../imprint/ui/src/lib/note-draft.ts), outside its components, and saves them against a revision.
 `person_notes.sqlite3` in the data folder for the default workspace, `person_notes_<workspace>.sqlite3` for another, readable by your account only.
 Deleting a workspace deletes its Notes.
 
@@ -118,7 +120,7 @@ Deleting a workspace deletes its Notes.
 Your Notes travel between [paired devices](sync.md#automatic-sync-between-paired-devices) that share the workspace: the exact words, secrets included, with their versions and the Trash.
 They go end-to-end encrypted, so the relay cannot read them, and only to a paired device, never in a one-time `istaryo sync` or a snapshot file.
 `sync.notes` turns this off; a device with it off still finds what your Notes say through their searchable copies, which sync like any other memory.
-[ADR 0444](adr/0444-notes-sync-by-which-edits-each-device-has-seen.md) records how it works.
+[ADR 0444](adr/0444-notes-sync-by-which-edits-each-device-has-seen.md) records how it works, and [`person_notes_sync.py`](../imprint/person_notes_sync.py) does it.
 
 - **Edited on one device, then on the other.** The newer words replace the older ones. Nothing is kept twice.
 - **Edited on both before they synced.** The words edited last stay, and the others become a version marked as written elsewhere, which you can restore.

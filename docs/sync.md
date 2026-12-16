@@ -12,6 +12,9 @@ Live sync copies one workspace between two machines through a relay that only pa
 
 There is one implementation, [`imprint/sync_ws.py`](../imprint/sync_ws.py) (async-generator sessions that yield events). The CLI renders them in a terminal ([`imprint/cli_sync.py`](../imprint/cli_sync.py); `istaryo sync` is a thin Go wrapper that runs it), and the dashboard streams the same events over SSE. The relay itself is Go ([`cmd/relay.go`](../cmd/relay.go)). See [ADR 0018](adr/0018-single-sync-implementation-and-end-to-end-encryption.md).
 
+Beside it, [`relay_cluster.go`](../cmd/relay_cluster.go) lets several instances act as one and [`relay_drain.go`](../cmd/relay_drain.go) ends one without losing its devices.
+For [Public links](artifacts.md#public-links), [`relay_share_tokens.go`](../cmd/relay_share_tokens.go) decides which devices may share, [`relay_share_block.go`](../cmd/relay_share_block.go) takes links down and [`relay_present.go`](../cmd/relay_present.go) carries [Presentations](artifacts.md#presentations).
+
 ```mermaid
 sequenceDiagram
     participant A as Machine A (serving)
