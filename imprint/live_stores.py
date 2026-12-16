@@ -351,8 +351,9 @@ def find(sessions: list[dict], now: float, *, hooks: Iterable[dict] = (), runs: 
             source = groks.get(session['id'])
             if source and Path(source.path).is_file():
                 kept[session['id']], _shown[session['id']] = source.path, (source, source.session.folder.name)
-                if session.get('transcript') != source.path:
+                if session.get('transcript') != source.path and grok_sessions.talked_to(source.session.folder):
                     agent_activity.set_transcript(session['id'], source.path)
+                    session['transcript'] = source.path
         return Found(kept, _opencode(servers, kept, now), reading)
 
 
@@ -413,14 +414,16 @@ def shown(session_id: str) -> str | None:
 
 
 def settle(now: float | None = None, patience: float = 5.0) -> None:
-    """Write the OpenCode conversations that are over to History, also those
-    nobody looked at Live for while they ran."""
+    """Let History know the conversations that are over, also those nobody
+    looked at Live for while they ran."""
     from .tasks.sessions import conversation_id
-    servers = agent_activity.unsettled('opencode')
-    if not servers:
+    sessions = agent_activity.unsettled()
+    if not sessions:
         return
-    found = find(servers, time.time() if now is None else now, patience=patience)
-    for server in servers:
-        # A Dispatched run's server has its conversation, and History reads its totals.
-        if not (server['connected'] or found.reading or conversation_id(server.get('board_session'))):
-            agent_activity.save_totals(server['id'], model=None, transcript=None, tokens=None)
+    now = time.time() if now is None else now
+    hooks = agent_activity.transcripts(since=min(s['started_at'] for s in sessions) - MATCH)
+    found = find(sessions, now, hooks=hooks, patience=patience)
+    for session in sessions:
+        # Where a conversation was found, and where a Dispatched run names one, History reads its totals.
+        if not (session['connected'] or found.reading or session.get('transcript') or conversation_id(session.get('board_session'))):
+            agent_activity.save_totals(session['id'], model=None, transcript=None, tokens=None)

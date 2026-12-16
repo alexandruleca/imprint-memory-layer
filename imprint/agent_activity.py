@@ -481,14 +481,15 @@ def record_served(session_id: str, server: dict, *, started_at: float, last_seen
             started_at, last_seen, last_seen, transcript, server["id"]))
 
 
-def unsettled(client: str) -> list[dict]:
-    """A client's sessions whose conversations may not all be in History yet."""
+def unsettled() -> list[dict]:
+    """The sessions whose conversations History may not know of yet:
+    OpenCode's servers, and Grok's whose conversation was never found."""
     if not _db_path().exists():
         return []
     with connection() as conn:
         live = _running(conn)
-        rows = fetch(conn, f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.client = ? AND s.served_by IS NULL"
-                           " AND s.totals_at IS NULL", (client,))
+        rows = fetch(conn, f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.served_by IS NULL AND s.totals_at IS NULL"
+                           " AND (s.client = 'opencode' OR s.client = 'grok' AND s.transcript IS NULL)")
     return [_session(row, live) for row in rows]
 
 
@@ -525,10 +526,11 @@ def _filters(client: str | None, query: str | None, project: str | None = None, 
     (no call, no agent name, under :data:`BRIEF_SECONDS`)."""
     sql, params = "", []
     if substantial:
-        # Hosted Cursor sessions (ADR 0283) and OpenCode's conversations (ADR 0464) are never brief empty MCP probes.
+        # Hosted Cursor sessions (ADR 0283), OpenCode's conversations and Grok sessions with one (ADR 0464) are
+        # never brief empty MCP probes.
         sql += (" AND (EXISTS (SELECT 1 FROM agent_calls c WHERE c.session_id = s.id)"
                 " OR s.agent_name IS NOT NULL OR s.hosted_id IS NOT NULL OR s.served_by IS NOT NULL"
-                " OR s.last_seen - s.started_at >= ?)")
+                " OR (s.client = 'grok' AND s.transcript IS NOT NULL) OR s.last_seen - s.started_at >= ?)")
         params.append(BRIEF_SECONDS)
     if project:
         folders = _project_directories(project)

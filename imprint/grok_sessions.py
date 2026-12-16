@@ -80,6 +80,12 @@ def folder_of(home: Path, session_id: str) -> Path | None:
     return max(found, key=lambda folder: changed(folder) or (0, 0), default=None)
 
 
+def talked_to(folder: Path) -> bool:
+    """Whether a person said anything in a session: a window nobody used, and
+    Grok's subagents, have a session as well."""
+    return (folder / _TALKED_TO).exists()
+
+
 def changed(folder: Path) -> tuple[int, int] | None:
     """What changes with each step of a session: its ``meta.json``."""
     try:
@@ -415,7 +421,7 @@ def export(home: str | os.PathLike | None = None) -> list[Path]:
     folders: dict[str, Path] = {}
     for place in stores(home):
         for folder in place.iterdir():
-            if SESSION_ID.fullmatch(folder.name) and (folder / _TALKED_TO).exists() and (folder / DATABASE).is_file():
+            if SESSION_ID.fullmatch(folder.name) and talked_to(folder) and (folder / DATABASE).is_file():
                 if folder.name not in folders or (changed(folder) or (0, 0)) > (changed(folders[folder.name]) or (0, 0)):
                     folders[folder.name] = folder
     exported, states, failure = [], {}, None

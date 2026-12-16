@@ -148,6 +148,19 @@ class GrokTests(StoreCase):
         self.assertEqual(row['tokens'], {'new_input': 2900, 'cached_input': 1800, 'output': 60})
         self.assertEqual((row['client'], row['model'], row['conversation']['source']), ('grok', 'lab', 'conversation/602eeba1'))
 
+    def test_one_that_called_nothing_and_that_live_never_saw_is_in_history_when_someone_talked_to_it(self):
+        talked, unused, probe = self.server('900,800'), self.server('901,801'), self.server('902,802')
+        first, second = GrokSession(self.grok), GrokSession(self.grok, 'grok-turns.json')
+        (second.folder / 'grok-last-active-at').unlink()
+        self.lease(first, 800, BEGAN + 1)
+        self.lease(second, 801, BEGAN + 1)
+        for sid in (talked, unused, probe):
+            aa._write('UPDATE agent_sessions SET last_seen = started_at, ended_at = ? WHERE id = ?', (self.now, sid))
+        page = self.page()
+        self.assertEqual({sid: row['tokens']['output'] for sid, row in page.items()}, {talked: 60})
+        with patch.object(live_stores, '_workers', side_effect=AssertionError('looked again')):
+            live_stores.settle(self.now)
+
     def test_an_unchanged_session_is_not_read_again(self):
         self.server()
         conversation = GrokSession(self.grok)
