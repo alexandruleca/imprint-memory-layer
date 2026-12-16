@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import threading
 import time
 from collections.abc import Iterable, Iterator
@@ -45,9 +46,14 @@ def kept(root: Path, source: Path) -> Path:
     return root / (f'dispatched-{located[0]}' if located else 'dispatched')
 
 
+def of_run(source: Path) -> bool:
+    """Whether a client keeps something for a Dispatched run there, where the run's commands can write too."""
+    return bool(_DISPATCHED.search(str(source)))
+
+
 def directory(root: Path, source: Path) -> Path:
     """The folder under ``root`` for exports of what a client keeps at ``source``."""
-    if _DISPATCHED.search(str(source)):
+    if of_run(source):
         return kept(root, source)
     return root / hashlib.sha256(str(source.resolve()).encode('utf-8')).hexdigest()[:16]
 
@@ -92,7 +98,7 @@ def _keys(path: Path) -> set[str] | None:
             if not isinstance(header, dict) or header.get('format') != FORMAT:
                 return None
             for line in file:
-                if found := _KEY.match(line):
+                if line.endswith(b'\n') and (found := _KEY.match(line)):  # one cut off is taken away and written again
                     keys.add(found[1].decode('utf-8'))
     except OSError:
         return None
@@ -149,6 +155,11 @@ def update(path: Path, header: dict, events: Iterable[Event], *, whole: bool, an
                 file.write(_lines(fresh.items()))
         _known[str(path)] = path.stat().st_size, (keys or set()) | fresh.keys()
         return True
+
+
+def unread(what: str, error: Exception) -> None:
+    """Say that a session could not be read while the others go on."""
+    print(f'[imprint] could not read {what}: {type(error).__name__}: {error}', file=sys.stderr, flush=True)
 
 
 def forget(path: Path) -> None:

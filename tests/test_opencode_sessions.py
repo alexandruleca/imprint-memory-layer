@@ -4,13 +4,14 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from client_sessions import WORK, OpenCodeStore
 
-from imprint import client_database, opencode_sessions, session_learn, transcripts
+from imprint import client_database, opencode_sessions, session_learn, session_log, transcripts
 
 
 def _v2(path, sessions):
@@ -136,7 +137,7 @@ class OpenCodeSessionTests(unittest.TestCase):
         for state in range(len(store.recording['states'])):
             store.show(state)
             with client_database.connect(store.database) as conn:
-                tables = opencode_sessions._tables(conn)
+                tables = client_database.tables(conn)
                 session, = opencode_sessions._sessions(conn, tables)
                 self.assertEqual(opencode_sessions.running(session), state < 4)
                 self.assertTrue(reader.update(conn, tables, session))
@@ -145,6 +146,69 @@ class OpenCodeSessionTests(unittest.TestCase):
         self.assertEqual(sorted(one), sorted(json.loads(line)['key'] for line in
                                              opencode_sessions.export(self.store)[0].read_text(encoding='utf-8').splitlines()[1:]))
         self.assertEqual(len(one), len(set(one)))
+
+    def test_steps_whose_write_failed_are_written_by_the_next_look(self):
+        store = OpenCodeStore(self.store)
+        reader = opencode_sessions.Session(store.database, store.session)
+
+        def look():
+            with client_database.connect(store.database) as conn:
+                tables = client_database.tables(conn)
+                return reader.update(conn, tables, *opencode_sessions._sessions(conn, tables))
+        store.show(1)
+        look()
+        store.show()
+        with patch.object(session_log, '_trim', side_effect=OSError(28, 'No space left on device')), self.assertRaises(OSError):
+            look()
+        self.assertTrue(look())
+        held = [json.loads(line)['key'] for line in reader.path.read_text(encoding='utf-8').splitlines()[1:]]
+        self.assertTrue(held[-1].startswith('msg_') and len(held) == len(set(held)))
+        reader.path.unlink()
+        whole = opencode_sessions.export(self.store)[0].read_text(encoding='utf-8').splitlines()[1:]
+        self.assertEqual(sorted(held), sorted(json.loads(line)['key'] for line in whole))
+
+    def test_a_session_of_an_unknown_shape_does_not_keep_the_others_back(self):
+        hello = [('msg_1', 'user', {'text': 'hello'}, [])]
+        _v2(self.store / 'opencode.db', [{'id': 'ses_odd', 'cwd': '/w', 'messages': [('msg_0', 'assistant', {'content': 7}, [])]},
+                                         {'id': 'ses_one', 'cwd': '/w', 'messages': hello}])
+        with contextlib.redirect_stderr(io.StringIO()) as told:
+            self.assertEqual([path.stem for path in opencode_sessions.export(self.store)], ['ses_one'])
+            self.assertEqual([path.stem for path in opencode_sessions.export(self.store)], ['ses_one'])
+        self.assertEqual(told.getvalue().count('could not read the OpenCode session ses_odd'), 2, 'it is tried again')
+
+    def test_what_a_runs_command_made_of_its_database_holds_nobody_up(self):
+        folder = Path(self.tmp.name) / '.imprint' / 'tmp' / '0123456789ab' / '.opencode' / 'data' / 'opencode'
+        endless = ("CREATE VIEW {0} AS WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n) "
+                   "SELECT x AS ordinal, '{{}}' AS data, 0 AS time_created, 'm'||x AS message_id, x AS id, 'user' AS type, x AS seq, '{1}' AS session_id FROM n")
+        for table in ('session_part', 'session_message', 'session_v2'):
+            with self.subTest(table):
+                store = OpenCodeStore(folder / table)
+                store.show()
+                with contextlib.closing(sqlite3.connect(store.database)) as conn:
+                    conn.execute(f'DROP TABLE {table}')
+                    conn.execute(endless.format(table, store.session))
+                    conn.commit()
+                began = time.monotonic()
+                opencode_sessions.export_session(store.session, store.folder)
+                self.assertLess(time.monotonic() - began, 5)
+        store = OpenCodeStore(folder / 'slow')
+        store.show()
+        with patch.object(client_database, 'RUN_LIMIT', 0.2), client_database.connect(store.database) as conn:
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'interrupted'):
+                conn.execute('WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n) SELECT count(*) FROM n').fetchone()
+            conn.allow()
+            self.assertTrue(conn.execute('SELECT count(*) FROM session_v2').fetchone()[0])
+        with patch.object(client_database, 'LARGEST', 1000), self.assertRaisesRegex(OSError, 'more than one conversation'):
+            opencode_sessions.export_session(store.session, store.folder)
+        (store.folder / 'opencode-more.db').write_bytes(b'')
+        os.utime(store.folder / 'opencode-more.db', (1, 1))
+        self.assertEqual(opencode_sessions.databases(store.folder), [store.database])
+
+    def test_a_computed_column_is_not_read(self):
+        with contextlib.closing(sqlite3.connect(self.store / 'opencode.db')) as conn:
+            conn.executescript("CREATE TABLE plain (id TEXT); CREATE TABLE made (id TEXT, data TEXT AS (hex(zeroblob(1000)))); CREATE VIEW seen AS SELECT 1;")
+        with client_database.connect(self.store / 'opencode.db') as conn:
+            self.assertEqual(client_database.tables(conn), {'plain'})
 
     def test_unchanged_session_keeps_its_export_and_deleted_ones_go(self):
         _v2(self.store / 'opencode.db', [{'id': 'ses_one', 'cwd': '/w', 'messages': [

@@ -6,6 +6,7 @@ made up, and folder names, the system prompt and the machine's details are
 replaced. A recording has the states a session went through, so a test can
 read one while it runs."""
 import base64
+import hashlib
 import json
 import os
 import sqlite3
@@ -38,24 +39,37 @@ class GrokSession:
                 value = base64.b64decode(blob[7:]) if isinstance(blob, str) else json.dumps(blob, ensure_ascii=False).encode()
                 conn.execute('INSERT INTO cursorDiskKV VALUES (?,?)', (f'agentKv:blob:{name}', value))
             conn.commit()
-        (self.folder / 'grok-session-model').write_text(self.recording['model'] or '', encoding='utf-8')
-        (self.folder / 'grok-last-active-at').write_text('1797430001160', encoding='utf-8')
+        self.notes = Path(home) / 'agent-host' / 'sessions' / self.id  # also for a session in a profile's folder
+        self.notes.mkdir(parents=True, exist_ok=True)
+        (self.notes / 'grok-session-model').write_text(self.recording['model'] or '', encoding='utf-8')
+        (self.notes / 'grok-last-active-at').write_text('1797430001160', encoding='utf-8')
         self.show(len(self.recording['roots']) - 1)
 
     def _open(self):
         return closing(sqlite3.connect(self.folder / 'session.sqlite'))
 
+    def root(self, blob, more=()):
+        """Make ``blob`` the newest root, with ``more`` blobs it may name."""
+        names = [hashlib.sha256(value).hexdigest() for value in (blob, *more)]
+        with self._open() as conn:
+            conn.executemany('INSERT OR REPLACE INTO cursorDiskKV VALUES (?,?)',
+                             [(f'agentKv:blob:{name}', value) for name, value in zip(names, (blob, *more))])
+            conn.commit()
+        self._show(names[0])
+
     def show(self, state, at=None):
         """Make a state the newest; ``at``: when Grok wrote it, in seconds."""
-        root = self.recording['roots'][state]
+        return self._show(self.recording['roots'][state], at if at is not None else 1_797_430_000 + state)
+
+    def _show(self, root, at=None):
         with self._open() as conn:
             conn.execute("INSERT OR REPLACE INTO ItemTable VALUES ('agentHost:sessionManifest', ?)",
                          (json.dumps({'latestRootBlobIdHex': root}),))
             conn.commit()
         meta = self.folder / 'meta.json'
         meta.write_text(json.dumps({**self.meta, 'latestRootBlobIdHex': root}), encoding='utf-8')
-        at = at if at is not None else 1_797_430_000 + state
-        os.utime(meta, (at, at))
+        if at is not None:
+            os.utime(meta, (at, at))
         return self
 
 

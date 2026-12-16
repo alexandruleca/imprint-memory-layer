@@ -1382,7 +1382,7 @@ export type LiveAgent = {
   prompts?: AgentPrompt[];
   /** A Cursor session Imprint hosts over ACP: panel reads Imprint's record (ADR 0283). */
   hosted?: boolean; title?: string | null;
-  /** One of several OpenCode conversations at work in a folder: the session whose Imprint server it shares (ADR 0467). */
+  /** One of several OpenCode conversations open in a folder: the session whose Imprint server they share, its own id on that one (ADR 0467). */
   served_by?: string;
 };
 /** One of the person's messages to an agent session, and how far it got (ADR 0245). */

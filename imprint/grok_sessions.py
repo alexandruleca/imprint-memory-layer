@@ -29,7 +29,9 @@ context's. Each session is exported (``session_log``) as a header, then
 session's tokens so far.
 
 Subagents have session folders too. Theirs have no ``grok-last-active-at``,
-which Grok writes for a session a person or a script talks to.
+which Grok writes for a session a person or a script talks to: always in
+``agent-host/sessions/<id>``, with the model's name, also for a session whose
+database is in a profile's folder.
 
 Stdlib only: the Stop hook's learner reads a session through it.
 """
@@ -39,7 +41,6 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -83,7 +84,12 @@ def folder_of(home: Path, session_id: str) -> Path | None:
 def talked_to(folder: Path) -> bool:
     """Whether a person said anything in a session: a window nobody used, and
     Grok's subagents, have a session as well."""
-    return (folder / _TALKED_TO).exists()
+    return (_notes(folder) / _TALKED_TO).exists()
+
+
+def _notes(folder: Path) -> Path:
+    """Where Grok's window keeps what it notes of a session."""
+    return home_of(folder) / 'agent-host' / 'sessions' / folder.name
 
 
 def changed(folder: Path) -> tuple[int, int] | None:
@@ -213,15 +219,18 @@ class Session:
                 if whole:
                     self._start_over()
                 before = self.root
-                events = self._events(conn)
-                if before and before == self.root:
-                    return True
                 try:
+                    events = self._events(conn)
+                    if before and before == self.root:
+                        return True
                     if session_log.update(self.path, self.header(), events, whole=whole, wait=wait):
                         return True
                 except session_log.Gone:
                     continue
-                self._start_over()  # what was read now reached no file
+                except BaseException:
+                    self._start_over()  # what was read now reached no file
+                    raise
+                self._start_over()
                 return False
         return False
 
@@ -230,6 +239,8 @@ class Session:
         return None if row is None else row[0] if isinstance(row[0], bytes) else str(row[0]).encode('utf-8')
 
     def _events(self, conn) -> list[session_log.Event]:
+        if not {'ItemTable', 'cursorDiskKV'} <= client_database.tables(conn):
+            raise ValueError(f'{self.folder / DATABASE} is not a database of Grok\'s')
         row = conn.execute("SELECT value FROM ItemTable WHERE key='agentHost:sessionManifest'").fetchone()
         root = json.loads(row[0]).get('latestRootBlobIdHex') if row else None
         if not root or root == self.root:
@@ -387,7 +398,7 @@ class Session:
     def _usage(self, context: int | None, window: int | None) -> Iterator[session_log.Event]:
         if not self._model:
             try:
-                self._model = (self.folder / 'grok-session-model').read_text(encoding='utf-8').strip() or None
+                self._model = (_notes(self.folder) / 'grok-session-model').read_text(encoding='utf-8').strip() or None
             except (OSError, ValueError):
                 pass
         told = {'model': self._model, 'context': context, 'window': window,
@@ -413,8 +424,8 @@ def export(home: str | os.PathLike | None = None) -> list[Path]:
     the paths of all its sessions' transcripts, with those kept from
     Dispatched runs on the same system. A session's export goes once Grok has
     deleted the session. A session that cannot be read keeps the export it
-    has and the others are exported; its error is raised when there is
-    nothing to show at all."""
+    has and the others are exported; OSError when there is nothing to show
+    at all."""
     home = Path(home) if home else default_home()
     directory = session_log.directory(export_root(), home)
     known = _states(directory / _MANIFEST)
@@ -430,8 +441,9 @@ def export(home: str | os.PathLike | None = None) -> list[Path]:
         if not (state and known.get(name) == state and path.is_file()):
             try:
                 Session(folder).update()
-            except (OSError, ValueError, sqlite3.Error) as error:
+            except Exception as error:  # Grok's format is its own and can change in any way
                 failure = failure or error
+                session_log.unread(f'the Grok session {folder}', error)
                 if path.is_file():
                     exported.append(path)
                 continue
@@ -445,7 +457,7 @@ def export(home: str | os.PathLike | None = None) -> list[Path]:
         made.write_text(json.dumps({'format': session_log.FORMAT, 'sessions': states}, sort_keys=True), encoding='utf-8')
         os.replace(made, directory / _MANIFEST)
     if failure and not exported:
-        raise failure
+        raise OSError(f'none of the Grok sessions in {home} could be read: {type(failure).__name__}: {failure}') from failure
     return exported + sorted(session_log.kept(export_root(), home).glob('*.jsonl'))
 
 

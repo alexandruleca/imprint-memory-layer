@@ -26,7 +26,7 @@ again for ten times as long: a database in a distribution is copied first.
 """
 from __future__ import annotations
 
-import sqlite3
+import os
 import sys
 import threading
 import time
@@ -44,6 +44,7 @@ PAUSE = 10                # a read that took a second is followed by a pause of 
 QUIET = 15 * 60.0         # an OpenCode conversation unused for this long is over, as Live's WAITING_MINUTES
 MATCH = 300.0             # a hook's record or a lease is this near its session's start (agents_live.MATCH)
 _LOOK = 30.0              # how often the databases of an OpenCode folder are listed
+_LEASES = 10.0            # and Grok's leases, when none was added: one opened again is written in place
 _KEEP = 1800.0            # what nobody asked about for this long is dropped (live_transcripts.TAIL_TTL)
 _pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix='live-stores')
 _lock = threading.RLock()
@@ -86,7 +87,7 @@ class _Source:
         began, said = time.monotonic(), ''
         try:
             done = self.take()
-        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+        except Exception as error:  # the clients' formats are their own and can change in any way
             done, said = True, f'{type(error).__name__}: {error}'  # again at its next change
             if said != self._said:
                 print(f'[imprint] Live could not read {self}: {said}', file=sys.stderr, flush=True)
@@ -144,9 +145,9 @@ class _OpenCode(_Source):
         self.folders[folder] = min(since, self.folders.get(folder, since))
 
     def take(self):
-        done = True
+        done, failure = True, None
         with client_database.connect(self.database) as conn:
-            tables = opencode_sessions._tables(conn)
+            tables = client_database.tables(conn)
             # Databases of OpenCode 1.x say neither when a turn ends nor what is finished.
             listed = opencode_sessions._sessions(conn, tables) if 'session_v2' in tables else []
             for session in listed:
@@ -156,12 +157,20 @@ class _OpenCode(_Source):
                 state = (session['updated'], session['busy'], session['idle'])
                 if self._taken.get(name) == state and not opencode_sessions.running(session):
                     continue
+                conn.allow()
                 reader = self._readers.get(name) or self._readers.setdefault(name, opencode_sessions.Session(self.database, name))
-                if reader.update(conn, tables, session, wait=False):
+                try:
+                    taken = reader.update(conn, tables, session, wait=False)
+                except Exception as error:  # the others are shown all the same
+                    failure = failure or error
+                    continue
+                if taken:
                     self._taken[name] = state
                 else:
                     done = False
         self.sessions = listed
+        if failure:
+            raise failure
         return done
 
     def path_of(self, name: str) -> str | None:
@@ -171,9 +180,16 @@ class _OpenCode(_Source):
 _groks: dict[str, _Grok] = {}              # session folder → its conversation
 _databases: dict[str, _OpenCode] = {}      # database → its conversations
 _listed: dict[str, tuple[float, list[Path]]] = {}             # OpenCode data folder → its databases, and when looked
-_leases: dict[str, tuple[int, dict[int, list[tuple[float, str]]]]] = {}  # lease folder → its mtime, worker → conversations
+_leases: dict[str, '_Leases'] = {}         # lease folder → what it held
+_homes: dict[str, Future] = {}             # WSL distribution → its home folder
 _shown: dict[str, tuple[_Source, str]] = {}    # Live's session id → where its conversation is, and its name
 _settled: dict[str, float] = {}            # OpenCode conversation → when it was used last, as History has it
+
+
+class _Leases(NamedTuple):
+    changed: int                                # the folder's mtime
+    looked: float
+    files: dict[str, tuple[int, int | None]]    # lease → its mtime and worker
 
 
 class Found(NamedTuple):
@@ -185,7 +201,7 @@ class Found(NamedTuple):
 def forget() -> None:
     """Drop everything read so far (tests)."""
     with _lock:
-        for kept in (_groks, _databases, _listed, _leases, _shown, _settled):
+        for kept in (_groks, _databases, _listed, _leases, _homes, _shown, _settled):
             kept.clear()
 
 
@@ -208,12 +224,33 @@ def used(session: dict) -> float:
 
 # ── Where a session's client keeps its conversations ─────────────────
 
-def _place(session: dict, run: dict | None, client: str) -> Path:
+def _distribution_home(directory: str) -> str | None:
+    """The home of the person in the WSL distribution a folder is in, for a
+    folder outside it; None until the distribution has said."""
+    from .dispatch import wsl
+    from .wsl_paths import linux_to_windows, windows_to_linux
+    located = windows_to_linux(directory)
+    if not located:
+        return None
+    asked = _homes.get(located[0]) or _homes.setdefault(located[0], _pool.submit(wsl.home, located[0]))
+    if wait([asked], timeout=WAIT).not_done:
+        return None
+    if asked.exception():
+        del _homes[located[0]]  # asked again at the next look
+        return None
+    return linux_to_windows(asked.result(), located[0])
+
+
+def _place(session: dict, run: dict | None, client: str) -> Path | None:
     """Grok's home, or OpenCode's data folder, for a session: its Dispatched
-    run's own, the one of its WSL distribution, or this computer's."""
+    run's own, the one of its WSL distribution, or this computer's. None
+    while the distribution's is not known."""
     from .agents_live import _home, _join
-    home, _ = _home(session.get('directory'))
-    share = bool(home) and home.startswith('\\\\')
+    directory = session.get('directory') or ''
+    share = directory.startswith('\\\\')
+    home = _home(directory)[0] or (_distribution_home(directory) if share else None)
+    if share and not home:
+        return None
     if run and home:
         own = _join(home, '.imprint', 'tmp', run['id'])
         return Path(_join(own, '.grok') if client == 'grok' else _join(own, '.opencode', 'data', 'opencode'))
@@ -230,24 +267,33 @@ def _workers(home: Path) -> dict[int, list[tuple[float, str]]]:
     found: dict[int, list[tuple[float, str]]] = {}
     for place in grok_sessions.stores(home):
         folder = place.parent / 'session-leases'
+        kept = _leases.get(str(folder))
         try:
             changed = folder.stat().st_mtime_ns
+            if kept is None or kept.changed != changed or time.monotonic() - kept.looked > _LEASES:
+                files: dict[str, tuple[int, int | None]] = {}
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        if entry.name.endswith('.lock'):
+                            at = entry.stat().st_mtime_ns
+                            before = kept.files.get(entry.name) if kept else None
+                            files[entry.name] = before if before and before[0] == at else (at, _worker_in(entry.path))
+                kept = _leases[str(folder)] = _Leases(changed, time.monotonic(), files)
         except OSError:
             continue
-        kept = _leases.get(str(folder))
-        if kept is None or kept[0] != changed:
-            held: dict[int, list[tuple[float, str]]] = {}
-            for path in folder.glob('*.lock'):
-                try:
-                    lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
-                    if len(lines) > 2 and lines[2].isdigit():
-                        held.setdefault(int(lines[2]), []).append((path.stat().st_mtime, str(place / path.stem)))
-                except OSError:
-                    continue
-            kept = _leases[str(folder)] = changed, held
-        for worker, opened in kept[1].items():
-            found.setdefault(worker, []).extend(opened)
+        for name, (at, worker) in kept.files.items():
+            if worker is not None:
+                found.setdefault(worker, []).append((at / 1e9, str(place / name.removesuffix('.lock'))))
     return found
+
+
+def _worker_in(lease: str) -> int | None:
+    """The worker a lease names; None while Grok is still writing it."""
+    try:
+        lines = Path(lease).read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError:
+        return None
+    return int(lines[2]) if len(lines) > 2 and lines[2].isdigit() else None
 
 
 def _named(session: dict, conversation: str, home: Path) -> str | None:
@@ -262,9 +308,10 @@ def _named(session: dict, conversation: str, home: Path) -> str | None:
 def _leased(session: dict, workers: dict[int, list[tuple[float, str]]], until: float) -> str | None:
     """The folder of the conversation a Grok session's worker opened last."""
     above = {int(pid) for pid in (session.get('client_pids') or '').split(',') if pid}
-    opened = [lease for worker, leases in workers.items() if worker in above for lease in leases
-              if session['started_at'] - MATCH <= lease[0] <= until]
-    return max(opened)[1] if opened else None
+    opened = sorted((lease for worker, leases in workers.items() if worker in above for lease in leases
+                     if session['started_at'] - MATCH <= lease[0] <= until), reverse=True)
+    # One nobody has written to yet, as after /new, shows once someone has; a subagent's never does.
+    return next((folder for _, folder in opened if grok_sessions.talked_to(Path(folder))), None)
 
 
 def _hooked(sessions: list[dict], hooks: list[dict], until: Callable[[dict], float], taken: set[str]) -> dict[str, str]:
@@ -343,6 +390,8 @@ def find(sessions: list[dict], now: float, *, hooks: Iterable[dict] = (), runs: 
                 kept[session['id']] = recorded[conversation]  # a Dispatched run that ended
                 continue
             place = _place(session, run, client)
+            if place is None:
+                continue
             if client == 'opencode':
                 servers.append((session, conversation, _sources(place, [(_linux(session.get('directory')), session['started_at'])])))
                 continue
@@ -401,6 +450,7 @@ def _opencode(servers: list[tuple[dict, str | None, list[_OpenCode]]], kept: dic
             if server.get('transcript') != main[1]:
                 agent_activity.set_transcript(server['id'], main[1])
             continue
+        before_these = len(further)
         for session, path, source in served:
             name, last = session['id'], used(session)
             if not server.get('connected') or not (opencode_sessions.running(session) or now - last < QUIET):
@@ -414,6 +464,8 @@ def _opencode(servers: list[tuple[dict, str | None, list[_OpenCode]]], kept: dic
                 further.append({**server, 'id': own, 'board_session': f'process:{own}', 'agent_name': None, 'calls': 0, 'errors': 0,
                                 'last_tool': None, 'started_at': (session['created'] or 0) / 1000, 'last_seen': last,
                                 'served_by': server['id']})
+        if len(further) > before_these:
+            server['served_by'] = server['id']  # a message to the server reaches whichever of them calls next
     return further
 
 

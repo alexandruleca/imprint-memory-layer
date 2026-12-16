@@ -41,14 +41,20 @@ An export is in Istaryo's data folder, readable by the person only, and goes onc
 The readers of the other clients' transcripts understand its records; none of them opens a database.
 
 **Live finds a session's conversation by what the client itself records** ([`live_stores.py`](../../imprint/live_stores.py)).
-For Grok this is the newest lease of a worker above Istaryo's server; for that, a Grok session's server notes the processes that started it.
+For Grok this is the newest lease of a worker above Istaryo's server on a conversation someone has written to, which a subagent's never is; for that, a Grok session's server notes the processes that started it.
 Where there is no lease, it is the hook's record nearest the session's start in its folder.
 For OpenCode it is the conversation in the server's folder that works, else the one used last.
 Others that are at work or were used in the last 15 minutes get a card each, and one not used for longer gets a row in History, since its server does not end with it.
-A message cannot be addressed to one of those further conversations, so their message box says so and is off.
+A message goes to the server, and whichever of its conversations calls Istaryo next would hear it.
+So while more than one is open, the message box of each says so and is off.
 
 **An unchanged session costs one `stat`,** and all sessions are looked at at the same time, because across the WSL share each `stat` takes about 3 ms.
 A changed one is read on another thread. A request waits for it 0.15 seconds at most and shows it at the next request otherwise; after a read that took long, the next one waits ten times as long.
+
+**Nothing in a database can hold a reader up.**
+The formats are the clients' own, so a session of a shape nobody knows is named in the log and the others are read.
+A Dispatched run's commands can write its OpenCode database too, and the Dispatcher waits for that export: only plain tables are read, for 10 seconds and up to 1 GB.
+A look that failed is done again from the start, and a line that was cut off is written again, so no step is lost.
 
 **A Dispatched run's conversation is exported when the run ends**, before its temp folder goes ([`dispatched_sessions.py`](../../imprint/dispatched_sessions.py)), and the learner is started on it.
 These exports stay, because nothing can make them again.
@@ -70,6 +76,7 @@ These exports stay, because nothing can make them again.
 - A command that runs for long in OpenCode is not shown as waiting for a permission, because OpenCode by default runs commands without asking.
 - After `/new` in Grok, the session's row in History has the conversation that was open last. The earlier one is learned, but has no row.
 - An OpenCode conversation whose terminal was closed stays on Live for 15 minutes after its last use.
+- A session in WSL that works in a Windows folder (`/mnt/c/…`) shows on Live without its steps where Istaryo runs on Windows, because its folder does not say which distribution it is in. `istaryo learn` learns it.
 - Live does not know an `XDG_DATA_HOME` or a `GROK_HOME` that is set inside a WSL distribution. `istaryo learn` does, from the registered profile.
 - Databases of OpenCode 1 do not say what is finished. Their sessions are learned, with an export written anew each time, and do not show on Live.
 

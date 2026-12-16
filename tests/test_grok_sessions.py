@@ -1,3 +1,6 @@
+import contextlib
+import hashlib
+import io
 import json
 import os
 import tempfile
@@ -7,7 +10,7 @@ from unittest.mock import patch
 
 from client_sessions import WORK, GrokSession
 
-from imprint import cli_conversations, cli_summarize, grok_sessions, learning_health, session_learn, transcripts
+from imprint import cli_conversations, cli_summarize, grok_sessions, learning_health, session_learn, session_log, transcripts
 
 
 class GrokSessionTests(unittest.TestCase):
@@ -110,7 +113,7 @@ class GrokSessionTests(unittest.TestCase):
 
     def test_a_subagents_session_is_left_out(self):
         session = GrokSession(self.home)
-        (session.folder / 'grok-last-active-at').unlink()
+        (session.notes / 'grok-last-active-at').unlink()
         self.assertEqual(grok_sessions.export(self.home), [])
 
     def test_a_session_that_cannot_be_read_does_not_keep_the_others_back(self):
@@ -121,6 +124,37 @@ class GrokSessionTests(unittest.TestCase):
         (self.home / 'agent-host' / 'sessions' / '602eeba1-052b-4c4a-ae39-21f3961eef90' / 'session.sqlite').unlink()
         with self.assertRaises(Exception):
             grok_sessions.export(self.home)
+
+    def test_a_session_of_an_unknown_shape_keeps_no_others_back_from_learning(self):
+        strings = json.dumps({'role': 'assistant', 'id': 'x', 'content': ['Hello']}).encode()
+        for name, root, more in (('no protobuf', b'\x0f\x01', ()), ('a number for a message', b'\x08\x05', ()),
+                                 ('text blocks as strings', b'\x0a\x20' + hashlib.sha256(strings).digest(), (strings,))):
+            with self.subTest(name), contextlib.redirect_stderr(io.StringIO()) as told:
+                home = self.home.with_name(name)
+                odd, good = GrokSession(home, 'grok-turns.json'), GrokSession(home)
+                odd.root(root, more)
+                self.assertEqual([path.stem for path in cli_conversations.store_transcripts('grok', home)], [good.id])
+                self.assertIn(f'could not read the Grok session {odd.folder}', told.getvalue())
+                (good.folder / 'session.sqlite').unlink()
+                with self.assertRaisesRegex(OSError, 'none of the Grok sessions'):
+                    grok_sessions.export(home)
+
+    def test_steps_whose_write_failed_are_written_by_the_next_look(self):
+        session = GrokSession(self.home).show(1)
+        whole = GrokSession(self.home.with_name('whole'))
+        reader = grok_sessions.Session(session.folder)
+        reader.update()
+        session.show(len(session.recording['roots']) - 1)
+        with patch.object(session_log, '_trim', side_effect=OSError(28, 'No space left on device')), self.assertRaises(OSError):
+            reader.update()
+        self.assertTrue(reader.update())
+        self.assertEqual(self.said(reader.path), self.said(grok_sessions.export_session(whole.folder)))
+
+    def test_a_session_under_the_persons_own_sandbox_profile_is_learned(self):
+        session = GrokSession(self.home, store='daemon/run/careful/sessions')
+        path, = grok_sessions.export(self.home)
+        self.assertEqual(path.stem, session.id)
+        self.assertIn('lab', [record.get('model') for record in self.records(path)])
 
     def test_sessions_of_a_dispatched_runs_profile_stay_after_the_run(self):
         run = self.home.parent / '.imprint' / 'tmp' / '0123456789ab' / '.grok'

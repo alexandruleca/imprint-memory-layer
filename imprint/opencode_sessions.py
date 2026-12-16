@@ -79,6 +79,8 @@ def databases(store: str | os.PathLike | None = None) -> list[Path]:
         path = Path(named) if Path(named).is_absolute() else root / named
         if path.is_file():
             found.add(path)
+    if session_log.of_run(root):  # OpenCode made one there; others are the work of the run's commands
+        return [max(found, key=lambda path: path.stat().st_mtime)] if found else []
     return sorted(found)
 
 
@@ -91,10 +93,6 @@ def dispatched_id(conversation: str) -> str:
 def export_root() -> Path:
     from .config import get_data_dir
     return get_data_dir() / 'opencode_sessions'
-
-
-def _tables(conn) -> set[str]:
-    return {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
 
 def _json(value):
@@ -168,16 +166,19 @@ class Session:
             return session_log.update(self.path, header, events, whole=True, anew=True, wait=wait)
         for _ in range(2):
             whole = self._whole
-            events = list(self._events_v2(conn, session))
             try:
+                events = list(self._events_v2(conn, session, 'session_part' in tables))
                 if session_log.update(self.path, header, events, whole=whole, wait=wait):
                     self._whole = False
                     return True
             except session_log.Gone:
                 self._start_over()
                 continue
+            except BaseException:
+                self._start_over()  # what was read now reached no file
+                raise
             break
-        self._start_over()  # what was read now reached no file
+        self._start_over()
         return False
 
     def _in_v2(self, conn, tables: set[str]) -> bool:
@@ -189,7 +190,7 @@ class Session:
         if blocks:
             yield key, {'type': MESSAGE, 'role': role, 'content': blocks, 'timestamp': created, 'at': at or created}
 
-    def _events_v2(self, conn, session) -> Iterator[session_log.Event]:
+    def _events_v2(self, conn, session, parted: bool) -> Iterator[session_log.Event]:
         settled = True  # whether every message before this one is whole
         for row in conn.execute('SELECT id, type, seq, time_created, data FROM session_message WHERE session_id=? AND seq>? ORDER BY seq',
                                 (self.id, self._settled)).fetchall():
@@ -202,7 +203,7 @@ class Session:
             elif kind == 'assistant':
                 times = data.get('time') if isinstance(data.get('time'), dict) else {}
                 whole = bool(times.get('completed')) or not running(session)
-                yield from self._reply(conn, key, data, times, created, whole)
+                yield from self._reply(conn if parted else None, key, data, times, created, whole)
                 if whole and settled:
                     yield from self._usage(key, data, times.get('completed') or created)
             elif kind in ('synthetic', 'system', 'skill'):
@@ -229,7 +230,8 @@ class Session:
         """An assistant's text, reasoning and tool calls, in order. A text is
         whole once the model has gone on to the next part or has finished; a
         tool call once the model has written its input."""
-        rows = conn.execute('SELECT ordinal, data, time_created FROM session_part WHERE message_id=? ORDER BY ordinal', (key,)).fetchall()
+        rows = conn.execute('SELECT ordinal, data, time_created FROM session_part WHERE message_id=? ORDER BY ordinal',
+                            (key,)).fetchall() if conn else []
         parts = [(row['ordinal'], _json(row['data']), row['time_created']) for row in rows] or [
             (place, item, None) for place, item in enumerate(data.get('content') or [])]
         for place, (ordinal, item, at) in enumerate(parts):
@@ -296,29 +298,44 @@ def _states(manifest: Path) -> dict:
 
 def _export_database(database: Path, only: str | None = None) -> list[Path]:
     """Export a database's sessions that changed, or only the one asked for;
-    the paths of the transcripts."""
+    the paths of the transcripts. A session that cannot be read keeps the
+    export it has and the others are exported; OSError when there is nothing
+    to show at all."""
     directory = session_log.directory(export_root(), database)
-    states, exported = _states(directory / _MANIFEST), []
+    states, exported, failure = _states(directory / _MANIFEST), [], None
     with client_database.connect(database) as conn:
-        tables = _tables(conn)
+        tables = client_database.tables(conn)
         for session in _sessions(conn, tables):
             name = session['id']
             if not isinstance(name, str) or not SESSION_ID.match(name) or only and name != only:
                 continue
             path = directory / f'{name}.jsonl'
             if only or states.get(name) != session['updated'] or not path.is_file():
-                Session(database, name).update(conn, tables, session)
+                conn.allow()
+                try:
+                    Session(database, name).update(conn, tables, session)
+                except Exception as error:  # OpenCode's format is its own and can change in any way
+                    if only:
+                        raise
+                    failure = failure or error
+                    states.pop(name, None)
+                    session_log.unread(f'the OpenCode session {name} in {database}', error)
+                    if path.is_file():
+                        exported.append(path)
+                    continue
                 states[name] = session['updated']
             exported.append(path)
     if only:
         return exported
+    if failure and not exported:
+        raise OSError(f'none of the OpenCode sessions in {database} could be read: {type(failure).__name__}: {failure}') from failure
     if directory.is_dir():
         found = {path.stem for path in exported}
         for stale in directory.glob('*.jsonl'):
             if stale.stem not in found:
                 session_log.forget(stale)
         made = directory / f'{_MANIFEST}.tmp'
-        made.write_text(json.dumps({'format': session_log.FORMAT, 'sessions': {name: states[name] for name in sorted(found)}}),
+        made.write_text(json.dumps({'format': session_log.FORMAT, 'sessions': {name: states[name] for name in sorted(found & states.keys())}}),
                         encoding='utf-8')
         os.replace(made, directory / _MANIFEST)
     return exported

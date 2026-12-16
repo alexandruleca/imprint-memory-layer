@@ -706,7 +706,7 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
             'question': doing.get('question') if status == 'needs_answer' else None,
             'since': doing.get('since') if status == 'needs_answer' else None,
             'prompts': [_prompt_view(p) for p in own],
-            # One of several conversations an OpenCode server holds: a message would reach the server's, not this one.
+            # One of several conversations open with one OpenCode server: a message would reach any of them.
             **({'served_by': session['served_by']} if session.get('served_by') else {}),
         }
         if answers_only:

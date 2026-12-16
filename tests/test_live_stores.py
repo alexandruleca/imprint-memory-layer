@@ -1,5 +1,7 @@
 """Grok's and OpenCode's sessions on Live, in the conversation panel and in
 History (ADR 0467), from recordings of real sessions."""
+import contextlib
+import io
 import os
 import time
 import unittest
@@ -8,7 +10,7 @@ from unittest.mock import patch
 from client_sessions import WORK, GrokSession, OpenCodeStore
 from test_agents_live import LiveCase
 
-from imprint import agent_activity as aa, agent_messages, agents_live, live_stores, live_transcripts as lt, session_env
+from imprint import agent_activity as aa, agent_messages, agents_live, live_stores, live_transcripts as lt, opencode_sessions, session_env
 
 BEGAN = 1_797_430_000.0         # when the Grok recording's session started
 FOLDER = f'{WORK}/w'
@@ -89,6 +91,28 @@ class GrokTests(StoreCase):
         self.lease(second, 800, BEGAN + 30)
         self.live(self.now)
         self.assertEqual(agents_live.conversation(sid)['conversation'], second.id)
+
+    def test_a_subagents_lease_does_not_take_the_card(self):
+        sid = self.server()
+        own, subagent = GrokSession(self.grok), GrokSession(self.grok, 'grok-turns.json')
+        (subagent.notes / 'grok-last-active-at').unlink()
+        self.lease(own, 800, BEGAN + 1)
+        self.lease(subagent, 800, BEGAN + 30)
+        self.live(self.now)
+        self.assertEqual(agents_live.conversation(sid)['conversation'], own.id)
+
+    def test_a_conversation_opened_again_is_found_by_the_lease_written_in_place(self):
+        sid = self.server()
+        conversation = GrokSession(self.grok)
+        self.lease(conversation, 555, BEGAN - 4000)  # the window it was in before
+        self.assertFalse(self.live(self.now)[0]['transcript'])
+        folder = self.grok / 'agent-host' / 'session-leases'
+        before = folder.stat()
+        self.lease(conversation, 800, BEGAN + 2)
+        os.utime(folder, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with patch.object(live_stores, '_LEASES', 0):
+            self.live(self.now)
+        self.assertEqual(agents_live.conversation(sid)['conversation'], conversation.id)
 
     def test_windows_in_one_folder_keep_their_own_conversations(self):
         one, other = self.server('900,800'), self.server('901,801')
@@ -220,6 +244,16 @@ class GrokTests(StoreCase):
         self.assertEqual(str(live_stores._place(session, {'id': '0123456789ab'}, 'opencode')),
                          r'\\wsl.localhost\Ubuntu\home\u\.imprint\tmp\0123456789ab\.opencode\data\opencode')
 
+    def test_a_wsl_session_outside_every_home_has_the_distributions(self):
+        from imprint.dispatch import wsl
+        session = {'directory': r'\\wsl.localhost\Ubuntu\srv\app'}
+        with patch.object(wsl, 'home', side_effect=RuntimeError('not now')):
+            self.assertIsNone(live_stores._place(session, None, 'grok'), "never this computer's own")
+        with patch.object(wsl, 'home', return_value='/home/u') as asked:
+            for _ in range(2):
+                self.assertEqual(str(live_stores._place(session, None, 'grok')), r'\\wsl.localhost\Ubuntu\home\u\.grok')
+        asked.assert_called_once_with('Ubuntu')
+
 
 def live_cards(now, wait):
     """Live's cards when a read may hold a request up for ``wait`` seconds only."""
@@ -281,10 +315,31 @@ class OpenCodeTests(StoreCase):
         self.assertEqual((own, cards[own]['served_by'], cards[own]['state']), (f'{sid}~{live_stores.name_of(own)}', sid, 'working'))
         self.assertIsNone(agent_messages.board_session_of(own), 'a message would reach the server, not this conversation')
         self.assertEqual(agents_live.conversation(own)['entries'][0]['kind'], 'prompt')
+        self.assertEqual(cards[sid]['served_by'], sid, 'nor is one for the server sure to reach the one it shows')
         shown = live_stores.name_of(sid)
         self.store.show(3, session='ses_other', shift=2000)
         self.live(self.began + 8)
         self.assertEqual(live_stores.name_of(sid), shown, 'a card keeps its conversation while that works')
+
+    def test_the_only_conversation_of_a_server_takes_messages(self):
+        self.server()
+        self.store.show(1)
+        self.assertNotIn('served_by', self.live(self.began + 6)[0])
+
+    def test_one_that_cannot_be_read_hides_none_of_the_others(self):
+        self.server()
+        self.store.show(1)
+        self.store.show(1, session='ses_0odd', shift=-500)
+        real = opencode_sessions.Session.update
+
+        def update(reader, *given, **named):
+            if reader.id == 'ses_0odd':
+                raise AttributeError('a shape nobody knows')
+            return real(reader, *given, **named)
+        with patch.object(opencode_sessions.Session, 'update', update), contextlib.redirect_stderr(io.StringIO()) as told:
+            [card] = self.live(self.began + 6)
+        self.assertTrue(card['transcript'])
+        self.assertIn('a shape nobody knows', told.getvalue())
 
     def test_a_conversation_that_is_over_is_in_history_while_its_server_goes_on(self):
         sid = self.server()

@@ -405,9 +405,9 @@ def learn(stores: list[tuple[str, str]]) -> int:
             continue
         try:
             paths = store_transcripts(client, root)
-        except (OSError, sqlite3.Error) as error:
+        except Exception as error:  # one client's store must not keep the others from being learned
             unreadable.append(label)
-            print(f"  {C_YELLOW}{label}: could not be read ({error}){C_RESET}")
+            print(f"  {C_YELLOW}{label}: could not be read ({type(error).__name__}: {error}){C_RESET}")
             continue
         print(f"  {C_CYAN}{label}: {len(paths)} conversations{C_RESET}", flush=True)
         if client == "claude-code":

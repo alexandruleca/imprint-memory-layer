@@ -94,9 +94,9 @@ export function ConversationPanel({ agent, now, remote, onChanged }: {
   const pinned = useRef(true);
   const fingerprint = remote?.fingerprint;
   const refusal = remote && (offline ? `${remote.name} is offline` : remote.refusal);
-  // A message goes to a session's Imprint server, which here serves another conversation as well.
+  // A message goes to a session's Imprint server, which here serves other open conversations as well.
   const notAddressed = agent.served_by
-    ? `${clientName(agent.client)} has one connection to Istaryo for every conversation in this folder, so a message cannot be sent to this one.`
+    ? `${clientName(agent.client)} has one connection to Istaryo for every conversation in this folder, and more than one is open, so a message could reach another one.`
     : undefined;
   const name = agent.name || clientName(agent.client);
 

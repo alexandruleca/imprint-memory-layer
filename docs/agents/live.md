@@ -43,7 +43,7 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   After `/new` in Grok the card and the panel go on with the new conversation.
   OpenCode has one Istaryo server for all conversations in a folder.
   The card shows the one at work, else the one used last, and others at work or used in the last 15 minutes have a card each.
-  Those further cards take no message, because it would reach the server and not that conversation.
+  While more than one is open, none of them takes a message, because it would reach the server and whichever conversation calls it next.
   OpenCode runs commands without asking unless you set it otherwise, so one that runs long is not shown as waiting for your permission.
   Sessions of OpenCode 1 do not show their steps.
 - A Claude Code permission prompt or question is answered on the card itself ([ADR 0249](../adr/0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md)): **Allow**, **Allow always** (Claude Code's own suggestion, named below the buttons), **Deny** with an optional reason the agent reads; a question's options, several where it allows, or your own typed answer.

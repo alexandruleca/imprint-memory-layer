@@ -164,6 +164,7 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		".sessions/         (session state)",
 		"workspace.json     (workspace config)",
 		"extraction-results.sqlite3 (documents found to have no text)",
+		"grok_sessions/, opencode_sessions/ (conversations read from those clients)",
 		"source-snapshots.sqlite3 (redacted sources and chunk manifests)",
 		"project-associations.sqlite3 (local project links and review decisions)",
 	}
@@ -207,6 +208,8 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		{filepath.Join(dataDir, "qdrant_snapshots"), "snapshots"},
 		{filepath.Join(dataDir, ".sessions"), "sessions"},
 		{filepath.Join(dataDir, "artifacts"), "Artifact files"},
+		{filepath.Join(dataDir, "grok_sessions"), "Grok conversations"},
+		{filepath.Join(dataDir, "opencode_sessions"), "OpenCode conversations"},
 	} {
 		if platform.DirExists(dir.path) {
 			if err := os.RemoveAll(dir.path); err != nil {

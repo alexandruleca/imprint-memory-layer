@@ -58,6 +58,13 @@ class SessionLogTests(unittest.TestCase):
         session_log.update(self.path, HEADER, [event('b', 'second')], whole=False)
         self.assertEqual(self.texts(), ['first', 'second'])
 
+    def test_a_line_cut_off_after_its_key_is_written_again(self):
+        session_log.update(self.path, HEADER, [event('a', 'first')], whole=True)
+        with open(self.path, 'ab') as file:
+            file.write(b'{"key": "b", "type": "lab.message", "text": "sec')
+        session_log.update(self.path, HEADER, [event('a', 'first'), event('b', 'second'), event('c', 'third')], whole=True)
+        self.assertEqual(self.texts(), ['first', 'second', 'third'])
+
     def test_a_file_that_went_or_is_of_another_format_is_written_from_the_whole_history(self):
         with self.assertRaises(session_log.Gone):
             session_log.update(self.path, HEADER, [event('b', 'second')], whole=False)
