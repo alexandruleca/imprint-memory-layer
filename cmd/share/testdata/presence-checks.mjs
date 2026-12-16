@@ -361,15 +361,17 @@ export async function checkPresence({browser, port, host, check, waitFor, out, s
       `${nearest}: ${JSON.stringify(hub.roster.get(bobId)?.where)}`);
 
     // An Alt-click pings and does not reach the page; so does the Ping
-    // button's next click.
-    await wait(2100);
+    // button's next click. The viewer spaces accepted pings by 2250 ms
+    // (PING_GAP in present.js). Wait through that interval on fast hosts too.
+    const betweenPings = 2300;
+    await wait(betweenPings);
     const next = await ownPoint(bob, '#next');
     const pingCount = heardFrom(bobId, 'ping').length;
     await bob.page.keyboard.down('Alt');
     await bob.page.mouse.click(next.x, next.y);
     await bob.page.keyboard.up('Alt');
     const altPing = await waitFor('the Alt-click ping', async () => heardFrom(bobId, 'ping')[pingCount], 10000).catch(() => null);
-    await wait(2100);
+    await wait(betweenPings);
     await bob.page.click('#present-ping');
     const armed = await bob.page.getAttribute('#present-ping', 'aria-pressed');
     const catcher = await waitFor('the armed catcher', async () => own(bob).evaluate(() => {
