@@ -32,7 +32,7 @@ from .. import OWN_ENV, dashboard_auth, git_isolation, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from ..tasks.text import indented, one_line
-from . import feature_work, folders, git, guards, landing_session, opencode, refguard, run_temp, runners, store, worktrees
+from . import feature_work, folders, git, grok, guards, landing_session, opencode, refguard, run_temp, runners, store, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -835,7 +835,8 @@ def log_tail(path, limit: int = LOG_TAIL, *, client: str = '') -> str:
             lines = log.read().splitlines()
     except OSError:
         return ''
-    if client == 'opencode' and (text := opencode.last_words(lines)):
+    said = {'opencode': opencode.last_words, 'grok': grok.last_words}.get(client)
+    if said and (text := said(lines)):
         return text[-limit:]
     last_text = result = ''
     prefer_assistant = client == 'cursor'

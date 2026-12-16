@@ -8,7 +8,8 @@ run with less safety), whatever else keeps it from running where it was
 found (Cursor CLI's sandbox), what a run needs written before it starts
 (Cursor CLI's own settings, ADR 0247), and builds its exact command line;
 every command line is checked against the refused flags before it runs.
-A client without either runs inside Istaryo's own sandbox (OpenCode, ADR 0455).
+A client without either, or whose own sandbox leaves ways out, runs inside
+Istaryo's (OpenCode, ADR 0455; Grok, ADR 0458).
 Adding a client is one entry in ``RUNNERS``.
 """
 
@@ -28,7 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .. import sandbox
-from . import opencode
+from . import grok, opencode
+from .tomltext import string as toml_string
 
 # Flags and values that switch a client's safety off (ADR 0222's table, and
 # Cursor CLI's --approve-mcps, ADR 0247). No runner passes them; `check`
@@ -37,17 +39,17 @@ REFUSED = frozenset({
     '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', 'bypassPermissions',
     '--dangerously-bypass-approvals-and-sandbox', '--dangerously-bypass-hook-trust', 'danger-full-access',
     '--yolo', '--force', '-f', '--allow-all', '--allow-all-tools', '--allow-all-paths', '--allow-all-urls',
-    '--auto', '--approve-mcps',
+    '--auto', '--approve-mcps', '--always-approve',
 })
-# Options whose value switches the safety off: ``--sandbox disabled`` and ``--sandbox=disabled``.
-REFUSED_VALUES = {'--sandbox': frozenset({'disabled'})}
+# Options whose value switches the safety off: ``--sandbox disabled`` and ``--sandbox=disabled``, Grok's ``off`` too.
+REFUSED_VALUES = {'--sandbox': frozenset({'disabled', 'off'})}
 # Variables that do the same.
 REFUSED_ENV = frozenset({'COPILOT_ALLOW_ALL'})
 # Folders under the home where installers put a command without the login
 # shell's PATH reaching it: OpenCode's installer (~/.opencode/bin, added to
 # PATH in .bashrc or .zshrc only), bun, npm with a user prefix, nvm and Volta;
 # on Windows also npm's and Scoop's.
-USER_BINS = ('.opencode/bin', '.bun/bin', '.npm-global/bin', '.local/bin', '.volta/bin', '.nvm/versions/node/*/bin')
+USER_BINS = ('.opencode/bin', '.grok/bin', '.bun/bin', '.npm-global/bin', '.local/bin', '.volta/bin', '.nvm/versions/node/*/bin')
 WINDOWS_BINS = ('AppData/Roaming/npm', 'scoop/shims')
 
 
@@ -221,14 +223,6 @@ class ClaudeCode(Runner):
         extra = ['--add-dir', context['tmp_dir']] if context.get('tmp_dir') else []
         return [binary, '-p', '--permission-mode', 'auto', '--session-id', context['session_id'], *extra,
                 '--output-format', 'stream-json', '--verbose']
-
-
-def toml_string(text: str) -> str:
-    """``text`` as a TOML basic string, for a value Codex parses as TOML
-    (``-c key=value``): a path with a quote or a backslash stays one string."""
-    escaped = ''.join('\\' + char if char in '"\\' else f'\\u{ord(char):04x}' if char < ' ' or char == '\x7f'
-                      else char for char in text)
-    return f'"{escaped}"'
 
 
 # Codex's permission profile for a Dispatched session that may use loopback
@@ -486,6 +480,28 @@ class OpenCode(Runner):
         return opencode.problem(binary, call, where)
 
 
+class Grok(Runner):
+    def argv(self, binary: str, context: dict) -> list[str]:
+        return grok.command(binary, context)
+
+    def offers(self, binary: str, call, where: str | None = None) -> dict:
+        return {'grok': grok.read(binary, where)}
+
+    def prepare(self, folder: Path, context: dict, where: str | None = None) -> dict[str, str]:
+        from .clients import _call  # nothing goes into ``folder``, as for OpenCode
+        grok.prepare(context, lambda argv: _call(argv, where), where)
+        return {}
+
+    def refused(self, argv: list[str]) -> str | None:
+        return grok.refused(argv)
+
+    def unsupported(self, where: str | None = None) -> str | None:
+        return sandbox.unsupported(where)
+
+    def problem(self, binary: str, call, where: str | None = None) -> str | None:
+        return grok.problem(binary, call, where)
+
+
 def program(path: str, said: str) -> str:
     """How a reason names a program: the line its ``--version`` printed, else its file."""
     return ' '.join(said.split())[:80] or path
@@ -601,8 +617,20 @@ OPENCODE = OpenCode('opencode', 'OpenCode', 'opencode', 'dispatch.opencode.comma
                           'Commit with the person\'s git identity alone: add no Co-authored-by trailer and no mention '
                           'of OpenCode to commits. Nobody sees a question you ask in this conversation: ask a Question '
                           'on the Task instead.'))
+GROK = Grok('grok', 'Grok', 'grok', 'dispatch.grok.command', folders=USER_BINS, login='grok login',
+            signed_out_marks=grok.SIGNED_OUT,
+            required=('--prompt-file', '--output-format', 'stream-json', '--permission-mode', '--sandbox', '--session-id',
+                      '--resume', '--no-memory', '--no-plan', '--allow'),
+            note=('You run in two sandboxes: you can write in your worktree and $TMPDIR and nowhere else, and commit on your '
+                  'task branch alone. The person\'s keys and sign-ins, Docker and Windows programs are out of reach. '
+                  'Build throwaway copies under $TMPDIR. A reviewer checks each action, and sends what it cannot judge to a '
+                  'person who is not there, so write commands it can: one command per call, paths written out in full, no '
+                  '`cd`, and no redirect to a path that holds a variable. An action that was not run for want of an approval '
+                  'stays that way: go another way. Commit with the person\'s git identity alone: add no Co-authored-by '
+                  'trailer and no mention of Grok to commits. Nobody sees a question you ask in this conversation: ask a '
+                  'Question on the Task instead.'))
 # In the default order: the first allowed one is the default client (ADR 0222).
-RUNNERS = {runner.client: runner for runner in (CLAUDE_CODE, CODEX, CURSOR, OPENCODE)}
+RUNNERS = {runner.client: runner for runner in (CLAUDE_CODE, CODEX, CURSOR, OPENCODE, GROK)}
 
 
 def get(client: str) -> Runner:

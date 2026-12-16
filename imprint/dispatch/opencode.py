@@ -23,12 +23,11 @@ import os
 import posixpath
 import re
 import shlex
-import subprocess
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from .. import sandbox
+from .confined import STORE, TIMEOUT, Unready, home as _home, run as _run, tried
 
 # OpenCode's folders: the variable that moves each, and where it is without one.
 FOLDERS = {'config': ('XDG_CONFIG_HOME', '.config'), 'data': ('XDG_DATA_HOME', '.local/share'),
@@ -41,7 +40,6 @@ FREE = 'opencode'          # the provider of OpenCode's own models, some of them
 HELD = frozenset({'*', 'shell', 'edit', 'read', 'glob', 'grep', 'external_directory', 'skill', 'subagent', 'todowrite',
                   'webfetch', 'websearch'})
 RENEWED_WITHIN = 300       # seconds before the end in which OpenCode renews a sign-in
-TIMEOUT = 60
 EVERYTHING = re.compile(r'\*+( \*)?')   # as OpenCode's isUniversalPattern
 # The last rule that matches counts, so these come after all others. Nobody can answer a question or give a secret, a
 # published artifact leaves the device, and pictures and videos cost money.
@@ -56,20 +54,9 @@ COPY = ('umask 077; for kind in config data state cache; do mkdir -p -- "$1/$kin
         '[ ! -d "$2" ] || cp -RL -- "$2/." "$1/config/opencode/" || [ -n "$(find -L "$2" -type l | head -n 1)" ] || exit; '
         'rm -f -- "$1/config/opencode/"service*.json*; '
         '[ ! -d "$3/bin" ] || cp -R -- "$3/bin" "$1/cache/opencode/"')
-# A folder for trying the sandbox, beside the runs' own temp folders; prints the home folder and the new one. It gets a
-# copy of the sign-in, so one that a crash left goes first.
-SCRATCH = ('umask 077; mkdir -p -- "$HOME/.imprint/tmp" && '
-           'find "$HOME/.imprint/tmp" -maxdepth 1 -name "check-*" -mmin +15 -exec rm -rf -- {} + ; made=$(mktemp -d -- "$HOME/.imprint/tmp/check-XXXXXX") && '
-           'mkdir -- "$made/work" "$made/tmp" && printf "%s\\n" "@scratch" "$HOME" "$made"')
-# ``sh -c STORE sh <file>``, with what goes into it on standard input.
-STORE = 'umask 077; cat >"$1"'
 # ``sh -c START sh <the run's settings> <OpenCode> <words>...``: rules for every agent can outgrow a command line.
 START = 'OPENCODE_CONFIG_CONTENT=$(cat -- "$1") && export OPENCODE_CONFIG_CONTENT && shift && exec "$@"'
 LONGEST = 120_000          # Linux starts no program with a variable of 131,072 bytes
-
-
-class Unready(RuntimeError):
-    """Why OpenCode cannot work here, as people read it."""
 
 
 @dataclass(frozen=True)
@@ -87,36 +74,8 @@ class Person:
         return self.model.partition('/')[0]
 
 
-def _run(where: str | None, argv: list[str], given: str = '', limit: int = TIMEOUT) -> str:
-    """The standard output of ``argv`` where OpenCode runs; Unready when it
-    fails. ``given`` goes to its standard input, and may hold a sign-in.
-    ``timeout`` ends all that ``argv`` started, also inside a distribution."""
-    argv = ['timeout', '-k', '5', str(limit), *argv]
-    if where:
-        from . import wsl
-        code, out, err = wsl.call(where, argv, timeout=limit + 30, given=given.encode())
-    else:
-        try:
-            done = subprocess.run(argv, input=given.encode(), capture_output=True, timeout=limit + 30, check=False)
-        except (OSError, subprocess.SubprocessError) as error:
-            raise Unready(f'it did not run: {type(error).__name__}') from None
-        code, out, err = done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace')
-    if code in (124, 137):
-        raise Unready(f'it did not answer within {limit} seconds')
-    if code:
-        raise Unready(' '.join(err.split())[:300] or f'it ended with exit code {code}')
-    return out
-
-
 def _ask(binary: str, where: str | None, *words: str, given: str = '', settings: tuple[str, ...] = ()) -> str:
     return _run(where, ['sh', '-c', 'cd / && exec "$@"', 'sh', 'env', *settings, binary, *words, '--standalone'], given)
-
-
-def _home(where: str | None) -> str:
-    if where:
-        from . import wsl
-        return wsl.home(where)
-    return str(Path.home())
 
 
 def _folders(home: str, where: str | None) -> dict[str, str]:
@@ -323,18 +282,7 @@ def prepare(context: dict, call, where: str | None = None) -> None:
 def problem(binary: str, call, where: str | None = None) -> str | None:
     """Why OpenCode cannot work unattended here, found by having it list its
     models inside the sandbox as a session would; None when it can."""
-    try:
-        code, said = call(['sh', '-c', SCRATCH])
-        home, scratch = said.partition('@scratch\n')[2].split('\n')[:2]
-    except (OSError, RuntimeError, ValueError) as error:
-        return f'its sandbox could not be tried: {error}'
-    if code or not scratch.startswith('/'):
-        return "its sandbox could not be tried: ~/.imprint/tmp cannot be written"
-    work, tmp = posixpath.join(scratch, 'work'), posixpath.join(scratch, 'tmp')
-    try:
-        open_ = sandbox.check(call, home=home, cwd=work, tmp=tmp, shown=SHOWN)
-        if open_:
-            return open_
+    def attempt(work: str, tmp: str) -> str | None:
         person = read(binary, where)
         if not person.model:
             return ('no model is set for it: put "model": "provider/model" in OpenCode\'s opencode.json, '
@@ -345,10 +293,4 @@ def problem(binary: str, call, where: str | None = None) -> str | None:
             return (f'its model {person.model} cannot be used in a Dispatched session: sign in to {person.provider} '
                     f'with `opencode auth login`, or set another "model" in its opencode.json')
         return None
-    except (Unready, RuntimeError, ValueError) as error:
-        return str(error)
-    finally:
-        try:
-            call(['rm', '-rf', '--', scratch])
-        except (OSError, RuntimeError):
-            pass  # the next try removes it
+    return tried(call, SHOWN, attempt)
