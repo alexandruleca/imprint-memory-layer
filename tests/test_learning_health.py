@@ -167,7 +167,7 @@ class LearningHealthTests(unittest.TestCase):
     def test_each_client_is_told_by_where_it_keeps_its_conversations(self):
         for transcript, client in [
             (CLAUDE, 'claude-code'), (CODEX, 'codex'),
-            (CURSOR, 'cursor'),
+            (CURSOR, 'cursor'), ('/home/me/.grok/agent-host/projects/code/agent-transcripts/a/a.jsonl', 'grok'),
             ('/home/me/.copilot/session-state/a/events.jsonl', 'copilot'), ('C:\\x\\sessions\\a\\a.messages.json', 'cline'),
             ('opencode:ses_1', 'opencode'), ('C:\\data\\opencode_sessions\\ses_1.jsonl', 'opencode'), ('/tmp/a.jsonl', '')]:
             self.assertEqual(learning_health.client_of(transcript), client, transcript)

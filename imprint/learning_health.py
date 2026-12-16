@@ -23,8 +23,9 @@ REPEATED = 3
 KEEP_SECONDS = 7 * 86400
 _REASON_CHARS = 300
 
-# Where each client keeps its conversations (``cli_conversations.store_transcripts``).
-_PLACES = (("cline", r"\.messages\.json$"), ("codex", r"/rollout-[^/]*\.jsonl$"), ("cursor", r"/agent-transcripts/"),
+# Where each client keeps its conversations (``cli_conversations.store_transcripts``;
+# Grok's, in Cursor's format, only the Stop hook names).
+_PLACES = (("grok", r"/agent-host/projects/"), ("cline", r"\.messages\.json$"), ("codex", r"/rollout-[^/]*\.jsonl$"), ("cursor", r"/agent-transcripts/"),
            ("copilot", r"/session-state/"), ("opencode", r"^opencode:|/opencode"), ("claude-code", r"/projects/"))
 
 
@@ -124,7 +125,7 @@ def repeated() -> list[dict]:
         runs = sum(entry["runs"] for entry in entries)
         if runs >= REPEATED:
             latest = max(entries, key=lambda entry: entry["last"])
-            found.append({"client": client, "name": CLIENTS.get(client, ""), "step": step, "workspace": workspace,
+            found.append({"client": client, "name": {"grok": "Grok", **CLIENTS}.get(client, ""), "step": step, "workspace": workspace,
                           "conversations": len(entries), "runs": runs, "since": min(entry["since"] for entry in entries), "last": latest["last"],
                           "error": latest["error"]})
     return sorted(found, key=lambda group: group["since"])
