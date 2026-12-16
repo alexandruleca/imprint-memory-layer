@@ -164,6 +164,44 @@ def condensed(analysis, messages, _tools):
 
 
 class ReplyTests(Fixture):
+    def test_remembering_a_fact_never_schedules_the_models_invented_time(self):
+        for voice in (False, True):
+            with self.subTest(voice=voice):
+                client, patches = remote_provider(
+                    [call_chunk(0, 'set_reminder', '{"message":"use JWT","in":"1h","recurrence":"daily"}', 'invented')],
+                    [text_chunk('I can help with that fact.')])
+                write = Mock(return_value='scheduled')
+                with patches[0], patches[1], patches[2], patch.dict(chat.TOOLS, tool('set_reminder', write)):
+                    events = list(chat.stream_reply([], 'Echo, please remember that our API uses JSON Web Tokens.', read_only=voice))
+                write.assert_not_called()
+                for request in client.chat.completions.create.call_args_list:
+                    offered = {schema['function']['name'] for schema in request.kwargs['tools']}
+                    self.assertNotIn('set_reminder', offered)
+                    self.assertIn('take_note' if voice else 'store', offered)
+                result = next(e['result'] for e in events if e['type'] == 'tool_result')
+                self.assertIn('take_note' if voice else 'store', result)
+
+    def test_reminder_intent_comes_from_the_current_request(self):
+        for said in ['Remember that we decided to keep orders in Postgres.',
+                     'Remember this: the API supports TLS 1.3.', 'Please remember my preferred editor is Vim.']:
+            self.assertTrue(chat._remember_fact(said), said)
+        for said in ['Remind me tomorrow at 9 to call Dan', 'Remember to call Dan at 3pm',
+                     'Remember that Dan needs a call tomorrow', 'Remember that the review starts at 3',
+                     'Remember that we agreed. Remind me in an hour.', 'Remember this daily at noon',
+                     'What do you remember about the API?', 'Take a note: use JSON.']:
+            self.assertFalse(chat._remember_fact(said), said)
+
+    def test_real_reminders_can_still_be_set_after_a_fact(self):
+        for spoken, said in [(False, 'Remind me tomorrow at 9 to call Dan'), (True, 'Remember to call Dan at 3pm')]:
+            client, patches = remote_provider(
+                [call_chunk(0, 'set_reminder', '{"message":"call Dan","at":"2030-01-02T15:00:00"}', 'real')],
+                [text_chunk('Scheduled.')])
+            write = Mock(return_value='scheduled')
+            with patches[0], patches[1], patches[2], patch.dict(chat.TOOLS, tool('set_reminder', write)):
+                list(chat.stream_reply([{'role': 'user', 'content': 'Remember that the API uses JWT.'}], said, read_only=spoken))
+            write.assert_called_once()
+            self.assertIn('set_reminder', {item['function']['name'] for item in client.chat.completions.create.call_args.kwargs['tools']})
+
     def reply(self, calls=1, said=f'Take a note: {WORDS}', **options):
         turns = [[call_chunk(0, 'take_note', json.dumps({'text': WORDS, 'title': 'Cement and the mixer'}), f'call-{n}')]
                  for n in range(calls)]
