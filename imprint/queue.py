@@ -1063,7 +1063,7 @@ async def _run_job(job: dict, after_job=None) -> None:
         # the API if the lock is briefly busy (e.g. during a cancel race);
         # force it into wait-and-acquire mode so it just runs.
         env["IMPRINT_QUEUE_FOREGROUND"] = "1"
-        # A job in Istaryo's Python finds Istaryo here, never in the folder it starts in (ADR 0449).
+        # A job in Istaryo's Python finds Istaryo here, never in the folder it starts in (ADR 0450).
         env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent)
         if body.get("_workspace"):
             env["IMPRINT_WORKSPACE"] = body["_workspace"]

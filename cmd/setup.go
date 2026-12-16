@@ -646,7 +646,7 @@ type backendPaths struct {
 
 // mcpServerArgs are the arguments of Istaryo's MCP server in a client's entry.
 // Clients start it in the person's project, whose files -P keeps Python from
-// loading as modules (ADR 0449).
+// loading as modules (ADR 0450).
 func mcpServerArgs() []any { return []any{"-P", "-m", "imprint"} }
 
 var preparedBackend *backendPaths

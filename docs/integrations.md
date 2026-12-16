@@ -11,7 +11,7 @@ to save pages and selected text. Gmail and document integrations are coming soon
 It is not an automatic host
 adapter or a mailbox synchronization connector.
 
-Use local stdio MCP as the default integration contract. Register an absolute interpreter path with `-P -m imprint` and explicit `PYTHONPATH` and `IMPRINT_DATA_DIR`. `-P` keeps Python from running the project's own files in place of its modules ([ADR 0449](adr/0449-istaryos-python-loads-no-code-from-the-folder-it-starts-in.md)); add it to an entry you wrote by hand. The client owns the MCP process; Qdrant is a shared local daemon. Installation and client registration are separate operations: `istaryo bootstrap` provisions the backend, and `istaryo setup <target>` registers a detected client.
+Use local stdio MCP as the default integration contract. Register an absolute interpreter path with `-P -m imprint` and explicit `PYTHONPATH` and `IMPRINT_DATA_DIR`. `-P` keeps Python from running the project's own files in place of its modules ([ADR 0450](adr/0450-istaryos-python-loads-no-code-from-the-folder-it-starts-in.md)); add it to an entry you wrote by hand. The client owns the MCP process; Qdrant is a shared local daemon. Installation and client registration are separate operations: `istaryo bootstrap` provisions the backend, and `istaryo setup <target>` registers a detected client.
 
 `istaryo setup all` is the default setup path. It probes hosts, skips absent ones and prepares the backend once per invocation. It does not establish that any client actually connected: verify tools inside the client after reload/restart.
 

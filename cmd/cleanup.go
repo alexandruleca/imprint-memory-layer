@@ -275,7 +275,7 @@ func claudeNamesFormerProject(project string) bool {
 }
 
 // protectEntries puts -P into the entries an earlier release wrote, whose server
-// loads modules from the folder the client starts it in (ADR 0449). Everything
+// loads modules from the folder the client starts it in (ADR 0450). Everything
 // else in such an entry stays, and so does an entry the person wrote in another way.
 func protectEntries(registrations []clientCleanup, project string) {
 	for _, r := range registrations {
