@@ -565,7 +565,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "shop, api keeps the per-Task workflow for shop and api while other projects use Feature branches.",
     },
     "dispatch.feature_branches": {
-        "help": "When on, each new Feature gets a Feature branch (feature/<id>-<slug>) that its Tasks merge into; the Feature lands on the project base as a whole once its Tasks are Done. Off by default. Features that already had a started Task when you turn it on keep landing each Task on the base. Opt a Feature out or pause it with istaryo tasks branches.",
+        "help": "When on, each new Feature gets a Feature branch (feature/<id>-<slug>) that its Tasks merge into; the Feature lands on the project base as a whole once its Tasks are Done. Off by default. Features that already had a started Task when you turn it on keep landing each Task on the base. In Features, pause landing or choose to land each Task separately before the first Task starts.",
         "example": "Set true to combine the Tasks of each new Feature before landing them.",
     },
     "dispatch.excluded_clients": {

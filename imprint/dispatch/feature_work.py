@@ -256,3 +256,38 @@ def prepare(folder: dict, state: dict, workspace: str, recorded: str | None) -> 
             raise git.GitError(git.diagnostic(out, err, f'Could not update {branch}'))
         tip = newer  # a sibling advanced the branch, so merge again on its new tip
     raise git.GitError(f'{branch} kept moving while merging {base}. Try again.')
+
+
+def delete_cancelled(task: str, project: str, confirm: str | None, workspace: str | None) -> dict:
+    """The person has named the exact cancelled branch to retire on this project."""
+    from . import folders
+
+    state = tasks.get(task, workspace=workspace)
+    entry = tasks.feature_branches.repo_entry(state, project)
+    name = entry.get('branch')
+    if state['kind'] != 'feature' or state['status'] != 'cancelled':
+        raise ValueError('Only a cancelled Feature can have its branch deleted')
+    if (not tasks.feature_branches.is_feature_branch(name) or not name.startswith(f"feature/{state['id'][2:]}-")
+            or not tasks.work._project_base(entry.get('base')) or entry.get('landing') == 'landed'):
+        raise ValueError('No unlanded managed Feature branch for this project')
+    if confirm != name:
+        raise ValueError(f'To delete this branch, pass --confirm {name}')
+    folder = folders.resolve(project, workspace)
+    if not folder['ok']:
+        raise ValueError(folder['reason'])
+    path = folder['path']
+    try:
+        remote = git.upstream_remote(path, entry['base'])
+        default = git.default_branch(path, remote, refresh=True) if remote else None
+        if not default or name == default or name == project_upstream(path, entry['base']):
+            raise ValueError('Cannot safely delete this remote branch')
+        tip = git.remote_tip(path, remote, name)
+        if not tip:
+            raise ValueError(f'Cannot verify the remote tip of {name}')
+        current = tasks.get(task, workspace=workspace)
+        if current['status'] != 'cancelled' or tasks.feature_branches.repo_entry(current, project) != entry:
+            raise ValueError('The Feature changed before deletion')
+        retire(path, remote, name, tip)
+    except git.GitError as error:
+        raise ValueError(str(error)) from error
+    return current

@@ -197,5 +197,45 @@ class TasksApiTests(unittest.TestCase):
                          (feature['id'], [step['id']], 1))
         self.assertEqual(self.api.get('/api/tasks/features', params={'project': 'blog'}).json()['features'], [])
 
+    @patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'true'})
+    def test_feature_branch_actions_belong_to_the_person_and_this_workspace(self):
+        uid = self.create('Checkout', kind='feature')['id']
+        child = self.create('Taxes', feature=uid)['id']
+        url = f'/api/tasks/{uid}/branch'
+        body = dict(project='shop', workspace='default', action='pause')
+
+        def status():
+            return self.api.get('/api/tasks/features').json()['features'][0]['repositories'][0]
+
+        from imprint.api import app
+        self.assertIn(TestClient(app).post(url, json=body).status_code, (401, 403))
+        for bad in [dict(workspace='other'), dict(project='other'), dict(action='bogus')]:
+            self.assertEqual(self.api.post(url, json={**body, **bad}).status_code, 400)
+        self.assertEqual(self.api.post(f'/api/tasks/{child}/branch', json=body).status_code, 400)
+        self.assertTrue(status()['can_opt_out'])
+        self.assertEqual(self.api.post(url, json=body).status_code, 200)
+        self.assertEqual(status()['stage'], 'paused')
+        self.assertEqual(self.api.post(url, json=dict(body, action='resume')).status_code, 200)
+        self.assertEqual(status()['stage'], 'tasks')
+        tasks.move(child, 'in_progress')
+        tasks.move(child, 'backlog')
+        self.assertFalse(status()['can_opt_out'])
+        self.assertEqual(self.api.post(url, json=dict(body, action='opt-out')).status_code, 400)
+        self.assertTrue(tasks.feature_branches.lands_as_branch(uid, 'shop'))
+
+    @patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'true'})
+    def test_the_dashboard_opts_out_only_the_selected_project(self):
+        uid = self.create('Checkout', kind='feature')['id']
+        self.create('Taxes', feature=uid)
+        self.create('Manual', feature=uid, project='docs')
+        response = self.api.post(f'/api/tasks/{uid}/branch',
+                                 json=dict(project='shop', workspace='default', action='opt-out'))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(tasks.feature_branches.lands_as_branch(uid, 'shop'))
+        self.assertTrue(tasks.feature_branches.lands_as_branch(uid, 'docs'))
+        entry = self.api.get('/api/tasks/features').json()['features'][0]
+        self.assertEqual([r['project'] for r in entry['repositories']], ['docs'])
+
+
 if __name__ == '__main__':
     unittest.main()

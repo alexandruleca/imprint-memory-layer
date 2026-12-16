@@ -2,13 +2,42 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import sys
+import threading
 import time
 import uuid
 
 from .. import tasks
 from . import (base_ci, deploy, feature_pr, feature_repair, feature_review, feature_work, folders, git,
                guards, merge_repo, prs, store, worktrees)
+
+
+# The Dispatcher runs in the dashboard server. A queued verdict alone does
+# not mean that this device is publishing, even for the first Feature.
+_active: set[tuple[str, str, str]] = set()
+_lock = threading.Lock()
+
+
+@contextmanager
+def _publishing(workspace: str, feature: str, project: str):
+    key = workspace, feature, project
+    with _lock:
+        _active.add(key)
+    try:
+        yield
+    finally:
+        with _lock:
+            _active.discard(key)
+
+
+def publishing(workspace: str, feature: str, project: str) -> bool:
+    with _lock:
+        return (workspace, feature, project) in _active
+
+
+def order(feature: dict, project: str) -> tuple:
+    return feature['status_at'], feature['id'], project
 
 
 def _ready(feature: dict, entry: dict, group: list) -> bool:
@@ -103,8 +132,10 @@ def _publish(workspace: str, feature: dict, entry: dict, group: list, deferred: 
                if live[0]['project'] == project):
         return None
     if not direct or not deploy._allowed(base, default) or store.pr_only(workspace):
-        return _request(workspace, feature, entry, group, url, base)
-    code, out, err = git.push_ref(path, remote, commit, f'refs/heads/{base}')
+        with _publishing(workspace, feature['id'], project):
+            return _request(workspace, feature, entry, group, url, base)
+    with _publishing(workspace, feature['id'], project):
+        code, out, err = git.push_ref(path, remote, commit, f'refs/heads/{base}')
     if code:
         if git.remote_tip(path, remote, base) != target:
             return None  # a competing fast-forward won, the next pass refreshes review and CI
@@ -120,7 +151,7 @@ def land(workspace: str, *, pr_only: bool, deferred: set, start_landing):
     if not tasks.feature_branches.enabled():
         return None
     groups = sorted(feature_review._groups(workspace, publishing=True),
-                    key=lambda item: (item[0]['status_at'], item[0]['id'], item[2][0]['project']))
+                    key=lambda item: order(item[0], item[2][0]['project']))
     for feature, entry, group in groups:
         try:
             proof = entry.get('verification') or {}

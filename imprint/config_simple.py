@@ -139,6 +139,10 @@ GROUPS: tuple[Group, ...] = (
         Item("agents-unasked", "What agents take without being asked",
              "Once they finish what you asked, agents may take the next task in their project.",
              own_choices="tasks.autonomy"),
+        Item("agents-feature-branches", "Land each Feature as a whole",
+             "Collect the Tasks of a new Feature on one branch per project. Review and check them together "
+             "before they reach the project. Features already started keep their workflow.",
+             key="dispatch.feature_branches"),
         Item("agents-at-once", "Agents the Dispatcher runs at once",
              "Each works in its own copy of the project and uses your plan with that AI company.",
              options=(
