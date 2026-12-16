@@ -64,6 +64,19 @@ A finished Feature awaiting landing counts once per project toward the pause on 
 Automatic landing of the whole Feature is still pending.
 See [ADR 0453](../adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md).
 
+### Conflicts between Features
+
+After a Task lands on a Feature branch, Istaryo tries that branch against each other open Feature branch in the same project on the same upstream.
+It also checks after bringing the project base into the branch.
+A trial reads the published tips, leaves worktrees and refs alone and pushes nothing.
+A pair of unchanged tips reuses its last result.
+
+If Git finds a conflict, both Features show the files and the Tasks that changed them in `istaryo tasks show` and the Board data.
+The next Dispatched session on either side gets the same warning for its project.
+Work, Review and Land can continue.
+A clean trial clears the warning, as does landing, cancelling or opting out either Feature.
+If Git cannot check the pair, Istaryo keeps the previous result until it can try again ([ADR 0464](../adr/0464-one-trial-merge-warns-both-features.md)).
+
 ## Blockers
 
 Inside a Feature, a Done Blocker counts once its work is on the shared branch in this repository.
