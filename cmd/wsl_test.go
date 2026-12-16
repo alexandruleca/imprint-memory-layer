@@ -159,11 +159,45 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 	}
 }
 
+func TestWSLLauncherPassesPhysicalDirectory(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the launcher runs in the distribution")
+	}
+	root := t.TempDir()
+	real := filepath.Join(root, "real project")
+	link := filepath.Join(root, "linked project")
+	if err := os.Mkdir(real, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	// Stub only wslpath and the Windows interpreter. Let sh decide what
+	// $PWD and pwd -P mean when the client enters the project by a link.
+	for name, body := range map[string]string{
+		"wslpath": "echo \"$2\"",
+		"python":  "while [ \"$1\" != --cwd ]; do shift; done; printf %s \"$2\"",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("#!/bin/sh\nset -eu\n"+body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := wslLauncher(wslProfile{Distribution: "Ubuntu"}, backendPaths{VenvPython: filepath.Join(root, "python")}, "imprint-wsl")
+	for _, dir := range []string{real, link} {
+		c := exec.Command("sh", "-c", script)
+		c.Dir = dir
+		c.Env = append(os.Environ(), "PATH="+root+":"+os.Getenv("PATH"), "PWD="+dir)
+		if out, err := c.CombinedOutput(); err != nil || string(out) != real {
+			t.Fatalf("from %s got %q, %v; want %q", dir, out, err, real)
+		}
+	}
+}
+
 func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 	p := wslProfile{Distribution: "Ubuntu", Home: "/home/test"}
 	bp := backendPaths{ProjectDir: `C:\with ' apostrophe`, VenvPython: `C:\with ' apostrophe\python.exe`, DataDir: `C:\with spaces\data`}
 	script := wslLauncher(p, bp, "imprint-wsl")
-	for _, part := range []string{"wslpath -u", "exec \"$python\"", "--data-dir", "--cwd \"$PWD\"", "\"$@\"",
+	for _, part := range []string{"wslpath -u", "exec \"$python\"", "--data-dir", "cwd=$(pwd -P)", "--cwd \"$cwd\"", "\"$@\"",
 		// Claude Code's conversation, so the Windows server holds claims as it (ADR 0210).
 		"--client-session \"${CLAUDE_CODE_SESSION_ID:-${IMPRINT_CLIENT_SESSION:-}}\"",
 		// Claude Code's inbox reaches the Windows server, which relays messages to it (ADR 0245).

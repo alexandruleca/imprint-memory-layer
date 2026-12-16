@@ -365,6 +365,8 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 	}
 	return "#!/bin/sh\n" + wslBridgeMarker + " (" + name + ").\nset -eu\n" +
 		"python=$(wslpath -u " + shellQuote(bp.VenvPython) + ")\n" +
+		// Windows cannot enter a symlink through the distribution's UNC share.
+		"cwd=$(pwd -P)\n" +
 		"mounts=$(" + wslDriveMounts + ")\n" +
 		// Claude Code's inbox, so the Windows server can relay the person's
 		// messages to the session through this distribution (ADR 0245); and
@@ -377,7 +379,7 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN:IMPRINT_WORKSPACE:IMPRINT_CLIENT\"\n" +
 		"exec \"$python\" " + shellQuote(wslBridge(bp.ProjectDir)) +
 		" --cli " + shellQuote(cli) + " --data-dir " + shellQuote(bp.DataDir) + " --distribution " + shellQuote(p.Distribution) +
-		" --cwd \"$PWD\" --mounts \"$mounts\" --client-session \"${CLAUDE_CODE_SESSION_ID:-${IMPRINT_CLIENT_SESSION:-}}\" --client-pid \"$$\" --client-parent \"$PPID\"" +
+		" --cwd \"$cwd\" --mounts \"$mounts\" --client-session \"${CLAUDE_CODE_SESSION_ID:-${IMPRINT_CLIENT_SESSION:-}}\" --client-pid \"$$\" --client-parent \"$PPID\"" +
 		" --home " + shellQuote(p.Home) + opencodeData + " " + strings.Join(append(action, `"$@"`), " ") + "\n"
 }
 
