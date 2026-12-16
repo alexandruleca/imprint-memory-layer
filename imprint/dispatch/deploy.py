@@ -64,6 +64,7 @@ PR_ONLY_REFUSED = 'will not land it without an approved pull request'
 DEFAULT_REFUSED = "will not deploy it: its base is the remote's default branch"
 NOT_HERE = 'cannot deploy it: its last commit is not in this copy of the repository'
 TASK_BASE = "will not deploy it: its base is another Task's branch"
+FEATURE_LANDS = 'will not deploy it: its Feature lands as a whole on a Feature branch'
 BASE_GONE = 'cannot deploy it: its base branch is gone from the remote'
 FAILED = 'could not deploy it'
 # How often, at most, the Dispatcher asks a remote whether a held Task's branch or base moved there (ADR 0274).
@@ -72,7 +73,7 @@ _probed: dict[str, float] = {}  # by failed deploy run: when the remote was last
 _base_fetched: dict[tuple[str, str, str], float] = {}  # by (folder, remote, base): when a waiting Task last fetched it
 _REJECTED = ('[rejected]', 'non-fast-forward', 'fetch first', 'failed to update ref', 'cannot lock ref', 'stale info')
 # Lasting refusals: skip the Task in candidates until it, or deploy_branches, changes (ADRs 0280, 0290).
-_LASTING = (TASK_BASE, NO_REMOTE, DEFAULT_REFUSED, PR_ONLY_REFUSED, *pr_landing.LASTING)
+_LASTING = (TASK_BASE, FEATURE_LANDS, NO_REMOTE, DEFAULT_REFUSED, PR_ONLY_REFUSED, *pr_landing.LASTING)
 # Settled pull requests (merged, closed, or none) remembered until the Task changes (ADR 0280).
 _settled_prs: dict[str, tuple[float, str | None, dict | None]] = {}
 # By Task id: its change stamp when a refusal said before pull requests were possible was let through once (ADR 0290).
@@ -188,7 +189,9 @@ def _target(state: dict, workspace: str, *, network: bool = True) -> tuple[str, 
         base = guards.recorded_base(state['id'], workspace) or guards.project_base(folder, workspace, network=network)
     except (ValueError, git.GitError):
         return None
-    if not base or guards.is_task_branch(base):
+    if not base or guards.is_task_branch(base) or guards.is_feature_branch(base):
+        return None
+    if tasks.feature_branches.blocks_task_landing(state, workspace):
         return None
     remote = guards.remote_of(folder, base)
     return (folder['path'], base, remote) if remote else None
@@ -611,6 +614,19 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
     except ValueError:
         base = None  # only a Task branch checked out there (ADR 0268)
     if not commit or not base:
+        return None
+    # A Feature in branch mode lands as a whole later; its Tasks never go onto
+    # the project base alone. A Feature branch recorded as the Task's base is
+    # also not the project base: older releases that ignore Board `branches`
+    # still merge into that recorded base, so they never touch the project base
+    # either. Merging into the Feature branch is a later Task of this Feature.
+    if (tasks.feature_branches.blocks_task_landing(state, workspace)
+            or guards.is_feature_branch(base)):
+        feature = state.get('feature') or 'its Feature'
+        _say_once(task, workspace, FEATURE_LANDS,
+                  f'The Dispatcher on this device {FEATURE_LANDS} ({feature}). '
+                  f'Wait for the Feature to land, or opt it out with '
+                  f'`istaryo tasks branches {feature} opt-out`.')
         return None
     # A Task branch as recorded base is never merged into (ADR 0268/0274); when
     # the work is already in the project's main base, note it as already in

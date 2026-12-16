@@ -3,11 +3,13 @@ title: ADR 0295 — The person's Done means land it
 description: Land treats a Task the person moved to Done like one a Dispatched review passed, using the same merge, pull-request and landing-session paths.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-01
 - Amends:
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — its "What it deploys": a Done Task the person moved to Done after its last move waits for Land the same way a Dispatched review's pass does
   - [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md) — Land's candidates: the person's move to Done is an approval, not only a review pass
+- Amended by:
+  - [ADR 0451](0451-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md) — for a Feature in branch mode, Done on a Task means land it onto the Feature branch; Done on the Feature means land the Feature onto the project base
 - Related: [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) (already in), [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) (PR per Task), [ADR 0292](0292-land-prepares-stacked-and-conflicting-work-in-a-dispatched-session.md) (landing sessions), [the Board](../tasks.md)
 
 ## Context

@@ -335,13 +335,19 @@ def made_from(task: str, workspace: str | None) -> str | None:
 
 
 # The branches a project's work goes into, whatever the repository calls its
-# integration branch; a Task's own branch is never one (ADR 0268).
+# integration branch; a Task's or Feature's own branch is never one (ADR 0268).
 MAINLINES = ('dev', 'develop', 'main', 'master', 'trunk')
 TASK_BRANCH = 'task/'
+FEATURE_BRANCH = 'feature/'
 
 
 def is_task_branch(branch: str | None) -> bool:
     return bool(branch) and branch.startswith(TASK_BRANCH)
+
+
+def is_feature_branch(branch: str | None) -> bool:
+    """A Feature's integration branch (Feature branches); never a project base."""
+    return bool(branch) and branch.startswith(FEATURE_BRANCH)
 
 
 def _local_branch(path: str, name: str) -> bool:
@@ -364,20 +370,22 @@ def project_base(folder: dict, workspace: str | None, *, network: bool = True, l
         return checked
     candidates = []
     source = tasks.project_source(folder['project'], workspace=workspace) if folder.get('project') else None
-    if source:
+    if source and not is_task_branch(source['base']) and not is_feature_branch(source['base']):
         candidates.append(source['base'])
     tracked = git.listed_remote(listing, checked) if listing is not None else git.upstream_remote(path, checked)
     default = git.default_branch(path, (checked and tracked) or 'origin', network=network, listing=listing)
     if default:
         candidates.append(default)
     for name in dict.fromkeys([*candidates, *MAINLINES]):
-        if not is_task_branch(name) and (name in listing['heads'] if listing is not None else _local_branch(path, name)):
+        if (not is_task_branch(name) and not is_feature_branch(name)
+                and (name in listing['heads'] if listing is not None else _local_branch(path, name))):
             return name
     if checked is None:
         return folder['commit']
-    if not is_task_branch(checked):
+    if not is_task_branch(checked) and not is_feature_branch(checked):
         return checked
-    raise ValueError(f"{folder.get('project') or path}: its folder {path} is on {checked}, a Task's branch, and it has "
+    kind = "a Feature's" if is_feature_branch(checked) else "a Task's"
+    raise ValueError(f"{folder.get('project') or path}: its folder {path} is on {checked}, {kind} branch, and it has "
                      f"no main branch ({', '.join(MAINLINES)}) to start new work from: check one out there")
 
 
