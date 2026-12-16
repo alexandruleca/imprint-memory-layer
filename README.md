@@ -35,7 +35,7 @@ It runs on your devices.
 Your agents reach it through MCP, whichever client they run in and whichever model drives them.
 
 - **Remember.** Knowledge, context and decisions outlast the session.
-  Claude Code, Codex, Cursor, Copilot and Cline search one memory, by meaning and by exact terms.
+  Claude Code, Codex, Cursor, Copilot, Cline, OpenCode and Grok search one memory, by meaning and by exact terms.
 - **Learn.** Finished conversations are learned into memory.
   Organize proposes where unsorted sources belong and drafts guidelines from your preferences, which you approve.
   Your skills and personas reach every connected client.
@@ -110,7 +110,7 @@ The ingestion flow: scan dir → detect project → chunk files → tag (lang/la
 ```mermaid
 graph TB
     subgraph "Your Machine"
-        CC["Claude Code, Cursor, Codex,<br/>Copilot, Cline"] -->|MCP tools| MCP["Istaryo MCP Server<br/>12 core / 26 full tools"]
+        CC["Claude Code, Cursor, Codex,<br/>Copilot, Cline, OpenCode, Grok"] -->|MCP tools| MCP["Istaryo MCP Server<br/>12 core / 26 full tools"]
         MCP -->|HTTP localhost:6333| QDB[(Qdrant Server<br/>auto-spawned daemon)]
         MCP -->|facts| KG[(SQLite<br/>Imprint Graph)]
         MCP -->|artifacts / artifact_edit| ART[("Artifacts<br/>every Version's files<br/>by SHA-256")]
@@ -201,10 +201,12 @@ A custom embedding model, a custom or unversioned collection and a separately ma
 | Target        | Wired into                                         | Config file                                                                           | Enforcement         |
 |---------------|-----------------------------------------------------|----------------------------------------------------------------------------------------|---------------------|
 | `claude-code` | Claude Code CLI (MCP + hooks + global `CLAUDE.md`) | `~/.claude/settings.json` + MCP registered via `claude mcp add`                        | Instructions + a once-per-session reminder (PreToolUse) + Board notices on each prompt (UserPromptSubmit) |
-| `cursor`      | Cursor IDE (MCP + always-on rule + hooks)          | `~/.cursor/mcp.json` + `~/.cursor/rules/imprint.mdc` + `~/.cursor/hooks.json`          | Rule + a once-per-session reminder (postToolUse) |
+| `cursor`      | Cursor IDE (MCP + always-on rule + hooks)          | `~/.cursor/mcp.json` + `~/.cursor/rules/imprint/imprint.mdc` + `~/.cursor/hooks.json`          | Rule + a once-per-session reminder (postToolUse) |
 | `codex`       | OpenAI Codex CLI                                   | `~/.codex/config.toml` (`[mcp_servers.imprint]`)                                       | Text-only           |
 | `copilot`     | GitHub Copilot — VS Code (1.143+), Copilot CLI, JetBrains | `~/.copilot/mcp-config.json` + `copilot-instructions.md` + `hooks/imprint.json` (honors `COPILOT_HOME`) | Instructions + SessionStart/Stop hooks |
 | `cline`       | Cline 4 — VS Code extension and forks, CLI, JetBrains, desktop | `~/.cline/data/settings/cline_mcp_settings.json` + `~/.cline/rules/imprint.md` (honors `CLINE_DIR`, `CLINE_DATA_DIR`, `CLINE_MCP_SETTINGS_PATH`) | Text-only (rule) |
+| `opencode`    | OpenCode 1.2+ and 2                                | `~/.config/opencode/opencode.json` + `imprint.md` + `plugins/imprint.js` (honors `OPENCODE_CONFIG_DIR`) | Text-only (rule) |
+| `grok`        | Grok CLI (MCP + hooks + rule)                      | `~/.grok/config.toml` + `hooks/imprint.json` + `rules/imprint.md` where Claude Code's does not reach it (honors `GROK_HOME`) | Rule + a once-per-session reminder (PreToolUse) |
 
 No hook refuses a tool: an agent that reads files before searching Istaryo is reminded once per session to prefer searching first, and carries on either way ([ADR 0142](docs/adr/0142-agents-are-reminded-to-search-imprint-never-refused.md)).
 
@@ -216,20 +218,20 @@ To rehook or unhook clients without touching the runtime or its services, use `i
 
 ```bash
 istaryo setup [target]     # install deps, register MCP, configure the chosen host tool
-                           #   target: claude-code (default) | cursor | codex | copilot | cline | all
+                           #   target: claude-code (default) | cursor | codex | copilot | cline | opencode | grok | all
 istaryo update [--version v0.3.1] [--stable|--dev] [-y] [--check]
                            # install the latest release the way this install was set up; preserves data/ and .venv/
 istaryo uninstall [-y] [--keep-data]
                            # disconnect clients, stop Istaryo, remove runtime + memories (--keep-data keeps them)
 istaryo status             # is everything wired? show enabled/disabled, server pid, memory stats
 istaryo enable [target]    # re-wire MCP + hooks + start server
-                           #   target: claude-code | claude-desktop | chatgpt-desktop | cursor | codex | copilot | cline | openclaw | all
+                           #   target: claude-code | claude-desktop | chatgpt-desktop | cursor | codex | copilot | cline | opencode | grok | openclaw | all
 istaryo disable            # disconnect managed clients, strip hooks/rules, stop services (data preserved)
 istaryo clients [--json]   # clients Istaryo connects to, and whether each is connected
 istaryo connect [client]   # register the installed runtime with clients (MCP + hooks + rules); installs and starts nothing
 istaryo disconnect [client]  # unregister clients, incl. their recorded WSL profiles; stops nothing
 istaryo ingest <path>      # index project source files (directory or single file)
-istaryo learn              # index Claude Code, Codex, Cursor, Copilot + Cline conversations (incl. WSL profiles) + memory files
+istaryo learn              # index Claude Code, Codex, Cursor, Copilot, Cline + OpenCode conversations (incl. WSL profiles) + memory files
 istaryo learn --desktop    # also ingest Claude Desktop / ChatGPT Desktop export zips from Downloads
 istaryo ingest-url <url>   # fetch URL(s), extract content, and index (html/pdf/etc)
 istaryo refresh <dir>      # re-index only changed files (SHA256-based)

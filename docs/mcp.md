@@ -77,7 +77,7 @@ Use the canonical `memory_id` in recall plan steps: `{"tool":"get_memory","args"
 
 ### Skills and personas
 
-The user's skills and personas ([skills](skills.md)) reach every MCP client through the server ([ADR 0170](adr/0170-skills-and-personas-reach-every-mcp-client-through-imprints-server.md)). The handshake instructions list each active one with its description, after the user's guidelines and within about 1,500 estimated tokens, unless the client loads that kind from its own folders on this computer: Claude Code, Codex, Cursor and OpenCode, by the name they give in `initialize` or `server/discover`, when the last write into the folders reported them as readers and the session is not bridged from WSL.
+The user's skills and personas ([skills](skills.md)) reach every MCP client through the server ([ADR 0170](adr/0170-skills-and-personas-reach-every-mcp-client-through-imprints-server.md)). The handshake instructions list each active one with its description, after the user's guidelines and within about 1,500 estimated tokens, unless the client loads that kind from its own folders on this computer: Claude Code, Codex, Cursor, OpenCode and Grok, by the name they give in `initialize` or `server/discover` (Grok by its entry's `IMPRINT_CLIENT`), when the last write into the folders reported them as readers and the session is not bridged from WSL.
 
 | Tool | Purpose |
 |------|---------|

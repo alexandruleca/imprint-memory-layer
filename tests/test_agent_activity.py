@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from fastmcp import Client, FastMCP
+from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.types import Implementation
 
@@ -343,6 +343,26 @@ class MiddlewareTests(AgentActivityCase, unittest.IsolatedAsyncioTestCase):
         self.assertEqual((echo['tool'], echo['ok'], echo['arguments'], echo['result_chars']), ('echo', 1, '{"text": "hi"}', 4))
         self.assertEqual((broken['tool'], broken['ok']), ('broken', 0))
         self.assertIn('nope', broken['error'])
+
+    async def test_a_grok_session_is_groks_though_it_announces_cursor(self):
+        # Grok's handshake is Cursor's name and version; its MCP entry names the client (ADR 0446).
+        from imprint import session_env
+        session_env.take_client({'IMPRINT_CLIENT': 'grok'})
+        self.addCleanup(session_env.take_client, {})
+        app = FastMCP('t')
+
+        @app.tool
+        def who(ctx: Context) -> str:
+            return server._calling_client(ctx)
+
+        app.add_middleware(server._ActivityLog())
+        sid = aa.start_session('/work', 'default')
+        async with Client(app, client_info=Implementation(name='Cursor', version='1.0.0')) as client:
+            self.assertEqual((await client.call_tool('who', {})).data, 'grok')
+        session = aa.get_session(sid)
+        self.assertEqual((session['client'], session['client_version']), ('grok', None))
+        from imprint.tasks import client_id
+        self.assertEqual(client_id('grok'), 'grok')
 
 
 class ApiTests(AgentActivityCase):

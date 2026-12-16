@@ -18,8 +18,9 @@ Each client reads skills and personas from its own folders. Istaryo writes each 
 | Cursor | `~/.agents/skills`, `~/.cursor/skills`, `~/.claude/skills`, `~/.codex/skills` | `~/.cursor/agents/<name>.md`, `~/.claude/agents/<name>.md` |
 | GitHub Copilot | `~/.agents/skills`, `~/.copilot/skills` | — |
 | OpenCode | `~/.agents/skills`, `~/.config/opencode/skills`, `~/.claude/skills` | — |
+| Grok | `~/.agents/skills`, `~/.grok/skills` | — |
 
-With Claude Code and Codex connected, skills go to `~/.claude/skills` and `~/.agents/skills`, and personas to `~/.claude/agents` and `~/.codex/agents`; Copilot and OpenCode already read one of those skill folders, and Cursor reads Claude Code's agents. Cline, Claude Desktop, ChatGPT Desktop and OpenClaw read no such folders: they reach your items [through Istaryo's MCP server](#through-imprints-mcp-server). The Skills page shows the folders in use and which clients read each.
+With Claude Code and Codex connected, skills go to `~/.claude/skills` and `~/.agents/skills`, and personas to `~/.claude/agents` and `~/.codex/agents`; Copilot, OpenCode and Grok already read one of those skill folders, and Cursor reads Claude Code's agents. Grok also reads Claude Code's and Cursor's skill folders unless you turned that off in its settings, and lists a name it finds twice once. Cline, Claude Desktop, ChatGPT Desktop and OpenClaw read no such folders: they reach your items [through Istaryo's MCP server](#through-imprints-mcp-server). The Skills page shows the folders in use and which clients read each.
 
 Cursor's coverage list still feeds the fewest-folders plan, and wherever Cursor is connected every skill also goes into its own `~/.cursor/skills` as a required target, because only that folder reaches every Cursor surface ([ADR 0300](adr/0300-cursors-skills-go-into-its-own-folder.md)). Cursor lists a name it finds in several folders once, preferring its own copy. Skills you already keep there stay as they are and show up for adoption.
 
@@ -67,7 +68,7 @@ Passes run after every change in Istaryo, after a sync brings items, when the da
 
 Every client connected to Istaryo, the desktop apps and WSL sessions included, can find and use your items without any folder:
 
-- **Listed at the start of each session.** The MCP server's instructions name each active skill and persona with its description, after your guidelines, within about 1,500 tokens. A client that already loads them from its own folders on this computer (Claude Code, Codex, Cursor or OpenCode, as the last write reported) is not given that list again. WSL sessions still get the list, though their folders now hold the items too.
+- **Listed at the start of each session.** The MCP server's instructions name each active skill and persona with its description, after your guidelines, within about 1,500 tokens. A client that already loads them from its own folders on this computer (Claude Code, Codex, Cursor, OpenCode or Grok, as the last write reported) is not given that list again. WSL sessions still get the list, though their folders now hold the items too.
 - **`skills`** (read-only) lists them with `action="list"` and reads one with `action="get", name=...`: its `SKILL.md` or `PERSONA.md`, or another file of a skill with `path`, paged with `start`.
 - **`skill_edit`** creates one (`action="create"`, from a name, description and instructions, or from its files) or changes one (`action="edit"`: a new description or instructions, files added, replaced or removed with `null`, or `state` `disabled` or `active`). Each change is written into the clients' folders at once and reaches your paired devices with the next sync; the replaced version stays in this device's history. Removing an item is yours to do, here or on the Skills page.
 - Built-in skills are listed, marked `built-in`, and read like your own. `skill_edit` only enables or disables one: asked to change it, it refuses and points to forking. A skill it creates with a built-in's name is that built-in's fork.
@@ -85,7 +86,7 @@ Istaryo ships **built-in skills** with each release, in `imprint/builtin_skills/
 
 ## The short rules block
 
-Clients that load skills get a short Istaryo block in their global instructions file instead of the whole guidance, which now lives in the `imprint` skill ([ADR 0214](adr/0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md)). Setup writes it for Claude Code (`~/.claude/CLAUDE.md`), Codex (`~/.codex/AGENTS.md`), Cursor (`imprint.mdc`), Copilot (`copilot-instructions.md`) and OpenCode (`imprint.md`), natively and in WSL profiles:
+Clients that load skills get a short Istaryo block in their global instructions file instead of the whole guidance, which now lives in the `imprint` skill ([ADR 0214](adr/0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md)). Setup writes it for Claude Code (`~/.claude/CLAUDE.md`), Codex (`~/.codex/AGENTS.md`), Cursor (`~/.cursor/rules/imprint/imprint.mdc`), Copilot (`copilot-instructions.md`), OpenCode (`imprint.md`) and Grok (`~/.grok/rules/imprint.md`, only while Claude Code's file does not bring it the block), natively and in WSL profiles:
 
 ```markdown
 # Istaryo Imprint
@@ -95,7 +96,7 @@ Load the `imprint` skill for how to use it, and `imprint-tasks` to track work.
 Anything made to be looked at rather than kept in the codebase (a page, report, document, diagram, mockup or deck) is published as an Istaryo Artifact, and you give its link. Use another artifact service or a plain file only when the person asks for it. Load `imprint-artifacts` to write one.
 ```
 
-Cline and the desktop apps load no skills, so they keep the full block. A client named in `instructions.full_rules` (comma-separated: `claude-code`, `codex`, `cursor`, `copilot`, `opencode`) gets the full block too, from the next time setup or `istaryo connect` runs for it. The time each client first got the short block is kept in `data/instructions.json`.
+Cline and the desktop apps load no skills, so they keep the full block. A client named in `instructions.full_rules` (comma-separated: `claude-code`, `codex`, `cursor`, `copilot`, `opencode`, `grok`) gets the full block too, from the next time setup or `istaryo connect` runs for it. The time each client first got the short block is kept in `data/instructions.json`.
 
 **Kept only while agents still search first.** For each client, Istaryo compares the share of its agent sessions whose first Istaryo call is `search` over the 14 days before and the 14 days after it first got the short block, from the calls the Agents page records on this device; a session that never called Istaryo does not count. Upkeep decides once per client, 14 days after the switch:
 
