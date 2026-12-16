@@ -138,6 +138,10 @@ The checkpoint stores `pushed` (boolean) and `stacked_on` (Task IDs) when those 
 It records `commit_missing` only when Git confirms that the named commit is missing.
 Landing can show the missing checkpoint commit on the device that checked it if it still cannot locate the work. [ADR 0287](adr/0287-agent-checkpoints-record-local-git-observations.md) and [ADR 0361](adr/0361-checkpoints-identify-missing-commits.md).
 
+Before Review, an interactive agent frees its temporary Task checkout after verifying the published commit, a clean worktree and exclusive use.
+It checks `git worktree list --porcelain` again and reports any remaining checkout and reason on the Task.
+The Dispatcher manages its own worktrees. See the [Board skill](../imprint/builtin_skills/imprint-tasks/SKILL.md#landing) for the handoff checks.
+
 When a holder finishes, it moves the Task to **Review** with a checkpoint saying how it verified the work.
 You, or a different agent session that reviewed it, move it to **Done**; the session that did the work and the session that submitted it for Review are excluded.
 Your move to **Done** is an approval to land the Task's branch: with Land on, Istaryo merges it, opens a pull request where it may not push, or starts a landing session, the same way it does after a Dispatched review passes ([ADR 0295](adr/0295-the-persons-done-means-land-it.md)).
