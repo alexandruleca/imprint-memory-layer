@@ -102,6 +102,13 @@ def _row(*, kind: str, key: str, title: str, facts: str, since: float | None,
     }
 
 
+def pass_over_active(role: str | None, state: dict) -> bool:
+    """Mend can run before the Dispatcher refreshes the role's candidate list."""
+    if state['status'] in ('done', 'cancelled'):
+        return False
+    return role != 'review' or state['status'] == 'review'
+
+
 def _pass_overs(workspace: str, *, now: float) -> list[dict]:
     minutes = int(_setting('dispatch.mend.pass_over_minutes'))
     if minutes <= 0:
@@ -121,11 +128,13 @@ def _pass_overs(workspace: str, *, now: float) -> list[dict]:
             title = state['title']
             project = state.get('project')
         except LookupError:
-            title, project = task, None
+            continue
+        if not pass_over_active(entry['role'], state):
+            continue
         facts = (f"Passed over for the same reason for {minutes}+ minutes: {entry['reason']}")
         found.append(_row(kind=PASS_OVER, key=f'symptom:pass_over:{workspace}:{task}:{since:.3f}',
                           title=title, facts=facts, since=since, workspace=workspace,
-                          task=task, project=project, now=now))
+                          task=task, project=project, now=now, passed_role=entry['role']))
     return found
 
 

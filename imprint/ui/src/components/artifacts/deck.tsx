@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefOb
 import { ChevronLeft, ChevronRight, Link2, NotebookText, PanelLeft, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getArtifactText, type ArtifactVersion } from "@/lib/api";
+import { useNear } from "@/lib/use-near";
 import { cn } from "@/lib/utils";
 
 type Slide = { id: string; title: string };
@@ -109,12 +110,7 @@ function useDeck({ frame, lastSlide, full, busy, onExit }: StageProps) {
 /** Keep only nearby previews alive, even for a long deck. They get the entry alone, without pins or notes. */
 function Preview({ slide, view, sandbox }: { slide: Slide; view: string; sandbox: string }) {
   const box = useRef<HTMLSpanElement>(null);
-  const [near, setNear] = useState(false);
-  useEffect(() => {
-    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: "160px" });
-    observer.observe(box.current!);
-    return () => observer.disconnect();
-  }, []);
+  const near = useNear(box);
   return (
     <span ref={box} inert aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-md bg-muted">
       {near && <iframe title={slide.title} tabIndex={-1} sandbox={sandbox} referrerPolicy="no-referrer"

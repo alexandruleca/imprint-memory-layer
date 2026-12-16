@@ -328,6 +328,11 @@ def project_for(symptom: dict, workspace: str, state: dict | None = None) -> dic
     return None
 
 
+def departed(symptom: dict, state: dict) -> bool:
+    """Only automatic pass-overs depend on eligibility for the original role."""
+    return symptom['kind'] == symptoms.PASS_OVER and not symptoms.pass_over_active(symptom.get('passed_role'), state)
+
+
 def left_elsewhere(state: dict, workspace: str) -> str | None:
     """Why this device leaves a Task symptom to another device, or None.
 
@@ -381,7 +386,7 @@ def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
                 state = tasks.get(task_id, workspace=workspace)
             except LookupError:
                 continue
-            if left_elsewhere(state, workspace):
+            if departed(symptom, state) or left_elsewhere(state, workspace):
                 continue
         folder = project_for(symptom, workspace, state)
         if not folder:

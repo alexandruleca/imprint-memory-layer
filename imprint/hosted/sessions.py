@@ -51,7 +51,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import permission_prompts, processes
-from . import acp, clients, inside
+from . import acp, clients, inside, task_tree
 from .record import Record, clean, load
 
 MARKER = 'IMPRINT_HOSTED_SESSION'   # carried by the session's processes, whatever group they end up in
@@ -167,6 +167,8 @@ class Session:
         # Its own folder (ADR 0477): "open" while it may hold copies of the person's settings and sign-ins, "kept"
         # with what reopening needs, "gone". None for a client without one.
         self.own_folder: str | None = None
+        self.tree: dict | None = None
+        self.previous_tree: dict | None = None
         self.identity: str | None = None
         self.conn: acp.Connection | None = None
         self._launching = True          # its process may still be started: an end that comes meanwhile waits for that
@@ -205,6 +207,13 @@ class Session:
         if reason:
             raise LookupError(reason)
         found = clients.binary(self.client, distro)
+        if self.task and self.client.confined:
+            place, self.tree = task_tree.open_tree(place, self.task, self.workspace, self.id, self.previous_tree)
+            if self.queue:
+                self.queue[0]['text'] += (
+                    f"\n\nAfter claiming, work in this linked worktree on {self.tree['branch']}. "
+                    "Commit there, checkpoint the branch and commit, and move the Task to Review when verified. "
+                    "Istaryo manages this checkout. Leave it in place when you finish.")
         self.place = place
         if self.client.confined:   # recorded first: whatever ends this, the folder is found and put away
             self.own_folder = 'open'
@@ -516,6 +525,8 @@ class Session:
             self._ending = True
         self._kill()
         self._put_away()
+        if kept := self._close_tree():
+            detail = f'{detail} {kept}' if detail else kept
         with self._lock:
             self.state, self.turn, self.ended_at = 'ended', False, time.time()
             self.outcome, self.detail = outcome, detail
@@ -533,6 +544,11 @@ class Session:
             self._learn()
         finally:
             self.finished.set()
+
+    def _close_tree(self) -> str | None:
+        if self.tree and self.proc and self.proc.poll() is None:
+            return f"Kept {self.tree['path']} because its process is still running."
+        return task_tree.close(self.tree)
 
     def _put_away(self) -> None:
         """Its own folder, once nothing of it runs: only what reopening needs.
@@ -616,7 +632,7 @@ class Session:
         return {'id': self.id, 'client': self.client.client, 'project': self.project, 'workspace': self.workspace,
                 'path': self.place.get('path'), 'distro': self.place.get('distro'), 'cwd': self.place.get('cwd'),
                 'model': self.model, 'mode': self.mode, 'title': self.title, 'task': self.task,
-                'acp_session': self.acp_session or self.load_id, 'own_folder': self.own_folder,
+                'acp_session': self.acp_session or self.load_id, 'own_folder': self.own_folder, 'task_tree': self.tree,
                 'run_id': self.run_id, 'pid': self.proc.pid if self.proc else None, 'pid_started': self.identity,
                 'started_at': self.started_at, 'ended_at': self.ended_at, 'outcome': self.outcome, 'detail': self.detail,
                 'active_at': self.active_at, 'hosted': True, **self._sandbox()}
@@ -796,6 +812,7 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
         with _lock:
             _sessions.pop(session.id, None)
         session._kill()
+        session._close_tree()
         if session.own_folder:   # it never was a session: its record and its folder go
             record = folder() / f'{session.id}.json'
             if session.client.forget(session.place.get('distro'), session.id):
@@ -840,6 +857,7 @@ def reopen(session_id: str) -> dict:
     session = Session(hosted, project.strip(), workspace, model, mode, task=task, session_id=session_id, load_id=acp_id,
                       started_at=meta.get('started_at') if isinstance(meta.get('started_at'), (int, float)) else None,
                       title=meta.get('title') if isinstance(meta.get('title'), str) else None)
+    session.previous_tree = meta.get('task_tree')
     with _lock:
         # Re-check under the same lock that inserts: two concurrent reopens must not both pass.
         current = _sessions.get(session_id)
@@ -857,6 +875,7 @@ def reopen(session_id: str) -> dict:
         with _lock:
             _sessions.pop(session.id, None)
         session._kill()
+        session._close_tree()
         if session.own_folder:
             session.acp_session = acp_id
             session._put_away()

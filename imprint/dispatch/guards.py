@@ -333,6 +333,17 @@ def _local_branch(path: str, name: str) -> bool:
     return git.result(path, 'rev-parse', '--verify', '--quiet', f'refs/heads/{name}')[0] == 0
 
 
+def integration_tip(listing: dict | None, base: str, remote: str | None, branch: str | None) -> str | None:
+    """Evidence for a manual Task when the release checkout is on main.
+
+    Only the same remote's published dev counts. Never choose a write
+    destination or infer that a Task explicitly targeting main has landed.
+    """
+    if not listing or base != 'main' or not (branch == 'dev' or is_task_branch(branch)):
+        return None
+    return listing['remotes'].get(f'refs/remotes/{remote or "origin"}/dev')
+
+
 def project_base(folder: dict, workspace: str | None, *, network: bool = True, listing: dict | None = None) -> str:
     """The branch a new Task branch starts from (ADR 0268): the branch
     checked out in the project's folder when it is a mainline; else the

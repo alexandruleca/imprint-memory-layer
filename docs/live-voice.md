@@ -30,8 +30,21 @@ rejects any other write call, and directs writes to the dashboard. Voice may wri
   `cancel_reminder`) write only this device's `data/schedule.sqlite3`
   ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)).
 - **A new Note.** "Echo, take a note" (`take_note`) adds a [Note](notes.md) with what you said, and Echo says its title back.
+  It saves one Note per reply, and the Note says that Echo took it ([notes](notes.md#asking-echo)).
   Voice cannot change or delete a Note, its own included
   ([ADR 0443](adr/0443-echo-may-take-a-new-note-by-voice-and-nothing-more.md)).
+
+A direct request like “Remember that our API uses JSON Web Tokens” with no time or alert cue gives Chat only memory tools and voice only the option of a Note.
+Voice may take a Note or explain that it cannot save memories and offer a Note.
+Echo checks the original English request and refuses other calls even if the model invents a time ([ADR 0484](adr/0484-remembering-a-fact-does-not-schedule-an-alert.md)).
+A request like “Remember to call Dan at 3pm” can still set a reminder.
+
+To repeat the local trial from the checkout with the local Chat and test dependencies installed, run `python scripts/trial-echo-remember.py /path/to/Qwen3.5-4B-Q4_K_M.gguf`.
+The script runs the Chat and read-only voice text paths on CPU with fresh temporary storage, in-memory vectors and stub embeddings.
+Check that the first three runs store the database decision and the next three take or offer a Note about the API.
+None should set a time.
+The last two should set reminders for Dan at 9 tomorrow and the next 3pm respectively.
+This trial bypasses speech recognition and synthesis.
 
 A question voice schedules stays read-only when it fires: its reply is written in
 a new chat, with the same read tools and the same two exceptions.

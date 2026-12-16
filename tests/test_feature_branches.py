@@ -11,7 +11,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import cli_tasks, config, tasks
+from imprint import agent_activity, cli_tasks, config, tasks
 from imprint.dispatch import deploy, guards
 from imprint.tasks import state as projection, store
 from imprint.tasks.actors import SYSTEM, USER
@@ -22,6 +22,7 @@ class FeatureBranchesCase(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        self.addCleanup(agent_activity.close)  # Windows removes no file that is open
         self.data = Path(directory.name)
         for patcher in (patch.object(config, 'get_data_dir', return_value=self.data),
                         patch.object(tasks.actors, '_device', return_value='device-a'),

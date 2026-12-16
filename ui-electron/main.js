@@ -414,8 +414,8 @@ function trustedPersonActingSender(event) {
     && sameOrigin(event.sender.getURL(), UI_ORIGIN);
 }
 
-/** Re-supply the person-acting fragment after the page strips it (ADR 0330).
- * Same-origin navigations keep it; F5 / Ctrl+R / Cmd+R reload with it. */
+/** A new destination gets the fragment (ADR 0330). On a reload the new
+ * document asks for the secret over trusted IPC instead (ADR 0368). */
 function keepPersonActingSecret(contents, { onCloseKey } = {}) {
   contents.on('will-navigate', (e, url) => {
     if (!sameOrigin(url, UI_ORIGIN)) {
@@ -423,6 +423,9 @@ function keepPersonActingSecret(contents, { onCloseKey } = {}) {
       if (externalURL(url)) shell.openExternal(url);
       return;
     }
+    // Replacing location.reload() with a load of this URL plus #dashboard
+    // only changes the fragment. Let Chromium fetch the document again.
+    if (url === contents.getURL()) return;
     if (service?.secret && !hasDashboardSecret(url)) {
       e.preventDefault();
       loadInWindow(contents, withDashboardSecret(url, service.secret));
@@ -439,7 +442,7 @@ function keepPersonActingSecret(contents, { onCloseKey } = {}) {
     const reload = key === 'f5' || ((input.control || input.meta) && !input.alt && !input.shift && key === 'r');
     if (!reload) return;
     event.preventDefault();
-    loadInWindow(contents, authorizeURL(contents.getURL() || UI_URL));
+    contents.reload();
   });
 }
 
@@ -502,6 +505,7 @@ async function startOwnedService(runtime, id) {
       // (ADR 0084); it is not late while setup works.
       if (busy.command === 'setup') deadline = Date.now() + 60000;
     }
+    if (service?.waiting) deadline = Date.now() + 60000;
     if (Date.now() >= deadline) throw new Error('The local service did not become ready within 60 seconds. Check the startup log, then try again.');
     await new Promise(resolve => setTimeout(resolve, 300));
   }
@@ -1449,7 +1453,11 @@ ipcMain.on('startup-log', event => {
   if (startupWin?.webContents === event.sender && service) shell.openPath(service.logPath);
 });
 
-app.on('second-instance', showWindow);
+app.on('second-instance', () => {
+  // The Windows installer's final launch can reach the original instance.
+  if (phase === 'error') void start();
+  showWindow();
+});
 app.on('activate', showWindow);
 // Closing the dashboard hides it; explicit Quit also stops its owned service.
 app.on('window-all-closed', () => { if (!quitting) app.quit(); });

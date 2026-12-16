@@ -38,11 +38,13 @@ def without_encoding(tree: ast.AST) -> list[int]:
         method = isinstance(node.func, ast.Attribute)
         name = node.func.attr if method else getattr(node.func, 'id', '')
         owner = getattr(node.func.value, 'id', None) if method else None
+        if any(_constant(given.get(key)) is True for key in ('text', 'universal_newlines')):
+            if _constant(given.get('encoding')) != 'utf-8' or _constant(given.get('errors')) != 'replace':
+                found.append(node.lineno)
+            continue
         if 'encoding' in given:
             continue
         if name == 'read_text' and not node.args or name == 'write_text' and len(node.args) == 1:
-            found.append(node.lineno)
-        elif any(_constant(given.get(key)) is True for key in ('text', 'universal_newlines')):
             found.append(node.lineno)
         elif name in ('open', 'fdopen') and owner not in ('av', 'webbrowser') and (name, owner) != ('open', 'os'):
             # path.open(mode) takes the mode first; open(path, mode) and os.fdopen(descriptor, mode) second.
@@ -69,12 +71,15 @@ class TextEncodingTests(unittest.TestCase):
     def test_the_check_finds_each_way_to_leave_it_out(self):
         left_out = ["open(path)", "open(path, 'a')", "open(path, mode='w')", "path.open()", "path.open('r')", "os.fdopen(fd, 'w')",
                     "path.read_text()", "path.write_text(words)", "subprocess.run(command, text=True)",
-                    "subprocess.Popen(command, universal_newlines=True)"]
+                    "subprocess.Popen(command, universal_newlines=True)",
+                    "subprocess.check_output(command, text=True, errors='replace')",
+                    "subprocess.run(command, text=True, encoding='utf-8')",
+                    "subprocess.run(command, text=True, encoding='cp1252', errors='replace')"]
         for code in left_out:
             self.assertEqual(without_encoding(ast.parse(code)), [1], code)
         for code in ["open(path, 'rb')", "open(path, encoding='utf-8')", "path.open('wb')", "os.open(path, os.O_RDONLY)", "archive.open(entry)",
                      "path.read_text('utf-8')", "path.write_text(words, encoding='utf-8')", "subprocess.run(command)",
-                     "subprocess.run(command, text=True, encoding='utf-8')"]:
+                     "subprocess.run(command, text=True, encoding='utf-8', errors='replace')"]:
             self.assertEqual(without_encoding(ast.parse(code)), [], code)
 
     def test_what_github_answers_keeps_every_character(self):

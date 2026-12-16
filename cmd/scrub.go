@@ -12,6 +12,10 @@ import (
 // --apply redacts them and embeds the changed memories again (ADR 0060).
 // It rewrites memories, so it takes the queue lock like retag.
 func Scrub(args []string) {
+	args, run := queueOptions("scrub", args)
+	if !run {
+		return
+	}
 	projectDir := platform.FindProjectDir()
 	venvPython := platform.VenvPython(projectDir)
 	dataDir := platform.DataDir(projectDir)

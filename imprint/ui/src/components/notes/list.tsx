@@ -9,14 +9,18 @@ import { groupByTime } from "@/lib/time-groups";
 import type { NoteList, NoteMove, NoteRow, NoteView } from "@/lib/api";
 import type { NoteDraft } from "@/lib/note-draft";
 import { cn } from "@/lib/utils";
+import { EchoMark } from "./echo-mark";
 import { FADE, TOUCH, TOUCH_ITEM, TOUCH_SELECT, arrowKeys, rowTime, timeLeft, useDraft } from "./shared";
 
-function Row({ heading, active = false, meta, onOpen }: { heading: string; active?: boolean; meta: React.ReactNode; onOpen: (byKey: boolean) => void }) {
+function Row({ heading, active = false, byEcho, meta, onOpen }: { heading: string; active?: boolean; byEcho: boolean; meta: React.ReactNode; onOpen: (byKey: boolean) => void }) {
   return (
     <button type="button" data-row onClick={(e) => onOpen(e.detail === 0)} aria-current={active ? "true" : undefined}
       className={cn("block w-full scroll-my-10 rounded-lg px-2.5 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset", active ? "bg-accent" : "hover:bg-muted")}>
       <span className={cn("line-clamp-2 text-sm leading-snug break-words", active ? "text-foreground" : "text-foreground/90")}>{heading || "New note"}</span>
-      <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">{meta}</span>
+      <span className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">{meta}</span>
+        {byEcho && <EchoMark short />}
+      </span>
     </button>
   );
 }
@@ -30,7 +34,7 @@ function OpenRow({ draft, row, now, onOpen }: { draft: NoteDraft; row?: NoteRow;
   const at = row?.edited_at ?? note.note?.edited_at;
   const { heading, project, move } = note.note || !row ? { ...note, move: note.note?.move ?? null } : row;
   return (
-    <Row heading={heading} active onOpen={onOpen} meta={note.blank ? "Nothing written yet" : note.unsaved && note.error ? <NotSaved /> : row?.trashed_at ? `${timeLeft(row.removed_at, now)} left`
+    <Row heading={heading} active byEcho={row ? row.made_by === "echo" : note.byEcho} onOpen={onOpen} meta={note.blank ? "Nothing written yet" : note.unsaved && note.error ? <NotSaved /> : row?.trashed_at ? `${timeLeft(row.removed_at, now)} left`
       : at === undefined ? "Saving…" : <RowMeta at={at} project={project} move={move} now={now} />} />
   );
 }
@@ -75,7 +79,7 @@ export function NotesList({ view, list, failed, draft, unsaved, query, project, 
   const made = !trash && draft?.made && !query && !project && !rows.some((row) => row.id === draft.id) ? draft : null;
   const item = (row: NoteRow, meta: React.ReactNode) => (draft && row.id === draft.id
     ? <OpenRow key={row.id} draft={draft} row={row} now={now} onOpen={(byKey) => onOpen(row.id, byKey)} />
-    : <Row key={row.id} heading={row.heading} meta={unsaved.some((note) => note.id === row.id) ? <NotSaved /> : meta} onOpen={(byKey) => onOpen(row.id, byKey)} />);
+    : <Row key={row.id} heading={row.heading} byEcho={row.made_by === "echo"} meta={unsaved.some((note) => note.id === row.id) ? <NotSaved /> : meta} onOpen={(byKey) => onOpen(row.id, byKey)} />);
   const heading = "flex items-baseline gap-2 text-lg font-semibold tracking-tight";
   const count = "text-sm font-normal text-muted-foreground tabular-nums";
 
@@ -130,7 +134,7 @@ export function NotesList({ view, list, failed, draft, unsaved, query, project, 
         {/* Even the open note needs a row: on a phone Back hides its editor. */}
         {!trash && unsaved.filter((note) => note !== made && !rows.some((row) => row.id === note.id)).map((note) => (
           note === draft ? <OpenRow key={note.key} draft={note} now={now} onOpen={(byKey) => onOpen(note, byKey)} />
-            : <Row key={note.key} heading={note.snapshot().heading} meta={<NotSaved />} onOpen={(byKey) => onOpen(note, byKey)} />
+            : <Row key={note.key} heading={note.snapshot().heading} byEcho={note.snapshot().byEcho} meta={<NotSaved />} onOpen={(byKey) => onOpen(note, byKey)} />
         ))}
         {trash
           ? rows.map((row) => item(row, `${timeLeft(row.removed_at, now)} left`))

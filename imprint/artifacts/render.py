@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import math
 from pathlib import Path, PurePosixPath
 
 from .deck import shows_itself
@@ -184,6 +185,42 @@ def demo(title: str) -> str:
     return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{html.escape(title)}</title>' + _demo['page'])
+
+
+# The size a still of a board is drawn at (a thumbnail's, ADR 0409), the room around the page in it, and a note's width.
+STILL = (1280, 800)
+_EDGE = 32
+_NOTE = 300
+_BOARD = """<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #f5f5f5; }
+main { position: absolute; transform-origin: 0 0; font: 24px/1.375 system-ui, sans-serif; }
+iframe, p { position: absolute; margin: 0; box-sizing: border-box; }
+iframe { border: 0; background: #fff; box-shadow: 0 0 0 2px #d4d4d4, 0 12px 40px -8px rgb(0 0 0 / .25); }
+p { width: 300px; padding: 16px; border-radius: 8px; background: #fef3c7; color: #451a03; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>"""
+
+
+def board(design: dict, title: str) -> str:
+    """The first page of a canvas, whole, as one still picture: its screens
+    in frames of their own and its notes, without the dashboard's controls.
+    The dashboard draws the board itself; this page is for thumbnails."""
+    page = design['screens'][0]['page']
+    screens = [s for s in design['screens'] if s['page'] == page]
+    notes = [n for n in design.get('notes', []) if n['page'] == page]
+    boxes = [(s['x'], s['y'], s['width'], s['height']) for s in screens]
+    for note in notes:  # as tall as its text, by the dashboard's estimate (canvas-board.ts)
+        lines = sum(max(1, math.ceil(len(line) / 22)) for line in note['text'].split('\n'))
+        boxes.append((note['x'], note['y'], _NOTE, 32 + 33 * lines))
+    left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    width, height = max(b[0] + b[2] for b in boxes) - left, max(b[1] + b[3] for b in boxes) - top
+    scale = min(1, (STILL[0] - 2 * _EDGE) / width, (STILL[1] - 2 * _EDGE) / height)
+    x, y = (STILL[0] - width * scale) / 2, (STILL[1] - height * scale) / 2
+    drawn = [f'<iframe sandbox="allow-scripts" src="{html.escape(s["file"], quote=True)}" title="{html.escape(s["title"], quote=True)}" '
+             f'width="{s["width"]}" height="{s["height"]}" style="left:{s["x"] - left}px;top:{s["y"] - top}px"></iframe>' for s in screens]
+    drawn += [f'<p style="left:{n["x"] - left}px;top:{n["y"] - top}px">{html.escape(n["text"])}</p>' for n in notes]
+    return ('<!DOCTYPE html>\n<html><head><meta charset="utf-8">'
+            f'<title>{html.escape(title)}</title>{_BOARD}</head><body>'
+            f'<main style="left:{x:.2f}px;top:{y:.2f}px;transform:scale({scale:.6f})">{"".join(drawn)}</main></body></html>\n')
 
 
 def view(kind: str, entry: str, data: bytes, title: str) -> str | None:

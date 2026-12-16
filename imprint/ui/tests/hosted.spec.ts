@@ -355,7 +355,7 @@ for (const width of [1280, 390]) {
     await form.getByLabel('Anything to add').fill('Mind the old invoices');
     await form.getByRole('button', { name: 'Start' }).click();
     await expect.poll(() => asked.find(a => a.method === 'POST' && a.path === '/api/agents/hosted')?.body)
-      .toEqual({ task: 'T-tax01', text: 'Mind the old invoices', model: null, mode: 'ask' });
+      .toEqual({ task: 'T-tax01', client: 'cursor', text: 'Mind the old invoices', model: null, mode: 'ask' });
 
     // The new session's panel opens over the Board, named by its Task until Cursor names it.
     const panel = page.getByRole('dialog', { name: 'T-tax01: Fix the tax rounding' });
@@ -364,6 +364,32 @@ for (const width of [1280, 390]) {
     await expect(page).toHaveURL(/#board$/);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
+  });
+}
+
+for (const [width, client, drawer] of [[1280, GROK, false], [390, OPENCODE, true]] as const) {
+  test(`at ${width}px: start a Task in ${client.label} from ${drawer ? 'its drawer' : 'its menu'}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await base(page, { mode: 'advanced', tutorials: false });
+    const asked = await mockHosted(page, { clients: [absent(CURSOR), GROK, OPENCODE] });
+    await mockTasks(page, tasks());
+    await page.goto(drawer ? '/agents/?task=T-tax01#board' : '/agents/#board');
+    if (!drawer) await page.getByRole('button', { name: 'Move T-tax01' }).click();
+    const actions = page.getByRole(drawer ? 'dialog' : 'menu', { name: drawer ? 'Fix the tax rounding' : 'Move T-tax01' });
+    const launch = (label: string) => actions.getByRole(drawer ? 'button' : 'menuitem', { name: 'Work on this in ' + label });
+    await expect(launch('Grok')).toBeVisible();
+    await expect(launch('OpenCode')).toBeVisible();
+    await expect(launch('Cursor')).toHaveCount(0);
+    await launch(client.label).click();
+    const form = page.getByRole('dialog', { name: 'Work on this in ' + client.label });
+    await expect(form.getByTestId('in-sandbox')).toBeVisible();
+    await expect(form).toContainText('linked worktree');
+    if (client === OPENCODE) await expect(form.getByRole('button', { name: 'Ask' })).toHaveCount(0);
+    await form.getByRole('button', { name: 'Start' }).click();
+    await expect.poll(() => asked.find(a => a.method === 'POST' && a.path === '/api/agents/hosted')?.body)
+      .toEqual({ task: 'T-tax01', client: client.client, text: '', model: null, mode: 'agent' });
+    expect(asked.some(a => a.path.includes('/clients?project=shop'))).toBe(true);
+    expect(asked.some(a => a.path.includes('/models') && !a.path.includes('client=' + client.client))).toBe(false);
   });
 }
 

@@ -62,4 +62,6 @@ def state() -> dict:
     """What the dashboard shell needs before it draws its navigation."""
     mode, _ = resolve("ui.mode")
     tutorials, _ = resolve("ui.tutorials")
-    return {"mode": mode if mode in ("simple", "advanced") else "simple", "tutorials": bool(tutorials)}
+    from . import board_device
+    return {"mode": mode if mode in ("simple", "advanced") else "simple", "tutorials": bool(tutorials),
+            **({} if board_device.enabled() else {"board": False})}

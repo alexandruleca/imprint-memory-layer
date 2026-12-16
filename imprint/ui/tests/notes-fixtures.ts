@@ -9,12 +9,12 @@ const HOUR = 3600, DAY = 86400;
 type Move = { state: 'moved' | 'suggested'; project: string; because: string };
 type Version = { number: number; title: string; body: string; edited_at: number; reason: string };
 export type Stored = {
-  id: string; title: string; titled_by: string; body: string; project: string; picked: boolean; edited_at: number;
+  id: string; title: string; titled_by: string; made_by: 'person' | 'echo'; body: string; project: string; picked: boolean; edited_at: number;
   trashed_at: number | null; revision: number; move: Move | null; summary: string; summary_of: number; error: string; versions: Version[];
 };
 
 export const stored = (note: Partial<Stored> & { id: string }): Stored => ({
-  title: '', titled_by: note.title ? 'person' : '', body: '', project: 'notes', picked: false, edited_at: now() - HOUR,
+  title: '', titled_by: note.title ? 'person' : '', made_by: 'person', body: '', project: 'notes', picked: false, edited_at: now() - HOUR,
   trashed_at: null, revision: 1, move: null, summary: '', summary_of: 0, error: '', versions: [], ...note,
 });
 
@@ -56,7 +56,7 @@ export class NotesApi {
   private facts(note: Stored) {
     return {
       id: note.id, title: note.title, titled_by: note.titled_by, heading: this.heading(note.title, note.body), project: note.project,
-      picked: note.picked, made_by: 'person', created_at: note.edited_at, edited_at: note.edited_at, trashed_at: note.trashed_at,
+      picked: note.picked, made_by: note.made_by, created_at: note.edited_at, edited_at: note.edited_at, trashed_at: note.trashed_at,
       revision: note.revision, move: note.trashed_at ? null : note.move, ...(note.trashed_at && { removed_at: note.trashed_at + 30 * DAY }),
     };
   }

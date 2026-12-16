@@ -304,7 +304,8 @@ def landability_lines(worktree: dict, handoff: dict | None = None) -> list[str]:
     if stacked:
         named = ', '.join(_line(t) for t in stacked)
         lines.append(f'- Landability: stacked on {named} — the branch carries another Task\'s commits '
-                     'that are not on the base. That is a finding that sends the Task back.')
+                     'that were outside the base at checkpoint time. Verify against the current remote base '
+                     'and any published dev integration before returning the Task for a dependency still missing.')
     if worktree.get('merge_pending') and not worktree.get('catch_up'):
         lines.append('- Landability: base merge unclean — Istaryo could not take the base in cleanly '
                      '(conflicts remain). That is a finding once settled, or return the Task to Ready '
@@ -1031,6 +1032,9 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     may omit a Board Task (device symptom) and never claims: a claim
     checkpoint with no branch would empty the Handoff, and claiming a
     Stale Task would release it to Ready (ADR 0311)."""
+    from .. import board_device
+    if not board_device.enabled():
+        raise ValueError(board_device.OFF)
     from . import claimcheck, mending
     workspace = _workspace(workspace)
     skip_claim = False
@@ -1043,6 +1047,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         skip_claim = True
         if task:
             state = tasks.get(task, workspace=workspace)
+            if mending.departed(symptom, state):
+                raise LookupError(f'{task}: the pass-over no longer applies')
             # Read again since Mend lined it up: Keep or an assignment may have arrived by sync.
             if elsewhere := mending.left_elsewhere(state, workspace):
                 raise LookupError(elsewhere)
@@ -1394,8 +1400,12 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         if distro:
             argv = wsl.launch(distro, worktree['cwd'], argv, run_id, run_temp.variables(tmp_dir))
         _call_off(cancelled)  # the last moment it can be called off
-        if role == 'mend' and not mending.holds_claim(run):
-            raise Cancelled('another device claimed the mending first')
+        if role == 'mend':
+            if not mending.holds_claim(run):
+                raise Cancelled('another device claimed the mending first')
+            # The exchange confirming delivery may itself bring the Task's closure.
+            if task and symptom['kind'] == 'pass_over' and mending.departed(symptom, tasks.get(task, workspace=workspace)):
+                raise Cancelled('the pass-over no longer applies')
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
         env = _env(workspace, run_id, distro)
@@ -1475,6 +1485,9 @@ def _wait_turn(on_wait, cancelled) -> None:
 
 
 def _call_off(cancelled) -> None:
+    from .. import board_device
+    if not board_device.enabled():
+        raise Cancelled(board_device.OFF)
     why = cancelled() if cancelled else None
     if why:
         raise Cancelled(why)
@@ -1511,8 +1524,11 @@ class Session:
 
     def step(self) -> dict | None:
         """None while the session runs; the run's record once it has ended."""
+        from .. import board_device
         if self.running():
-            if time.time() - self.run['started_at'] > self.limit:
+            if not board_device.enabled():
+                self.stop(board_device.OFF)
+            elif time.time() - self.run['started_at'] > self.limit:
                 self.stop(f'ran past its {self.limit / 60:g}-minute limit and was stopped', stopped=False)
             elif time.monotonic() - self.checked >= LOST_CHECK and (ended := self._claim_ended()):
                 self.stop(ended[0], stopped=ended[1])

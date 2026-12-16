@@ -23,7 +23,7 @@ The entry file's name sets the Kind; pass `kind` only to override it.
 | --- | --- | --- |
 | `page` | `index.html` | the page itself, run in the sandbox below |
 | `deck` | `index.html` with `kind="deck"` | slides, one at a time |
-| `canvas` | `board.json` with `kind="canvas"` | screen list in `artifacts(action="get")`, board source in the viewer |
+| `canvas` | `board.json` with `kind="canvas"` | a board of live screens the person pans, zooms and opens; `artifacts(action="get")` lists the screens |
 | `document` | `.md` | rendered Markdown, tables included |
 | `diagram` | `.mmd` | a rendered Mermaid diagram |
 | `svg` | `.svg` | the drawing |

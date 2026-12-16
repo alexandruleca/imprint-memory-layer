@@ -41,6 +41,13 @@ A deck (ADR 0457) is HTML shown as itself: the origin adds ``deck.js`` before
 time. Its speaker notes are not among the Version's files, so this origin
 never serves them: neither the deck's own scripts nor a Presentation's
 recording can read them.
+
+A canvas (ADR 0470) is drawn by the dashboard, which frames each screen's own
+file from here. ``?view`` of its board is a still of its first page, for
+thumbnails: Istaryo's own page without a script, at this origin as the Demo
+player's is, so the screens it frames can name it in ``frame-ancestors``. The
+screens themselves stay in the sandbox of every page, each at an opaque
+origin of its own.
 """
 
 from __future__ import annotations
@@ -58,7 +65,7 @@ from urllib.parse import parse_qs, unquote
 
 from .. import config
 from ..http_security import local_host, loopback_address
-from . import deck as D, demos, files as F, render
+from . import canvas, deck as D, demos, files as F, render
 from .state import version_of
 from .store import ARTIFACT_ID, VERSION_ID, get_file, reading, state_of, uid_of
 
@@ -107,13 +114,13 @@ def version_url(workspace: str, artifact: str, version: str, path: str, *, view:
     return f'{base}{workspace}/{artifact}/{version}/{path}' + ('?view' if view else '')
 
 
-def policy(own: str, ancestors: tuple[str, ...], sandbox: str = SANDBOX) -> str:
+def policy(own: str, ancestors: tuple[str, ...], sandbox: str = SANDBOX, *, board: bool = False) -> str:
     """The content security policy of a Version's files under ``own``, its
-    folder's address."""
+    folder's address. A canvas's ``board`` runs no script and frames the
+    Version's own screens."""
     cdns = ' '.join(F.CDNS)
     frames = ' '.join(ancestors) or "'none'"
-    return '; '.join((
-        "default-src 'none'",
+    loads = ("style-src 'unsafe-inline'", f'frame-src {own}') if board else (
         f"script-src {own} 'unsafe-inline' 'unsafe-eval' {cdns}",
         f"style-src {own} 'unsafe-inline' {cdns}",
         f"font-src {own} data: {cdns}",
@@ -121,11 +128,9 @@ def policy(own: str, ancestors: tuple[str, ...], sandbox: str = SANDBOX) -> str:
         f"media-src {own} data: blob:",
         f"worker-src {own} blob:",
         f"connect-src {own}",
-        "form-action 'none'",
-        "base-uri 'none'",
-        f"frame-ancestors {frames}",
-        f'sandbox {sandbox}',
-    ))
+    )
+    return '; '.join(("default-src 'none'", *loads, "form-action 'none'", "base-uri 'none'", f'frame-ancestors {frames}',
+                      f'sandbox {sandbox}'))
 
 
 async def _send(send, status: int, body: bytes, headers: list[tuple[str, str]]) -> None:
@@ -189,9 +194,18 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None,
     if not F.MEDIA_TYPE.fullmatch(media):
         media = F.media_type(file_path)
     asked = parse_qs(query, keep_blank_values=True)
-    sandbox = SANDBOX
+    sandbox, ancestors, board = SANDBOX, _state['ancestors'], False
+    if found['kind'] == canvas.KIND and file_path != found['entry']:
+        ancestors = (*ancestors, f'http://{host}')  # the board's still, below; no Artifact's own page has this origin
     if 'view' in asked and file_path == found['entry']:
-        page = render.view(found['kind'], file_path, data, state['title'])
+        page = None
+        if found['kind'] == canvas.KIND and not presented:
+            try:
+                page = render.board(canvas.parse(data, {f['path'] for f in found['files']}), state['title'])
+                sandbox, board = DEMO_SANDBOX, True
+            except ValueError:
+                pass  # a board another device sent that this one cannot read: its source
+        page = page or render.view(found['kind'], file_path, data, state['title'])
         if page is not None:
             data, media = page.encode('utf-8'), 'text/html'
             if found['kind'] == demos.KIND and not presented:
@@ -203,11 +217,11 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None,
     if opened and presented:
         # Every page the person opens while presenting: Annotations take their spots from the pin tool.
         data = with_present_tool(with_pin_tool(data, found['kind'] if entry else 'page'))
-    elif opened and entry and 'pin' in asked:
+    elif opened and entry and 'pin' in asked and not board:
         data = with_pin_tool(data, found['kind'])
     if media.startswith('text/') or media in ('application/javascript', 'application/json', 'image/svg+xml'):
         media += '; charset=utf-8'
-    headers = [('Content-Type', media), ('Content-Security-Policy', policy(own, _state['ancestors'], sandbox)),
+    headers = [('Content-Type', media), ('Content-Security-Policy', policy(own, ancestors, sandbox, board=board)),
                ('X-Content-Type-Options', 'nosniff'), ('Referrer-Policy', 'no-referrer'),
                ('Access-Control-Allow-Origin', '*'), ('Cross-Origin-Resource-Policy', 'cross-origin'),
                ('Cache-Control', 'private, max-age=86400')]

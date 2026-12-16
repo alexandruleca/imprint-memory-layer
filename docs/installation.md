@@ -318,6 +318,9 @@ Every download is verified against the release's `SHA256SUMS` before anything is
 | Docker | Pull the new image and recreate the container; the `/data` volume is kept. |
 | Source checkout | `git pull` and rebuild. |
 
+On Windows the desktop waits for setup to release the runtime before starting the dashboard.
+If setup interrupts a start, the desktop retries, and reopening the app at the error screen also retries ([ADR 0481](adr/0481-windows-desktop-waits-out-setup.md)).
+
 Intel Macs get no new releases ([ADR 0111](adr/0111-intel-macs-are-not-supported.md)). An Intel build of this version or later refuses to update with "Intel Macs are no longer supported"; one running under Rosetta on an Apple silicon Mac is told to install the Apple silicon build instead. Earlier Intel builds stop when the release has no `imprint-darwin-amd64` asset, without changing anything.
 
 **What's preserved:** `data/` (workspaces, Qdrant storage, SQLite graphs, `config.json`, `workspace.json`, `profile.json`) and `.venv/` (Python virtual environment). An in-place update overwrites the release's files and leaves files that newer releases dropped. Installations from before ADR 0023 update once by the old route (installer, install script or `istaryo update`) before the dashboard can update them.

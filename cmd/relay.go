@@ -201,6 +201,16 @@ func relayArgs(args []string) ([]string, error) {
 	return out, nil
 }
 
+func relayPort(flag string, values []string) int {
+	if len(values) > 0 {
+		if port, err := strconv.Atoi(values[0]); err == nil && port >= 1 && port <= 65535 {
+			return port
+		}
+	}
+	output.Fail(flag + " takes a port number from 1 to 65535")
+	return 0
+}
+
 func Relay(args []string, version string) {
 	// Asking for help prints the flags and starts nothing: a relay started by
 	// accident on a server is a second relay nobody meant to run.
@@ -222,11 +232,8 @@ func Relay(args []string, version string) {
 	presentationVisitors, presentationVisitorsSet := presentVisitorsDefault, false
 	peersName, peerSecretFile, peerPort, peerPortSet := "", "", relayPeerPortDefault, false
 	for i, arg := range args {
-		if arg == "--port" && i+1 < len(args) {
-			p, err := strconv.Atoi(args[i+1])
-			if err == nil {
-				port = p
-			}
+		if arg == "--port" {
+			port = relayPort(arg, args[i+1:])
 		}
 		if arg == "--ga4-id" && i+1 < len(args) {
 			ga4ID = args[i+1]
@@ -296,14 +303,7 @@ func Relay(args []string, version string) {
 			peerSecretFile = args[i+1]
 		}
 		if arg == "--peer-port" {
-			p := 0
-			if i+1 < len(args) {
-				p, _ = strconv.Atoi(args[i+1])
-			}
-			if p < 1 || p > 65535 {
-				output.Fail("--peer-port takes a port number from 1 to 65535")
-			}
-			peerPort, peerPortSet = p, true
+			peerPort, peerPortSet = relayPort(arg, args[i+1:]), true
 		}
 	}
 	if peersName == "" && (peerSecretFile != "" || peerPortSet) {

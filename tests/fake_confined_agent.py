@@ -156,10 +156,41 @@ def look():
         'marks': [name for name in ('IMPRINT_DISPATCH_RUN', 'SSH_AUTH_SOCK', 'A_SECRET') if name in os.environ]}))
 
 
+board = None
+
+
+def task_edit(arguments):
+    """Talk to the same Board server throughout the session over its actual MCP pipes."""
+    global board
+
+    def send_request(method, params, number=None):
+        msg = {'jsonrpc': '2.0', 'method': method, 'params': params}
+        if number is not None:
+            msg['id'] = number
+        print(json.dumps(msg), file=board.stdin, flush=True)
+        if number is not None:
+            for line in board.stdout:
+                response = json.loads(line)
+                if response.get('id') == number:
+                    return response['result']
+            raise RuntimeError('Board server closed')
+
+    if board is None:
+        connect = os.path.join(os.environ['TMPDIR'], '.tools', 'connect')
+        board = subprocess.Popen(['sh', connect], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        send_request('initialize', {'protocolVersion': '2025-03-26', 'capabilities': {},
+                                    'clientInfo': {'name': NAME, 'version': '1'}}, 1)
+        send_request('notifications/initialized', {})
+    result = send_request('tools/call', {'name': 'task_edit', 'arguments': arguments}, 2)
+    return result['content'][0]['text'].split(' Your claim token:')[0]
+
+
 def prompt(text):
     state['said'].append(text)
     if text.startswith('run: '):
         run(text[5:])
+    elif text.startswith('board: '):
+        reply(task_edit(json.loads(text[7:])))
     elif text == 'ask':
         answer = ask('_x.ai/ask_user_question', questions=[
             {'question': 'Which colour?', 'options': [{'label': 'Red', 'description': 'Warm'}, {'label': 'Blue', 'description': 'Cold'}]},

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Plus, Send, ShieldAlert, ShieldCheck, Square, Zap } from "lucide-react";
+import { Plus, Send, ShieldAlert, ShieldCheck, Square, SquareTerminal, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Spinner } from "@/components/loaders";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -51,26 +52,43 @@ const where = (s: { distro: string | null }) => (s.distro ? `in WSL ${s.distro}`
 const named = (s: HostedSession) => s.title || (s.task ? `${s.task.id}: ${s.task.title}` : s.project);
 
 /** A Task a hosted session can be started on: what the start form shows of it (ADR 0297). */
-export type TaskToWork = { id: string; title: string; project: string; acceptance: string[]; mine: boolean };
+export type TaskToWork = { id: string; title: string; project: string; acceptance: string[]; mine: boolean; client: HostedClient };
 const TASK_EVENT = "imprint:hosted-task";
 /** Criteria the start form lists before "and N more". */
 const CRITERIA_SHOWN = 4;
 
-/** Whether Work on this in Cursor is offered: a Task, not a Feature, neither Done nor Cancelled, and held by no
+/** Whether Work on this is offered: a Task, not a Feature, neither Done nor Cancelled, and held by no
  * live session (a Stale claim is taken over). The server checks the same when it starts. */
-export function canWorkInCursor(task: BoardTask): boolean {
+export function canWorkOnTask(task: BoardTask): boolean {
   return task.kind !== "feature" && task.status !== "done" && task.status !== "cancelled" && (!task.holder || task.stale);
 }
 
-/** Open Work on this in Cursor for a Task; the Agents page's {@link HostedTaskLauncher} shows it. */
-export function workOnInCursor(task: BoardTask) {
-  const detail: TaskToWork = { id: task.id, title: task.title, project: task.project, acceptance: task.acceptance,
-    mine: task.assignees.includes("user") };
-  window.dispatchEvent(new CustomEvent<TaskToWork>(TASK_EVENT, { detail }));
+/** Mounted only in an open menu or drawer. Each project can run different clients. */
+export function HostedTaskActions({ task, closeDrawer }: { task: BoardTask; closeDrawer?: () => void }) {
+  const { data, error } = useCached(`hosted-clients:${task.project}`, () => getHostedClients(task.project),
+    { persist: false, revalidateOnJobs: false });
+  const found = data?.clients?.filter((item) => !item.missing) ?? [];
+  if (!found.length) {
+    return <p className="px-2 py-1 text-xs text-muted-foreground" role="status">
+      {error?.message ?? (data ? "No hosted clients found for this project" : "Checking hosted clients…")}
+    </p>;
+  }
+  function launch(client: HostedClient) {
+    const detail: TaskToWork = { id: task.id, title: task.title, project: task.project, acceptance: task.acceptance,
+      mine: task.assignees.includes("user"), client };
+    closeDrawer?.();
+    window.dispatchEvent(new CustomEvent<TaskToWork>(TASK_EVENT, { detail }));
+  }
+  return found.map((client) => {
+    const label = <><SquareTerminal aria-hidden /> Work on this in {clientName(client.client)}</>;
+    const props = { disabled: !client.available, title: client.reason ?? undefined, onClick: () => launch(client) };
+    return closeDrawer
+      ? <Button key={client.client} variant="outline" size="xs" {...props}>{label}</Button>
+      : <DropdownMenuItem key={client.client} {...props}>{label}</DropdownMenuItem>;
+  });
 }
 
-/** Work on this in Cursor, wherever a Task card or drawer asks for it on the Agents page: the start form for the
- * Task, then the new session's panel over the page. */
+/** A Task's start form and its new session's panel over the Board. */
 export function HostedTaskLauncher() {
   const now = useNow(15_000);
   const [task, setTask] = useState<TaskToWork | null>(null);
@@ -84,7 +102,7 @@ export function HostedTaskLauncher() {
   return (
     <>
       {/* The Task stays while the form closes, so its title does not change under the closing animation. */}
-      <NewHostedSession key={task?.id ?? "none"} open={asking} task={task} onOpenChange={setAsking}
+      <NewHostedSession key={task ? task.id + task.client.client : "none"} open={asking} task={task} onOpenChange={setAsking}
         onStarted={(session) => setOpenId(session.id)} />
       <Sheet open={!!openId} onOpenChange={(o) => { if (!o) setOpenId(null); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
@@ -161,8 +179,8 @@ export function StopHosted({ session, onOpenChange, onStopped }: {
 
 /** The start form: a project this device knows, one of the clients found
  * there, its model and mode, and the first message. Says when the cap is
- * reached. For a Task (Work on this in Cursor, ADR 0297) the project is the
- * Task's, the client is Cursor, the Task is the first message and the person
+ * reached. For a Task (ADR 0297) the project is the
+ * Task's, the person already chose a client, the Task is the first message and the person
  * may add a note after it. */
 function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
   open: boolean; onOpenChange: (open: boolean) => void; onStarted: (session: HostedSession) => void; task?: TaskToWork | null;
@@ -211,11 +229,11 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
 
   const clientsHere = clients && clients.project === project ? clients : null;
   const found = clientsHere?.list.filter((c) => !c.missing) ?? [];
-  const chosenClient = found.find((c) => c.client === wanted && c.available) ?? found.find((c) => c.available) ?? null;
-  // A Task's session is Cursor's; any other waits for the clients found in its project.
-  const client = task ? "cursor" : chosenClient?.client ?? null;
+  const chosenClient = task?.client ?? found.find((c) => c.client === wanted && c.available) ?? found.find((c) => c.available) ?? null;
+  const client = chosenClient?.client ?? null;
   const clientLabel = clientName(client ?? "cursor");
-  const modes = MODES.filter((m) => (task ? options?.modes : chosenClient?.modes)?.includes(m.value) ?? true);
+  const heading = task ? `Work on this in ${clientLabel}` : "New session";
+  const modes = MODES.filter((m) => chosenClient?.modes.includes(m.value) ?? true);
   const chosenMode = modes.some((m) => m.value === mode) ? mode : "agent";
   useEffect(() => {
     if (!open || !project || !runnable || !client) return;
@@ -231,17 +249,17 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
   const modelsHere = models && models.project === project && models.client === client ? models : null;
   const offer = modelsHere?.offer ?? null;
   const mustChoose = !!offer?.choice && model === DEFAULT_MODEL;
-  const ready = !!chosen?.available && !!client && !offer?.reason && !mustChoose && (!!task || !!text.trim());
+  const ready = !!chosen?.available && !!chosenClient?.available && !!modelsHere && !offer?.reason && !mustChoose && (!!task || !!text.trim());
   const modelItems = [{ value: DEFAULT_MODEL, label: offer?.choice ? "Choose a model" : `${clientLabel}'s default` },
     ...(offer?.models ?? []).map((m) => ({ value: m.id, label: m.current ? `${m.name} (your default)` : m.name }))];
-  const notice = task ? options?.notice : chosenClient?.notice;
+  const notice = task && client === "cursor" ? options?.notice : chosenClient?.notice;
 
   async function start() {
     if (!project || !ready || busy || full) return;
     setBusy(true);
     try {
       const chosenModel = model === DEFAULT_MODEL ? null : model;
-      const { session } = await startHosted(task ? { task: task.id, text, model: chosenModel, mode: chosenMode }
+      const { session } = await startHosted(task ? { task: task.id, client: task.client.client, text, model: chosenModel, mode: chosenMode }
         : { project, client: client!, text, model: chosenModel, mode: chosenMode });
       setText("");
       onOpenChange(false);
@@ -257,16 +275,17 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{task ? "Work on this in Cursor" : "New session"}</DialogTitle>
+          <DialogTitle>{heading}</DialogTitle>
           <DialogDescription>
             {task
-              ? <>Istaryo starts Cursor CLI in the Task&apos;s project with the Task as its first message, and Cursor claims it as any agent does.
-                You talk to it here. It keeps running while this page is closed, until you stop it; a terminal cannot continue it.</>
+              ? <>{clientLabel} receives this Task as its first message and claims it on the Board.{" "}
+                {task.client.sandbox ? "It works on the Task branch in a linked worktree. Istaryo keeps any unpublished changes there." :
+                  "It works in the project folder."} You can return to this session after closing the page.</>
               : <>Istaryo starts an agent in the project&apos;s folder and you talk to it here. It keeps running while this page is closed,
                 until you stop it. It runs only here: a terminal cannot continue it.</>}
           </DialogDescription>
         </DialogHeader>
-        <form className="grid gap-3.5" aria-label={task ? "Work on this in Cursor" : "New session"}
+        <form className="grid gap-3.5" aria-label={heading}
           onSubmit={(e) => { e.preventDefault(); void start(); }}>
           {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
           {!options && !error && <div className="flex justify-center py-4"><Spinner /></div>}
@@ -312,7 +331,7 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
                 </p>
               )}
               {task?.mine && (
-                <p className="text-[11px] text-muted-foreground">It is assigned to you: starting takes you off it, so Cursor can claim it.</p>
+                <p className="text-[11px] text-muted-foreground">It is assigned to you: starting takes you off it, so {clientLabel} can claim it.</p>
               )}
               {!task && runnable && (
                 <ClientChoice found={found} chosen={chosenClient} looked={clientsHere} project={project!}
@@ -345,8 +364,8 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
                   maxLength={task ? 4000 : 20000} placeholder={task ? "Optional: sent after the Task" : "What should it do?"}
                   onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void start(); } }} />
               </div>
-              {notice && <Confinement text={notice} sandbox={!task && !!chosenClient?.sandbox} />}
-              {busy && !task && chosenClient?.sandbox && (
+              {notice && <Confinement text={notice} sandbox={!!chosenClient?.sandbox} />}
+              {busy && chosenClient?.sandbox && (
                 <p className="text-xs text-muted-foreground" role="status">Preparing {clientLabel} for this project takes some seconds…</p>
               )}
             </>

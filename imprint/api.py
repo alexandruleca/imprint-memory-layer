@@ -2077,7 +2077,8 @@ async def api_settings_simple_set(item: str, request: Request):
     from .config_schema import resolve
     body = await request.json()
     try:
-        keys = config_simple.apply(item, on=body.get("on"), option=body.get("option"))
+        # A Forge change can stop processes and update WSL client folders.
+        keys = await asyncio.to_thread(config_simple.apply, item, on=body.get("on"), option=body.get("option"))
     except KeyError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
     except ValueError as e:
@@ -2109,7 +2110,8 @@ async def api_config_set(key: str, request: Request):
     from .config_schema import SETTINGS_BY_KEY, display_value, set_value
     from .dispatch import stopgaps
     try:
-        val = set_value(
+        val = await asyncio.to_thread(
+            set_value,
             key, str(value),
             until_tasks=body.get("until_tasks") or body.get("untilTasks"),
             until_commits=body.get("until_commits") or body.get("untilCommits"),

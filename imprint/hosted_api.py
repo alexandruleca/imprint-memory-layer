@@ -103,7 +103,8 @@ async def hosted_start(request: Request):
         body = await _body(request)
         if body.get("task") not in (None, ""):
             session = await asyncio.to_thread(from_task.start, body.get("task"), text=body.get("text"),
-                                              model=body.get("model"), mode=body.get("mode"))
+                                              model=body.get("model"), mode=body.get("mode"),
+                                              client=body.get("client") or "cursor")
         else:
             session = await asyncio.to_thread(hosted.start, body.get("project"), body.get("text"),
                                               model=body.get("model"), mode=body.get("mode"),

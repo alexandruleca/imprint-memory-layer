@@ -46,6 +46,7 @@ function Notes({ workspace }: { workspace: string }) {
   const searched = useDebounced(query.trim(), 200);
   // Notes hold secrets in plain text: no copy of the list stays in the browser's storage.
   const list = useCached(`notes:${view}:${rows}:${project}:${searched}`, () => getNotes(workspace, { view, query: searched, project, count: rows }),
+    // A restore in Trash also changes the inactive list. Recheck even on a quick return.
     { persist: false, refreshInterval: 15_000, revalidateOnJobs: false, dedupeMs: 0 });
   // What was listed last stays while a search, or the next rows, are read.
   const [shown, setShown] = useState<{ view: NoteView; list: NoteList } | null>(null);

@@ -10,6 +10,7 @@ import { getUiState, setConfigValue } from "@/lib/api";
 export type UiMode = "simple" | "advanced";
 export type UiState = {
   mode: UiMode;
+  board: boolean;
   /** Tutorials start by themselves (`ui.tutorials`, ADR 0183). */
   tutorials: boolean;
   /** The mode can be drawn: the API answered, or this browser remembers it. */
@@ -19,7 +20,7 @@ export type UiState = {
 };
 
 export const UI_MODE_KEY = "imprint.ui.mode";
-const SERVER: UiState = { mode: "advanced", tutorials: false, known: false, settled: false };
+const SERVER: UiState = { mode: "advanced", tutorials: false, board: false, known: false, settled: false };
 
 const listeners = new Set<() => void>();
 let state: UiState | null = null;
@@ -51,7 +52,7 @@ function publish(next: UiState) {
 function current(): UiState {
   if (!state) {
     const stored = hint();
-    state = { mode: stored ?? "advanced", tutorials: false, known: stored !== null, settled: false };
+    state = { mode: stored ?? "advanced", tutorials: false, board: false, known: stored !== null, settled: false };
   }
   return state;
 }
@@ -64,9 +65,14 @@ function load() {
     .then((answer) => {
       if (!isMode(answer?.mode)) throw new Error("no mode");
       remember(answer.mode);
-      publish({ mode: answer.mode, tutorials: answer.tutorials === true, known: true, settled: true });
+      const { settled, board, mode, tutorials } = current();
+      if (!settled || board !== (answer.board !== false) || mode !== answer.mode || tutorials !== (answer.tutorials === true)) {
+        publish({ mode: answer.mode, board: answer.board !== false, tutorials: answer.tutorials === true, known: true, settled: true });
+      }
     })
-    .catch(() => publish({ ...current(), tutorials: false, known: true, settled: true }));
+    .catch(() => {
+      if (!current().settled) publish({ ...current(), board: true, known: true, settled: true });
+    });
   return loading;
 }
 
@@ -76,7 +82,15 @@ export function refreshUiState() {
   return load();
 }
 
+// The CLI can change participation while this window is open.
+let timer: number | undefined;
 function subscribe(listener: () => void) {
+  if (!listeners.size) {
+    timer = window.setInterval(() => {
+      if (!document.hidden) void refreshUiState();
+    }, 15_000);
+    window.addEventListener("focus", refreshUiState);
+  }
   listeners.add(listener);
   void load();
   const onStorage = (event: StorageEvent) => {
@@ -88,6 +102,10 @@ function subscribe(listener: () => void) {
   window.addEventListener("storage", onStorage);
   return () => {
     listeners.delete(listener);
+    if (!listeners.size) {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshUiState);
+    }
     window.removeEventListener("storage", onStorage);
   };
 }

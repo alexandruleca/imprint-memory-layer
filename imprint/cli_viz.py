@@ -305,6 +305,7 @@ def get_memory(node_id: str, workspace: str | None = None) -> dict:
         return {"error": "not found"}
     p = points[0]
     pay = p.payload or {}
+    from . import origin as write_origin
     from .device import context, provenance
     tags = pay.get("tags", {})
     return {
@@ -319,6 +320,7 @@ def get_memory(node_id: str, workspace: str | None = None) -> dict:
         "source_hash": pay.get("source_hash", ""),
         "source_mtime": pay.get("source_mtime", 0),
         "source_type": pay.get("source_type", ""),
+        **write_origin.taken_by(pay),
         "chunk_index": pay.get("chunk_index", 0),
         **{key: pay[key] for key in vs.SPAN_FIELDS if key in pay},
         **({'source_read': {'tool': 'read_source', 'args': {'source': pay['source'],
@@ -357,9 +359,10 @@ def get_neighbors(node_id: str, k: int = 10, workspace: str | None = None) -> di
         query=vec,
         using=config.QDRANT_VECTOR_NAME,
         limit=k + 1,
-        with_payload=["_mid", "content", "project", "type", "source", "tags"],
+        with_payload=["_mid", "content", "project", "type", "source", "tags", "doc_metadata.made_by"],
     ).points
 
+    from . import origin as write_origin
     neighbors = []
     for h in hits:
         pl = h.payload or {}
@@ -375,6 +378,7 @@ def get_neighbors(node_id: str, k: int = 10, workspace: str | None = None) -> di
             "source": pl.get("source", ""),
             "content": (pl.get("content", "") or "")[:300],
             "tags": pl.get("tags", {}),
+            **write_origin.taken_by(pl),
         })
 
     return {"source": node_id, "neighbors": neighbors[:k]}

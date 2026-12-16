@@ -14,6 +14,25 @@ Together with each device's **Dispatcher**, which starts agent sessions for Task
 A workspace's Board travels to your paired devices with the rest of that workspace ([sync](sync.md)), so an agent on one computer sees, claims and comments on the Tasks an agent on another put there.
 A one-shot `istaryo sync` session and snapshot files do not carry it.
 
+## Board work on this device
+
+In **Settings → Forge**, switch **Board work on this device** off or on in either dashboard mode.
+The same choice from a terminal is `istaryo config set tasks.enabled false` or `istaryo config set tasks.enabled true`.
+It defaults to on and covers all workspaces and the WSL clients served by a Windows installation.
+Each paired device makes its own choice ([ADR 0486](adr/0486-board-work-is-a-device-choice.md)).
+
+Turning it off stops the Dispatcher on this device.
+The usual Stop path pushes committed work and releases Dispatched claims.
+Interactive agents stop renewing their claims, which can go Stale.
+The Board keeps syncing in both directions.
+Turning it back on shows the current Board and resumes the previously selected roles.
+
+The dashboard hides Board, Features, Mend, Dispatcher controls and Task entries in Needs you.
+Live agents, History, hosted Cursor sessions, permission requests and Skills remain available.
+MCP clients lose `tasks` and `task_edit` and stop receiving Board notices.
+Reconnect a client that does not refresh its tool list after a change.
+The two Board skills are withdrawn from managed client folders on this device.
+
 ## Tasks
 
 [`imprint/tasks/`](../imprint/tasks/__init__.py) projects immutable events ordered by a hybrid logical clock into each workspace's Board in `data/tasks[_<ws>].sqlite3`.
@@ -57,7 +76,10 @@ A Task with an OS alone matches every architecture of that OS; one with an archi
 An agent's session is matched as the handshake's "This device:" line describes it ([ADR 0436](adr/0436-agents-know-the-device-and-platform-they-run-on.md)): a session inside WSL counts as `linux`, even when its Istaryo server runs on the Windows host, and only a native Windows session counts as `windows`.
 `next` and a Feature's frontier offer a Task with a platform only to a session on it, and the Dispatcher takes it only where its session would run on it ([Dispatcher projects](dispatcher/projects.md)).
 
-Each device publishes its OS and architecture on every Board it holds as the synced setting `platform:<device>`, when its dashboard server starts and only where the value changed.
+Each device publishes its OS and architecture on every Board it holds as the synced setting `platform:<device>`, when its dashboard server starts or Board work changes, and only where the value changed.
+The Dispatcher shows which paired devices have Board work off.
+When all devices matching a Task's platform have it off, the Task details say so.
+This status is read-only and can lag until the next sync.
 A Windows device with a WSL distribution counts as both Windows and Linux.
 When no device that published its platform, nor this device or session, runs a Task's platform, its `get` view says so: `No paired device runs macos-arm64 yet.`
 
@@ -129,6 +151,9 @@ The settings `tasks.lease_minutes`, `tasks.stalling_minutes` and `tasks.stale_mi
 When an agent names a branch and commit in `task_edit(action="checkpoint")`, Istaryo checks Git in the project's folder on this device.
 An abbreviation that Git resolves is saved as the full hash. If Git positively reports the commit missing, the reply asks the holder to checkpoint the output of `git rev-parse HEAD` and keeps the supplied hash as evidence.
 The checkpoint reply warns **not pushed** when the commit is missing from this device's remote-tracking refs for that branch, and **stacked on T-…** when it finds shared work with another Task branch that the base does not contain.
+With a `main` checkout, a manual Task branch can already include work published to the same remote's `dev`.
+That work is excluded from stack warnings. A checkpoint naming `dev` or a recorded landing in that history reads as landed before release ([ADR 0483](adr/0483-published-dev-history-counts-before-release.md)).
+Explicit Task bases still apply.
 The session can push an interactive branch or arrange for the other Task's work to land first.
 Dispatched sessions still get stacking warnings; Istaryo publishes their branches at Review, so they skip the push check.
 
@@ -138,14 +163,20 @@ The checkpoint stores `pushed` (boolean) and `stacked_on` (Task IDs) when those 
 It records `commit_missing` only when Git confirms that the named commit is missing.
 Landing can show the missing checkpoint commit on the device that checked it if it still cannot locate the work. [ADR 0287](adr/0287-agent-checkpoints-record-local-git-observations.md) and [ADR 0361](adr/0361-checkpoints-identify-missing-commits.md).
 
+Before Review, an interactive agent frees its temporary Task checkout after verifying the published commit, a clean worktree and exclusive use.
+It checks `git worktree list --porcelain` again and reports any remaining checkout and reason on the Task.
+The Dispatcher manages its own worktrees. See the [Board skill](../imprint/builtin_skills/imprint-tasks/SKILL.md#landing) for the handoff checks.
+
 When a holder finishes, it moves the Task to **Review** with a checkpoint saying how it verified the work.
 You, or a different agent session that reviewed it, move it to **Done**; the session that did the work and the session that submitted it for Review are excluded.
 Your move to **Done** is an approval to land the Task's branch: with Land on, Istaryo merges it, opens a pull request where it may not push, or starts a landing session, the same way it does after a Dispatched review passes ([ADR 0295](adr/0295-the-persons-done-means-land-it.md)).
 Releasing a claim without finishing puts the Task back in Ready (Backlog without acceptance criteria); `istaryo tasks release T-…` ends any agent's claim.
 
-**Work on this in Cursor**, on a Board card's menu and in a Task's drawer on the dashboard, hands a Task to a Cursor session Istaryo hosts in the Task's project ([ADR 0297](adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md), [Hosted sessions](agents/hosted-cursor.md)).
-The session gets the Task's id, title and criteria as its first message and claims it itself, like any agent; Istaryo claims nothing for it.
-It is offered only for a Task no running agent holds that is neither a Feature nor Done or Cancelled, and a Task assigned to you is taken off you once Cursor's session opens, just before it gets the Task, since agents do not claim yours: a session that cannot start leaves it yours.
+**Work on this** on a Board card's menu and in a Task's drawer offers the [hosted clients](agents/hosted-cursor.md) found for its project ([ADR 0485](adr/0485-hosted-task-sessions-use-linked-worktrees.md)).
+The session receives the Task's id, title and criteria and claims it through its own Board connection.
+You can start one for an unfinished Task that no running agent holds.
+Features and cancelled Tasks are excluded.
+If the Task is assigned to you, the handover waits for the session to open so a failed start leaves it yours.
 
 ## Taking over and taking work unasked
 
@@ -183,7 +214,7 @@ Two devices can claim a Task within the same minute, and a takeover can overlap 
 Landing a branch whose work the base already holds changes nothing. The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) has the rest.
 Before a Dispatched client starts, its claim must reach the paired devices that are there. A device with a [live link](sync.md#live-link-between-paired-devices) stores the claim and answers with its own record of the Task and its Blockers, usually within seconds. It is asked the same before a Stale Task is taken over, since its holder's renewals may not have synced.
 Any other device seen in the last ten minutes must complete a sync of the Board that began after the claim, within two minutes. A known pause, a local receive-only pairing, or a device without a link whose last sync failed holds new claims before they are made.
-A timeout ends the pass and delays the next claim by two minutes; the kinds of start that come later in a pass then go before the one that timed out. Dispatcher status shows the reason for the workspace's hold only while a role is on. See ADRs [0352](adr/0352-dispatch-waits-for-outbound-board-delivery.md), [0448](adr/0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) and [0449](adr/0452-after-a-claim-hold-the-other-kinds-of-start-go-first.md).
+A timeout ends the pass and delays the next claim by two minutes; the kinds of start that come later in a pass then go before the one that timed out. Dispatcher status shows the reason for the workspace's hold only while a role is on. See ADRs [0352](adr/0352-dispatch-waits-for-outbound-board-delivery.md), [0451](adr/0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) and [0452](adr/0452-after-a-claim-hold-the-other-kinds-of-start-go-first.md).
 
 ## Dispatched sessions
 

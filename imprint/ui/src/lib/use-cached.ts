@@ -298,7 +298,7 @@ function subscribeDataChanges() {
 /**
  * The cached answer for `key`, fetched with `fetcher`; `null` as the key
  * waits (for a selection, say). The fetcher may change between renders;
- * the latest one is used.
+ * the latest one rendered for this key is used.
  */
 export function useCached<T>(
   key: string | null,
@@ -308,18 +308,26 @@ export function useCached<T>(
   const ws = useActiveWorkspace();
   const workspaceError = useSyncExternalStore(subscribeWorkspace, () => workspace.error, () => undefined);
   const scoped = key === null ? null : options.global ? `\u0000${key}` : ws === null ? null : `${ws}\u0000${key}`;
-  const latest = useRef({ fetcher, options });
-  useEffect(() => { latest.current = { fetcher, options }; });
+  const latestOptions = useRef(options);
+  useEffect(() => {
+    latestOptions.current = options;
+    if (!scoped) return;
+    // A refresh retained by an async action still belongs to the old entry.
+    // Replace only this key's request, without restarting its interval.
+    const entry = entryFor(scoped, options as CachedOptions<unknown>);
+    entry.fetcher = fetcher;
+    entry.options = options as CachedOptions<unknown>;
+  });
 
   const subscribe = useCallback((listener: () => void) => {
     if (!scoped) return () => {};
-    const entry = entryFor(scoped, latest.current.options as CachedOptions<unknown>);
+    const entry = entryFor(scoped, latestOptions.current as CachedOptions<unknown>);
     entry.listeners.add(listener);
     return () => { entry.listeners.delete(listener); if (!entry.listeners.size) clearTimeout(entry.timer); };
   }, [scoped]);
   const snapshot = useSyncExternalStore(
     subscribe,
-    () => (scoped ? entryFor(scoped, latest.current.options as CachedOptions<unknown>).snapshot : EMPTY),
+    () => (scoped ? entryFor(scoped, latestOptions.current as CachedOptions<unknown>).snapshot : EMPTY),
     () => EMPTY,
   ) as Snapshot<T>;
 
@@ -327,9 +335,7 @@ export function useCached<T>(
   useEffect(() => {
     if (!scoped) return;
     bindFocus();
-    const entry = entryFor(scoped, latest.current.options as CachedOptions<unknown>);
-    entry.fetcher = (ctx) => latest.current.fetcher(ctx);
-    entry.options = latest.current.options as CachedOptions<unknown>;
+    const entry = entryFor(scoped, latestOptions.current as CachedOptions<unknown>);
     const dedupe = entry.options.dedupeMs ?? 2000;
     const recent = entry.fetched && entry.updatedAt !== null && Date.now() - entry.updatedAt < dedupe && !entry.error;
     if (!recent || entry.options.isStale?.(entry.data)) void revalidate(entry);
@@ -362,11 +368,11 @@ export function useCached<T>(
 
   const refresh = useCallback(async () => {
     if (!scoped) { await resolveWorkspace(); return; }
-    await revalidate(entryFor(scoped, latest.current.options as CachedOptions<unknown>), { fresh: true });
+    await revalidate(entryFor(scoped, latestOptions.current as CachedOptions<unknown>), { fresh: true });
   }, [scoped]);
   const mutate = useCallback((data: T) => {
     if (!scoped) return;
-    const entry = entryFor(scoped, latest.current.options as CachedOptions<unknown>);
+    const entry = entryFor(scoped, latestOptions.current as CachedOptions<unknown>);
     entry.data = data;
     entry.error = undefined;
     entry.updatedAt = Date.now();

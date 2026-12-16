@@ -374,7 +374,10 @@ def _holders(items) -> list[dict]:
 
 def active(kind: str) -> list[dict]:
     """The items clients receive: active, and holding their name."""
-    return [item for item in _holders(list_all(kind, with_files=True)) if item['state'] == 'active']
+    from . import board_device
+    hidden = board_device.SKILLS if kind == 'skill' and not board_device.enabled() else ()
+    return [item for item in _holders(list_all(kind, with_files=True))
+            if item['state'] == 'active' and item['name'] not in hidden]
 
 
 def get(item_id: str) -> dict | None:

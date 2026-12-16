@@ -792,7 +792,8 @@ class PromptTests(unittest.TestCase):
         self.assertIn('- Your role: review', text)
         self.assertIn('- Landability: not pushed — push task/abc12-fix-it so others and Land can see it.', text)
         self.assertIn('- Landability: stacked on T-other — the branch carries another Task\'s commits '
-                      'that are not on the base.', text)
+                      'that were outside the base at checkpoint time.', text)
+        self.assertIn('Verify against the current remote base', text)
         self.assertIn('- Landability: base merge unclean — Istaryo could not take the base in cleanly', text)
         clean = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
                                   worktree=self.WORKTREE, token='t', role='review', base='abc1234')

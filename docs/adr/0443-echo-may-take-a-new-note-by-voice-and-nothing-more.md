@@ -3,12 +3,16 @@ title: ADR 0443 — Echo may take a new Note by voice, and nothing more
 description: The chat tool take_note adds a Note with what the person said, in Chat and in read-only voice; no chat tool reads the original of a Note, changes one or deletes one.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-15
 - Amends:
   - [ADR 0158](0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md) — voice may also write a new Note, not only this device's schedule
   - [ADR 0441](0441-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md) — Chat and Echo can add a Note without the dashboard's secret
   - [ADR 0160](0160-chat-search-filters-are-hints-and-repeated-reads-are-not-run-again.md) — an identical `take_note`, reminder, scheduled job or scheduled question is not made twice in one reply
+- Amended by:
+  - [ADR 0484](0484-remembering-a-fact-does-not-schedule-an-alert.md) — remembering a fact without a time or alert cue cannot schedule an alert
+  - [ADR 0479](0479-a-note-echo-took-says-so-on-the-page-and-beside-its-searchable-text.md) — the page and the searchable copy say that Echo took a Note
+  - [ADR 0480](0480-a-reply-saves-one-note.md) — one Note a reply, not only one of each
 - Related: [ADR 0145](0145-a-request-runs-until-it-is-answered-or-explicitly-stopped.md) (replies run to completion), [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) (the dashboard's secret), [live voice](../live-voice.md), [Notes](../notes.md)
 
 ## Context

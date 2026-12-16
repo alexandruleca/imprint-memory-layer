@@ -563,6 +563,33 @@ class CopiesTests(Fixture):
         self.send()
         self.assertEqual(self.found(B, note['id']), '')
 
+    def test_a_note_echo_took_says_so_on_the_other_device_too(self):
+        from imprint import device
+        config.register_workspace(B)
+        note = notes.create(TEXT, 'Sink', made_by='echo')
+        self.keep()
+        # Without Notes sync only the copy goes over, as a memory.
+        client, coll = vs._ensure_collection(A)
+        [copy] = [p.payload for p in client.scroll(coll, limit=500)[0] if p.payload.get('source') == notes.source_of(note['id'])]
+        self.assertIn('doc_metadata', device.TRANSFER_FIELDS)
+        record = {key: copy.get(key) for key in ('content', 'project', 'type', 'tags', 'source', 'chunk_index', 'timestamp',
+                                                 *device.TRANSFER_FIELDS) if copy.get(key) is not None}
+        vs.store_batch_precomputed([json.loads(json.dumps(record))], B)
+        self.assertEqual(self.labels(B, note['id']), {('origin:note (taken by Echo)', 'T1')})
+        # A copy from a release that says nothing is told apart once the Note is here.
+        client.set_payload(vs._ensure_collection(B)[1], {'doc_metadata': {}}, points=[vs._point_uuid(copy['_mid'])])
+        self.assertEqual(self.labels(B, note['id']), {('origin:note', 'T4')})
+        self.send()
+        self.keep()
+        self.assertEqual(self.labels(B, note['id']), {('origin:note (taken by Echo)', 'T1')})
+        self.assertEqual(notes.get(note['id'], B)['made_by'], 'echo')
+
+    def labels(self, workspace, note_id):
+        from imprint import origin
+        client, coll = vs._ensure_collection(workspace)
+        return {(origin.label(p.payload), origin.trust(p.payload)) for p in client.scroll(coll, limit=500)[0]
+                if p.payload.get('source') == notes.source_of(note_id)}
+
     def hours(self):
         """A keeper, and what lets another hour pass for it."""
         clock = [time.time()]
@@ -618,7 +645,7 @@ class CopiesTests(Fixture):
         hour = self.hours()
         self.deleted_elsewhere(note['id'])
         hour()
-        notes._store_copy(A, notes.source_of(note['id']), TEXT)
+        notes._store_copy(A, notes.source_of(note['id']), TEXT, 'person')
         hour()
         self.deleted_elsewhere(note['id'])
         hour()
@@ -656,7 +683,7 @@ class CopiesTests(Fixture):
         self.deleted_elsewhere(note['id'])
         hour()
         self.assertEqual(self.found(A, note['id']), '')
-        notes._store_copy(A, notes.source_of(note['id']), 'Order the new tiles for the bathroom floor instead.')
+        notes._store_copy(A, notes.source_of(note['id']), 'Order the new tiles for the bathroom floor instead.', 'person')
         for _ in range(3):
             hour()
         self.assertIn('tiles', self.found(A, note['id']))

@@ -13,6 +13,10 @@ import (
 )
 
 func Refresh(args []string) {
+	args, run := queueOptions("refresh", args)
+	if !run {
+		return
+	}
 	originalArgs := append([]string(nil), args...)
 	batchSize, args := parseBatchSizeFlag(args)
 	force, args := parseForceFlag(args)

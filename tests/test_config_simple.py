@@ -180,6 +180,16 @@ class SimpleSettingsAPITests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(refused.status_code, 400)
                 missing = await client.put("/api/settings/simple/nope", json={"on": True})
                 self.assertEqual(missing.status_code, 404)
+                with patch("imprint.registry_files.apply_quietly") as apply_files:
+                    off = await client.put("/api/settings/simple/board-work", json={"on": False})
+                    self.assertEqual(off.json()["keys"], ["tasks.enabled"])
+                    self.assertFalse((await client.get("/api/ui")).json()["board"])
+                    refused = await client.put("/api/tasks/dispatch", json={"roles": ["work"]})
+                    self.assertIn("Board work is off", refused.json()["error"])
+                    on = await client.put("/api/config/tasks.enabled", json={"value": True})
+                    self.assertTrue(on.json()["value"])
+                    self.assertTrue((await client.get("/api/ui")).json().get("board", True))
+                    self.assertEqual(apply_files.call_count, 2)
 
 
 if __name__ == "__main__":

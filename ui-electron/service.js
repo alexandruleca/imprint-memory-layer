@@ -21,7 +21,24 @@ class DesktopService {
     this.stopping = false;
   }
 
+  runtimeBusy() {
+    if (process.platform !== 'win32') return false;
+    // HoldRuntime uses LockFileEx over the whole file, writes the holder and
+    // leaves an empty file on release. Existence alone says nothing (ADR 0084).
+    try { fs.readFileSync(path.join(this.dataDir, 'runtime.lock')); }
+    catch (err) { return err.code === 'EBUSY'; }
+    return false;
+  }
+
   start(onFailure) {
+    if (this.stopping) return;
+    if (this.runtimeBusy()) {
+      this.waiting = setTimeout(() => {
+        this.waiting = null;
+        try { this.start(onFailure); } catch (err) { onFailure(err.message); }
+      }, 250);
+      return;
+    }
     fs.mkdirSync(this.dataDir, { recursive: true });
     const log = fs.openSync(this.logPath, 'a', 0o600);
     const secretFile = path.join(this.dataDir, `dashboard-secret.${process.pid}.${Date.now()}`);
@@ -58,20 +75,31 @@ class DesktopService {
     // Closing an already-exited child's pipe can raise EPIPE.
     this.proc.stdin.on('error', () => {});
     this.closed = new Promise(resolve => {
-      this.proc.once('error', err => { failed(err.message); resolve(); });
-      this.proc.once('exit', (code, signal) => {
-        if (code !== RESTART_EXIT_CODE || this.stopping) failed(`Local service stopped (${signal || `exit ${code}`}).`);
-        else {
-          try { this.start(onFailure); } catch (err) { failed(err.message); }
+      const proc = this.proc;
+      const finish = (restart, message) => {
+        if (this.proc !== proc) return;
+        this.proc = null;
+        // The child normally consumes this on startup, unless setup stopped it.
+        try { fs.unlinkSync(secretFile); } catch (err) {
+          if (err.code !== 'ENOENT') console.warn('Cannot remove the dashboard secret file:', err.code);
         }
+        // Setup may have stopped a child before it could register, including
+        // one waiting for the lock in wait_for_runtime. That exit is not 75.
+        if (!this.stopping && (restart || this.runtimeBusy())) {
+          try { this.start(onFailure); } catch (err) { failed(err.message); }
+        } else failed(message);
         resolve();
-      });
+      };
+      proc.once('error', err => finish(false, err.message));
+      proc.once('exit', (code, signal) =>
+        finish(code === RESTART_EXIT_CODE, `Local service stopped (${signal || `exit ${code}`}).`));
     });
   }
 
   async stop() {
-    if (!this.proc) return;
     this.stopping = true;
+    clearTimeout(this.waiting);
+    if (!this.proc) return;
     this.proc.stdin.end();
     let timer;
     await Promise.race([

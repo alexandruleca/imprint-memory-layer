@@ -54,6 +54,20 @@ def ascii_locale(**extra: str) -> dict:
 
 
 class LocaleEncodingTests(unittest.TestCase):
+    def test_runtime_probe_keeps_utf8_and_replaces_bad_bytes_in_a_non_utf8_locale(self):
+        # A device name can be UTF-8 even when the parent defaults to ASCII.
+        # An invalid byte must not kill a Windows subprocess reader thread.
+        probe = textwrap.dedent(r'''
+            import json, sys
+            from imprint.onnx_runtime import _run
+            child = r"import sys; sys.stdout.buffer.write(b'GPU \xe2\x9c\x93\xff')"
+            print(json.dumps(_run([sys.executable, "-c", child])))
+        ''')
+        out = subprocess.run([sys.executable, "-c", probe], env=ascii_locale(), capture_output=True, timeout=slack(30))
+        self.assertEqual(out.returncode, 0, out.stderr.decode("utf-8", "replace")[-2000:])
+        self.assertNotIn(b"UnicodeDecodeError", out.stderr)
+        self.assertEqual(json.loads(out.stdout), "GPU ✓\ufffd")
+
     def test_dispatcher_reads_utf8_output_in_a_non_utf8_locale(self):
         with tempfile.TemporaryDirectory() as data:
             env = ascii_locale(IMPRINT_DATA_DIR=data)

@@ -296,8 +296,7 @@ class OpenCodeSessionTests(unittest.TestCase):
             return read(database, only)
         with patch.object(opencode_sessions, '_export_database', side_effect=export), \
                 patch.object(session_learn.time, 'sleep'), patch.object(session_learn, '_learn') as learned, \
-                patch.object(session_learn.queue_lock, 'try_lock', return_value=1), patch.object(session_learn.queue_lock, 'unlock'), \
-                patch.object(session_learn.queue_lock, 'acquire', return_value=1), patch.object(session_learn.queue_lock, 'release'), \
+                patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(Path(self.tmp.name) / 'data')}), \
                 patch.object(session_learn, '_log', return_value=contextlib.nullcontext(log)):
             session_learn.learn('opencode:ses_a', export=lambda: opencode_sessions.export_session('ses_a', self.store))
             learned.assert_not_called()

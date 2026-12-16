@@ -3,10 +3,12 @@ title: ADR 0297 — Work on this in Cursor starts a hosted session that claims t
 description: A Task card and drawer offer Work on this in Cursor for a Task no live session holds that is neither a Feature nor Done or Cancelled; Imprint checks the same, starts a hosted Cursor session in the Task's project whose first message is the Task's id, title and criteria with how to claim it, holds no claim of its own, and hands a Task assigned to the person over to the session; the simple dashboard's Tasks page offers New Cursor session too.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-30
 - Scope: the person decided where it is offered and that the session takes the claim as any agent does (T-pwc9q, decisions 1 and 11); handing over a Task assigned to the person, and the checks before a start, are this record's defaults, open to the person's objection
 - Amends: [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md) — a hosted session can start from a Task (Work on this in Cursor), and the simple dashboard's Tasks page offers New Cursor session too
+- Amended by:
+  - [ADR 0485](0485-hosted-task-sessions-use-linked-worktrees.md) — offer the project's hosted clients on a Task
 - Related: [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md) (hosted Cursor sessions, which this starts from a Task), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (claims are the agent session's lease), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher claims for a run and passes the token), [ADR 0266](0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md) (the person's hand-back unassigns them), [ADR 0217](0217-the-simple-dashboard-lists-the-board-as-tasks.md) (the simple dashboard's Tasks page), Task T-pnh71, design T-pwc9q, Feature T-ner81
 
 ## Context

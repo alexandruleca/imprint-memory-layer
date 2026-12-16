@@ -41,8 +41,8 @@ class QueueCase(unittest.TestCase):
         os.environ.pop('IMPRINT_WORKSPACE', None)
         config.register_workspace('alpha')
         queue._init_db()  # as the server's startup recovery does
-        queue._background.update(due=0.0, hold_count=None, hold_until=0.0)
-        self.addCleanup(queue._background.update, due=0.0, hold_count=None, hold_until=0.0)
+        queue._background.update(due=0.0, hold_count=None, hold_until=0.0, batch_since=None, resume=False)
+        self.addCleanup(queue._background.update, due=0.0, hold_count=None, hold_until=0.0, batch_since=None, resume=False)
         queue._pending_cache.update(at=0.0, value=None)
 
     def set_status(self, job_id, status):
@@ -61,6 +61,34 @@ class BackgroundSchedulingTests(QueueCase):
                      patch.object(queue, '_notify_dispatcher')):
             item.start()
             self.addCleanup(item.stop)
+
+    def test_small_batches_wait_for_three_or_two_minutes_from_first_observation(self):
+        with patch.object(queue.time, 'monotonic') as clock:
+            clock.return_value = 100
+            self.pending = 1
+            self.assertIsNone(queue._startable_backlog())
+            clock.return_value = 219
+            self.pending = 2
+            self.assertIsNone(queue._startable_backlog())
+            clock.return_value = 220
+            self.assertEqual(queue._startable_backlog(), 2)
+            self.pending = 1
+            self.assertIsNone(queue._startable_backlog())
+            self.pending = 3
+            self.assertEqual(queue._startable_backlog(), 3)
+
+    def test_an_empty_backlog_resets_the_wait_and_upkeep_can_still_start(self):
+        with patch.object(queue.time, 'monotonic') as clock:
+            clock.return_value = 100
+            self.pending = 1
+            self.assertIsNone(queue._startable_backlog())
+            self.pending = 0
+            self.assertIsNone(queue._startable_backlog())
+            self.pending = 1
+            clock.return_value = 230
+            self.assertIsNone(queue._startable_backlog())
+            with patch.object(queue, '_upkeeping', return_value=True), patch.object(queue, '_upkeep_due', return_value=1):
+                self.assertEqual(queue._startable_backlog(), 2)
 
     def test_any_waiting_or_running_job_comes_first(self):
         self.assertEqual(queue._startable_backlog(), 3)

@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -1039,6 +1040,33 @@ func TestRelayCountsCloudflaresVisitorsByTheAddressCloudflareNames(t *testing.T)
 		if _, err := parseCloudflareRanges(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
+	}
+}
+
+func TestRelayRefusesInvalidPortsBeforeListening(t *testing.T) {
+	if value, ok := os.LookupEnv("ISTARYO_TEST_RELAY_PORT"); ok {
+		// Even a broken implementation must not bind a listener in this test.
+		// An unrelated peer option without --peers fails after port parsing.
+		args := []string{"--port", value}
+		if strings.HasPrefix(value, "=") {
+			args = []string{"--port" + value}
+		}
+		Relay(append(args, "--peer-port", "8431"), "test")
+		return
+	}
+	for _, value := range []string{"84x0", "--help", "=bad", "=", "0", "-1", "=65536", "1", "=65535", "8430"} {
+		t.Run(value, func(t *testing.T) {
+			c := exec.Command(os.Args[0], "-test.run=^TestRelayRefusesInvalidPortsBeforeListening$")
+			c.Env = append(os.Environ(), "ISTARYO_TEST_RELAY_PORT="+value)
+			out, err := c.CombinedOutput()
+			want := "--port takes a port number from 1 to 65535"
+			if value == "1" || value == "=65535" || value == "8430" {
+				want = "--peer-port and --peer-secret apply only with --peers"
+			}
+			if err == nil || !strings.Contains(string(out), want) {
+				t.Fatalf("relay --port %q returned %v, %s; want error %q", value, err, out, want)
+			}
+		})
 	}
 }
 

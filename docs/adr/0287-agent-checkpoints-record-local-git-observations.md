@@ -5,7 +5,9 @@ description: An agent checkpoint records bounded local Git observations and warn
 
 - Status: Amended
 - Date: 2026-11-30
-- Amended by: [ADR 0361](0361-checkpoints-identify-missing-commits.md) — local commit resolution, warnings and evidence for Landing
+- Amended by:
+  - [ADR 0361](0361-checkpoints-identify-missing-commits.md) — local commit resolution, warnings and evidence for Landing
+  - [ADR 0483](0483-published-dev-history-counts-before-release.md) — exclude integrated dev history from stack warnings
 - Related: [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md), [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md)
 
 ## Context

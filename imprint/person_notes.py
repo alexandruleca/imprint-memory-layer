@@ -701,6 +701,18 @@ def renew(workspace: str, sources) -> None:
         poke()
 
 
+def name_echo(workspace: str) -> None:
+    """Have the copies of the Notes Echo took stored again, once: releases
+    before ``user_version`` 1 stored them without their maker. Chunks whose
+    text is the same keep their embeddings. One in the Trash has no copy, and
+    gets one with its maker when it is restored."""
+    with _db(workspace) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('PRAGMA user_version').fetchone()[0] < 1:
+            conn.execute("UPDATE notes SET renewed=renewed+1, indexed=0, index_at=0 WHERE made_by='echo' AND trashed_at IS NULL")
+            conn.execute('PRAGMA user_version=1')
+
+
 def missing(workspace: str) -> set[str]:
     """The sources of the Notes whose copy was stored and is gone, except
     those the person purged."""
@@ -723,8 +735,10 @@ def left(workspace: str, source: str) -> bool:
         return conn.execute('SELECT 1 FROM removed WHERE id=?', (source[len(PREFIX):],)).fetchone() is not None
 
 
-def _store_copy(workspace: str, source: str, text: str) -> tuple[int, str]:
-    """Store ``text`` as the source's copy, in the project it is placed in.
+def _store_copy(workspace: str, source: str, text: str, made_by: str) -> tuple[int, str]:
+    """Store ``text`` as the source's copy, in the project it is placed in,
+    each chunk with the Note's maker beside it, so that whoever finds one is
+    told when Echo took the Note (``origin.taken_by``).
     Storing takes as long as embedding does, and a move meanwhile puts the
     text in the project the Note just left, so it is stored again until the
     project held still; only then do copies elsewhere go."""
@@ -734,7 +748,8 @@ def _store_copy(workspace: str, source: str, text: str) -> tuple[int, str]:
     for _ in range(MOVES_MET):
         before = placed(PROJECT, [source], workspace)[source]
         stored, status = store_inline_content(text, source_key=source, project=PROJECT, chunk_mode='prose',
-                                              source_type=SOURCE_TYPE, rel_path=f'{source}.md', workspace=workspace)
+                                              source_type=SOURCE_TYPE, rel_path=f'{source}.md', workspace=workspace,
+                                              extra_fields={'doc_metadata': {'made_by': made_by}})
         if status != 'stored':
             return stored, status
         here = placed(PROJECT, [source], workspace)[source]
@@ -755,7 +770,7 @@ def index(note_id: str, workspace: str) -> int:
         row = _row(conn, note_id)
     stored, status = 0, 'skipped-empty'
     if not row['trashed_at']:
-        stored, status = _store_copy(workspace, source_of(note_id), _text(row))
+        stored, status = _store_copy(workspace, source_of(note_id), _text(row), row['made_by'])
     if status == 'skipped-empty':
         _unindex(workspace, note_id)
     elif status != 'stored':
@@ -971,7 +986,8 @@ def _tidy(ws: str, note_id: str, revision: int, stopped: threading.Event) -> dic
 def tool_take_note(text: str, title: str, *, workspace: str = '', created_by: str = '') -> str:
     """The chat tool behind "take a note", in Chat and by voice. It only
     adds a Note: what it returns names the Note, and gives no way to reach it
-    again. ``created_by``, voice or chat, makes no difference to a Note."""
+    again. ``created_by``, voice or chat, makes no difference to a Note. A
+    reply saves one: the chat loop refuses the next (``Tool.single``)."""
     if not text.strip():
         return '[tool error] The note is empty. Ask the user what to write.'
     if not title.strip():
@@ -1105,6 +1121,7 @@ class Keeper:
             self._purged = now
             for workspace in filter(_exists, config.get_known_workspaces()):
                 purge_trash(workspace, now)
+                name_echo(workspace)
                 self._renew_missing(workspace)
         for workspace in filter(_exists, config.get_known_workspaces()):
             for action, done, at, work in (('index', 'indexed', 'index_at', index), ('settle', 'settled', 'settle_at', settle)):

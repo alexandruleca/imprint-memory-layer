@@ -3,9 +3,10 @@ title: ADR 0368 — Desktop seeds person-acting over IPC when the fragment is go
 description: A trusted desktop window that reloads without #dashboard= asks the launcher for the secret in memory; browser tabs stay read-only.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0330](0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md) — how the desktop restores person-acting after a reload that never re-attaches the fragment
+- Amended by: [ADR 0482](0482-desktop-reloads-fetch-a-new-document.md) — keyboard and page reloads fetch a fresh document
 - Related: [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) (person-acting secret), [ADR 0232](0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md) (Agents window), [ADR 0344](0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md) (Echo's Companion settings)
 
 ## Context

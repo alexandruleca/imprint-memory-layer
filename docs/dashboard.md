@@ -169,6 +169,7 @@ Your own notes: [Notes](notes.md) says what they are, who can read them and how 
 - **The list**, newest first under Today, Yesterday and earlier dates, has **New note**, a search in the words of your notes, a project filter and the **Trash**.
   The arrow keys move through it.
   On a phone the list and the note are two steps, with a button back.
+  A note you asked Echo or Chat to take is marked **Echo** here and **Taken by Echo** when it is open.
 - **The note** is a title and its text, saved as you type.
   Leave the title empty and the local model writes one, marked **Title by Istaryo** until you type over it.
   Above it are the project it is filed under, which you can change, and **Undo** when Istaryo moved it there or **Move to …?** when it suggests one.
@@ -443,6 +444,7 @@ Records a call or meeting: your microphone and, if you choose, what this compute
 
 [`schedule.py`](../imprint/schedule.py) runs the scheduler thread in the dashboard API and records each occurrence once across restarts.
 The `personal` tools are available to Chat and Echo and, with `take_note` for a new [Note](notes.md), supply the only writes that read-only voice can make.
+`take_note` saves one Note per reply ([ADR 0480](adr/0480-a-reply-saves-one-note.md)).
 The current local time follows the question in each chat request, keeping the instructions as a reusable prefix that the local model can restore from its in-memory checkpoint.
 
 Reminders, timers, scheduled jobs and questions for Istaryo ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)).
@@ -471,6 +473,7 @@ What agents published for you to look at ([Artifacts](artifacts.md)).
   Each one opens, downloads, copies its link, is kept from pruning (**Keep**) or restored as the newest Version.
   An older Version says so above the frame, with **Open the latest** and **Restore this Version**.
 - **Compare** shows two Versions of a text file line by line, removed lines red and added lines green, with three unchanged lines around each change.
+- A canvas opens as a board of live screens beside a list of its pages and screens, and any screen opens alone at its real size ([Looking at a canvas](artifacts.md#looking-at-a-canvas)).
 - Home shows the four newest Artifacts.
 
 ### Voice
@@ -525,7 +528,9 @@ The floating button also acts as a drag handle.
   The top bar's **Floating Echo** switch shows or hides Echo's window.
 - **The Agents window.** **Open Agents** in the tray, or the floating button's **Agents** action, opens the Agents page in a window of its own, with the page's tabs as its only navigation, or brings it forward ([ADR 0232](adr/0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md)).
   It keeps its size and place.
-  A reload of the dashboard or Agents window re-attaches the person-acting secret the launcher holds, so answering prompts and switching roles keep working; a browser tab that reloads without the launcher stays read-only and says to reopen from the app or `istaryo ui open` ([ADR 0330](adr/0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md)).
+  Switching workspaces, pressing F5 or using Ctrl+R or Cmd+R reloads the document on the first attempt.
+  A trusted desktop window retrieves the person-acting secret from the launcher over IPC, so answering prompts and switching roles keep working ([ADR 0368](adr/0368-desktop-seeds-person-acting-over-ipc-when-the-fragment-is-gone.md)).
+  A browser tab that reloads without the launcher stays read-only and says to reopen from the app or `istaryo ui open` ([ADR 0330](adr/0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md)).
   Closing it closes only it: the dashboard, the floating button and Istaryo stay.
   A Task alert (a comment for you, a Task reaching Review) opens the Task there, and the Agents window raises no alerts of its own, so nothing is told twice.
   Recordings, updates and Echo stay with the main window.
@@ -543,6 +548,7 @@ The floating button also acts as a drag handle.
 **Caching reads.** Pages read through `useCached(key, fetcher, options)` in `imprint/ui/src/lib/use-cached.ts`: the last answer for a key shows at once (memory, then `sessionStorage` after a reload), scoped to the active workspace and never shown before the tab knows which workspace is active;
 it is fetched again on mount, focus, a job starting or ending, and optionally on an interval, on `/api/stream` updates or while the server marks the answer `stale`.
 `loading` means nothing to show yet, `refreshing` that a newer answer is on its way ([ADR 0152](adr/0152-dashboard-summaries-are-served-stale-while-they-refresh.md)).
+A late refresh uses the most recent request for its original workspace and key, even if the viewer has changed filters or pages.
 Projects, Sources, Topics, Agents, Queue history, Settings, Commands, Recordings, Chat's list and paired devices read this way, so returning to a page shows what it last showed; the project pickers on every page share one cached list (`useProjectNames`, `GET /api/projects`, every project rather than the 20 largest).
 A page shows **Updating…** beside its title while it shows an earlier answer and asks for a newer one; pages that poll every few seconds (Agents, Queue) do not.
 Lists a reader works through (Sources, a project's sources) are fetched again only when opened or on **Refresh**, and a data change offers **Refresh** instead of moving rows.

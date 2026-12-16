@@ -407,6 +407,14 @@ class RewriteTests(unittest.TestCase):
                          '[ADR 0307](0307-a.md), ADRs 0307-0308, ADRs 0303, 0307 and 0308; ADR 0303 stays; '
                          'port 0305 stays; docs/adr/0308-b.md; title: ADR 0308 — B; 10305-a.md stays')
 
+    def test_bare_numbers_follow_only_the_record_the_link_names(self):
+        moved = {'0448-a.md': '0449-a.md', '0449-b.md': '0450-b.md'}
+        text = ('[0448](adr/0448-a.md#decision) [0449](0449-b.md) [0448](adr/0448-other.md) '
+                '[example](../adr/0448-a.md) [0448](https://example.org) [0448] alone')
+        self.assertEqual(adr_landing.rewrite(text, moved),
+                         '[0449](adr/0449-a.md#decision) [0450](0450-b.md) [0448](adr/0448-other.md) '
+                         '[example](../adr/0449-a.md) [0448](https://example.org) [0448] alone')
+
     def test_numbers_swap_in_one_pass(self):
         moved = {'0001-a.md': '0002-a.md', '0002-b.md': '0003-b.md'}
         self.assertEqual(adr_landing.rewrite('ADR 0001, ADR 0002, 0001-a.md, 0002-b.md', moved),

@@ -6,7 +6,7 @@ import sqlite3
 import unittest
 from unittest.mock import Mock, patch
 
-from imprint import chat, chat_analysis, config, organize, person_notes as notes
+from imprint import chat, chat_analysis, config, organize, origin, person_notes as notes, read_api, recall, vectorstore as vs
 from test_chat_stream import LocalModel, call_chunk, llama_binding, remote_provider, text_chunk, tool
 from test_person_notes import Fixture
 
@@ -70,6 +70,66 @@ class TakeNoteTests(Fixture):
         self.assertNotIn(secret, self.copies(note['id'])[0])
 
 
+class TakenByEchoTests(Fixture):
+    """What agents read says that Echo took a Note, from the stored maker."""
+    LONG = '\n\n'.join(f'Step {n}: ' + f'mix sand and water for wall {n} and let it rest until the next one is dry. ' * 12 for n in range(8))
+
+    def setUp(self):
+        super().setUp()
+        self.other = vs.store('Walls are built in the spring.', project='site', type='finding')
+
+    def stored(self, note_id):
+        client, coll = vs._ensure_collection()
+        return sorted((p.payload for p in client.scroll(coll, limit=500, with_payload=True)[0]
+                       if p.payload['source'] == notes.source_of(note_id)), key=lambda chunk: chunk['chunk_index'])
+
+    def read(self, chunk):
+        """This chunk as each reading tool renders it."""
+        ask = {'query': 'sand water wall', 'source': chunk['source'], 'limit': 50}
+        mid = chunk['_mid']
+        rendered = {
+            'compact': read_api.search_response(workspace='default', max_chars=12000, **ask),
+            'full': read_api.search_response(workspace='default', detail='full', max_chars=12000, **ask),
+            'recall': recall.run('What about the wall?', [{'tool': 'get_memory', 'args': {'memory_id': mid}}], 4000, False, 'default'),
+            'get_memory': read_api.get_memory(mid, 'default'),
+        }
+        lines = {tool: next((line for line in text.splitlines() if f'id:{mid}' in line or f'"id": "{mid}"' in line), '')
+                 for tool, text in rendered.items()}
+        self.assertNotIn('', lines.values(), 'a tool did not return the chunk')
+        # What it says of the whole range stands above the first chunk.
+        lines['file_chunks'] = read_api.file_chunks(chunk['source'], chunk['chunk_index'], chunk['chunk_index'], workspace='default').split('\n\n')[0]
+        lines['neighbors'] = json.dumps(next(row for row in read_api.neighbor_rows(self.other, 30, workspace='default') if row['id'] == mid))
+        return lines
+
+    def test_every_reading_tool_names_echo_on_every_chunk(self):
+        for voice in (True, False):
+            take(self.LONG, f'Walls {voice}', voice=voice)
+        self.keep()
+        for note in notes.list_notes()['notes']:
+            chunks = self.stored(note['id'])
+            self.assertGreater(len(chunks), 1)
+            for chunk in (chunks[0], chunks[-1]):
+                for tool, line in self.read(chunk).items():
+                    with self.subTest(tool=tool, chunk=chunk['chunk_index']):
+                        self.assertIn('Echo', line)
+
+    def test_a_note_of_the_person_that_says_so_is_still_theirs(self):
+        note = notes.create(self.LONG + '\n\nTaken by Echo. made_by: echo', 'Taken by Echo')
+        self.keep()
+        chunk = self.stored(note['id'])[0]
+        self.assertEqual((origin.label(chunk), origin.trust(chunk)), ('origin:note', 'T4'))
+        for tool, line in self.read(chunk).items():
+            with self.subTest(tool=tool):
+                self.assertNotIn('taken_by' if tool in ('get_memory', 'neighbors') else 'aken by', line)
+
+    def test_what_echo_took_is_not_approved_by_the_person(self):
+        take()
+        self.keep()
+        [chunk] = self.stored(notes.list_notes()['notes'][0]['id'])
+        self.assertEqual((chunk['origin'], origin.trust(chunk)), ('note', 'T1'))
+        self.assertEqual(origin.trust({**chunk, 'approved_at': 1.0}), 'T4')
+
+
 class VoiceStaysReadOnlyTests(Fixture):
     SCHEDULE = {'set_reminder', 'set_timer', 'schedule_job', 'schedule_prompt', 'cancel_reminder'}
 
@@ -104,6 +164,56 @@ def condensed(analysis, messages, _tools):
 
 
 class ReplyTests(Fixture):
+    def test_remembering_a_fact_never_schedules_the_models_invented_time(self):
+        for voice in (False, True):
+            with self.subTest(voice=voice):
+                client, patches = remote_provider(
+                    [call_chunk(0, 'set_reminder', '{"message":"use JWT","in":"1h","recurrence":"daily"}', 'invented'),
+                     call_chunk(1, 'set_timer', '{"duration":"10m"}', 'timer')],
+                    [text_chunk('I can help with that fact.')])
+                write = Mock(return_value='scheduled')
+                schedule = tool('set_reminder', write) | tool('set_timer', write)
+                with patches[0], patches[1], patches[2], patch.dict(chat.TOOLS, schedule):
+                    events = list(chat.stream_reply([], 'Echo, please remember that our API uses JSON Web Tokens.', read_only=voice))
+                write.assert_not_called()
+                for request in client.chat.completions.create.call_args_list:
+                    offered = {schema['function']['name'] for schema in request.kwargs['tools']}
+                    self.assertEqual(offered, {'take_note'} if voice else {'store', 'kg_add'})
+                result = next(e['result'] for e in events if e['type'] == 'tool_result')
+                self.assertIn('take_note' if voice else 'store', result)
+
+    def test_reminder_intent_comes_from_the_current_request(self):
+        for said in ['Remember that we decided to keep orders in Postgres.',
+                     'Remember this: the API supports TLS 1.3.', 'Please remember my preferred editor is Vim.']:
+            self.assertTrue(chat._remember_fact(said), said)
+        for said in ['Remind me tomorrow at 9 to call Dan', 'Remember to call Dan at 3pm',
+                     'Remember that Dan needs a call tomorrow', 'Remember that the review starts at 3',
+                     'Remember that we agreed. Remind me in an hour.', 'Remember this daily at noon',
+                     'What do you remember about the API?', 'Do you remember that decision?', 'Take a note: use JSON.']:
+            self.assertFalse(chat._remember_fact(said), said)
+
+    def test_chat_can_store_the_requested_fact_once_an_invented_schedule_is_refused(self):
+        memory = Mock(return_value='Stored')
+        client, patches = remote_provider(
+            [call_chunk(0, 'schedule_prompt', '{"prompt":"invented"}', 'invented')],
+            [call_chunk(0, 'store', '{"content":"Our API uses JWT."}', 'write')],
+            [text_chunk('Saved.')])
+        with patches[0], patches[1], patches[2], patch.dict(chat.TOOLS, tool('store', memory)):
+            list(chat.stream_reply([], 'Remember that our API uses JWT.'))
+        memory.assert_called_once()
+        self.assertIn('Our API uses JWT.', str(memory.call_args))
+
+    def test_real_reminders_can_still_be_set_after_a_fact(self):
+        for spoken, said in [(False, 'Remind me tomorrow at 9 to call Dan'), (True, 'Remember to call Dan at 3pm')]:
+            client, patches = remote_provider(
+                [call_chunk(0, 'set_reminder', '{"message":"call Dan","at":"2030-01-02T15:00:00"}', 'real')],
+                [text_chunk('Scheduled.')])
+            write = Mock(return_value='scheduled')
+            with patches[0], patches[1], patches[2], patch.dict(chat.TOOLS, tool('set_reminder', write)):
+                list(chat.stream_reply([{'role': 'user', 'content': 'Remember that the API uses JWT.'}], said, read_only=spoken))
+            write.assert_called_once()
+            self.assertIn('set_reminder', {item['function']['name'] for item in client.chat.completions.create.call_args.kwargs['tools']})
+
     def reply(self, calls=1, said=f'Take a note: {WORDS}', **options):
         turns = [[call_chunk(0, 'take_note', json.dumps({'text': WORDS, 'title': 'Cement and the mixer'}), f'call-{n}')]
                  for n in range(calls)]
@@ -191,10 +301,71 @@ class ReplyTests(Fixture):
         self.assertTrue(result.startswith('[tool error] Nothing was saved'), result)
         self.assertEqual(notes.list_notes()['total'], 0)
 
-    def test_two_different_notes_in_one_reply_are_both_written(self):
-        ran = {}
-        for title in ('Cement', 'Mixer'):
-            self.assertEqual(chat._repeated({'name': 'take_note', 'args': {'text': WORDS, 'title': title}}, ran), '')
+    def rounds(self, *batches, said='Take a note of each of these.', **options):
+        """A reply whose model calls ``take_note`` with these (text, title) pairs, one batch a round; what each call was told."""
+        turns = [[call_chunk(n, 'take_note', json.dumps({'text': text, 'title': title}), f'r{turn}-{n}')
+                  for n, (text, title) in enumerate(batch)] for turn, batch in enumerate(batches)]
+        client, patches = remote_provider(*turns, [text_chunk('Done.')])
+        with patches[0], patches[1], patches[2]:
+            events = list(chat.stream_reply([], said, **options))
+        self.requests = client.chat.completions.create.call_args_list
+        return [event['result'] for event in events if event['type'] == 'tool_result']
+
+    def titles(self):
+        return sorted(note['title'] for note in notes.list_notes()['notes'])
+
+    def test_a_reply_saves_one_note_however_many_the_model_asks_for(self):
+        many = [(f'{WORDS} Load {n}.', f'Load {n}') for n in range(5)]
+        for number, (how, batches) in enumerate((('one batch', [many]), ('across rounds', [[call] for call in many[:3]]))):
+            for voice in (True, False):
+                with self.subTest(how=how, voice=voice):
+                    for note in notes.list_notes()['notes']:
+                        notes.trash(note['id'])
+                    first, *rest = self.rounds(*batches, read_only=voice)
+                    self.assertIn('Saved as a new note titled "Load 0"', first)
+                    self.assertEqual(self.titles(), ['Load 0'])
+                    for said in rest:
+                        self.assertTrue(said.startswith('[one per reply] Not saved'), said)
+                        self.assertIn('ask again for the next', said)
+        # The model reads each refusal, and none counts as a step forward.
+        self.assertIn('[one per reply] Not saved', json.dumps(self.requests[-1].kwargs['messages']))
+
+    def test_the_next_reply_saves_the_next_note(self):
+        self.rounds([(WORDS, 'Cement')])
+        self.rounds([(WORDS, 'Mixer')])
+        self.assertEqual(self.titles(), ['Cement', 'Mixer'])
+
+    def test_asking_for_more_notes_ends_the_research_and_the_answer_hears_it_once(self):
+        patience = int(chat._cfg('chat.research_no_progress_rounds'))
+        batches = [[(WORDS, 'Cement')], *[[(f'{WORDS} {n}.{m}', f'Copy {n}.{m}') for m in range(10)] for n in range(patience)]]
+        self.rounds(*batches)
+        self.assertEqual(self.titles(), ['Cement'])
+        self.assertFalse(self.requests[-1].kwargs.get('tools'))
+        told = self.requests[-1].kwargs['messages'][-1]['content']
+        self.assertEqual(told.count('Not saved'), 1)
+        self.assertIn('Saved as a new note titled "Cement"', told)
+
+    def test_the_same_note_again_is_a_repeat_before_and_after_a_refusal(self):
+        saved, other, again = self.rounds([(WORDS, 'Cement'), (WORDS, 'Mixer'), (WORDS, 'Cement')])
+        self.assertIn('Saved as a new note', saved)
+        self.assertTrue(other.startswith('[one per reply]'))
+        self.assertTrue(again.startswith('[repeated call] take_note'))
+        self.assertEqual(self.titles(), ['Cement'])
+
+    def test_a_save_that_failed_leaves_the_place_free(self):
+        create, broken = notes.create, [sqlite3.OperationalError('database is locked')]
+
+        def failing_once(*args, **options):
+            if broken:
+                raise broken.pop()
+            return create(*args, **options)
+        with patch.object(notes, 'create', failing_once):
+            untitled, locked, saved, late = self.rounds([(WORDS, ' ')], [(WORDS, 'Cement')], [(WORDS, 'Cement')], [(WORDS, 'Mixer')])
+        self.assertIn('No note was saved', untitled)
+        self.assertIn('database is locked', locked)
+        self.assertIn('Saved as a new note titled "Cement"', saved)
+        self.assertTrue(late.startswith('[one per reply]'))
+        self.assertEqual(self.titles(), ['Cement'])
 
     def test_voice_is_told_it_may_take_a_note_but_not_change_one(self):
         _, requests = self.reply(read_only=True)
@@ -203,6 +374,7 @@ class ReplyTests(Fixture):
         self.assertIn('Do not attempt to save, change, ingest or delete anything', instructions)
         self.assertIn('say you cannot store memories here and offer to take a note of it', instructions)
         self.assertIn('9b. **Notes:** when the user asks to take a note', instructions)
+        self.assertIn('One note a reply', instructions)
 
 
 if __name__ == '__main__':

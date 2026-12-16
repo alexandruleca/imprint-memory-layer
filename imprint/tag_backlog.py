@@ -24,6 +24,7 @@ Two callers:
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from typing import Callable
@@ -296,6 +297,8 @@ def run(job_id: str = "") -> int:
         print("Another job holds the queue; background work waits for it.", flush=True)
         return YIELDED
     try:
+        if start := os.environ.get("IMPRINT_BACKGROUND_START"):
+            print(f"Background worker ready in {time.monotonic() - float(start):.2f} s.", flush=True)
         code = _tag_all()
         if code == YIELDED:
             return code
@@ -346,11 +349,12 @@ def _tag_all() -> int:
     from . import queue, tagger
     from .progress import write_progress
     if not deferring():
+        print("Tagged 0 memories (LLM tagging off).", flush=True)
         return 0
     backlog = {name: count for name, count in pending_by_workspace().items() if count}
     total = sum(backlog.values())
     if not total:
-        print("No memories wait for LLM tagging.", flush=True)
+        print("Tagged 0 memories (no memories waiting).", flush=True)
         return 0
     reason = tagger.llm_unavailable()
     if reason:

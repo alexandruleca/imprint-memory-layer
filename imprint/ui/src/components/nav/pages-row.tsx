@@ -17,12 +17,12 @@ import { useNav } from "./use-nav";
  * of one page needs no row, except on a phone, where the row holds the menu of
  * areas. The desktop app's Agents window has only the Agents page's tabs. */
 export function PagesRow() {
-  const { area, simple, known, isCurrent } = useNav();
+  const { area, simple, known, board, isCurrent } = useNav();
   const agentsWindow = useAgentsWindow();
   const isElectron = useIsElectron();
   // Until the mode is known the row keeps its place empty, so the simple
   // dashboard never flashes the advanced pages.
-  const entries = !known ? [] : agentsWindow ? pageEntries(pageAt("/agents")!, simple) : area ? areaEntries(area, simple) : homeEntries(simple);
+  const entries = !known ? [] : agentsWindow ? pageEntries(pageAt("/agents")!, simple, board) : area ? areaEntries(area, simple, board) : homeEntries(simple, board);
   const alone = !agentsWindow && !!area && PAGES.filter((page) => page.area === area).length === 1;
   const label = agentsWindow ? "Agents" : area ? `${area} pages` : "Everyday pages";
   return (

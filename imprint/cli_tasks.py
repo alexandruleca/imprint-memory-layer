@@ -258,6 +258,8 @@ def _dispatch_status_text(status: dict) -> str:
         lines.append(pause['message'] if isinstance(pause, dict) else str(pause))
     if status.get('keep'):
         lines.append('Keeps to this device: takes only Tasks made here, and paired devices leave those alone')
+    if status.get('board_off'):
+        lines.append('Board work is off on ' + ', '.join(status['board_off']))
     if status['devices']:
         lines.append('Also on: ' + ', '.join(f"{d['name']} ({', '.join(d.get('roles') or [])})"
                                             f"{', keeps to itself' if d.get('keep') else ''}"

@@ -320,6 +320,56 @@ class SearchableCopyTests(Fixture):
         copy = next(p.payload for p in client.scroll(coll, limit=500)[0] if p.payload['source'] == notes.source_of(note['id']))
         self.assertEqual((copy['origin'], origin.trust(copy)), ('note', 'T4'))
 
+    def makers(self, note_id):
+        """Who the searchable copy's chunks say made the Note."""
+        client, coll = vs._ensure_collection()
+        return {(p.payload.get('doc_metadata') or {}).get('made_by') for p in client.scroll(coll, limit=500, with_payload=True)[0]
+                if p.payload['source'] == notes.source_of(note_id)}
+
+    def test_the_copy_keeps_its_maker_through_every_change(self):
+        echo, person = notes.create(TEXT, 'Sink', made_by='echo'), notes.create(TEXT + ' Mine.', 'Sink')
+        self.keep()
+        steps = (lambda i: None,
+                 lambda i: notes.update(i, revision=notes.get(i)['revision'], title='Plumber', body=TEXT + ' Bring tape.'),
+                 lambda i: notes.pick_project(i, 'checkout-service'),
+                 lambda i: (notes.trash(i), notes.restore(i)))
+        for number, step in enumerate(steps):
+            for note_id, maker in ((echo['id'], 'echo'), (person['id'], 'person')):
+                with self.subTest(step=number, maker=maker):
+                    step(note_id)
+                    self.keep()
+                    self.assertEqual(self.makers(note_id), {maker})
+                    self.assertEqual(notes.get(note_id)['made_by'], maker)
+
+    def test_copies_stored_before_the_mark_gain_it_once_and_nothing_else_changes(self):
+        echo = notes.create(f'{TEXT} The token is {SECRET}.', 'Sink', made_by='echo')
+        binned = notes.create(TEXT + ' Old.', 'Old', made_by='echo')
+        person = notes.create(TEXT + ' Mine.', 'Mine')
+        self.keep()
+        notes.trash(binned['id'])
+        self.keep()
+        self.unmarked()
+        before = [(notes.get(n['id']), notes.versions(n['id'])) for n in (echo, binned, person)]
+        with patch('imprint.embeddings.embed_documents_batch', side_effect=AssertionError('its text has not changed')):
+            self.keep()
+        self.assertEqual([(notes.get(n['id']), notes.versions(n['id'])) for n in (echo, binned, person)], before)
+        self.assertEqual((self.makers(echo['id']), self.makers(binned['id']), self.makers(person['id'])), ({'echo'}, set(), {None}))
+        self.assertNotIn(SECRET, self.copies(echo['id'])[0])
+        with patch.object(notes, 'index', side_effect=AssertionError('once is enough')):
+            self.keep()
+        # Back from the Trash, it is stored with its maker like any other.
+        notes.restore(binned['id'])
+        self.keep()
+        self.assertEqual(self.makers(binned['id']), {'echo'})
+
+    def unmarked(self):
+        """The store and the copies as the release before the mark left them."""
+        client, coll = vs._ensure_collection()
+        client.set_payload(coll, {'doc_metadata': {}}, points=models.Filter(must=[
+            models.FieldCondition(key='source_type', match=models.MatchValue(value='note'))]))
+        with notes._db('default') as conn:
+            conn.execute('PRAGMA user_version=0')
+
     def test_trash_leaves_search_and_restoring_returns(self):
         note = notes.create(TEXT)
         self.keep()
@@ -466,8 +516,8 @@ class SearchableCopyTests(Fixture):
         note = notes.create(TEXT)
         real = notes._store_copy
 
-        def moved_at_the_end(workspace, source, text):
-            done = real(workspace, source, text)
+        def moved_at_the_end(workspace, source, text, made_by):
+            done = real(workspace, source, text, made_by)
             notes.renew(workspace, [source])
             return done
         with patch.object(notes, '_store_copy', side_effect=moved_at_the_end):

@@ -944,7 +944,7 @@ async function readChatEvents(res: Response, onEvent: (ev: ChatEvent) => void) {
 /** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
  * The person-acting secret arrives out-of-band in the URL fragment (ADR 0320). */
 export async function getUiState() {
-  return fetchAPI<{ mode?: string; tutorials?: boolean }>("/api/ui");
+  return fetchAPI<{ mode?: string; tutorials?: boolean; board?: boolean }>("/api/ui");
 }
 
 /** The simple dashboard's settings (ADR 0182): plain choices over the same keys. */
@@ -1604,6 +1604,7 @@ export type BoardTask = {
   dispatch?: boolean;
   /** OS (and optional arch) this Task runs on; null or missing means any platform. */
   platform?: string | null;
+  platform_board_off?: boolean;
   position: number | null; acceptance: string[]; tags: string[]; assignees: string[];
   feature: string | null; feature_title: string | null; blockers: string[]; open_blockers: string[]; tasks: string[];
   /** Unix seconds when a ready-to-go Refinement can move to Ready. */
@@ -1838,6 +1839,7 @@ export type DispatchStatus = {
   setup?: { project: string; state: "cloning" | "failed" | "ready"; reason?: string; remote?: string; path?: string;
     distro?: string | null; next_at?: number; at: number; imprint_clone?: boolean }[];
   /** Other paired devices whose Dispatcher is on for this workspace, with the roles each announced. */
+  board_off?: string[];
   devices: { device: string; name: string; on: boolean; roles?: string[]; at: number; keep?: boolean }[];
   /** Whether this device keeps to itself (ADR 0272); an older API omits it. */
   keep?: boolean;
@@ -1967,7 +1969,7 @@ export function getDashboard({ fresh = false }: { fresh?: boolean } = {}) {
 // ── Artifacts (ADRs 0406, 0407) ────────────────────────────────
 
 /** A Demo (ADR 0419) is saved from a Presentation by the person; agents never publish one. */
-export type ArtifactKind = "page" | "document" | "diagram" | "svg" | "image" | "code" | "demo" | "deck";
+export type ArtifactKind = "page" | "document" | "diagram" | "svg" | "image" | "code" | "demo" | "deck" | "canvas";
 /** Who made an Artifact or a Version: an agent (its name and client) or the person. */
 export type ArtifactAuthor = {
   kind: "agent" | "user" | "system"; device?: string; device_name?: string;
