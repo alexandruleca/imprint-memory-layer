@@ -11,6 +11,7 @@
   `tests/test_adr_records.py` enforces the structure.
 - Add an ADR when changing storage/schema, runtime/dependency policy, client configuration/hooks, security boundaries, supported platforms, installer/update behavior or release architecture.
   Routine fixes can reference an existing ADR instead of creating another.
+- In a report a dashboard page polls, read SQLite with `sqlite_rows.fetch` inside `page_reading()`, and measure it on Windows beside a busy thread ([why](docs/architecture.md#pages-that-answer-while-the-server-is-busy)).
 - Validate the behavior changed.
   Use native runners for OS-specific execution and installers; cross-compilation alone does not establish support.
   Record untested platforms and remaining limitations explicitly.

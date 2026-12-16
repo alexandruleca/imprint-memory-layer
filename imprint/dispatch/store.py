@@ -13,7 +13,8 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from .. import config
+from .. import config, page_reading
+from ..sqlite_rows import fetch
 from ..sqlite_wal import enable_wal
 
 _TIMEOUT = 5  # seconds a connection waits for another's write lock
@@ -98,10 +99,15 @@ def _identity(path: Path) -> tuple[str, int, int] | None:
 
 
 def _connect() -> sqlite3.Connection:
+    """A connection to the store; a page keeps one (``page_reading``)."""
     path = _db_path()
+    return page_reading.connection(str(path), lambda: _open(path))
+
+
+def _open(path: Path) -> page_reading.Connection:
     known = _identity(path)
     if known is not None and known in _ready:
-        conn = sqlite3.connect(str(path), timeout=_TIMEOUT)
+        conn = sqlite3.connect(str(path), timeout=_TIMEOUT, factory=page_reading.Connection)
         conn.row_factory = sqlite3.Row
         try:
             _take_legacy(conn)
@@ -110,7 +116,7 @@ def _connect() -> sqlite3.Connection:
             raise
         return conn
     config.get_data_dir().mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=_TIMEOUT)
+    conn = sqlite3.connect(str(path), timeout=_TIMEOUT, factory=page_reading.Connection)
     conn.row_factory = sqlite3.Row
     try:
         _prepare(conn)
@@ -555,7 +561,7 @@ def get(run_id: str) -> dict | None:
 def runs_of(task: str) -> list[dict]:
     """Every run this device started on ``task``, newest first."""
     with closing(_connect()) as conn:
-        return [dict(row) for row in conn.execute(f'SELECT {_LISTED} FROM runs WHERE task = ? ORDER BY started_at DESC', (task,))]
+        return fetch(conn, f'SELECT {_LISTED} FROM runs WHERE task = ? ORDER BY started_at DESC', (task,))
 
 
 def remote_stops(session: str) -> list[dict]:
@@ -573,7 +579,7 @@ def remote_stops(session: str) -> list[dict]:
 def unfinished() -> list[dict]:
     """Runs that have not recorded how they ended, oldest first."""
     with closing(_connect()) as conn:
-        return [dict(row) for row in conn.execute(f'SELECT {_LISTED} FROM runs WHERE ended_at IS NULL ORDER BY started_at')]
+        return fetch(conn, f'SELECT {_LISTED} FROM runs WHERE ended_at IS NULL ORDER BY started_at')
 
 
 def uncleaned(known_workspaces: set[str]) -> list[dict]:
@@ -581,16 +587,16 @@ def uncleaned(known_workspaces: set[str]) -> list[dict]:
     the latest run determines cleanup for the Task's shared worktree. Landing
     sessions each have an independent worktree."""
     with closing(_connect()) as conn:
-        rows = conn.execute(f'SELECT {_LISTED} FROM runs WHERE ended_at IS NOT NULL AND cleaned IS NULL AND worktree IS NOT NULL '
-                            'ORDER BY started_at DESC').fetchall()
+        rows = fetch(conn, f'SELECT {_LISTED} FROM runs WHERE ended_at IS NOT NULL AND cleaned IS NULL AND worktree IS NOT NULL '
+                           'ORDER BY started_at DESC')
     seen, found = set(), []
     for row in rows:
         key = (row['workspace'], row['task'])
         if row['role'] == LANDING_ROLE:
-            found.append(dict(row))
+            found.append(row)
         elif row['workspace'] not in known_workspaces or key not in seen:
             seen.add(key)
-            found.append(dict(row))
+            found.append(row)
     return found
 
 
@@ -608,7 +614,7 @@ def distributions() -> list[str]:
 
 def recent(limit: int = 20) -> list[dict]:
     with closing(_connect()) as conn:
-        return [dict(row) for row in conn.execute(f'SELECT {_LISTED} FROM runs ORDER BY started_at DESC LIMIT ?', (limit,))]
+        return fetch(conn, f'SELECT {_LISTED} FROM runs ORDER BY started_at DESC LIMIT ?', (limit,))
 
 
 def remember_pass_over(workspace: str, task: str, role: str, reason: str, since: float, *,

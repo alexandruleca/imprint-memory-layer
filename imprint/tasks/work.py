@@ -6,6 +6,7 @@ import json
 import re
 import time
 
+from ..sqlite_rows import fetch
 from . import actors, sessions
 from .actors import _who
 from .platforms import matches
@@ -220,8 +221,7 @@ def _dispatched_claims(conn) -> dict[str, str]:
     was started for, its first claim: the Dispatcher's own claims
     (``dispatch:<run>``) and every claim that took one of them over with
     its token."""
-    rows = conn.execute("SELECT id, task, session, data FROM events WHERE kind = 'claimed' ORDER BY hlc, id").fetchall() \
-        if conn else []
+    rows = fetch(conn, "SELECT id, task, session, data FROM events WHERE kind = 'claimed' ORDER BY hlc, id") if conn else []
     tokens, sessions = {}, {}
     for row in rows:
         data = json.loads(row['data'])

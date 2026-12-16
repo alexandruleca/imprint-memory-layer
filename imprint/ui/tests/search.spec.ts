@@ -122,7 +122,8 @@ test('disconnection is visible and can be retried', async ({ page }) => {
   let online = false;
   await page.route('**/api/ping', route => route.fulfill({ status: online ? 200 : 503, json: {} }));
   await page.goto('/search/');
-  await expect(page.getByText('Local service is unavailable.', { exact: false })).toBeVisible();
+  // Three checks missed in a row, 5 s apart, count as an outage.
+  await expect(page.getByText('Local service is unavailable.', { exact: false })).toBeVisible({ timeout: 20_000 });
   online = true;
   await page.getByRole('button', { name: 'Retry connection' }).click();
   await expect(page.getByText('Local service is unavailable.', { exact: false })).toHaveCount(0);
