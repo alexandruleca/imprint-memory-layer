@@ -54,6 +54,23 @@ class TasksApiTests(unittest.TestCase):
         self.assertEqual(options['features'], [{'id': feature['id'], 'title': 'Checkout'}])
         self.assertEqual(board['autonomy'], 'ready')
 
+    def test_the_person_reads_and_changes_what_mend_settled(self):
+        from imprint.tasks import settlements
+        made = self.create()['id']
+        self.assertEqual(self.api.get('/api/tasks/decisions').json()['entries'], [])
+        tasks.block(made, 'The vendor answers', actor=tasks.agent('conversation:a', name='forge', client='codex'))
+        settlements.clear_block(made, why='They answered', run='r')
+        [entry] = self.api.get('/api/tasks/decisions').json()['entries']
+        self.assertEqual((entry['task'], entry['why'], entry['ways']), (made, 'They answered', ['undo', 'take']))
+        address = f"/api/tasks/{made}/decisions/{entry['id']}"
+        self.assertEqual(self.api.post(address, json={'how': 'erase'}).status_code, 400)
+        self.assertEqual(self.api.post(f'/api/tasks/{made}/decisions/none', json={'how': 'undo'}).status_code, 404)
+        changed = self.api.post(address, json={'how': 'undo'})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(changed.json()['task']['blocked']['reason'], 'The vendor answers')
+        [entry] = self.api.get('/api/tasks/decisions').json()['entries']
+        self.assertEqual((entry['changed']['how'], entry['ways']), ('undo', []))
+
     def test_mistakes_are_refused_with_the_reason(self):
         response = self.api.post('/api/tasks', json={'title': 'No project'})
         self.assertEqual(response.status_code, 400)
