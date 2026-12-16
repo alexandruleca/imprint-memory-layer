@@ -168,12 +168,15 @@ class DetectionTests(ClientsCase):
                     self.assertEqual(clients.connected(runners.OPENCODE, 'Ubuntu'), has, text)
                     read.assert_called_once_with('Ubuntu', '/home/me/.config/opencode/opencode.json')
 
-    def test_opencode_shows_why_it_cannot_run_where_there_is_no_sandbox(self):
-        for platform, said in (('win32', 'inside WSL'), ('darwin', 'macOS')):
-            with patch.object(sandbox.sys, 'platform', platform):
-                found = clients.detect(runners.OPENCODE)
-            self.assertFalse(found['available'])
-            self.assertIn(said, found['reason'])
+    def test_unverified_clients_are_unavailable_before_client_lookup(self):
+        for platform, said in (('win32', 'inside WSL'), ('darwin', 'Seatbelt')):
+            for runner in (runners.OPENCODE, runners.GROK):
+                with self.subTest(platform=platform, client=runner.client), \
+                        patch.object(sandbox.sys, 'platform', platform), patch.object(clients, 'lookup') as lookup:
+                    found = clients.detect(runner)
+                    self.assertFalse(found['available'])
+                    self.assertIn(said, found['reason'])
+                    lookup.assert_not_called()
 
     def test_unticked_clients_are_not_allowed_and_the_default_follows(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_EXCLUDED_CLIENTS': 'claude-code'}):

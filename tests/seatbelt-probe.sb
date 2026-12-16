@@ -1,0 +1,25 @@
+; T-g6hp6. Disposable write probe only. No client uses this profile.
+(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+    (subpath (param "WORK"))
+    (subpath (param "TEMP"))
+    (subpath (param "OWN"))
+    (subpath (param "OBJECTS"))
+    (subpath (param "TASK"))
+    (subpath (param "LOG"))
+    (literal (param "PACK"))
+    (literal "/dev/null"))
+(deny file-write*
+    (literal (param "LINK"))
+    (literal (param "BACK"))
+    (literal (param "COMMON"))
+    (literal (param "CONFIG")))
+(deny file-read*
+    (subpath (param "KEYS"))
+    (subpath (param "DATA"))
+    (subpath (param "DOCKER"))
+    (literal "/private/var/run/docker.sock")
+    (literal "/var/run/docker.sock"))
+(deny network-outbound (remote unix-socket))

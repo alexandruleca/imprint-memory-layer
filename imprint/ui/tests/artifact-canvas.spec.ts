@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
 import { fit, readBoard, runningIn, screenAt, zoomed } from '../src/lib/canvas-board';
 import { base, mockUi } from './ui-fixtures';
@@ -6,6 +8,7 @@ import { base, mockUi } from './ui-fixtures';
 // zoomed by mouse, trackpad, touch and keyboard; one screen alone at its real size; each screen an agent's page in a
 // sandboxed frame of its own, which runs only while it is near the view.
 
+const BRIDGE = readFileSync(join(__dirname, '..', '..', 'artifacts', 'canvas.js'), 'utf8');
 const ORIGIN = 'http://127.0.0.1:8421/tok';
 const CSP = `default-src 'none'; script-src ${ORIGIN}/ 'unsafe-inline' 'unsafe-eval'; style-src ${ORIGIN}/ 'unsafe-inline'; connect-src ${ORIGIN}/; `
   + 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox';
@@ -24,7 +27,7 @@ const BOARD = {
 const WIDE = { screens: Array.from({ length: 40 }, (_, i) => screen(`s${i}`, `Screen ${i}`, 'All', (i % 8) * 1000, Math.floor(i / 8) * 1000)) };
 
 const html = (id: string) => `<!DOCTYPE html><html><head><title>${id}</title><style>body{margin:0;background:#fdf6ec;font:24px sans-serif}</style></head>
-<body><h1>${id}</h1><button>Count</button><input><p id="ran">no script</p><script>
+<body><h1>${id}</h1><button>Count</button><input><div id="next"><span>Next step</span></div><p id="ran">no script</p><script>
 document.getElementById('ran').textContent = 'script ran';
 ${id === 'time' ? "document.querySelector('input').focus(); document.getElementById('ran').textContent = 'took the focus';" : ''}
 var n = 0; document.querySelector('button').onclick = function () { this.textContent = 'Count ' + (++n); };
@@ -48,7 +51,8 @@ async function open(page: Page, board: object = BOARD, versions: Record<string, 
   await page.route(/\/versions\/\w+\/files\/board\.json/, route => route.fulfill({
     contentType: 'text/plain', body: JSON.stringify(boards[route.request().url().match(/versions\/(\w+)\//)![1]]) }));
   await page.route(`${ORIGIN}/**`, route => route.fulfill({
-    contentType: 'text/html', headers: { 'content-security-policy': CSP }, body: html(route.request().url().match(/views\/(\w+)\.html/)![1]) }));
+    contentType: 'text/html', headers: { 'content-security-policy': CSP }, body: html(route.request().url().match(/views\/(\w+)\.html/)![1])
+      .replace('</body>', (route.request().url().includes('?prototype') ? '<script>' + BRIDGE + '</script>' : '') + '</body>') }));
   await page.goto('/artifacts/?id=A-canvs' + (all.length > 1 ? '&v=c1' : ''));
 }
 
@@ -368,4 +372,71 @@ test.describe('by touch', () => {
     // The screen's left edge is on the phone: nothing beside it pushed it away.
     expect((await alone(page, 'Pick a time').boundingBox())!.x).toBeLessThan(12);
   });
+});
+
+const FLOW = { start: 'time', screens: [
+  { ...BOARD.screens[0], links: [{ selector: '#next', to: 'done' }] },
+  { ...BOARD.screens[1], links: [{ selector: '#next', to: 'home' }, { selector: '#removed', to: 'done' }] },
+  ...BOARD.screens.slice(2),
+] };
+
+for (const [size, viewport] of Object.entries(SIZES)) {
+  test('Play follows a three-screen flow on ' + size, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await open(page, FLOW);
+    await expect(page.locator('[data-links] > path')).toHaveCount(3);
+    await page.getByText('1 broken link').click();
+    await expect(page.getByText('Pick a time · #removed → done')).toBeVisible();
+    await expect(page.locator('[data-links] > path[stroke-dasharray]')).toHaveCount(1);
+    await page.getByText('1 broken link').click();
+    await page.getByRole('button', { name: 'Link arrows' }).click();
+    await expect(page.locator('[data-links]')).toHaveCount(0);
+    const play = page.getByRole('button', { name: 'Play', exact: true });
+    const player = page.getByRole('region', { name: 'Prototype' });
+    const frame = player.locator('iframe').contentFrame();
+    await play.click();
+    await expect(frame.locator('h1')).toHaveText('time');
+    const box = (await player.locator('iframe').boundingBox())!;
+    expect([box.width, box.height]).toEqual([390, 844]);
+    await frame.getByText('Count', { exact: true }).click();
+    await expect(frame.getByText('Count 1')).toBeVisible();
+    await frame.getByText('Next step').click();
+    await expect(frame.locator('h1')).toHaveText('home');
+    await expect(frame.locator('#next')).toHaveAttribute('tabindex', '0');
+    await frame.locator('#next').press('Enter');
+    await expect(frame.locator('h1')).toHaveText('done');
+    await player.getByRole('button', { name: 'Back' }).click();
+    await expect(frame.locator('h1')).toHaveText('home');
+    await player.getByRole('button', { name: 'Restart' }).click();
+    await expect(frame.locator('h1')).toHaveText('time');
+    await expect(player.getByRole('button', { name: 'Back' })).toBeDisabled();
+    await frame.locator('input').press('Escape');
+    await expect(boardOf(page)).toBeVisible();
+    await list(page).getByRole('button', { name: 'Booked' }).click();
+    await play.click();
+    await expect(frame.locator('h1')).toHaveText('done');
+    await player.getByRole('button', { name: 'Exit prototype' }).press('Escape');
+    await expect(boardOf(page)).toBeFocused();
+  });
+}
+
+test('only the active sandbox can follow one of its declared links', async ({ page }) => {
+  await open(page, FLOW);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  const player = page.getByRole('region', { name: 'Prototype' });
+  const active = player.locator('iframe').contentFrame();
+  await expect(active.locator('#next')).toHaveAttribute('tabindex', '0');
+  await placed(page, 'time').locator('iframe').contentFrame().locator('body').evaluate(() =>
+    parent.postMessage({ type: 'imprint:canvas:open', to: 'home' }, '*'));
+  await active.locator('body').evaluate(() => {
+    for (const to of ['https://outside.invalid/', 'gone', 'tonight']) parent.postMessage({ type: 'imprint:canvas:open', to }, '*');
+  });
+  await active.getByText('Count', { exact: true }).click();
+  await expect(active.getByText('Count 1')).toBeVisible();
+  await expect(active.locator('h1')).toHaveText('time');
+  await active.locator('#next').press('Space');
+  await expect(active.locator('h1')).toHaveText('home');
+  for (const file of ['../page.html', '//outside.invalid/page.html', 'https://outside.invalid/page.html']) {
+    expect(readBoard(JSON.stringify({ screens: [{ ...BOARD.screens[0], file }] }))).toBeNull();
+  }
 });

@@ -129,8 +129,15 @@ def policy(own: str, ancestors: tuple[str, ...], sandbox: str = SANDBOX, *, boar
         f"worker-src {own} blob:",
         f"connect-src {own}",
     )
-    return '; '.join(("default-src 'none'", *loads, "form-action 'none'", "base-uri 'none'", f'frame-ancestors {frames}',
-                      f'sandbox {sandbox}'))
+    # One directive a line: cmd/relay_share_test.go reads the page's policy here for the share worker's.
+    return '; '.join((
+        "default-src 'none'",
+        *loads,
+        "form-action 'none'",
+        "base-uri 'none'",
+        f'frame-ancestors {frames}',
+        f'sandbox {sandbox}',
+    ))
 
 
 async def _send(send, status: int, body: bytes, headers: list[tuple[str, str]]) -> None:
@@ -212,6 +219,10 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None,
                 sandbox = DEMO_SANDBOX
     entry = file_path == found['entry']
     opened = media == 'text/html' and (dest is None or dest in NAVIGATIONS)
+    if opened and not entry and found['kind'] == canvas.KIND and 'prototype' in asked:
+        if _pin['canvas'] is None:
+            _pin['canvas'] = Path(__file__).with_name('canvas.js').read_bytes()
+        data = _before_body(data, b'<script data-imprint-canvas>' + _pin['canvas'] + b'</script>')
     if opened and entry and found['kind'] == D.KIND:
         data = with_deck_script(data)  # before the pin tool, which draws the shown slide's pins
     if opened and presented:
@@ -242,7 +253,7 @@ def deck_script() -> bytes:
     return _pin['deck']
 
 
-_pin: dict = {'script': None, 'present': None, 'deck': None}
+_pin: dict = {'script': None, 'present': None, 'deck': None, 'canvas': None}
 
 # rrweb's recorder, pinned (ADR 0418): @rrweb/record 2.4.0's
 # dist/record.umd.min.cjs, unchanged, from the npm tarball whose integrity is
