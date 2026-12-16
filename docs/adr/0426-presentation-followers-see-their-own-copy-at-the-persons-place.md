@@ -6,7 +6,7 @@ description: A visitor following a Presentation sees their own live copy of the 
 - Status: Amended
 - Date: 2026-12-13
 - Amends: [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) — what a following visitor sees: their own copy kept at the person's place by default, the scaled replica only in the Exact view
-- Amended by: [ADR 0471](0471-a-deck-presentation-names-the-slide-in-each-chapter.md) — following the current slide in a deck
+- Amended by: [ADR 0473](0473-a-deck-presentation-names-the-slide-in-each-chapter.md) — following the current slide in a deck
 - Related: [ADR 0425](0425-presentation-visitors-share-their-pointers-and-pings-through-the-persons-device.md) (presence, content-anchored spots, the pin tool on every page), [ADR 0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) (Demos), [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) (the pin protocol's spots)
 
 ## Context

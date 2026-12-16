@@ -1,5 +1,5 @@
 ---
-title: ADR 0471 — A deck Presentation names the slide in each Chapter
+title: ADR 0473 — A deck Presentation names the slide in each Chapter
 description: A Chapter carries the current deck slide's stable id so visitors can follow it and a saved Demo can offer the same moments by title.
 ---
 
