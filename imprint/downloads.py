@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def expected_digest(project: str, version: str, asset: str) -> str:
-    manifest = json.loads((Path(__file__).resolve().parents[1] / 'requirements' / 'runtime-manifest.json').read_text())
+    manifest = json.loads((Path(__file__).resolve().parents[1] / 'requirements' / 'runtime-manifest.json').read_text(encoding='utf-8'))
     entry = manifest.get(project, {})
     if entry.get('version') != version or asset not in entry.get('assets', {}):
         raise ValueError(f'No pinned checksum for {project} {version} {asset}; update the runtime manifest or provide a managed binary')

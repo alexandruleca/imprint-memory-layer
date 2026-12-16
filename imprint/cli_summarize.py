@@ -18,6 +18,8 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Iterable
+from itertools import islice
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -52,15 +54,27 @@ _CODEX_USER_TYPES = {"user_message"}
 _CODEX_ASSISTANT_TYPES = {"agent_message", "agent_reasoning"}
 
 
-def _detect_format(first_line: str) -> str:
-    """Inspect the first JSONL record and guess the transcript format.
+# Claude Code starts a transcript with records of its own (the session's
+# owner, its mode, queued prompts), so the first message may come later.
+_FORMAT_LINES = 200
+
+
+def _detect_format(lines: Iterable[str]) -> str:
+    """The transcript format its first records show, as ``_format_of`` reads them."""
+    return next((fmt for line in islice(lines, _FORMAT_LINES) if (fmt := _format_of(line)) != "unknown"), "unknown")
+
+
+def _format_of(line: str) -> str:
+    """Inspect one JSONL record and guess the transcript format.
 
     Returns 'claude', 'codex', or 'unknown'. The extractor below handles both
     known formats explicitly; 'unknown' falls through to best-effort parsing.
     """
     try:
-        obj = json.loads(first_line)
+        obj = json.loads(line)
     except (json.JSONDecodeError, ValueError):
+        return "unknown"
+    if not isinstance(obj, dict):
         return "unknown"
     t = obj.get("type")
     # Claude Code: {"type": "user"|"assistant", "message": {"content": [...]}}
@@ -88,9 +102,8 @@ def _extract_transcript_text(path: Path, max_tokens: int) -> str:
     entries: list[str] = []
     if not path.exists():
         return ""
-    with path.open() as fp:
-        first_line = fp.readline()
-        fmt = _detect_format(first_line)
+    with path.open(encoding='utf-8') as fp:
+        fmt = _detect_format(fp)
         fp.seek(0)
         if fmt != "claude":
             print(f"istaryo cli_summarize: transcript format detected as '{fmt}'", file=sys.stderr)
@@ -98,6 +111,8 @@ def _extract_transcript_text(path: Path, max_tokens: int) -> str:
             try:
                 rec = json.loads(line)
             except json.JSONDecodeError:
+                continue
+            if not isinstance(rec, dict):
                 continue
 
             if fmt == "codex":

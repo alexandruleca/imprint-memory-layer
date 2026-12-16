@@ -359,7 +359,7 @@ def load_trusted_devices() -> dict[str, dict]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding='utf-8'))
     except (json.JSONDecodeError, OSError):
         return {}
     if not isinstance(data, list):
@@ -825,7 +825,7 @@ def process_import_buffer(
 
     from .source_snapshots import Importer
     snapshot_import = Importer(workspace)
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -967,7 +967,7 @@ def pending_download(path: Path) -> PendingDownload | None:
     """Describe a completed, unstored download, or None if there is none."""
     try:
         stat = path.stat()
-        with open(path) as f:
+        with open(path, encoding='utf-8') as f:
             first = json.loads(f.readline())
             meta = json.loads(f.readline()) if first.get("kind") == "buffer" else first
         if meta.get("kind") != "meta":
@@ -1287,7 +1287,7 @@ async def serve_session(
                     fd, tmp_path = _temp_buffer()
                     try:
                         try:
-                            with os.fdopen(fd, "w") as out:
+                            with os.fdopen(fd, "w", encoding="utf-8") as out:
                                 async for event in _receive_stream(channel, out, "receive", cancel):
                                     yield event
                         except RuntimeError as e:
@@ -1491,7 +1491,7 @@ async def receive_session(
                 # download only if storing it fails.
                 fd, path = _temp_buffer()
                 try:
-                    with os.fdopen(fd, "w") as out:
+                    with os.fdopen(fd, "w", encoding="utf-8") as out:
                         out.write(json.dumps({"kind": "buffer", "workspace": workspace}) + "\n")
                         async for event in _receive_stream(channel, out, "pull", cancel):
                             yield event

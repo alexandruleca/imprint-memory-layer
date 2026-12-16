@@ -97,7 +97,7 @@ def _stopped_file() -> Path:
 
 def _recorded_pid() -> int | None:
     try:
-        return int(_pid_file().read_text().strip())
+        return int(_pid_file().read_text(encoding='utf-8').strip())
     except (OSError, ValueError):
         return None
 
@@ -107,7 +107,7 @@ def _is_ours(pid: int) -> bool:
     process when its start was recorded, else (a daemon an earlier release
     started) a process whose program is Qdrant."""
     try:
-        identity = _started_file().read_text().strip()
+        identity = _started_file().read_text(encoding='utf-8').strip()
     except OSError:
         identity = ""
     if identity:
@@ -147,7 +147,7 @@ def _program_name(pid: int) -> str | None:
         finally:
             kernel.CloseHandle(handle)
     try:
-        out = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+        out = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     text = out.stdout.strip()
@@ -625,10 +625,10 @@ def _spawn(binary: Path) -> subprocess.Popen:
     finally:
         log_fp.close()  # the daemon holds its own copy
     _stopped_file().unlink(missing_ok=True)
-    _pid_file().write_text(str(proc.pid))
+    _pid_file().write_text(str(proc.pid), encoding='utf-8')
     identity = processes.started(proc.pid)
     if identity:
-        _started_file().write_text(identity)
+        _started_file().write_text(identity, encoding='utf-8')
     else:
         _started_file().unlink(missing_ok=True)
     return proc

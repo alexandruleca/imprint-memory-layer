@@ -814,7 +814,7 @@ class ConfigFileError(ValueError):
 def _load_config() -> dict:
     p = _config_path()
     try:
-        text = p.read_text()
+        text = p.read_text(encoding='utf-8')
     except FileNotFoundError:
         return {}
     except OSError as e:

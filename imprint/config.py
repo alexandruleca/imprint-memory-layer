@@ -156,7 +156,7 @@ def _read_workspace_config() -> dict:
     wf = _workspace_file()
     if wf.exists():
         try:
-            return json.loads(wf.read_text())
+            return json.loads(wf.read_text(encoding='utf-8'))
         except (json.JSONDecodeError, OSError):
             pass
     return {"active": "default", "known": ["default"]}

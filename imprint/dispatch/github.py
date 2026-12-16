@@ -128,7 +128,7 @@ def _stops() -> list[dict]:
 def _run(args: tuple[str, ...], body: str | None, timeout: float) -> str:
     options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
     try:
-        done = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=timeout, check=False,
+        done = subprocess.run(['gh', *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout, check=False,
                               input=body, **({} if body is not None else {'stdin': subprocess.DEVNULL}), **options)
     except (OSError, subprocess.SubprocessError) as error:
         raise GitHubError(f'gh could not run: {error}') from None

@@ -26,7 +26,7 @@ def current():
     path = directory / 'device_id.txt'  # Shared with existing Go/Python sync identity.
     for _ in range(200):
         try:
-            identity = path.read_text().strip()
+            identity = path.read_text(encoding='utf-8').strip()
         except FileNotFoundError:
             identity = ''
         if len(identity) >= 8:
@@ -38,7 +38,7 @@ def current():
         except FileExistsError:
             time.sleep(.01)
             continue
-        with os.fdopen(fd, 'w') as stream:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             stream.write(secrets.token_hex(4) + '\n')
             stream.flush()
             os.fsync(stream.fileno())

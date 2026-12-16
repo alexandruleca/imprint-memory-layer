@@ -195,7 +195,7 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
     if codex.exists():
         try:
             import tomllib
-            entry = tomllib.loads(codex.read_text()).get('mcp_servers', {}).get('imprint')
+            entry = tomllib.loads(codex.read_text(encoding='utf-8')).get('mcp_servers', {}).get('imprint')
             check('integration:codex', bool(entry and entry.get('enabled', True)), 'Registered' if entry else 'Not registered', 'Run istaryo setup codex, then reload the client and trust its hooks.')
         except (ValueError, OSError) as error:
             check('integration:codex', False, f'Invalid config: {type(error).__name__}', 'Repair the config syntax before running setup. Existing content was not changed.')
