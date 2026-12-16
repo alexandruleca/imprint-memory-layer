@@ -8,7 +8,7 @@ from imprint.dispatch import feature_ci, feature_review, guards, loop, status, s
 from test_dispatch_deploy import DeployCase, _git
 
 
-class CombinedReviewTests(DeployCase):
+class CombinedCase(DeployCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'true'}))
@@ -40,6 +40,8 @@ class CombinedReviewTests(DeployCase):
             self.settle()
         return store.get(run['id'])
 
+
+class CombinedReviewTests(CombinedCase):
     def test_one_review_of_the_latest_base_without_ci_then_a_new_commit_needs_its_own(self):
         head = self.merged()
         self.assertEqual(self.entry()['landing'], 'review')
@@ -135,7 +137,7 @@ class CombinedReviewTests(DeployCase):
             self.settle()
         self.assertEqual(store.get(run['id'])['outcome'], 'passed')
         self.assertEqual(tasks.handoff(self.task)['commit'], before)
-        self.assertIsNone(self.dispatcher.dispatch())
+        self.assertFalse(loop.reviews('default'))
         _git(self.other, 'fetch', 'origin', self.branch)
         _git(self.other, 'checkout', '--detach', 'FETCH_HEAD')
         _git(self.other, 'commit', '--allow-empty', '-m', 'Another change')

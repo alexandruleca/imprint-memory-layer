@@ -732,7 +732,7 @@ class Dispatcher:
 
     def land(self) -> dict | None:
         """Land one Task in a workspace with Land on, returning its run record."""
-        from . import base_ci, deploy
+        from . import base_ci, deploy, feature_queue
         ci_deferred: set[tuple[str, str, str]] = set()
         workspaces = list(store.workspaces_with('land'))
         for workspace in workspaces:
@@ -757,6 +757,11 @@ class Dispatcher:
                         feature_review.refresh(workspace, only=state['feature'])
                     return run
             feature_review.refresh(workspace)
+            if not self._stopping.is_set():
+                run = feature_queue.land(workspace, pr_only=pr_only, deferred=ci_deferred,
+                                         start_landing=lambda state, plan: self._start_landing(state, workspace, plan))
+                if run:
+                    return run
         return None
 
     def _start_landing(self, state: dict, workspace: str, plan: dict) -> dict | None:

@@ -88,7 +88,7 @@ A [trial merge](dispatcher/landing.md#conflicts-between-features) can add `branc
 Each entry names the project, the other Feature, the conflicting files and the Tasks known to have changed them.
 Warnings leave eligibility and Blockers unchanged.
 A sibling can start once its Blocker is there, while Tasks outside the Feature wait for the project base.
-Automatic landing of the whole Feature is still pending.
+With direct landing enabled, [Land publishes the complete Feature](dispatcher/landing.md#landing-a-complete-feature) after combined review and CI.
 Leave the setting off or opt out before starting to continue landing per Task.
 The person opts a Feature out, or pauses its landing, with `istaryo tasks branches FEATURE opt-out|pause|resume` (refused inside a Dispatched session).
 

@@ -74,6 +74,20 @@ class DeployCase(LoopCase):
         _git(self.other, 'push', '-q', 'origin', 'dev')
         return _out('-C', str(self.other), 'rev-parse', 'HEAD')
 
+    def adr_base(self, records: dict, current: list[int]) -> str:
+        """The base keeps ADRs as this repository does: records and their index."""
+        files = {'docs/adr/README.md': adr_index(records, current)}
+        for number, (slug, title) in records.items():
+            files[f'docs/adr/{adr_name(number, slug)}'] = adr_record(number, title)
+        _git(self.other, 'pull', '-q', '--ff-only')
+        for name, text in files.items():
+            (self.other / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.other / name).write_text(text, encoding='utf-8', newline='\n')
+        _git(self.other, 'add', '-A')
+        _git(self.other, 'commit', '-q', '-m', 'Record decisions elsewhere')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        return _out('-C', str(self.other), 'rev-parse', 'HEAD')
+
     def decline_pushes_to_dev(self):
         """The remote refuses pushes to dev for a reason deploy cannot retry, and stays readable:
         dev is checked out in one of its worktrees, and no push updates a checked-out branch
@@ -244,20 +258,6 @@ class DeployTests(DeployCase):
         message = _out('--git-dir', str(self.bare), 'log', '-1', '--format=%an <%ae>%n%B', head)
         self.assertEqual(message, f"Alex Example <alex@example.test>\nMerge {handoff['branch']} ({self.task})")
         self.assertIn('merged into origin/dev', self.notes('deployed')[0])
-
-    def adr_base(self, records: dict, current: list[int]) -> str:
-        """The base keeps ADRs as this repository does: records and their index."""
-        files = {'docs/adr/README.md': adr_index(records, current)}
-        for number, (slug, title) in records.items():
-            files[f'docs/adr/{adr_name(number, slug)}'] = adr_record(number, title)
-        _git(self.other, 'pull', '-q', '--ff-only')
-        for name, text in files.items():
-            (self.other / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.other / name).write_text(text, encoding='utf-8', newline='\n')
-        _git(self.other, 'add', '-A')
-        _git(self.other, 'commit', '-q', '-m', 'Record decisions elsewhere')
-        _git(self.other, 'push', '-q', 'origin', 'dev')
-        return _out('-C', str(self.other), 'rev-parse', 'HEAD')
 
     def test_a_record_whose_number_the_base_took_meanwhile_is_renumbered_and_lands(self):
         """Two Tasks take ADR 0002 from the same base; the index conflicts and the numbers collide.

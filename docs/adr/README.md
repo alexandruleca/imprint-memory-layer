@@ -288,6 +288,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0453](0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md) **A Feature's Tasks land on its own branch before the Feature lands whole.** When `dispatch.feature_branches` is on, each new Feature gets a Feature branch (Board `branches` state per repository); Land never merges those Tasks onto the project base alone; Features already started keep per-Task landing; the person opts out or pauses through `istaryo tasks branches`.
 - [ADR 0464](0464-one-trial-merge-warns-both-features.md) **One trial merge warns both Features.** The Board shares a result per pair of published branches and skips unchanged tips. Conflicts stay advisory.
 - [ADR 0465](0465-review-and-ci-must-pass-on-the-same-feature-commit.md) **Review and CI must pass on the same Feature commit.** Land queues only the reviewed revision with full CI or an explicit absence of CI.
+- [ADR 0467](0467-features-land-one-at-a-time-on-the-tested-tree.md) **Features land one at a time on the tested tree.** Each merge includes the latest base and preserves the files checked on the Feature branch.
 - [ADR 0390](0390-the-person-can-repoint-a-ported-task-to-the-project-base.md) **The person can re-point a ported Task to the project base.** A verified system checkpoint lets review and landing follow the new base and published tip.
 - [ADR 0259](0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md) **Work a Dispatched session creates is dispatched for one generation.** A Task a Dispatched session creates or takes out of Backlog while working the person's Task (Generation 1) is dispatched; what a follow-up's runs make or move (Generation 2) waits until the person moves or edits it. Amended by [ADR 0375](0375-a-dispatched-runs-board-writes-use-its-dispatch-session.md) (Board writes under IMPRINT_DISPATCH_RUN attribute Generation to dispatch:<run> without rewriting the caller).
 - [ADR 0380](0380-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md) **A failed fetch starts work from the tip Imprint last fetched.** Each fetched base tip is recorded in the Dispatcher's store; a failed fetch falls back to it, never to the repository's remote-tracking ref, and without one nothing starts from a guess.
@@ -1007,6 +1008,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0464](0464-one-trial-merge-warns-both-features.md) | 2026-12-16 | Accepted | One trial merge warns both Features |
 | [0465](0465-review-and-ci-must-pass-on-the-same-feature-commit.md) | 2026-12-16 | Accepted | Review and CI must pass on the same Feature commit |
 | [0466](0466-a-process-frees-the-embedding-model-when-it-stops-embedding.md) | 2026-12-16 | Accepted | A process frees the embedding model when it stops embedding |
+| [0467](0467-features-land-one-at-a-time-on-the-tested-tree.md) | 2026-12-16 | Accepted | Features land one at a time on the tested tree |
 
 ## How to write and maintain ADRs
 
