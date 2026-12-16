@@ -5,6 +5,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('electronAPI', {
   isElectron: true,
   platform:   process.platform,
+  // A page may hold itself open (beforeunload): this shell asks Stay or Leave.
+  // An older one, running until the app is reopened, could then not even quit.
+  asksBeforeLeaving: true,
   requestMicrophoneAccess: () => ipcRenderer.invoke('voice-microphone-access'),
   openMicrophoneSettings: () => ipcRenderer.invoke('voice-microphone-settings'),
   close:      () => ipcRenderer.send('win-close'),
