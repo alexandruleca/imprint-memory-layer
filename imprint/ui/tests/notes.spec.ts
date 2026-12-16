@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import { NOTES, NotesApi, openNotes, stored } from './notes-fixtures';
 
 test.use({ locale: 'en-GB', timezoneId: 'Europe/Bucharest' });
@@ -13,6 +13,10 @@ const bar = (page: Page) => page.getByRole('group', { name: 'This note' });
 const settle = async (page: Page) => { await page.clock.runFor(1000); await expect(saved(page)).toBeVisible(); };
 /** Whether closing or reloading the page now asks the person first. */
 const asks = (page: Page) => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+/** The page in the desktop app, whose preload script says what the app can do. */
+const desktop = (page: Page, can = {}) => page.addInitScript(can => Object.assign(window, {
+  electronAPI: { isElectron: true, platform: 'win32', close() {}, quit() {}, minimize() {}, maximize() {}, ...can },
+}), can);
 /** Holds the answers for `path` back; the result lets them go. */
 const hold = (api: NotesApi, path: RegExp) => {
   let go = () => {};
@@ -186,7 +190,7 @@ test.describe('writing', () => {
   test('words of a note that was left are still asked about, and saved, on another page', async ({ page }) => {
     const api = new NotesApi();
     // The desktop app turns the page's wish to stay into a question of its own.
-    await page.addInitScript(() => Object.assign(window, { electronAPI: { isElectron: true, platform: 'win32', close() {}, quit() {}, minimize() {}, maximize() {} } }));
+    await desktop(page, { asksBeforeLeaving: true });
     await openNotes(page, api);
     api.fail = { method: 'PATCH', path: /tour/, with: 'down' };
     await text(page).fill('An hour of writing.');
@@ -200,6 +204,17 @@ test.describe('writing', () => {
     await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
     await expect.poll(() => api.get('tour').body).toBe('An hour of writing.');
     await expect.poll(() => asks(page)).toBe(false);
+  });
+
+  test('a desktop app from before the Notes page is not held open, which it could not even quit from', async ({ page }) => {
+    const api = new NotesApi();
+    await desktop(page);
+    await openNotes(page, api);
+    api.fail = { method: 'PATCH', path: /tour/, with: 'down' };
+    await text(page).fill('An hour of writing.');
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toBeVisible();
+    expect(await asks(page)).toBe(false);
   });
 
   test('a note opened again while leaving it was still saving is looked after as before', async ({ page }) => {
@@ -247,8 +262,89 @@ test.describe('writing', () => {
     await page.clock.runFor(1000);
     await expect(bar(page).getByRole('alert')).toBeVisible();
     await text(page).fill(body);
+    await expect(saved(page)).toBeVisible();
+    await expect(bar(page).getByRole('alert')).toHaveCount(0);
+
+    // Taken back while the refusal was still on its way.
+    const go = hold(api, /^\/tour/), refused = page.waitForResponse(answer => answer.status() === 400);
+    await text(page).fill('Too long, it says.');
+    await page.clock.runFor(1000);
+    await text(page).fill(body);
+    go();
+    await refused;
+    await expect(saved(page)).toBeVisible();
+    await expect(bar(page).getByRole('alert')).toHaveCount(0);
+    expect(await asks(page)).toBe(false);
+  });
+
+  test('a new note that could not be saved stays in the list, says why, and opens first when the person comes back', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(text(page)).toHaveValue(/band saw/);
+    api.fail = { method: 'POST', path: /^$/, with: 400, error: 'A note has at most 500,000 characters' };
+    await page.getByRole('button', { name: 'New note' }).click();
+    await text(page).fill('Far too long');
+    await page.clock.runFor(1000);
+    const why = bar(page).getByRole('alert');
+    await expect(why).toHaveText('Not saved. A note has at most 500,000 characters');
+    await row(page, /Van service/).click();
+    await expect(title(page)).toHaveValue('Van service in January');
+    await expect(row(page, /Far too long/)).toContainText('Not saved');
+    await row(page, /Far too long/).click();
+    await expect(text(page)).toHaveValue('Far too long');
+    await expect(why).toBeVisible();
+
+    await page.getByRole('link', { name: 'Search', exact: true }).first().click();
+    await expect(page).toHaveURL(/search/);
+    await page.getByRole('link', { name: 'Notes', exact: true }).first().click();
+    await expect(text(page)).toHaveValue('Far too long');
+    await expect(why).toBeVisible();
+    api.fail = null;
     await bar(page).getByRole('button', { name: 'Try again' }).click();
     await expect(saved(page)).toBeVisible();
+    await expect(row(page, /Far too long/)).toHaveCount(1);
+    await expect(row(page, /Far too long/)).not.toContainText('Not saved');
+  });
+
+  test('the note whose words are not saved opens first, not the one edited last', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await row(page, /Van service/).click();
+    api.fail = { method: 'PATCH', path: /service/, with: 400, error: 'A note has at most 500,000 characters' };
+    await text(page).fill('Far too long');
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toBeVisible();
+    await row(page, /Tour of the workshop/).click();
+    await expect(text(page)).toHaveValue(/band saw/);
+    await expect(row(page, /Van service/)).toContainText('Not saved');
+    await page.getByRole('link', { name: 'Search', exact: true }).first().click();
+    await expect(page).toHaveURL(/search/);
+    await page.getByRole('link', { name: 'Notes', exact: true }).first().click();
+    await expect(text(page)).toHaveValue('Far too long');
+    await expect(bar(page).getByRole('alert')).toHaveText('Not saved. A note has at most 500,000 characters');
+  });
+
+  test('a new note is not made again and again when the server stores it and then breaks', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(text(page)).toHaveValue(/band saw/);
+    const tries = () => api.calls.filter(call => call === 'POST ').length;
+    api.fail = { method: 'POST', path: /^$/, with: 500, error: 'The database is locked' };
+    await page.getByRole('button', { name: 'New note' }).click();
+    await text(page).fill('Once is enough.');
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toHaveText('Not saved. The database is locked');
+    await page.clock.runFor(30_000);
+    expect(tries()).toBe(1);
+
+    // Without any answer it was hardly stored: that is tried again.
+    api.fail = { method: 'POST', path: /^$/, with: 'down' };
+    await bar(page).getByRole('button', { name: 'Try again' }).click();
+    await expect(bar(page).getByRole('alert')).toHaveText('Not saved. Istaryo could not be reached.');
+    api.fail = null;
+    await page.clock.runFor(6000);
+    await expect(saved(page)).toBeVisible();
+    expect(api.notes.filter(note => note.body === 'Once is enough.')).toHaveLength(1);
   });
 
   test('the caret stays at its word when another window’s text arrives', async ({ page }) => {
@@ -416,6 +512,53 @@ test.describe('projects', () => {
     expect(api.saves.at(-1)).toEqual({ title: '', body: 'Cover ideas', project: 'bookworm' });
   });
 
+  test('words written while a project is picked keep those another window wrote meanwhile', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(text(page)).toHaveValue(/band saw/);
+    const go = hold(api, /^\/tour/);
+    await page.getByRole('combobox', { name: 'Project', exact: true }).click();
+    await page.getByRole('option', { name: 'atlas' }).click();
+    await expect.poll(() => api.calls.at(-1)).toBe('PATCH /tour');
+    api.change('tour', { body: 'Written on the laptop.' });
+    await text(page).fill('Written here.');
+    go();
+    await expect(page.getByRole('combobox', { name: 'Project', exact: true })).toHaveText('atlas');
+    await settle(page);
+    expect(api.get('tour')).toMatchObject({ body: 'Written here.', project: 'atlas' });
+    expect(api.get('tour').versions[0]).toMatchObject({ body: 'Written on the laptop.', reason: 'elsewhere' });
+    await expect(page.getByText('This note was also changed in another window or on another device.')).toBeVisible();
+  });
+
+  test('the page’s own words are not taken for another window’s when a project is picked while they are saved', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(text(page)).toHaveValue(/band saw/);
+    // The server stores the save, then answers the pick, and only then the save.
+    let store = () => {}, answer = () => {};
+    const stored = new Promise<void>(resolve => { store = resolve; }), answered = new Promise<void>(resolve => { answer = resolve; });
+    await page.route('**/api/notes/tour**', async route => {
+      const { revision, project } = route.request().postDataJSON() ?? {};
+      if (project) await stored;
+      if (!revision) return api.answer(route);
+      return api.answer({ request: () => route.request(), fulfill: async (options: object) => { await answered; await route.fulfill(options); } } as Route);
+    });
+    const picker = page.getByRole('combobox', { name: 'Project', exact: true });
+    await picker.click();
+    await page.getByRole('option', { name: 'atlas' }).click();
+    await text(page).fill('First words.');
+    await page.clock.runFor(1000);
+    await expect.poll(() => api.get('tour').body).toBe('First words.');
+    await text(page).fill('First words, and more.');
+    store();
+    await expect(picker).toHaveText('atlas');
+    answer();
+    await settle(page);
+    expect(api.get('tour').body).toBe('First words, and more.');
+    expect(api.get('tour').versions.map(version => version.reason)).toEqual(['tidied', 'edited']);
+    await expect(page.getByText('also changed in another window')).toHaveCount(0);
+  });
+
   test('the list is searched and narrowed to a project', async ({ page }) => {
     const api = new NotesApi();
     await openNotes(page, api);
@@ -553,6 +696,32 @@ test.describe('versions and the Trash', () => {
     await page.getByRole('button', { name: 'Restore', exact: true }).click();
     await expect(text(page)).toHaveValue('Wait, I need this.');
     await expect.poll(() => api.get('tour')).toMatchObject({ body: 'Wait, I need this.', trashed_at: null });
+  });
+
+  test('restoring a note keeps what another window wrote in it before the Trash', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await expect(text(page)).toHaveValue(/band saw/);
+    api.change('tour', { body: 'Written on the laptop.' });
+    api.change('tour', { trashed_at: 1_797_000_000 });
+    await text(page).fill('Written here.');
+    await page.clock.runFor(1000);
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    await expect.poll(() => api.get('tour')).toMatchObject({ body: 'Written here.', trashed_at: null });
+    expect(api.get('tour').versions[0]).toMatchObject({ body: 'Written on the laptop.', reason: 'elsewhere' });
+    await expect(page.getByText('This note was also changed in another window or on another device.')).toBeVisible();
+  });
+
+  test('a note already deleted for good somewhere else can be deleted here too', async ({ page }) => {
+    const api = new NotesApi();
+    await openNotes(page, api);
+    await page.getByRole('button', { name: /^Trash 1/ }).click();
+    await expect(page.getByRole('button', { name: 'Delete now' })).toBeVisible();
+    api.notes = api.notes.filter(note => note.id !== 'old');
+    await page.getByRole('button', { name: 'Delete now' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByText('Choose a note to read or restore it.')).toBeVisible();
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
   });
 });
 

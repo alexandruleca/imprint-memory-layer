@@ -14,6 +14,7 @@
  *   the newer words; where both changed, the person's are saved over the
  *   others, which stay as a version (`clash`). Nothing is asked and nothing lost.
  * - A save that fails is tried again by itself, unless the server refused the words.
+ *   `unsavedDrafts` lists the Notes that wait, so the page can always lead back to them.
  */
 import {
   ApiError, changedSinceShown, createNote, decideNoteMove, getNote, getNoteVersions, pickNoteProject, removeNote, restoreNote,
@@ -118,9 +119,12 @@ export class NoteDraft {
   private changed() {
     this.view = this.look();
     this.listeners.forEach((listener) => listener());
+    lookForUnsaved();
   }
   private look(): DraftView {
-    const { key, id, note, title, body, saving, error, clash, busy, stopping, tidied, gone, unsaved, blank } = this;
+    const { key, id, note, title, body, saving, clash, busy, stopping, tidied, gone, unsaved, blank } = this;
+    // Words taken back need no saving: whatever was wrong with them is nothing to tell.
+    const error = unsaved || !(note || this.made) ? this.error : "";
     return {
       key, id, note, title, body, saving, error, clash, busy, stopping, tidied, gone, unsaved, blank,
       heading: headingOf(title, body), project: note?.project ?? (this.picked || NOTES_PROJECT), trashed: !!note?.trashed_at,
@@ -132,11 +136,13 @@ export class NoteDraft {
   get blank() { return !this.id && !this.title.trim() && !this.body.trim(); }
   /** Nothing would be lost, or stop, if the page forgot it. */
   get settled() { return !this.unsaved && !this.running && !this.busy; }
+  /** A save of these words failed. */
+  get failed() { return !!this.error && this.unsaved && !this.blank; }
   /** A last request, sent on as the page goes away, could not save these words: it failed
    * before, it is too long for that, or another one is still on its way. */
   get atRisk() {
-    return this.unsaved && !this.blank && (!!this.error || new Blob([JSON.stringify([this.title, this.body])]).size > SENT_ON - 200
-      || (!!this.sent && FIELDS.some((field) => this.sent?.[field] !== this[field])));
+    return this.failed || (this.unsaved && !this.blank && (new Blob([JSON.stringify([this.title, this.body])]).size > SENT_ON - 200
+      || (!!this.sent && FIELDS.some((field) => this.sent?.[field] !== this[field]))));
   }
 
   // ── Reading ─────────────────────────────────────────────────
@@ -150,6 +156,14 @@ export class NoteDraft {
     }
     this.note = answer;
     this.id = answer.id;
+  }
+
+  /** Take in an answer while words may wait here. Where they will replace another window's, those are kept as a version. */
+  private meet(answer: Note) {
+    const { note, sent } = this;
+    if (note && FIELDS.some((field) => this[field] !== this.saved[field]
+      && ![note[field], this[field], sent?.[field]].includes(answer[field]))) this.keep = this.clash = true;
+    this.take(answer);
   }
 
   /** Read the Note again: a title or a move the local model made, or another window's words. */
@@ -192,6 +206,7 @@ export class NoteDraft {
   // ── Writing ─────────────────────────────────────────────────
 
   write(words: Partial<Words>) {
+    if (!this.unsaved) this.error = "";
     Object.assign(this, words);
     if (words.body !== undefined) this.tidied = false;
     if (this.unsaved) {
@@ -266,10 +281,7 @@ export class NoteDraft {
     const { note } = this;
     if (note && changedSinceShown(cause)) {
       try {
-        const now = await getNote(this.workspace, note.id);
-        const both = FIELDS.some((field) => this[field] !== this.saved[field] && now[field] !== note[field] && now[field] !== this[field]);
-        if (both) this.keep = this.clash = true;
-        this.take(now);
+        this.meet(await getNote(this.workspace, note.id));
         return true;
       } catch (again) {
         cause = again;
@@ -285,7 +297,8 @@ export class NoteDraft {
       return true;
     }
     if (note && code(cause) === "trashed") this.note = { ...note, trashed_at: note.trashed_at ?? Date.now() / 1000 };
-    if (!(cause instanceof ApiError) || cause.status >= 500) this.schedule(RETRY_MS);
+    // A new Note may be stored although the server answered with a fault: sent again and again, it would be made each time.
+    if (!(cause instanceof ApiError) || (cause.status >= 500 && note)) this.schedule(RETRY_MS);
     return this.refused(said(cause));
   }
 
@@ -300,7 +313,7 @@ export class NoteDraft {
   private async act(work: (note: Note) => Promise<Note>) {
     if (!(await this.save())) throw new Error(this.error);
     if (!this.note) return;
-    this.take(await work(this.note));
+    this.meet(await work(this.note));
     this.changed();
   }
 
@@ -329,7 +342,7 @@ export class NoteDraft {
   /** Out of the Trash; then what could not be saved while it was there is. */
   async restore() {
     if (!this.note) return;
-    this.take(await restoreNote(this.workspace, this.note.id));
+    this.meet(await restoreNote(this.workspace, this.note.id));
     await this.save();
     this.changed();
   }
@@ -338,8 +351,10 @@ export class NoteDraft {
     try {
       if (this.note) await removeNote(this.workspace, this.note.id);
     } catch (cause) {
-      this.removing = false;
-      throw cause;
+      if (code(cause) !== "missing") { // Else it is gone already.
+        this.removing = false;
+        throw cause;
+      }
     }
     clearTimeout(this.timer);
     this.saved = { title: this.title, body: this.body };
@@ -436,6 +451,21 @@ const code = (cause: unknown) => (cause instanceof ApiError ? cause.body.code : 
 const drafts = new Map<string, NoteDraft>();
 let made = 0;
 
+const watchers = new Set<() => void>();
+let failed: readonly NoteDraft[] = [];
+/** The Notes of this tab whose words could not be saved: another array only when they are others. */
+export const unsavedDrafts = () => failed;
+export const watchUnsaved = (watcher: () => void) => {
+  watchers.add(watcher);
+  return () => { watchers.delete(watcher); };
+};
+function lookForUnsaved() {
+  const now = [...drafts.values()].filter((draft) => draft.failed);
+  if (now.length === failed.length && now.every((draft, at) => draft === failed[at])) return;
+  failed = now;
+  watchers.forEach((watcher) => watcher());
+}
+
 /** A new Note, made on the server by its first word. */
 export function newDraft(workspace: string): NoteDraft {
   const draft = new NoteDraft(workspace, `new-${++made}`, null);
@@ -476,7 +506,9 @@ export function guardDrafts(): void {
   const away = () => save(true);
   // A phone may end the page once it is out of sight, without another word.
   const hidden = () => { if (document.visibilityState === "hidden") save(false); };
+  // A desktop shell from before this page asks nothing: it would only stay, and could not even quit.
   const ask = (event: BeforeUnloadEvent) => {
+    if (window.electronAPI && !window.electronAPI.asksBeforeLeaving) return;
     if ([...drafts.values()].some((draft) => draft.atRisk)) event.preventDefault();
   };
   window.addEventListener("pagehide", away);

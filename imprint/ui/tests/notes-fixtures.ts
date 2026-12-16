@@ -80,6 +80,7 @@ export class NotesApi {
     const refuse = (status: number, error: string, code?: string) => route.fulfill({ status, json: { error, code } });
     this.calls.push(`${method} ${path}`);
     if (request.headers()['x-imprint-dashboard'] !== 'test-dashboard-secret') return refuse(403, "Only the person's dashboard may do this");
+    if (path && this.hold?.path.test(path)) await this.hold.until;
     if (this.fail && this.fail.method === method && this.fail.path.test(path)) {
       return this.fail.with === 'down' ? route.abort('connectionrefused') : refuse(this.fail.with, this.fail.error ?? 'It broke');
     }
@@ -104,7 +105,6 @@ export class NotesApi {
     const [, id, ...rest] = path.split('/'), action = rest.join('/');
     const note = this.get(id);
     if (!note) return refuse(404, 'This note does not exist', 'missing');
-    if (this.hold?.path.test(path)) await this.hold.until;
     if (method === 'GET' && !action) return ok(this.whole(note));
     if (action === 'versions') return ok({ versions: note.versions.map(v => ({ ...v, heading: this.heading(v.title, v.body), kept_at: v.edited_at })), kept: 10 });
     if (method === 'DELETE') {

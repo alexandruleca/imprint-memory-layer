@@ -10,10 +10,11 @@ import { NotesList } from "@/components/notes/list";
 import { NOTE_TEXT, OPEN_ROW, attempt, focusNote, focusOn, isWide } from "@/components/notes/shared";
 import { useNow } from "@/components/timestamp";
 import { canActForPerson, getNotes, PERSON_ACTING_CLOSED, restoreNote, type NoteList, type NoteView } from "@/lib/api";
-import { guardDrafts, leaveDraft, newDraft, openDraft, type NoteDraft } from "@/lib/note-draft";
+import { guardDrafts, leaveDraft, newDraft, openDraft, unsavedDrafts, watchUnsaved, type NoteDraft } from "@/lib/note-draft";
 import { useActiveWorkspace, useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 
+const NONE: readonly NoteDraft[] = [];
 /** Rows read at first, and more with each "Show more". */
 const ROWS = 50;
 
@@ -55,18 +56,20 @@ function Notes({ workspace }: { workspace: string }) {
   // A narrow window shows the list or the note, one at a time.
   const [onNote, setOnNote] = useState(!!wanted);
   const firstUse = view === "active" && !!current && !current.trashed && !Object.keys(current.projects).length;
+  const unsaved = useSyncExternalStore(watchUnsaved, unsavedDrafts, () => NONE).filter((note) => note.workspace === workspace);
   const { refresh } = list;
 
   /** Put another note on the page; the one that was open is saved and named. */
   const show = (next: NoteDraft | null) => {
+    if (next) next.open = true;
     if (next === draft) return;
     if (draft) void leaveDraft(draft).then(refresh);
     setDraft(next);
     setAddress(next?.id ?? null);
   };
   // For effects that only start something: they must not run again when these change.
-  const latest = useRef({ show, draft, workspace });
-  useEffect(() => { latest.current = { show, draft, workspace }; });
+  const latest = useRef({ show, draft, workspace, unsaved });
+  useEffect(() => { latest.current = { show, draft, workspace, unsaved }; });
 
   useEffect(() => {
     guardDrafts();
@@ -79,13 +82,20 @@ function Notes({ workspace }: { workspace: string }) {
     const { show, draft, workspace } = latest.current;
     if (wanted && wanted !== draft?.id) show(openDraft(workspace, wanted));
   }, [wanted]);
-  // Nothing chosen yet: the last edited note beside the list, or a first one to write.
+  // Nothing chosen yet: a note whose words are not saved, else the last edited one beside the list, or a first one to write.
   useEffect(() => {
-    const { show, draft, workspace } = latest.current;
+    const { show, draft, workspace, unsaved } = latest.current;
     if (!current || draft) return;
-    if (firstUse) show(newDraft(workspace));
+    if (view === "active" && unsaved.length && (firstUse || isWide())) show(unsaved[0]);
+    else if (firstUse) show(newDraft(workspace));
     else if (current.notes.length && isWide()) show(openDraft(workspace, current.notes[0].id));
-  }, [current, firstUse]);
+  }, [current, firstUse, view]);
+  // Words that waited are saved: the list can have their note now.
+  const waiting = useRef(0);
+  useEffect(() => {
+    if (unsaved.length < waiting.current) void refresh();
+    waiting.current = unsaved.length;
+  }, [unsaved.length, refresh]);
 
   // Once the open note is saved, named, moved or trashed, the list and the address follow.
   useEffect(() => {
@@ -106,9 +116,8 @@ function Notes({ workspace }: { workspace: string }) {
     });
   }, [draft, refresh]);
 
-  const open = (id: string, byKey: boolean) => {
-    const next = id ? openDraft(workspace, id) : draft;
-    if (!next) return;
+  const open = (note: string | NoteDraft, byKey: boolean) => {
+    const next = typeof note === "string" ? openDraft(workspace, note) : note;
     show(next);
     setOnNote(true);
     // With the keyboard, Enter goes on to the note once it is read; a click leaves the list as it is.
@@ -154,7 +163,7 @@ function Notes({ workspace }: { workspace: string }) {
   return (
     <div className="flex h-full min-h-0">
       <div className={cn("w-full shrink-0 border-r border-border lg:block lg:w-72 xl:w-80", onNote && "hidden")}>
-        <NotesList view={view} list={current} failed={list.error?.message} draft={draft} query={query} project={project} firstUse={firstUse} now={now}
+        <NotesList view={view} list={current} failed={list.error?.message} draft={draft} unsaved={unsaved} query={query} project={project} firstUse={firstUse} now={now}
           onQuery={(value) => { setQuery(value); setRows(ROWS); }} onProject={(value) => { setProject(value); setRows(ROWS); }}
           onView={turnTo} onOpen={open} onNew={create} onMore={() => setRows(rows + ROWS)} onRetry={() => void refresh()} />
       </div>

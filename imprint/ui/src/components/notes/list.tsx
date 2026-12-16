@@ -21,6 +21,8 @@ function Row({ heading, active = false, meta, onOpen }: { heading: string; activ
   );
 }
 
+const NotSaved = () => <span className="text-destructive">Not saved</span>;
+
 /** The open note's row says what is in its fields, before it is saved and the list read again.
  * Until the note is read, it says what the list does. */
 function OpenRow({ draft, row, now, onOpen }: { draft: NoteDraft; row?: NoteRow; now: Date; onOpen: (byKey: boolean) => void }) {
@@ -28,7 +30,7 @@ function OpenRow({ draft, row, now, onOpen }: { draft: NoteDraft; row?: NoteRow;
   const at = row?.edited_at ?? note.note?.edited_at;
   const { heading, project, move } = note.note || !row ? { ...note, move: note.note?.move ?? null } : row;
   return (
-    <Row heading={heading} active onOpen={onOpen} meta={note.blank ? "Nothing written yet" : row?.trashed_at ? `${timeLeft(row.removed_at, now)} left`
+    <Row heading={heading} active onOpen={onOpen} meta={note.blank ? "Nothing written yet" : note.unsaved && note.error ? <NotSaved /> : row?.trashed_at ? `${timeLeft(row.removed_at, now)} left`
       : at === undefined ? "Saving…" : <RowMeta at={at} project={project} move={move} now={now} />} />
   );
 }
@@ -43,7 +45,7 @@ function RowMeta({ at, project, move, now }: { at: number; project: string; move
   );
 }
 
-export function NotesList({ view, list, failed, draft, query, project, firstUse, now, onQuery, onProject, onView, onOpen, onNew, onMore, onRetry }: {
+export function NotesList({ view, list, failed, draft, unsaved, query, project, firstUse, now, onQuery, onProject, onView, onOpen, onNew, onMore, onRetry }: {
   view: NoteView;
   /** What was read last; undefined until the first answer. */
   list: NoteList | undefined;
@@ -51,6 +53,8 @@ export function NotesList({ view, list, failed, draft, query, project, firstUse,
   failed: string | undefined;
   /** The open note. */
   draft: NoteDraft | null;
+  /** The notes whose words could not be saved. */
+  unsaved: readonly NoteDraft[];
   query: string;
   project: string;
   /** No note was ever written here: there is nothing to look through. */
@@ -59,7 +63,7 @@ export function NotesList({ view, list, failed, draft, query, project, firstUse,
   onQuery: (query: string) => void;
   onProject: (project: string) => void;
   onView: (view: NoteView) => void;
-  onOpen: (id: string, byKey: boolean) => void;
+  onOpen: (note: string | NoteDraft, byKey: boolean) => void;
   onNew: () => void;
   onMore: () => void;
   onRetry: () => void;
@@ -71,7 +75,7 @@ export function NotesList({ view, list, failed, draft, query, project, firstUse,
   const made = !trash && draft?.made && !query && !project && !rows.some((row) => row.id === draft.id) ? draft : null;
   const item = (row: NoteRow, meta: React.ReactNode) => (draft && row.id === draft.id
     ? <OpenRow key={row.id} draft={draft} row={row} now={now} onOpen={(byKey) => onOpen(row.id, byKey)} />
-    : <Row key={row.id} heading={row.heading} meta={meta} onOpen={(byKey) => onOpen(row.id, byKey)} />);
+    : <Row key={row.id} heading={row.heading} meta={unsaved.some((note) => note.id === row.id) ? <NotSaved /> : meta} onOpen={(byKey) => onOpen(row.id, byKey)} />);
   const heading = "flex items-baseline gap-2 text-lg font-semibold tracking-tight";
   const count = "text-sm font-normal text-muted-foreground tabular-nums";
 
@@ -122,7 +126,11 @@ export function NotesList({ view, list, failed, draft, query, project, firstUse,
             {["w-4/5", "w-3/5", "w-11/12", "w-2/3"].map((width) => <div key={width} className="space-y-2"><Skeleton className={cn("h-4", width)} /><Skeleton className="h-3 w-24" /></div>)}
           </div>
         )}
-        {made && <OpenRow draft={made} now={now} onOpen={(byKey) => onOpen(made.id ?? "", byKey)} />}
+        {made && <OpenRow draft={made} now={now} onOpen={(byKey) => onOpen(made, byKey)} />}
+        {/* Not in the list as it was read, such as a new one: only this row leads back to their words. */}
+        {!trash && unsaved.filter((note) => note !== draft && !rows.some((row) => row.id === note.id)).map((note) => (
+          <Row key={note.key} heading={note.snapshot().heading} meta={<NotSaved />} onOpen={(byKey) => onOpen(note, byKey)} />
+        ))}
         {trash
           ? rows.map((row) => item(row, `${timeLeft(row.removed_at, now)} left`))
           : groupByTime(rows, (row) => row.edited_at * 1000, { now }).map((group) => (

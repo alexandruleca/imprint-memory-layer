@@ -11,6 +11,8 @@ declare global {
     electronAPI?: {
       isElectron: boolean;
       platform: string;
+      /** It asks "Leave without saving?" for a page that holds itself open; a shell without this only stays. */
+      asksBeforeLeaving?: boolean;
       requestMicrophoneAccess?: () => Promise<{ status: string }>;
       openMicrophoneSettings?: () => Promise<boolean>;
       close: () => void;
