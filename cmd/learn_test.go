@@ -25,15 +25,19 @@ func TestLearnStoresCoverLocalProfilesAndRegisteredWSLProfiles(t *testing.T) {
 	t.Setenv("COPILOT_HOME", filepath.Join(project, "copilot home"))
 	// OpenCode's sessions are in its XDG data directory.
 	t.Setenv("XDG_DATA_HOME", filepath.Join(project, "xdg data"))
+	t.Setenv("GROK_HOME", filepath.Join(project, "grok home"))
 	profile := wslProfile{Distribution: "Ubuntu", Home: "/home/test", ClaudeHome: "/home/test/.config/claude",
 		ClaudeRegistry: "/home/test/.config/claude/.claude.json", CodexHome: "/home/test/codex", CursorHome: "/home/test/.cursor",
-		ClineHome: "/home/test/.cline", CopilotHome: "/home/test/.copilot"}
+		ClineHome: "/home/test/.cline", CopilotHome: "/home/test/.copilot",
+		GrokHome: "/home/test/.grok", OpenCodeHome: "/home/test/.config/opencode", OpenCodeData: "/home/test/.local/share/opencode"}
 	records := []wslRegistration{
 		{Profile: profile, Target: "claude-code"},
 		{Profile: profile, Target: "codex"},
 		{Profile: profile, Target: "cursor"},
 		{Profile: profile, Target: "cline"},
 		{Profile: profile, Target: "copilot"},
+		{Profile: profile, Target: "opencode"},
+		{Profile: profile, Target: "grok"},
 		{Profile: profile, Target: "codex"}, // the same store reachable twice
 		{Profile: wslProfile{Distribution: "Debian", Home: "/home/other", ClaudeHome: "/home/other/.claude"}, User: "other", Target: "claude-code"},
 		{Profile: wslProfile{Distribution: "Stopped", Home: "/home/test", CodexHome: "/home/test/.codex"}, Target: "codex"},
@@ -61,10 +65,11 @@ func TestLearnStoresCoverLocalProfilesAndRegisteredWSLProfiles(t *testing.T) {
 	want := []conversationStores{
 		{label: "this computer", stores: [][2]string{{"claude-code", claude}, {"cursor", filepath.Join(project, ".cursor")}, {"codex", codex},
 			{"copilot", filepath.Join(project, "copilot home")}, {"cline", filepath.Join(project, "cline data", "sessions")},
-			{"opencode", filepath.Join(project, "xdg data", "opencode")}}},
+			{"opencode", filepath.Join(project, "xdg data", "opencode")}, {"grok", filepath.Join(project, "grok home")}}},
 		{label: "WSL Ubuntu", distribution: "Ubuntu", home: "/home/test", mounts: "C:\\134\t/mnt/c\n",
 			stores: [][2]string{{"claude-code", "/home/test/.config/claude"}, {"codex", "/home/test/codex"}, {"cursor", "/home/test/.cursor"},
-				{"cline", "/home/test/.cline/data/sessions"}, {"copilot", "/home/test/.copilot"}}},
+				{"cline", "/home/test/.cline/data/sessions"}, {"copilot", "/home/test/.copilot"},
+				{"opencode", "/home/test/.local/share/opencode"}, {"grok", "/home/test/.grok"}}},
 		{label: "WSL Debian (other)", distribution: "Debian", user: "other", home: "/home/other", mounts: "C:\\134\t/mnt/c\n",
 			stores: [][2]string{{"claude-code", "/home/other/.claude"}}},
 	}

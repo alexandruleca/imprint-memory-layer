@@ -23,6 +23,7 @@ Each run gets a temp folder of its own on disk, `~/.imprint/tmp/<run id>`, made 
 The prompt names the folder, and the `imprint-dispatch` skill tells sessions to build throwaway copies under `$TMPDIR`.
 It also names the device and platform the session runs on; a worktree in a WSL distribution runs the session in Linux there ([ADR 0436](../adr/0436-agents-know-the-device-and-platform-they-run-on.md)).
 When the run ends, however it ends (done, failed, stopped, past its time limit, or never started), the Dispatcher removes the folder after ending what the client left running, read-only files such as Go's module cache included.
+Grok and OpenCode keep a run's conversation in that folder, so Istaryo takes it out first and learns it ([ADR 0478](../adr/0478-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md)).
 A folder its run's end could not remove, such as one still in use or one a crash left, Upkeep removes once that run is no longer under way; it removes only the folders of runs this device recorded, never another Istaryo data folder's.
 The Dispatcher starts no session while the disk holding the run temp folders, or `/tmp`, has less than `dispatch.min_free_percent` free (10% by default, `0` never holds), here or in a running WSL distribution its projects live in.
 The Board's strip and `istaryo tasks dispatch status` say which disk is short, in the same place as the daily limit; sessions already running go on.

@@ -1,6 +1,7 @@
 """Coding-client transcripts: Claude Code sessions, Codex rollouts, Cursor
-agent conversations, GitHub Copilot sessions, Cline sessions and OpenCode
-sessions (exported from OpenCode's database by ``opencode_sessions``).
+agent conversations, GitHub Copilot sessions, Cline sessions, and OpenCode and
+Grok sessions (exported from their databases by ``opencode_sessions`` and
+``grok_sessions``).
 
 Claude Code, Codex, Cursor and Copilot append one JSON record per line. Cline
 writes a session's messages as one JSON document beside the session's
@@ -129,7 +130,7 @@ def message(record):
     typed = None
     if _claude_injected(record):
         return None
-    if record.get('type') == 'opencode.message':  # OpenCode export (opencode_sessions)
+    if record.get('type') in ('opencode.message', 'grok.message'):  # exported (opencode_sessions, grok_sessions)
         role, content = record.get('role'), record.get('content')
     elif record.get('type') == 'response_item':  # Codex
         item = record.get('payload')
@@ -260,7 +261,8 @@ def session(path):
     """A transcript's session id where the client states it in full, else None.
 
     Codex states it in its session_meta record, which comes no later than its
-    first cwd, and an OpenCode export in its first record. Cline and Copilot name a session's folder after it, and Cline
+    first cwd, and an OpenCode export in its first record; a Grok export's file
+    is named by its UUID. Cline and Copilot name a session's folder after it, and Cline
     its messages file too. Claude Code and Cursor ids are random UUIDs their
     file names carry.
     """

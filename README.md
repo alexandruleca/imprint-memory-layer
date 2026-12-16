@@ -231,7 +231,7 @@ istaryo clients [--json]   # clients Istaryo connects to, and whether each is co
 istaryo connect [client]   # register the installed runtime with clients (MCP + hooks + rules); installs and starts nothing
 istaryo disconnect [client]  # unregister clients, incl. their recorded WSL profiles; stops nothing
 istaryo ingest <path>      # index project source files (directory or single file)
-istaryo learn              # index Claude Code, Codex, Cursor, Copilot, Cline + OpenCode conversations (incl. WSL profiles) + memory files
+istaryo learn              # index Claude Code, Codex, Cursor, Copilot, Cline, OpenCode + Grok conversations (incl. WSL profiles) + memory files
 istaryo learn --desktop    # also ingest Claude Desktop / ChatGPT Desktop export zips from Downloads
 istaryo ingest-url <url>   # fetch URL(s), extract content, and index (html/pdf/etc)
 istaryo refresh <dir>      # re-index only changed files (SHA256-based)

@@ -24,8 +24,8 @@ KEEP_SECONDS = 7 * 86400
 _REASON_CHARS = 300
 
 # Where each client keeps its conversations (``cli_conversations.store_transcripts``;
-# Grok's, in Cursor's format, only the Stop hook names).
-_PLACES = (("grok", r"/agent-host/projects/"), ("cline", r"\.messages\.json$"), ("codex", r"/rollout-[^/]*\.jsonl$"), ("cursor", r"/agent-transcripts/"),
+# Grok's hooks name a transcript in Cursor's format in its own home).
+_PLACES = (("grok", r"/agent-host/projects/|/daemon/run/[^/]+/projects/|/grok_sessions/"), ("cline", r"\.messages\.json$"), ("codex", r"/rollout-[^/]*\.jsonl$"), ("cursor", r"/agent-transcripts/"),
            ("copilot", r"/session-state/"), ("opencode", r"^opencode:|/opencode"), ("claude-code", r"/projects/"))
 
 
@@ -38,10 +38,12 @@ def client_of(transcript: str) -> str:
 def _same(transcript: str) -> str:
     """One spelling for a conversation the Stop hook and ``istaryo learn`` name
     differently: a WSL share's two names, a drive's letter, slashes, and an
-    OpenCode session against the transcript exported from it."""
+    OpenCode or Grok session against the transcript exported from it."""
     place = transcript.replace("\\", "/").casefold()
     if exported := re.search(r"/opencode_sessions/.*?([^/]+)\.jsonl$", place):
         return f"opencode:{exported[1]}"
+    if client_of(place) == "grok":
+        return f"grok:{place.rsplit('/', 1)[-1]}"
     return re.sub(r"^//wsl\$/", "//wsl.localhost/", place)
 
 

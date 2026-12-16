@@ -3,11 +3,12 @@ title: ADR 0446 — Grok is a client of its own, and acts once beside Claude Cod
 description: Istaryo registers in Grok's own files under its own client name, here and inside WSL; because Grok also reads Claude Code's and Cursor's files, the server is one entry by name, each hook event is answered once, and the rules are written for Grok only where Claude Code's do not reach it.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-16
 - Amends:
   - [ADR 0235](0235-cursor-cli-inside-wsl-gets-imprints-mcp-entry-and-rule.md) — where Cursor's rule is: `rules/imprint/imprint.mdc`, a folder Cursor reads and Grok does not, in WSL profiles and on every other system
   - [ADR 0236](0236-cursor-gets-imprints-hooks-wherever-it-runs-and-one-hook-answers-each-event.md) — its "One hook per event": Grok's payloads claim events as Cursor's do, and the read reminder is created once per session
+- Amended by: [ADR 0478](0478-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md) — its known gap: Grok's stored sessions are learned, and its card shows its steps
 - Related: [ADR 0026](0026-windows-installer-wsl-client-bridge.md) (the WSL bridge), [ADR 0214](0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md) (the short rules block), [ADR 0264](0264-cursors-imprint-entry-forwards-the-sessions-workspace-and-dispatcher-run.md) (session variables through an entry's `env`), [ADR 0440](0440-cursor-cli-is-told-from-other-programs-that-take-its-name.md) (Grok under Cursor CLI's names), [ADR 0447](0447-an-ended-opencode-session-reaches-the-learner-from-wsl-too.md) (OpenCode inside WSL)
 
 ## Context

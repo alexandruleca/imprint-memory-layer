@@ -89,23 +89,35 @@ export function ConversationPanel({ agent, now, remote, onChanged }: {
   const [earlier, setEarlier] = useState<{ start: number; more: boolean }>({ start: 0, more: false });
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const next = useRef<number | null>(null);
+  const conversation = useRef<string | undefined>(undefined);
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const fingerprint = remote?.fingerprint;
   const refusal = remote && (offline ? `${remote.name} is offline` : remote.refusal);
+  // A message goes to a session's Imprint server, which here serves other open conversations as well.
+  const notAddressed = agent.served_by
+    ? `${clientName(agent.client)} has one connection to Istaryo for every conversation in this folder, and more than one is open, so a message could reach another one.`
+    : undefined;
   const name = agent.name || clientName(agent.client);
 
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const add = (found: ConversationEntry[]) => setEntries((current) => merged(current, found));
+    const read = (at: { after?: number }) => fingerprint
+      ? getRemoteConversation(fingerprint, agent.id, at) : getConversation(agent.id, at);
     async function poll() {
       try {
-        const at = next.current === null ? {} : { after: next.current };
-        const part = fingerprint
-          ? await getRemoteConversation(fingerprint, agent.id, at)
-          : await getConversation(agent.id, at);
+        let part = await read(next.current === null ? {} : { after: next.current });
         if (!alive) return;
+        if (next.current !== null && part.conversation !== conversation.current) {
+          // The session went on with another conversation (Grok's /new): the panel starts over with it.
+          next.current = null;
+          setEntries([]);
+          part = await read({});
+          if (!alive) return;
+        }
+        conversation.current = part.conversation;
         if (next.current === null) setEarlier({ start: part.start, more: part.more_before });
         next.current = part.next;
         setTranscript(part.transcript);
@@ -143,6 +155,7 @@ export function ConversationPanel({ agent, now, remote, onChanged }: {
       const part = remote
         ? await getRemoteConversation(remote.fingerprint, agent.id, { before: earlier.start })
         : await getConversation(agent.id, { before: earlier.start });
+      if (part.conversation !== conversation.current) return; // the next poll starts over
       setEntries((current) => {
         const known = new Set(current.map((e) => e.id));
         return [...part.entries.filter((e) => !known.has(e.id)), ...current];
@@ -214,7 +227,7 @@ export function ConversationPanel({ agent, now, remote, onChanged }: {
               remote={fingerprint ? { fingerprint, agent: agent.id } : undefined} />)}
         </section>
       )}
-      <Composer agent={agent} name={name} fingerprint={fingerprint} refusal={refusal}
+      <Composer agent={agent} name={name} fingerprint={fingerprint} refusal={refusal ?? notAddressed}
         onSent={(message) => { pinned.current = true; setMessages((m) => [...m, message]); onChanged?.(); }} />
       {remote && agent.dispatched && !refusal && <StopDialog agent={agent} remote={remote} name={name}
         open={stopping} onOpenChange={setStopping} onChanged={() => onChanged?.()} />}
@@ -366,7 +379,7 @@ function Composer({ agent, name, fingerprint, refusal, onSent }: {
       <div className="flex items-center gap-2">
         <p className="text-[11px] text-muted-foreground">
           {refusal ?? (agent.hosted ? "It receives the message after its current turn. Ctrl+Enter sends."
-            : "It hears it on its next Istaryo call. Ctrl+Enter sends.")}
+            : "It hears it after its next tool call. Ctrl+Enter sends.")}
         </p>
         <Button type="submit" size="sm" className="ml-auto" disabled={!!refusal || busy || !text.trim()}>
           <Send aria-hidden /> Send

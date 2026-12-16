@@ -592,7 +592,7 @@ function Comments({ task, now, refs, onSend }: {
             </li>
           ))}
         </ol>
-      ) : <p className="text-sm text-muted-foreground">No comments yet. Agents read the ones addressed to them on their next Istaryo call.</p>}
+      ) : <p className="text-sm text-muted-foreground">No comments yet. Agents read the ones addressed to them after their next tool call.</p>}
       <form className="grid gap-2" onSubmit={async (e) => {
         e.preventDefault();
         const sent = await onSend(text, to.split(",").map((t) => t.trim()).filter(Boolean));

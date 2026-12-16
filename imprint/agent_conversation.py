@@ -17,6 +17,8 @@ Cursor CLI writes a step's text and tool calls once its tools have run, and
 no time but the ``<timestamp>`` before the person's words (ADR 0262). So a
 Cursor entry has no time, except a prompt's and, while the panel is open,
 that of a line read as new, timed by the file's last write (ADR 0276).
+Grok's and OpenCode's conversations are read from the files their databases
+are exported to, with every time and result (ADR 0478).
 """
 
 from __future__ import annotations
@@ -26,9 +28,10 @@ import os
 import re
 import time
 from datetime import datetime
+from functools import partial
 
 from . import transcripts
-from .live_transcripts import _cursor_tool, classify, prompt_time
+from .live_transcripts import EXPORTED, _cursor_tool, classify, exported_at, exported_tool, prompt_time
 from .redaction import redact
 
 TAIL_BYTES = 2 * 1024 * 1024   # the first read takes this much from the end
@@ -177,9 +180,34 @@ def _cursor(record: dict, at, offset: int) -> list[dict]:
     return found
 
 
+_ENDED_WELL = ('started', 'done', 'succeeded', 'ended')  # what Grok and OpenCode say of a turn that nothing cut short
+
+
+def _exported(client: str, record: dict, at, offset: int) -> list[dict]:
+    """A record of a Grok or OpenCode export: one block of a message, or a
+    turn's end where it was cut short."""
+    kind, role = str(record.get('type') or '').rpartition('.')[2], record.get('role')
+    if kind == 'turn' and record.get('status') not in _ENDED_WELL:
+        status = str(record.get('status'))
+        status = 'cancelled' if status == 'interrupted' else status
+        return [{'kind': 'turn', 'id': f'{offset}:t', 'status': status, 'error': status != 'cancelled', 'at': at}]
+    found = []
+    for n, block in enumerate(record.get('content') or [] if kind == 'message' else []):
+        if block.get('type') == 'text' and str(block.get('text') or '').strip():
+            shown = {'user': 'prompt', 'assistant': 'reply'}.get(role, 'context')
+            entry = {'kind': shown, 'id': f'{offset}:{n}', 'text': _text(block['text'], TOOL_CHARS if shown == 'context' else TEXT_CHARS), 'at': at}
+            found.append({**entry, 'origin': 'client'} if shown == 'context' else entry)
+        elif block.get('type') == 'tool_use' and block.get('id'):
+            found.append(_tool(block['id'], *exported_tool(client, block), at, offset))
+        elif block.get('type') == 'tool_result':
+            found.append({'kind': 'result', 'id': f"{offset}:{block.get('tool_use_id')}", 'call': block.get('tool_use_id'),
+                          'text': _text(_result(block.get('content')), TOOL_CHARS), 'error': bool(block.get('is_error')), 'at': at})
+    return found
+
+
 def read(path: str, client: str, *, after: int | None = None, before: int | None = None) -> dict:
     """Entries of the transcript at ``path`` (``client`` is ``claude``,
-    ``codex`` or ``cursor``): from byte ``after`` to the last complete line
+    ``codex``, ``cursor``, ``grok`` or ``opencode``): from byte ``after`` to the last complete line
     (the panel's poll), else the part that ends at ``before`` (earlier
     parts), else the end of the file. ``start`` and ``next`` are the byte
     offsets the entries span; ``more_before`` says whether earlier parts
@@ -206,7 +234,7 @@ def read(path: str, client: str, *, after: int | None = None, before: int | None
         cut = data.rfind(b'\n')
         data = data[:cut + 1] if cut >= 0 else b''  # A line still being written waits.
     entries, offset = [], start
-    fold = {'codex': _codex, 'cursor': _cursor}.get(client, _claude)
+    fold = {'codex': _codex, 'cursor': _cursor, **{name: partial(_exported, name) for name in EXPORTED}}.get(client, _claude)
     for line in data.split(b'\n'):
         if line.strip():
             try:
@@ -214,7 +242,7 @@ def read(path: str, client: str, *, after: int | None = None, before: int | None
             except ValueError:
                 record = None
             if isinstance(record, dict):
-                at = _at(record)
+                at = exported_at(record) if client in EXPORTED else _at(record)
                 entries.extend(fold(record, read_at if at is None else at, offset))
         offset += len(line) + 1
     return {'entries': entries, 'start': start, 'next': start + len(data), 'size': size, 'more_before': start > 0,

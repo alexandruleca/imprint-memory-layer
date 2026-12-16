@@ -170,7 +170,7 @@ istaryo disconnect [client]  # unregister clients (incl. their recorded WSL prof
 istaryo skills [list|show|add|found|adopt|enable|disable|remove|fork|reset|apply]  # skills and personas in every client; fork/reset a built-in (ADR 0213)
 istaryo tasks [board|list|show|create|move|comment|pickup|next|handoff|inbox|autonomy|dispatch|...]  # the workspace's Board; pickup: ADR 0266; dispatch roles|on|off|refine|feature|status|run|stop
 istaryo ingest <dir>       # index project source files
-istaryo learn              # index Claude Code, Codex, Cursor, Copilot, Cline + OpenCode conversations (incl. WSL profiles) + memory files
+istaryo learn              # index Claude Code, Codex, Cursor, Copilot, Cline, OpenCode + Grok conversations (incl. WSL profiles) + memory files
 istaryo learn --desktop    # also index Claude Desktop / ChatGPT Desktop export zips
 istaryo refresh <dir>      # re-index changed files only
 istaryo refresh-urls       # re-fetch stored URLs by ETag/Last-Modified

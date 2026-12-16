@@ -368,12 +368,17 @@ def frontier(feature: str, workspace: str | None = None, platform: tuple[str, st
 
 def _conversation(holder: dict | None) -> str | None:
     """The source a holder's conversation is learned under, when its session
-    is a client conversation: Claude Code and Cursor key it by the first
-    eight characters of its id, the other clients by the whole id."""
+    is a client conversation: Claude Code, Cursor and Grok key it by the
+    first eight characters of its id, the other clients by the whole id. A
+    Dispatched OpenCode session is named after the run's conversation."""
     conversation = sessions.conversation_id((holder or {}).get('session'))
     if not conversation:
         return None
-    short = (holder.get('client') or '').lower().startswith(('claude', 'cursor'))
+    client = (holder.get('client') or '').lower()
+    if client.startswith('opencode'):
+        from ..opencode_sessions import dispatched_id
+        return f'conversation/{dispatched_id(conversation)}'
+    short = client.startswith(('claude', 'cursor', 'grok'))
     return f'conversation/{conversation[:8] if short else conversation}'
 
 

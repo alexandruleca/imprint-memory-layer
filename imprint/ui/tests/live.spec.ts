@@ -712,7 +712,7 @@ test("a card shows the person's last messages and how far each got (ADR 0245)", 
   await expect(sent.getByRole('listitem')).toHaveCount(2);
   await expect(sent.getByRole('listitem').first()).toContainText('Told after its next tool call');
   await expect(sent.getByRole('listitem').first()).toContainText('also on T-aaaa1');
-  await expect(sent.getByRole('listitem').last()).toContainText('Waiting for its next Istaryo call');
+  await expect(sent.getByRole('listitem').last()).toContainText('Waiting for its next tool call');
 });
 
 test('an agent that needs your answer comes first and says what it asks (ADR 0246)', async ({ page }) => {
@@ -857,6 +857,48 @@ for (const [mode, width] of [['advanced', 1280], ['simple', 390]] as const) {
     expect(overflow).toBeLessThanOrEqual(1);
   });
 }
+
+// Grok's and OpenCode's sessions (ADR 0478): a terminal can go on with another
+// conversation, and OpenCode has one server for several at once.
+test('the conversation panel starts over when a Grok session goes on with another conversation', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, report([agent({ id: 'g1', name: 'forge', client: 'grok', client_version: '2.0.21', model: 'grok-code',
+    board_session: 'process:g1' })]));
+  let anew = false;
+  await page.route(/\/api\/agents\/g1\/conversation/, route => {
+    const after = new URL(route.request().url()).searchParams.get('after');
+    const text = anew ? 'Now the delivery page' : 'Fix the tax rounding';
+    return route.fulfill({ json: { client: 'grok', conversation: anew ? 'two' : 'one', start: 0, next: 400, size: 400, more_before: false, messages: [],
+      transcript: true, entries: after === null ? [{ kind: 'prompt', id: '0:p', at: now - 300, text }] : [] } });
+  });
+  await page.goto('/agents/#live');
+  await expect(page.locator('li[data-agent="g1"]')).toContainText('Grok');
+  await page.locator('li[data-agent="g1"]').getByRole('button', { name: 'Conversation' }).click();
+  const trail = page.getByRole('log', { name: 'Conversation with forge' });
+  await expect(trail.getByRole('article', { name: 'Prompt' })).toContainText('Fix the tax rounding');
+  anew = true;
+  await expect(trail.getByRole('article', { name: 'Prompt' })).toHaveText(/Now the delivery page/);
+  await expect(trail.getByText('Fix the tax rounding')).toHaveCount(0);
+});
+
+test('OpenCode conversations that share a server are read, not written to', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, report([agent({ id: 'o1~ses_two', name: null, client: 'opencode', client_version: '2.5.1', model: 'one',
+    board_session: 'process:o1~ses_two', served_by: 'o1' }), agent({ id: 'o1', name: 'smelter', client: 'opencode', served_by: 'o1' })]));
+  await page.route(/\/api\/agents\/o1~ses_two\/conversation/, route => route.fulfill({ json: { client: 'opencode', conversation: 'ses_two', start: 0,
+    next: 400, size: 400, more_before: false, messages: [], transcript: true, entries: [{ kind: 'prompt', id: '0:p', at: now - 300, text: 'Read the notes' }] } }));
+  await page.goto('/agents/#live');
+  await page.locator('li[data-agent="o1~ses_two"]').getByRole('button', { name: 'Conversation' }).click();
+  const panel = page.getByRole('dialog', { name: 'OpenCode' });
+  await expect(panel.getByRole('article', { name: 'Prompt' })).toContainText('Read the notes');
+  await expect(panel.getByLabel('Message to OpenCode')).toBeDisabled();
+  await expect(panel).toContainText('OpenCode has one connection to Istaryo for every conversation in this folder');
+  await page.keyboard.press('Escape');
+  await page.route(/\/api\/agents\/o1\/conversation/, route => route.fulfill({ json: { client: 'opencode', conversation: 'ses_one', start: 0,
+    next: 400, size: 400, more_before: false, messages: [], transcript: true, entries: [] } }));
+  await page.locator('li[data-agent="o1"]').getByRole('button', { name: 'Conversation' }).click();
+  await expect(page.getByRole('dialog', { name: 'smelter' }).getByLabel('Message to smelter')).toBeDisabled();
+});
 
 // Claude Code's permission prompts and questions, answered on the card (ADR 0249).
 const permission = { id: 'aaaa000011112222', tool: 'Bash', kind: 'permission', description: 'Run the tests', preview: 'npm test',

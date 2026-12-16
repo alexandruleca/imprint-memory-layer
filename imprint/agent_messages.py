@@ -47,20 +47,30 @@ HELD_NOTE = ("Claude Code has not taken it in: it may be holding it for your app
 
 def _running(board_session: str) -> dict | None:
     """The running session on this device that ``board_session`` names, if any."""
+    from . import live_stores
     for session in agent_activity.connected_sessions():
-        if session.get('board_session') == board_session or f"process:{session['id']}" == board_session:
+        if (session.get('board_session') == board_session or f"process:{session['id']}" == board_session
+                or board_session in live_stores.boards_of(session['id'])):
             return session
     return None
 
 
 def board_session_of(session_id: str, *, running: bool = True) -> str | None:
     """The Board's name for the session with this record id (as Live lists
-    it): only a session running on this device, unless ``running`` is False."""
+    it): only a session running on this device, unless ``running`` is False.
+    For Grok and OpenCode it is the conversation the session's card shows,
+    where they tell it (ADR 0475)."""
+    from . import live_stores
+    shown = live_stores.board_of(session_id)
     if running:
         for session in agent_activity.connected_sessions():
+            if shown and session['id'] == session_id.partition('~')[0]:
+                return shown
             if session['id'] == session_id:
                 return session.get('board_session') or f"process:{session['id']}"
         return None
+    if shown:
+        return shown
     if not agent_activity._db_path().exists():
         return None
     with agent_activity.connection() as conn:
