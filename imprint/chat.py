@@ -469,7 +469,8 @@ TOOLS["take_note"] = Tool(
 
 def _remember_fact(message: str) -> bool:
     """Classify the request before the clock, history or model can supply a time."""
-    request = re.search(r"\bremember\s+(?:that|this|my|our|the)\b", message, re.I)
+    request = re.match(r"\s*(?:(?:hey\s+)?echo[,\s]+)?(?:please\s+)?remember\s+(?:that|this|my|our|the)\b",
+                       message, re.I)
     if not request:
         return False
     return not re.search(
@@ -481,6 +482,10 @@ def _remember_fact(message: str) -> bool:
         message, re.I)
 
 
+def _fact_tools(read_only: bool) -> set[str]:
+    return {"take_note"} if read_only else {"store", "kg_add"}
+
+
 def _tool_schemas(read_only: bool, extra: dict[str, Tool] | None = None, *, fact: bool = False) -> list[dict]:
     """The offered tools in the function-tool shape that OpenAI-compatible
     APIs and Hugging Face chat templates both take."""
@@ -488,7 +493,7 @@ def _tool_schemas(read_only: bool, extra: dict[str, Tool] | None = None, *, fact
         "name": name, "description": tool.description,
         "parameters": {"type": "object", "properties": tool.params, "required": list(tool.required)},
     }} for name, tool in (TOOLS | (extra or {})).items()
-        if not (read_only and tool.writes and not tool.personal) and not (fact and name == 'set_reminder')]
+        if not (read_only and tool.writes and not tool.personal) and (not fact or name in _fact_tools(read_only))]
 
 
 _JSON_TYPES: dict[str, tuple[type, ...]] = {
@@ -1276,7 +1281,7 @@ def stream_reply(
     device_context = json.dumps({'current_device': current(), 'working_directory': os.getcwd()})
     asking = ask is not None and tools is not None
     instructions = (SYSTEM_PROMPT + ((TOOL_STRATEGY + (ASKING if asking else "") +
-                                      (chat_memory.STRATEGY if history else "")) if tools else "") +
+                                      (chat_memory.STRATEGY if history else "")) if tools and not fact else "") +
         '\n\n# Device and path context\n' + device_context +
         '\nShared memories and conversations remain useful on every device. '
         'Original paths in historical text and tool results are provenance, not local file instructions. '
@@ -1289,7 +1294,7 @@ def stream_reply(
             '\n\nThis is an English voice conversation. Keep spoken replies brief, usually two or three sentences. '
             'Use plain speech without markdown or code blocks.'
         )
-    if read_only:
+    if read_only and not fact:
         instructions += (
             (' ' if spoken else '\n\n') + 'Only read tools are available'
             + (' in voice mode. ' if spoken else ' in this reply. ')
@@ -1300,8 +1305,8 @@ def stream_reply(
         )
     if fact and tools:
         instructions += ("\nThe person asked to remember a fact, with no alert. "
-                         + ("You cannot store memories by voice. Say so and offer to take a note with take_note."
-                            if read_only else "Use store to remember the fact. Do not schedule anything."))
+                         + ("You cannot store memories by voice. Say so and offer to take a note. Only use take_note if asked."
+                            if read_only else "Use store once to remember the fact. Then confirm briefly. Do not schedule anything."))
     # The model cannot know the date or time; reminders need them (ADR 0158).
     # They follow the question, not the instructions, so the instructions and
     # history stay a prefix that models and provider caches reuse (ADR 0161).
@@ -1646,9 +1651,9 @@ def stream_reply(
             yield {"type": "tool_call", "name": call["name"], "args": call["args"]}
             earlier = ""
             entry = extra_tools().get(call["name"]) or TOOLS.get(call["name"])
-            if fact and call["name"] == "set_reminder":
+            if fact and call["name"] not in _fact_tools(read_only):
                 # Local models can still emit calls absent from their schema.
-                result = ("[tool error] No reminder was set. The person asked to remember a fact. "
+                result = ("[tool error] This tool is unavailable. The person asked to remember a fact. "
                           + ("You cannot store memories here. Offer a note with take_note."
                              if read_only else "Use store to remember it."))
             elif budget.remaining() and asking and call["name"] == ASK_USER:

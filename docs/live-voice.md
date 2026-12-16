@@ -34,6 +34,18 @@ rejects any other write call, and directs writes to the dashboard. Voice may wri
   Voice cannot change or delete a Note, its own included
   ([ADR 0443](adr/0443-echo-may-take-a-new-note-by-voice-and-nothing-more.md)).
 
+A direct request like “Remember that our API uses JSON Web Tokens” with no time or alert cue gives Chat only memory tools and voice only the option of a Note.
+Voice may take a Note or explain that it cannot save memories and offer a Note.
+Echo checks the original English request and refuses other calls even if the model invents a time ([ADR 0482](adr/0482-remembering-a-fact-does-not-schedule-an-alert.md)).
+A request like “Remember to call Dan at 3pm” can still set a reminder.
+
+To repeat the local trial from the checkout with the local Chat and test dependencies installed, run `python scripts/trial-echo-remember.py /path/to/Qwen3.5-4B-Q4_K_M.gguf`.
+The script runs the Chat and read-only voice text paths on CPU with fresh temporary storage, in-memory vectors and stub embeddings.
+Check that the first three runs store the database decision and the next three take or offer a Note about the API.
+None should set a time.
+The last two should set reminders for Dan at 9 tomorrow and the next 3pm respectively.
+This trial bypasses speech recognition and synthesis.
+
 A question voice schedules stays read-only when it fires: its reply is written in
 a new chat, with the same read tools and the same two exceptions.
 The small-model prompt has no write interface at all, so that route can neither set a reminder nor take a note.
