@@ -79,8 +79,10 @@ This setting is off by default.
 Features that already had a started Task when the setting was turned on keep landing each Task on the project base.
 A manual start counts even if you moved the Task back to Ready.
 The first start records the default for all repositories, including ones added later.
-The first confirmed Work run creates the [shared branch](dispatcher/worktrees.md#feature-branches) from the remote project base.
-The Dispatcher records that branch as the Task's base so older devices read the correct target.
+The first confirmed Work run creates the [shared branch](dispatcher/worktrees.md#feature-branches) from the remote project base unless a [manual worker](dispatcher/worktrees.md#manual-work-on-a-feature) has already created it.
+The Board records that branch as the Task's base so older devices read the correct target.
+The claim, `tasks(action="get")` and Handoff name the branch the Task starts from and lands on.
+The Handoff also gives the Task’s own work branch and commit for a takeover.
 You can move a Task with existing Git work into a branched Feature or repository only if its recorded base matches that Feature branch.
 After approval, [Land merges each Task into that branch](dispatcher/landing.md#tasks-on-a-feature-branch).
 The Board and CLI show **on the Feature branch** until the Feature lands.
@@ -88,7 +90,8 @@ A [trial merge](dispatcher/landing.md#conflicts-between-features) can add `branc
 Each entry names the project, the other Feature, the conflicting files and the Tasks known to have changed them.
 Warnings leave eligibility and Blockers unchanged.
 A sibling can start once its Blocker is there, while Tasks outside the Feature wait for the project base.
-With direct landing enabled, [Land publishes the complete Feature](dispatcher/landing.md#landing-a-complete-feature) after combined review and CI.
+With direct landing enabled, [Land publishes one complete Feature at a time](dispatcher/landing.md#landing-a-complete-feature) after [combined review and CI](dispatcher/landing.md#combined-review-and-ci).
+A paused Feature can take in base updates while other Features move ahead in the queue.
 Leave the setting off or opt out before starting to continue landing per Task.
 The person opts a Feature out, or pauses its landing, with `istaryo tasks branches FEATURE opt-out|pause|resume` (refused inside a Dispatched session).
 

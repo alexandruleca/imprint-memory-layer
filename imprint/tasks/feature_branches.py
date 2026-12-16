@@ -292,6 +292,31 @@ def ensure_mode(feature: str, project: str, *, workspace: str | None = None) -> 
     return get(feature, workspace=workspace)
 
 
+def record_manual_start(conn, task: dict, data: dict, branch: str, base: str, start: str) -> None:
+    """Bind the first manual Git checkpoint to its verified base, also for older peers."""
+    from .work import checkpoint_base
+
+    uid, project = task['feature'], task['project']
+    parent = _view(conn).by_uid[uid]
+    entry = repo_entry(parent, project)
+    if (not enabled() or parent['status'] == 'cancelled' or entry.get('mode') != 'branch'
+            or entry.get('landing') == 'landed' or (entry.get('branch') or branch) != branch
+            or entry.get('base', base) != base or not branch.startswith(f"feature/{parent['id'][2:]}-")):
+        raise ValueError('The Feature branch changed. Read the Task again before continuing.')
+    history = _events(conn, task['uid'])
+    if checkpoint_base(history) or any(e['kind'] == 'checkpoint' and e['data'].get('commit') for e in history):
+        raise ValueError('The Task already has Git work. Check its recorded base.')
+    actor = _actor(SYSTEM)
+    if not entry.get('branch') or not entry.get('base'):
+        fields = dict(branch=_clean_branch(branch), base=_clean_base(base), landing='open')
+        _append(conn, uid, 'edited', {'branches': {project: fields}}, actor)
+        _project(conn, uid)
+    # The system correction format is also read by devices predating Feature fields.
+    origin = dict(text=f'Repointed the Task base to {branch} at {start}.',
+                  branch=data['branch'], commit=data['commit'])
+    _append(conn, task['uid'], 'checkpoint', origin, actor)
+
+
 def check_checkpoint(conn, state: dict) -> None:
     """Older peers only see the recorded base. Refuse an unsafe git checkpoint atomically."""
     if not state.get('feature') or not enabled():
@@ -311,7 +336,8 @@ def check_checkpoint(conn, state: dict) -> None:
     origin = checkpoint_base(history)
     if not origin or not is_feature_branch(origin[0]) or origin[0] != entry.get('branch'):
         raise ValueError("This Task's git checkpoints must record its Feature branch as the base. "
-                         "Start it from the Feature branch or ask the person to opt out.")
+                         "Fetch the shared branch, include its tip in your Task branch, then push and "
+                         "checkpoint the Task branch on that remote.")
 
 
 def set_mode(feature: str, project: str, mode: str, *, actor: dict | None = None,

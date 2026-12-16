@@ -543,7 +543,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         if state['status'] == 'done':
             from . import landing
             landing.attach([state], workspace)
-        _print(state, as_json, tasks_tool.detail(tasks_tool.with_platform_note(state, workspace)))
+        _print(state, as_json, tasks_tool.detail(tasks_tool.with_platform_note(state, workspace), guide=True, workspace=workspace))
         return
     if command == 'history':
         events = tasks.history(args.task, workspace=workspace)
@@ -566,7 +566,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         return
     if command == 'handoff':
         handoff = tasks.handoff(args.task, workspace=workspace)
-        _print(handoff, as_json, tasks_tool.handoff_text(handoff))
+        _print(handoff, as_json, tasks_tool.handoff_text(handoff, workspace))
         return
     if command == 'inbox':
         items = tasks.user_inbox(mark=args.read, workspace=workspace)

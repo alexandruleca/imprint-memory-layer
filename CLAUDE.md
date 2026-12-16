@@ -104,6 +104,8 @@ Store cross-project findings with `type: "pattern"`.
   A Task's [platform](docs/tasks.md#platform) limits `next` and the Dispatcher to sessions on it, a session in WSL counting as Linux ([ADR 0438](docs/adr/0438-tasks-carry-a-platform-that-next-and-the-dispatcher-honour.md)).
 
 - **The Dispatcher** runs opted-in Task sessions, including Mend diagnoses, through [`imprint/dispatch/`](imprint/dispatch/__init__.py).
+  For manual work, start from and merge into the branch named in the claim and Handoff.
+  With [Feature branches](docs/dispatcher/worktrees.md#feature-branches) enabled, the shared branch clears sibling Blockers and the complete Feature lands on the project base after review and CI.
   See [Dispatcher roles](docs/dispatcher/roles.md), [claims and limits](docs/dispatcher/sessions.md), and the [Dispatcher guide](docs/tasks.md#dispatched-sessions) for the other topics.
   Every `gh` call goes through one gate, [`github.py`](imprint/dispatch/github.py), that counts it and holds background polling below `dispatch.github.floor` of the account's hourly budget ([ADR 0326](docs/adr/0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
 
