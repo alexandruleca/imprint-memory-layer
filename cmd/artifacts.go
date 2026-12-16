@@ -18,7 +18,7 @@ func Artifacts(args []string) {
 	if !platform.FileExists(venvPython) {
 		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
-	child := runner.CommandWithEnv(venvPython, append([]string{"-m", "imprint.cli_artifacts"}, args...),
+	child := runner.Python(venvPython, append([]string{"-m", "imprint.cli_artifacts"}, args...),
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+platform.DataDir(projectDir))
 	child.Stdout, child.Stderr, child.Stdin = os.Stdout, os.Stderr, os.Stdin
 	if err := child.Run(); err != nil {

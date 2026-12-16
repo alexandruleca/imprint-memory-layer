@@ -74,7 +74,7 @@ def send(text: str, inbox: dict | None = None) -> None:
     data = lines(text, inbox)
     path = inbox['socket']
     if inbox.get('relay'):
-        done = subprocess.run(['wsl.exe', '-d', inbox['relay'], '-e', 'python3', '-c', _RELAY, path], input=data,
+        done = subprocess.run(['wsl.exe', '-d', inbox['relay'], '-e', 'python3', '-I', '-c', _RELAY, path], input=data,
                               capture_output=True, timeout=TIMEOUT * 3,
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if done.returncode != 0:

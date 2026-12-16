@@ -28,7 +28,7 @@ import threading
 import time
 import uuid
 
-from .. import dashboard_auth, git_isolation, processes, tasks
+from .. import OWN_ENV, dashboard_auth, git_isolation, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from ..tasks.text import indented, one_line
@@ -66,9 +66,9 @@ RENEW_EVERY = 60.0
 POLL = 2.0
 LOG_TAIL = 1500
 # Variables of the process that starts a session that must not reach it: a
-# client's own session markers, the WSL bridge's, and refused ones.
+# client's own session markers, the WSL bridge's, Istaryo's own and refused ones.
 _DROPPED_ENV = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SSE_PORT',
-                'IMPRINT_CLIENT_SESSION', dashboard_auth.ENV, dashboard_auth.FILE_ENV, *runners.REFUSED_ENV)
+                'IMPRINT_CLIENT_SESSION', *OWN_ENV, dashboard_auth.ENV, dashboard_auth.FILE_ENV, *runners.REFUSED_ENV)
 
 
 class ClaimLost(LookupError):

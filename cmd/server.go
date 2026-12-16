@@ -40,28 +40,28 @@ func Server(args []string) {
 
 	switch args[0] {
 	case "start":
-		out, err := runner.RunCaptureEnv(venvPython, envVars,
+		out, err := runner.PythonOutput(venvPython, envVars,
 			"-c", `from imprint import qdrant_runner as q; h,p=q.ensure_running(download_now=True); print(f"running at {h}:{p}")`)
 		if err != nil {
 			output.Fail("server start failed: " + err.Error() + "\n" + out)
 		}
 		output.Success(out)
 	case "stop":
-		out, err := runner.RunCaptureEnv(venvPython, envVars,
+		out, err := runner.PythonOutput(venvPython, envVars,
 			"-c", `from imprint import qdrant_runner as q; print("stopped" if q.stop() else "not running")`)
 		if err != nil {
 			output.Fail("server stop failed: " + err.Error())
 		}
 		output.Info(out)
 	case "status":
-		out, err := runner.RunCaptureEnv(venvPython, envVars,
+		out, err := runner.PythonOutput(venvPython, envVars,
 			"-c", `import json; from imprint import qdrant_runner as q; print(json.dumps(q.status(), indent=2))`)
 		if err != nil {
 			output.Fail("status failed: " + err.Error())
 		}
 		fmt.Println(out)
 	case "log":
-		out, err := runner.RunCaptureEnv(venvPython, envVars,
+		out, err := runner.PythonOutput(venvPython, envVars,
 			"-c", `from imprint import qdrant_runner as q; print(q._log_file())`)
 		if err != nil {
 			output.Fail("log lookup failed: " + err.Error())

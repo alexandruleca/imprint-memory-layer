@@ -29,7 +29,7 @@ test('service is hidden, retains logs and receives resolved paths without a shel
   const proc = child();
   const service = fixture(t, (python, args, options) => {
     assert.equal(python, '/runtime with spaces/python');
-    assert.deepEqual(args, ['-m', 'imprint.desktop_server', '--port', '18420']);
+    assert.deepEqual(args, ['-P', '-m', 'imprint.desktop_server', '--port', '18420']);
     assert.equal(options.windowsHide, true);
     assert.equal(options.detached, false);
     assert.equal(options.shell, undefined);
@@ -67,7 +67,7 @@ test('explicit quit closes the lifetime pipe and waits for service exit', async 
 test('a restart request starts the service again with the same lifetime pipe contract', async t => {
   const procs = [];
   const service = fixture(t, (_python, args) => {
-    assert.deepEqual(args, ['-m', 'imprint.desktop_server', '--port', '18420']);
+    assert.deepEqual(args, ['-P', '-m', 'imprint.desktop_server', '--port', '18420']);
     procs.push(child());
     return procs.at(-1);
   });

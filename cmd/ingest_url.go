@@ -41,7 +41,7 @@ func IngestURL(args []string) {
 	args = translateFromFileArg(args)
 
 	pyArgs := append([]string{"-m", "imprint.cli_ingest_url"}, args...)
-	cmd := runner.CommandWithEnv(venvPython, pyArgs, envVars...)
+	cmd := runner.Python(venvPython, pyArgs, envVars...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin
@@ -91,7 +91,7 @@ func RefreshURLs(args []string) {
 	}
 
 	pyArgs := append([]string{"-m", "imprint.cli_refresh_urls"}, args...)
-	cmd := runner.CommandWithEnv(venvPython, pyArgs, envVars...)
+	cmd := runner.Python(venvPython, pyArgs, envVars...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin

@@ -42,7 +42,7 @@ func SetupCursor(backend func() backendPaths) {
 	env["IMPRINT_DATA_DIR"] = bp.DataDir
 	spec := map[string]any{
 		"command": bp.VenvPython,
-		"args":    []any{"-m", "imprint"},
+		"args":    mcpServerArgs(),
 		"env":     env,
 	}
 	added, err := jsonutil.EnsureMCPServer(mcpPath, "imprint", spec)

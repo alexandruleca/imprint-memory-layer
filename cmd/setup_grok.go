@@ -40,7 +40,7 @@ func SetupGrok(backend func() backendPaths) {
 	env := grokSessionEnv()
 	env["PYTHONPATH"] = bp.ProjectDir
 	env["IMPRINT_DATA_DIR"] = bp.DataDir
-	added, err := tomlutil.EnsureMCPServer(config, "imprint", grokServer(bp.VenvPython, []any{"-m", "imprint"}, env))
+	added, err := tomlutil.EnsureMCPServer(config, "imprint", grokServer(bp.VenvPython, mcpServerArgs(), env))
 	if err != nil {
 		output.Fail("Could not update " + config + ": " + err.Error())
 	} else if added {

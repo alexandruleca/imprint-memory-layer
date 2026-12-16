@@ -233,7 +233,7 @@ class ProjectAssociationTests(SourceFixture):
     def test_scan_queue_dispatch_and_dedupe_keep_model_choice(self):
         from imprint import queue
         argv = queue._build_argv('associate-projects', {'model': True})
-        self.assertEqual(argv[1:], ['-m', 'imprint.project_associations', '--model'])
+        self.assertEqual(argv[1:], ['-P', '-m', 'imprint.project_associations', '--model'])
         self.assertNotEqual(queue.dedupe_key('associate-projects', {'_workspace': 'default'}),
                             queue.dedupe_key('associate-projects', {'_workspace': 'default', 'model': True}))
 

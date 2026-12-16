@@ -43,7 +43,7 @@ func TestCodexRegistrationForwardsDispatchEnvVars(t *testing.T) {
 	path := filepath.Join(codex, "config.toml")
 	spec := map[string]any{
 		"command": "/venv/bin/python",
-		"args":    []any{"-m", "imprint"},
+		"args":    mcpServerArgs(),
 		"env": map[string]any{
 			"PYTHONPATH":       "/proj",
 			"IMPRINT_DATA_DIR": "/proj/data",

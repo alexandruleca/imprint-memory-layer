@@ -31,7 +31,7 @@ func SetupOpenCode(backend func() backendPaths) {
 	config, rule, plugin := platform.OpenCodeConfigPath(), platform.OpenCodeRulePath(), platform.OpenCodePluginPath()
 
 	output.Info("Checking OpenCode MCP registration...")
-	added, err := jsonutil.EnsureMCPServerNested(config, []string{"mcp"}, "imprint", openCodeServer([]any{bp.VenvPython, "-m", "imprint"},
+	added, err := jsonutil.EnsureMCPServerNested(config, []string{"mcp"}, "imprint", openCodeServer(append([]any{bp.VenvPython}, mcpServerArgs()...),
 		map[string]any{"PYTHONPATH": bp.ProjectDir, "IMPRINT_DATA_DIR": bp.DataDir}))
 	if err != nil {
 		output.Fail("Could not update " + config + ": " + err.Error())

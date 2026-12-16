@@ -43,7 +43,7 @@ func Restore(args []string) {
 		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
 
-	child := runner.CommandWithEnv(venvPython, append([]string{"-m", "imprint.cli_restore"}, restoreArgs(args)...),
+	child := runner.Python(venvPython, append([]string{"-m", "imprint.cli_restore"}, restoreArgs(args)...),
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+dataDir)
 	child.Stdout, child.Stderr, child.Stdin = os.Stdout, os.Stderr, os.Stdin
 	if err := child.Run(); err != nil {

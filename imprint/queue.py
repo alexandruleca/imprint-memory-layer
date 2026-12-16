@@ -1063,6 +1063,8 @@ async def _run_job(job: dict, after_job=None) -> None:
         # the API if the lock is briefly busy (e.g. during a cancel race);
         # force it into wait-and-acquire mode so it just runs.
         env["IMPRINT_QUEUE_FOREGROUND"] = "1"
+        # A job in Istaryo's Python finds Istaryo here, never in the folder it starts in (ADR 0450).
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent)
         if body.get("_workspace"):
             env["IMPRINT_WORKSPACE"] = body["_workspace"]
         # The job's output is UTF-8 end to end: the Go CLI writes UTF-8, and
@@ -1226,22 +1228,22 @@ def find_imprint_binary(root: Path = INSTALL_ROOT) -> str:
 
 def _build_argv(command: str, body: dict, *, job_id: str | None = None) -> list[str]:
     if command == 'associate-projects':
-        return [sys.executable, '-m', 'imprint.project_associations', *build_command_args(command, body)]
+        return [sys.executable, '-P', '-m', 'imprint.project_associations', *build_command_args(command, body)]
     if command == 'organize':
-        return [sys.executable, '-m', 'imprint.organize', *build_command_args(command, body)]
+        return [sys.executable, '-P', '-m', 'imprint.organize', *build_command_args(command, body)]
     if command == 'apply-placements':
-        return [sys.executable, '-m', 'imprint.placement_sync']
+        return [sys.executable, '-P', '-m', 'imprint.placement_sync']
     if command == 'transcribe-recording':
         if not re.fullmatch(r'[a-f0-9]{32}', str(body.get('id', ''))):
             raise ValueError('transcribe-recording requires a recording ID')
-        return [sys.executable, '-m', 'imprint.recordings', 'transcribe', body['id']]
+        return [sys.executable, '-P', '-m', 'imprint.recordings', 'transcribe', body['id']]
     if command in ('browser-capture', BACKGROUND, embedding_migration.COMMAND):
         if not job_id or not re.fullmatch(r'[a-f0-9]{32}', job_id):
             raise ValueError(f'{command} requires a queue job ID')
         module = {'browser-capture': 'imprint.browser_worker',
                   BACKGROUND: 'imprint.tag_backlog',
                   embedding_migration.COMMAND: 'imprint.embedding_migration'}[command]
-        return [sys.executable, '-m', module, job_id]
+        return [sys.executable, '-P', '-m', module, job_id]
     imprint_bin = find_imprint_binary()
     argv = [imprint_bin, command]
     argv.extend(build_command_args(command, body))

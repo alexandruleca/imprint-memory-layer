@@ -107,7 +107,7 @@ func Learn(args []string) {
 
 	for i, g := range groups {
 		output.Info(fmt.Sprintf("Step %d/%d: Learning conversations on %s...", i+1, steps, g.label))
-		cmd := runner.CommandWithEnv(venvPython, g.learnArgs(), append(envVars, g.pathContext()...)...)
+		cmd := runner.Python(venvPython, g.learnArgs(), append(envVars, g.pathContext()...)...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		cmd.Stdin = os.Stdin
@@ -124,7 +124,7 @@ func Learn(args []string) {
 		}
 		output.Info(label)
 		cmdArgs := append([]string{"-m", "imprint.cli_desktop_learn"}, passThrough...)
-		cmd := runner.CommandWithEnv(venvPython, cmdArgs, envVars...)
+		cmd := runner.Python(venvPython, cmdArgs, envVars...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		cmd.Stdin = os.Stdin
@@ -159,7 +159,7 @@ func repairWorktreeConversations(python string, env, args []string, groups []con
 	evidence := make([]json.RawMessage, 0, len(groups))
 	for _, group := range groups {
 		output.Info("Checking worktree conversations on " + group.label + "...")
-		command := runner.CommandWithEnv(python, append(group.learnArgs(), "--worktree-evidence"), append(env, group.pathContext()...)...)
+		command := runner.Python(python, append(group.learnArgs(), "--worktree-evidence"), append(env, group.pathContext()...)...)
 		command.Stderr = os.Stderr
 		data, err := command.Output()
 		if err != nil {
@@ -180,7 +180,7 @@ func repairWorktreeConversations(python string, env, args []string, groups []con
 		output.Fail("Could not read conversation evidence: " + err.Error())
 		return
 	}
-	child := runner.CommandWithEnv(python, append([]string{"-m", "imprint.cli_conversations"}, args...), env...)
+	child := runner.Python(python, append([]string{"-m", "imprint.cli_conversations"}, args...), env...)
 	child.Stdin = bytes.NewReader(data)
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	if err := child.Run(); err != nil {

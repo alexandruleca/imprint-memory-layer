@@ -35,7 +35,7 @@ func SetupCodex(backend func() backendPaths) {
 	// would miss IMPRINT_DISPATCH_RUN and get the core tool list (T-y91xj).
 	spec := map[string]any{
 		"command": bp.VenvPython,
-		"args":    []any{"-m", "imprint"},
+		"args":    mcpServerArgs(),
 		"env": map[string]any{
 			"PYTHONPATH":       bp.ProjectDir,
 			"IMPRINT_DATA_DIR": bp.DataDir,

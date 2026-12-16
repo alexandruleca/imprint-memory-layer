@@ -37,7 +37,7 @@ mcp.instructions = (mcp.instructions or '') + '\n' + json.dumps({
     **client_context()})
 
 try:
-    mcp.run()
+    mcp.run(transport='stdio')
 finally:
     # The renewals read the activity database: stop them before it closes,
     # or a pass still reading it crashes the process.

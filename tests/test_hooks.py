@@ -127,7 +127,7 @@ class HookTests(unittest.TestCase):
                 self.assertEqual(hook_entry.main(), 0)
             self.assertEqual(consume.call_count, expected)
             if expected:
-                self.assertEqual(consume.call_args.args[0][1:], ['-m', 'imprint.session_learn', transcript])
+                self.assertEqual(consume.call_args.args[0][1:], ['-P', '-m', 'imprint.session_learn', transcript])
 
     def test_the_learner_is_the_installed_one_in_a_folder_that_holds_another_version(self):
         # A checkout of Imprint learned every session in it with its own code,
@@ -143,8 +143,8 @@ class HookTests(unittest.TestCase):
             before = os.getcwd()
             os.chdir(directory)
             try:
-                with patch.object(hook_entry.subprocess, 'Popen') as start, \
-                        patch.dict(os.environ, {'PYTHONPATH': str(ENTRY.parent.parent)}):
+                with patch.object(hook_entry.subprocess, 'Popen') as start, patch.dict(os.environ):
+                    os.environ.pop('PYTHONPATH', None)
                     hook_entry.learn_later('/home/me/t.jsonl')
                 # learning_health does nothing when run, so this child ends at once.
                 command = ['imprint.learning_health' if part == 'imprint.session_learn' else part for part in start.call_args.args[0]]
@@ -311,7 +311,7 @@ class HookTests(unittest.TestCase):
                 self.assertEqual(json.loads(stdout.getvalue()), {})
                 self.assertEqual(learner.call_count, starts, event)
                 if starts:
-                    self.assertEqual(learner.call_args.args[0][1:], ['-m', 'imprint.session_learn', transcript])
+                    self.assertEqual(learner.call_args.args[0][1:], ['-P', '-m', 'imprint.session_learn', transcript])
 
     # Grok (ADR 0446) also runs Claude Code's hooks beside its own, and names
     # no transcript when a session starts. Payloads as Grok 2.0.15 sends them.

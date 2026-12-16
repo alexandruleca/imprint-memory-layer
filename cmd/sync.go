@@ -33,7 +33,7 @@ func Sync(args []string) {
 		defer lock.Release()
 	}
 
-	child := runner.CommandWithEnv(venvPython, append([]string{"-m", "imprint.cli_sync"}, args...),
+	child := runner.Python(venvPython, append([]string{"-m", "imprint.cli_sync"}, args...),
 		"PYTHONPATH="+projectDir,
 		"IMPRINT_DATA_DIR="+platform.DataDir(projectDir),
 	)

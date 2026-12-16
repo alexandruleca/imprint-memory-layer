@@ -18,7 +18,7 @@ func Skills(args []string) {
 	if !platform.FileExists(venvPython) {
 		output.Fail("Python venv not found — run 'istaryo setup' first")
 	}
-	child := runner.CommandWithEnv(venvPython, append([]string{"-m", "imprint.cli_skills"}, args...),
+	child := runner.Python(venvPython, append([]string{"-m", "imprint.cli_skills"}, args...),
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+platform.DataDir(projectDir))
 	child.Stdout, child.Stderr, child.Stdin = os.Stdout, os.Stderr, os.Stdin
 	if err := child.Run(); err != nil {
@@ -38,7 +38,7 @@ func applySkills(venvPython, projectDir, dataDir string) {
 	if !platform.FileExists(venvPython) {
 		return
 	}
-	child := runner.CommandWithEnv(venvPython, []string{"-m", "imprint.cli_skills", "apply", "--quiet", "--if-needed"},
+	child := runner.Python(venvPython, []string{"-m", "imprint.cli_skills", "apply", "--quiet", "--if-needed"},
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+dataDir)
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	if err := child.Run(); err != nil {

@@ -184,6 +184,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0122](0122-the-sending-device-filters-on-its-gpu.md) **The Privacy Filter runs on a GPU that passes a probe, and that device filters what it syncs.** Setup installs ONNX Runtime's CUDA, ROCm (MIGraphX) or DirectML build for a GPU it finds; the filter keeps a GPU only when it labels exactly like the CPU and at least 1.5x faster; a device whose filter runs on a GPU marks the memories it sends as filtered, and a receiver with the same filter skips the model for them but still applies the rules. Amended by [ADR 0123](0123-a-paired-sender-prepares-the-next-chunk-while-the-last-is-stored.md) (the next chunk is filtered while the last is stored) and [ADR 0126](0126-cuda-only-for-an-nvidia-gpu-cuda-13-supports.md) (CUDA only for an NVIDIA GPU CUDA 13 supports).
 - [ADR 0126](0126-cuda-only-for-an-nvidia-gpu-cuda-13-supports.md) **CUDA only for an NVIDIA GPU CUDA 13 supports.** Setup tries ONNX Runtime's CUDA build only when `nvidia-smi` lists an NVIDIA GPU of compute capability 7.5 or newer.
 - [ADR 0123](0123-a-paired-sender-prepares-the-next-chunk-while-the-last-is-stored.md) **A paired sender prepares the next chunk while the other device stores the last.** One chunk ahead at most, frames unchanged; a send that ends early drops it and waits for its thread.
+- [ADR 0450](0450-istaryos-python-loads-no-code-from-the-folder-it-starts-in.md) **Istaryo's Python loads no code from the folder it starts in.** Every start passes `-P`, so a file of the project named like a module never runs in Istaryo, and its settings and programs do not count; an update renews the entries of connected clients, Claude Code's included.
 
 ### MCP clients and hooks
 
@@ -973,6 +974,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0447](0447-an-ended-opencode-session-reaches-the-learner-from-wsl-too.md) | 2026-12-16 | Accepted | An ended OpenCode session reaches the learner from WSL too |
 | [0448](0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md) | 2026-12-16 | Accepted | A client without a full sandbox runs inside Istaryo's |
 | [0449](0449-istaryo-starts-grok-and-opencode-only-where-its-sandbox-holds.md) | 2026-12-16 | Proposed | Istaryo starts Grok and OpenCode only where its sandbox holds |
+| [0450](0450-istaryos-python-loads-no-code-from-the-folder-it-starts-in.md) | 2026-12-16 | Accepted | Istaryo's Python loads no code from the folder it starts in |
 
 ## How to write and maintain ADRs
 

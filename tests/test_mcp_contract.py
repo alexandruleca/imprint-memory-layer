@@ -26,6 +26,8 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
             cwd = Path(data) / 'project'
             (cwd / '.imprint').mkdir(parents=True)
             (cwd / '.imprint' / 'workspace.json').write_text(json.dumps({'workspace': 'team'}))
+            # The project's own settings are not the server's: either line would keep it from answering here.
+            (cwd / '.env').write_text('FASTMCP_TRANSPORT=http\nFASTMCP_LOG_LEVEL=trace\n', encoding='utf-8')
             data = str(Path(data) / 'data')
             # The default is core (ADR 0393 amended by T-y91xj); full is the
             # person's choice, and a Dispatched session stays full.
