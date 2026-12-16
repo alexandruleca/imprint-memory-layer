@@ -21,7 +21,8 @@ Steps, each finite, resumable and safe to repeat:
 - ``note-journal``: back up pre-upgrade notes in the workspace journal.
   Once per workspace.
 - ``provisional-vectors`` (ADR 0437): while ``sync.reembed_received`` is on,
-  replace vectors from the other shipped runtime in batches of 32.
+  replace vectors from the other shipped runtime, one embedding call's worth
+  at a time, so a queued job waits for that call at most (ADR 0468).
   Imports mark the workspace locally so polling never opens Qdrant.
 - ``data-files`` (ADR 0195): data files this device indexed, still held as
   record chunks although ingest now keeps them whole, are indexed again from
@@ -818,7 +819,7 @@ def _provisional_due(workspace: str, entry: dict) -> bool:
 
 
 def _provisional_run(workspace: str, entry: dict, run: Pass) -> bool:
-    from . import vectorstore as vs
+    from . import embeddings, vectorstore as vs
     from .config_schema import resolve
 
     # A concurrent import may sort before our cursor. Acknowledge only
@@ -836,22 +837,29 @@ def _provisional_run(workspace: str, entry: dict, run: Pass) -> bool:
     offset = None
     done = 0
     while not run.halt():
-        if not resolve('sync.reembed_received')[0]:
-            return True
-        started = time.monotonic()
         points, offset = client.scroll(
             coll, scroll_filter=pending, limit=32, offset=offset, with_vectors=True,
             with_payload=['content', *vs.PROVISIONAL_FIELDS])
-        if points:
-            vs.reembed_points(client, coll, points)
-            done += len(points)
+        # A queued job waits for the piece in hand, and 32 memories took over
+        # four minutes on a busy PC without a GPU (ADR 0468).
+        size = embeddings.default_batch_size() if points else 1
+        for start in range(0, len(points), size):
+            if start and run.halt():
+                return False
+            if not resolve('sync.reembed_received')[0]:
+                return True
+            started = time.monotonic()
+            piece = points[start:start + size]
+            vs.reembed_points(client, coll, piece)
+            done += len(piece)
             run.progress(done, max(total, done), 'memories', workspace)
+            if offset is not None or start + size < len(points):
+                run.rest(time.monotonic() - started)
         if offset is None:
             entry.update(checked=marker, done_at=time.time())
             run.save()
             print(f'  re-embedded {done:,} provisional vectors', flush=True)
             return True
-        run.rest(time.monotonic() - started)
     return False
 
 

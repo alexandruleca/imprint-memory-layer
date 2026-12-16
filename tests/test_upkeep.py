@@ -7,6 +7,7 @@ import json
 import os
 import struct
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -99,6 +100,7 @@ class Store(unittest.TestCase):
                      patch.object(config, 'EMBEDDING_DIM', 3),
                      patch('imprint.embeddings.embed_documents_batch', side_effect=lambda xs, **_: [[1., 0., 0.] for _ in xs]),
                      patch('imprint.embeddings.embed_document', return_value=[1., 0., 0.]),
+                     patch('imprint.embeddings.default_batch_size', return_value=8),
                      patch('imprint.tagger.derive_zero_shot', return_value=[]),
                      patch('imprint.tagger.build_payload_tags', return_value={}),
                      patch.object(upkeep, '_lower_priority', side_effect=AssertionError('priority lowered in a test'))):
@@ -199,6 +201,46 @@ class ProvisionalVectorTests(Store):
         self.assertNotIn('received_vector', local)
         self.assertNotIn('received_identity', local)
 
+    def test_search_and_store_finish_while_a_batch_is_still_embedding(self):
+        # A batch can take most of a minute on a busy PC (ADR 0468).
+        self.receive()
+        embedding, go_on, answers = threading.Event(), threading.Event(), {}
+
+        def slow(texts, **_):
+            embedding.set()
+            self.assertTrue(go_on.wait(30))
+            return [[1., 0., 0.] for _ in texts]
+
+        def use_memory():
+            with patch('imprint.embeddings.embed_query', return_value=[0., 1., 0.]):
+                answers['found'] = [hit['content'] for hit in vs.search('note 0', mode='semantic')]
+            answers['stored'] = vs.store('written during the batch')
+
+        with patch('imprint.embeddings.embed_documents_batch', side_effect=slow):
+            upkeeping = threading.Thread(target=self.run_upkeep, daemon=True)
+            upkeeping.start()
+            try:
+                self.assertTrue(embedding.wait(30))
+                agent = threading.Thread(target=use_memory, daemon=True)
+                agent.start()
+                agent.join(20)
+                self.assertFalse(agent.is_alive(), 'search or store waited for the batch')
+            finally:
+                go_on.set()
+                upkeeping.join(30)
+        self.assertIn('note 0', answers['found'])
+        self.assertTrue(answers['stored'])
+        self.assertNotIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
+
+    def test_a_queued_job_waits_for_one_memory_without_a_gpu(self):
+        self.receive(3)
+        with patch('imprint.embeddings.default_batch_size', return_value=1), \
+                patch('imprint.embeddings.embed_documents_batch', return_value=[[1., 0., 0.]]) as embed:
+            self.assertEqual(self.run_upkeep(stop=lambda: embed.called)[0], tag_backlog.YIELDED)
+            self.assertEqual([len(call.args[0]) for call in embed.call_args_list], [1])
+            self.assertEqual(self.run_upkeep()[0], 0)
+            self.assertEqual([len(call.args[0]) for call in embed.call_args_list], [1, 1, 1])
+
     def test_a_queued_job_stops_the_pass_between_batches_and_it_resumes(self):
         self.receive(33)
         vs.store('local note')
@@ -212,8 +254,8 @@ class ProvisionalVectorTests(Store):
             code, out = self.run_upkeep()
             self.assertEqual(code, 0, out)
         batches = [call.args[0] for call in embed.call_args_list]
-        self.assertEqual([len(batch) for batch in batches], [32, 1])
-        self.assertCountEqual(batches[0] + batches[1], [f'note {i}' for i in range(33)])
+        self.assertEqual([len(batch) for batch in batches], [8, 8, 8, 8, 1])
+        self.assertCountEqual(sum(batches, []), [f'note {i}' for i in range(33)])
         self.assertNotIn(('default', 'provisional-vectors'), upkeep.due(fresh=True))
 
     def test_an_import_during_the_last_batch_is_still_due(self):

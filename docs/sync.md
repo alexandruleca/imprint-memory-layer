@@ -518,6 +518,7 @@ For example, a Linux device can forward the first Mac's MLX vector to a second M
 
 Set `sync.reembed_received=false` to keep using received vectors on this device.
 The default is `true`, and turning it back on lets upkeep catch up.
+Search, store and queued jobs do not wait for a batch of them ([ADR 0468](adr/0468-re-embedding-received-vectors-stays-on-and-gives-way-after-each-embedding-call.md)).
 While both runtimes' vectors are in the collection, search rankings may differ.
 
 Snapshot recovery and workspace migration retain stored vectors and require compatible collection profiles.
