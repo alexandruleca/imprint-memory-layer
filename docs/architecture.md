@@ -227,6 +227,8 @@ A report that a page asks for again and again therefore follows three rules ([AD
 - Read inside `page_reading()`, where a store keeps its connection and the Board, a Task's history and the settings are read once.
 - Answer through `shared_reads.shared`, so requests for the same report that arrive together are computed once.
 
+A paired sync runs in the same server and follows the first rule: each list it compares (sources, kept deletions, facts and the datasets outside the vector store) is one fetch, and packing and comparing the lists runs in a thread, off the event loop.
+
 Measure such a page on Windows beside a thread that never waits.
 Alone, or on Linux, a slow one looks fast.
 
