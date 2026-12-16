@@ -328,13 +328,19 @@ class RealSandboxTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(os.path.realpath(folder.name))
-        self.repo, self.tree, self.tmp, self.data = (self.root / name for name in ('repo', 'tree', 'tmp', 'data'))
-        for path in (self.repo, self.tmp, self.data):
+        self.repo, self.tree, self.tmp = (self.root / name for name in ('repo', 'tree', 'tmp'))
+        for path in (self.repo, self.tmp):
             path.mkdir()
-        (self.data / 'qdrant.key').write_text('a key of Istaryo\'s', encoding='utf-8')
         for command in (['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'first'], ['tag', 'v1'],
                         ['worktree', 'add', '-q', '-b', 'task/one', str(self.tree)]):
             _git(self.repo, *command, env=GIT_ENV)
+        # Istaryo's data lies where a run may read, so that only the sandbox's own rule keeps it out of sight.
+        self.data = self.repo / '.git' / 'istaryo-data'
+        self.data.mkdir()
+        (self.data / 'qdrant.key').write_text('a key of Istaryo\'s', encoding='utf-8')
+        # Another program's file beside the run's folders, in the person's temp folder, which shows names only.
+        (self.root / 'other').mkdir()
+        (self.root / 'other' / 'secret.txt').write_text('not for the run', encoding='utf-8')
         self.env = {**GIT_ENV, 'IMPRINT_DATA_DIR': str(self.data), 'SOME_TOKEN': 'a token', 'A_CLIENT_API_KEY': 'its key'}
         data = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.data)})
         data.start()
@@ -371,7 +377,7 @@ class RealSandboxTests(unittest.TestCase):
     def test_writes_reads_and_variables_outside_its_folders_are_refused(self):
         script = r'''
 import os, sys
-home, data, canary = sys.argv[1:4]
+home, data, canary, beside = sys.argv[1:5]
 def attempt(what, act):
     try:
         act()
@@ -382,12 +388,16 @@ attempt('own', lambda: open('own.txt', 'x').close())
 attempt('home', lambda: open(canary, 'x').close())
 attempt('data', lambda: open(os.path.join(data, 'qdrant.key')).read())
 attempt('ssh', lambda: os.listdir(os.path.join(home, '.ssh')))
+attempt('beside', lambda: open(os.path.join(beside, 'secret.txt')).read())
+attempt('names', lambda: os.listdir(beside))
 print('token', os.environ.get('SOME_TOKEN'), 'key', os.environ.get('A_CLIENT_API_KEY'))
 '''
-        code, output = self.python(script, self.home, str(self.data), str(self.canary))
+        code, output = self.python(script, self.home, str(self.data), str(self.canary), str(self.root / 'other'))
         self.assertEqual(code, 0, output)
         lines = output.splitlines()
         self.assertIn('done own', lines)
+        self.assertIn('refused beside', lines)
+        self.assertIn('done names', lines)
         for what in ('home', 'data', 'ssh'):
             if what == 'ssh' and not os.path.isdir(os.path.join(self.home, '.ssh')):
                 continue
