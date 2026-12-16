@@ -53,6 +53,11 @@ def available(task: str, key: str, workspace: str) -> bool:
     return _available(attempts(task, key, workspace))
 
 
+def attempts_in(events: list[dict], key: str, *, now: float, kept: float | None = RESULT_AGE) -> list[dict]:
+    """``attempts`` for a Task whose ``events`` the caller has read."""
+    return _attempts(events, key, now, kept)
+
+
 def available_in(events: list[dict], key: str, *, kept: float | None = RESULT_AGE) -> bool:
     """``available`` for a Task whose ``events`` the caller has read."""
     return _available(_attempts(events, key, time.time(), kept))

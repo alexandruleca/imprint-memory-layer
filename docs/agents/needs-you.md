@@ -27,8 +27,14 @@ Both Home and the Needs-you tab offer **Retry** after a failed request or a 30-s
   **Decline**, or **×**, forgets the request and changes nothing; running `istaryo workspace use` in the folder clears it too.
   Requests are this device's own and are listed whatever workspace is on show.
 - With Mend and **Decides for you** on, an entry that has waited 30 minutes is offered to Mend, which settles it or leaves it with you ([Deciding for you](../tasks.md#deciding-for-you)).
-- A **Mend digest** sums up one ended day of this device's Mend log: its mendings, its repairs and decisions, done or refused, its first entries and the Tasks Mend filed ([ADR 0315](../adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md)).
-  Its title and **Open the Mend log** open the [Mend](mend.md) tab in the advanced dashboard; dismissing it reads it, and it does not come back.
+  The tab then has three lists: **For you**, **Mend looks first** and **Settled by Mend**, each with its count and its own address (`?show=looking`, `?show=settled`).
+  Without Mend it is the one list.
+- **Why you**, under an entry's reason, says what it needs from you, in Mend's words or by the rule that keeps it yours ([ADR 0497](../adr/0497-needs-you-says-why-an-entry-needs-the-person-and-lists-what-mend-settled.md)).
+- The number on the tab, the tray and the floating button leaves out what Mend looks at first, for at most a day.
+- **Settled by Mend** lists each decision with its reason and what it changed, twenty a page.
+  **Change** gives a question another answer, undoes the decision, makes the task yours, or turns what you want instead of finished work into a new task.
+- A **Mend digest** sums up one ended day of this device's Mend log: its mendings, its repairs and decisions, done or refused, each decision Mend made, its other first entries and the Tasks Mend filed ([ADR 0315](../adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md)).
+  **See or change its decisions** opens **Settled by Mend**. Its title and **Open the Mend log** open the [Mend](mend.md) tab in the advanced dashboard; dismissing it reads it, and it does not come back.
 - The simple dashboard has the tab too.
   In the desktop app, the tray's and the floating button's count opens it.
 - When the list cannot be read, or takes longer than 30 seconds, the tab and Home's preview say why with **Retry**, and try again every 15 seconds.

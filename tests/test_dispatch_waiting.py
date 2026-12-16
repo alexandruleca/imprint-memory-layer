@@ -223,7 +223,7 @@ class LeftToThePersonTests(WaitingCase):
 
     def test_an_answered_question_still_shown_is_left(self):
         asked = self.ask()
-        settlements.settle_question(self.task, '1', why='ADR 12', run='r1', workspace='default')
+        tasks.assume_due('default', hours=1, now=time.time() + 2 * HOUR)
         self.assertIn('question', [row['kind'] for row in needs_you.task_rows('default')])
         self.assertNotIn('question', [kind for kind, _ in self.offered()])
         self.assertTrue(asked)

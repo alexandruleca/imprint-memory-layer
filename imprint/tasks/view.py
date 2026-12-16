@@ -11,7 +11,7 @@ from .. import config, page_reading
 from ..sqlite_rows import fetch
 from . import actors
 from .state import _short
-from .store import PRIORITIES, STATUSES, _events, _reading, _state, _states, _uid, _workspace, task_ref
+from .store import PRIORITIES, STATUSES, _events, _events_of, _reading, _state, _states, _uid, _workspace, task_ref
 from .validation import _priority, project_filter, status_ref
 
 
@@ -379,6 +379,18 @@ def board(*, project: str | None = None, workspace: str | None = None, **filters
         else:
             columns[state['status']].append(state)
     return {'workspace': name, 'columns': columns, 'features': features}
+
+
+def histories(refs, kinds=None, workspace: str | None = None) -> dict[str, list[dict]]:
+    """Several Tasks' events by Task id, oldest first, read at once;
+    ``kinds`` only, when given. An id the Board does not hold is left out."""
+    with _reading(workspace) as conn:
+        if conn is None:
+            return {}
+        uids = {state['id']: uid for uid, state in _view(conn).by_uid.items()}
+        named = {ref: uids[ref] for ref in refs if ref in uids}
+        found = _events_of(conn, named.values(), kinds)
+        return {ref: found[uid] for ref, uid in named.items()}
 
 
 def history(task: str, workspace: str | None = None) -> list[dict]:

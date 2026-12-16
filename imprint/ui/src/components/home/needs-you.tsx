@@ -14,6 +14,7 @@ import { PromptAnswer } from "@/components/agents/prompt-answer";
 import { QuestionAnswer } from "@/components/agents/question-answer";
 import { WorkspaceApproval } from "@/components/agents/workspace-approval";
 import { MendDigestLines, openMendLog } from "@/components/agents/mend";
+import { WhyYou } from "@/components/agents/mend-settled";
 import { useUiMode } from "@/lib/ui-mode";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
@@ -60,6 +61,10 @@ export const KIND_ORDER = Object.keys(KINDS) as Kind[];
 export type NeedsYouEntry = {
   key: string; task: string | null; title: string; workspace: string; project: string | null;
   rows: NeedsYouRow[]; since: number | null; kinds: Kind[];
+  /** Mend looks at every one of its rows first, so it does not count as waiting yet (ADR 0497). */
+  looking: boolean;
+  /** One line on why it needs the person, from Mend or the boundary it keeps. */
+  why: string | null;
 };
 
 /** The rows grouped by Task, so a Task with three comments and an assignment
@@ -78,6 +83,7 @@ export function groupNeedsYou(rows: NeedsYouRow[]): NeedsYouEntry[] {
       key, task: first.task, title: first.title, workspace: first.workspace,
       project: sorted.find((r) => r.project)?.project ?? null, rows: sorted, since: first.since,
       kinds: KIND_ORDER.filter((k) => sorted.some((r) => r.kind === k)),
+      looking: sorted.every((r) => r.mend?.state === "looking"), why: sorted.find((r) => r.mend?.why)?.mend?.why ?? null,
     };
   });
   // An agent waiting for an answer is blocked now; a Task's Question holds its work (ADR 0256).
@@ -113,6 +119,7 @@ export function useOpenTask() {
  * page's tab, which each read the same cached answer: its rows without those
  * the person just dismissed, grouped into entries, and a dismissal of one
  * entry or many through one call, whatever workspaces they belong to (ADR 0248).
+ * `entries` wait for the person; `looking` are those Mend looks at first (ADR 0497).
  */
 export function useNeedsYou() {
   const { board } = useUiMode();
@@ -157,8 +164,9 @@ export function useNeedsYou() {
     }
   }
 
+  const grouped = groupNeedsYou(rows);
   return {
-    ready, rows, entries: groupNeedsYou(rows), here: list.data?.workspace ?? null, dismiss, pickup, refresh: list.refresh,
+    ready, rows, entries: grouped.filter((e) => !e.looking), looking: grouped.filter((e) => e.looking), here: list.data?.workspace ?? null, dismiss, pickup, refresh: list.refresh,
     // Why there is nothing to show yet, and whether a new request is on its way.
     error: ready ? undefined : list.error, retrying: list.loading,
   };
@@ -235,9 +243,15 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
           {showProject && entry.project && (
             <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px] font-normal text-muted-foreground">{entry.project}</Badge>
           )}
-          {dense && <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={first.reason}>{first.reason}</span>}
+          {dense && (
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={entry.why ? `${first.reason} ${entry.why}` : first.reason}>
+              {entry.why ?? first.reason}
+            </span>
+          )}
         </div>
         {!dense && <p className="line-clamp-2 text-xs break-words text-muted-foreground">{first.reason}</p>}
+        {/* A Question's own line says already that only the person answers its category. */}
+        {!dense && entry.why && !(question?.mend?.state === "yours" && !elsewhere) && <WhyYou why={entry.why} className="mt-0.5" />}
         {entry.rows.some((row) => row.links?.length) && (
           <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs">
             {entry.rows.flatMap((row) => row.links ?? []).map((link) => (
@@ -319,7 +333,7 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
   /** How many entries show here. */
   limit?: number;
 }) {
-  const { ready, entries, here, dismiss, pickup, refresh, error, retrying } = useNeedsYou();
+  const { ready, entries, looking, here, dismiss, pickup, refresh, error, retrying } = useNeedsYou();
   const navigate = useOpenTask();
   const router = useRouter();
   const openTask = (id: string | null) => (id && onOpen ? onOpen(id) : navigate(id));
@@ -389,6 +403,11 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
                   onAnswered={() => void refresh()} />
               ))}
             </ul>
+          )}
+          {looking.length > 0 && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Mend looks at {looking.length === 1 ? "1 more thing" : `${looking.length} more things`} before {looking.length === 1 ? "it reaches" : "they reach"} you.
+            </p>
           )}
         </CardContent>
       )}

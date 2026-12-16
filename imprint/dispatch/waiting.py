@@ -40,6 +40,11 @@ REFRESH = 300.0
 SETTING = 'dispatch.mend.waiting_minutes'
 DEFAULT_MINUTES = 30
 
+# What a Question only the person answers is about.
+_ABOUT = {'security': 'security', 'data-loss': 'losing data', 'spending': 'spending money'}
+# How long Mend may take to look at a row before it counts as the person's.
+LOOKS_WITHIN = 24 * 3600.0
+
 _lock = threading.Lock()
 _found: dict[str, tuple[float, list[dict]]] = {}  # workspace -> (when, the rows a mending could take)
 _looking: dict[str, threading.Thread] = {}
@@ -66,28 +71,39 @@ def _key(row: dict) -> str:
     return hashlib.sha256(f"{KIND}:{row['id'].replace(':' + row['task'], '', 1)}".encode()).hexdigest()
 
 
-def _for_mend(row: dict, state: dict, workspace: str) -> bool:
-    """Whether a mending could end this row. What ``settlements`` would
-    refuse in any case is not offered: it would only spend a session."""
-    from . import mending
+_STAYS = {'limit': 'Mend settled this twice already, so it is yours now.', 'taken back': 'You took this back from Mend.'}
+
+
+def _persons(row: dict, state: dict, events: list[dict]) -> str | None:
+    """Why no mending on any device would end this row, in the words the
+    person reads beside it, ``''`` when there is nothing to tell them; None
+    when one could. What ``settlements`` would refuse in any case is not
+    offered: it would only spend a session."""
     if state.get('kind') == 'feature' or state['status'] == 'cancelled' or state.get('holder'):
-        return False
+        return ''
     asked = tasks.pending_question(state)
     if asked and asked.get('category') not in settlements.CATEGORIES:
-        return False
+        return f"Only you answer a question about {_ABOUT.get(asked.get('category'), asked.get('category'))}."
     if row['kind'] == 'question' and (not asked or asked['id'] not in row['id'] or asked.get('stopgap')
                                       or asked['by'].get('kind') != 'agent'):
-        return False  # answered or assumed already, or Istaryo's own question to the person
+        return ''  # answered or assumed already, or Istaryo's own question to the person
+    if settlements.assigned_by(events) == 'user':
+        return 'You took this task yourself.'
+    decision = ROWS[row['kind']]
+    if decision and (why := settlements.stays(events, decision)):
+        return _STAYS[why]
+    return None
+
+
+def _for_mend(row: dict, state: dict, workspace: str) -> bool:
+    """Whether a mending on this device could end this row now."""
+    from . import mending
     if mending.left_elsewhere(state, workspace):
         return False
     events = tasks.history(state['id'], workspace=workspace)
-    if settlements.assigned_by(events) == 'user':
-        return False
-    decision = ROWS[row['kind']]
-    if decision and settlements.settled(events, decision) >= settlements.LIMIT:
-        return False
     # One mending at a time on a Task, on any device: not its other rows while one is being looked at.
-    return not board_mend.under_way(events) and board_mend.available_in(events, _key(row), kept=None)
+    return (_persons(row, state, events) is None and not board_mend.under_way(events)
+            and board_mend.available_in(events, _key(row), kept=None))
 
 
 def _held_up(states: dict[str, dict]) -> dict[str, int]:
@@ -310,6 +326,54 @@ def finish(run: dict, outcome: str, text: str) -> None:
     """End the reservations of the rows the mending has not left with the person itself."""
     rows, claims = _of(run)
     _finish(rows, claims, run['workspace'], outcome, text)
+
+
+# ── For the person's list ──────────────────────────────────────
+
+# The events ``_persons`` and a row's reservations are read from.
+_READ = ('created', 'assigned', 'mend_claimed', 'mend_finished', settlements.DECIDED, settlements.CHANGED)
+LEFT, YOURS, LOOKING = 'left', 'yours', 'looking'
+
+
+def _decides_at(workspace: str) -> tuple[bool, bool]:
+    """Whether Mend looks at what waits in ``workspace`` on this device, and on a paired one."""
+    from . import decisions
+    here = current()['id']
+    return (_minutes() > 0 and decisions.allowed(workspace),
+            any(d['decides'] for d in tasks.dispatching(workspace) if d['device'] != here))
+
+
+def mark(rows: list[dict], workspace: str, *, now: float | None = None) -> None:
+    """Say on each Needs-you row of ``workspace`` where Mend stands with it,
+    as ``row['mend']`` (ADR 0497): ``left`` with the person, ``yours`` because
+    no mending may end it, both with one line on why, or ``looking``: Mend
+    looks first, so it does not count as waiting for the person yet. A row
+    older than a day, or none Mend will look at, carries no such mark."""
+    from . import mending
+    ours = [row for row in rows if row['workspace'] == workspace and row.get('task') and row['kind'] in ROWS]
+    if not ours:
+        return
+    at = time.time() if now is None else now
+    here, there = _decides_at(workspace)
+    states = {state['id']: state for state in tasks.listing(workspace=workspace, archived=True)}
+    histories = tasks.histories({row['task'] for row in ours}, _READ, workspace=workspace)
+    for row in ours:
+        state, events = states.get(row['task']), histories.get(row['task']) or []
+        if state is None:
+            continue
+        found = board_mend.attempts_in(events, _key(row), kept=None, now=at)
+        last = found[-1] if found else None
+        if last and last.get('left'):
+            row['mend'] = {'state': LEFT, 'why': last['diagnosis']}
+        elif not here and not there:
+            continue
+        elif (why := _persons(row, state, events)) is not None:
+            if why:
+                row['mend'] = {'state': YOURS, 'why': why}
+        elif last and last['outcome'] and not board_mend.available_in(events, _key(row), kept=None):
+            row['mend'] = {'state': LEFT, 'why': 'Mend looked at this and could not settle it.'}
+        elif at - (row['since'] or 0.0) < LOOKS_WITHIN and (there or not mending.left_elsewhere(state, workspace)):
+            row['mend'] = {'state': LOOKING, 'why': None}
 
 
 # ── The session's prompt ───────────────────────────────────────

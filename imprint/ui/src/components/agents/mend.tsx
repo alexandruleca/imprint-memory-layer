@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, Wrench } from "lucide-react";
+import { ChevronDown, Undo2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +21,7 @@ import { LoadMore } from "./load-more";
 import { TaskLink } from "./board/links";
 import { STATUS_LABELS } from "./board/format";
 import { openTask } from "./live";
+import { DECISIONS } from "./mend-settled";
 
 /** Mend log entries a page asks for. */
 const PAGE = 20;
@@ -105,6 +106,15 @@ export function openMendLog() {
     openAgentsTab("mend");
   } else {
     window.location.assign("/agents/#mend");
+  }
+}
+
+/** Open what Mend settled, on the Needs-you tab (ADR 0497). */
+export function openSettled() {
+  if (window.location.pathname.replace(/\/$/, "") === "/agents") {
+    openAgentsTab("needs-you", (search) => search.set("show", "settled"));
+  } else {
+    window.location.assign("/agents/?show=settled#needs-you");
   }
 }
 
@@ -276,6 +286,18 @@ export function MendDigestLines({ digest, title, onOpenTask }: {
   const { simple } = useUiMode();
   return (
     <div className="mt-1.5 grid gap-1">
+      {!!digest.decisions?.length && (
+        <ul aria-label={`${title}: decided for you`} className="grid gap-1 border-l-2 border-emerald-500/50 pl-2.5">
+          {digest.decisions.map((made) => (
+            <li key={`${made.task}-${made.at}`} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-muted-foreground">
+              <span className="shrink-0 font-medium text-foreground">{DECISIONS[made.decision] ?? made.decision}</span>
+              {made.task && <TaskLink id={made.task} onOpen={onOpenTask} />}
+              {made.title && <span className="min-w-0 break-words text-foreground/80">{made.title}</span>}
+              {made.why && <span className="w-full min-w-0 break-words">{made.why}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
       <ul aria-label={title} className="grid gap-1 border-l border-border pl-2.5">
         {digest.entries.map((entry) => (
           <li key={entry.id} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-muted-foreground">
@@ -290,11 +312,10 @@ export function MendDigestLines({ digest, title, onOpenTask }: {
       </ul>
       {digest.more > 0 && <p className="pl-2.5 text-xs text-muted-foreground">and {count(digest.more, "more entry", "more entries")}</p>}
       <FiledTasks filed={digest.filed} onOpen={onOpenTask} />
-      {!simple && (
-        <div>
-          <Button variant="ghost" size="xs" className="-ml-2" onClick={openMendLog}><Wrench aria-hidden /> Open the Mend log</Button>
-        </div>
-      )}
+      <div className="-ml-2 flex flex-wrap">
+        {!!digest.decisions?.length && <Button variant="ghost" size="xs" onClick={openSettled}><Undo2 aria-hidden /> See or change its decisions</Button>}
+        {!simple && <Button variant="ghost" size="xs" onClick={openMendLog}><Wrench aria-hidden /> Open the Mend log</Button>}
+      </div>
     </div>
   );
 }

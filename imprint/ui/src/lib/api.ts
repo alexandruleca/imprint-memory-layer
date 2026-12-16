@@ -1688,7 +1688,21 @@ export type NeedsYouRow = {
   digest?: MendDigest;
   /** An agent's request to approve a project folder for a workspace, approved or declined here (ADR 0386). */
   approval?: WorkspaceRequest;
+  /** Where Mend stands with it (ADR 0497): `left` with the person or `yours` alone, both with the reason, or
+   * `looking`: Mend looks first, so it does not count yet. Absent when Mend has no part in it. */
+  mend?: { state: "left" | "yours" | "looking"; why: string | null };
 };
+/** A decision Mend made for the person (ADRs 0491, 0497): what it changed (`did`), why, and how the person may change it. */
+export type MendDecision = {
+  id: string; task: string; title: string; project: string | null; status: TaskStatus; decision: string; at: number;
+  why: string; did: string;
+  changed: { how: string; at: number; follow_up: string | null } | null;
+  ways: ("answer" | "undo" | "take" | "follow_up")[];
+  /** Why it cannot simply be undone, when that is so. */
+  kept: string | null;
+  question: { id: string; text: string; options: string[]; picked: number | null } | null;
+};
+export type MendDecisions = { total: number; offset: number; entries: MendDecision[]; next: number | null };
 /** An agent's use_workspace for a folder this device has not approved for that workspace (ADR 0386). */
 export type WorkspaceRequest = {
   id: string; workspace: string; folder: string; file: string;
@@ -1704,6 +1718,8 @@ export type MendDigest = {
     decided?: number; decisions_refused?: number; left?: number;
   };
   entries: MendLogEntry[]; more: number; filed: MendFiled[];
+  /** The day's decisions, beside its entries (ADR 0497); an older API lists them among those. */
+  decisions?: { task: string | null; title: string | null; decision: string; why: string; at: number }[];
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
 /** How long the Needs-you list may take before the dashboard says so and offers a retry. */
@@ -1917,6 +1933,15 @@ export type MendLogPage = {
 /** This device's Mend log for the workspace on show, newest first, one page at a time. */
 export function getMendLog(offset = 0, limit = 20) {
   return fetchAPI<MendLogPage>(`/api/tasks/mend-log?offset=${offset}&limit=${limit}`);
+}
+/** What Mend settled for the person in the workspace on show, on any device, newest first (ADR 0497). */
+export function getMendDecisions(offset = 0, limit = 20) {
+  return fetchAPI<MendDecisions>(`/api/tasks/decisions?offset=${offset}&limit=${limit}`);
+}
+/** Change one of Mend's decisions; `follow_up` is the Task that changes finished work. */
+export function changeMendDecision(task: string, id: string, body: { how: "answer" | "undo" | "take" | "follow_up"; option?: number; text?: string }) {
+  return fetchAPI<{ how: string; task: BoardTask; reopened: boolean; follow_up: string | null }>(
+    `/api/tasks/${encodeURIComponent(task)}/decisions/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify(body) });
 }
 /** Comments agents addressed to the user, unread, and the Tasks waiting in Review. */
 export function getTaskInbox() {

@@ -250,6 +250,20 @@ def _events(conn: sqlite3.Connection, task: str) -> list[dict]:
     return [_event(row) for row in fetch(conn, 'SELECT * FROM events WHERE task = ? ORDER BY hlc, id', (task,))]
 
 
+def _events_of(conn: sqlite3.Connection, tasks, kinds=None) -> dict[str, list[dict]]:
+    """The events of several Tasks, by uid and oldest first, in one query;
+    ``kinds`` only, when given."""
+    found: dict[str, list[dict]] = {uid: [] for uid in tasks}
+    sql = 'SELECT * FROM events WHERE task IN (SELECT value FROM json_each(?))'
+    params = [json.dumps(list(found))]
+    if kinds is not None:
+        sql += ' AND kind IN (SELECT value FROM json_each(?))'
+        params.append(json.dumps(list(kinds)))
+    for row in fetch(conn, f'{sql} ORDER BY hlc, id', params):
+        found[row['task']].append(_event(row))
+    return found
+
+
 def _project(conn: sqlite3.Connection, task: str) -> dict:
     """Recompute one Task's state from its events and keep it; a deleted
     Task leaves the projection."""

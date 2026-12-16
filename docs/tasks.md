@@ -303,6 +303,20 @@ These stay with you:
 
 Each decision is signed **Mend** on the Task, with its reason, and the Task's history keeps what it replaced.
 The Mend log and the day's digest list them.
+
+**Needs you** shows where Mend stands with each entry ([ADR 0497](adr/0497-needs-you-says-why-an-entry-needs-the-person-and-lists-what-mend-settled.md)).
+**Why you** is Mend's sentence on an entry it left with you, or the rule that keeps the entry yours.
+Under **Mend looks first** are entries a mending has still to look at: the tray and the floating button leave them out of their count until Mend has left one with you or a day has passed, and you can settle one yourself at any time.
+**Settled by Mend** lists every decision in the workspace, whichever paired device made it, with its reason and what it changed.
+**Change** offers what is still possible:
+
+- give a settled Question another answer, as for any Assumption;
+- **Undo it**, which puts back the text, the Blockers, the Blocked mark or the comments, unless someone changed the same thing since;
+- **Give me the task**, which assigns it to you and stops a session at work on it;
+- on a Done Task, say what you want instead, which becomes a Ready Task.
+
+Mend never makes that kind of decision on that Task again.
+
 A paired device on an earlier release still shows an `access` Question Mend settled as waiting.
 See [ADR 0491](adr/0491-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md).
 
