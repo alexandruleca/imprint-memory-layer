@@ -635,8 +635,23 @@ test.describe('versions and the Trash', () => {
     await expect(page.getByRole('textbox', { name: 'Note', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Restore', exact: true }).click();
     await expect(row(page, /Tour of the workshop/)).toHaveAttribute('aria-current', 'true');
+    await expect(list(page).getByRole('button')).toHaveText([/Tour of the workshop/, /Van service/, /Quiz questions/, /Weak passwords/]);
     await expect(text(page)).toBeFocused();
     expect(api.get('tour').trashed_at).toBeNull();
+  });
+
+  test('the list and the Trash keep their own notes, however quickly one follows the other', async ({ page }) => {
+    await openNotes(page, new NotesApi());
+    const trash = page.getByRole('navigation', { name: 'Trash' });
+    await expect(title(page)).toHaveValue('Tour of the workshop');
+    for (let visit = 0; visit < 2; visit++) {
+      await page.getByRole('button', { name: /^Trash 1/ }).click();
+      await expect(trash.getByRole('button')).toHaveText([/Old list/]);
+      await expect(page.getByText('In Trash. Deleted for good in 27 days.')).toBeVisible();
+      await page.getByRole('button', { name: 'All notes' }).click();
+      await expect(list(page).getByRole('button')).toHaveText([/Tour of the workshop/, /Van service/, /Quiz questions/, /Weak passwords/]);
+      await expect(title(page)).toHaveValue('Tour of the workshop');
+    }
   });
 
   test('deleting for good asks first, and Escape keeps the note', async ({ page }) => {
@@ -744,6 +759,18 @@ test.describe('the page', () => {
     await expect(title(page)).toHaveValue('Quiz questions');
     await page.goto('/notes/?note=nobody');
     await expect(page.getByText('This note was deleted, or is in another workspace.')).toBeVisible();
+  });
+
+  test('Back in the browser opens the note its address names, not the last edited one', async ({ page }) => {
+    await openNotes(page, new NotesApi());
+    await row(page, /Quiz questions/).click();
+    await expect(page).toHaveURL(/note=quiz/);
+    await page.getByRole('link', { name: 'Search', exact: true }).first().click();
+    await expect(page).toHaveURL(/search/);
+    await page.goBack();
+    await expect(title(page)).toHaveValue('Quiz questions');
+    await expect(row(page, /Quiz questions/)).toHaveAttribute('aria-current', 'true');
+    await expect(page).toHaveURL(/note=quiz/);
   });
 
   test('without the dashboard’s secret nothing is asked for or shown', async ({ page }) => {

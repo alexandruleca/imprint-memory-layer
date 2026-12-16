@@ -46,7 +46,7 @@ function Notes({ workspace }: { workspace: string }) {
   const searched = useDebounced(query.trim(), 200);
   // Notes hold secrets in plain text: no copy of the list stays in the browser's storage.
   const list = useCached(`notes:${view}:${rows}:${project}:${searched}`, () => getNotes(workspace, { view, query: searched, project, count: rows }),
-    { persist: false, refreshInterval: 15_000, revalidateOnJobs: false });
+    { persist: false, refreshInterval: 15_000, revalidateOnJobs: false, dedupeMs: 0 });
   // What was listed last stays while a search, or the next rows, are read.
   const [shown, setShown] = useState<{ view: NoteView; list: NoteList } | null>(null);
   if (list.data && (shown?.list !== list.data || shown.view !== view)) setShown({ view, list: list.data });
@@ -63,13 +63,13 @@ function Notes({ workspace }: { workspace: string }) {
   const show = (next: NoteDraft | null) => {
     if (next) next.open = true;
     if (next === draft) return;
-    if (draft) void leaveDraft(draft).then(refresh);
+    if (draft) void leaveDraft(draft).then(() => latest.current.refresh()); // The list on the page by then.
     setDraft(next);
     setAddress(next?.id ?? null);
   };
   // For effects that only start something: they must not run again when these change.
-  const latest = useRef({ show, draft, workspace, unsaved });
-  useEffect(() => { latest.current = { show, draft, workspace, unsaved }; });
+  const latest = useRef({ show, draft, workspace, unsaved, refresh });
+  useEffect(() => { latest.current = { show, draft, workspace, unsaved, refresh }; });
 
   useEffect(() => {
     guardDrafts();
@@ -85,11 +85,11 @@ function Notes({ workspace }: { workspace: string }) {
   // Nothing chosen yet: a note whose words are not saved, else the last edited one beside the list, or a first one to write.
   useEffect(() => {
     const { show, draft, workspace, unsaved } = latest.current;
-    if (!current || draft) return;
+    if (!current || draft || wanted) return;
     if (view === "active" && unsaved.length && (firstUse || isWide())) show(unsaved[0]);
     else if (firstUse) show(newDraft(workspace));
     else if (current.notes.length && isWide()) show(openDraft(workspace, current.notes[0].id));
-  }, [current, firstUse, view]);
+  }, [current, firstUse, view, wanted]);
   // Words that waited are saved: the list can have their note now.
   const waiting = useRef(0);
   useEffect(() => {
@@ -152,7 +152,7 @@ function Notes({ workspace }: { workspace: string }) {
     toast("Moved to Trash", { action: { label: "Undo", onClick: () => {
       void attempt(async () => {
         await restoreNote(workspace, id);
-        await refresh();
+        await latest.current.refresh();
         setView("active");
         latest.current.show(openDraft(workspace, id));
       }, "The note was not restored");
