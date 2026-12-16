@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRightLeft, Copy, CornerDownRight, Link2, MessageSquare, MoreHorizontal, SquareTerminal, Wrench } from "lucide-react";
+import { ArrowRightLeft, Copy, CornerDownRight, Link2, MessageSquare, MoreHorizontal, Wrench } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { StatusDot } from "../status";
 import { STATUS_LABELS, ago, trouble, who } from "./format";
 import { clientName } from "../format";
-import { canWorkInCursor, workOnInCursor } from "../hosted";
+import { canWorkOnTask, HostedTaskActions } from "../hosted";
 import { canMend, mendThisTask } from "../mend";
 import { CopyId, copyTask } from "./links";
 import { platformLabel } from "./platform";
@@ -132,7 +132,7 @@ export function TaskCard({ task, now, simple, dragging, showProject = true, show
         }>
           <MoreHorizontal aria-hidden />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuContent align="end" className="w-60">
           <DropdownMenuGroup>
             <DropdownMenuItem onClick={() => void copyTask(task.id)}><Copy aria-hidden /> Copy id</DropdownMenuItem>
             <DropdownMenuItem onClick={() => void copyTask(task.id, "link")}><Link2 aria-hidden /> Copy link</DropdownMenuItem>
@@ -140,12 +140,10 @@ export function TaskCard({ task, now, simple, dragging, showProject = true, show
               <DropdownMenuItem onClick={() => onOpenTask(task.feature!)}><CornerDownRight aria-hidden /> Open its Feature</DropdownMenuItem>
             )}
           </DropdownMenuGroup>
-          {/* A Cursor session Imprint hosts, started with this Task as its first message (ADR 0297),
+          {/* A hosted session, started with this Task as its first message (ADR 0297),
               and a mending of it on this device, which only the person asks for (ADR 0314). */}
-          {(canWorkInCursor(task) || canMend(task)) && <DropdownMenuSeparator />}
-          {canWorkInCursor(task) && (
-            <DropdownMenuItem onClick={() => workOnInCursor(task)}><SquareTerminal aria-hidden /> Work on this in Cursor</DropdownMenuItem>
-          )}
+          {(canWorkOnTask(task) || canMend(task)) && <DropdownMenuSeparator />}
+          {canWorkOnTask(task) && <HostedTaskActions task={task} />}
           {canMend(task) && (
             <DropdownMenuItem onClick={() => void mendThisTask(task.id)}><Wrench aria-hidden /> Mend this task</DropdownMenuItem>
           )}

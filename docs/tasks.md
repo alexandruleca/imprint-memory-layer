@@ -150,9 +150,11 @@ You, or a different agent session that reviewed it, move it to **Done**; the ses
 Your move to **Done** is an approval to land the Task's branch: with Land on, Istaryo merges it, opens a pull request where it may not push, or starts a landing session, the same way it does after a Dispatched review passes ([ADR 0295](adr/0295-the-persons-done-means-land-it.md)).
 Releasing a claim without finishing puts the Task back in Ready (Backlog without acceptance criteria); `istaryo tasks release T-…` ends any agent's claim.
 
-**Work on this in Cursor**, on a Board card's menu and in a Task's drawer on the dashboard, hands a Task to a Cursor session Istaryo hosts in the Task's project ([ADR 0297](adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md), [Hosted sessions](agents/hosted-cursor.md)).
-The session gets the Task's id, title and criteria as its first message and claims it itself, like any agent; Istaryo claims nothing for it.
-It is offered only for a Task no running agent holds that is neither a Feature nor Done or Cancelled, and a Task assigned to you is taken off you once Cursor's session opens, just before it gets the Task, since agents do not claim yours: a session that cannot start leaves it yours.
+**Work on this** on a Board card's menu and in a Task's drawer offers the [hosted clients](agents/hosted-cursor.md) found for its project ([ADR 0485](adr/0485-hosted-task-sessions-use-linked-worktrees.md)).
+The session receives the Task's id, title and criteria and claims it through its own Board connection.
+You can start one for an unfinished Task that no running agent holds.
+Features and cancelled Tasks are excluded.
+If the Task is assigned to you, the handover waits for the session to open so a failed start leaves it yours.
 
 ## Taking over and taking work unasked
 

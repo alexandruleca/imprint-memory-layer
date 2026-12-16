@@ -1,4 +1,4 @@
-"""Work on this in Cursor: a hosted session started from a Task (ADR 0297).
+"""Work on this: a hosted session started from a Task (ADR 0297).
 
 The person starts one from a Task's card or its drawer. Imprint checks that
 the Task can be worked on (a Task, not a Feature; neither Done nor
@@ -6,10 +6,10 @@ Cancelled; held by no live session) and starts a hosted session in the
 Task's project whose first message is the Task: its id, its title, its
 acceptance criteria and how to take it. The session claims the Task itself,
 as any agent session does by the imprint-tasks skill, so the claim names
-Cursor's own session and is renewed by its own Imprint server; Imprint holds
+the client's own session and is renewed by its own Imprint server; Imprint holds
 no claim for it. A Task assigned to the person is handed over: agents do not
 claim the person's Tasks, so the person is taken off it, as their own change,
-once Cursor's session has opened and just before it gets the Task. A start
+once the session has opened and just before it gets the Task. A start
 that fails or is stopped before then leaves the Task as it was, and so does a
 Task the Board changed meanwhile (the person no longer on it, or it Done,
 Cancelled or held by a live session).
@@ -94,7 +94,7 @@ def _handover(ref: str, workspace: str):
     return hand
 
 
-def start(task, *, text=None, model=None, mode=None, workspace: str | None = None) -> dict:
+def start(task, *, text=None, model=None, mode=None, client='cursor', workspace: str | None = None) -> dict:
     """Start a hosted session on ``task`` in its project, with the Task as
     its first message and the person's ``text`` after it. Unavailable when
     the Task cannot be worked on now, Full when ``agents.hosted_max`` run
@@ -105,12 +105,13 @@ def start(task, *, text=None, model=None, mode=None, workspace: str | None = Non
         raise ValueError('Name the Task to work on')
     workspace = workspace or config.get_active_workspace()
     note = _note(text)
-    model, mode = clients.check_model(model), clients.check_mode(mode)
+    hosted = clients.get(client)
+    model, mode = clients.check_model(model), clients.check_mode(mode, hosted)
     state = tasks.get(task.strip(), workspace=workspace)
     why = unavailable(state)
     if why:
         raise Unavailable(why)
     handover = _handover(state['id'], workspace) if 'user' in state['assignees'] else None
     return sessions.start(state['project'], message(state, workspace, note), model=model, mode=mode,
-                          workspace=workspace, task={'id': state['id'], 'title': state['title']},
+                          client=hosted.client, workspace=workspace, task={'id': state['id'], 'title': state['title']},
                           before_first=handover)

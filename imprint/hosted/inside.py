@@ -93,6 +93,10 @@ class Inside(HostedClient):
         git_dir, closed = _repository(place['path'])
         try:
             person = self._person(found, distro, model)
+            if task and not person.server:
+                raise confined.Unready('connect Istaryo’s Board tools before starting a Task')
+            if task and (closed or not git_dir):
+                raise confined.Unready(closed or 'the Task needs a linked Git worktree')
             tmp = run_temp.make(session_id, distro)
             if why := sandbox.check(lambda argv: dispatch_clients._call(argv, distro), home=confined.home(distro), cwd=cwd, tmp=tmp,
                                     git_dir=git_dir, shown=self.shown):
