@@ -194,6 +194,25 @@ def system_checkpoint(task: str, text: str, *, branch: str, commit: str,
     return view.public(view.by_uid[uid])
 
 
+def review_resolution(task: str, session: str, *, branch: str, reviewed: str, tip: str, workspace: str) -> None:
+    """Replace the reviewed handoff and end its landing claim in the same transaction."""
+    with _writing(workspace) as conn:
+        uid = _uid(conn, task)
+        state = _state(conn, uid)
+        holder, last = state.get('holder') or {}, state.get('last_checkpoint') or {}
+        if (state['status'] != 'done' or state.get('blocked') or not holder.get('landing')
+                or holder.get('session') != session or last.get('branch') != branch
+                or not reviewed.startswith(last.get('commit') or 'missing')):
+            raise ValueError('The Task or landing claim changed during publication')
+        actor = _actor(actors.SYSTEM)
+        _append(conn, uid, 'checkpoint', {'text': 'Resolved the conflict with the Feature branch.',
+                                        'branch': branch, 'commit': tip, 'next': 'Review the resolution.'}, actor)
+        from .feature_branches import check_checkpoint
+        check_checkpoint(conn, state)
+        _append(conn, uid, 'moved', {'status': 'review'}, actor)
+        _project(conn, uid)
+
+
 def release(task: str, *, status: str | None = None, actor: dict | None = None,
             workspace: str | None = None, expected_session: str | None = None, preserve_status: bool = False, check=None) -> dict:
     """End a claim without finishing: its holder, the user, or Imprint

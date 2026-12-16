@@ -502,6 +502,10 @@ def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None =
     commits = blocker_commits(state, workspace) if commits is None else commits
     if not commits:
         return []
+    from . import feature_work
+    scoped = feature_work.missing(state, commits, workspace, memo=memo)
+    if scoped is not None:
+        return scoped
     known_missing: list[str] = []
     if settled:
         recorded = recorded_base(state['id'], workspace)
@@ -910,7 +914,9 @@ def fetch_work(task: str, folder: dict, workspace: str, handoff: dict) -> str | 
     commit, branch = handoff.get('commit'), handoff.get('branch')
     if not commit or not branch or git.has_commit(folder['path'], commit):
         return None
-    remote = remote_of(folder, recorded_base(task, workspace))
+    from . import feature_work
+    base = recorded_base(task, workspace)
+    remote = feature_work.upstream(folder, base, workspace) if is_feature_branch(base) else remote_of(folder, base)
     if not remote:
         return NO_UPSTREAM
     key, now = (folder['path'], branch), time.monotonic()

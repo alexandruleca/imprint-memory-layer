@@ -53,7 +53,7 @@ import uuid
 
 from .. import adr_landing, tasks
 from ..tasks.actors import SYSTEM
-from . import base_ci, folders, git, github, guards, landing_session, merge_repo, pr_landing, prs, store, worktrees
+from . import base_ci, feature_work, folders, git, github, guards, landing_session, merge_repo, pr_landing, prs, store, worktrees
 
 # A branch's ADRs are numbered, and the index merged, as Land merges it (ADR 0305).
 adr_landing.configure(git.command, git.GitError, network=git.inherited_network,
@@ -140,6 +140,9 @@ def lined_up(workspace: str, *, pull_requests: bool = False,
             via = 'pr'
         else:
             continue
+        shared = feature_work.destination(state)
+        if shared and via == 'pr':
+            continue  # approval of a pull request cannot replace a Feature Task's review
         if block := state.get('blocked'):
             held_back.append({**state, 'via': via, 'waits_for': [], 'waits': f"blocked: {block['reason']}"})
             continue
@@ -154,6 +157,9 @@ def lined_up(workspace: str, *, pull_requests: bool = False,
         if _held(state, workspace, history, probe=probe) or \
                 _lasting_hold(state, workspace, history, probe=probe, via=via, remotes=remotes):
             continue  # failed or lasting refusal, and nothing relevant changed (ADRs 0274, 0280)
+        if shared:
+            found.append({**state, 'via': via})
+            continue  # any pull request belongs to the whole Feature
         noted = pr_landing.noted_head(history) if via == 'review' else None
         held_pr = noted and pr_landing.held(
             state, history, _remote_url(state['project'], workspace, remotes), _task_stamp(history))
@@ -176,6 +182,15 @@ def waits_text(blockers: list[str]) -> str:
     return f"waits for {' and '.join(names)} to land"
 
 
+def _feature_hold(state: dict, base: str | None, workspace: str) -> bool:
+    """Never redirect a managed Task to the project base, even after opt-out."""
+    if not guards.is_feature_branch(base):
+        return tasks.feature_branches.blocks_task_landing(state, workspace)
+    entry = feature_work.destination(state)
+    return not (entry and entry['branch'] == base and entry.get('landing') != 'landed'
+                and tasks.feature_branches.enabled())
+
+
 def _target(state: dict, workspace: str, *, network: bool = True) -> tuple[str, str, str] | None:
     """The folder, base and remote a deploy of the Task merges into, found
     as ``deploy`` finds them; None where ``deploy`` would stop before
@@ -189,11 +204,12 @@ def _target(state: dict, workspace: str, *, network: bool = True) -> tuple[str, 
         base = guards.recorded_base(state['id'], workspace) or guards.project_base(folder, workspace, network=network)
     except (ValueError, git.GitError):
         return None
-    if not base or guards.is_task_branch(base) or guards.is_feature_branch(base):
+    # A new Feature with no branch yet checks its outside Blockers on the project base.
+    if not base or guards.is_task_branch(base) or (guards.is_feature_branch(base)
+                                                   and _feature_hold(state, base, workspace)):
         return None
-    if tasks.feature_branches.blocks_task_landing(state, workspace):
-        return None
-    remote = guards.remote_of(folder, base)
+    remote = (feature_work.upstream(folder, base, workspace) if guards.is_feature_branch(base)
+              else guards.remote_of(folder, base))
     return (folder['path'], base, remote) if remote else None
 
 
@@ -213,6 +229,10 @@ def unlanded(state: dict, workspace: str, *, probe: bool = False,
                if blocker not in waits}
     if not commits:
         return waits
+    scoped = feature_work.missing(state, commits, workspace, refresh=bool(at),
+                                  probe=_fetch_base if probe and not at else None)
+    if scoped is not None:
+        return waits + scoped
     target = at or _target(state, workspace, network=probe)
     if target is None:
         return waits
@@ -358,8 +378,7 @@ def _lasting_hold(state: dict, workspace: str, history: list[dict], *, probe: bo
             return False
         if marker == FEATURE_LANDS:
             # The person can opt out or disable branches without editing this Task.
-            return (guards.is_feature_branch(guards.recorded_base(state['id'], workspace))
-                    or tasks.feature_branches.blocks_task_landing(state, workspace))
+            return _feature_hold(state, guards.recorded_base(state['id'], workspace), workspace)
         if marker == DEFAULT_REFUSED:
             # "(remote/base)" follows the marker in the comment deploy wrote.
             after = text.split(DEFAULT_REFUSED, 1)[-1]
@@ -619,18 +638,15 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         base = None  # only a Task branch checked out there (ADR 0268)
     if not commit or not base:
         return None
-    # A Feature in branch mode lands as a whole later; its Tasks never go onto
-    # the project base alone. A Feature branch recorded as the Task's base is
-    # also not the project base: older releases that ignore Board `branches`
-    # still merge into that recorded base, so they never touch the project base
-    # either. Merging into the Feature branch is a later Task of this Feature.
-    if (tasks.feature_branches.blocks_task_landing(state, workspace)
-            or guards.is_feature_branch(base)):
-        feature = state.get('feature') or 'its Feature'
+    current = handoff['task']
+    shared = guards.is_feature_branch(base)
+    if _feature_hold(current, base, workspace):
         _say_once(task, workspace, FEATURE_LANDS,
-                  f'The Dispatcher on this device {FEATURE_LANDS} ({feature}). '
-                  f'Wait for the Feature to land, or opt it out with '
-                  f'`istaryo tasks branches {feature} opt-out`.')
+                  f'The Dispatcher on this device {FEATURE_LANDS}. '
+                  'Check the recorded Feature branch and the Feature branches setting.')
+        return None
+    if shared and (current['status'] != 'done' or current.get('holder') or current['project'] != state['project']
+                   or state.get('via') == 'pr' or not waiting(tasks.history(task, workspace=workspace))):
         return None
     # A Task branch as recorded base is never merged into (ADR 0268/0274); when
     # the work is already in the project's main base, note it as already in
@@ -642,7 +658,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         except ValueError:
             _say_once(task, workspace, TASK_BASE, lambda: _task_base_note(folder, workspace, base, branch))
             return None
-    remote = guards.remote_of(folder, into)
+    remote = feature_work.upstream(folder, into, workspace) if shared else guards.remote_of(folder, into)
     if not remote:
         _say_once(task, workspace, NO_REMOTE, f'The Dispatcher on this device {NO_REMOTE} ({into}). Merge it yourself, '
                   f'or give the branch an upstream. {_merge_link(folder, None, into, branch)}')
@@ -671,7 +687,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                                made=guards.made_from(task, workspace))
         default = git.default_branch(path, remote, refresh=True) if not found else None
         can_push = _allowed(into, default, never_default=pr_only)
-        approved = state.get('approved_pr')
+        approved = None if shared else state.get('approved_pr')
         pr_head = approved.get('headRefName') if approved else None
         pr_work = None
         if (pr_head and can_push and approved.get('baseRefName') == into
@@ -690,7 +706,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         history = None
         prepared = None
         adr_result = None
-        can_open_pr = not (direct or pr_work) and pr_landing.possible(state, remote_url)
+        can_open_pr = not (shared or direct or pr_work) and pr_landing.possible(state, remote_url)
         if not found and state['status'] == 'done' and (
                 pr_work or (not state.get('held_pr') and (direct or can_open_pr))):
             current = tasks.get(task, workspace=workspace)
@@ -698,7 +714,9 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                     or unlanded(current, workspace, at=(path, into, remote))):
                 return None
             history = tasks.history(task, workspace=workspace)
-            prepared = landing_session.prepared(state, workspace, path, history, into, target, work)
+            # Feature conflict resolutions travel on the Task branch for a new review.
+            if not shared:
+                prepared = landing_session.prepared(state, workspace, path, history, into, target, work)
             if pr_work and pr_landing.conflicts(path, target, pr_work):
                 if approved.get('isCrossRepository'):
                     return None  # Land cannot update a branch in somebody else's fork
@@ -765,7 +783,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 how += f' through {through[:12]}, {_ALREADY_IN[kind]}'
             pushed = through
             # The pull request Imprint opened for it, merged on GitHub, is named (ADR 0290).
-            pr = pr_landing.merged(path, remote_url, tasks.history(task, workspace=workspace), target)
+            pr = None if shared else pr_landing.merged(path, remote_url, tasks.history(task, workspace=workspace), target)
             if pr:
                 how = f"pull request #{pr['number']} merged as {pr['merge'][:12]}" + \
                     (f" ({pr['url']})" if pr.get('url') else '')
@@ -815,6 +833,11 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                           f'{branch or "its branch"}). Push it, and deploy runs on the next pass, or merge it '
                           f'yourself. {_merge_link(folder, remote, into, branch)}')
                 return None
+            if shared:
+                latest = tasks.handoff(task, workspace=workspace)
+                if (latest.get('commit') != commit or latest['task']['status'] != 'done'
+                        or latest['task'].get('holder') or _feature_hold(latest['task'], into, workspace)):
+                    return None
             outcome = _merge_and_push(folder, task, pr_head if pr_work else branch or work[:12],
                                       pr_work or (prepared or {}).get('tip') or work, remote, into, target)
             if outcome is None:

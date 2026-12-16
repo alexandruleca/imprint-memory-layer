@@ -43,7 +43,29 @@ A device that previously enabled only Shepherd lands through approved pull reque
 The CLI accepts the old `deploy` and `shepherd` names with a migration note for one release.
 Each pass resolves a project's folder and remote once; an open pull request is re-checked about every five minutes, and a merged, closed or missing one is not asked again until the Task changes; a lasting refusal (a Task's branch as base, no upstream remote, or a default branch not allowed) is not retried until the Task changes or you list the base for Land ([ADR 0280](../adr/0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md)).
 
+## Tasks on a Feature branch
+
+With [Feature branches](worktrees.md#feature-branches) enabled, Land merges a reviewed Task into its Feature’s shared branch in the same repository.
+Moving the Task to Done yourself gives the same approval.
+The shared branch must match the Task’s recorded base and the Feature’s Board entry.
+Land uses the remote tracked by the Feature’s project base, even after you switch branches locally.
+It opens no pull request for an individual Task, including where the project base requires a pull request.
+A device restricted to approved pull requests cannot make this direct push.
+
+If a Task conflicts with the Feature branch, a [landing session](#landing-sessions) resolves it in isolation.
+Istaryo checks the merge parents, publishes the resolution as a fast-forward of the Task branch, records the new checkpoint and returns the Task to Review.
+The Feature branch stays unchanged until the new review passes or you move the Task to Done.
+
+A merged Task shows **on the Feature branch** until its Feature lands on the project base.
+It stays out of **Waiting to land**.
+A finished Feature awaiting landing counts once per project toward the pause on new Work, so an unfinished Feature can still start its remaining Tasks.
+Automatic landing of the whole Feature is still pending.
+See [ADR 0453](../adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md).
+
 ## Blockers
+
+Inside a Feature, a Done Blocker counts once its work is on the shared branch in this repository.
+Outside that Feature, the project base must contain the work, even if another Feature’s branch already includes it.
 
 Land holds a Task with a Blocked mark or an open Question, including an approved pull request.
 The CLI and the Board's Dispatcher strip show a reviewed Done Task under Waiting to land with `blocked: <reason>`.
