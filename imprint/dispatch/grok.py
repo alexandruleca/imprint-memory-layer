@@ -7,9 +7,8 @@ in reach, so all of it runs inside Istaryo's (ADR 0448).
 A run has a Grok home of its own, mounted where the person's is. It holds the
 settings that say which model answers, what leaves the computer and what is
 refused; those that allow or start something stay behind. The sign-in itself
-is shown read-only and never copied. Grok renews one shortly before its end
-and the old one is void then, so the person's own Grok renews it first when
-it would end during a session.
+is shown read-only and never copied. Renewed by a session it would be lost to
+the person, so none starts that could outlast it.
 
 An action nobody can approve ends a ``grok -p`` without a result. ``ROUNDS``
 goes on with the same session then, and says what was not done.
@@ -21,8 +20,10 @@ import json
 import os
 import posixpath
 import shlex
+import time
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from .. import sandbox
@@ -56,13 +57,10 @@ COPY = ('umask 077; mkdir -p -- "$1/downloads" && cd -- "$2" || exit; [ ! -e aut
 START = ('''for name in $(awk 'BEGIN { for (name in ENVIRON) print name }'); do case $name in '''
          f'''{'|'.join(VARIABLES)}) ;; GROK_*) unset "$name" ;; esac; done; '''
          'export GROK_HOME="$1" GROK_DISABLE_AUTOUPDATER=1 GROK_AUTH_EARLY_INVALIDATION_SECS=0; shift; exec "$@"')
-# ``sh -c RENEW sh <Grok's home> <Grok> <seconds>``: renew a sign-in that ends within that time. One that is renewed
-# again at once never lasts so long. In ``/``: a project's own settings are read inside the sandbox only.
-RENEW = ('cd / && [ -e "$1/auth.json" ] || exit 0; mark() { stat -L -c "%i %y" -- "$1"; }; '
-         'export GROK_HOME="$1" GROK_DISABLE_AUTOUPDATER=1 GROK_AUTH_EARLY_INVALIDATION_SECS="$3"; '
-         '"$2" models >/dev/null && was=$(mark "$1/auth.json") && "$2" models >/dev/null && '
-         '{ [ "$was" = "$(mark "$1/auth.json")" ] || echo short; }')
-TO_SPARE = 1800            # seconds a sign-in lasts beyond the longest session: the claim is shared before it starts
+# ``sh -c LOOK sh <Grok> <the sign-in>``: Grok's own file, then what the sign-in says of its kind and end, and no more.
+LOOK = ('readlink -f -- "$1" || exit; [ ! -e "$2" ] || { echo signed; '
+        """grep -oE '"(auth_mode|expires_at)": *"[^"]*"' -- "$2" || true; }""")
+TO_SPARE = 1800            # seconds a sign-in must last beyond the longest session: the claim is shared before it starts
 # ``sh -c ROUNDS sh <folder> <session> <most rounds> <Grok> <flag>...``, with the prompt on standard input.
 ROUNDS = '''dir=$1 session=$2 most=$3 round=1 how=--session-id; shift 3
 mkdir -p -- "$dir" && cat >"$dir/prompt" || exit
@@ -82,7 +80,7 @@ done'''
 MOST_ROUNDS = 25
 FLAGS = ('--output-format', 'stream-json', '--permission-mode', 'auto', '--sandbox', PROFILE, '--no-memory', '--no-plan',
          '--allow', 'MCPTool(imprint__*)')
-SIGNED_OUT = ('You are not authenticated', 'Authentication required', 'Not logged in')
+SIGNED_OUT = ('You are not authenticated', 'Authentication required', 'Not logged in', 'Unauthorized (401)')
 
 
 @dataclass(frozen=True)
@@ -92,6 +90,7 @@ class Person:
     home: str                        # Grok's own folder
     server: str = ''                 # the shell command of Istaryo's server for this client
     signed_in: bool = False          # whether there is a sign-in to show
+    ends: datetime | None = None     # when it has to be renewed, if it says so
     # Their settings and what their organization requires, which may hold keys.
     settings: dict = field(default_factory=dict, repr=False)
     required: dict = field(default_factory=dict, repr=False)
@@ -143,10 +142,25 @@ def read(binary: str, where: str | None = None) -> Person:
             raise Unready(f"the rules in Claude Code's {name}, which Grok keeps to as well, could not be read") from None
         for action, rules in _refusals(given.get('permissions') if isinstance(given, dict) else None).items():
             permission[action] = permission.get(action, []) + rules
-    binary, _, signed = _run(where, ['sh', '-c', 'readlink -f -- "$1" && { [ ! -e "$2" ] || echo signed; }', 'sh', binary,
-                                     posixpath.join(home, 'auth.json')]).partition('\n')
-    return Person(binary, home, '' if where and not launcher else sandbox.server_command(launcher), bool(signed.strip()),
+    binary, *signed = _run(where, ['sh', '-c', LOOK, 'sh', binary, posixpath.join(home, 'auth.json')]).splitlines()
+    return Person(binary, home, '' if where and not launcher else sandbox.server_command(launcher), bool(signed), _ends(signed),
                   {**theirs, 'permission': permission}, _toml(posixpath.join(home, 'requirements.toml'), where))
+
+
+def _ends(said: list[str]) -> datetime | None:
+    """When the sign-in that ``LOOK`` describes has to be renewed. One from a
+    command of the person's does not: a session asks the command itself."""
+    given = [line.partition(':')[0::2] for line in said]
+    if any(name == '"auth_mode"' and of.strip() == '"external"' for name, of in given):
+        return None
+    ends = []
+    for name, of in given:
+        if name == '"expires_at"':
+            try:
+                ends.append(datetime.fromisoformat(of.strip().strip('"')).astimezone())
+            except ValueError:
+                pass
+    return max(ends, default=None)  # an older one of another account may still be there
 
 
 def _over(below: dict, above: dict) -> dict:
@@ -207,11 +221,13 @@ def last_words(lines: list[str]) -> str:
     """How a session ended, from its log: why it was stopped or did not
     start, its last text or error, else its last step; '' when it says none."""
     step = ''
-    for line in reversed(lines):
+    for at, line in reversed(list(enumerate(lines))):
         try:
             event = json.loads(line)
         except ValueError:
-            for mark in (f'{sandbox.NAME}: ', 'istaryo: ', 'Error: '):
+            if line.startswith('Error: '):
+                return _error('\n'.join(lines[at:]).removeprefix('Error: '))
+            for mark in (f'{sandbox.NAME}: ', 'istaryo: '):
                 if line.startswith(mark):
                     return line.removeprefix(mark).strip()
             continue
@@ -228,13 +244,31 @@ def last_words(lines: list[str]) -> str:
     return step
 
 
+def _error(said: str) -> str:
+    """Grok's error, which may come as JSON over several lines."""
+    before, opening, rest = said.partition('{')
+    try:
+        said = str(json.loads(opening + rest)['message']).partition('\n')[0]
+    except (ValueError, KeyError, TypeError):
+        pass
+    return ' '.join(said.split())
+
+
 def _step(call) -> str:
-    """One call of a tool, in a few words: never its arguments whole, which may hold the claim's token."""
-    name, given = next(iter(call.items()), ('', None)) if isinstance(call, dict) else ('', None)
-    args = given.get('args') if isinstance(given, dict) and isinstance(given.get('args'), dict) else {}
-    inner = args.get('args') if isinstance(args.get('args'), dict) else {}
-    what = args.get('command') or args.get('path') or ' '.join(str(part) for part in (args.get('toolName') or args.get('name'), inner.get('action')) if part)
-    return ' '.join(f"Its last step: {name.removesuffix('ToolCall')} {what}".split()) if name else ''
+    """One call of a tool, in a few words: never all its arguments, which may hold the claim's token."""
+    if not isinstance(call, dict) or not call:
+        return ''
+    if isinstance(call.get('function'), dict):  # an MCP server's tool
+        try:
+            given = json.loads(call['function'].get('arguments') or '')
+            name, what = given['tool_name'], given['tool_input'].get('action') or ''
+        except (ValueError, KeyError, TypeError, AttributeError):
+            name, what = call['function'].get('name') or '', ''
+    else:
+        name, given = next(iter(call.items()))
+        args = given.get('args') if isinstance(given, dict) and isinstance(given.get('args'), dict) else {}
+        name, what = name.removesuffix('ToolCall'), args.get('command') or args.get('path') or ''
+    return ' '.join(f'Its last step: {name} {what}'.split())
 
 
 def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None) -> None:
@@ -248,18 +282,15 @@ def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None) -> Non
         _run(where, ['sh', '-c', STORE, 'sh', posixpath.join(own, name)], tomltext.document(made))
 
 
-def renew(person: Person, where: str | None = None) -> None:
-    """Have the person's Grok renew a sign-in that could end during a
-    session; Unready when it cannot last for one."""
+def outlasted(person: Person) -> str | None:
+    """Why the sign-in does not last for a session that starts now, or None."""
     from . import guards
-    minutes = guards.limit('dispatch.session_minutes')
-    try:
-        said = _run(where, ['sh', '-c', RENEW, 'sh', person.home, person.binary, str(int(60 * minutes + TO_SPARE))], limit=2 * TIMEOUT)
-    except Unready as error:
-        raise Unready(f'its sign-in could not be checked: {error}') from None
-    if said.strip():
-        raise Unready(f'its sign-in ends sooner than a session may ({minutes:g} minutes, dispatch.session_minutes), and renewed '
-                      'inside one it would be lost to you: set a lower limit, or give Grok an API key')
+    if person.ends is None or person.ends.timestamp() > time.time() + 60 * guards.limit('dispatch.session_minutes') + TO_SPARE:
+        return None
+    if person.ends.timestamp() <= time.time():
+        return 'its sign-in has to be renewed: open Grok once and send a message, or run `grok login`'
+    return (f'its sign-in ends on {person.ends:%Y-%m-%d at %H:%M}, which could be during a session, and renewed there it would be '
+            'lost to you: run `grok login`, or open Grok once it has ended')
 
 
 def prepare(context: dict, call, where: str | None = None) -> None:
@@ -276,7 +307,8 @@ def problem(binary: str, call, where: str | None = None) -> str | None:
     models inside both sandboxes as a session would; None when it can."""
     def attempt(work: str, tmp: str) -> str | None:
         person = read(binary, where)
-        renew(person, where)
+        if why := outlasted(person):
+            return why
         lay_out(person, work, tmp, where)
         try:
             said = _run(where, confine(person, [person.binary, '--sandbox', PROFILE, 'models'], cwd=work, tmp=tmp, server=person.server),
