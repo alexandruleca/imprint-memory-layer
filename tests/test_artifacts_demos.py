@@ -171,13 +171,14 @@ class SaveTests(DemoTestCase):
         presented = self.presented()
         batches = recording(presented['latest'])
         spot = {'type': 'element', 'path': 'main:nth-of-type(1) > h1:nth-of-type(1)', 'x': .5, 'y': .2}
-        batches[0]['events'] += [{'k': 'place', 'page': 'index.html', 'spot': spot, 't': T0},
+        batches[0]['events'] += [{'k': 'canvas', 'view': {'screen': 'home'}},
+                                 {'k': 'place', 'page': 'index.html', 'spot': spot, 't': T0},
                                  {'k': 'pointer', 'at': {'page': 'index.html', 'spot': spot}, 't': T0}]
         batches.insert(1, {'key': False, 'events': [{'k': 'pointer', 'at': None, 't': T0 + 50}]})
         saved = demos.save(presented['id'], batches, link=LINK)
         lines = self.demo_file(saved['state'], 'events.jsonl').decode('utf-8').splitlines()
         kinds = {json.loads(line)['k'] for line in lines}
-        self.assertFalse(kinds & {'place', 'pointer'}, kinds)
+        self.assertFalse(kinds & {'place', 'pointer', 'canvas'}, kinds)
         posted = [e for batch in recording(presented['latest']) for e in batch['events'] if demos._valid(e)]
         self.assertEqual((saved['kept'], saved['dropped']), (len(posted), 2))
         self.assertEqual([json.loads(line) for line in lines], posted)

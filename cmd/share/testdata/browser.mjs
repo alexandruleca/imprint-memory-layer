@@ -651,7 +651,9 @@ try {
           await page.mouse.move(x + 60, (await card.boundingBox()).y + 22, {steps: 3});
           await page.mouse.up();
           check('dragging a screen pans the view', Math.abs((await card.boundingBox()).x - x - 45) < 1);
+          const beforeZoom = (await card.boundingBox()).width;
           await page.getByRole('button', {name: '+', exact: true}).click();
+          check('zoom enlarges the screen at ' + width, (await card.boundingBox()).width > beforeZoom);
           await page.getByRole('button', {name: 'Fit', exact: true}).click();
           check('a visitor cannot edit the layout', Math.abs((await card.boundingBox()).x - x) < 1 &&
             !await page.locator('.canvas-view :is(textarea,input,[contenteditable=true])').count());

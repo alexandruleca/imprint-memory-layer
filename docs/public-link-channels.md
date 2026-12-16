@@ -209,7 +209,9 @@ Each element of a batch's `events` is an object whose `k` names it.
 | `comment` | `id`, `op` (`add`, `hide`), `pin`, `label`, `author` (`person`, `visitor`), `name`, `text`, `t` | A Comment shown as a pin for everyone |
 | `end` | `reason` | The person stopped |
 
-A key batch carries `meta`, then rrweb's full snapshot, then every Annotation and Comment still shown on that page, the current Chapter, the latest `where`, and the person's latest `place` and `pointer` on that page, so a visitor who joins needs nothing earlier.
+For a canvas, a key batch carries `meta` and the current `canvas` view, plus any Chapter.
+Visitors follow in their own copies, and the view is a live event excluded from Demo files.
+For a recorded page, a key batch carries `meta`, then rrweb's full snapshot, then every Annotation and Comment still shown on that page, the current Chapter, the latest `where`, and the person's latest `place` and `pointer` on that page, so a visitor who joins needs nothing earlier.
 A Demo keeps neither `place` nor `pointer`: its player replays the person's own view, whose rrweb events carry both, and its save leaves them out without counting them as malformed.
 When the person moves to another page of the Version, that page's first full snapshot starts a key batch for it, which visitors replay as the page they now see.
 An Annotation belongs to the page it was made on, and Comments to the Version's entry page, whose text their spots are in: a key batch carries only its page's, and the events between key batches only those of the page shown.
