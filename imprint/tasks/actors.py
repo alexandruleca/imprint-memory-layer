@@ -43,8 +43,9 @@ def _actor(actor: dict | None) -> dict:
 # Clients by the names their MCP handshake gives, as the client table names
 # them: comments and assignees use the table's names ("codex", "cursor").
 CLIENT_NAMES = {'claude-code': 'claude-code', 'codex-mcp-client': 'codex', 'cursor-vscode': 'cursor',
-                'claude-ai': 'claude-desktop', 'opencode': 'opencode', 'cline': 'cline', 'openclaw': 'openclaw'}
-_CLIENT_PREFIXES = ('codex', 'cursor', 'cline', 'copilot', 'opencode', 'openclaw')
+                'claude-ai': 'claude-desktop', 'opencode': 'opencode', 'cline': 'cline', 'openclaw': 'openclaw',
+                'grok': 'grok'}
+_CLIENT_PREFIXES = ('codex', 'cursor', 'cline', 'copilot', 'opencode', 'openclaw', 'grok')
 # Every client name an address can mean, in the table's names.
 CLIENTS = frozenset({*CLIENT_NAMES.values(), 'copilot', 'claude', 'chatgpt', 'gemini'})
 

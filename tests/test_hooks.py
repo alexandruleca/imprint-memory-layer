@@ -287,6 +287,56 @@ class HookTests(unittest.TestCase):
                 if starts:
                     self.assertEqual(learner.call_args.args[0][1:], ['-m', 'imprint.session_learn', transcript])
 
+    # Grok (ADR 0446) also runs Claude Code's hooks beside its own, and names
+    # no transcript when a session starts. Payloads as Grok 2.0.15 sends them.
+
+    def grok_payload(self, event, **over):
+        snake = ''.join('_' + c.lower() if c.isupper() else c for c in event).lstrip('_')
+        return {'hookEventName': snake, 'hook_event_name': event, 'sessionId': 'g-1', 'session_id': 'g-1', 'cwd': '/home/me/app',
+                'workspaceRoot': '/home/me/app', 'timestamp': '2026-12-16T09:00:00Z', 'permissionMode': 'default',
+                'permission_mode': 'default', **over}
+
+    def test_one_of_imprints_hooks_answers_each_grok_event(self):
+        # In a WSL profile the two clients' launchers are different commands, so Grok runs both.
+        with tempfile.TemporaryDirectory() as directory:
+            start = self.grok_payload('SessionStart', source='new')
+            answers = [json.loads(self.run_hook('session-start', directory, start).stdout) for _ in range(2)]
+            self.assertIn('hookSpecificOutput', answers[0])
+            self.assertEqual(answers[1], {})
+            from imprint import hook_entry
+            turns = [self.grok_payload('Stop', reason='end_turn', promptId='p1'), self.grok_payload('Stop', reason='end_turn', promptId='p2'),
+                     self.grok_payload('Stop', reason='shutdown')]
+            self.assertEqual([hook_entry.first_hook(turn, directory) for turn in turns for _ in range(2)], [True, False] * 3)
+            # Claude Code's own payloads have no field of Grok's and are answered every time.
+            claude = {'hook_event_name': 'Stop', 'session_id': 'g-1', 'cwd': '/home/me/app'}
+            self.assertEqual([hook_entry.first_hook(claude, directory) for _ in range(2)], [True, True])
+
+    def test_two_hooks_on_one_grok_read_remind_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            read = self.grok_payload('PreToolUse', tool_name='read_file', promptId='p1')
+            running = [subprocess.Popen([sys.executable, str(ENTRY), 'pre-read', directory], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, text=True) for _ in range(4)]
+            said = [hook.communicate(json.dumps(read))[0] for hook in running]
+        # Grok gives the model a PreToolUse hook's additionalContext, as Claude Code does.
+        [reminder] = [json.loads(text) for text in said if text]
+        self.assertIn("Imprint's search tool", reminder['hookSpecificOutput']['additionalContext'])
+
+    def test_a_grok_conversation_is_recorded_as_groks_from_its_start(self):
+        from unittest.mock import patch
+        from imprint import agent_activity, config, hook_entry
+        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'get_data_dir', return_value=Path(directory)), \
+                patch.dict(os.environ, {'IMPRINT_WSL_DISTRO': ''}):
+            agent_activity.close()
+            self.addCleanup(agent_activity.close)
+            hook_entry.remember_transcript(self.grok_payload('SessionStart', source='new'))
+            [started] = agent_activity.transcripts(['g-1'])
+            self.assertEqual((started['client'], started['cwd'], started['path']), ('grok', '/home/me/app', ''))
+            path = '/home/me/.grok/agent-host/projects/home-me-app/agent-transcripts/g-1/g-1.jsonl'
+            hook_entry.remember_transcript(self.grok_payload('Stop', reason='end_turn', transcript_path=path, transcriptPath=path))
+            [stopped] = agent_activity.transcripts(['g-1'])
+            self.assertEqual((stopped['client'], stopped['path'], stopped['recorded_at']), ('grok', path, started['recorded_at']))
+            agent_activity.close()
+
     def test_a_payload_after_byte_order_marks_is_read(self):
         # Cursor on Windows sends one, or two on some computers (ADR 0236).
         import hashlib
