@@ -44,8 +44,8 @@ type Client = { client: string; label: string; modes: string[]; notice: string; 
   reason: string | null };
 const CURSOR: Client = { client: 'cursor', label: 'Cursor CLI', modes: ['agent', 'plan', 'ask'], sandbox: false, available: true, missing: false,
   notice: 'No sandbox: commands outside your allowlist ask you', reason: null };
-const INSIDE = "In Istaryo's sandbox: writes only in this project; your keys, sign-ins and other folders are out of reach, the network is not; "
-  + 'of your MCP servers only Istaryo runs';
+const INSIDE = "In Istaryo's sandbox: it writes only in this project, and your keys and sign-ins are hidden from it; "
+  + "it can read other files and use the network; of MCP servers it has only Istaryo's";
 const GROK: Client = { ...CURSOR, client: 'grok', label: 'Grok', sandbox: true, notice: INSIDE };
 const OPENCODE: Client = { ...CURSOR, client: 'opencode', label: 'OpenCode', modes: ['agent', 'plan'], sandbox: true, notice: INSIDE };
 const absent = (client: Client): Client => ({ ...client, available: false, missing: true,

@@ -27,8 +27,8 @@ from .clients import CANCELLED, MODES, Asked, HostedClient, Start, binary, remem
 KEPT_DAYS = 30
 LEAST_MINUTES = 15         # that Grok's sign-in must still last when a session starts
 EXPORT_MOST = 64_000_000   # characters of a conversation that is kept for reopening
-NOTICE = ("In Istaryo's sandbox: writes only in this project; your keys, sign-ins and other folders are out of reach, "
-          'the network is open')
+NOTICE = ("In Istaryo's sandbox: it writes only in this project, and your keys and sign-ins are hidden from it; "
+          'it can read other files and use the network')
 NO_COMMITS = 'it cannot commit here, since the git folder is read-only'
 ONLY_OURS = "of MCP servers it has only Istaryo's"
 # ``sh -c KEEP sh <folder> <path in it>...``: empties the folder but for these paths; one with a ``?`` before it need

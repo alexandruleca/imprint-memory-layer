@@ -97,7 +97,8 @@ def output(update: dict) -> tuple[str, bool]:
         failed = True
         if not re.search(rf'(?i)exit(?:ed)?(?: with)?(?: code)?:? {code}\b', '\n'.join(parts)[-400:]):
             parts.append(f'Exit code {code}')
-    return '\n'.join(part for part in parts if part.strip()), failed
+    said = [part for part in parts if part.strip()]
+    return '\n'.join([*(part.rstrip('\n') for part in said[:-1]), *said[-1:]]), failed
 
 
 def _exit(raw: dict) -> int:
