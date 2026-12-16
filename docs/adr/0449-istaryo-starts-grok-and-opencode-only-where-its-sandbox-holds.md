@@ -3,7 +3,7 @@ title: ADR 0449 — Istaryo starts Grok and OpenCode only where its sandbox hold
 description: Both clients connect, learn and show on Live on every system they run on; sessions Istaryo starts itself, Dispatched and hosted, run only on Linux and in WSL inside Istaryo's sandbox, and are unavailable with the reason on native Windows and, until a profile is tried there, on macOS.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-16
 - Amends: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) — its list of clients that are never started: OpenCode leaves it once its runner is in, and is eligible only inside Istaryo's sandbox
 - Related: [ADR 0448](0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md) (the sandbox), [ADR 0446](0446-grok-is-a-client-of-its-own-and-acts-once-beside-claude-code-and-cursor.md) (Grok as a client), [ADR 0447](0447-an-ended-opencode-session-reaches-the-learner-from-wsl-too.md) (OpenCode inside WSL), [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) (Cursor CLI's runner), [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md) (hosted sessions)
@@ -52,6 +52,7 @@ A project on a Windows drive is served by the client inside WSL, when one is ins
 ## Consequences
 
 - A device with only native Windows has both clients for the person's own sessions, and none for Dispatched work.
+- The Board's Task T-67tzd holds the security Question for starting either client by itself on native Windows (Alex answered: look for a sandbox there first).
 - The Board's Task T-g6hp6 holds macOS and needs a Mac.
 - The runners, their flags and their settings are records of their own, with the Tasks that build them (T-yvshr, T-gfa06, T-533de).
 
