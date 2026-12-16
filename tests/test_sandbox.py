@@ -138,9 +138,10 @@ class RealSandboxTests(unittest.TestCase):
                              "the repository's other refs can be written")
         with patch.object(sandbox, 'wrap', side_effect=lambda argv, **options: real(argv, writable=(str(self.home),), **options)):
             self.assertIn('the home folder can be written', sandbox.check(self.call, **around))
-        with patch.object(sandbox, 'wrap', side_effect=lambda argv, **options: real(argv, writable=(str(self.repo / '.git' / 'refs'),), **options)):
-            self.assertEqual(sandbox.check(self.call, git_dir=str(self.repo / '.git'), **around),
-                             "Istaryo's sandbox does not hold here: the repository's other refs can be written")
+        for part in ('heads', 'tags'):
+            with patch.object(sandbox, 'wrap', side_effect=lambda argv, **options: real(argv, writable=(str(self.repo / '.git' / 'refs' / part),), **options)):
+                self.assertEqual(sandbox.check(self.call, git_dir=str(self.repo / '.git'), **around),
+                                 "Istaryo's sandbox does not hold here: the repository's other refs can be written")
         with patch.object(sandbox, 'wrap', side_effect=lambda argv, **options: [*real(argv, **options)[:8], '', *real(argv, **options)[9:]]):
             self.assertEqual(sandbox.check(self.call, **around), "Istaryo's sandbox does not hold here: Istaryo's data can be read")
         self.assertEqual([path.name for path in self.home.iterdir() if path.name.startswith(sandbox.CANARY)], [])
@@ -218,6 +219,173 @@ class RealSandboxTests(unittest.TestCase):
         _, said = self.inside('git commit -q --allow-empty -m loose && echo committed; git branch -f task/one HEAD 2>/dev/null && echo moved; :')
         self.assertEqual(said, 'committed\n')
 
+    def test_a_link_left_where_the_script_writes_is_replaced_and_never_followed(self):
+        """Every file it makes lies where the last run could write, and it makes them outside the sandbox."""
+        mine, own = self.home / 'mine', self.repo / '.git' / 'worktrees' / 'task'
+        mine.write_text('keep me', encoding='utf-8')
+        refs, logs = (self.repo / '.git' / part / 'refs' / 'heads' / 'task' for part in ('.', 'logs'))
+        planted = (self.tmp / '.git-common.path', self.tmp / '.git-common', own / 'config.worktree', own / 'istaryo-branches')
+        for target in (mine, self.home / 'made'):
+            for path in planted:
+                path.unlink(missing_ok=True) if path.is_symlink() or not path.is_dir() else shutil.rmtree(path)
+                path.symlink_to(target)
+            argv = sandbox.wrap(['sh', '-c', 'git commit -q --allow-empty -m again && echo committed'], cwd=str(self.tree), tmp=str(self.tmp))
+            # The script's own process id names its lock files: this shell makes the links, then becomes the script.
+            before = f'for folder in "{refs}" "{logs}"; do ln -s "{target}" "$folder/istaryo-$$.lock"; done; exec "$@"'
+            with self.subTest(target=target.name):
+                self.assertEqual(self.call(['sh', '-c', before, 'sh', *argv]), (0, 'committed\n'))
+                self.assertEqual(mine.read_text(encoding='utf-8'), 'keep me')
+                self.assertFalse((self.home / 'made').exists())
+
+    def test_a_run_leaves_no_link_for_git_outside_to_follow(self):
+        """Git outside writes through a link named `index` or `logs/HEAD`, and the words it writes are the run's."""
+        git, common = ['git', '-C', str(self.tree)], self.repo / '.git'
+        profile = self.home / '.profile'
+        profile.write_text('keep me', encoding='utf-8')
+        kept = common / 'objects' / 'the-persons'
+        kept.symlink_to(self.home)
+        own = common / 'worktrees' / 'task'
+        places = [own / 'index', own / 'logs' / 'HEAD', own / 'COMMIT_EDITMSG', own / 'ORIG_HEAD', common / 'logs' / 'refs' / 'heads' / 'task' / 'one',
+                  common / 'refs' / 'heads' / 'task' / 'deep', common / 'objects' / 'info' / 'commit-graph']
+        (self.tree / 'file').write_text('x', encoding='utf-8')
+        plant = '; '.join(f'rm -rf "{path}"; ln -s "{profile}" "{path}"' for path in places)
+        self.assertEqual(self.inside(f'git commit -q --allow-empty -m two; {plant}; echo planted'), (0, 'planted\n'))
+        self.assertEqual([path for path in places if path.is_symlink()], [])
+        self.assertTrue(kept.is_symlink())
+        for command in (['add', 'file'], ['commit', '-q', '-m', '; touch planted'], ['reset', '-q', '--hard', 'HEAD~1'], ['gc', '-q']):
+            self.assertEqual(self.call([*git, *command])[0], 0, command)
+        self.assertEqual(profile.read_text(encoding='utf-8'), 'keep me')
+        # Nor behind a folder it closed: what is in one cannot be removed, or not even listed, and git still writes there.
+        for mode in ('555', '311'):
+            (own / 'logs' / 'HEAD').unlink(missing_ok=True)
+            self.assertEqual(self.inside(f'rm -f "{own}/logs/HEAD"; ln -s "{profile}" "{own}/logs/HEAD"; chmod {mode} "{own}/logs"; echo planted'), (0, 'planted\n'))
+            self.assertFalse((own / 'logs' / 'HEAD').is_symlink(), mode)
+        # One that was killed takes nothing away: the next start does, before anything else.
+        left = [own / 'ORIG_HEAD', common / 'logs' / 'refs' / 'heads' / 'task' / 'one']
+        for path in left:
+            path.unlink(missing_ok=True)
+            path.symlink_to(profile)
+            self.assertEqual(self.inside(f'[ -L "{path}" ] || echo gone'), (0, 'gone\n'))
+
+    def test_git_outside_never_writes_through_a_head_that_is_a_link(self):
+        """The one link the script leaves in a worktree's folder: some git made HEAD one itself."""
+        head = self.repo / '.git' / 'worktrees' / 'task' / 'HEAD'
+        (self.tree / 'file').write_text('x', encoding='utf-8')
+        main = self.call(['git', '-C', str(self.repo), 'rev-parse', 'main'])[1]
+        for text in ('keep me', 'ref: refs/heads/task/one\n', main):
+            notes = self.home / 'notes'
+            notes.write_text(text, encoding='utf-8')
+            for target in (notes, Path('refs', os.path.relpath(notes, head.parent / 'refs'))):
+                with self.subTest(text=text, target=target):
+                    (head.parent / 'refs').mkdir(exist_ok=True)
+                    self.assertEqual(self.inside(f'rm -f "{head}"; ln -s "{target}" "{head}"; echo planted'), (0, 'planted\n'))
+                    self.assertTrue(head.is_symlink())
+                    self.assertEqual(head.read_text(encoding='utf-8'), text)
+                    for command in (['status'], ['add', 'file'], ['commit', '-q', '--allow-empty', '-m', 'mine'], ['switch', '-q', '--detach'],
+                                    ['reset', '-q', '--hard', 'main'], ['switch', '-q', 'task/one'], ['gc', '-q']):
+                        self.call(['git', '-C', str(self.tree), *command])
+                        self.assertEqual(notes.read_text(encoding='utf-8'), text, command)
+                    head.unlink()
+                    head.write_text('ref: refs/heads/task/one\n', encoding='utf-8')
+
+    def test_a_branch_folder_that_is_a_link_is_refused(self):
+        outside = self.home / 'outside'
+        outside.mkdir()
+        self.call(['git', '-C', str(self.tree), 'switch', '-q', '-c', 'deep/er/one'])
+        folder = self.repo / '.git' / 'refs' / 'heads' / 'deep' / 'er'
+        shutil.rmtree(folder)
+        folder.symlink_to(outside)
+        code, said = self.inside('echo started')
+        self.assertEqual((code, 'started' in said, list(outside.iterdir())), (sandbox.FAILED, False, []), said)
+
+    def test_a_planted_git_file_opens_no_other_repository(self):
+        other, folder = self.home / 'other', self.home / 'plain'
+        folder.mkdir()
+        for command in (['init', '-q', '-b', 'main', str(other)], ['-C', str(other), 'commit', '-q', '--allow-empty', '-m', 'first'],
+                        ['-C', str(other), 'worktree', 'add', '-q', '-b', 'task/theirs', str(self.home / 'theirs')]):
+            self.call(['git', *command])
+        refs = other / '.git' / 'refs' / 'heads' / 'task' / 'new'
+        (self.home / 'keys').mkdir()
+        made = f'mkdir own; for of in HEAD; do echo "ref: refs/heads/task/x" >own/HEAD; done; echo "{other}/.git" >own/commondir; echo "$PWD/.git" >own/gitdir; '
+        for plant in (made + 'echo "gitdir: $PWD/own" >.git', f'echo "gitdir: {other}/.git/worktrees/theirs" >.git'):
+            with self.subTest(plant):
+                self.assertEqual(self.inside(plant + '; echo planted', cwd=folder), (0, 'planted\n'))
+                code, said = self.inside(f'echo x >"{refs}"; echo started', cwd=folder)
+                self.assertEqual((code, 'started' in said, refs.exists()), (sandbox.FAILED, False, False), said)
+                self.assertIn('not whole', said)
+                (folder / '.git').unlink()
+                shutil.rmtree(folder / 'own', ignore_errors=True)
+        # A repository it made itself, whole, with a link in place of what a commit writes.
+        for part in ('objects', 'refs', 'logs', 'istaryo'):
+            with self.subTest(part):
+                self.assertEqual(self.inside(f'git init -q -b main it; git -C it commit -q --allow-empty -m first; git -C it worktree add -q -b task/x ../sub; mv sub/.git .; '
+                                             f'echo "$PWD/.git" >it/.git/worktrees/sub/gitdir; mkdir -p it/.git/{part}; mv it/.git/{part} it/{part}; ln -s "{self.home}/keys" it/.git/{part}; echo planted', cwd=folder), (0, 'planted\n'))
+                code, said = self.inside(f'echo x >"{self.home}/keys/new"; echo started', cwd=folder)
+                self.assertEqual((code, list((self.home / 'keys').iterdir())), (sandbox.FAILED, []), said)
+                for path in folder.iterdir():
+                    path.unlink() if path.is_file() else shutil.rmtree(path)
+
+    def test_a_git_file_that_names_nothing_is_refused_as_a_repository_that_is_gone_would_be(self):
+        (self.tree / '.git').write_text('gitdir: /nowhere', encoding='utf-8')
+        code, said = self.inside('echo started')
+        self.assertEqual((code, 'started' in said), (sandbox.FAILED, False), said)
+        self.assertIn('not whole', said)
+
+    def test_a_worktree_moved_to_another_branch_gets_no_hold_of_its_neighbours(self):
+        main = self.repo / '.git' / 'refs' / 'heads' / 'main'
+        before = main.read_text(encoding='utf-8')
+        self.call(['git', '-C', str(self.repo), 'branch', 'feature/theirs'])
+        for target in ('refs/heads/new', 'refs/heads/feature/theirs'):
+            with self.subTest(target):
+                self.assertEqual(self.inside(f'git symbolic-ref HEAD {target} && echo moved'), (0, 'moved\n'))
+                code, said = self.inside(f'echo x >"{main}"; echo started')
+                self.assertEqual((code, 'started' in said), (sandbox.FAILED, False), said)
+                self.assertIn(target.removeprefix('refs/heads/'), said)
+                self.call(['git', '-C', str(self.tree), 'symbolic-ref', 'HEAD', 'refs/heads/task/one'])
+        # Another branch in the same folder, or none while a rebase goes on, is the run's own affair.
+        self.assertEqual(self.inside('git switch -q -c task/two && git commit -q --allow-empty -m two && echo committed'), (0, 'committed\n'))
+        self.assertEqual(self.inside('git switch -q --detach && git commit -q --allow-empty -m three && echo committed'), (0, 'committed\n'))
+        self.assertEqual(self.inside('git branch -f task/two HEAD && git switch -q task/two && echo back'), (0, 'back\n'))
+        self.assertEqual(main.read_text(encoding='utf-8'), before)
+        # The person may switch the worktree between two runs, and nothing is kept of a run that changed nothing.
+        self.call(['git', '-C', str(self.tree), 'switch', '-q', 'feature/theirs'])
+        self.assertEqual(self.inside('git commit -q --allow-empty -m mine && echo committed'), (0, 'committed\n'))
+        self.assertEqual(list((self.repo / '.git' / 'istaryo').iterdir()), [])
+
+    def test_what_a_run_may_write_outlasts_one_that_was_killed(self):
+        self.call(['git', '-C', str(self.repo), 'branch', 'feature/theirs'])
+        go = self.tmp / 'go'
+        with subprocess.Popen(sandbox.wrap(['sh', '-c', f'git symbolic-ref HEAD refs/heads/feature/theirs; : >"{go}"; sleep 60'], cwd=str(self.tree),
+                                           tmp=str(self.tmp)), env=self.env, stdin=subprocess.DEVNULL, start_new_session=True) as run:
+            while not go.exists() and run.poll() is None:
+                time.sleep(.05)
+            os.killpg(run.pid, 9)
+        code, said = self.inside('echo started')
+        self.assertEqual((code, 'started' in said), (sandbox.FAILED, False), said)
+
+    def test_a_branch_beside_main_is_not_written_for_main_would_be_too(self):
+        self.call(['git', '-C', str(self.tree), 'switch', '-q', '-c', 'loose'])
+        _, said = self.inside(f'(echo x >"{self.repo}/.git/refs/heads/new") 2>/dev/null && echo wrote; git commit -q --allow-empty -m no 2>&1; echo work >file && echo started')
+        self.assertNotIn('wrote', said)
+        self.assertIn('started', said)
+        self.assertEqual(self.call(['git', '-C', str(self.tree), 'log', '--format=%s', '-1'])[1], 'first\n')
+        self.call(['git', '-C', str(self.repo), 'branch', 'feature/theirs'])
+        for _ in range(2):  # nor does a move to one in a folder of its own give that folder to the next run
+            _, said = self.inside(f'git symbolic-ref HEAD refs/heads/feature/theirs; (echo x >"{self.repo}/.git/refs/heads/feature/new") 2>/dev/null && echo wrote; echo started')
+            self.assertEqual(said, 'started\n')
+
+    def test_a_project_in_a_worktrees_subfolder_commits_too(self):
+        (self.tree / 'part').mkdir()
+        code, said = self.inside('echo x >file && git add file && git commit -q -m part && echo committed; (echo x >../file) 2>/dev/null && echo wrote; '
+                                 '(echo x >../.git) 2>/dev/null && echo wrote; :', cwd=self.tree / 'part')
+        self.assertEqual((code, said), (0, 'committed\n'))
+
+    def test_a_worktree_with_relative_links_is_known(self):
+        own = self.repo / '.git' / 'worktrees' / 'task'
+        (own / 'gitdir').write_text(os.path.relpath(self.tree / '.git', own) + '\n', encoding='utf-8')
+        (self.tree / '.git').write_text(f'gitdir: {os.path.relpath(own, self.tree)}\n', encoding='utf-8')
+        self.assertEqual(self.inside('git commit -q --allow-empty -m two && echo committed'), (0, 'committed\n'))
+
     def test_files_are_made_with_the_persons_own_permissions(self):
         mask = os.umask(0o022)
         try:
@@ -266,6 +434,14 @@ class RealSandboxTests(unittest.TestCase):
                               writable=(str(self.home / '.grok'),), over=((str(mine), str(theirs)),))
         self.assertEqual(said.strip(), "the run's")
         self.assertEqual(theirs.read_text(encoding='utf-8'), "the person's")
+
+    def test_a_file_of_the_runs_own_that_became_a_link_is_not_shown(self):
+        mine, theirs = self.tmp / 'sandbox.toml', self.home / '.grok' / 'sandbox.toml'
+        theirs.write_text('the person\'s', encoding='utf-8')
+        self.inside(f'ln -s "{self.home}/.ssh/id_ed25519" "{mine}"')
+        code, said = self.inside(f'cat "{theirs}"', shown=('.grok',), over=((str(mine), str(theirs)),))
+        self.assertEqual((code, 'a key' in said), (sandbox.FAILED, False), said)
+        self.assertIn("is not the run's own", said)
 
     def test_a_folder_of_the_runs_own_takes_the_place_of_the_persons(self):
         mine, theirs, missing = self.tmp / 'own', self.home / '.config' / 'opencode', self.home / '.local' / 'state' / 'opencode'
