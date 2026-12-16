@@ -114,9 +114,11 @@ Real sessions on 2026-12-16 against this branch's server with scratch data: one 
 Claude Code 2.1.348, Codex (0.172.0 on Windows) and Cursor CLI 2026.12.15 used their own models, Grok 2.0.21 and OpenCode 2.5.1 (2.4.3 on Windows) a scripted one.
 
 - **In WSL**, all five clients, two sessions at once in one folder: each heard its own two comments once, after the shell command and after the Istaryo call, and no reply carried one.
-- **In WSL with Istaryo on Windows**, Cursor and Grok, two sessions at once: the same.
+- **In WSL with Istaryo on Windows**, all five, two sessions at once: the same.
 - **On native Windows**, Claude Code, Codex and OpenCode, alone and two at once: the same.
 - **Without the hook**, each client in WSL, Grok in WSL with Istaryo on Windows, and the three on native Windows: each comment came once, in the next Istaryo reply.
-- **During a command that fails**, Claude Code, Codex, Grok and OpenCode in WSL: the comment came after that call.
+- **During a command that fails**, Claude Code, Codex, Grok and OpenCode in WSL: the comment came after that call. In Cursor it came after the next one that succeeded.
 
-Not run: macOS; a Codex on Windows without `mcp_tool` hooks; the Cursor app; a Codex window rather than `codex exec` on Windows; a call the person interrupts, which only unit tests cover; Cursor's failed call waiting for the next one, end to end; a Dispatched Cursor session, whose own settings folder may leave the hooks out, so that it hears in replies; Claude Code, Codex and OpenCode in WSL with Istaryo on Windows, where only the script's time was measured.
+OpenCode needed `"protocol": "legacy"` in its entry for Istaryo in the runs on Windows and in WSL with Istaryo on Windows. The server took about 7 seconds to start there; OpenCode had given up on the newer handshake by then, and the server refuses the older one after answering the newer. That is a defect of the connection, not of the notices, and is not solved here.
+
+Not run: macOS; a Codex on Windows without `mcp_tool` hooks; the Cursor app; a Codex window rather than `codex exec` on Windows; a call the person interrupts, which only unit tests cover; a Dispatched Cursor session, whose own settings folder may leave the hooks out, so that it hears in replies.
