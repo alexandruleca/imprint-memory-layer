@@ -300,7 +300,7 @@ def record_manual_start(conn, task: dict, data: dict, branch: str, base: str, st
     parent = _view(conn).by_uid[uid]
     entry = repo_entry(parent, project)
     if (not enabled() or parent['status'] == 'cancelled' or entry.get('mode') != 'branch'
-            or entry.get('landing') == 'landed' or entry.get('branch', branch) != branch
+            or entry.get('landing') == 'landed' or (entry.get('branch') or branch) != branch
             or entry.get('base', base) != base or not branch.startswith(f"feature/{parent['id'][2:]}-")):
         raise ValueError('The Feature branch changed. Read the Task again before continuing.')
     history = _events(conn, task['uid'])
@@ -336,7 +336,8 @@ def check_checkpoint(conn, state: dict) -> None:
     origin = checkpoint_base(history)
     if not origin or not is_feature_branch(origin[0]) or origin[0] != entry.get('branch'):
         raise ValueError("This Task's git checkpoints must record its Feature branch as the base. "
-                         "Start it from the Feature branch or ask the person to opt out.")
+                         "Fetch the shared branch, include its tip in your Task branch, then push and "
+                         "checkpoint the Task branch on that remote.")
 
 
 def set_mode(feature: str, project: str, mode: str, *, actor: dict | None = None,

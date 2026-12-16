@@ -29,7 +29,7 @@ Istaryo pushes a merge completed during review for Deploy.
 ## Feature branches
 
 The experimental `dispatch.feature_branches` setting is off by default ([ADR 0453](../adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
-When enabled for a new Feature, the first confirmed Work run in each repository creates `feature/<id>-<slug>` from the project base's freshly fetched upstream tip.
+When enabled for a new Feature, the first confirmed Work run in each repository creates or reuses `feature/<id>-<slug>` from the project base's freshly fetched upstream tip.
 The name uses the Feature's short id and original title, so two devices agree even during a rename.
 The Board remembers the branch and its project base.
 An ordinary branch like `feature/search` remains a valid project base.
@@ -44,6 +44,30 @@ Reviews and takeovers fetch both the shared branch and the published Task branch
 A failed fetch stops the start and reports Git's reason.
 There is no local fallback for shared branches, and a missing recorded branch is never recreated from the project base.
 Standalone Tasks and Features that were already underway keep the usual workflow.
+
+### Manual work on a Feature
+
+The Board names the same starting and landing branch in the claim, Task details and Handoff.
+Keep the Task’s own work on `task/<id>-<slug>`.
+For a takeover, resume the Handoff’s work branch and bring in its named base.
+
+1. Fetch the named branch from the remote tracked by the project base.
+   If the Board says to create the branch, first confirm it is absent on that remote and push the freshly fetched project base to that name without force.
+   Fetch it again after creation.
+   If an already recorded shared branch disappears, stop and check its status.
+2. Start the Task branch from the fetched tip.
+   Push your branch and checkpoint its full commit before merging.
+   The Board checks the local remote-tracking refs for both branches and records the shared base ([ADR 0468](../adr/0468-manual-tasks-record-the-fetched-feature-base.md)).
+3. For an authorized manual merge, fetch the shared branch again.
+   Merge the Task into that branch in an isolated worktree, name the Task id in the merge, run the checks and push without force.
+   Checkpoint the shared branch and published merge commit and comment `landed as <commit> on <branch>`.
+   Leave the Task in Review if you changed the work or resolved conflicts.
+
+A [trial merge](landing.md#conflicts-between-features) can warn about another Feature without blocking your work.
+The shared branch satisfies sibling Blockers in this repository.
+Outside the Feature, wait for the [combined review and CI](landing.md#combined-review-and-ci) and [queue](landing.md#landing-a-complete-feature) to publish it on the project base.
+Use `istaryo tasks branches FEATURE pause` or `resume` to hold or continue publication.
+The person can choose `opt-out` before the first Task starts.
 
 ## Occupied branches
 

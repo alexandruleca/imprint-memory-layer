@@ -14,49 +14,62 @@ def _shared(state: dict, workspace: str | None) -> tuple[str, bool] | None:
     entry = feature_work.destination(state)
     if entry:
         return entry['branch'], False
-    if not feature_branches.lands_as_branch(feature, state['project'], workspace):
+    from .view import get
+    parent = get(feature, workspace=workspace)
+    if not feature_branches.lands_as_branch(parent, state['project'], workspace):
         return None
-    if state.get('feature_branch'):
+    if state.get('feature_branch') or parent['status'] == 'cancelled':
         raise ValueError('The Feature branch is unavailable')
-    return feature_work.branch_name(feature, workspace), True
+    entry = feature_branches.repo_entry(parent, state['project'])
+    return feature_work.branch_name(feature, workspace, entry), not entry.get('branch')
+
+
+def _project_upstream(project: str, workspace: str | None) -> str | None:
+    from ..dispatch import folders, git, guards
+    from .work import project_source
+
+    with git.local_reads(3):
+        folder = folders.resolve(project, workspace)
+        if not folder['ok']:
+            return (project_source(project, workspace) or {}).get('base')
+        listing = git.branches(folder['path'])
+        local = guards.project_base(folder, workspace, network=False, listing=listing)
+        ref = git.upstream_ref(listing, local)
+        remote = git.listed_remote(listing, local)
+        return ref.removeprefix(f'refs/remotes/{remote}/') if ref and remote else local
 
 
 def instructions(state: dict, workspace: str | None) -> list[str]:
     """Local reads only. A recorded base travels with a Task across checkouts."""
-    from ..dispatch import folders, git, guards
-    from .work import project_source
+    from ..dispatch import git, guards
+    from .work import clean_branch
 
     if state.get('kind') == 'feature':
         return []
+    if (state.get('feature_branch') or {}).get('cancelled'):
+        return ['The Feature was cancelled. Leave its branch in place.']
     try:
         recorded = guards.recorded_base(state['id'], workspace)
-        shared = _shared(state, workspace) if not recorded else None
-        if recorded or (shared and not shared[1]):
-            return [f'Start from and land on {one_line(recorded or shared[0])}.']
-        with git.local_reads(3):
-            folder = folders.resolve(state['project'], workspace)
-            if folder['ok']:
-                listing = git.branches(folder['path'])
-                local = guards.project_base(folder, workspace, network=False, listing=listing)
-                ref = git.upstream_ref(listing, local)
-                base = (ref.split('/', 3)[-1] if ref and ref.startswith('refs/remotes/') else local)
-            else:
-                base = (project_source(state['project'], workspace) or {}).get('base')
-        if shared:
-            guide = [f'Start from and land on {shared[0]}.']
-            if base and not guards.is_oid(base):
-                guide.append(f'Create it from {one_line(base)} on the project remote only if it does not exist yet.')
+        if guards.is_task_branch(recorded):
+            return [f'The recorded base {one_line(recorded)} belongs to another Task. Resolve it before landing.']
+        shared = None if recorded else _shared(state, workspace)
+        base = recorded or (shared[0] if shared else _project_upstream(state['project'], workspace))
+        if not clean_branch(base) or guards.is_oid(base):
+            return ['Base branch unknown. Check the project mapping and upstream before starting Git work.']
+        guide = [f'Start from and land on {base}.']
+        if shared and shared[1]:
+            source = _project_upstream(state['project'], workspace)
+            if clean_branch(source) and not guards.is_oid(source):
+                guide.append(f'Create it from {source} on the project remote only if it does not exist yet.')
             else:
                 guide.append('Resolve the project base before creating the shared branch.')
-            return guide
-        if base and not guards.is_oid(base):
-            return [f'Start from and land on {one_line(base)}.']
+        return guide
     except (LookupError, ValueError, OSError, git.GitError):
-        pass
-    return ['Base branch unknown. Check the project mapping and upstream before starting Git work.']
+        return ['Could not verify the Task base. Check the project mapping and Feature before starting Git work.']
 
 
-def manual_start(state, branch, commit, listing, folder, workspace):
+def manual_start(state: dict, branch: str, commit: str, listing: dict, folder: dict,
+                 workspace: str | None) -> tuple[str, str, str] | None:
     """Prove the published Task includes the fetched shared tip before recording its base."""
     from ..dispatch import git, guards, worktrees
 

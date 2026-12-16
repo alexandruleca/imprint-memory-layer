@@ -94,6 +94,10 @@ def _observe(
     if start:
         outcome['manual_start'] = start
         base_tip = start[2]
+    elif guards.is_feature_branch(base):
+        from ..dispatch import feature_work
+        remote = feature_work.upstream(folder, base, workspace)
+        base_tip = listing['remotes'].get(f'refs/remotes/{remote}/{base}') if remote else None
     else:
         base = base or guards.project_base(folder, workspace, network=False, listing=listing)
         base_tip = git.listed_tip(listing, base)

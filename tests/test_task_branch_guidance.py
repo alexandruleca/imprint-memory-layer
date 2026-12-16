@@ -4,7 +4,7 @@ import re
 from unittest.mock import patch
 
 from imprint import tasks, tasks_tool
-from imprint.dispatch import git, guards
+from imprint.dispatch import feature_work, git, guards, status
 from test_dispatch_remote import RemoteCase, _git, _refs, _remote_tip
 
 
@@ -25,6 +25,14 @@ class TaskBranchGuidanceTests(RemoteCase):
                      tasks_tool.read('get', task=self.task), tasks_tool.read('handoff', task=self.task)):
             self.assertIn(f'Start from and land on {branch}.\n', text + '\n')
         return re.search(r'^Start from and land on (\S+)\.$', reply, re.MULTILINE).group(1)
+
+    def test_reopened_work_uses_the_previous_publication_once(self):
+        prior = '0123456789abcdef' * 2 + 'a' * 8
+        entry = dict(reopened_from=prior)
+        expected = f'{self.shared}-{prior[:12]}'
+        self.assertEqual(feature_work.branch_name(self.feature, 'default', entry), expected)
+        entry['branch'] = expected
+        self.assertEqual(feature_work.branch_name(self.feature, 'default', entry), expected)
 
     def test_project_base_for_standalone_work(self):
         self.check_replies('dev')
@@ -74,6 +82,43 @@ class TaskBranchGuidanceTests(RemoteCase):
         self.assertEqual(tasks.get(self.task)['feature_branch']['branch'], base)
         self.assertEqual(guards.recorded_base(self.task, 'default'), base)
         self.assertNotIn('Create it from', tasks_tool.read('get', task=self.task))
+
+        # Follow the manual merge instructions. Land should recognise that merge on
+        # the shared ref without changing the project's base.
+        dev = _remote_tip(self.bare, 'dev')
+        _git(self.repo, 'switch', '-q', '--detach', f'origin/{base}')
+        _git(self.repo, 'merge', '--no-ff', '-m', f'Merge {self.work} ({self.task})', self.work)
+        _git(self.repo, 'push', '-q', 'origin', f'HEAD:refs/heads/{base}')
+        merge = _remote_tip(self.bare, base)
+        tasks_tool.change('checkpoint', self.task, text='Merged', actor=self.actor, branch=base, commit=merge)
+        tasks.move(self.task, 'done', actor=tasks.USER)
+        status.set_roles('default', {'land'})
+        run = self.dispatcher.land()
+        self.assertEqual((run['base'], run['outcome']), (base, 'deployed'))
+        self.assertEqual(tasks.get(self.task)['landing_commit']['commit'], merge)
+        self.assertEqual(_remote_tip(self.bare, 'dev'), dev)
+
+    def test_the_project_remote_can_track_a_different_branch_name(self):
+        _git(self.repo, 'push', '-q', '-u', 'origin', 'dev:integration')
+        self.check_replies('integration')
+
+    def test_a_missing_mapping_uses_the_project_source_and_never_guesses_main(self):
+        with patch('imprint.dispatch.folders.resolve', return_value={'ok': False}):
+            self.assertIn('Base branch unknown', tasks_tool.read('get', task=self.task))
+            tasks.record_project_source('shop', 'https://github.com/example/shop.git', 'stable')
+            self.check_replies('stable')
+
+    def test_first_checkpoint_refuses_an_unpublished_branch(self):
+        tasks.link(self.task, feature=self.feature)
+        base = self.check_replies(self.shared)
+        _git(self.repo, 'push', '-q', 'origin', f'origin/dev:refs/heads/{base}')
+        _git(self.repo, 'switch', '-qc', self.work, f'origin/{base}')
+        _git(self.repo, 'commit', '-q', '--allow-empty', '-m', 'Only here')
+        with self.assertRaisesRegex(ValueError, 'Feature branch'):
+            tasks_tool.change('checkpoint', self.task, text='Local', actor=self.actor, branch=self.work,
+                              commit=git.run(str(self.repo), 'rev-parse', 'HEAD'))
+        self.assertFalse(tasks.get(self.task).get('feature_branch'))
+        self.assertIsNone(guards.recorded_base(self.task, 'default'))
 
     def test_a_task_made_on_dev_cannot_claim_a_siblings_feature_base(self):
         tasks.link(self.task, feature=self.feature)
