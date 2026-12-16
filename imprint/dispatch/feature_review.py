@@ -13,7 +13,7 @@ from .. import tasks
 from . import feature_ci, feature_work, folders, git, guards
 
 
-def _groups(workspace: str, feature_id: str | None = None):
+def _groups(workspace: str, feature_id: str | None = None, *, include_paused: bool = False):
     if not tasks.feature_branches.enabled():
         return
     kept = tasks.keeping(workspace)
@@ -24,7 +24,7 @@ def _groups(workspace: str, feature_id: str | None = None):
             continue
         children = tasks.listing(feature=feature['id'], archived=True, workspace=workspace)
         for project, entry in feature['branches'].items():
-            if entry.get('landing') == 'landed' or entry.get('paused') or entry.get('mode') != 'branch':
+            if entry.get('landing') == 'landed' or (entry.get('paused') and not include_paused) or entry.get('mode') != 'branch':
                 continue
             group = [t for t in children if t['project'] == project and t['status'] != 'cancelled']
             if group and feature_work.destination(group[0]) and not any(tasks.kept_away(t, kept) for t in group):
@@ -103,7 +103,7 @@ def _observe(feature: dict, entry: dict, group: list, workspace: str) -> None:
 
 def refresh(workspace: str, *, only: str | None = None) -> None:
     """Land calls this after a merge, then on later passes to observe remote changes."""
-    for feature, entry, group in _groups(workspace, only):
+    for feature, entry, group in _groups(workspace, only, include_paused=True):
         try:
             _observe(feature, entry, group, workspace)
         except (git.GitError, LookupError, ValueError, OSError) as error:

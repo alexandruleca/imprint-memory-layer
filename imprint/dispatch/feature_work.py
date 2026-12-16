@@ -5,7 +5,7 @@ configuration is needed. A Task's first checkpoint names the shared ref.
 """
 from __future__ import annotations
 
-from .. import tasks
+from .. import adr_landing, tasks
 from ..tasks.actors import SYSTEM
 from . import git, guards, merge_repo, worktrees
 
@@ -77,8 +77,14 @@ def _merge(folder: dict, task: str, tip: str, base: str, latest: str) -> tuple[s
         merge_repo.take(folder, vault, task, {'target': tip, 'work': latest})
         if git.is_ancestor(vault, latest, tip):
             return tip, []
-        commit, conflicts = merge_repo.merge(vault, tip, latest, f'Merge {base} into Feature branch',
-                                              merge_repo.signing(folder, vault))
+        sign = merge_repo.signing(folder, vault)
+        message = f'Merge {base} into Feature branch'
+        # Number the Feature's records after the latest base before Review or CI sees them.
+        numbered = adr_landing.land(vault, latest, tip, message, sign=sign)
+        if numbered:
+            commit, conflicts = numbered.commit, numbered.conflicts
+        else:
+            commit, conflicts = merge_repo.merge(vault, tip, latest, message, sign)
         if commit:
             merge_repo.give(folder, vault, commit)
         return commit, conflicts

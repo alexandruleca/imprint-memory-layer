@@ -359,3 +359,38 @@ def pause(feature: str, project: str, *, workspace: str | None = None) -> dict:
 
 def resume(feature: str, project: str, *, workspace: str | None = None) -> dict:
     return set_paused(feature, project, False, actor=USER, workspace=workspace)
+
+
+def landed(feature: dict, project: str, commit: str, run_id: str, workspace: str) -> None:
+    """Record the same remote publication on the Feature and its children atomically."""
+    from .comments import _dispatch_tag
+
+    expected = feature['branches'][project]
+    proof = expected['verification']
+    with _writing(workspace) as conn:
+        uid = _uid(conn, feature['id'])
+        view = _view(conn)
+        current = view.by_uid[uid]['branches'][project]
+        if current.get('landing') == 'landed':
+            return
+        if current.get('branch') != expected['branch'] or current.get('base') != expected['base']:
+            raise ValueError('The Feature changed branches after publication')
+        actor = _actor(SYSTEM)
+        for child in [view.by_uid[uid], *view.tasks_of[uid]]:
+            if child['uid'] == uid:
+                source = proof['head']
+            else:
+                if child['project'] != project or child['id'] not in proof['members']:
+                    continue
+                work = child.get('landing_commit') or {}
+                if work.get('commit') != proof['members'][child['id']] or child['status'] != 'done':
+                    raise ValueError('The completed Tasks changed after publication')
+                source = work.get('reviewed') or proof['head']
+            tag = _dispatch_tag(dict(run=run_id, role='land', outcome='deployed', started=False,
+                                     landing={'reviewed': source, 'commit': commit}), actor)
+            text = f"Feature {feature['id']} landed on {expected['base']} at {commit}."
+            _append(conn, child['uid'], 'comment', dict(text=text, to=[], dispatch=tag), actor)
+            _project(conn, child['uid'])
+        result = dict(landing='landed', verification=dict(proof, landed=commit))
+        _append(conn, uid, 'edited', {'branches': {project: result}}, actor)
+        _project(conn, uid)
