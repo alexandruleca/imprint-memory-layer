@@ -17,7 +17,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList } from "@/components/ui/tabs";
 import { Hint } from "@/components/hint";
 import { CountTab } from "@/components/review/review-header";
 import { AgentAccessSwitch } from "@/components/agent-access-switch";
@@ -206,12 +206,15 @@ export function LiveView() {
   const pick = (agents: LiveAgent[], elsewhere: boolean) => shownFilter === "others" ? (elsewhere ? agents : [])
     : shownFilter ? agents.filter((a) => a.state === shownFilter) : agents;
   const active = activeProjects(everyone);
+  // Without an agent there is nothing to split: the page then says so whatever the address asks for.
+  const tab = everyone.length > 0 ? projects : "active";
+  const tabbed = everyone.length > 0 && !shownFilter;
   const idleProjects = new Set(everyone.map((a) => a.project || "").filter((project) => !active.has(project))).size;
   // A chip counts and shows its agents in every project; without one, the tab says which projects show.
-  const listed = (agents: LiveAgent[]) => shownFilter ? agents : agents.filter((a) => active.has(a.project || "") === (projects === "active"));
+  const listed = (agents: LiveAgent[]) => shownFilter ? agents : agents.filter((a) => active.has(a.project || "") === (tab === "active"));
   const agentsShown = listed(pick(data.agents, false));
   // What was asked for shows open: the idle projects, or the idle agents alone.
-  const unfolded = shownFilter ? shownFilter === "idle" : projects === "idle";
+  const unfolded = shownFilter ? shownFilter === "idle" : tab === "idle";
   const conversationDevice = talking?.remote && (devices.find((d) => d.fingerprint === talking.remote?.fingerprint)
     ?? { ...talking.remote, online: false });
   const open = talking ? (talking.remote ? remoteOpen(talking, devices) : data.agents.find((a) => a.id === talking.id)) ?? null : null;
@@ -224,51 +227,56 @@ export function LiveView() {
       {/* Cursor sessions Imprint hosts: started, talked to and stopped here (ADR 0278), in the simple dashboard's Tasks too (ADR 0297). */}
       <HostedSessions now={now} />
       <AgentAccess />
-      {everyone.length > 0 && !shownFilter && (
-        <Tabs value={projects} onValueChange={(next) => setProjects(next as LiveProjects)} className="border-b border-border">
-          <TabsList variant="line" aria-label="Projects" className="h-9 justify-start">
-            <CountTab value="active" name="Active projects" count={active.size} />
-            <CountTab value="idle" name="Idle projects" count={idleProjects} />
-          </TabsList>
-        </Tabs>
-      )}
-      {everyone.length > 0 && !shownFilter && (projects === "active" ? active.size === 0 : idleProjects === 0) && (
-        <Empty className="border border-border bg-card">
-          <EmptyHeader>
-            <EmptyMedia variant="icon"><Moon aria-hidden /></EmptyMedia>
-            <EmptyTitle>{projects === "active" ? "No project is being worked on right now." : "No project is idle."}</EmptyTitle>
-            <EmptyDescription>
-              {projects === "active"
-                ? "Every running agent is idle and none holds a Task. A project comes back here when one of its agents starts."
-                : "Each project with a running agent is being worked on."}
-            </EmptyDescription>
-          </EmptyHeader>
-          <Button variant="outline" size="sm" onClick={() => setProjects(projects === "active" ? "idle" : "active")}>
-            {projects === "active" ? `Show ${idleProjects} idle ${idleProjects === 1 ? "project" : "projects"}` : "Show active projects"}
-          </Button>
-        </Empty>
-      )}
-      {data.agents.length === 0 ? shownFilter !== "others" && (shownFilter || projects === "active") && (
-        <Empty className="border border-border bg-card">
-          <EmptyHeader>
-            <EmptyMedia variant="icon"><Bot aria-hidden /></EmptyMedia>
-            <EmptyTitle>No agents are running on this device.</EmptyTitle>
-            <EmptyDescription>
-              An agent shows here while its client is open with Istaryo connected: what it is doing, its Task and its tokens, read from
-              its own transcript. Nothing here asks a model.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : <AgentGroups agents={agentsShown} unfolded={unfolded} {...groups} />}
-      {reporting.map((device) => {
-        const agents = listed(pick(device.agents, true));
-        // A device with nothing to list is named among the active projects only, where Live opens.
-        return (agents.length > 0 || (!shownFilter && projects === "active"))
-          && <DeviceAgents key={device.fingerprint} device={device} agents={agents} unfolded={unfolded} {...groups} />;
-      })}
-      {(data.others.length > 0 || devices.some((d) => !d.online)) && (shownFilter ? shownFilter === "others" : projects === "active") && (
-        <Others data={data} devices={devices} now={now} />
-      )}
+      <Tabs value={tab} onValueChange={(next) => setProjects(next as LiveProjects)} className="gap-5">
+        {tabbed && (
+          <div className="border-b border-border">
+            <TabsList variant="line" aria-label="Projects" className="h-9 justify-start">
+              <CountTab value="active" name="Active projects" count={active.size} />
+              <CountTab value="idle" name="Idle projects" count={idleProjects} />
+            </TabsList>
+          </div>
+        )}
+        {/* One panel for both tabs, and for a chip, which hides them: an agent's card keeps what is typed in it. */}
+        <TabsContent value={tab} className="space-y-5" {...(tabbed ? {} : { role: "presentation", tabIndex: undefined, "aria-labelledby": undefined })}>
+          {tabbed && (tab === "active" ? active.size === 0 : idleProjects === 0) && (
+            <Empty className="border border-border bg-card">
+              <EmptyHeader>
+                <EmptyMedia variant="icon"><Moon aria-hidden /></EmptyMedia>
+                <EmptyTitle>{tab === "active" ? "No project is being worked on right now." : "No project is idle."}</EmptyTitle>
+                <EmptyDescription>
+                  {tab === "active"
+                    ? "Every running agent is idle and none holds a Task. A project comes back here when one of its agents starts."
+                    : "Each project with a running agent is being worked on."}
+                </EmptyDescription>
+              </EmptyHeader>
+              <Button variant="outline" size="sm" onClick={() => setProjects(tab === "active" ? "idle" : "active")}>
+                {tab === "active" ? `Show ${idleProjects} idle ${idleProjects === 1 ? "project" : "projects"}` : "Show active projects"}
+              </Button>
+            </Empty>
+          )}
+          {data.agents.length === 0 ? shownFilter !== "others" && (shownFilter || tab === "active") && (
+            <Empty className="border border-border bg-card">
+              <EmptyHeader>
+                <EmptyMedia variant="icon"><Bot aria-hidden /></EmptyMedia>
+                <EmptyTitle>No agents are running on this device.</EmptyTitle>
+                <EmptyDescription>
+                  An agent shows here while its client is open with Istaryo connected: what it is doing, its Task and its tokens, read from
+                  its own transcript. Nothing here asks a model.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : <AgentGroups agents={agentsShown} unfolded={unfolded} {...groups} />}
+          {reporting.map((device) => {
+            const agents = listed(pick(device.agents, true));
+            // A device with nothing to list is named among the active projects only, where Live opens.
+            return (agents.length > 0 || (!shownFilter && tab === "active"))
+              && <DeviceAgents key={device.fingerprint} device={device} agents={agents} unfolded={unfolded} {...groups} />;
+          })}
+          {(data.others.length > 0 || devices.some((d) => !d.online)) && (shownFilter ? shownFilter === "others" : tab === "active") && (
+            <Others data={data} devices={devices} now={now} />
+          )}
+        </TabsContent>
+      </Tabs>
       <Sheet open={!!open} onOpenChange={(o) => { if (!o) setTalking(null); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
           {open && ((open.hosted || open.client === "cursor-hosted") && !talking?.remote

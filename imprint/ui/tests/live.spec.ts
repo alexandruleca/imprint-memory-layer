@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { agentsTab, base } from './ui-fixtures';
+import { slack } from './slack';
 
 // Live (ADR 0233): who is working on what on this device, from the API's
 // /api/agents/live, which reads local records and transcripts without a model.
@@ -134,6 +135,7 @@ test('Live lists the projects being worked on, and those with only idle agents i
   await expect(page.getByRole('region', { name: 'tools on bedrock, 1 agent' })).toBeVisible();
   await expect(page.getByRole('region', { name: /^site|^attic/ })).toHaveCount(0);
   await expect(page.getByText('Only idle projects on forge.')).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: 'Active projects, 3' }).getByRole('region', { name: 'docs, 1 agent' })).toBeVisible();
 
   await idle.click();
   await expect(page).toHaveURL(/\?projects=idle#live$/);
@@ -146,11 +148,36 @@ test('Live lists the projects being worked on, and those with only idle agents i
   // A count shows its agents whatever the tab, so the tabs step aside until every agent shows again.
   await page.getByRole('button', { name: '2 working' }).click();
   await expect(idle).toHaveCount(0);
+  await expect(page.getByRole('tabpanel')).toHaveCount(0);
   await expect(page.locator('li[data-agent]')).toHaveCount(2);
   await page.getByRole('button', { name: 'Show every agent' }).click();
   await expect(idle).toHaveAttribute('aria-selected', 'true');
   await active.click();
   await expect(page).toHaveURL(/\/agents\/#live$/);
+});
+
+test('an agent that waits for you keeps its project among the active ones without a Task', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, report([agent({ id: 'w1', name: 'Rook', project: 'site', state: 'waiting', task: null,
+    activity: { kind: 'idle', label: 'Waiting for you', detail: '', since: now - 120, long: false } })]));
+  await page.goto('/agents/');
+  await expect(projectsTab(page, 'Active projects, 1')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'site, 1 agent' })).toBeVisible();
+});
+
+test('the address of the idle projects shows the rest of the page when no agent runs', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const data = report([agents()[2]]);
+  await mockLive(page, data);
+  await page.goto('/agents/?projects=idle#live');
+  await expect(projectsTab(page, 'Idle projects, 1')).toHaveAttribute('aria-selected', 'true');
+  // Its last agent closes while the page is open.
+  Object.assign(data, { agents: [], devices: [device({ name: 'forge', online: false, agents: [] })] });
+  await expect(page.getByText('No agents are running on this device.')).toBeVisible({ timeout: slack(10_000) });
+  await expect(page.getByRole('region', { name: 'On other devices' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('No agents are running on this device.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'On other devices' })).toBeVisible();
 });
 
 for (const mode of ['simple', 'advanced'] as const) for (const width of [360, 1280]) {
