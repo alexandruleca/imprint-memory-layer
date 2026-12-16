@@ -10,7 +10,7 @@ import { plural } from "@/components/agents/format";
 import { dayLabel } from "@/components/timestamp";
 
 const NAMES: Record<string, string> = {
-  "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", copilot: "GitHub Copilot", opencode: "OpenCode",
+  "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", copilot: "GitHub Copilot", opencode: "OpenCode", grok: "Grok",
 };
 const name = (client: string) => NAMES[client] ?? client;
 const SEEN_KEY = "imprint.search-first.restored-seen";

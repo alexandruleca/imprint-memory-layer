@@ -138,11 +138,15 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
         calls.push(['get', String(url).replace(/^.*\/api\//, '/api/')]);
         const req = new EventEmitter();
         req.destroy = () => {};
-        queueMicrotask(() => {
+        // A promise is an answer the server is still working on.
+        void Promise.resolve(json).then(value => {
           const res = Object.assign(new EventEmitter(), { statusCode: 200, setEncoding() {}, resume() {} });
           callback(res);
-          res.emit('data', JSON.stringify(json));
+          const body = JSON.stringify(value);
+          if (value.cutOff) { res.emit('data', body.slice(0, 5)); res.emit('close'); return; }  // the server died midway
+          res.emit('data', body);
           res.emit('end');
+          res.emit('close');
         });
         return req;
       }
@@ -1472,6 +1476,35 @@ test('the orb\'s Agents action opens the Agents window and closes the ring (ADR 
   assert.equal(agents.url, `${ORIGIN}/agents/?window=agents#live`);
   assert.equal(ring.visible, false, 'the ring closes');
   assert.equal(orb.visible, true, 'the orb stays');
+});
+
+test('a slow count of who waits is asked for once at a time, keeps the last count and shows when it comes', async () => {
+  const agent = { id: 'a1', name: 'quill', client: 'claude-code', project: 'shop', task: null, since: 100 };
+  let answer = { count: 1, agents: [agent] };
+  const h = harness({ alreadyUp: true, waiting: () => answer }); await settle();
+  const asked = () => h.calls.filter(call => call[0] === 'get' && call[1] === '/api/agents/waiting').length;
+  assert.equal(h.calls.tooltip, 'Istaryo · 1 agent waiting for you');
+  const before = asked();
+  let finish; answer = new Promise(resolve => { finish = resolve; });
+  h.tick(); await settle(); h.tick(); await settle(); h.tick(); await settle();
+  assert.equal(asked(), before + 1, 'the server still works on the first one');
+  assert.equal(h.calls.tooltip, 'Istaryo · 1 agent waiting for you');
+  finish({ count: 0, agents: [] }); await settle();
+  assert.equal(h.calls.tooltip, 'Istaryo');
+  answer = { count: 1, agents: [agent] };
+  h.tick(); await settle();
+  assert.equal(asked(), before + 2);
+  assert.equal(h.calls.tooltip, 'Istaryo · 1 agent waiting for you');
+});
+
+test('a count of who waits that the server never finished is asked for again', async () => {
+  const agent = { id: 'a1', name: 'quill', client: 'claude-code', project: 'shop', task: null, since: 100 };
+  let answer = { cutOff: true };
+  const h = harness({ alreadyUp: true, waiting: () => answer }); await settle();
+  assert.equal(h.calls.tooltip, 'Istaryo');
+  answer = { count: 1, agents: [agent] };
+  h.tick(); await settle();
+  assert.equal(h.calls.tooltip, 'Istaryo · 1 agent waiting for you');
 });
 
 test('the orb, its Agents action and the tray count the agents waiting for you; told once, only when chosen (ADR 0232)', async () => {

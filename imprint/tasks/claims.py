@@ -9,6 +9,7 @@ import sqlite3
 import time
 
 from .. import config
+from ..sqlite_rows import fetch
 from . import actors
 from .actors import _actor
 from .names import _name
@@ -283,7 +284,7 @@ def unseen(session: str, keys: list[str], workspace: str | None = None) -> list[
         return []
     with _reading(workspace) as conn:
         # A workspace without a Board yet has told nobody anything.
-        told = {key for (key,) in conn.execute('SELECT key FROM seen WHERE session = ?', (session,))} if conn else set()
+        told = {row['key'] for row in fetch(conn, 'SELECT key FROM seen WHERE session = ?', (session,))} if conn else set()
     return [key for key in keys if key not in told]
 
 

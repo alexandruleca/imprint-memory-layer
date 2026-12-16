@@ -553,7 +553,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "/home/me/.local/bin/claude: when Claude Code is installed outside PATH.",
     },
     "instructions.full_rules": {
-        "help": "Clients that get Istaryo's full rules block in their global instructions file instead of the short one. Claude Code, Codex, Cursor, Copilot and OpenCode load skills, so setup writes them four lines that say to search Istaryo Imprint first and to load the imprint skill for the rest; a client listed here gets the whole guidance in its file, as Cline and the desktop apps always do. Istaryo adds a client itself when its agents search first less often after the switch. Takes effect the next time setup or istaryo connect runs for that client. Empty by default.",
+        "help": "Clients that get Istaryo's full rules block in their global instructions file instead of the short one. Claude Code, Codex, Cursor, Copilot, OpenCode and Grok load skills, so setup writes them four lines that say to search Istaryo Imprint first and to load the imprint skill for the rest; a client listed here gets the whole guidance in its file, as Cline and the desktop apps always do. Istaryo adds a client itself when its agents search first less often after the switch. Takes effect the next time setup or istaryo connect runs for that client. Empty by default.",
         "example": "codex,cursor: to keep the full guidance in Codex's AGENTS.md and Cursor's rule.",
     },
     "organize.auto_move": {

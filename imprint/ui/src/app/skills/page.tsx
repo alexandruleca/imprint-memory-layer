@@ -278,7 +278,7 @@ function Overview({ report, empty, found, now, onCreate }: {
             <p className="text-destructive">{report.error}</p>
           ) : report.folders.length === 0 ? (
             <p className="text-muted-foreground">
-              No connected client reads skills. Connect Claude Code, Codex, Cursor, Copilot or OpenCode in Settings.
+              No connected client reads skills. Connect Claude Code, Codex, Cursor, Copilot, OpenCode or Grok in Settings.
             </p>
           ) : (
             <ul className="space-y-2">

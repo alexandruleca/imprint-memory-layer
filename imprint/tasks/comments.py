@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 
+from ..sqlite_rows import fetch
 from .actors import _who
 from .changes import _change
 from .claims import take_unseen
@@ -183,7 +184,7 @@ def _addressed(to: list[str], holder: dict | None, session: str, name: str | Non
 
 def _comment_rows(conn: sqlite3.Connection, view: _View) -> list[tuple[dict, dict]]:
     """(comment event, its Task's state) for every comment, oldest first."""
-    rows = conn.execute("SELECT * FROM events WHERE kind = 'comment' ORDER BY hlc, id")
+    rows = fetch(conn, "SELECT * FROM events WHERE kind = 'comment' ORDER BY hlc, id")
     return [(event, view.by_uid[event['task']]) for event in map(_event, rows) if event['task'] in view.by_uid]
 
 
@@ -201,7 +202,7 @@ def _unread(reader: str, wanted, mark: bool, workspace: str | None, limit: int |
         if conn is None:
             return []
         view = _view(conn)
-        read = {row['key'] for row in conn.execute('SELECT key FROM seen WHERE session = ?', (reader,))}
+        read = {row['key'] for row in fetch(conn, 'SELECT key FROM seen WHERE session = ?', (reader,))}
         found = [_inbox_item(event, state) for event, state in _comment_rows(conn, view)
                  if event.get('session') != reader and f"read:{event['id']}" not in read and wanted(event, state, view)]
     if limit is not None:

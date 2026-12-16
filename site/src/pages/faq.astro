@@ -21,7 +21,7 @@ const faqs: { q: string; a: string; link?: { href: string; text: string } }[] = 
   },
   {
     q: 'How is this different from Cursor or ChatGPT built-in memory?',
-    a: 'Built-in memories are provider-bound, shallow, and cross-session at best. Imprint is agent-agnostic, indexed per-project, semantically searchable, and structured (tags for language, layer, domain, topic). One memory store is shared across Claude Code, Cursor, Copilot, Codex CLI, and Cline — whatever you use today and whatever you switch to next.',
+    a: 'Built-in memories are provider-bound, shallow, and cross-session at best. Imprint is agent-agnostic, indexed per-project, semantically searchable, and structured (tags for language, layer, domain, topic). One memory store is shared across Claude Code, Cursor, Copilot, Codex CLI, Cline, OpenCode and Grok — whatever you use today and whatever you switch to next.',
   },
   {
     q: 'Does my code ever leave my machine?',
@@ -33,7 +33,7 @@ const faqs: { q: string; a: string; link?: { href: string; text: string } }[] = 
   },
   {
     q: 'Which agents does it work with?',
-    a: 'Any MCP-capable host. `istaryo setup all` auto-wires Claude Code (with a once-per-session reminder to search Imprint first, which never blocks a tool), Claude Desktop, ChatGPT Desktop (through the Codex profile it shares), Cursor, GitHub Copilot (VS Code, the Copilot CLI and JetBrains), Codex CLI, Cline, OpenCode and OpenClaw; `istaryo clients` shows which are connected. On Windows, Claude Code, Codex, Cursor CLI, GitHub Copilot and Cline inside WSL connect to the same installation. Your skills and personas are kept once and written into the folders each connected client reads, inside WSL too, and offered to every other MCP client. Clients that load skills get four lines in their global instructions file, telling the agent to search Imprint first and to load the built-in `imprint` skill for the rest; if their agents then search first noticeably less often, Istaryo gives that client the full instructions again. Adding a new host is a config file and a CLI subcommand away.',
+    a: 'Any MCP-capable host. `istaryo setup all` auto-wires Claude Code (with a once-per-session reminder to search Imprint first, which never blocks a tool), Claude Desktop, ChatGPT Desktop (through the Codex profile it shares), Cursor, GitHub Copilot (VS Code, the Copilot CLI and JetBrains), Codex CLI, Cline, OpenCode, Grok and OpenClaw; `istaryo clients` shows which are connected. On Windows, Claude Code, Codex, Cursor CLI, GitHub Copilot, Cline, OpenCode and Grok inside WSL connect to the same installation. Your skills and personas are kept once and written into the folders each connected client reads, inside WSL too, and offered to every other MCP client. Clients that load skills get four lines in their global instructions file, telling the agent to search Imprint first and to load the built-in `imprint` skill for the rest; if their agents then search first noticeably less often, Istaryo gives that client the full instructions again. Adding a new host is a config file and a CLI subcommand away.',
   },
   {
     q: 'What is Istaryo Forge?',

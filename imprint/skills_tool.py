@@ -38,7 +38,7 @@ READ_CHARS = 20_000
 # Cursor names are what their MCP clients send; a name not listed here gets
 # the list, which at worst repeats what the client already shows.
 NATIVE = {'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex', 'cursor-vscode': 'Cursor',
-          'opencode': 'OpenCode'}
+          'opencode': 'OpenCode', 'grok': 'Grok'}
 WRITE_STATES = ('active', 'disabled')
 
 

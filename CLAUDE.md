@@ -80,6 +80,7 @@ Store cross-project findings with `type: "pattern"`.
 
 - **Lifecycle** and client registration use the command table in [`cmd/dispatch.go`](cmd/dispatch.go).
   See [lifecycle commands](docs/architecture.md#lifecycle-commands).
+  Grok also reads Claude Code's and Cursor's files, so a change to their server entry, hooks or rules can reach it twice: [`cmd/setup_grok.go`](cmd/setup_grok.go), [ADR 0446](docs/adr/0446-grok-is-a-client-of-its-own-and-acts-once-beside-claude-code-and-cursor.md).
 
 - **Core memories** keep records and approved guidelines in [`core_memories.py`](imprint/core_memories.py).
   See [Core memories](docs/dashboard.md#core-memories).

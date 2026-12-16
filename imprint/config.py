@@ -24,6 +24,7 @@ def get_data_dir() -> Path:
 # ── Schema-driven resolution ────────────────────────────────────
 # All settings now go through config_schema.resolve() which checks:
 #   env var > data/config.json > hardcoded default
+from . import page_reading
 from .config_schema import resolve as _resolve
 from . import model_profiles as _profiles
 from . import mlx_runtime
@@ -181,6 +182,7 @@ def _write_workspace_config(cfg: dict) -> None:
         except OSError:
             pass
         raise
+    page_reading.forget("workspaces")
 
 
 def validate_workspace_name(name: str) -> str | None:
@@ -201,11 +203,11 @@ def get_active_workspace() -> str:
         if error or pinned not in get_known_workspaces():
             raise ValueError(f"Invalid or unknown pinned workspace: {pinned}")
         return pinned
-    return _read_workspace_config().get("active", "default")
+    return page_reading.once("workspaces", _read_workspace_config).get("active", "default")
 
 
 def get_known_workspaces() -> list[str]:
-    return _read_workspace_config().get("known", ["default"])
+    return list(page_reading.once("workspaces", _read_workspace_config).get("known", ["default"]))
 
 
 def switch_workspace(name: str) -> None:

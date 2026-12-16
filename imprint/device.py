@@ -8,7 +8,7 @@ import socket
 import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from . import config
+from . import config, page_reading
 from .source_memory import SPAN_FIELDS
 
 # origin_project: the project its writer named, which the project-relative
@@ -21,6 +21,10 @@ UNKNOWN = {'id': '', 'name': 'Unknown origin (legacy)', 'os': ''}
 
 
 def current():
+    return dict(page_reading.once('device', _current))
+
+
+def _current():
     directory = config.get_data_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'device_id.txt'  # Shared with existing Go/Python sync identity.
