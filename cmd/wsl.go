@@ -370,7 +370,7 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN:IMPRINT_WORKSPACE:IMPRINT_CLIENT\"\n" +
 		"exec \"$python\" " + shellQuote(wslBridge(bp.ProjectDir)) +
 		" --cli " + shellQuote(cli) + " --data-dir " + shellQuote(bp.DataDir) + " --distribution " + shellQuote(p.Distribution) +
-		" --cwd \"$PWD\" --mounts \"$mounts\" --client-session \"${CLAUDE_CODE_SESSION_ID:-}\" --client-pid \"$$\"" +
+		" --cwd \"$PWD\" --mounts \"$mounts\" --client-session \"${CLAUDE_CODE_SESSION_ID:-${IMPRINT_CLIENT_SESSION:-}}\" --client-pid \"$$\"" +
 		" --home " + shellQuote(p.Home) + " " + strings.Join(append(action, `"$@"`), " ") + "\n"
 }
 

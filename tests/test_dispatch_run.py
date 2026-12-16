@@ -364,7 +364,7 @@ class DispatchCase(unittest.TestCase):
         self.record = self.root / 'record.json'
         (self.root / 'bin').mkdir()
         fake = executable(self.root / 'bin' / 'claude', FAKE_CLAUDE.format(python=sys.executable, repo=str(REPO)))
-        # A Cursor CLI installed on the machine running the tests is never found: its tests write a fake.
+        # A Cursor CLI or OpenCode installed on the machine running the tests is never found: their tests write a fake.
         # The temp-space gate (ADR 0325) is off unless a test switches it on: a nearly full
         # disk on the machine running the tests must not hold every Dispatcher test.
         from imprint.dispatch import run_temp
@@ -374,6 +374,7 @@ class DispatchCase(unittest.TestCase):
                                       'IMPRINT_DISPATCH_MIN_FREE_PERCENT': '0',
                                       'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': str(fake), 'HOME': str(self.home),
                                       'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'bin' / 'no-cursor'),
+                                      'IMPRINT_DISPATCH_OPENCODE_COMMAND': str(self.root / 'bin' / 'no-opencode'),
                                       'USERPROFILE': str(self.home), 'FAKE_RECORD': str(self.record),
                                       'FAKE_MODE': 'review'})
         env.start()
@@ -1079,10 +1080,10 @@ class RunnerTests(unittest.TestCase):
 
     def test_approving_every_mcp_server_or_switching_a_sandbox_off_is_refused_for_every_runner(self):
         for runner in runners.RUNNERS.values():
-            argv = runner.argv(runner.binary, self.CONTEXT)
+            argv = runner.argv(runner.binary, {**self.CONTEXT, 'tmp_dir': '/tmp/r1'})
             for extra in (['--approve-mcps'], ['--sandbox', 'disabled'], ['--sandbox=disabled']):
                 with self.subTest(runner=runner.client, extra=extra), self.assertRaises(ValueError) as refused:
-                    runners.check([*argv, *extra])
+                    runners.check([*argv, *extra], runner=runner)
                 self.assertIn('--approve-mcps' if extra == ['--approve-mcps'] else '--sandbox disabled',
                               str(refused.exception))
         # The safe value and a value-less option at the end still pass.
@@ -1105,7 +1106,7 @@ class RunnerTests(unittest.TestCase):
     def test_every_runner_builds_a_command_line_that_passes_the_check(self):
         for runner in runners.RUNNERS.values():
             with self.subTest(runner=runner.client):
-                runners.check(runner.argv(runner.binary, self.CONTEXT))
+                runners.check(runner.argv(runner.binary, {**self.CONTEXT, 'tmp_dir': '/tmp/r1'}), runner=runner)
 
 
 class WorktreeNameTests(unittest.TestCase):

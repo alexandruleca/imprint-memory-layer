@@ -15,7 +15,6 @@ when the Board's strip asks for it.
 
 from __future__ import annotations
 
-import glob
 import json
 import os
 import shutil
@@ -34,13 +33,7 @@ from . import runners
 # Clients with a one-shot mode but no sandbox and no check of each action:
 # listed wherever they are installed, on this system and in each WSL
 # distribution, and never started (ADR 0222).
-UNSAFE = (('opencode', 'OpenCode', 'opencode'), ('cline', 'Cline', 'cline'), ('openclaw', 'OpenClaw', 'openclaw'))
-# Folders under the home where installers put such a command without the
-# login shell's PATH reaching it: OpenCode's installer (~/.opencode/bin, added
-# to PATH in .bashrc or .zshrc only), bun, npm with a user prefix, nvm and
-# Volta; on Windows also npm's and Scoop's.
-USER_BINS = ('.opencode/bin', '.bun/bin', '.npm-global/bin', '.local/bin', '.volta/bin', '.nvm/versions/node/*/bin')
-WINDOWS_BINS = ('AppData/Roaming/npm', 'scoop/shims')
+UNSAFE = (('cline', 'Cline', 'cline'), ('openclaw', 'OpenClaw', 'openclaw'))
 UNSAFE_REASON = ('installed, but it has no safe unattended mode (no sandbox and no check of each action), so the '
                  'Dispatcher never starts it')
 CHECK_EVERY = 3600.0
@@ -77,6 +70,8 @@ def _call(argv: list[str], where: str | None = None, cwd: str | None = None) -> 
     try:
         done = subprocess.run(argv, capture_output=True, timeout=TIMEOUT, check=False, stdin=subprocess.DEVNULL,
                               cwd=cwd, **options)
+    except subprocess.TimeoutExpired:  # whose text would hold the whole command
+        raise RuntimeError(f'{argv[0]} did not answer within {TIMEOUT} seconds') from None
     except subprocess.SubprocessError as error:
         raise RuntimeError(str(error)) from None
     return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace')
@@ -96,6 +91,8 @@ def lookup(runner: runners.Runner, where: str | None = None) -> runners.Found:
         return runners.Found(configured if wsl.is_program(where, configured) else None)
     if runner.versions:
         found = wsl.lookup(where, runner)
+    elif runner.folders:
+        found = runners.Found(wsl.find(where, runner.binary, runner.folders))
     else:
         found = runners.Found(next((path for name in runner.names if (path := wsl.which(where, name))), None))
     if found.binary:
@@ -123,6 +120,8 @@ def connected(runner: runners.Runner, where: str | None = None) -> bool:
                 return bool(text) and 'imprint' in (tomllib.loads(text).get('mcp_servers') or {})
             if runner.client == 'cursor':
                 return _cursor_has_imprint(wsl.read(where, home + '/.cursor/mcp.json'))
+            if runner.client == 'opencode':
+                return _opencode_has_imprint(wsl.read(where, home + '/.config/opencode/opencode.json'))
         except (ValueError, tomllib.TOMLDecodeError):
             return False
         return False
@@ -141,6 +140,11 @@ def connected(runner: runners.Runner, where: str | None = None) -> bool:
         if runner.client == 'cursor':
             path = Path.home() / '.cursor' / 'mcp.json'  # always the home's: CURSOR_CONFIG_DIR does not move it
             return path.is_file() and _cursor_has_imprint(path.read_text(encoding='utf-8'))
+        if runner.client == 'opencode':
+            folder = os.environ.get('OPENCODE_CONFIG_DIR') or os.path.join(
+                os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config', 'opencode')
+            path = Path(folder, 'opencode.json')
+            return path.is_file() and _opencode_has_imprint(path.read_text(encoding='utf-8'))
     except (OSError, ValueError, tomllib.TOMLDecodeError):
         return False
     return False
@@ -153,6 +157,14 @@ def _cursor_has_imprint(text: str | None) -> bool:
         return False
     found = json.loads(text)
     return isinstance(found, dict) and isinstance(found.get('mcpServers'), dict) and 'imprint' in found['mcpServers']
+
+
+def _opencode_has_imprint(text: str | None) -> bool:
+    """Whether OpenCode's ``opencode.json`` starts Istaryo's server, in the
+    layout setup writes or in OpenCode 2's own (``mcp.servers``)."""
+    found = json.loads(text or '{}')
+    entries = found.get('mcp') if isinstance(found, dict) else None
+    return isinstance(entries, dict) and ('imprint' in entries or 'imprint' in (entries.get('servers') or {}))
 
 
 def detect(runner: runners.Runner, where: str | None = None) -> dict:
@@ -234,17 +246,11 @@ def offers(runner: runners.Runner, binary: str, where: str | None = None, cwd: s
 def installed(name: str, where: str | None = None) -> str | None:
     """A command installed on this system, or in the WSL distribution
     ``where``: on PATH (the login shell's, in WSL), else in one of the
-    folders under the home where installers put it (``USER_BINS``)."""
+    folders under the home where installers put it (``runners.USER_BINS``)."""
     if where:
         from . import wsl
-        return wsl.find(where, name, USER_BINS)
-    found = shutil.which(name)
-    if found:
-        return found
-    home = Path.home()
-    folders = [*USER_BINS, *(WINDOWS_BINS if sys.platform == 'win32' else ())]
-    paths = [match for folder in folders for match in sorted(glob.glob(str(home / folder)), reverse=True)]
-    return shutil.which(name, path=os.pathsep.join(paths)) if paths else None
+        return wsl.find(where, name, runners.USER_BINS)
+    return shutil.which(name) or runners.in_folders(name, runners.USER_BINS)
 
 
 def detected(*, refresh: bool = False, where: str | None = None) -> list[dict]:

@@ -7,11 +7,13 @@
 # CWD       the folder the command starts in and may write: a git worktree, or a plain folder
 # TMP       the run's temp folder, writable, its TMPDIR
 # WRITABLE  more folders it may write, one per line
-# SHOWN     names under the home folder that stay visible although HIDDEN lists them, one per line
+# SHOWN     names under the home folder that stay visible although HIDDEN lists them or a folder they are in,
+#           one per line; the latter read-only
 # HIDE      more folders it sees empty, one path per line: Istaryo's data
-# OVER      files shown in place of others, each line FILE<tab>THE PATH IT REPLACES
+# OVER      what is shown in place of something else, each line THIS<tab>THE PATH IT REPLACES: a file is read-only;
+#           a folder must lie in TMP and is writable, for a client that keeps its own files beside its settings
 # SERVER    the shell command of Istaryo's MCP server; empty for none. It runs outside, and TMP/.tools/connect
-#           joins the client's own MCP entry to it through two named pipes
+#           joins the client's own MCP entry to it through two named pipes. COMMAND starts once it answers
 #
 # bubblewrap applies its mounts in order, so a later one covers an earlier one. Each `set --` below puts its
 # arguments in front of what is already there: read them from the last to the first.
@@ -31,7 +33,16 @@ lines='
 '
 keeper='' held=''
 ended() {
-	[ -z "$keeper" ] || kill "$keeper" 2>/dev/null
+	if [ -n "$keeper" ]; then
+		# A server that answers after this opens no pipe. What waits at one already goes on, finds nobody there, and
+		# ends with its server; what was about to wait does after a moment.
+		true >"$tools/over"
+		kill "$keeper"
+		for pause in .1 0; do
+			true <>"$tools/in" 3<>"$tools/out"
+			sleep $pause
+		done
+	fi 2>/dev/null
 	IFS=$lines
 	for file in $held; do rm -f -- "$file"; done
 }
@@ -47,14 +58,21 @@ if [ -n "$server" ]; then
 	chmod 700 "$tools/connect"
 fi
 umask "$mask"
+within() { for outer in $2; do case $1/ in "$outer"/*) return 0 ;; esac; done; return 1; }
 
 set -- --chdir "$cwd" -- "$@"
 [ -z "$server" ] || set -- --ro-bind "$tools" "$tools" "$@"
 
-# Files shown in place of others.
+# What is shown in place of something else.
 IFS=$lines
 for pair in $over; do
-	set -- --ro-bind "${pair%%"$tab"*}" "${pair#*"$tab"}" "$@"
+	this=${pair%%"$tab"*} replaced=${pair#*"$tab"} how=--ro-bind
+	if [ -d "$this" ]; then
+		this=$(readlink -f -- "$this") && within "$this" "$tmp" || fail "a folder shown in place of another is not the run's own"
+		mkdir -p -- "$replaced" && replaced=$(readlink -f -- "$replaced") || fail "$replaced could not be made"
+		how=--bind
+	fi
+	set -- "$how" "$this" "$replaced" "$@"
 done
 
 # A worktree's commits write the repository's objects, the folder its branch is in (refs/heads/task) with that
@@ -107,7 +125,6 @@ if own=$(git -C "$cwd" rev-parse --path-format=absolute --git-dir 2>/dev/null) &
 	fi
 fi
 
-within() { for outer in $2; do case $1/ in "$outer"/*) return 0 ;; esac; done; return 1; }
 hide=$(for folder in $hide; do readlink -f -- "$folder"; done)
 for folder in $hide; do
 	[ ! -d "$folder" ] || ! within "$folder" "$cwd" || set -- --tmpfs "$folder" "$@"
@@ -116,7 +133,8 @@ for folder in $writable "$tmp" "$cwd"; do
 	set -- --bind "$folder" "$folder" "$@"
 done
 
-# Keys, sign-ins and other clients' folders under the home folder.
+# Keys, sign-ins and other clients' folders under the home folder, and the files in which services on this
+# computer keep the password that lets a program on the same network have commands run: OpenCode's, Jupyter's.
 hidden='.ssh
 .gnupg
 .aws
@@ -139,6 +157,8 @@ hidden='.ssh
 .config/netlify
 .config/.wrangler
 .config/cursor
+.config/Cursor
+.config/imprint-ui
 .config/opencode
 .config/github-copilot
 .config/Code
@@ -198,6 +218,8 @@ hidden='.ssh
 .vscode-server
 .cursor-server
 .local/share/opencode
+.local/state/opencode
+.local/share/jupyter/runtime
 .local/share/keyrings
 .password-store
 .local/share/imprint/data
@@ -208,6 +230,13 @@ drives=$(while IFS=' ' read -r source target kind rest; do
 	case $source in [A-Za-z]:*) ;; *) continue ;; esac
 	case $kind in 9p | drvfs | virtiofs) printf '%b\n' "$(printf %s "$target" | sed 's/\\/\\0/g')" ;; esac
 done </proc/mounts)
+for name in $shown; do
+	case $name in */*) inside=$home/${name%/*} ;; *) continue ;; esac
+	case "$lines$hidden$lines" in *"$lines$name$lines"*) continue ;; esac
+	# Where the folder it is in is a link, the mounts below hide another place.
+	[ -e "$home/$name" ] && [ "$(readlink -f -- "$inside")" = "$inside" ] || continue
+	set -- --ro-bind "$(readlink -f -- "$home/$name")" "$home/$name" "$@"
+done
 for name in $hidden $hide; do
 	case "$lines$shown$lines" in *"$lines$name$lines"*) continue ;; esac
 	case $name in /*) path=$name ;; *) path=$(readlink -f -- "$home/$name") || continue ;; esac
@@ -252,8 +281,31 @@ TMPDIR=$tmp TMP=$tmp TEMP=$tmp
 export PATH TMPDIR TMP TEMP GIT_CONFIG_PARAMETERS
 
 if [ -n "$server" ]; then
-	# One server per connection: a client that reconnects gets a new one.
-	(while :; do sh -c "$server" <"$tools/in" >"$tools/out" 2>>"$tools/server.log" || sleep 1; done) &
-	keeper=$!
+	# One server per connection: a client that reconnects gets a new one. Each is started before the client connects and
+	# answers a ping, which MCP allows before anything else: clients wait seconds for a server that still starts, then
+	# work without its tools.
+	(while :; do
+		{
+			printf '%s\n' '{"jsonrpc":"2.0","id":"istaryo-ready","method":"ping"}'
+			[ -e "$tools/over" ] || exec cat <"$tools/in"
+		} | sh -c "$server" 2>>"$tools/server.log" | {
+			read -r first
+			[ ! -e "$tools/over" ] || exit 0
+			case $first in
+			*istaryo-ready*) true >"$tools/up" && exec cat >"$tools/out" ;;
+			*) true >"$tools/down" && true >"$tools/out" ;;
+			esac
+		}
+		sleep 1
+	done) &
+	keeper=$! waited=0
+	until [ -e "$tools/up" ]; do
+		if [ -e "$tools/down" ] || [ $waited -ge 600 ]; then
+			said=$(tail -n 1 -- "$tools/server.log" 2>/dev/null | cut -c1-200)
+			fail "Istaryo's tools did not start: ${said:-their server did not answer}"
+		fi
+		sleep .1
+		waited=$((waited + 1))
+	done
 fi
 bwrap "$@"

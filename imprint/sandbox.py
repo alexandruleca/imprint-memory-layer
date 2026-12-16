@@ -33,6 +33,7 @@ SCRIPT = Path(__file__).with_name('sandbox.sh')
 NAME = 'istaryo-sandbox'
 FAILED = 78   # sandbox.sh could not build the sandbox; its reason is on stderr
 CANARY = '.istaryo-canary-'
+STARTING = 60   # seconds in which sandbox.sh waits for Istaryo's tools
 
 # Run inside, as ``sh -c INSIDE <canary> <main checkout's git folder or ''> <Istaryo's data folder or ''>``: each
 # line is one way out that is open. Nothing printed but "held" means the sandbox holds.
@@ -82,9 +83,11 @@ def wrap(argv: list[str], *, cwd: str, tmp: str, writable: tuple[str, ...] = (),
          over: tuple[tuple[str, str], ...] = (), server: str = '') -> list[str]:
     """``argv`` inside the sandbox, as a command line for the place it runs.
 
-    ``shown`` names folders under the home folder that stay visible although
-    they are hidden by default (the client's own sign-in); ``over`` shows a
-    file in place of another, (file, the path it replaces); ``server`` is
+    ``shown`` names what stays visible under the home folder although it is
+    hidden by default (the client's own sign-in), or read-only although the
+    folder it is in is; ``over`` shows one thing in place of another, (this,
+    the path it replaces): a file read-only, or a writable folder of the
+    run's own inside ``tmp``, which the person's is untouched by; ``server`` is
     the shell command of Istaryo's MCP server, which runs outside and so is
     refused when a file it starts from lies where the client may write."""
     texts = [cwd, tmp, *writable, *shown, *(part for pair in over for part in pair)]
@@ -110,6 +113,11 @@ def _own_data() -> str:
 def confined(argv: list[str]) -> bool:
     """Whether a command line starts its client inside the sandbox."""
     return len(argv) > 11 and argv[:2] == ['sh', '-c'] and argv[2] == script() and argv[3] == NAME
+
+
+def inner(argv: list[str]) -> list[str]:
+    """The command that a confined command line runs inside the sandbox."""
+    return argv[11:]
 
 
 def connect(tmp: str) -> list[str]:

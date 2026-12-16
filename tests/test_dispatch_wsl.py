@@ -117,6 +117,16 @@ class WslCommandTests(DispatchCase):
         self.assertIn('else kill -TERM "-$pgid"', script)
 
 
+class TimeLimitTests(unittest.TestCase):
+    def test_a_command_that_does_not_answer_is_not_quoted(self):
+        """It can be the whole sandbox script, and people read the reason on the Board."""
+        late = subprocess.TimeoutExpired(['sh', '-c', 'a whole script'], 30)
+        with patch('subprocess.run', side_effect=late):
+            for ask in (lambda: wsl.call('Ubuntu', ['sh', '-c', 'a whole script']), lambda: clients._call(['sh', '-c', 'a whole script'])):
+                with self.assertRaisesRegex(RuntimeError, r'^(wsl\.exe|sh) did not answer within \d+ seconds( in Ubuntu)?$'):
+                    ask()
+
+
 class WslMarkedTests(DispatchCase):
     @unittest.skipUnless(sys.platform.startswith('linux'), "runs the distribution's script with this system's sh and /proc")
     def test_stopping_inside_the_distribution_ends_what_carries_the_runs_marker(self):
@@ -222,21 +232,22 @@ class WslClientTests(DispatchCase):
         self.assertIn('not installed', found['codex']['reason'])
 
     def test_clients_without_a_safe_unattended_mode_are_listed_in_a_distribution_too(self):
-        """OpenCode installed inside WSL shows for that distribution, never startable (ADR 0222)."""
+        """Cline installed inside WSL shows for that distribution, never startable (ADR 0222)."""
         def fake_run(distro, argv, timeout=30):
             return '9.9.9' if argv[-1] == '--version' else ''
         with patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]), \
              patch.object(wsl, 'run', side_effect=fake_run), \
-             patch.object(wsl, 'find', side_effect=lambda d, n, folders=(): '/home/me/.opencode/bin/opencode'
-                          if n == 'opencode' else None) as looked:
+             patch.object(wsl, 'find', side_effect=lambda d, n, folders=(): '/home/me/.bun/bin/cline'
+                          if n == 'cline' else None) as looked:
             found = {c['client']: c for c in clients.detected(refresh=True, where=DISTRO)}
-        self.assertEqual(found['opencode']['where'], DISTRO)
-        self.assertEqual(found['opencode']['binary'], '/home/me/.opencode/bin/opencode')
-        self.assertFalse(found['opencode']['available'])
-        self.assertIn('no safe unattended mode', found['opencode']['reason'])
-        self.assertNotIn('cline', found)  # not installed there: not listed
-        self.assertIn('.opencode/bin', looked.call_args_list[0].args[2])
-        self.assertNotIn('opencode', clients.allowed(where=DISTRO))
+        self.assertEqual(found['cline']['where'], DISTRO)
+        self.assertEqual(found['cline']['binary'], '/home/me/.bun/bin/cline')
+        self.assertFalse(found['cline']['available'])
+        self.assertIn('no safe unattended mode', found['cline']['reason'])
+        self.assertNotIn('openclaw', found)  # not installed there: not listed
+        for call_ in looked.call_args_list:  # OpenCode's lookup, then each of these clients'
+            self.assertIn('.opencode/bin', call_.args[2])
+        self.assertNotIn('cline', clients.allowed(where=DISTRO))
 
     @unittest.skipUnless(sys.platform.startswith('linux'), "runs the distribution's script with this system's sh")
     def test_a_command_is_found_on_the_login_path_then_in_the_folders_installers_use(self):
@@ -259,11 +270,22 @@ class WslClientTests(DispatchCase):
                 raise RuntimeError(done.stderr or f'exit {done.returncode}')
             return done.stdout
         with patch.object(wsl, 'run', side_effect=here):
-            self.assertEqual(wsl.find(DISTRO, 'opencode', clients.USER_BINS), f'{home}/.opencode/bin/opencode')
-            self.assertEqual(wsl.find(DISTRO, 'cline', clients.USER_BINS), f'{home}/.nvm/versions/node/v22.11.0/bin/cline')
-            self.assertEqual(wsl.find(DISTRO, 'openclaw', clients.USER_BINS), f'{on_path}/openclaw')
-            self.assertIsNone(wsl.find(DISTRO, 'notrun', clients.USER_BINS))  # not executable
+            self.assertEqual(wsl.find(DISTRO, 'opencode', runners.USER_BINS), f'{home}/.opencode/bin/opencode')
+            self.assertEqual(wsl.find(DISTRO, 'cline', runners.USER_BINS), f'{home}/.nvm/versions/node/v22.11.0/bin/cline')
+            self.assertEqual(wsl.find(DISTRO, 'openclaw', runners.USER_BINS), f'{on_path}/openclaw')
+            self.assertIsNone(wsl.find(DISTRO, 'notrun', runners.USER_BINS))  # not executable
             self.assertIsNone(wsl.find(DISTRO, 'opencode'))  # not on PATH, and no folders given
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), "runs the distribution's script with this system's sh")
+    def test_a_windows_program_on_a_distributions_path_is_not_its_own(self):
+        """WSL puts Windows' PATH behind its own, and npm's opencode there is a script that starts Windows' Node."""
+        for found, chosen in (('/mnt/c/Users/me/AppData/Roaming/npm/opencode', '/home/me/.bun/bin/opencode'), ('/usr/bin/opencode', '/usr/bin/opencode')):
+            def here(distro, argv, timeout=30, found=found):
+                script = argv[2].replace('command -v opencode', f'echo {found}').replace('[ -f "$f" ] && [ -x "$f" ]', 'true')
+                return subprocess.run(['sh', '-c', script], capture_output=True, text=True, check=True, env={'HOME': '/home/me', 'PATH': '/usr/bin:/bin'}).stdout
+            with patch.object(wsl, 'run', side_effect=here):
+                self.assertEqual(wsl.find(DISTRO, 'opencode', ('.bun/bin',)), chosen)
+                self.assertEqual(wsl.find(DISTRO, 'opencode'), None if found.startswith('/mnt/') else chosen)
 
     def test_the_distributions_in_use_are_read_from_mappings_without_starting_any(self):
         with patch.object(workspace_policy, 'mapped_roots', return_value=[FOLDER['path'], 'C:\\code\\app']), \
