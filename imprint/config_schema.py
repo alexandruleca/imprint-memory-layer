@@ -27,9 +27,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from . import page_reading
 from . import tool_formats
 from . import model_profiles
 from .model_profiles import EMBEDDING_DIM, EMBEDDING_REPO, HELPER_REPO, HELPER_FILE
+from .text_files import read_text
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,7 @@ class Choice:
     label: str
     detail: str = ""
     unavailable: str = ""  # why this host cannot use it; empty when it can
+    working: bool = False  # it is being made ready: the dashboard asks again until it is
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,10 @@ def analysis_worker_count(raw: Any) -> int:
     if not 0 <= count <= 8:
         raise ValueError("expected a whole number from 0 to 8")
     return count
+
+
+def idle_seconds(raw: Any) -> int:
+    return _bounded_integer(raw, 0, 86400)
 
 
 def tagging_concurrency(raw: Any) -> int:
@@ -350,6 +357,19 @@ def _tool_state(tool: str) -> Callable[[], tuple[Choice, ...]]:
     return options
 
 
+def _speech_models(key: str, *others: Choice, until: str) -> Callable[[], tuple[Choice, ...]]:
+    """The other models, then Eek Whisper, which choosing downloads (ADR 0472).
+    Once chosen it says how far the download is or why it failed, and
+    ``until`` says what happens meanwhile."""
+    def options() -> tuple[Choice, ...]:
+        from . import dictation
+        reason, working = dictation.status() if resolve(key)[0] == dictation.BACKEND else ("", False)
+        files = "on this device" if dictation.installed() else "downloads 787 MiB when chosen · needs Hugging Face access"
+        return *others, Choice(dictation.BACKEND, "Eek Whisper Turbo (trial)", f"Romanian and English · {files}",
+                               f"{reason} {until}" if reason else "", working)
+    return options
+
+
 AUTO = (Choice("auto", "Auto"),)
 PROVIDER_DEFAULT = (Choice("", "Provider default"),)
 TOOL_FORMATS = (Choice("auto", "Auto", "Detected from the model's chat template"),
@@ -449,6 +469,8 @@ SETTINGS: list[Setting] = [
             choices=_gpu_devices, custom=True),
     Setting("model.batch_size", "IMPRINT_BATCH_SIZE",       0,                int,   "Embedding batch size (0 = auto: 8 on a GPU, 1 on the CPU)",
             choices=(Choice(0, "Auto", "8 on a GPU, 1 on the CPU"),), custom=True),
+    Setting("model.idle_seconds", "IMPRINT_MODEL_IDLE_SECONDS", 120,          idle_seconds, "Seconds without embedding after which a process frees the embedding model, 0 to 86400 (0 = never)",
+            choices=(Choice(120, "2 minutes"), Choice(600, "10 minutes"), Choice(0, "Never", "Keep it loaded")), custom=True),
     Setting("model.pooling",    "IMPRINT_POOLING",          "auto",           str,   "Pooling strategy: auto / cls / mean / last",
             choices=(Choice("auto", "Auto", "By model family, else the model's own"), Choice("cls", "CLS token"),
                      Choice("mean", "Mean"), Choice("last", "Last token"))),
@@ -543,9 +565,11 @@ SETTINGS: list[Setting] = [
     Setting("associations.unassigned_workspace", "IMPRINT_CONVERSATION_INBOX_WORKSPACE", "", str, "Explicit inbox workspace for client conversations without directory evidence; never overrides conflicting directories", choices=_inbox_workspaces),
     Setting("audio.enabled", "IMPRINT_AUDIO_ENABLED", True, bool, "Transcribe audio files during ingestion; the selected multilingual model downloads on first use"),
     Setting("audio.model", "IMPRINT_AUDIO_MODEL", "large-v3", str, "Multilingual transcription model; all run locally on CPU (ADR 0178)",
-            choices=(Choice("large-v3", "Large v3", "Most accurate · about twice as slow as Turbo · about 2.88 GiB download"),
-                     Choice("large-v3-turbo", "Large v3 Turbo", "Faster, a little less accurate · about 1.51 GiB download"),
-                     Choice("small", "Small", "Smallest and fastest, more mistakes · about 464 MiB download"))),
+            choices=_speech_models("audio.model",
+                Choice("large-v3", "Large v3", "Most accurate · about twice as slow as Turbo · about 2.88 GiB download"),
+                Choice("large-v3-turbo", "Large v3 Turbo", "Faster, a little less accurate · about 1.51 GiB download"),
+                Choice("small", "Small", "Smallest and fastest, more mistakes · about 464 MiB download"),
+                until="Recordings and audio files wait for it.")),
     Setting("audio.diarize", "IMPRINT_AUDIO_DIARIZE", True, bool,
             "Tell voices apart in meeting recordings: who said what within the microphone and within the computer's audio (ADR 0180)"),
     Setting("audio.language", "IMPRINT_AUDIO_LANGUAGE", "auto", str, "Transcription language; Auto detects each audio window and preserves the spoken language",
@@ -555,6 +579,10 @@ SETTINGS: list[Setting] = [
 
     # ── Chat (optional local helper in dashboard) ───────────────
     Setting("voice.runtime_dir",   "IMPRINT_VOICE_RUNTIME_DIR",   "",                               str,   "Explicit external cache with the built native live voice runtime"),
+    Setting("voice.stt_backend", "IMPRINT_VOICE_STT_BACKEND", "lfm", str,
+            "Speech recognition for Echo's microphone questions",
+            choices=_speech_models("voice.stt_backend", Choice("lfm", "LFM (default)", "English"),
+                                   until="Echo hears with LFM until it is here.")),
     Setting("voice.tts_backend", "IMPRINT_VOICE_TTS_BACKEND", "lfm", str,
             "Speech synthesis for Istaryo Echo’s local Chat route",
             choices=(Choice("lfm", "LFM (default)"), Choice("supertonic", "Supertonic 3 (CPU)"))),
@@ -658,12 +686,22 @@ SETTINGS: list[Setting] = [
             "Codex's binary for Dispatched sessions when it is not on PATH"),
     Setting("dispatch.cursor.command",      "IMPRINT_DISPATCH_CURSOR_COMMAND",      "", str,
             "Cursor CLI's binary for Dispatched sessions when it is not on PATH"),
+    Setting("dispatch.opencode.command",    "IMPRINT_DISPATCH_OPENCODE_COMMAND",    "", str,
+            "OpenCode's binary for Dispatched sessions when it is neither on PATH nor in its installer's folder"),
+    Setting("dispatch.grok.command",        "IMPRINT_DISPATCH_GROK_COMMAND",        "", str,
+            "Grok's binary for Dispatched sessions when it is neither on PATH nor in its installer's folder"),
     Setting("dispatch.default_client",      "IMPRINT_DISPATCH_DEFAULT_CLIENT",      "", str,
             "The client every Task assigned to none goes to; empty: the allowed clients in turn"),
     Setting("dispatch.excluded_clients",    "IMPRINT_DISPATCH_EXCLUDED_CLIENTS",    "", str,
             "Comma-separated clients the Dispatcher never starts, though available"),
     Setting("dispatch.deploy_branches",     "IMPRINT_DISPATCH_DEPLOY_BRANCHES",     "", str,
             "Comma-separated branches Land may push to though they are the remote's default (ADR 0239)"),
+    Setting("dispatch.per_task_pr_projects", "IMPRINT_DISPATCH_PER_TASK_PR_PROJECTS", "", str,
+            "Comma-separated projects where new Features keep the per-Task landing and pull request workflow"),
+    Setting("dispatch.feature_branches",    "IMPRINT_DISPATCH_FEATURE_BRANCHES",    False, bool,
+            "Whether new Features get a Feature branch that their Tasks merge into before the Feature lands "
+            "as a whole; off by default. Features that already had a started "
+            "Task when it is turned on keep landing per Task"),
     Setting("dispatch.ci_wait_minutes", "IMPRINT_DISPATCH_CI_WAIT_MINUTES", 60, dispatch_ci_wait_minutes,
             "Minutes Land waits for an unknown base CI verdict; a known failure always holds"),
     # Mend symptoms (ADR 0299): computed and shown whether or not the Mend role is on.
@@ -677,7 +715,7 @@ SETTINGS: list[Setting] = [
             "Whether a failure-limit switch-off is shown as a symptom"),
     Setting("dispatch.mend.not_landed_hours", "IMPRINT_DISPATCH_MEND_NOT_LANDED_HOURS", 2.0,
             dispatch_mend_not_landed_hours,
-            "Hours a Done Task may wait to land before it is a symptom; 0 off"),
+            "Hours before a Done Task waiting to land becomes a symptom. Excludes waits for your merge. 0 turns this off"),
     Setting("dispatch.mend.deploy_conflicts", "IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICTS", 2,
             dispatch_mend_deploy_conflicts,
             "Landing sessions that began with conflicts on one Task within deploy_conflict_hours that make a symptom; 0 off"),
@@ -709,14 +747,14 @@ SETTINGS: list[Setting] = [
     # Sessions the person starts and talks to on the Agents page; the
     # Dispatcher's limits do not count them.
     Setting("agents.hosted_max",            "IMPRINT_AGENTS_HOSTED_MAX",            4,  hosted_max,
-            "Hosted Cursor sessions that may run at once on this device (0 to 16; 0 starts none)"),
+            "Hosted sessions (Cursor, Grok, OpenCode) that may run at once on this device (0 to 16; 0 starts none)"),
 
     # ── Client rules (ADR 0214) ───────────────────────────────
     # Setup gives clients that load skills a short rules block pointing to
     # the imprint skill; these clients get the full block anyway. Upkeep
     # adds a client whose agents stopped searching first.
     Setting("instructions.full_rules", "IMPRINT_INSTRUCTIONS_FULL_RULES", "", str,
-            "Comma-separated clients that get the full Istaryo rules block instead of the short one (claude-code, codex, cursor, copilot, opencode)"),
+            "Comma-separated clients that get the full Istaryo rules block instead of the short one (claude-code, codex, cursor, copilot, opencode, grok)"),
 
     # ── Upkeep (ADR 0201) ─────────────────────────────────────
     # The idle slot's last step: what is stored, brought up to the current
@@ -814,7 +852,7 @@ class ConfigFileError(ValueError):
 def _load_config() -> dict:
     p = _config_path()
     try:
-        text = p.read_text()
+        text = read_text(p)
     except FileNotFoundError:
         return {}
     except OSError as e:
@@ -831,7 +869,11 @@ def _load_config() -> dict:
 def read_config() -> dict:
     """config.json's settings; {} when it is missing. One Imprint cannot read
     is reported once, and every setting then comes from its environment
-    variable or default."""
+    variable or default. A page reads them once (``page_reading``)."""
+    return page_reading.once("settings", _read_config)
+
+
+def _read_config() -> dict:
     try:
         return _load_config()
     except ConfigFileError as e:
@@ -871,6 +913,7 @@ def write_config(cfg: dict) -> None:
         except OSError:
             pass
         raise
+    page_reading.forget("settings")
 
 
 def _get_nested(d: dict, key: str) -> tuple[Any, bool]:
@@ -1244,7 +1287,13 @@ def cli_set(key: str, value: str, until_tasks: str = '', until_commits: str = ''
 
 def _install_tool(key: str, value: Any) -> None:
     """Turning on an optional tool installs it now (ADR 0121); a failure is
-    the setting's effect, which _print_effect reports."""
+    the setting's effect, which _print_effect reports. Choosing Eek Whisper
+    downloads it the same way (ADR 0472)."""
+    from . import dictation
+    if key in dictation.SETTINGS and value == dictation.BACKEND and not dictation.installed():
+        print("  Downloading Eek Whisper…", flush=True)
+        dictation.install_if_chosen(wait=True)
+        return
     from . import optional_tools
     tool = next((t for t, k in optional_tools.SETTINGS.items() if k == key), None)
     if tool is None or value is not True or optional_tools.installed(tool):

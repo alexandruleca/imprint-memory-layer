@@ -49,6 +49,18 @@ class WSLPathTests(unittest.TestCase):
                 self.assertEqual(wsl_bridge.main(bridge + ['--client-session', given, 'probe']), 0)
                 self.assertEqual(os.environ.get('IMPRINT_CLIENT_SESSION'), expected)
 
+    def test_the_launchers_parent_is_the_client_its_hooks_look_for(self):
+        # ADR 0475: Cursor's and Grok's hooks tell the server of this process their conversation.
+        from imprint import client_session
+        bridge = ['--data-dir', 'C:\\data', '--distribution', 'Ubuntu', '--cwd', '/home/test/project', '--home', '/home/test']
+        for given, key in (('812', 'Ubuntu-812'), ('', None), ('12; rm', None)):
+            with self.subTest(given=given), patch.dict(os.environ, {}, clear=False), \
+                    patch.object(wsl_bridge.os, 'chdir'), patch.object(wsl_bridge.sys, 'platform', 'win32'), \
+                    patch.object(wsl_bridge.sys, 'stdout', io.StringIO()):
+                os.environ.pop('IMPRINT_CLIENT_PARENT', None)
+                self.assertEqual(wsl_bridge.main(bridge + ['--client-parent', given, 'probe']), 0)
+                self.assertEqual(client_session.client_key(), key)
+
     def test_the_launchers_process_lets_the_hook_read_cursors_command_line(self):
         # ADR 0277: the distribution's /proc, read from Windows, from the launcher up.
         bridge = ['--data-dir', 'C:\\data', '--distribution', 'Ubuntu', '--cwd', '/home/test/project', '--home', '/home/test']
@@ -164,6 +176,44 @@ class WSLPathTests(unittest.TestCase):
                 '--cwd', '/home/project', '--home', '/home/test', 'hook', 'copilot-session-start'])
             self.assertEqual(result, 0)
             self.assertIn('additionalContext', json.loads(output.getvalue()))
+
+    def test_opencodes_plugin_passes_through_the_bridge(self):
+        # OpenCode's database is in the distribution, where the learner looks for it (ADR 0447).
+        from imprint import hook_entry, opencode_sessions
+        with tempfile.TemporaryDirectory() as data, patch.dict(os.environ, {'XDG_DATA_HOME': 'C:/elsewhere'}, clear=False), \
+                patch.object(wsl_bridge.os, 'chdir'), \
+                patch.object(wsl_bridge.sys, 'platform', 'win32'), \
+                patch.object(wsl_bridge.sys, 'stdin', io.StringIO('{"session_id":"ses_1","cwd":"/home/test/shop"}')), \
+                patch.object(wsl_bridge.sys, 'argv', ['wsl_bridge.py']), \
+                patch.object(hook_entry, 'pin_session') as pinned, \
+                patch.object(hook_entry, 'learn_later') as learner:
+            os.environ.pop('IMPRINT_OPENCODE_DATA', None)
+            self.assertEqual(wsl_bridge.main(['--data-dir', data, '--distribution', 'Ubuntu',
+                '--cwd', '/home/test/shop', '--home', '/home/test', 'hook', 'opencode-idle']), 0)
+            self.assertEqual(str(opencode_sessions.data_dir()).replace('/', '\\'),
+                             r'\\wsl.localhost\Ubuntu\home\test\.local\share\opencode')
+        self.assertEqual(pinned.call_args.args[0]['cwd'], r'\\wsl.localhost\Ubuntu\home\test\shop')
+        learner.assert_called_once_with('ses_1', '--opencode')
+
+    def test_opencodes_idle_learn_uses_the_registered_data_directory(self):
+        # Probe records OpenCodeData under a custom XDG_DATA_HOME; idle learn
+        # must open that store, not the default under the home (T-1eqna P2).
+        from imprint import hook_entry, opencode_sessions
+        with tempfile.TemporaryDirectory() as data, patch.dict(os.environ, {'XDG_DATA_HOME': 'C:/elsewhere'}, clear=False), \
+                patch.object(wsl_bridge.os, 'chdir'), \
+                patch.object(wsl_bridge.sys, 'platform', 'win32'), \
+                patch.object(wsl_bridge.sys, 'stdin', io.StringIO('{"session_id":"ses_2","cwd":"/home/test/shop"}')), \
+                patch.object(wsl_bridge.sys, 'argv', ['wsl_bridge.py']), \
+                patch.object(hook_entry, 'pin_session'), \
+                patch.object(hook_entry, 'learn_later'):
+            self.assertEqual(wsl_bridge.main([
+                '--data-dir', data, '--distribution', 'Ubuntu',
+                '--cwd', '/home/test/shop', '--home', '/home/test',
+                '--opencode-data', '/home/test/xdg/opencode',
+                'hook', 'opencode-idle']), 0)
+            self.assertEqual(os.environ['IMPRINT_OPENCODE_DATA'], '/home/test/xdg/opencode')
+            self.assertEqual(str(opencode_sessions.data_dir()).replace('/', '\\'),
+                             r'\\wsl.localhost\Ubuntu\home\test\xdg\opencode')
 
     def test_cursors_hooks_pass_through_the_bridge_with_their_workspace_roots(self):
         # Cursor names no cwd: its workspace roots are the paths to translate (ADR 0236).

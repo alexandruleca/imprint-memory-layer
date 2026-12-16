@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 
 from . import config
 from .git_marker import is_repository_marker
@@ -437,15 +438,66 @@ def use_workspace(name, directory, *, allow_overlap=False):
         return _assign(conn, name, directory, claims, _shared(conn, name, directory, allow_overlap, claims))
 
 
+def _is_link(path):
+    """Whether ``path`` itself leads elsewhere: a symbolic link, a junction,
+    or a Linux link in a WSL folder, which Windows reports by its tag alone.
+    0x20000000 is the bit of a tag that names something else; a file OneDrive
+    keeps online has a tag without it."""
+    try:
+        found = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(found.st_mode) or bool(getattr(found, 'st_reparse_tag', 0) & 0x20000000)
+
+
+def _refuse_links(directory):
+    """ValueError when the project's file or its folder is a link, as a
+    cloned repository can bring one: writing there would change a file that
+    is not the project's."""
+    for path in ((directory / PROJECT_FILE).parent, directory / PROJECT_FILE):
+        if _is_link(path):
+            raise ValueError(f'{client_path(str(path))} is a link, and Istaryo writes the project\'s workspace '
+                             'there. Check where it leads, remove it and try again.')
+
+
+def _write_project_file(file, name):
+    """Write the project file as a new file that takes the old one's place.
+    Except on Windows this happens inside the folder that was opened, so a
+    link put in the folder's place after :func:`_refuse_links` is not
+    followed."""
+    content = (json.dumps({'workspace': name}) + '\n').encode('utf-8')
+    new = f'.{file.name}.{os.urandom(8).hex()}'
+    folder = None
+    try:
+        file.parent.mkdir(exist_ok=True)
+        if os.name != 'nt':
+            folder = os.open(file.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        here = file.parent if folder is None else Path()
+        creating = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0)
+        stream = os.fdopen(os.open(here / new, creating, 0o666, dir_fd=folder), 'wb')
+        try:
+            with stream:
+                stream.write(content)
+            os.replace(here / new, here / file.name, src_dir_fd=folder, dst_dir_fd=folder)
+        except OSError:
+            os.unlink(here / new, dir_fd=folder)
+            raise
+    except OSError as error:
+        raise ValueError(f'{client_path(str(file))} could not be written: {error}') from None
+    finally:
+        if folder is not None:
+            os.close(folder)
+
+
 def _assign(conn, name, directory, claims, overlaps):
+    _refuse_links(directory)
     created = config.register_workspace(name)
     approved = not _approved(claims, name, directory)
     if approved:
         conn.execute('INSERT OR IGNORE INTO roots VALUES (?, ?)', (name, str(directory)))
     conn.execute('DELETE FROM use_requests WHERE path=? AND workspace=?', (str(directory), name))
     file = directory / PROJECT_FILE
-    file.parent.mkdir(exist_ok=True)
-    file.write_text(json.dumps({'workspace': name}) + '\n', encoding='utf-8')
+    _write_project_file(file, name)
     return {'workspace': name, 'created': created, 'project': client_path(str(directory)),
             'file': client_path(str(file)), 'root_added': approved, 'overlaps': overlaps, 'pending': False}
 

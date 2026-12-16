@@ -223,6 +223,7 @@ Examples:
   istaryo setup codex
   istaryo setup copilot
   istaryo setup cline
+  istaryo setup grok
   istaryo setup all
   istaryo learn
   istaryo ingest ~/code

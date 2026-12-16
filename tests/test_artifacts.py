@@ -109,7 +109,7 @@ class CreateAndPublishTests(ArtifactsTestCase):
         self.assertEqual(self.make(files={'main.py': 'print(1)'})['kind'], 'code')
         with self.assertRaisesRegex(ValueError, 'Name the entry file'):
             self.make(files={'a.css': 'x', 'b.css': 'y'})
-        with self.assertRaisesRegex(ValueError, 'not available yet'):
+        with self.assertRaisesRegex(ValueError, 'board.json'):
             self.make(kind='canvas')
         with self.assertRaisesRegex(ValueError, 'not an image'):
             self.make(files={'notes.md': '# Notes'}, kind='image')
@@ -235,13 +235,13 @@ class IntakeTests(ArtifactsTestCase):
 
     def test_files_by_path_come_only_from_the_allowed_roots(self):
         state = self.make(files={'index.html': '<img src="home.png">'},
-                          paths={'home.png': str(self.root / 'shots' / 'home.png')}, roots=[str(self.root)])
+                          paths={'home.png': str(self.root / 'shots' / 'home.png')}, roots=[os.path.realpath(self.root)])
         self.assertIn('home.png', {f['path'] for f in state['versions'][0]['files']})
         refused = {'hidden folder': self.root / '.secret' / 'a.png', 'secrets': self.root / 'server.pem',
                    'outside': self.outside, 'no such file': self.root / 'missing.png'}
         for reason, local in refused.items():
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
-                self.make(paths={'x.png': str(local)}, files={'index.html': '<p></p>'}, roots=[str(self.root)])
+                self.make(paths={'x.png': str(local)}, files={'index.html': '<p></p>'}, roots=[os.path.realpath(self.root)])
 
     def test_a_filesystem_root_or_the_home_folder_is_no_root(self):
         here = Path(__file__).resolve()
@@ -254,9 +254,9 @@ class IntakeTests(ArtifactsTestCase):
     def test_the_session_roots_are_its_project_folder_and_the_temp_folders(self):
         with patch('tempfile.gettempdir', return_value='/var/folders/ab/T'):
             roots = F.session_roots('/work/demo')
-        self.assertEqual(roots[:2], ['/work/demo', '/var/folders/ab/T'])
+        self.assertEqual(roots[:2], [os.path.realpath('/work/demo'), os.path.realpath('/var/folders/ab/T')])
         if os.name == 'posix':
-            self.assertIn('/tmp', roots)  # agents write there whatever TMPDIR says
+            self.assertIn(os.path.realpath('/tmp'), roots)  # agents write there whatever TMPDIR says
 
     def test_on_macos_the_users_own_temp_folder_counts_without_tmpdir(self):
         # An MCP client may start the server with a minimal environment and no TMPDIR: the server's
@@ -265,25 +265,40 @@ class IntakeTests(ArtifactsTestCase):
                 patch.object(F.os, 'confstr', create=True, return_value='/var/folders/ab/xyz/T/') as confstr:
             roots = F.session_roots('/work/demo')
         confstr.assert_called_once_with(F.DARWIN_USER_TEMP_DIR)
-        self.assertIn('/var/folders/ab/xyz/T/', roots)
+        self.assertIn(os.path.realpath('/var/folders/ab/xyz/T/'), roots)
         with patch('tempfile.gettempdir', return_value='/tmp'), patch.object(F.sys, 'platform', 'darwin'), \
                 patch.object(F.os, 'confstr', create=True, side_effect=OSError('not here')):
-            self.assertEqual(F.session_roots('/work/demo')[:2], ['/work/demo', '/tmp'])
+            self.assertEqual(F.session_roots('/work/demo')[:2], [os.path.realpath('/work/demo'), os.path.realpath('/tmp')])
 
     def test_the_mcp_tool_reads_files_from_the_project_folder_not_the_clients_start_folder(self):
         from imprint import server
         with patch.dict(server._session, {'directory': '/', 'project_dir': str(self.root)}, clear=True), \
-                patch.object(artifacts, 'session_roots', wraps=artifacts.session_roots) as roots:
-            text = server.artifact_edit('create', title='Home shot', description=DESCRIPTION,
-                                        paths={'home.png': str(self.root / 'shots' / 'home.png')}, workspace='default')
+                patch.object(F, 'session_roots', wraps=F.session_roots) as roots:
+            for _ in range(2):
+                text = server.artifact_edit('create', title='Home shot', description=DESCRIPTION,
+                                            paths={'home.png': str(self.root / 'shots' / 'home.png')}, workspace='default')
+                self.assertTrue(text.startswith('Created'), text)
         roots.assert_called_once_with(str(self.root))
-        self.assertTrue(text.startswith('Created'), text)
+
+    def test_a_session_settles_its_roots_as_it_starts(self):
+        from imprint import server, workspace_policy
+        elsewhere = self.root.parent / 'elsewhere'
+        resolution = {'workspace': 'default', 'project_dir': str(self.root)}
+        for found in ({'return_value': resolution}, {'side_effect': ValueError('unreadable')}):
+            with self.subTest(found=found), patch.dict(server._session, clear=True), patch.dict(os.environ), \
+                    patch.object(workspace_policy, 'resolve', **found), \
+                    patch.object(workspace_policy, 'notice', return_value=''), \
+                    patch('tempfile.gettempdir', return_value=str(self.root)):
+                server.start_session(str(self.root))
+                with patch('tempfile.gettempdir', return_value=str(elsewhere)):  # what the session does later
+                    self.assertEqual(server._file_roots()[0], os.path.realpath(self.root))
+                    self.assertNotIn(os.path.realpath(elsewhere), server._file_roots())
 
     @unittest.skipIf(os.name == 'nt', 'symbolic links need privileges on Windows')
     def test_a_link_inside_the_root_to_a_file_outside_is_refused(self):
         (self.root / 'link.png').symlink_to(self.outside)
         with self.assertRaisesRegex(ValueError, 'outside'):
-            self.make(paths={'x.png': str(self.root / 'link.png')}, files={'index.html': '<p></p>'}, roots=[str(self.root)])
+            self.make(paths={'x.png': str(self.root / 'link.png')}, files={'index.html': '<p></p>'}, roots=[os.path.realpath(self.root)])
 
     def test_a_text_file_with_a_credential_refuses_the_publish(self):
         with self.assertRaisesRegex(ValueError, r'app\.js holds what looks like a credential'):

@@ -205,8 +205,12 @@ One immutable state of an Artifact; publishing or editing an Artifact adds a Ver
 _Avoid_: revision, snapshot, draft
 
 **Kind**:
-What an Artifact is and how it is shown: page, document, diagram, svg, image, code, demo, canvas or deck.
+What an Artifact is and how it is shown: page, document, diagram, svg, image, code, demo, deck or canvas.
 _Avoid_: type, format, mime type
+
+**Deck**:
+An Artifact of Kind deck: HTML slides shown one at a time in 16:9, each a top-level `<section>` with its own id, and optional speaker notes that stay on the person's devices.
+_Avoid_: slideshow, presentation (a Presentation is live through a Public link), slides (for the Artifact as a whole)
 
 **Public link**:
 An address anyone can open, for a limited time, that shows one Version of an Artifact outside the person's devices.

@@ -9,6 +9,7 @@ const text = (page: Page) => page.getByRole('textbox', { name: 'Note', exact: tr
 const title = (page: Page) => page.getByRole('textbox', { name: 'Title' });
 const saved = (page: Page) => page.getByTestId('note-saved');
 const bar = (page: Page) => page.getByRole('group', { name: 'This note' });
+const noteId = expect.stringMatching(/^[0-9a-f]{32}$/);
 /** Nothing is waiting to be saved any more. */
 const settle = async (page: Page) => { await page.clock.runFor(1000); await expect(saved(page)).toBeVisible(); };
 /** Whether closing or reloading the page now asks the person first. */
@@ -54,9 +55,9 @@ test.describe('writing', () => {
     await text(page).pressSequentially('buy oil for the saw');
     await expect(row(page, /buy oil for the saw/)).toHaveAttribute('aria-current', 'true');
     await settle(page);
-    expect(api.saves).toEqual([{ title: '', body: 'buy oil for the saw' }]);
+    expect(api.saves).toEqual([{ id: noteId, title: '', body: 'buy oil for the saw' }]);
     await expect(list(page).getByRole('button', { name: /buy oil/ })).toHaveCount(1);
-    await expect.poll(() => new URL(page.url()).searchParams.get('note')).toBe('made-1');
+    await expect.poll(() => new URL(page.url()).searchParams.get('note')).toBe(api.saves[0].id);
 
     await row(page, /Van service/).click();
     await expect(title(page)).toHaveValue('Van service in January');
@@ -73,11 +74,12 @@ test.describe('writing', () => {
     await text(page).pressSequentially('the band saw needs oil');
     await settle(page);
     // The model writes the title without a new revision, while the person goes on typing.
-    Object.assign(api.get('made-1'), { title: 'Oil for the band saw', titled_by: 'model' });
+    const made = api.notes.at(-1)!;
+    Object.assign(made, { title: 'Oil for the band saw', titled_by: 'model' });
     await text(page).pressSequentially(' and a belt');
     await settle(page);
     await expect(title(page)).toHaveValue('Oil for the band saw');
-    expect(api.get('made-1')).toMatchObject({ title: 'Oil for the band saw', titled_by: 'model', body: 'the band saw needs oil and a belt' });
+    expect(made).toMatchObject({ title: 'Oil for the band saw', titled_by: 'model', body: 'the band saw needs oil and a belt' });
 
     await title(page).fill('Saw');
     await expect(page.getByText('Title by Istaryo.')).toHaveCount(0);
@@ -347,6 +349,51 @@ test.describe('writing', () => {
     expect(api.notes.filter(note => note.body === 'Once is enough.')).toHaveLength(1);
   });
 
+  test('a lost first reply leaves one note, including words typed before the retry', async ({ page }) => {
+    const api = new NotesApi([]);
+    api.loseReply = true;
+    await openNotes(page, api);
+    await text(page).fill('Before.');
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toHaveText('Not saved. Istaryo could not be reached.');
+    expect(api.notes).toHaveLength(1);
+    api.loseReply = false;
+    await text(page).fill('Before. After.');
+    await settle(page);
+    expect(api.saves[0].id).toEqual(noteId);
+    expect(api.saves[1].id).toBe(api.saves[0].id);
+    expect(api.notes).toHaveLength(1);
+    expect(api.notes[0].body).toBe('Before. After.');
+    await expect(row(page, /Before/)).toHaveCount(1);
+  });
+
+  test('the first save leaves the space between two words of a title', async ({ page }) => {
+    const api = new NotesApi([]);
+    await openNotes(page, api);
+    await title(page).fill('Workshop ');
+    await settle(page);
+    expect(api.notes[0].title).toBe('Workshop');
+    await title(page).pressSequentially('tour');
+    await settle(page);
+    expect(api.notes[0].title).toBe('Workshop tour');
+  });
+
+  test('an edit elsewhere before the first reply reaches the page stays as a version', async ({ page }) => {
+    const api = new NotesApi([]);
+    api.loseReply = true;
+    await openNotes(page, api);
+    await text(page).fill('First.');
+    await page.clock.runFor(1000);
+    await expect(bar(page).getByRole('alert')).toBeVisible();
+    api.change(api.notes[0].id, { body: 'From elsewhere.', title: 'New title' });
+    await text(page).fill('First. Second.');
+    await settle(page);
+    expect(api.notes).toHaveLength(1);
+    expect(api.notes[0]).toMatchObject({ title: 'New title', body: 'First. Second.' });
+    expect(api.notes[0].versions[0]).toMatchObject({ body: 'From elsewhere.', reason: 'elsewhere' });
+    await expect(title(page)).toHaveValue('New title');
+  });
+
   test('the caret stays at its word when another window’s text arrives', async ({ page }) => {
     const api = new NotesApi();
     await openNotes(page, api);
@@ -380,7 +427,7 @@ test.describe('writing', () => {
     api.notes = api.notes.filter(note => note.id !== 'tour');
     await text(page).fill('Still mine.');
     await settle(page);
-    expect(api.get('made-1')).toMatchObject({ title: 'Tour of the workshop', body: 'Still mine.' });
+    expect(api.notes.at(-1)).toMatchObject({ id: noteId, title: 'Tour of the workshop', body: 'Still mine.' });
   });
 });
 
@@ -459,12 +506,13 @@ test.describe('the local model', () => {
     await expect(text(page)).toBeEditable();
   });
 
-  test('without the model there are no buttons for it, only when the note was saved', async ({ page }) => {
+  test('without the text model only dictation and the saved time remain', async ({ page }) => {
     const api = new NotesApi();
     api.model = false;
     await openNotes(page, api);
     await expect(saved(page)).toBeVisible();
-    await expect(bar(page).getByRole('button')).toHaveCount(0);
+    await expect(bar(page).getByRole('button')).toHaveCount(1);
+    await expect(bar(page).getByRole('button', { name: 'Start dictation' })).toBeVisible();
     await page.getByRole('button', { name: 'New note' }).click();
     await expect(title(page)).toHaveAttribute('placeholder', 'Title');
   });
@@ -509,7 +557,7 @@ test.describe('projects', () => {
     await page.getByRole('option', { name: 'bookworm' }).click();
     await text(page).fill('Cover ideas');
     await settle(page);
-    expect(api.saves.at(-1)).toEqual({ title: '', body: 'Cover ideas', project: 'bookworm' });
+    expect(api.saves.at(-1)).toEqual({ id: noteId, title: '', body: 'Cover ideas', project: 'bookworm' });
   });
 
   test('words written while a project is picked keep those another window wrote meanwhile', async ({ page }) => {
@@ -867,7 +915,27 @@ test.describe('the page', () => {
       await page.getByRole('button', { name: 'New note' }).tap();
       await text(page).fill('From the phone');
       await settle(page);
-      expect(api.get('made-1').body).toBe('From the phone');
+      expect(api.notes.at(-1)?.body).toBe('From the phone');
+    });
+
+    test('Back still lists a note trashed elsewhere while words here are unsaved', async ({ page }) => {
+      const api = new NotesApi();
+      await openNotes(page, api);
+      await row(page, /Tour of the workshop/).tap();
+      await expect(text(page)).toHaveValue(/band saw/);
+      api.change('tour', { trashed_at: 1_797_000_000 });
+      await text(page).fill('Wait, I need this.');
+      await page.clock.runFor(1000);
+      await expect(page.getByText('Your last words here are not saved. Restore the note and they are.')).toBeVisible();
+      await page.getByRole('button', { name: 'Back to the list' }).tap();
+      await expect(page.getByRole('button', { name: 'Trash 2' })).toBeVisible();
+      const waiting = row(page, /Tour of the workshop.*Not saved/);
+      await expect(waiting).toHaveCount(1);
+      await expect(waiting).toBeFocused();
+      await waiting.tap();
+      await page.getByRole('button', { name: 'Restore', exact: true }).tap();
+      await expect(text(page)).toHaveValue('Wait, I need this.');
+      await expect.poll(() => api.get('tour').body).toBe('Wait, I need this.');
     });
 
     test('with the keyboard up, the text keeps some room above the bar', async ({ page }) => {

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Dictate } from "@/components/dictate";
 import { Hint } from "@/components/hint";
 import { Spinner } from "@/components/loaders";
 import { getNoteVersions } from "@/lib/api";
@@ -105,8 +106,8 @@ function useCaret(draft: NoteDraft, body: string) {
 }
 
 /** The text. A copy behind it gives the field its height, so the page scrolls and not the field. */
-function NoteText({ draft, note, className }: { draft: NoteDraft; note: DraftView; className?: string }) {
-  const field = useCaret(draft, note.body);
+type NoteField = React.RefObject<HTMLTextAreaElement | null>;
+function NoteText({ draft, note, field, className }: { draft: NoteDraft; note: DraftView; field: NoteField; className?: string }) {
   const shared = "col-start-1 row-start-1 min-w-0 whitespace-pre-wrap break-words";
   return (
     <div className={cn("grid", className)} data-tour="note-text">
@@ -123,27 +124,29 @@ function Notice({ children, role = "status" }: { children: React.ReactNode; role
 }
 
 /** Under the text: what the local model can do with it, and that it is saved. */
-function Bar({ draft, note, model, now }: { draft: NoteDraft; note: DraftView; model: boolean; now: Date }) {
+function Bar({ draft, note, field, model, now }: { field: NoteField; draft: NoteDraft; note: DraftView; model: boolean; now: Date }) {
   const size = cn("h-9 px-3", TOUCH);
+  const [dictating, setDictating] = useState(false);
   const tidying = note.busy === "tidy";
   const saved = note.note;
   return (
     <footer role="group" aria-label="This note" data-tour="note-bar" className="shrink-0 border-t border-border px-3 py-3">
-      {model && (
-        <div className="mb-2.5 flex justify-center gap-2">
+      <div className="mb-2.5 flex flex-wrap items-center justify-center gap-2">
+        {model && (
           <Button variant="outline" className={size} disabled={!!note.busy || note.body.trim().length < SUMMARY_MIN}
             onClick={() => void attempt(() => draft.summarize(), "The note was not summarized")}>
             {note.busy === "summarize" ? <Spinner /> : <AlignLeft />} Summarize
           </Button>
-          {tidying ? (
-            <Button variant="outline" className={size} disabled={note.stopping} onClick={() => void attempt(() => draft.stopTidying(), "Tidy up was not stopped")}><Spinner /> Stop</Button>
-          ) : (
-            <Button variant="outline" className={size} disabled={!!note.busy || !note.body.trim()} onClick={() => void attempt(() => draft.tidy(), "The note was not tidied up")}>
-              <WandSparkles /> Tidy up
-            </Button>
-          )}
-        </div>
-      )}
+        )}
+        {!isLocked(note) && <Dictate field={field} onActive={setDictating} />}
+        {model && (tidying ? (
+          <Button variant="outline" className={size} disabled={note.stopping} onClick={() => void attempt(() => draft.stopTidying(), "Tidy up was not stopped")}><Spinner /> Stop</Button>
+        ) : (
+          <Button variant="outline" className={size} disabled={dictating || !!note.busy || !note.body.trim()} onClick={() => void attempt(() => draft.tidy(), "The note was not tidied up")}>
+            <WandSparkles /> Tidy up
+          </Button>
+        ))}
+      </div>
       <div className="flex min-h-4 flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-xs text-balance text-muted-foreground">
         {note.error ? (
           <>
@@ -188,12 +191,13 @@ function useVersions(note: DraftView, workspace: string, open: boolean) {
   return { data, error, refresh };
 }
 
-export function NoteEditor({ draft, model, firstUse, now, onBack, onTrash, onRestored, onRemoved }: {
+export function NoteEditor({ draft, model, firstUse, now, backToTrash, onBack, onTrash, onRestored, onRemoved }: {
   draft: NoteDraft;
   /** The local model is installed. */
   model: boolean;
   firstUse: boolean;
   now: Date;
+  backToTrash: boolean;
   /** A narrow window goes back to the list. */
   onBack: () => void;
   onTrash: () => void;
@@ -201,6 +205,7 @@ export function NoteEditor({ draft, model, firstUse, now, onBack, onTrash, onRes
   onRemoved: () => void;
 }) {
   const note = useDraft(draft);
+  const field = useCaret(draft, note.body);
   const { trashed } = note;
   const [history, setHistory] = useState(false);
   const [number, setNumber] = useState(0);
@@ -230,7 +235,7 @@ export function NoteEditor({ draft, model, firstUse, now, onBack, onTrash, onRes
   };
 
   const back = (
-    <Button id="notes-back" variant="ghost" size="icon-sm" className={cn("lg:hidden", TOUCH_ICON)} aria-label={trashed ? "Back to the Trash" : "Back to the list"} onClick={onBack}><ArrowLeft /></Button>
+    <Button id="notes-back" variant="ghost" size="icon-sm" className={cn("lg:hidden", TOUCH_ICON)} aria-label={backToTrash ? "Back to the Trash" : "Back to the list"} onClick={onBack}><ArrowLeft /></Button>
   );
   const header = "flex min-h-12 shrink-0 items-center gap-x-1 border-b border-border px-1 py-1.5 sm:gap-x-2 sm:px-3";
   if (note.gone || (note.id && !note.note)) {
@@ -329,7 +334,7 @@ export function NoteEditor({ draft, model, firstUse, now, onBack, onTrash, onRes
                     <p className="mt-1 break-words whitespace-pre-wrap">{note.note.summary}</p>
                   </section>
                 )}
-                <NoteText draft={draft} note={note} className={cn("mt-5 min-h-40 text-base/7", !(firstUse && note.blank) && "flex-1")} />
+                <NoteText field={field} draft={draft} note={note} className={cn("mt-5 min-h-40 text-base/7", !(firstUse && note.blank) && "flex-1")} />
                 {firstUse && note.blank && <FirstUse model={model} />}
               </>
             )}
@@ -337,7 +342,7 @@ export function NoteEditor({ draft, model, firstUse, now, onBack, onTrash, onRes
         </div>
         {chosen && <VersionColumn versions={kept} chosen={chosen} kept={versions.data?.kept ?? 10} now={now} onChoose={setNumber} onClose={() => showHistory(false)} />}
       </div>
-      {!trashed && !chosen && <Bar draft={draft} note={note} model={model} now={now} />}
+      {!trashed && !chosen && <Bar field={field} draft={draft} note={note} model={model} now={now} />}
 
       <AlertDialog open={deleting} onOpenChange={setDeleting}>
         <AlertDialogContent>

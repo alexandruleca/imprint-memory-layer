@@ -108,14 +108,15 @@ def _install_kreuzberg() -> None:
         # Setup scopes uv's cache to the install tree; keep using that cache.
         env.setdefault("UV_CACHE_DIR", str(Path(sys.prefix).parent / ".uv-cache"))
     else:
-        command = [sys.executable, "-m", "pip", *args]
+        command = [sys.executable, "-P", "-m", "pip", *args]
     try:
-        done = subprocess.run(command, capture_output=True, text=True, env=env, timeout=_INSTALL_TIMEOUT_S)
+        done = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env,
+                              cwd=Path(sys.prefix).parent, timeout=_INSTALL_TIMEOUT_S)  # not the person's folder: its uv.toml would count
     except (OSError, subprocess.TimeoutExpired) as error:
         raise InstallFailed(f"installing kreuzberg failed: {error}") from error
     if done.returncode != 0:
         raise InstallFailed("installing kreuzberg failed: " + _tail(done.stderr or done.stdout))
-    check = subprocess.run([sys.executable, "-c", "import kreuzberg"], capture_output=True, text=True)
+    check = subprocess.run([sys.executable, "-P", "-c", "import kreuzberg"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check.returncode != 0:
         raise InstallFailed("kreuzberg was installed but does not load: " + _tail(check.stderr))
     importlib.invalidate_caches()  # So this process finds it too.
@@ -193,7 +194,7 @@ def _install_obscura() -> None:
                 raise InstallFailed(f"{name} not found in {asset}")
             path.chmod(0o755)
         try:
-            check = subprocess.run([str(out / names[0]), "--version"], capture_output=True, text=True, timeout=30)
+            check = subprocess.run([str(out / names[0]), "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise InstallFailed(f"obscura does not run here: {error}") from error
         if check.returncode != 0 or not check.stdout.startswith("obscura"):

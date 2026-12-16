@@ -156,7 +156,7 @@ def extract(transcript_path: str, project: str = "") -> int:
     # Read transcript
     messages = []
     try:
-        with open(transcript_path, "r") as f:
+        with open(transcript_path, "r", encoding="utf-8") as f:
             for line in f:
                 try:
                     entry = json.loads(line.strip())

@@ -1,7 +1,9 @@
+import json
 import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -27,6 +29,31 @@ class ProcessTests(unittest.TestCase):
         self.assertTrue(is_alive(os.getpid()))
         for pid in (None, 0, -1):
             self.assertFalse(is_alive(pid))
+
+    def test_ancestors_are_the_processes_above_the_nearest_first(self):
+        """Grok's lease names the worker above Istaryo's server (ADR 0478)."""
+        ask = 'import json, sys; sys.path.insert(0, sys.argv[1]); from imprint.processes import ancestors; print(json.dumps(ancestors()))'
+        relay = 'import subprocess, sys; print(subprocess.run([sys.executable, *sys.argv[1:]], capture_output=True, text=True, check=True).stdout)'
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        child = subprocess.Popen([sys.executable, '-c', relay, '-c', ask, root], stdout=subprocess.PIPE, text=True,
+                                 env={k: v for k, v in os.environ.items() if not k.startswith('IMPRINT_CLIENT_')})
+        found = json.loads(child.communicate(timeout=slack(60))[0])
+        # A virtual environment's python on Windows starts the real one, so there may be a process between.
+        self.assertIn(child.pid, found)
+        self.assertIn(os.getpid(), found)
+        self.assertLess(found.index(child.pid), found.index(os.getpid()))
+        self.assertLessEqual(len(found), 6)
+
+    def test_ancestors_of_a_wsl_session_are_read_in_its_distribution(self):
+        with tempfile.TemporaryDirectory() as proc:
+            for pid, parent in ((900, 800), (800, 70), (70, 1)):
+                os.mkdir(os.path.join(proc, str(pid)))
+                with open(os.path.join(proc, str(pid), 'stat'), 'w', encoding='utf-8') as file:
+                    file.write(f'{pid} (a (b) c) S {parent} 1 1 0')
+            with patch.dict(os.environ, {'IMPRINT_CLIENT_PROC': proc, 'IMPRINT_CLIENT_PID': '900'}):
+                self.assertEqual(processes.ancestors(), [900, 800, 70])
+            with patch.dict(os.environ, {'IMPRINT_CLIENT_PROC': proc, 'IMPRINT_CLIENT_PID': '901'}):
+                self.assertEqual(processes.ancestors(), [901])
 
 
 def fake_ps(calls):

@@ -136,8 +136,9 @@ class MCPBridgeTests(unittest.IsolatedAsyncioTestCase):
                                   timeout=slack(30), output=self.root / "prepared.json")
         with patch("fastmcp.client.transports.StdioTransport", return_value=transport) as connect:
             session = await voice._prepare(args, identity=IDENTITY)
-        self.assertEqual(connect.call_args.kwargs["args"], ["-m", "imprint"])
+        self.assertEqual(connect.call_args.kwargs["args"], ["-P", "-m", "imprint"])
         self.assertEqual(connect.call_args.kwargs["env"]["IMPRINT_WORKSPACE"], "alpha")
+        self.assertEqual(connect.call_args.kwargs["env"]["PYTHONPATH"], str(Path(__file__).resolve().parents[1]))
         self.assertEqual(voice.load_session(args.output, identity=IDENTITY), session)
         self.assertIn("stdio-proof", session["text_prompt"])
 

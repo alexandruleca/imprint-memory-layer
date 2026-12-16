@@ -49,11 +49,17 @@ def main(argv=None):
     parser.add_argument('--home', required=True)
     parser.add_argument('--cli', default=str(Path(__file__).resolve().parent.parent / 'bin' / 'imprint.exe'))
     parser.add_argument('--mounts', default='')
-    # Claude Code's conversation id, when the client sets one (ADR 0210).
+    # OpenCode's data directory inside the distribution (probe's OpenCodeData),
+    # so idle learn opens the same store istaryo learn uses (ADR 0447).
+    parser.add_argument('--opencode-data', default='')
+    # Claude Code's conversation id, or that of a Dispatched OpenCode session, when there is one (ADRs 0210, 0455).
     parser.add_argument('--client-session', default='')
     # The launcher's own process in the distribution, whose ancestors hold
     # the client's command line (Cursor's flags, ADR 0277).
     parser.add_argument('--client-pid', default='')
+    # The process that started the launcher: the client, which its hooks look
+    # for among their ancestors (ADR 0475).
+    parser.add_argument('--client-parent', default='')
     parser.add_argument('action', choices=['mcp', 'hook', 'cli', 'probe'])
     parser.add_argument('args', nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
@@ -61,12 +67,16 @@ def main(argv=None):
     cwd = linux_to_windows(args.cwd, args.distribution, args.mounts)
     if not args.cwd.startswith('/') or not args.home.startswith('/'):
         parser.error('WSL working directory and home must be absolute Linux paths')
+    if args.opencode_data and not args.opencode_data.startswith('/'):
+        parser.error('WSL OpenCode data directory must be an absolute Linux path')
     if sys.platform != 'win32':
         parser.error('This bridge must run with the Windows Istaryo interpreter')
     os.environ.update(PYTHONPATH=project, IMPRINT_DATA_DIR=args.data_dir,
                       IMPRINT_WSL_DISTRO=args.distribution, IMPRINT_WSL_CWD=args.cwd,
                       IMPRINT_WSL_HOME=args.home, IMPRINT_WSL_PYTHON=sys.executable,
                       IMPRINT_WSL_MOUNTS=args.mounts)
+    if args.opencode_data:
+        os.environ['IMPRINT_OPENCODE_DATA'] = args.opencode_data
     if re.fullmatch(r'[A-Za-z0-9._-]{1,128}', args.client_session):
         os.environ['IMPRINT_CLIENT_SESSION'] = args.client_session
     if re.fullmatch(r'[0-9]{1,10}', args.client_pid):
@@ -75,6 +85,8 @@ def main(argv=None):
             os.environ['IMPRINT_CLIENT_PID'] = args.client_pid
         except ValueError:
             pass
+    if re.fullmatch(r'[0-9]{1,10}', args.client_parent):
+        os.environ['IMPRINT_CLIENT_PARENT'] = args.client_parent
     os.chdir(cwd)
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
@@ -99,7 +111,7 @@ def main(argv=None):
         translated = cli_arguments(args.args, args.distribution, args.mounts)
         return subprocess.call([args.cli, *translated])
     allowed = {'session-start', 'copilot-session-start', 'stop', 'pre-compact', 'post-search', 'pre-read',
-               'cursor-post-read', 'permission-request', 'cursor-approval'}
+               'cursor-post-read', 'permission-request', 'cursor-approval', 'opencode-idle'}
     if len(args.args) != 1 or args.args[0] not in allowed:
         parser.error('Unknown bridge hook')
     from imprint.hook_entry import read_payload

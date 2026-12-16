@@ -278,26 +278,46 @@ class NotLandedTests(BoardCase):
             self.assertEqual((shown[0]['cause'], shown[0]['action']), ('unknown here', None))
             self.assertEqual([s for s in symptoms.compute('default') if s['kind'] == symptoms.NOT_LANDED], [])
 
-    def test_done_not_landed_past_the_threshold_is_a_symptom(self):
+    def test_waiting_for_a_person_to_merge_stays_visible_without_triggering_mend(self):
         self._mark_done()
-        since = time.time() - 3 * 3600
-        links = [{'label': 'Pull request', 'url': 'https://github.com/example/shop/pull/42'}]
-        answer = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=since, links=links,
-                                 action=f"{landing.ACTIONS[landing.WAITING_MERGE]} Pull request: {links[0]['url']}")
-        with patch.object(landing, 'refresh', return_value={self.task: answer}):
-            found = [s for s in symptoms.compute('default') if s['kind'] == symptoms.NOT_LANDED]
-        self.assertEqual(len(found), 1)
-        self.assertEqual(found[0]['task'], self.task)
-        self.assertIn('not landed', found[0]['facts'])
-        # The strip groups alike symptoms by these: the reason's label and its action.
-        self.assertEqual(found[0]['cause'], 'waiting for your merge')
-        self.assertEqual(found[0]['action'], landing.ACTIONS[landing.WAITING_MERGE])
-        self.assertEqual(found[0]['links'], links)
+        since = time.time() - 48 * 3600
+        pr = {'label': 'Pull request', 'url': 'https://github.com/example/shop/pull/42'}
+        for links in ([], [pr]):
+            action = landing.ACTIONS[landing.WAITING_MERGE]
+            if links:
+                action += f" Pull request: {pr['url']}"
+            answer = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=since,
+                                     links=links, action=action)
+            with self.subTest(links=links), patch.object(landing, 'refresh', return_value={self.task: answer}):
+                self.assertEqual([s for s in symptoms.compute('default') if s.get('task') == self.task], [])
+                waiting = landing.rows('default')
+                self.assertEqual([(r['task'], r['links']) for r in waiting], [(self.task, links)])
+                strip = status.status('default', projects=False)['symptoms']
+                self.assertFalse(any(s['kind'] == symptoms.NOT_LANDED for s in strip))
+                if links:
+                    shown = [s for s in strip if s.get('task') == self.task]
+                    self.assertEqual([s['kind'] for s in shown], [landing.WAITING_MERGE])
+                    self.assertEqual(shown[0]['cause'], 'waiting for your merge')
+                    self.assertEqual(shown[0]['action'], landing.ACTIONS[landing.WAITING_MERGE])
+                    self.assertEqual(shown[0]['links'], links)
+
+    def test_other_landing_waits_become_symptoms_at_the_configured_threshold(self):
+        self._mark_done()
+        now = time.time()
+        for reason in (landing.CONFLICTS, landing.STACKED, landing.NOT_PUSHED, landing.WAITING_DEPLOY):
+            answer = landing._answer(landed=False, reason=reason, since=now - 3 * 3600)
+            with self.subTest(reason=reason), patch.object(landing, 'refresh', return_value={self.task: answer}), \
+                    patch.dict(os.environ, {'IMPRINT_DISPATCH_MEND_NOT_LANDED_HOURS': '3'}):
+                self.assertFalse(any(s['kind'] == symptoms.NOT_LANDED
+                                     for s in symptoms.compute('default', now=now - 1)))
+                found = [s for s in symptoms.compute('default', now=now) if s['kind'] == symptoms.NOT_LANDED]
+                self.assertEqual([(s['task'], s['cause']) for s in found], [(self.task, landing.label(reason))])
+                self.assertIn('not landed', found[0]['facts'])
 
     def test_landing_clears_the_not_landed_symptom(self):
         self._mark_done()
         since = time.time() - 3 * 3600
-        waiting = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=since)
+        waiting = landing._answer(landed=False, reason=landing.NOT_PUSHED, since=since)
         with patch.object(landing, 'refresh', return_value={self.task: waiting}):
             self.assertTrue([s for s in symptoms.compute('default') if s['kind'] == symptoms.NOT_LANDED])
         landed = landing._answer(landed=True, since=since)

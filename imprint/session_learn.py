@@ -24,7 +24,9 @@ Usage: python -m imprint.session_learn <transcript>
 
 OpenCode has no Stop hook: Imprint's OpenCode plugin starts the learner when a
 session goes idle, and the session is exported from OpenCode's database once
-it has settled (ADR 0124).
+it has settled (ADR 0124). Grok's Stop hook names a transcript without tool
+results or times, so a Grok session is exported from its database as well
+(ADR 0478).
 """
 
 import hashlib
@@ -53,7 +55,7 @@ def slot_path(transcript: str) -> Path:
 def learn(transcript: str, export=None) -> None:
     """Learn ``transcript`` once its session settles. ``export``, when given,
     writes the transcript after the wait and returns its path, or None when
-    there is nothing to learn (an OpenCode session, ADR 0124)."""
+    there is nothing to learn (a session kept in a database, ADRs 0124, 0478)."""
     slot = slot_path(transcript)
     waiting = queue_lock.try_lock(slot)
     if waiting is None:
@@ -71,8 +73,10 @@ def learn(transcript: str, export=None) -> None:
                 try:
                     path = export()
                 except Exception as error:
+                    from . import learning_health
                     print(time.strftime("%Y-%m-%d %H:%M:%S"), transcript,
                           f"could not be exported: {type(error).__name__}: {error}", flush=True)
+                    learning_health.failed(transcript, "conversation", error)
                     return
                 if path is None:
                     print(time.strftime("%Y-%m-%d %H:%M:%S"), transcript, "not found", flush=True)
@@ -86,8 +90,9 @@ def learn(transcript: str, export=None) -> None:
 def _learn(transcript: str) -> None:
     """The Stop hook's three learners in one process, so the embedding model
     (and the privacy filter, when on) loads once. A step that fails does not
-    stop the others. Each step reports in the progress record (ADR 0089)."""
-    from . import cli_conversations, cli_extract, cli_summarize
+    stop the others. Each step reports in the progress record (ADR 0089), and
+    Home tells of one that keeps failing (``learning_health``)."""
+    from . import cli_conversations, cli_extract, cli_summarize, learning_health
     from .progress import clear_progress, write_progress
     print(time.strftime("%Y-%m-%d %H:%M:%S"), transcript, flush=True)
     started = time.time()
@@ -103,9 +108,17 @@ def _learn(transcript: str) -> None:
         for name, phase, step in steps:
             report(phase)
             try:
-                print(f"  {name}: {step()}", flush=True)
+                result = step()
+                status = result.get("status") if isinstance(result, dict) else None
+                if status == "failed":
+                    raise RuntimeError(result["reason"])
+                print(f"  {name}: {result}", flush=True)
             except Exception as error:
                 print(f"  {name} failed: {type(error).__name__}: {error}", flush=True)
+                learning_health.failed(transcript, name, error)
+            else:
+                if status != "skipped":  # a conversation too short to summarize says nothing of the others
+                    learning_health.learned(transcript, name)
     finally:
         clear_progress()
 
@@ -128,7 +141,10 @@ def main() -> int:
         session = sys.argv[2]
         learn(f"opencode:{session}", export=lambda: opencode_sessions.export_session(session))
         return 0
-    learn(sys.argv[1])
+    from . import grok_sessions
+    transcript = sys.argv[1]
+    folder = grok_sessions.of_transcript(transcript)
+    learn(transcript, export=folder and (lambda: grok_sessions.export_session(folder)))
     return 0
 
 

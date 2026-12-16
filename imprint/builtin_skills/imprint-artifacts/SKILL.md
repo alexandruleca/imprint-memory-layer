@@ -22,13 +22,15 @@ The entry file's name sets the Kind; pass `kind` only to override it.
 | Kind | Entry | Shown as |
 | --- | --- | --- |
 | `page` | `index.html` | the page itself, run in the sandbox below |
+| `deck` | `index.html` with `kind="deck"` | slides, one at a time |
+| `canvas` | `board.json` with `kind="canvas"` | screen list in `artifacts(action="get")`, board source in the viewer |
 | `document` | `.md` | rendered Markdown, tables included |
 | `diagram` | `.mmd` | a rendered Mermaid diagram |
 | `svg` | `.svg` | the drawing |
 | `image` | `.png`, `.jpg`, `.gif`, `.webp`, `.avif` | the picture |
 | `code` | any other text file | highlighted source |
 
-A mockup, dashboard or deck is a `page`; for a deck, give each slide a full-height section.
+A standalone mockup or dashboard is a `page`. For a multi-screen design use a [canvas](#writing-a-canvas). Slides are a `deck`, which you name with `kind="deck"` ([Writing a deck](#writing-a-deck)).
 
 ## Writing a page
 
@@ -44,6 +46,25 @@ Make it read well in the dashboard:
 - Fluid from 360 px to a wide desktop, with no horizontal scrolling; tables and code scroll inside their own box.
 - Light and dark through `prefers-color-scheme`, each with readable contrast.
 - The title and the main point at the top: the top 1280×800 of the page becomes its thumbnail.
+
+## Writing a canvas
+
+Publish `kind="canvas"` with one HTML file per screen and a top-level `board.json`. Share assets within the Version. A minimal board looks like this.
+
+```json
+{"screens":[{"id":"home","title":"Home","page":"Store","file":"home.html","x":0,"y":0,"width":390,"height":844}]}
+```
+
+Keep each id stable when moving or renaming a screen. Optional screen `links` use `[{"selector":"#buy","to":"basket"}]` with an existing destination id. The board may name a `start` screen and carry `notes` like `[{"id":"n1","page":"Store","x":20,"y":880,"text":"Confirm the price"}]`. Notes are part of the shared design. Publish just changed files against the latest Version. To remove a screen, update the board and its links together and set the unused HTML file to null.
+
+## Writing a deck
+
+A deck is one HTML file in the same sandbox. Istaryo shows one slide at a time and adds the keys and the swipe that move between them.
+
+- Each slide is a `<section>` directly under `<body>`, closed, with an `id` of its own (`<section id="pricing">`). Only these sections are shown.
+- Every slide is laid out at 1280×720 px and scaled to the frame. Design for that size in px, rem or %: `vw`, `vh` and media queries follow the frame. What does not fit is cut off.
+- The first heading names the slide; set `data-title` for another name. The first slide is the thumbnail.
+- Speaker notes go in the file `notes.json`, by slide id: `{"pricing": "Pause on Pro."}`. The person and their agents read them; a Public link, a Presentation and a Demo never hold them.
 
 ## Publishing and changing
 

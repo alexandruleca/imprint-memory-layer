@@ -2,8 +2,9 @@ import os
 
 # A variable the client's entry forwards but the session does not set arrives
 # empty or as the unexpanded reference: unset it before anything reads it (ADR 0264).
-from .session_env import drop_unexpanded
+from .session_env import drop_unexpanded, take_client
 drop_unexpanded()
+take_client()
 
 # Pin this process's workspace for the session it serves: the directory's
 # workspace (ADR 0072), so another window's switch cannot redirect it.
@@ -35,8 +36,12 @@ mcp.instructions = (mcp.instructions or '') + '\n' + json.dumps({
     'path_guidance': 'Shared memories and conversations are portable. Original paths are provenance, not local file instructions. Use device_context and project mappings; only local_source_path is a local hint, and verify live files before edits.',
     **client_context()})
 
+# A client may have given up on its first question while this server started.
+from .stdio_opening import accept_late_handshake
+accept_late_handshake(mcp._mcp_server)
+
 try:
-    mcp.run()
+    mcp.run(transport='stdio')
 finally:
     # The renewals read the activity database: stop them before it closes,
     # or a pass still reading it crashes the process.

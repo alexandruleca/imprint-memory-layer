@@ -200,7 +200,7 @@ def _untrust(fingerprint):
     trusted = sync_ws.load_trusted_devices()
     if fingerprint in trusted:
         trusted.pop(fingerprint)
-        (config.get_data_dir() / 'trusted_devices.json').write_text(json.dumps(list(trusted.values()), indent=2))
+        (config.get_data_dir() / 'trusted_devices.json').write_text(json.dumps(list(trusted.values()), indent=2), encoding='utf-8')
 
 
 def forget(pair_id, *, confirmed=False):
@@ -283,7 +283,8 @@ async def exchange(channel, pair, peer, *, provider):
     manifest = await asyncio.to_thread(sync_delta.manifest, pair['workspace'])
     from . import tag_backlog
     capabilities = sync_delta.extras_offered()
-    snapshot = {'digest': sync_delta.digest(manifest, fact_ends=capabilities.get('fact_ends') is True),
+    digest = await asyncio.to_thread(sync_delta.digest, manifest, fact_ends=capabilities.get('fact_ends') is True)
+    snapshot = {'digest': digest,
                 'delta': sync_delta.offered(), 'storing': sync_delta.storing_offered(), **capabilities,
                 # Whether this device tags; a peer that does not leaves its memories to it (ADR 0138).
                 'tagging': tag_backlog.deferring(),

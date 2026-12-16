@@ -16,14 +16,13 @@ import socket
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 import httpx
 
-from . import config, config_schema, lfm_audio as lfm, mlx_runtime, voice_runtime, voice_setup, voice_supertonic, wake
+from . import config, config_schema, dashboard_auth, dictation, lfm_audio as lfm, mlx_runtime, voice_runtime, voice_setup, voice_supertonic, wake
 from .http_security import from_another_site, local_host, local_origin, loopback_address
 from .voice_memory import INSTRUCTIONS, VoiceMemoryError, _json
 
@@ -94,9 +93,7 @@ class Worker:
             if mlx_runtime.enabled():
                 listener.listen()
                 options["pass_fds"] = (listener.fileno(),)
-                command = [sys.executable, "-m", "imprint.voice_mlx", str(binary), str(listener.fileno())]
-                project = str(Path(__file__).resolve().parent.parent)
-                environment["PYTHONPATH"] = project
+                command = [sys.executable, "-P", "-m", "imprint.voice_mlx", str(binary), str(listener.fileno())]
             else:
                 listener.close()
                 command = [str(binary), "-m", str(root / lfm.MODEL), "-mm", str(root / lfm.PROJECTOR),
@@ -176,8 +173,12 @@ class Worker:
 
 class Sessions:
     def __init__(self):
+        self.dictating = False
+        self.recording_starts = 0
+        self.recording_pieces: dict[str, float] = {}
         self.leases: dict[str, dict] = {}
         self.worker = Worker()
+        self.recognizer = dictation.Recognizer()
         self.supertonic = voice_supertonic.SpeechWorker()
         # One worker request at a time: a question heard during a reply is
         # transcribed between its sentences (ADR 0145).
@@ -188,8 +189,16 @@ class Sessions:
         self.claimed = False
 
     async def stop_speech(self) -> None:
+        self.recognizer = dictation.Recognizer()
         await self.worker.stop()
         await self.supertonic.stop()
+
+    @property
+    def recording(self) -> bool:
+        # A meeting uploads every five seconds. A crashed tab must not hold the mic forever.
+        cutoff = time.monotonic() - 60
+        self.recording_pieces = {key: at for key, at in self.recording_pieces.items() if at > cutoff}
+        return bool(self.recording_starts or self.recording_pieces)
 
     @property
     def active(self) -> bool:
@@ -322,7 +331,7 @@ def check_socket(websocket: WebSocket) -> bool:
                 and not from_another_site(websocket.headers))
 
 
-async def audio_content(encoded: str) -> list:
+async def microphone_pcm(encoded: str) -> bytes:
     if len(encoded) > 1_920_060:
         raise VoiceMemoryError("Keep each spoken question under 30 seconds.")
     try:
@@ -331,13 +340,88 @@ async def audio_content(encoded: str) -> list:
         raise VoiceMemoryError("Invalid microphone audio.") from None
     if len(audio) > MAX_AUDIO:
         raise VoiceMemoryError("Microphone audio exceeds the turn limit.")
-    with tempfile.TemporaryDirectory(prefix="imprint-mic-") as directory:
-        path = Path(directory) / "question.wav"
-        path.write_bytes(audio)
-        os.chmod(path, 0o600)
-        info = await asyncio.to_thread(lfm.wav_info, path)
+    info, pcm = await asyncio.to_thread(lfm.wav_parts, audio)
     if info["seconds"] > 30 or info["sample_rate"] != 24000 or info["format"] != "pcm16":
         raise VoiceMemoryError("Use mono PCM16 WAV at 24 kHz, at most 30 seconds.")
+    return pcm
+
+
+async def install_dictation(websocket: WebSocket) -> None:
+    """Only an explicit install request can download. No audio goes to this worker."""
+    loop = asyncio.get_running_loop()
+
+    def progress(stage, done=0, total=0, unit="bytes"):
+        if total:
+            event = {"type": "progress", "done": done, "total": total}
+            asyncio.run_coroutine_threadsafe(websocket.send_json(event), loop).result(timeout=10)
+
+    try:
+        await asyncio.to_thread(dictation.audio.ensure_model, dictation.MODEL, progress=progress)
+    except ValueError as error:
+        raise VoiceMemoryError(str(error)) from error
+    except (httpx.HTTPError, OSError) as error:
+        raise VoiceMemoryError("Could not install Eek Whisper. Check your connection and free space.") from error
+    await websocket.send_json({"type": "installed"})
+
+
+@router.websocket("/dictation")
+async def dictate(websocket: WebSocket):
+    """One dashboard, one offline recognizer, successive WAV phrases. No conversation or recording."""
+    if not check_socket(websocket):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    claimed = False
+    try:
+        raw = await asyncio.wait_for(websocket.receive_text(), 5)
+        request = json.loads(raw) if len(raw) <= 512 else None
+        secret = request.get("secret") if isinstance(request, dict) else None
+        if not (isinstance(secret, str) and secret.isascii() and dashboard_auth.authorized(
+                {dashboard_auth.HEADER: secret}, websocket.app.state.dashboard_secret)):
+            raise VoiceMemoryError("Open Istaryo from its desktop app or dashboard link to dictate.")
+        if request.get("action") == "install":
+            await install_dictation(websocket)
+            return
+        if request.get("action") != "start":
+            raise VoiceMemoryError("Unknown dictation request.")
+        if sessions.active:
+            raise VoiceMemoryError("Stop your Echo conversation before dictating.")
+        if sessions.recording:
+            raise VoiceMemoryError("Stop the recording before dictating.")
+        if sessions.dictating:
+            raise VoiceMemoryError("Stop dictation in the other window first.")
+        if not dictation.installed():
+            await websocket.send_json({"type": "missing"})
+            return
+        sessions.dictating = claimed = True
+        recognizer = dictation.Recognizer()
+        await asyncio.to_thread(recognizer.prepare)
+        await websocket.send_json({"type": "ready"})
+        while True:
+            phrase = await websocket.receive_text()
+            if phrase == "stop":
+                await websocket.send_json({"type": "stopped"})
+                return
+            pcm = await microphone_pcm(phrase)
+            del phrase
+            text = await asyncio.to_thread(recognizer.transcribe, pcm)
+            del pcm
+            await websocket.send_json({"type": "text", "text": text})
+    except WebSocketDisconnect:
+        return
+    except (VoiceMemoryError, dictation.SetupError, ValueError, RuntimeError, OSError, KeyError) as error:
+        detail = str(error) if isinstance(error, VoiceMemoryError) else "Dictation failed. Check the local speech model."
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+            await websocket.send_json({"type": "error", "message": detail})
+    finally:
+        if claimed:
+            sessions.dictating = False
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+            await websocket.close()
+
+
+async def audio_content(encoded: str) -> list:
+    await microphone_pcm(encoded)
     return [{"type": "input_audio", "input_audio": {"data": encoded, "format": "wav"}}]
 
 
@@ -797,31 +881,44 @@ class Conversation:
             return
         self.start()
 
+    async def recognize(self, turn: Turn) -> str:
+        """Only LFM retries a failed request to its speech worker. It also hears
+        while the chosen Eek Whisper is not on this device yet (ADR 0472)."""
+        encoded = turn.message.pop("audio")
+        if config_schema.resolve("voice.stt_backend")[0] == dictation.BACKEND and dictation.installed():
+            pcm = await microphone_pcm(encoded)
+            async with sessions.speech:
+                if turn.flag.is_set():
+                    return ""
+                return await asyncio.to_thread(sessions.recognizer.transcribe, pcm)
+        content = await audio_content(encoded)
+        for attempt in range(2):
+            try:
+                text = ""
+                async with sessions.speech:
+                    if turn.flag.is_set():
+                        return ""
+                    async for event in sessions.worker.stream("Perform ASR.", content):
+                        if event["type"] == "text":
+                            text += event["text"]
+                break
+            except (VoiceMemoryError, httpx.HTTPError, OSError, ValueError):
+                if attempt or turn.flag.is_set():
+                    raise
+        return text
+
     async def listen(self, turn: Turn) -> str | None:
-        """Transcribe a spoken question once the worker is free, then decide
-        whether it is one. A failed transcription is tried once more."""
-        text = ""
+        """Transcribe a spoken question once the worker is free, then decide whether it is one."""
         try:
-            content = await audio_content(turn.message["audio"])
-            for attempt in range(2):
-                try:
-                    text = ""
-                    async with sessions.speech:
-                        if turn.flag.is_set():
-                            return None
-                        async for event in sessions.worker.stream("Perform ASR.", content):
-                            if event["type"] == "text":
-                                text += event["text"]
-                    break
-                except (VoiceMemoryError, httpx.HTTPError, OSError, ValueError):
-                    if attempt or turn.flag.is_set():
-                        raise
-        except (VoiceMemoryError, httpx.HTTPError, OSError, ValueError):
+            text = await self.recognize(turn)
+        except (dictation.SetupError, VoiceMemoryError, httpx.HTTPError, OSError, RuntimeError, ValueError) as error:
             if turn.flag.is_set():
                 return None
             self.drop(turn, "failed")
-            turn.error = "Echo couldn't hear that question. Please ask again."
+            turn.error = str(error) if isinstance(error, dictation.SetupError) else "Echo couldn't hear that question. Please ask again."
             await self.send({"type": "error", "id": turn.id, "error": turn.error})
+            return None
+        if turn.flag.is_set():
             return None
         return turn.question if await self.decide(turn, text.strip()) else None
 
@@ -1185,6 +1282,8 @@ async def stream(websocket: WebSocket):
         lease = sessions.consume(payload.get("token", ""), websocket.headers["origin"])
         if not lease:
             raise VoiceMemoryError("Voice session expired. Start again.")
+        if sessions.dictating:
+            raise VoiceMemoryError("Stop dictation before opening Echo.")
         if sessions.active:
             raise VoiceMemoryError("Voice is already open in another window. Stop it there first.")
         if voice_setup.setup.snapshot()["busy"]:
@@ -1376,7 +1475,7 @@ class WakeWorker:
         if os.name == "nt":
             options["creationflags"] |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
         self.process = subprocess.Popen(
-            [sys.executable, "-m", "imprint.wake_worker"], cwd=Path(__file__).resolve().parent.parent,
+            [sys.executable, "-P", "-m", "imprint.wake_worker"], cwd=Path(__file__).resolve().parent.parent,
             env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **options)
         process, events = self.process, self.events
 

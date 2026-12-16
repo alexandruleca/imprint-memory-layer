@@ -18,6 +18,7 @@ import { applySimpleSetting, getSimpleSettings, type SimpleGroup, type SimpleIte
 import { setTheme, useThemeChoice, type ThemeChoice } from "@/lib/theme";
 import { refreshUiState } from "@/lib/ui-mode";
 import { useCached } from "@/lib/use-cached";
+import { useWhileWorking } from "./use-while-working";
 import { cn } from "@/lib/utils";
 
 /** Settings in the simple dashboard (ADR 0182): a short list of choices in
@@ -43,6 +44,7 @@ export function SimpleSettings() {
   const desktop = useSyncExternalStore(() => () => {}, () => !!window.electronAPI?.isElectron, () => false);
   const [busy, setBusy] = useState<string | null>(null);
   const groups = settings.data?.groups ?? [];
+  useWhileWorking(groups.some((group) => group.items.some((item) => item.kind === "choice" && item.options.some((option) => option.working))), settings.refresh);
 
   async function apply(item: SimpleItem, choice: { on: boolean } | { option: number }) {
     setBusy(item.id);

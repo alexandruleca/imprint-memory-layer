@@ -109,7 +109,7 @@ def run_worker(root: Path, job_id: str) -> int:
             if problem:
                 emit({"stage": "blocked", "problem": problem})
                 return 2
-            with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
+            with open(os.devnull, "w", encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet):
                 if not mlx_runtime.enabled() and voice_bundle.available():
                     voice_bundle.install(root, progress=emit, download_prefix=f".voice-{job_id}-")
                 else:
@@ -151,7 +151,7 @@ class Setup:
             environment["IMPRINT_DATA_DIR"] = str(config.get_data_dir().resolve())
             try:
                 self.process = subprocess.Popen(
-                    [sys.executable, "-m", "imprint.voice_setup", "--worker", str(root), "--job-id", job_id],
+                    [sys.executable, "-P", "-m", "imprint.voice_setup", "--worker", str(root), "--job-id", job_id],
                     cwd=Path(__file__).resolve().parent.parent, env=environment,
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     **voice_runtime.child_options())

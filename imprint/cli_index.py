@@ -387,7 +387,7 @@ def extract_dependencies(dir_path) -> str | None:
 
     try:
         import json
-        with open(pkg_path, 'r') as f:
+        with open(pkg_path, 'r', encoding='utf-8') as f:
             pkg = json.load(f)
 
         name = pkg.get("name", os.path.basename(dir_path))

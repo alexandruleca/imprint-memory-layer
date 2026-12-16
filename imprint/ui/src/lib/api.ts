@@ -951,7 +951,7 @@ export async function getUiState() {
 export type SimpleItem = { id: string; title: string; desc: string; desktop: boolean } & (
   | { kind: "switch"; on: boolean; locked: string; keys: string[] }
   | { kind: "choice"; selected: number | null; locked: string; keys: string[];
-      options: { label: string; detail: string; unavailable: string }[] }
+      options: { label: string; detail: string; unavailable: string; working?: boolean }[] }
   | { kind: "link"; href: string; label: string }
   | { kind: "theme" }
   | { kind: "report"; ok: boolean; lines: string[]; note: string }
@@ -1335,11 +1335,13 @@ export type AgentPrompt = {
   expires_at: number | null; answered?: boolean;
   session?: string; cwd?: string | null;
   /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`). */
-  client?: "cursor" | null; terminal_allow?: boolean | null; answered_from?: string | null;
+  client?: "cursor" | "grok" | "opencode" | null; terminal_allow?: boolean | null; answered_from?: string | null;
   /** The hosted session it belongs to (ADR 0281): answered with its client's own choices, a question with Skip. */
   hosted?: string | null; project?: string | null;
   /** The entries Cursor adds to its allowlist when Allow always is chosen, as it names them (`Shell(echo)`). */
   allowlist?: string[] | null;
+  /** An "always" that ends with the session, as its client words it (Grok, OpenCode). */
+  always?: string | null;
   /** Its client's own choices, by name and kind (`allow_once`, `allow_always`, `reject_once`). */
   options?: { name: string; kind: string }[] | null;
 };
@@ -1382,6 +1384,8 @@ export type LiveAgent = {
   prompts?: AgentPrompt[];
   /** A Cursor session Imprint hosts over ACP: panel reads Imprint's record (ADR 0283). */
   hosted?: boolean; title?: string | null;
+  /** One of several OpenCode conversations open in a folder before any has called Istaryo: the session whose server they share (ADR 0478). */
+  served_by?: string;
 };
 /** One of the person's messages to an agent session, and how far it got (ADR 0245). */
 export type AgentMessage = {
@@ -1411,8 +1415,10 @@ export type ConversationEntry = {
   decision?: "allowed" | "rejected" | "unanswered" | "answered" | "skipped";
 };
 export type ConversationPart = {
-  client: "claude" | "codex" | "cursor" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
+  client: "claude" | "codex" | "cursor" | "grok" | "opencode" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
   messages: AgentMessage[]; transcript: boolean;
+  /** Grok's and OpenCode's own id of the conversation the session has open, which can change while it runs (ADR 0478). */
+  conversation?: string;
   /** Over the live link: how many of the oldest messages were left out to fit a frame (ADR 0251). */
   messages_left_out?: number;
   remote_actions?: ConversationEntry[];
@@ -1472,7 +1478,7 @@ export function getLive() {
 // ── Hosted sessions (ADR 0278) ─────────────────────────────────
 
 export type HostedState = "starting" | "working" | "waiting" | "idle" | "stopping" | "ended";
-/** A Cursor session Imprint hosts over ACP: started, talked to and stopped from the dashboard. */
+/** An agent session Istaryo hosts over ACP: started, talked to and stopped from the dashboard. */
 export type HostedSession = {
   id: string; client: string; label: string; project: string; workspace: string; folder: string | null; distro: string | null;
   model: string | null; mode: "agent" | "plan" | "ask"; title: string | null;
@@ -1491,7 +1497,15 @@ export type HostedProject = { project: string; path: string | null; distro: stri
 export type HostedOptions = {
   client: string; label: string; workspace: string; projects: HostedProject[]; modes: string[]; max: number; running: number; notice: string;
 };
+/** A client where a project's session would run: `missing` when it was not found there, else whether it can be started
+ * there and what confines it. */
+export type HostedClient = {
+  client: string; label: string; modes: string[]; notice: string; sandbox: boolean; available: boolean; missing: boolean;
+  reason: string | null;
+};
 export type HostedModel = { id: string; name: string; current: boolean };
+/** `choice`: no model is its default, so one has to be chosen; `reason`: why it cannot start there at all. */
+export type HostedOffer = { models: HostedModel[]; choice?: boolean; reason?: string | null };
 export type HostedConversation = { session: HostedSession; entries: HostedEntry[]; version: number };
 
 export function getHostedSessions() {
@@ -1502,13 +1516,17 @@ export function getHostedSessions() {
 export function getHostedOptions(project?: string) {
   return fetchAPI<HostedOptions>(`/api/agents/hosted/options${project ? `?${new URLSearchParams({ project })}` : ""}`);
 }
-/** Cursor's models where the project's session would run. */
-export function getHostedModels(project: string) {
-  return fetchAPI<{ models: HostedModel[] }>(`/api/agents/hosted/models?${new URLSearchParams({ project })}`);
+/** The clients where the project's session would run. */
+export function getHostedClients(project: string) {
+  return fetchAPI<{ clients: HostedClient[] }>(`/api/agents/hosted/clients?${new URLSearchParams({ project })}`);
+}
+/** A client's models where the project's session would run. */
+export function getHostedModels(project: string, client: string) {
+  return fetchAPI<HostedOffer>(`/api/agents/hosted/models?${new URLSearchParams({ project, client })}`);
 }
 /** A session in `project` with `text` first; or, with `task`, one on that Task in its project, `text` a note after it. */
 export function startHosted(body: ({ project: string; task?: never } | { task: string; project?: never }) & {
-  text: string; model?: string | null; mode?: string;
+  text: string; client?: string; model?: string | null; mode?: string;
 }) {
   return fetchAPI<{ session: HostedSession }>("/api/agents/hosted", { method: "POST", body: JSON.stringify(body) });
 }
@@ -1524,7 +1542,7 @@ export function sendHostedMessage(id: string, text: string, now = false) {
 export function stopHosted(id: string) {
   return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/stop`, { method: "POST" });
 }
-/** Reopen an ended hosted session: a new process loads Cursor's ACP session (ADR 0283). */
+/** Reopen an ended hosted session: a new process loads its client's ACP session (ADR 0283). */
 export function reopenHosted(id: string) {
   return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/reopen`, { method: "POST" });
 }
@@ -1563,7 +1581,22 @@ export type TaskPerson = { kind: "user" | "agent" | "system"; device?: string; s
 export type TaskHolder = { session: string; name: string | null; client: string | null; device: string; since: number; progress_at?: number };
 export type TaskComment = { id: string; text: string; to: string[]; by: TaskPerson; at: number };
 export type TaskCheckpoint = { text: string; next?: string; branch?: string; commit?: string; files?: string[]; by: TaskPerson; at: number };
+export type FeatureBranch = {
+  branch?: string | null; base?: string; paused?: boolean; landing?: string;
+  verification?: { head?: string; base?: string; landed?: string; pull?: string; detail?: string };
+};
+export type FeatureRepository = {
+  project: string; total: number; merged: number; remaining: number; can_opt_out: boolean;
+  position?: number;
+  stage: "landing" | "queued" | "paused" | "tasks" | "review" | "checks" | "person" | "manual" | "device"
+    | "merging" | "dependency" | "conflict" | "failed" | "refresh" | "pull" | "land_off" | "no_changes"
+    | "landed" | "cancelled" | "disabled";
+};
 export type BoardTask = {
+  branches?: Record<string, FeatureBranch>;
+  feature_branch?: FeatureBranch;
+  branch_warnings?: { project: string; feature: string; files: string[]; tasks: string[] }[];
+  landing_commit?: { reviewed?: string; commit?: string };
   id: string; title: string; description: string; project: string; status: TaskStatus; priority: TaskPriority;
   /** A Feature groups Tasks, and its status follows theirs (ADR 0242). */
   kind: "task" | "feature";
@@ -1621,9 +1654,9 @@ export type NewTask = { title: string; project: string; description?: string; st
   /** Omit for any platform; otherwise one of windows / linux / macos (+ optional -x64 / -arm64). */
   platform?: string };
 /** A Feature, how far it is, and its Tasks in the order they can be worked in. */
-export type FeatureEntry = { feature: BoardTask; summary: ProgressEntry; tasks: BoardTask[] };
+export type FeatureEntry = { feature: BoardTask; summary: ProgressEntry; tasks: BoardTask[]; repositories?: FeatureRepository[] };
 export type FeaturesData = { workspace: string; features: FeatureEntry[] };
-export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assignees" | "link" | "block" | "unblock" | "release" | "dispatch";
+export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assignees" | "link" | "block" | "unblock" | "release" | "dispatch" | "branch";
 /** Comments to the user from every workspace (each names its own), and the Tasks in Review on the workspace on show. */
 export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: string; title: string; workspace?: string })[]; review: BoardTask[] };
 
@@ -1934,7 +1967,7 @@ export function getDashboard({ fresh = false }: { fresh?: boolean } = {}) {
 // ── Artifacts (ADRs 0406, 0407) ────────────────────────────────
 
 /** A Demo (ADR 0419) is saved from a Presentation by the person; agents never publish one. */
-export type ArtifactKind = "page" | "document" | "diagram" | "svg" | "image" | "code" | "demo";
+export type ArtifactKind = "page" | "document" | "diagram" | "svg" | "image" | "code" | "demo" | "deck";
 /** Who made an Artifact or a Version: an agent (its name and client) or the person. */
 export type ArtifactAuthor = {
   kind: "agent" | "user" | "system"; device?: string; device_name?: string;
@@ -2325,7 +2358,8 @@ const write = (method: "POST" | "PATCH", words: unknown): RequestInit => {
   const body = JSON.stringify(words);
   return { method, body, keepalive: new Blob([body]).size < SENT_ON };
 };
-export const createNote = (workspace: string, note: { title: string; body: string; project?: string }) =>
+/** The same id on a retry returns the Note as it is now. */
+export const createNote = (workspace: string, note: { id: string; title: string; body: string; project?: string }) =>
   fetchAPI<Note>(notesPath(workspace), write("POST", note));
 /** Save what changed on `revision`; refused with the code `changed` when that is no longer the latest.
  * `done`: the person left the note. `keep`: the text this replaces stays as a version. */

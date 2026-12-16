@@ -994,6 +994,40 @@ class ApiTests(Fixture):
         self.app = api.app
         self.http = dashboard_client(self.app)
 
+    def test_a_stale_last_save_keeps_the_refused_words_without_replacing_the_newer_ones(self):
+        note = self.http.post('/api/notes', json={'body': 'First draft', 'title': 'Kitchen'}).json()
+        path = f"/api/notes/{note['id']}"
+        current = self.http.patch(path, json={'revision': 1, 'body': 'The other window'}).json()
+        last = {'revision': 1, 'body': 'One last word'}
+        self.assertEqual(self.http.patch(path, json=last).status_code, 409)
+        self.assertEqual(self.http.patch(path, json={'revision': 1, 'done': True}).status_code, 409)
+        self.assertEqual(notes.versions(note['id']), [])
+        for _ in range(2):
+            stale = self.http.patch(path, json={**last, 'done': True})
+            self.assertEqual((stale.status_code, stale.json()['code']), (409, 'changed'))
+        self.assertEqual(self.http.get(path).json(), current)
+        [version] = self.http.get(path + '/versions').json()['versions']
+        self.assertEqual((version['title'], version['body'], version['reason']), ('Kitchen', 'One last word', 'elsewhere'))
+        restored = self.http.post(f"{path}/versions/{version['number']}/restore", json={'revision': current['revision']})
+        self.assertEqual(restored.json()['body'], last['body'])
+
+    def test_repeating_the_first_save_returns_the_same_note_even_after_changes(self):
+        first = {'id': uuid.uuid4().hex, 'body': TEXT, 'project': 'echo-ui'}
+        note = self.http.post('/api/notes', json=first)
+        self.assertEqual(note.status_code, 200)
+        self.assertEqual(note.json()['id'], first['id'])
+        self.assertEqual(self.http.post('/api/notes', json=first).json(), note.json())
+        notes.update(first['id'], revision=1, title='New title')
+        changed = notes.pick_project(first['id'], 'checkout-service')
+        self.assertEqual(self.http.post('/api/notes', json=first).json(), changed)
+        self.assertEqual(notes.list_notes()['total'], 1)
+        notes.trash(first['id'])
+        notes.remove(first['id'])
+        self.assertEqual(self.http.post('/api/notes', json=first).status_code, 404)
+        self.assertEqual(notes.list_notes()['total'], 0)
+        for bad in ('', 'invalid', 'a' * 33, 42):
+            self.assertEqual(self.http.post('/api/notes', json={**first, 'id': bad}).status_code, 400)
+
     def test_the_page_writes_reads_and_restores(self):
         note = self.http.post('/api/notes', json={'body': TEXT}).json()
         path = f"/api/notes/{note['id']}"

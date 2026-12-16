@@ -31,9 +31,14 @@ from collections.abc import Iterator
 from hashlib import sha256
 
 from . import config, tasks
+from .page_reading import page_reading
 
 DISMISSED = 'read:dismissed:'
 REASON_CHARS = 240
+
+
+# The clients whose prompts and hosted sessions name themselves; a prompt without one is Claude Code's.
+CLIENTS = {'cursor': 'Cursor', 'grok': 'Grok', 'opencode': 'OpenCode'}
 
 
 def _row(kind: str, key: str, task: str | None, title: str, reason: str, since: float | None,
@@ -380,8 +385,8 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
         name = agent.get('name') or agent.get('client') or 'An agent'
         title = task.get('title') or name
         if agent.get('hosted'):
-            name = 'Cursor'
-            title = f"Cursor (hosted) in {agent.get('project') or agent.get('directory') or 'a session'}"
+            name = CLIENTS.get(str(agent.get('client') or '').removesuffix('-hosted'), 'An agent')
+            title = f"{name} (hosted) in {agent.get('project') or agent.get('directory') or 'a session'}"
         row = _row('answer', f"answer:{agent['id']}:{since or 0}", task.get('id'),
                    title, _short(f"{name} asks: {question}"),
                    since, agent.get('workspace') or workspace, agent.get('project') or task.get('project'))
@@ -392,7 +397,7 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
         # A Claude Code or Cursor session without a running Imprint server of its own: the prompt alone.
         said = (prompt['questions'][0]['question'] if prompt.get('questions')
                 else f"{prompt['tool']}: {prompt.get('description') or prompt.get('preview') or ''}")
-        client = 'Cursor' if prompt.get('client') == 'cursor' else 'Claude Code'
+        client = CLIENTS.get(prompt.get('client'), 'Claude Code')
         if prompt.get('hosted'):  # a session this device hosts, named by its project (ADR 0281)
             title = f"{client} (hosted) in {prompt.get('project') or prompt.get('cwd') or 'a session'}"
         else:
@@ -436,6 +441,11 @@ def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     """Everything waiting for the person, newest first: comments from every
     workspace, the rest from the workspace on show. ``live``: Live's report
     when the caller has just read it (``agents_live.live``)."""
+    with page_reading():
+        return _rows(workspace, live)
+
+
+def _rows(workspace: str | None, live: dict | None) -> dict:
     active = workspace or config.get_active_workspace()
     workspaces = [active, *(w for w in config.get_known_workspaces() if w != active)]
     from .dispatch import mend_log, symptoms

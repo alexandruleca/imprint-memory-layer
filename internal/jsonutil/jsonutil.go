@@ -323,7 +323,7 @@ func RemoveHooksMatching(settingsPath string, needles []string) (int, error) {
 					continue
 				}
 				cmd, _ := hm["command"].(string)
-				if matches(cmd) {
+				if matches(cmd) || cmd == "" && IsImprintHook(hm) {
 					removed++
 					continue
 				}

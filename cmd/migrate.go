@@ -27,7 +27,7 @@ func Migrate(args []string) {
 	pyArgs := []string{"-m", "imprint.cli_migrate"}
 	pyArgs = append(pyArgs, args...)
 
-	cmd := runner.CommandWithEnv(venvPython, pyArgs,
+	cmd := runner.Python(venvPython, pyArgs,
 		"PYTHONPATH="+projectDir,
 		"IMPRINT_DATA_DIR="+dataDir,
 	)

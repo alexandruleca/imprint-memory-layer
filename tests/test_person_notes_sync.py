@@ -96,6 +96,18 @@ class SyncTests(unittest.TestCase):
         self.meet()
         self.assertEqual(self.same(note['id'])[0]['body'], 'Nothing secret any more, only the date in April.')
 
+    def test_a_final_save_from_an_old_window_syncs_as_a_version_only(self):
+        note = self.on(A, notes.create, 'First draft', 'First title')
+        self.edit(A, note['id'], body='New words')
+        self.meet()
+        with self.assertRaises(notes.Changed):
+            self.on(A, notes.update, note['id'], revision=1, title='Last title', body='Last words', done=True)
+        self.meet()
+        shown, versions = self.same(note['id'])
+        self.assertEqual((shown['body'], shown['title']), ('New words', 'First title'))
+        self.assertEqual(versions, [('Last words', 'elsewhere')])
+        self.assertEqual(notes.versions(note['id'], B)[0]['title'], 'Last title')
+
     def test_an_edit_that_saw_the_other_makes_no_version(self):
         note = self.on(A, notes.create, TEXT)
         self.meet()
@@ -587,6 +599,32 @@ class CopiesTests(Fixture):
             renewed = {row['id']: row['renewed'] for row in conn.execute('SELECT id, renewed FROM notes')}
         # Once; and what is to have no copy is left alone.
         self.assertEqual(renewed, {note['id']: 1, short['id']: 0, binned['id']: 0, purged['id']: 0})
+
+    def test_a_missing_copy_is_renewed_after_an_hour_even_across_restarts(self):
+        note = notes.create(TEXT)
+        self.hours()
+        self.deleted_elsewhere(note['id'])
+        first = time.time() + 7200
+        for elapsed in (0, 60, 3599, 3600):
+            notes._READY.clear()
+            keeper = notes.Keeper(clock=lambda: first + elapsed)
+            keeper.step()
+            if elapsed < 3600:
+                self.assertEqual(self.found(A, note['id']), '')
+        self.assertIn('plumber', self.found(A, note['id']))
+
+    def test_a_copy_seen_again_starts_the_wait_over_if_it_disappears_again(self):
+        note = notes.create(TEXT)
+        hour = self.hours()
+        self.deleted_elsewhere(note['id'])
+        hour()
+        notes._store_copy(A, notes.source_of(note['id']), TEXT)
+        hour()
+        self.deleted_elsewhere(note['id'])
+        hour()
+        self.assertEqual(self.found(A, note['id']), '')
+        hour()
+        self.assertIn('plumber', self.found(A, note['id']))
 
     def test_a_note_purged_from_search_on_one_device_does_not_stop_what_comes_after_it(self):
         config.register_workspace(B)

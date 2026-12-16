@@ -12,12 +12,19 @@ const CLIENT_NAMES: Record<string, string> = {
   codex: "Codex",
   cursor: "Cursor",
   "cursor-hosted": "Cursor (hosted)",
+  "grok-hosted": "Grok (hosted)",
+  "opencode-hosted": "OpenCode (hosted)",
   copilot: "GitHub Copilot",
   opencode: "OpenCode",
+  grok: "Grok",
   cline: "Cline",
   "claude-desktop": "Claude Desktop",
 };
 export const clientName = (client: string | null) => (client ? CLIENT_NAMES[client] ?? client : "Unknown client");
+/** Whether Istaryo hosts this session: its client is named "<client>-hosted" (ADRs 0283, 0477). */
+export const isHosted = (s: { hosted?: boolean; client: string | null }) => !!s.hosted || !!s.client?.endsWith("-hosted");
+/** The client of a hosted session, as a sentence names it. */
+export const hostedClient = (s: { client: string }) => clientName(s.client.replace(/-hosted$/, ""));
 
 export const folderName = (dir: string | null) => (dir ? dir.split(/[\\/]/).filter(Boolean).pop() ?? dir : "No folder");
 export const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
@@ -47,8 +54,8 @@ export function messageState(message: AgentMessage): string {
       : message.via === "tool" ? "Told after its next tool call"
       : message.via === "prompt" ? "Told with its next prompt" : "Told on its next Istaryo reply";
   }
-  if (message.state === "held") return "Held by Claude Code: approve it in the session. Also waiting for its next Istaryo call";
-  if (message.state === "refused") return "Refused by Claude Code's inbox. Waiting for its next Istaryo call";
-  if (message.state === "failed") return "Its inbox could not be reached. Waiting for its next Istaryo call";
-  return "Waiting for its next Istaryo call";
+  if (message.state === "held") return "Held by Claude Code: approve it in the session. Also waiting for its next tool call";
+  if (message.state === "refused") return "Refused by Claude Code's inbox. Waiting for its next tool call";
+  if (message.state === "failed") return "Its inbox could not be reached. Waiting for its next tool call";
+  return "Waiting for its next tool call";
 }

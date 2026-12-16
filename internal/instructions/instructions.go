@@ -58,6 +58,11 @@ const ClineRule = "# Istaryo Imprint\n\n" + ImprintBase
 // <server>_<tool>, so the search tool is imprint_search there.
 var OpenCodeRule = "# Istaryo Imprint\n\n" + strings.Replace(ImprintBase, "mcp__imprint__search", "imprint_search", 1)
 
+// GrokRule is merged into ~/.grok/rules/imprint.md via managed markers while
+// Claude Code's block does not reach Grok (ADR 0446). Grok names MCP tools
+// <server>__<tool>, so the search tool is imprint__search there.
+var GrokRule = "# Istaryo Imprint\n\n" + strings.Replace(ImprintBase, "mcp__imprint__search", "imprint__search", 1)
+
 // CodexRule is merged into ~/.codex/AGENTS.md via managed markers so
 // existing user-authored content is preserved. No frontmatter — AGENTS.md
 // is plain markdown consumed by Codex CLI.
@@ -85,6 +90,7 @@ var rules = map[string][2]string{
 	"cursor":      {CursorRule, "---\ndescription: Istaryo MCP — check memory first before reading files\nalwaysApply: true\n---\n\n" + ShortBase},
 	"copilot":     {CopilotRule, ShortBase},
 	"opencode":    {OpenCodeRule, ShortBase},
+	"grok":        {GrokRule, ShortBase},
 	"cline":       {ClineRule, ""},
 }
 

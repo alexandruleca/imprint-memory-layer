@@ -18,6 +18,7 @@ import threading
 import zlib
 
 from . import config
+from .sqlite_rows import fetch
 
 # Advertised in the paired exchange; both devices must speak it.
 VERSION = 1
@@ -122,13 +123,13 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
         kg = None
     if kg is not None:
         with kg._connection(workspace) as conn:
-            for row in conn.execute('SELECT subject, predicate, object, valid_from, ended FROM facts'):
+            for row in fetch(conn, 'SELECT subject, predicate, object, valid_from, ended FROM facts'):
                 key = _fact_key(row)
                 facts[key] = max(facts.get(key, 0.0), row['ended'] or 0.0)
     # A source a purge excluded is not offered, even while an interrupted
     # purge left its snapshot here (ADR 0015).
     sources = {_source_key(meta): float(meta['updated_at'])
-               for meta in source_snapshots.shareable(source_snapshots.list_metadata(workspace), workspace)}
+               for meta in source_snapshots.shareable(source_snapshots.list_versions(workspace), workspace)}
     # Core memories, skills and personas belong to no workspace: every
     # paired workspace carries them.
     from . import core_memories, organize, person_notes_sync, placement_sync, recording_sync, registry, tasks
@@ -347,11 +348,11 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
         # fact's end. Keep its membership-only comparison on both sides.
         local = {**local, 'facts': dict.fromkeys(local.get('facts', {}), 0.0)}
     if provider:
-        await channel.send({'kind': 'manifest', 'data': encode(local)})
-        remote = decode((await channel.recv(timeout=WAIT)).get('data'))
+        await channel.send({'kind': 'manifest', 'data': await asyncio.to_thread(encode, local)})
+        remote = await asyncio.to_thread(decode, (await channel.recv(timeout=WAIT)).get('data'))
     else:
-        remote = decode((await channel.recv(timeout=WAIT)).get('data'))
-        await channel.send({'kind': 'manifest', 'data': encode(local)})
+        remote = await asyncio.to_thread(decode, (await channel.recv(timeout=WAIT)).get('data'))
+        await channel.send({'kind': 'manifest', 'data': await asyncio.to_thread(encode, local)})
     withheld: dict[str, set[str]] = {}
     if 'deletions' in extras:
         # ADR 0176: each device names, of the other's own manifest, what it
@@ -430,7 +431,7 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
         if not active:
             continue
         if sender_is_provider == provider:
-            keys = withhold(wanted(local, remote), withheld)
+            keys = withhold(await asyncio.to_thread(wanted, local, remote), withheld)
             for dataset in EXTRAS:
                 if dataset not in extras:
                     keys[dataset] = []
@@ -447,8 +448,8 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
             async for event in _send(channel, workspace, keys, cancel, peer_identity=peer_identity):
                 yield event
         else:
-            async for event in _receive(channel, workspace, wanted(remote, local), cancel, result, storing,
-                                        paired_datasets()):
+            due = await asyncio.to_thread(wanted, remote, local)
+            async for event in _receive(channel, workspace, due, cancel, result, storing, paired_datasets()):
                 yield event
 
 
@@ -535,7 +536,7 @@ async def _receive(channel, workspace: str, keys: dict, cancel: asyncio.Event, r
         seq += 1
         fd, path = _temp_buffer()
         try:
-            with os.fdopen(fd, 'w') as out:
+            with os.fdopen(fd, 'w', encoding='utf-8') as out:
                 async for _ in _receive_stream(channel, out, 'receive', cancel, first=first, datasets=takes):
                     pass
             stored: dict = {}

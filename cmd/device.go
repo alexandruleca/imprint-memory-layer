@@ -10,7 +10,7 @@ import (
 func Device(args []string) {
 	project := platform.FindProjectDir()
 	python := platform.VenvPython(project)
-	child := runner.CommandWithEnv(python, append([]string{"-m", "imprint.cli_device"}, args...),
+	child := runner.Python(python, append([]string{"-m", "imprint.cli_device"}, args...),
 		"PYTHONPATH="+project, "IMPRINT_DATA_DIR="+platform.DataDir(project))
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	if err := child.Run(); err != nil {

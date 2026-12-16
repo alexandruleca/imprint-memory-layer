@@ -28,7 +28,7 @@ func SetupOpenClaw(backend func() backendPaths) {
 	output.Info("Checking OpenClaw MCP registration...")
 	spec := map[string]any{
 		"command": bp.VenvPython,
-		"args":    []any{"-m", "imprint"},
+		"args":    mcpServerArgs(),
 		"env": map[string]any{
 			"PYTHONPATH":        bp.ProjectDir,
 			"IMPRINT_DATA_DIR":  bp.DataDir,

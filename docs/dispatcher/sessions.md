@@ -2,7 +2,9 @@
 title: Dispatcher claims, stopping, failures and limits
 ---
 
-Before it starts one, its claim must reach the paired devices. The Dispatcher requests an exchange and waits up to two minutes for every enabled peer seen in the last ten minutes to confirm outbound Board reconciliation. A local receive-only pairing or a peer's confirmed pause holds claims before a Task is taken. If delivery fails during a claim, the Dispatcher releases the Task and waits two minutes before retrying. The CLI status and Board strip show which peer holds claims in the workspace ([ADR 0352](../adr/0352-dispatch-waits-for-outbound-board-delivery.md)).
+Before it starts one, its claim must reach the paired devices. A device with a [live link](../sync.md#live-link-between-paired-devices) stores the claim and answers with its own record of the Task and its Blockers, and is asked the same before a Stale Task is taken over ([ADR 0451](../adr/0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md)).
+For every other enabled peer seen in the last ten minutes, or when the link fails, the Dispatcher requests an exchange and waits up to two minutes for it to confirm outbound Board reconciliation. A local receive-only pairing or a peer's confirmed pause holds claims before a Task is taken.
+If delivery fails during a claim, the Dispatcher releases the Task and waits two minutes before retrying. The CLI status and Board strip show which peer holds claims in the workspace ([ADR 0352](../adr/0352-dispatch-waits-for-outbound-board-delivery.md)).
 The Dispatcher also leaves the client unstarted when another device's earlier claim won, you switch the Dispatcher off, or the dashboard server stops while the claim travels.
 At the start of a controlled dashboard shutdown, the server records the stop reason for sessions it watches, before waiting for HTTP requests.
 If it exits before recording their final outcomes, the next Dispatcher records the interrupted sessions as stopped without counting them toward failure limits ([ADR 0220](../adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)).
@@ -21,6 +23,7 @@ Each run gets a temp folder of its own on disk, `~/.imprint/tmp/<run id>`, made 
 The prompt names the folder, and the `imprint-dispatch` skill tells sessions to build throwaway copies under `$TMPDIR`.
 It also names the device and platform the session runs on; a worktree in a WSL distribution runs the session in Linux there ([ADR 0436](../adr/0436-agents-know-the-device-and-platform-they-run-on.md)).
 When the run ends, however it ends (done, failed, stopped, past its time limit, or never started), the Dispatcher removes the folder after ending what the client left running, read-only files such as Go's module cache included.
+Grok and OpenCode keep a run's conversation in that folder, so Istaryo takes it out first and learns it ([ADR 0478](../adr/0478-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md)).
 A folder its run's end could not remove, such as one still in use or one a crash left, Upkeep removes once that run is no longer under way; it removes only the folders of runs this device recorded, never another Istaryo data folder's.
 The Dispatcher starts no session while the disk holding the run temp folders, or `/tmp`, has less than `dispatch.min_free_percent` free (10% by default, `0` never holds), here or in a running WSL distribution its projects live in.
 The Board's strip and `istaryo tasks dispatch status` say which disk is short, in the same place as the daily limit; sessions already running go on.
@@ -53,7 +56,8 @@ Each has a `dispatch.mend.*` threshold:
 - the same pass-over reason for one Task for `dispatch.mend.pass_over_minutes` (30 by default);
 - `dispatch.mend.failures_in_a_row` (2) failed sessions in a row on the device;
 - a failure-limit switch-off (`dispatch.mend.switch_off`), recorded when the Dispatcher switched the other roles off and over once you switch a role other than Mend on again. Manually switching roles off does not generate this symptom.
-- a Done Task not landed for `dispatch.mend.not_landed_hours` (2);
+- a Done Task still waiting to land after `dispatch.mend.not_landed_hours` (2), unless it is **waiting for your merge**.
+  That wait stays in [Waiting to land](landing.md) without triggering Mend, however long it takes.
 - `dispatch.mend.deploy_conflicts` (2) times Land met conflicts on one Done Task within `dispatch.mend.deploy_conflict_hours` (24): each landing session that began with Git stopped on conflicts counts once.
   The symptom can appear on any paired device that has received the conflict notes and clears when the Task lands or the count in the window falls below the threshold;
 - a failed CI result on the base, when `gh` is available (`dispatch.mend.ci_failed`). Mend checks completed push runs for the current remote head and reports one symptom per failing commit. The entry lists the failed, timed-out, startup-failure and action-required workflows. Land supplies the verdict for bases it already checks. `istaryo tasks dispatch status` waits for the check at most once every five minutes, the Board's strip refreshes it in the background, and Needs you shows the last answer.

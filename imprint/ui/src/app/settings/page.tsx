@@ -21,6 +21,7 @@ import { PageHeader, PaneHeading, PaneLink, SplitPage } from "@/components/split
 import { WorkspaceManager } from "@/components/workspace-manager";
 import { WslProfiles } from "@/components/wsl-profiles";
 import { SettingRow, settingTitle } from "./_components/setting-row";
+import { useWhileWorking } from "./_components/use-while-working";
 import type { ConfigSetting } from "@/lib/types";
 
 const GROUPS: Record<string, { title: string; desc: string; icon: LucideIcon }> = {
@@ -40,7 +41,7 @@ const GROUPS: Record<string, { title: string; desc: string; icon: LucideIcon }> 
   organize: { title: "Organize", desc: "Sorting memories into projects: whether it runs by itself when the queue is idle, and whether moves with strong evidence apply without review. Its moves and proposals reach paired devices.", icon: WandSparkles },
   upkeep: { title: "Upkeep", desc: "Bringing what is already stored up to date while the queue is idle, a piece at a time at low priority: synced memories keep the date they were first stored, and large data files are kept whole without a refresh.", icon: MoonStar },
   tasks: { title: "Board", desc: "The Board of Tasks agents share: how long a claim lasts before a Task turns Stale or Stalling, and what agents take without being asked once they finish what you asked.", icon: ClipboardList },
-  agents: { title: "Hosted sessions", desc: "Cursor sessions you start from Live, which Istaryo runs and you talk to there: how many may run at once on this device. They have no sandbox, so commands outside Cursor's allowlist ask you; the Dispatcher's limits do not count them.", icon: SquareTerminal },
+  agents: { title: "Hosted sessions", desc: "Cursor, Grok and OpenCode sessions you start from Live, which Istaryo runs and you talk to there: how many may run at once on this device. Each says what confines it; the Dispatcher's limits do not count them.", icon: SquareTerminal },
   dispatch: { title: "Dispatcher", desc: "The limits of this device's Dispatcher, which starts agent sessions for Tasks with the Mend, Refine, Work, Review and Land roles you tick on the Board. Set how many sessions run at once, how many start a day, how long each may run, Mend's own daily cap, and after how many failures in a row it switches itself off. Changes apply on its next pass. Which clients it may start is set on the Board too.", icon: Workflow },
   instructions: { title: "Client rules", desc: "The rules block setup gives each connected AI client. Clients that load skills get a short block pointing to Istaryo's skill; the clients listed here get the full block.", icon: ScrollText },
   recall: { title: "Recall", desc: "The recall tool lets agents run several memory lookups in one call; optionally, a model on this computer plans those lookups and answers with citations.", icon: Search },
@@ -115,6 +116,7 @@ function AdvancedSettings({ simple }: { simple: boolean }) {
   // edited never changes under the cursor (ADR 0152).
   const config = useCached("config", getConfig, { global: true, persist: false, revalidateOnFocus: false, revalidateOnJobs: false });
   const settings = config.data?.settings ?? NO_SETTINGS;
+  useWhileWorking(settings.some((s) => s.choices?.some((choice) => choice.working)), config.refresh);
   const loading = config.loading;
   const error = config.error && !config.data ? config.error.message : "";
   const [query, setQuery] = useState("");

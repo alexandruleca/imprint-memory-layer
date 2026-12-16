@@ -3,10 +3,11 @@ title: ADR 0236 — Cursor gets Imprint's hooks wherever it runs, and one hook a
 description: Cursor's hooks.json gets Imprint's sessionStart, preCompact, postToolUse, stop and sessionEnd hooks on Windows, macOS, Linux and, with Cursor CLI, inside WSL; on Windows the commands use PowerShell's call operator; and because Cursor also runs Claude Code's hooks, the first of Imprint's hooks to claim a Cursor event answers it.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-28
 - Amends:
   - [ADR 0235](0235-cursor-cli-inside-wsl-gets-imprints-mcp-entry-and-rule.md) — hooks: a WSL Cursor registration with Cursor CLI writes Imprint's Cursor hooks into the profile's `~/.cursor/hooks.json` through the launcher
+- Amended by: [ADR 0446](0446-grok-is-a-client-of-its-own-and-acts-once-beside-claude-code-and-cursor.md) — its "One hook per event": Grok's payloads claim events too, and the read reminder is created once per session
 - Related: [ADR 0026](0026-windows-installer-wsl-client-bridge.md) (the WSL bridge), [ADR 0052](0052-learn-cursor-conversations-from-their-folder-names.md) (Cursor's conversations), [ADR 0057](0057-copilot-home-as-store-config-and-hook-root.md) (PowerShell hook commands for Copilot), [ADR 0077](0077-stop-hook-hands-turns-to-one-waiting-learner.md) (the detached learner), [ADR 0142](0142-agents-are-reminded-to-search-imprint-never-refused.md) (the read reminder)
 
 ## Context

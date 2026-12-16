@@ -6,6 +6,7 @@ import json
 import re
 import time
 
+from ..sqlite_rows import fetch
 from . import actors, sessions
 from .actors import _who
 from .platforms import matches
@@ -168,12 +169,35 @@ def clean_branch(branch) -> str | None:
     return branch
 
 
+_BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
+
+
+_REPOINTED_BASE = re.compile(r'^Repointed the Task base to (\S+) at ([0-9a-f]{40,64})\.$')
+
+def checkpoint_base(history: list[dict]) -> tuple[str, str, str | None] | None:
+    """The base both new and older peers derive from the same checkpoint history."""
+    for event in reversed(history):
+        if event['kind'] == 'checkpoint' and event.get('actor') == 'system':
+            text = event['data'].get('text')
+            tip = event['data'].get('commit')
+            corrected = _REPOINTED_BASE.fullmatch(text) if isinstance(text, str) else None
+            if corrected and isinstance(tip, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', tip):
+                return corrected.group(1), corrected.group(2), tip
+    for event in history:
+        if event['kind'] == 'checkpoint' and (event['session'] or '').startswith('dispatch:'):
+            made = _BASE_BRANCH.search(event['data'].get('text') or '')
+            if made:
+                return made.group(1), made.group(2), None
+    return None
+
+
 def _project_base(branch) -> str | None:
-    """A branch a project's new work may start from: never a Task's own
-    (``task/…``), as a paired device on an earlier release may still record
-    (ADR 0268)."""
+    """A branch a project's new work may start from: never a Task's or
+    Feature's own (``task/…``, ``feature/…``), as a paired device on an
+    earlier release may still record (ADR 0268)."""
     branch = clean_branch(branch)
-    return None if not branch or branch.startswith('task/') else branch
+    from .feature_branches import is_feature_branch
+    return None if not branch or branch.startswith('task/') or is_feature_branch(branch) else branch
 
 
 def record_project_source(project: str, remote: str, base: str, workspace: str | None = None) -> bool:
@@ -220,8 +244,7 @@ def _dispatched_claims(conn) -> dict[str, str]:
     was started for, its first claim: the Dispatcher's own claims
     (``dispatch:<run>``) and every claim that took one of them over with
     its token."""
-    rows = conn.execute("SELECT id, task, session, data FROM events WHERE kind = 'claimed' ORDER BY hlc, id").fetchall() \
-        if conn else []
+    rows = fetch(conn, "SELECT id, task, session, data FROM events WHERE kind = 'claimed' ORDER BY hlc, id") if conn else []
     tokens, sessions = {}, {}
     for row in rows:
         data = json.loads(row['data'])
@@ -345,12 +368,17 @@ def frontier(feature: str, workspace: str | None = None, platform: tuple[str, st
 
 def _conversation(holder: dict | None) -> str | None:
     """The source a holder's conversation is learned under, when its session
-    is a client conversation: Claude Code and Cursor key it by the first
-    eight characters of its id, the other clients by the whole id."""
+    is a client conversation: Claude Code, Cursor and Grok key it by the
+    first eight characters of its id, the other clients by the whole id. A
+    Dispatched OpenCode session is named after the run's conversation."""
     conversation = sessions.conversation_id((holder or {}).get('session'))
     if not conversation:
         return None
-    short = (holder.get('client') or '').lower().startswith(('claude', 'cursor'))
+    client = (holder.get('client') or '').lower()
+    if client.startswith('opencode'):
+        from ..opencode_sessions import dispatched_id
+        return f'conversation/{dispatched_id(conversation)}'
+    short = client.startswith(('claude', 'cursor', 'grok'))
     return f'conversation/{conversation[:8] if short else conversation}'
 
 

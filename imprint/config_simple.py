@@ -14,7 +14,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-from .config_schema import SETTINGS_BY_KEY, resolve, set_value
+from .config_schema import SETTINGS_BY_KEY, Choice, resolve, set_value
 
 
 @dataclass(frozen=True)
@@ -82,6 +82,12 @@ GROUPS: tuple[Group, ...] = (
     ), advanced=(("settings-chat", "Chat"),)),
     Group("echo", "Echo", "The voice companion you talk to.", (
         Item("echo-look", "Look and voice", "How Echo looks and sounds.", own_choices="voice.avatar"),
+        Item("echo-hears", "How Echo hears you", "The model that turns your spoken questions into text, on this computer.",
+             options=(
+                 Option("Standard", "For English.", {"voice.stt_backend": "lfm"}),
+                 Option("Romanian and English", "Eek Whisper, on trial. 0.8 GB, and needs a Hugging Face account.",
+                        {"voice.stt_backend": "whisper-turbo-ro-en"}),
+             )),
         Item("echo-save", "Keep conversations in Chat",
              "What you and Echo said is saved as text in Chat on this computer. The sound is never saved.",
              key="voice.save_conversations"),
@@ -103,6 +109,8 @@ GROUPS: tuple[Group, ...] = (
                  Option("Most accurate", "Slowest. A 2.9 GB download the first time.", {"audio.model": "large-v3"}),
                  Option("Faster", "About twice as fast, a little less accurate. 1.5 GB.", {"audio.model": "large-v3-turbo"}),
                  Option("Fastest", "For quick drafts; more mistakes. 0.5 GB.", {"audio.model": "small"}),
+                 Option("Romanian and English", "Eek Whisper, on trial. 0.8 GB, and needs a Hugging Face account.",
+                        {"audio.model": "whisper-turbo-ro-en"}),
              )),
         Item("recordings-language", "Language spoken", "Automatic works out the language as it listens.",
              own_choices="audio.language"),
@@ -139,6 +147,10 @@ GROUPS: tuple[Group, ...] = (
         Item("agents-unasked", "What agents take without being asked",
              "Once they finish what you asked, agents may take the next task in their project.",
              own_choices="tasks.autonomy"),
+        Item("agents-feature-branches", "Land each Feature as a whole",
+             "Collect the Tasks of a new Feature on one branch per project. Review and check them together "
+             "before they reach the project. Features already started keep their workflow.",
+             key="dispatch.feature_branches"),
         Item("agents-at-once", "Agents the Dispatcher runs at once",
              "Each works in its own copy of the project and uses your plan with that AI company.",
              options=(
@@ -234,14 +246,16 @@ def keys(item: Item) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _unavailable(item: Item, option: Option) -> str:
+def _choices(option: Option) -> list[Choice]:
+    """The settings' own choices behind an option."""
+    return [choice for key, value in option.values.items() for choice in SETTINGS_BY_KEY[key].options()
+            if choice.value == value]
+
+
+def _unavailable(option: Option) -> str:
     if option.needs_env and not os.environ.get(option.needs_env):
         return f"No key found on this computer ({option.needs_env})"
-    if item.own_choices:
-        setting = SETTINGS_BY_KEY[item.own_choices]
-        value = option.values[setting.key]
-        return next((choice.unavailable for choice in setting.options() if choice.value == value), "")
-    return ""
+    return next((choice.unavailable for choice in _choices(option) if choice.unavailable), "")
 
 
 def _leaves() -> list[str]:
@@ -285,7 +299,8 @@ def _item(item: Item) -> dict:
     selected = next((index for index, option in enumerate(options)
                      if all(resolved[key][0] == value for key, value in option.values.items())), None)
     return {**row, "kind": "choice", "selected": selected,
-            "options": [{"label": option.label, "detail": option.detail, "unavailable": _unavailable(item, option)}
+            "options": [{"label": option.label, "detail": option.detail, "unavailable": _unavailable(option),
+                         "working": any(choice.working for choice in _choices(option))}
                         for option in options]}
 
 
@@ -316,7 +331,7 @@ def apply(item_id: str, *, on: bool | None = None, option: int | None = None) ->
     if option is None or isinstance(option, bool) or not 0 <= option < len(options):
         raise ValueError(f"expected an option from 0 to {len(options) - 1}")
     chosen = options[option]
-    reason = _unavailable(item, chosen)
+    reason = _unavailable(chosen)
     if reason:
         raise ValueError(reason)
     for key, value in chosen.values.items():

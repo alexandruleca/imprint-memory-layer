@@ -43,6 +43,7 @@ On every page, on the right of the top row; below 1400 pixels wide most of them 
 - In the desktop app, while Istaryo listens for “Hey Echo”, a pill says so, with **1 hour** (pause) and **Off** ([Echo voice](live-voice.md#hey-echo)).
 - **Update to vX.Y.Z** appears when a newer release exists on the update channel: stable releases, or dev builds as well once **Settings → Updates** is set to dev, which the dialog marks as a dev build ([ADR 0108](adr/0108-installations-opt-in-to-dev-builds-in-settings.md)).
   Its dialog explains the steps for this kind of installation, starts the update, shows the updater's log and reloads once the new version runs.
+  If you decline the reload to finish a note, choose **Reload to vX.Y.Z** and then **Reload dashboard** when you are ready ([ADR 0459](adr/0459-a-dashboard-update-attempts-one-automatic-reload.md)).
   Memories, workspaces and settings are kept, and running jobs finish first.
   An installation that cannot update itself says why ([ADR 0023](adr/0023-update-by-installation-type.md), [ADR 0050](adr/0050-registered-dashboard-server-and-supervised-restart.md)).
 - **Dashboard: Simple** or **Advanced** switches between the two dashboards ([Simple and advanced](#simple-and-advanced)).
@@ -53,7 +54,7 @@ On every page, on the right of the top row; below 1400 pixels wide most of them 
   Its menu switches to another one (the dashboard reloads), creates one with **New workspace…** and switches to it, and opens **Manage workspaces…**.
   The simple dashboard leaves it out while there is one workspace.
 
-**Connection and job notices.** When the local service stops answering, a banner says so and offers **Retry connection**; the dashboard reconnects on its own.
+**Connection and job notices.** When the local service misses three checks in a row, a banner says so and offers **Retry connection**; the dashboard reconnects on its own.
 A job this tab saw waiting or running is announced when it finishes, fails or is cancelled, whichever page is open; a failure says why and offers **Retry** and **Open queue**.
 
 ## Simple and advanced
@@ -75,7 +76,7 @@ Nothing is turned off in either, and every address works in both.
   Opened by their address they work, under a note that says the page belongs to the advanced dashboard and offers **Switch to Advanced**.
 - **What Simple leaves out of the shared pages:**
   - *Home:* the commands behind **Add to memory** and its fetch-again and link-following options, the Topics and Languages tiles, and **What is in memory**.
-    **Needs your review** takes the place of **Needs attention**: a job that did not finish in the last day (**Try again**), up to three sources Organize would move (**Move to …**, **Keep where it is**), up to three guidelines it drafted (**Yes, remember this**, **No, that is wrong**) and up to three contradictions (**Use the newer**, **Keep the earlier**, **Keep both**), each with **Undo** in its toast; more than three link to the full list.
+    **Needs your review** takes the place of **Needs attention**: a job that did not finish in the last day (**Try again**), clients whose conversations keep failing to be learned (**Try again**), up to three sources Organize would move (**Move to …**, **Keep where it is**), up to three guidelines it drafted (**Yes, remember this**, **No, that is wrong**) and up to three contradictions (**Use the newer**, **Keep the earlier**, **Keep both**), each with **Undo** in its toast; more than three link to the full list.
     These are the writes Organize and Core memories make.
     A move or an approval applies only to the version shown: one that changed meanwhile comes back with its new text, marked as changed, for a new decision ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)).
   - *The running job,* on Home and in the top bar, is named in plain words ("Reading your AI conversations") without its phase and counts; the top-bar pill opens a panel with its progress and what waits, and links to Queue.
@@ -92,7 +93,7 @@ Nothing is turned off in either, and every address works in both.
   including a recorded automatic switch-off until you turn a role on again ([ADR 0309](adr/0309-needs-you-shows-a-dispatcher-switch-off-once.md)),
   each ended day's **Mend digest** of what Mend did on this device, read in the entry and gone once dismissed ([ADR 0315](adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md)),
   agents' requests to use a workspace for a project folder this device has not approved for it, which you **Approve** or **Decline** in the entry ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)), and agents waiting for your answer,
-  whose Claude Code prompts and hosted Cursor sessions' requests and questions you answer in the entry ([ADR 0281](adr/0281-a-hosted-sessions-requests-and-questions-wait-in-the-prompt-store-with-cursors-own-choices.md)), and whose Cursor CLI calls you can deny there before Cursor asks in its terminal ([ADR 0277](adr/0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md), [ADR 0249](adr/0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md), [ADR 0241](adr/0241-a-needs-you-list-shows-what-waits-for-the-person.md)).
+  whose Claude Code prompts and hosted sessions' requests and questions you answer in the entry ([ADR 0281](adr/0281-a-hosted-sessions-requests-and-questions-wait-in-the-prompt-store-with-cursors-own-choices.md)), and whose Cursor CLI calls you can deny there before Cursor asks in its terminal ([ADR 0277](adr/0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md), [ADR 0249](adr/0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md), [ADR 0241](adr/0241-a-needs-you-list-shows-what-waits-for-the-person.md)).
   A Task's reasons are one entry: its newest reason shows, the others under **N more**, and agents waiting for an answer come first ([ADR 0248](adr/0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md)).
   Home shows the first five, one line each, with a count per reason that opens the Agents page's **Needs you** tab filtered to it, and **See all**.
   An entry opens its Task; **×** dismisses all its reasons (a comment is read, a workspace request declined; any other reason hides until it starts again, such as being assigned to you again), and the dismissal reaches your paired devices.
@@ -143,7 +144,7 @@ Each page is described as the advanced dashboard shows it; [Simple and advanced]
 - The running job is shown with its phase, progress, time so far and left, and **Cancel**.
 - **Memories**: the total, how many arrived in the last 7 days, and a column per calendar month for the last year (hover a column for its count; screen readers get the table).
   Beside it, the number of projects, sources, topics and languages; each opens its page.
-- **Needs attention**: a job that failed in the last day, memories waiting for LLM tagging and what background tagging is doing about them, or "Nothing needs you right now".
+- **Needs attention**: a job that failed in the last day, clients whose conversations failed to be learned three times or more since they last were, with the reason and since when (**Learn now** learns them again in their workspace; the notice goes once they are learned, or a week after the last try), memories waiting for LLM tagging and what background tagging is doing about them, or "Nothing needs you right now".
   **Recently added** lists the sources of the newest memories, named by a conversation's first question, and opens their project.
 - **What is in memory**: the largest projects, topics, types, languages, domains and layers, each with its count and share of all memories; a project opens on Projects.
 - An empty workspace shows the steps to build a first memory.
@@ -181,6 +182,8 @@ Your own notes: [Notes](notes.md) says what they are, who can read them and how 
 
 ### Chat
 
+- The microphone beside the message box [dictates into the draft](notes.md#dictating).
+  Stop dictation, check the text and press **Send** when ready.
 - Chats are listed by date; each can be renamed or deleted (deleting asks first).
   The last open chat is reopened.
   A conversation with Echo is a chat too, marked with a sound-wave icon ([ADR 0146](adr/0146-echo-saves-its-conversations-in-chat-history-and-carries-chats-on.md)).
@@ -354,7 +357,7 @@ Istaryo runs one job at a time ([ADR 0064](adr/0064-single-slot-command-queue-an
 - [Features](agents/features.md)
 - [History](agents/history.md)
 - [Mend](agents/mend.md)
-- [Hosted Cursor sessions](agents/hosted-cursor.md)
+- [Hosted sessions](agents/hosted-cursor.md)
 
 ### Commands
 

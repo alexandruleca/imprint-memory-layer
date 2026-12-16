@@ -61,6 +61,15 @@ ONE = scope(('p1', 'default', 'default'))
 BOTH = scope(('p1', 'default', 'default'), ('p2', 'private', 'private'))
 
 
+def _soon(ready, seconds=20) -> bool:
+    end = time.monotonic() + slack(seconds)
+    while not ready():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.05)
+    return True
+
+
 def ids(report):
     return None if report is None else [x['id'] for x in report['agents']]
 
@@ -793,6 +802,36 @@ def pair(id_, peer, direction='both', enabled=True, state='active', workspace='d
             'peer': {'fingerprint': peer, 'hostname': 'host-' + peer[0]}, 'enabled': enabled, 'state': state}
 
 
+class CallTests(unittest.TestCase):
+    def test_a_caller_that_is_called_off_stops_waiting_for_the_answer(self):
+        """The dashboard server stops within seconds although a linked device is silent."""
+        class CalledOff(Exception):
+            pass
+        loop, cancelled = asyncio.new_event_loop(), threading.Event()
+        thread = threading.Thread(target=loop.run_forever, daemon=True)
+        thread.start()
+
+        async def silent(*_):
+            try:
+                await asyncio.sleep(60)
+            finally:
+                cancelled.set()
+
+        def called_off():
+            raise CalledOff
+        try:
+            began = time.monotonic()
+            with patch.object(live_link, '_loop', loop), patch.object(live_link, 'request', silent), \
+                    self.assertRaises(CalledOff):
+                live_link.call('device-b', 'claim', timeout=60, on_wait=called_off)
+            self.assertLess(time.monotonic() - began, slack(10))
+            self.assertTrue(cancelled.wait(slack(10)))  # nothing goes on waiting behind it
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(slack(10))
+            loop.close()
+
+
 class PlanTests(unittest.TestCase):
     def test_a_pair_both_ways_gets_a_link_in_a_room_of_its_own(self):
         found = plans([pair('p1', B)], A)
@@ -1073,7 +1112,7 @@ async def main():
             'toolCall': {'title': 'Read fixture', 'kind': 'read'},
             'options': [{'optionId': 'read-once', 'name': 'Allow once', 'kind': 'allow_once'}],
         })
-        session._question('question', {'questions': [
+        session._asked('question', 'cursor/ask_question', {'questions': [
             {'id': 'colour', 'prompt': 'Which colour?', 'options': [
                 {'id': 'blue', 'label': 'Blue'}, {'id': 'green', 'label': 'Green'},
             ]},
@@ -1377,6 +1416,151 @@ class TwoDeviceTests(unittest.TestCase):
         self.assertIn("doesn't let", request(*actions[1])['error'])
         with self._as(B):
             self.assertFalse(sync_pairs.get(P1).get('lets_peer_answer', False))
+
+    @contextlib.contextmanager
+    def _linked_here(self, me):
+        """This process as device ``me``, its live links running as the dashboard server runs them."""
+        async def links(loops, ready):
+            loops.append((asyncio.get_running_loop(), asyncio.current_task()))
+            ready.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await live_link.run(report=lambda: REPORT_B)
+
+        with self._as(me):
+            loops, ready = [], threading.Event()
+            thread = threading.Thread(target=lambda: asyncio.run(links(loops, ready)), daemon=True)
+            thread.start()
+            self.assertTrue(ready.wait(10))
+            try:
+                yield
+            finally:
+                loop, task = loops[0]
+                loop.call_soon_threadsafe(task.cancel)
+                thread.join(slack(10))
+
+    def _one_task_on_both(self) -> str:
+        from imprint import tasks
+        with self._as(A):
+            task = tasks.create('Ship it', project='shop', status='ready', acceptance=['ok'])['id']
+            shared = tasks.sync_export(list(tasks.sync_manifest()))
+        with self._as(B):
+            tasks.sync_import(shared)
+        return task
+
+    def _claim(self, me, task, name):
+        from imprint import tasks
+        with self._as(me):
+            tasks.claim(task, actor=tasks.agent(f'dispatch:{name}', client='codex'))
+
+    def test_a_claim_reaches_a_linked_device_at_once_although_sync_never_ends(self):
+        from imprint import tasks
+        from imprint.dispatch import claimcheck
+        task = self._one_task_on_both()
+        with self._as(B):
+            sync_pairs.update(P1, last_seen=time.time() - 30, last_error='The sync made no progress for 10 minutes')
+            self.assertIn('made no progress', claimcheck.hold_reason('default'))  # no link yet
+        self._start(A, 'serve', B, REPORT_B)
+        with self._linked_here(B):
+            self.assertTrue(_soon(lambda: live_link.takes_claims(A, P1)))
+            self.assertIsNone(claimcheck.hold_reason('default'))  # the link carries it whatever sync does
+            self._claim(B, task, 'ours')
+            began = time.monotonic()
+            self.assertEqual(claimcheck.confirm(task, 'default', 'dispatch:ours', time.time()), (claimcheck.HELD, None))
+            self.assertLess(time.monotonic() - began, slack(5))
+            self.assertIsNone(sync_pairs.get(P1).get('exchange_requested'))  # no sync was asked for
+        with self._as(A):  # the other device holds it now, live, and refuses its own session
+            self.assertEqual(tasks.get(task)['holder']['session'], 'dispatch:ours')
+            with self.assertRaises(PermissionError):
+                tasks.claim(task, actor=tasks.agent('dispatch:theirs', client='codex'))
+
+    def test_an_earlier_claim_on_a_linked_device_wins_before_anything_starts(self):
+        from imprint.dispatch import claimcheck
+        task = self._one_task_on_both()
+        self._claim(A, task, 'theirs')
+        time.sleep(0.02)  # the Board's clock orders by the millisecond
+        self._claim(B, task, 'ours')
+        self._start(A, 'serve', B, REPORT_B)
+        with self._linked_here(B):
+            self.assertTrue(_soon(lambda: live_link.takes_claims(A, P1)))
+            self.assertEqual(claimcheck.confirm(task, 'default', 'dispatch:ours', time.time())[0], claimcheck.LOST)
+
+    def test_a_session_at_work_there_is_not_taken_over_although_no_sync_brought_its_renewals(self):
+        from imprint import config, tasks
+        from imprint.dispatch import dispatched
+        task = self._one_task_on_both()
+        self._claim(A, task, 'theirs')
+        with self._as(A):
+            shared = tasks.sync_export(list(tasks.sync_manifest()))
+        with self._as(B):
+            tasks.sync_import(shared)
+            conn = sqlite3.connect(config.tasks_db_path('default'))
+            conn.execute('UPDATE leases SET received_at = received_at - 960')
+            conn.commit()
+            conn.close()
+            state = tasks.get(task)
+            self.assertTrue(state['stale'])
+        with self._as(A):
+            tasks.renew('dispatch:theirs')  # at work, as its server says every minute
+        self._start(A, 'serve', B, REPORT_B)
+        with self._linked_here(B):
+            sync_pairs.update(P1, last_seen=time.time() - 30, last_error='The sync made no progress for 10 minutes')
+            self.assertTrue(_soon(lambda: live_link.takes_claims(A, P1)))
+            with self.assertRaisesRegex(PermissionError, 'still at work'):
+                dispatched.still_stale(state, 'default')
+            self.assertFalse(tasks.get(task)['stale'])
+
+    def test_a_claims_answer_brings_the_blockers_made_there(self):
+        from imprint import tasks
+        from imprint.dispatch import claimcheck
+        task = self._one_task_on_both()
+        with self._as(A):
+            first = tasks.create('Do this first', project='shop', status='ready', acceptance=['ok'])['id']
+            tasks.link(task, add_blockers=[first])
+        self._start(A, 'serve', B, REPORT_B)
+        with self._linked_here(B):
+            self.assertTrue(_soon(lambda: live_link.takes_claims(A, P1)))
+            self._claim(B, task, 'ours')
+            self.assertEqual(claimcheck.confirm(task, 'default', 'dispatch:ours', time.time()), (claimcheck.HELD, None))
+            self.assertEqual(tasks.get(task)['open_blockers'], [first])
+
+    def test_a_claim_is_not_answered_once_the_pair_was_paused_meanwhile(self):
+        from types import SimpleNamespace
+        from imprint.tasks import travel
+        task = self._one_task_on_both()
+        link = SimpleNamespace(theirs={'sends': frozenset({P1}), 'receives': frozenset({P1})},
+                               plan=SimpleNamespace(fingerprint=B))
+        real = travel.store
+
+        def paused(*args, **kwargs):
+            real(*args, **kwargs)
+            sync_pairs.set_enabled(P1, False)
+        with self._as(A), patch.object(travel, 'store', paused):
+            uid = travel.uid(task)
+            with self.assertRaisesRegex(LinkError, 'no longer active'):
+                live_link._take_claim(link, {'pair': P1, 'task': uid, 'records': travel.records(uid)})
+
+    def test_a_claim_is_taken_only_for_its_own_task_and_through_a_pair_both_devices_have_on(self):
+        from imprint import tasks
+        from imprint.tasks import travel
+        task = self._one_task_on_both()
+        with self._as(B):
+            uid, other = travel.uid(task), tasks.create('Another', project='shop')['id']
+            mine, strange = travel.records(uid), travel.records(travel.uid(other))
+        self._start(A, 'serve', B, REPORT_B)
+        with self._linked_here(B):
+            self.assertTrue(_soon(lambda: live_link.takes_claims(A, P1)))
+            for body in ({'pair': P1, 'task': uid, 'records': strange}, {'pair': P1, 'task': uid, 'records': 'x'},
+                         {'pair': P1, 'task': None, 'records': mine}, {'pair': 'nope', 'task': uid, 'records': mine},
+                         {'pair': P1, 'task': uid, 'records': [{'type': 'setting', 'key': 'autonomy', 'value': 'off',
+                                                                'updated_at': time.time()}]}):
+                with self.subTest(body=str(body)[:60]), self.assertRaises(live_link.Refused):
+                    live_link.call(A, 'claim', body)
+            with self._as(A):  # paused there: refused although this device has not heard of it yet
+                sync_pairs.set_enabled(P1, False)
+            with self.assertRaises(live_link.LinkError):
+                live_link.call(A, 'claim', {'pair': P1, 'task': uid, 'records': mine})
+        with self._as(A):
+            self.assertNotIn(other, [t['id'] for t in tasks.listing()])
 
     def test_the_watching_device_gets_a_report_every_3_seconds_and_answers_until_the_pairs_are_paused(self):
         self._start(A, 'serve', B, REPORT_B)

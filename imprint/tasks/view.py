@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
+from functools import cached_property
 
+from .. import config, page_reading
+from ..sqlite_rows import fetch
 from . import actors
 from .state import _short
-from .store import PRIORITIES, STATUSES, _events, _reading, _state, _states, _uid, _workspace
+from .store import PRIORITIES, STATUSES, _events, _reading, _state, _states, _uid, _workspace, task_ref
 from .validation import _priority, project_filter, status_ref
 
 
@@ -24,6 +28,10 @@ def _archived(state: dict, now: float) -> bool:
     if ended is None or now - ended <= ARCHIVE_DAYS * 86400:
         return False
     if state['status'] == 'done':
+        # A Feature with finished Tasks can still be waiting for publication.
+        if any(entry.get('mode') == 'branch' and entry.get('branch') and entry.get('landing') != 'landed'
+               for entry in (state.get('branches') or {}).values()):
+            return False
         since = max(ended, state.get('_landing_at', 0))
         if any(q.get('landing') and q['at'] > since for q in state.get('questions', ())):
             return False  # keep the landing Question and its resumption available past the archive date
@@ -35,14 +43,25 @@ def _minutes(key: str) -> float:
     return float(resolve(key)[0]) * 60
 
 
-def _leases(conn: sqlite3.Connection | None) -> dict:
-    if conn is None:
+def _leases(conn: sqlite3.Connection | None, states: list[dict]) -> dict:
+    """The leases of the claims ``states`` hold, by claim. The store keeps
+    every lease there ever was, thousands of them for a few Tasks at work."""
+    claims = [state['holder']['claim'] for state in states if state.get('holder')]
+    if conn is None or not claims:
         return {}
-    return {row['claim']: dict(row) for row in conn.execute('SELECT * FROM leases')}
+    found = fetch(conn, 'SELECT * FROM leases WHERE claim IN (SELECT value FROM json_each(?))', (json.dumps(claims),))
+    return {lease['claim']: lease for lease in found}
 
 
 def _view(conn: sqlite3.Connection | None) -> '_View':
-    return _View(_states(conn), _leases(conn))
+    """The Board as ``conn`` reads it, or as the page reading it is in
+    already read it: a page sees every Task as it stood at one moment. Its
+    rows may share their lists, so none is changed in place."""
+    def read() -> _View:
+        states = _states(conn)
+        return _View(states, _leases(conn, states))
+    board = getattr(conn, 'board', None)
+    return read() if board is None else page_reading.once(('board', board), read)
 
 
 STARTED = ('in_progress', 'review', 'done')
@@ -56,6 +75,14 @@ def _follow(feature: dict, tasks: list[dict]) -> None:
     if feature['status'] == 'cancelled':
         return
     live = [t for t in tasks if t['status'] != 'cancelled']
+    # Derive reopening from membership, including a link, a project change
+    # or a child synced after a peer published. Work creates the ref lazily.
+    for project, entry in (feature.get('branches') or {}).items():
+        proof = entry.get('verification') or {}
+        if (entry.get('landing') == 'landed' and proof.get('landed')
+                and any(t['project'] == project and t['id'] not in entry.get('published', {}) for t in live)):
+            reopened = dict(entry, landing='open', branch=None, verification={}, reopened_from=proof['landed'])
+            feature['branches'] = {**feature['branches'], project: reopened}
     statuses = {t['status'] for t in live}
     if live and statuses == {'done'}:
         status = 'done'
@@ -78,6 +105,12 @@ class _View:
 
     def __init__(self, states: list[dict], leases: dict | None = None):
         self.by_uid = {state['uid']: state for state in states}
+        self.by_id = {state['id']: state for state in states}
+        self.blocked_by: dict[str, list[str]] = {}
+        for state in states:
+            for blocker in dict.fromkeys(state['blockers']):
+                self.blocked_by.setdefault(blocker, []).append(state['id'])
+        self.histories: dict[str, list[dict]] = {}
         self.leases = leases or {}
         self.now = time.time()
         self.device = actors._device()
@@ -152,12 +185,29 @@ class _View:
         state = self.by_uid.get(uid) if uid else None
         return state['id'] if state else None
 
+    @cached_property
+    def branch_warnings(self) -> dict[str, list[dict]]:
+        from .feature_trials import warnings
+        return warnings(self)
+
     def public(self, state: dict) -> dict:
-        shown = {key: value for key, value in state.items() if key not in ('uid', 'appended', '_landing_at')}
+        shown = {key: value for key, value in state.items() if key not in ('uid', 'appended', '_landing_at', '_trials')}
         shown['description'] = '\n\n'.join(part for part in [state['description'], *state['appended']] if part)
         shown['platform'] = state.get('platform')  # a projection stored by an earlier release has none (ADR 0438)
         shown['feature'] = self.id(state['feature'])
         shown['feature_title'] = self.by_uid[state['feature']]['title'] if shown['feature'] else None
+        if shown['feature']:
+            # Keep each Task and its repository's Feature state in the same Board snapshot.
+            parent = self.by_uid[state['feature']]
+            entry = (parent.get('branches') or {}).get(state['project'])
+            past = (entry or {}).get('published', {}).get(state['id'])
+            if past:
+                shown['feature_branch'] = dict(branch=past['branch'], base=past['base'], mode='branch',
+                                               landing='landed', cancelled=False)
+            elif entry and entry.get('branch'):
+                current = dict(entry, cancelled=parent['status'] == 'cancelled')
+                current.pop('published', None)
+                shown['feature_branch'] = current
         shown['blockers'] = [i for i in map(self.id, state['blockers']) if i]
         shown['open_blockers'] = [self.id(uid) for uid in state['blockers']
                                   if uid in self.by_uid and self.by_uid[uid]['status'] != 'done']
@@ -169,10 +219,24 @@ class _View:
             shown['ready_at'] = mark['at']
         # Whether the person lets the Dispatcher work it, on a Feature only (ADR 0258).
         shown.pop('dispatch', None)
+        shown.pop('branches', None)
         if feature:
             shown['dispatch'] = state.get('dispatch') is True
+            # Feature branch state per project (branch, base, mode, pause, landing).
+            branches = state.get('branches') or {}
+            if isinstance(branches, dict) and branches:
+                shown['branches'] = {
+                    project: {key: value for key, value in entry.items()
+                              if key in ('branch', 'base', 'mode', 'paused', 'landing', 'verification', 'reopened_from')}
+                    for project, entry in branches.items() if isinstance(entry, dict) and entry
+                }
+        if feature or shown['feature']:
+            warnings = self.branch_warnings.get(state['uid'] if feature else state['feature'], ())
+            relevant = [row for row in warnings if feature or row['project'] == state['project']]
+            if relevant:
+                shown['branch_warnings'] = relevant
         shown['tasks'] = sorted(s['id'] for s in children)
-        shown['blocking'] = sorted(s['id'] for s in self.by_uid.values() if state['uid'] in s['blockers'])
+        shown['blocking'] = sorted(self.blocked_by.get(state['uid'], []))
         live = [s for s in children if s['status'] != 'cancelled']
         shown['progress'] = {'done': sum(1 for s in live if s['status'] == 'done'),
                              'working': sum(1 for s in live if s['status'] in ('in_progress', 'review')),
@@ -192,6 +256,8 @@ class _View:
 
 def get(task: str, workspace: str | None = None) -> dict:
     with _reading(workspace) as conn:
+        if page_reading.current() is not None and (state := _view(conn).by_id.get(task_ref(task))):
+            return _view(conn).public(state)  # a former id, or none, is looked up in the store below
         uid = _uid(conn, task)
         view = _view(conn)
     return view.public(view.by_uid[uid])
@@ -318,4 +384,10 @@ def board(*, project: str | None = None, workspace: str | None = None, **filters
 def history(task: str, workspace: str | None = None) -> list[dict]:
     """A Task's events, oldest first."""
     with _reading(workspace) as conn:
-        return _events(conn, _uid(conn, task))
+        uid = _uid(conn, task)
+        if page_reading.current() is None:
+            return _events(conn, uid)
+        histories = _view(conn).histories  # read again after a change, with the Board
+        if uid not in histories:
+            histories[uid] = _events(conn, uid)
+        return histories[uid]

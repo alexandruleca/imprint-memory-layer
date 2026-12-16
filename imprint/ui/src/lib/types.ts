@@ -233,6 +233,8 @@ export interface ConfigChoice {
   detail: string;
   /** Why this device cannot use the value; empty when it can. */
   unavailable: string;
+  /** It is being made ready, such as a model that downloads: `unavailable` says how far it is. */
+  working?: boolean;
 }
 
 export interface ChatSession {
@@ -389,6 +391,22 @@ export interface QueueResponse {
   queued: QueueJob[];
   recent: QueueJob[];
   background?: BackgroundTagging;
+  /** Clients whose conversations keep failing to be learned after their turns. */
+  learning?: LearningProblem[];
+}
+
+export interface LearningProblem {
+  client: string;
+  /** The client as people know it; empty when the transcript's place does not tell. */
+  name: string;
+  step: "conversation" | "extraction" | "summary";
+  /** Where they belong: learning them again runs there. */
+  workspace: string;
+  conversations: number;
+  runs: number;
+  since: number;
+  last: number;
+  error: string;
 }
 
 // ── Graph (Obsidian-style) ─────────────────────────────────────

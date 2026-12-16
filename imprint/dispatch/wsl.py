@@ -38,14 +38,16 @@ def _options() -> dict:
     return options
 
 
-def call(distro: str, argv: list[str], timeout: float = TIMEOUT, cwd: str | None = None) -> tuple[int, str, str]:
-    """An argv inside ``distro``, in its Linux folder ``cwd`` when given:
-    (exit code, standard output, standard error); RuntimeError when
-    ``wsl.exe`` itself cannot run it."""
+def call(distro: str, argv: list[str], timeout: float = TIMEOUT, cwd: str | None = None, given: bytes = b'') -> tuple[int, str, str]:
+    """An argv inside ``distro``, in its Linux folder ``cwd`` when given, with
+    ``given`` on its standard input: (exit code, standard output, standard
+    error); RuntimeError when ``wsl.exe`` itself cannot run it."""
     where = ['--cd', cwd] if cwd else []
     try:
         done = subprocess.run(['wsl.exe', '-d', distro, *where, '--exec', *argv], capture_output=True, timeout=timeout,
-                              check=False, stdin=subprocess.DEVNULL, **_options())
+                              check=False, input=given, **_options())
+    except subprocess.TimeoutExpired:  # whose text would hold the whole command
+        raise RuntimeError(f'wsl.exe did not answer within {timeout:g} seconds in {distro}') from None
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError(f'wsl.exe could not run in {distro}: {error}') from None
     return done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace')
@@ -98,9 +100,10 @@ def find(distro: str, name: str, folders: tuple[str, ...] = ()) -> str | None:
     """A command in ``distro``: on the login shell's PATH, else in the first
     of ``folders`` under its home (a folder may hold a ``*``) that has it."""
     look = ' '.join(f'"$HOME"/{folder}/{shlex.quote(name)}' for folder in folders)
-    script = f'command -v {shlex.quote(name)}'
+    # A Windows program that WSL puts on PATH is none of the distribution's.
+    script = f'found=$(command -v {shlex.quote(name)}); case $found in /mnt/[a-z]/*) ;; /*) printf "%s\\n" "$found"; exit ;; esac'
     if look:
-        script += f' || for f in {look}; do if [ -f "$f" ] && [ -x "$f" ]; then printf "%s\\n" "$f"; break; fi; done'
+        script += f'; for f in {look}; do if [ -f "$f" ] && [ -x "$f" ]; then printf "%s\\n" "$f"; break; fi; done'
     try:
         found = run(distro, ['sh', '-lc', script]).strip().splitlines()
     except RuntimeError:

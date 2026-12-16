@@ -618,6 +618,9 @@ export function usePresentation({ artifact, shown, link, workspace, frame, comme
     dropDraft: () => setDraft(null),
     remove: (id: string) => { session.current?.removeAnnotation(id); setAnnotations((list) => list.filter((item) => item.id !== id)); },
     clear: () => { annotations.forEach((item) => session.current?.removeAnnotation(item.id)); setAnnotations([]); },
+    presentSlide: phase === "live" ? (id: string, title: string) => {
+      if (session.current?.showSlide(id, title)) setChapter(title);
+    } : undefined,
     startChapter: (title: string) => {
       const clean = title.trim().slice(0, CHAPTER_CHARS);
       if (!clean) return;

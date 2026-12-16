@@ -15,8 +15,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from emulation import slack
-from imprint import tasks
-from imprint.dispatch import clients, dispatched, landing_session, loop, runners, status, store
+from imprint import sandbox, tasks
+from imprint.dispatch import clients, dispatched, landing_session, loop, runners, status, store, wsl
 
 from test_dispatch_run import DispatchCase, REPO, executable
 
@@ -129,28 +129,51 @@ class DetectionTests(ClientsCase):
 
     def test_clients_without_a_safe_unattended_mode_show_but_never_start(self):
         real_which = clients.shutil.which
-        with patch.object(clients.shutil, 'which', side_effect=lambda n: '/usr/bin/opencode' if n == 'opencode' else real_which(n)):
+        with patch.object(clients.shutil, 'which', side_effect=lambda n: '/usr/bin/cline' if n == 'cline' else real_which(n)):
             found = {c['client']: c for c in clients.detected(refresh=True)}
-        self.assertFalse(found['opencode']['available'])
-        self.assertIn('no safe unattended mode', found['opencode']['reason'])
-        self.assertNotIn('cline', found)  # not installed: not listed
-        self.assertNotIn('opencode', clients.allowed())
+        self.assertFalse(found['cline']['available'])
+        self.assertIn('no safe unattended mode', found['cline']['reason'])
+        self.assertNotIn('openclaw', found)  # not installed: not listed
+        self.assertNotIn('cline', clients.allowed())
 
-    def test_a_client_without_a_safe_mode_is_found_in_its_installers_folder_off_path(self):
+    def test_a_client_is_found_in_its_installers_folder_off_path(self):
         """OpenCode's installer adds ~/.opencode/bin to PATH in shell startup files only."""
-        name = 'opencode.exe' if sys.platform == 'win32' else 'opencode'
-        target = self.home / '.opencode' / 'bin' / name
-        target.parent.mkdir(parents=True)
-        target.write_text('#!/bin/sh\n')
-        target.chmod(0o755)
+        end = '.exe' if sys.platform == 'win32' else ''
+        targets = [self.home / '.opencode' / 'bin' / f'opencode{end}', self.home / '.bun' / 'bin' / f'cline{end}']
+        for target in targets:
+            target.parent.mkdir(parents=True)
+            target.write_text('#!/bin/sh\n')
+            target.chmod(0o755)
         real_which = clients.shutil.which
         with patch.object(clients.shutil, 'which', side_effect=lambda n, path=None: real_which(n, path=path)
                           if path else None), \
-             patch.object(clients.Path, 'home', return_value=self.home):
+             patch.object(clients.Path, 'home', return_value=self.home), \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_OPENCODE_COMMAND': ''}):
             found = {c['client']: c for c in clients.detected(refresh=True)}
-        self.assertEqual(Path(found['opencode']['binary']).resolve(), target.resolve())
-        self.assertIsNone(found['opencode']['where'])
-        self.assertFalse(found['opencode']['available'])
+            self.assertEqual(Path(runners.find(runners.OPENCODE)).resolve(), targets[0].resolve())
+        self.assertEqual(Path(found['cline']['binary']).resolve(), targets[1].resolve())
+        self.assertIsNone(found['cline']['where'])
+        self.assertFalse(found['cline']['available'])
+
+    def test_opencode_is_connected_through_either_layout_of_its_settings(self):
+        path = self.home / 'oc' / 'opencode.json'
+        path.parent.mkdir()
+        with patch.dict(os.environ, {'OPENCODE_CONFIG_DIR': str(path.parent)}):
+            self.assertFalse(clients.connected(runners.OPENCODE))
+            for text, has in (('{"mcp": {"imprint": {}}}', True), ('{"mcp": {"servers": {"imprint": {}}}}', True),
+                              ('{"mcp": {"servers": {"mail": {}}}}', False), ('{}', False), ('[]', False), ('{"mcp": ', False)):
+                path.write_text(text)
+                self.assertEqual(clients.connected(runners.OPENCODE), has, text)
+                with patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'read', return_value=text) as read:
+                    self.assertEqual(clients.connected(runners.OPENCODE, 'Ubuntu'), has, text)
+                    read.assert_called_once_with('Ubuntu', '/home/me/.config/opencode/opencode.json')
+
+    def test_opencode_shows_why_it_cannot_run_where_there_is_no_sandbox(self):
+        for platform, said in (('win32', 'inside WSL'), ('darwin', 'macOS')):
+            with patch.object(sandbox.sys, 'platform', platform):
+                found = clients.detect(runners.OPENCODE)
+            self.assertFalse(found['available'])
+            self.assertIn(said, found['reason'])
 
     def test_unticked_clients_are_not_allowed_and_the_default_follows(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_EXCLUDED_CLIENTS': 'claude-code'}):
@@ -629,8 +652,8 @@ class CursorCase(ClientsCase):
 
 
 class CursorDetectionTests(CursorCase):
-    def test_cursor_cli_comes_after_claude_code_and_codex(self):
-        self.assertEqual(list(runners.RUNNERS), ['claude-code', 'codex', 'cursor'])
+    def test_the_clients_come_in_the_order_they_were_added(self):
+        self.assertEqual(list(runners.RUNNERS), ['claude-code', 'codex', 'cursor', 'opencode', 'grok'])
         found = self.cursor_found()
         self.assertTrue(found['available'], found)
         self.assertEqual(found['label'], 'Cursor CLI')

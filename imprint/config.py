@@ -24,6 +24,7 @@ def get_data_dir() -> Path:
 # ── Schema-driven resolution ────────────────────────────────────
 # All settings now go through config_schema.resolve() which checks:
 #   env var > data/config.json > hardcoded default
+from . import page_reading
 from .config_schema import resolve as _resolve
 from . import model_profiles as _profiles
 from . import mlx_runtime
@@ -143,6 +144,7 @@ def share_token() -> str:
 CPU_THREADS = _get("model.threads") or max(1, (os.cpu_count() or 2) // 2)
 GPU_DEVICE = _get("model.gpu_device")
 BATCH_SIZE = _get("model.batch_size")  # 0 = auto
+MODEL_IDLE_SECONDS = _get("model.idle_seconds")  # 0 = keep the embedding model loaded
 
 # ── Workspaces ─────────────────────────────────────────────────
 WORKSPACE_NAME_RE = re.compile(r'^[a-z0-9][a-z0-9-]*$')
@@ -156,7 +158,7 @@ def _read_workspace_config() -> dict:
     wf = _workspace_file()
     if wf.exists():
         try:
-            return json.loads(wf.read_text())
+            return json.loads(wf.read_text(encoding='utf-8'))
         except (json.JSONDecodeError, OSError):
             pass
     return {"active": "default", "known": ["default"]}
@@ -181,6 +183,7 @@ def _write_workspace_config(cfg: dict) -> None:
         except OSError:
             pass
         raise
+    page_reading.forget("workspaces")
 
 
 def validate_workspace_name(name: str) -> str | None:
@@ -201,11 +204,11 @@ def get_active_workspace() -> str:
         if error or pinned not in get_known_workspaces():
             raise ValueError(f"Invalid or unknown pinned workspace: {pinned}")
         return pinned
-    return _read_workspace_config().get("active", "default")
+    return page_reading.once("workspaces", _read_workspace_config).get("active", "default")
 
 
 def get_known_workspaces() -> list[str]:
-    return _read_workspace_config().get("known", ["default"])
+    return list(page_reading.once("workspaces", _read_workspace_config).get("known", ["default"]))
 
 
 def switch_workspace(name: str) -> None:

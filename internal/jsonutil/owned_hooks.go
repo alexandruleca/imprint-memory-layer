@@ -17,8 +17,27 @@ func IsImprintCommand(command string) bool {
 	return false
 }
 
+// IsImprintHook reports whether a hook handler is Imprint's: one of its
+// commands, or a call of its own server (Codex on Windows, ADR 0475).
+func IsImprintHook(handler map[string]any) bool {
+	command, _ := handler["command"].(string)
+	input, _ := handler["input"].(map[string]any)
+	return IsImprintCommand(command) ||
+		handler["type"] == "mcp_tool" && handler["server"] == "imprint" && input["action"] == "hook"
+}
+
 // SetOwnedHookWithMatcher retains unrelated handlers even on the same matcher.
 func SetOwnedHookWithMatcher(path, event, matcher, command string, timeout int, asynchronous bool) error {
+	hook := map[string]any{"type": "command", "command": command}
+	if asynchronous {
+		hook["async"] = true
+	}
+	return SetOwnedHook(path, event, matcher, hook, timeout)
+}
+
+// SetOwnedHook puts Imprint's handler for one event and matcher in place of
+// the one it wrote before.
+func SetOwnedHook(path, event, matcher string, hook map[string]any, timeout int) error {
 	data, err := ReadJSON(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -32,13 +51,10 @@ func SetOwnedHookWithMatcher(path, event, matcher, command string, timeout int, 
 		data["hooks"] = hooks
 	}
 	groups, _ := hooks[event].([]any)
-	hook := map[string]any{"type": "command", "command": command}
 	if timeout > 0 {
 		hook["timeout"] = timeout
 	}
-	if asynchronous {
-		hook["async"] = true
-	}
+	command, _ := hook["command"].(string)
 	inserted := false
 	for _, value := range groups {
 		group, ok := value.(map[string]any)
@@ -50,7 +66,7 @@ func SetOwnedHookWithMatcher(path, event, matcher, command string, timeout int, 
 		for _, value := range previous {
 			current, ok := value.(map[string]any)
 			cmd, _ := current["command"].(string)
-			if !ok || !IsImprintCommand(cmd) && cmd != command {
+			if !ok || !IsImprintHook(current) && (cmd == "" || cmd != command) {
 				keep = append(keep, value)
 			}
 		}
@@ -112,8 +128,8 @@ func SetOwnedCursorHook(path, event, matcher, command string, timeout int) error
 }
 
 // RemoveOwnedCursorHooks drops Imprint's entries for one event, keeping other
-// handlers; it reports how many it removed.
-func RemoveOwnedCursorHooks(path, event string) (int, error) {
+// handlers and Imprint's own current command; it reports how many it removed.
+func RemoveOwnedCursorHooks(path, event, current string) (int, error) {
 	data, err := ReadJSON(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -130,7 +146,7 @@ func RemoveOwnedCursorHooks(path, event string) (int, error) {
 	for _, value := range entries {
 		entry, ok := value.(map[string]any)
 		cmd, _ := entry["command"].(string)
-		if !ok || !IsImprintCommand(cmd) {
+		if !ok || !IsImprintCommand(cmd) || cmd == current {
 			keep = append(keep, value)
 		}
 	}

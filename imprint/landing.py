@@ -21,7 +21,7 @@ from functools import lru_cache
 
 from . import config, tasks
 from .wsl_paths import linux_to_windows
-from .dispatch import deploy, folders, guards, git, pr_landing, prs, store
+from .dispatch import deploy, feature_work, folders, guards, git, pr_landing, prs, store
 from .tasks import actors
 from .tasks.store import _reading, _writing
 
@@ -31,6 +31,9 @@ TTL_SEC = 180
 ESCALATE_AFTER = 24 * 3600
 
 LANDED = 'landed'
+ON_FEATURE = 'on_feature_branch'
+CANCELLED_FEATURE = 'cancelled_feature'
+_FEATURE_HOLDS = (ON_FEATURE, CANCELLED_FEATURE)
 WAITING_DEPLOY = 'waiting_for_deploy'
 WAITING_MERGE = 'waiting_for_your_merge'
 CONFLICTS = 'conflicts_with_the_base'
@@ -42,6 +45,8 @@ NO_FOLDER = 'no_folder_or_remote'
 UNKNOWN = 'unknown_here'
 
 REASON_LABELS = {
+    ON_FEATURE: 'on the Feature branch',
+    CANCELLED_FEATURE: 'Feature cancelled',
     WAITING_DEPLOY: 'waiting for Land',
     WAITING_MERGE: 'waiting for your merge',
     CONFLICTS: 'conflicts with the base',
@@ -127,6 +132,8 @@ def shown(answer: dict | None) -> str:
         return ''
     if answer.get('landed'):
         return LANDED
+    if answer.get('reason') == ON_FEATURE:
+        return label(ON_FEATURE)
     return f"not landed: {label(answer.get('reason'))}"
 
 
@@ -142,7 +149,7 @@ def _answer(*, landed: bool, reason: str | None = None, action: str | None = Non
         'links': list(links or []) if not landed else [],
         'since': since,
         'age': age,
-        'escalated': (not landed) and age >= ESCALATE_AFTER,
+        'escalated': not landed and reason not in _FEATURE_HOLDS and age >= ESCALATE_AFTER,
         'unknown': bool(unknown),
         'device': device or actors._device() or tasks.device_name(),  # noqa: SLF001
         'computed_at': now,
@@ -545,6 +552,23 @@ def _as_guard(listing: dict | None, into: str, remote: str | None) -> bool:
     return ref is not None and ref == git.upstream_ref(listing, into)
 
 
+def _on_feature(state: dict) -> dict:
+    entry = state['feature_branch']
+    if entry.get('cancelled') and entry.get('landing') != 'landed':
+        return _answer(landed=False, reason=CANCELLED_FEATURE, since=_since(state),
+                       action=f"The Feature was cancelled. No automatic landing from {entry['branch']}.")
+    return _answer(landed=entry.get('landing') == 'landed', reason=ON_FEATURE, since=_since(state),
+                   action=f"On {entry['branch']} until the Feature lands on {entry['base']}.")
+
+
+def _merged_task(state: dict) -> bool:
+    """Land's note for exactly this revision travels even to a device without the repository."""
+    work = (state.get('last_checkpoint') or {}).get('commit')
+    reviewed = (state.get('landing_commit') or {}).get('reviewed')
+    return bool(work and reviewed and len(work) >= 7 and reviewed.startswith(work)
+                and (feature_work.destination(state) or (state.get('feature_branch') or {}).get('cancelled')))
+
+
 def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
     since = _since(state)
     if state.get('kind') == 'feature':
@@ -588,7 +612,9 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
     where['target'] = _target(path, into)
     if not commit and not state.get('landing_commit') and branch == into:
         return _answer(landed=True, since=since)  # work on the base itself, named by no commit: nothing to land
-    remote = guards._once(memo, ('remote', path, into), lambda: guards.remote_of(folder, into))  # noqa: SLF001
+    remote = guards._once(memo, ('remote', path, into),  # noqa: SLF001
+                          lambda: feature_work.upstream(folder, into, workspace) if guards.is_feature_branch(into)
+                          else guards.remote_of(folder, into))
     where['as_guard'] = _as_guard(listing, into, remote)
     if not remote and not guards.is_task_branch(into):
         # No upstream to land into on this device.
@@ -624,6 +650,10 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
     if guards.recorded_landing(path, state, commit, tip) or (
             work and guards.landing(path, state, work, tip, branch=branch, remote_url=url or None,
                                     once=once, made=made) is not None):
+        if guards.is_feature_branch(into):
+            if (feature_work.destination(state) or {}).get('branch') != into:
+                return _answer(landed=False, reason=UNKNOWN, since=since, unknown=True)
+            return _on_feature(state)
         return _answer(landed=True, since=since)
 
     note = _refusal_note(state)
@@ -696,8 +726,10 @@ def _inputs(state: dict) -> str:
     """What a Done Task's answer rests on besides git: its work and any
     recorded landing. A landed answer for the same inputs stays landed."""
     last = state.get('last_checkpoint') or {}
-    return json.dumps([last.get('commit'), last.get('branch'), state.get('landing_commit')],
-                      sort_keys=True, default=str)
+    inputs = [last.get('commit'), last.get('branch'), state.get('landing_commit')]
+    if state.get('feature_branch'):
+        inputs.append(state['feature_branch'])
+    return json.dumps(inputs, sort_keys=True, default=str)
 
 
 def _stored(workspace: str) -> dict[str, dict]:
@@ -851,6 +883,9 @@ def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
     started = time.time()
     done = [s for s in tasks.listing(status='done', workspace=active) if s.get('kind') != 'feature']
     done_ids = {s['id'] for s in done}
+    # A Task may stay Done while Land publishes it and while the whole Feature lands.
+    # Both changes must reach warm Board reads without waiting for a Git refresh.
+    shared = {s['id']: _inputs(s) for s in done if s.get('feature_branch')}
     deploy_on = 'land' in store.roles(active) and not store.pr_only(active)
     with _lock:
         held = _cache.get(active)
@@ -858,7 +893,7 @@ def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
     # has not flipped (a new review pass or role change must not wait for TTL).
     if (held and fresh_ok and started - held['at'] < TTL_SEC
             and held.get('deploy_on') == deploy_on
-            and done_ids <= set(held['by_id'])):
+            and held.get('shared', {}) == shared and done_ids <= set(held['by_id'])):
         return {task_id: held['by_id'][task_id] for task_id in done_ids}
     previous = dict(held['by_id']) if held else {}
     before = dict(held.get('inputs') or {}) if held else {}
@@ -873,7 +908,12 @@ def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
     later: list[str] = []
     for state in done:
         task_id, key = state['id'], _inputs(state)
+        if _merged_task(state):
+            by_id[task_id], inputs[task_id] = _on_feature(state), key
+            continue
         known, kept = previous.get(task_id), stored.get(task_id)
+        if task_id in shared and before.get(task_id) != key:
+            known = None
         landed_known = reuse and bool(known) and bool(known.get('landed')) and before.get(task_id) == key
         landed_kept = reuse and bool(kept) and kept.get('landed') is True and kept.get('inputs') == key
         if budget is not None:
@@ -928,7 +968,8 @@ def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
                 by_id[task_id] = current['by_id'][task_id]
                 inputs[task_id] = (current.get('inputs') or {}).get(task_id)
                 later.remove(task_id)
-        _cache[active] = {'at': time.time(), 'by_id': by_id, 'deploy_on': deploy_on, 'inputs': inputs}
+        _cache[active] = {'at': time.time(), 'by_id': by_id, 'deploy_on': deploy_on, 'inputs': inputs,
+                          'shared': shared}
     if later:
         _refresh_later(active)
     return by_id
@@ -1024,7 +1065,7 @@ def _served(answer: dict) -> dict:
     since = out.get('since')
     age = max(0.0, time.time() - since) if since else 0.0
     out['age'] = age
-    out['escalated'] = (not out.get('landed')) and age >= ESCALATE_AFTER
+    out['escalated'] = not out.get('landed') and out.get('reason') not in _FEATURE_HOLDS and age >= ESCALATE_AFTER
     return out
 
 
@@ -1084,7 +1125,8 @@ def waits(answer: dict | None) -> bool:
     folder of the project here and no paired device's answer, or a read's time
     ran out) says nothing about the work, so it neither pauses Work nor lists
     the Task as waiting (T-99bj7)."""
-    return bool(answer) and not answer.get('landed') and not answer.get('unknown')
+    return (bool(answer) and not answer.get('landed') and not answer.get('unknown')
+            and answer.get('reason') not in _FEATURE_HOLDS)
 
 
 def rows(workspace: str, *, memo: dict | None = None) -> list[dict]:
@@ -1132,14 +1174,19 @@ def unlanded_counts(workspace: str | None = None) -> dict[str, dict]:
     active = workspace or config.get_active_workspace()
     by_id = refresh(active)
     found: dict[str, dict] = {}
-    for state in tasks.listing(status='done', workspace=active):
-        if state.get('kind') == 'feature':
-            continue
+    done = tasks.listing(status='done', workspace=active)
+    finished = {s['id'] for s in done if s.get('kind') == 'feature'}
+    counted = set()
+    for state in done:
         answer = by_id.get(state['id'])
-        if not waits(answer):
-            continue
-        answer = _served(answer)
         project = state.get('project') or ''
+        if (answer or {}).get('reason') == ON_FEATURE:
+            key = state['feature'], project
+            if state['feature'] not in finished or key in counted:
+                continue  # open Features still need Work to finish their remaining Tasks
+            counted.add(key)
+        elif not waits(answer):
+            continue
         since = answer.get('since') or _since(state) or 0.0
         held = found.get(project)
         if held is None:

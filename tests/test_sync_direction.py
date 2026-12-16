@@ -287,7 +287,8 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
                 MODEL_FILE=model_profiles.EMBEDDING_FILE):
             gguf = config.embedding_identity()
             self.assertEqual(config.sibling_identity(), mlx)
-            with patch('imprint.embeddings.embed_documents_batch', return_value=[local]) as embed:
+            with patch('imprint.embeddings.embed_documents_batch', return_value=[local]) as embed, \
+                    patch('imprint.embeddings.default_batch_size', return_value=8):
                 self.assertEqual(self.import_buffer('\n'.join(sent))['memories']['inserted'], 1)
                 embed.assert_not_called()
                 self.assertTrue(upkeep._provisional_run('default', {}, upkeep.Pass()))

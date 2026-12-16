@@ -217,6 +217,21 @@ sequenceDiagram
 
 **Bring your own server**: set `IMPRINT_QDRANT_NO_SPAWN=1` and point `IMPRINT_QDRANT_HOST` at a separately managed Qdrant. For local Docker, publish `docker run -p 127.0.0.1:6333:6333 qdrant/qdrant`. Remote server isolation, authentication and TLS are the operator's responsibility; changing the client host does not secure that server. If it requires an API key, put the key in `data/qdrant.key` or `IMPRINT_QDRANT_API_KEY`.
 
+## Pages that answer while the server is busy
+
+The dashboard server computes while it serves pages: it learns, syncs and runs Dispatcher passes in threads that share Python's one lock.
+`sqlite3` waits for that lock again for every row it fetches, up to 95 ms a row on Windows.
+A report that a page asks for again and again therefore follows three rules ([ADR 0445](adr/0445-dashboard-pages-read-their-stores-in-one-go-and-once.md)):
+
+- Fetch a result with `sqlite_rows.fetch`, not row by row.
+- Read inside `page_reading()`, where a store keeps its connection and the Board, a Task's history and the settings are read once.
+- Answer through `shared_reads.shared`, so requests for the same report that arrive together are computed once.
+
+A paired sync runs in the same server and follows the first rule: each list it compares (sources, kept deletions, facts and the datasets outside the vector store) is one fetch, and packing and comparing the lists runs in a thread, off the event loop.
+
+Measure such a page on Windows beside a thread that never waits.
+Alone, or on Linux, a slow one looks fast.
+
 ## Concurrency: Command Queue
 
 Heavy commands — those that index or rewrite memories, such as ingest, refresh, learn, retag, scrub, ingest-url, refresh-urls, move, purge and sync import — run one at a time per data directory, whichever side starts them, because two of them can exhaust RAM or VRAM ([ADR 0064](adr/0064-single-slot-command-queue-and-shared-lock.md)).

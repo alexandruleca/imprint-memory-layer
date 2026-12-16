@@ -51,7 +51,7 @@ export class PresentSession {
   private ended = false;
   private annotations = new Map<string, Annotation>();
   private comments = new Map<string, ShownComment>();
-  private chapter: { title: string; t: number } | null = null;
+  private chapter: { title: string; slide?: string; t: number } | null = null;
   private where: { heading: string; t: number } | null = null;
   /** The person's place and pointer on the page shown, for each key batch. */
   private place: { spot: PresenceSpot; t: number } | null = null;
@@ -122,8 +122,15 @@ export class PresentSession {
     if (removed.page === this.page) this.queue({ k: "annotation", id, op: "remove", t: this.now() });
   }
 
-  startChapter(title: string) {
-    this.chapter = { title, t: this.now() };
+  /** The current Chapter travels in key batches too, including for late visitors. */
+  showSlide(id: string, title: string) {
+    if (this.chapter?.slide === id) return false;
+    this.startChapter(title, id);
+    return true;
+  }
+
+  startChapter(title: string, slide = this.chapter?.slide) {
+    this.chapter = { title, ...(slide ? { slide } : {}), t: this.now() };
     this.queue({ k: "chapter", ...this.chapter });
   }
 

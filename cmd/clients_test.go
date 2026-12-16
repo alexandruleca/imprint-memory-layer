@@ -38,20 +38,23 @@ func TestClientTargetsResolveNamesAliasesAndAll(t *testing.T) {
 }
 
 func TestWSLTargetsAreTheClientsWithAWSLHome(t *testing.T) {
-	if got := wslTargets(); !slices.Equal(got, []string{"claude-code", "cursor", "codex", "copilot", "cline"}) {
+	if got := wslTargets(); !slices.Equal(got, []string{"claude-code", "cursor", "codex", "copilot", "cline", "opencode", "grok"}) {
 		t.Fatalf("wsl targets %v", got)
 	}
-	if got := wslTargetChoices(); got != "claude-code, cursor, codex, copilot or cline" {
+	if got := wslTargetChoices(); got != "claude-code, cursor, codex, copilot, cline, opencode or grok" {
 		t.Fatalf("choices %q", got)
 	}
-	p := wslProfile{ClaudeHome: "/h/.claude", CodexHome: "/h/.codex", CursorHome: "/h/.cursor", ClineHome: "/h/.cline", CopilotHome: "/h/.copilot"}
-	for target, want := range map[string]string{"claude-code": p.ClaudeHome, "codex": p.CodexHome, "cursor": p.CursorHome, "cline": p.ClineHome, "copilot": p.CopilotHome} {
+	p := wslProfile{ClaudeHome: "/h/.claude", CodexHome: "/h/.codex", CursorHome: "/h/.cursor", ClineHome: "/h/.cline", CopilotHome: "/h/.copilot",
+		GrokHome: "/h/.grok", OpenCodeHome: "/h/.config/opencode", OpenCodeData: "/h/.local/share/opencode"}
+	for target, want := range map[string]string{"claude-code": p.ClaudeHome, "codex": p.CodexHome, "cursor": p.CursorHome, "cline": p.ClineHome, "copilot": p.CopilotHome,
+		"opencode": p.OpenCodeHome, "grok": p.GrokHome} {
 		if dir, err := wslClientDir(p, target); err != nil || dir != want {
 			t.Fatalf("%s: %q, %v", target, dir, err)
 		}
 	}
-	// Learn reads each target's store; Cline's sessions are in its data directory.
-	for target, want := range map[string]string{"claude-code": p.ClaudeHome, "codex": p.CodexHome, "cursor": p.CursorHome, "cline": "/h/.cline/data/sessions", "copilot": p.CopilotHome} {
+	// Learn reads each target's store; Cline's sessions are in its data
+	// directory and OpenCode's database in its own.
+	for target, want := range map[string]string{"claude-code": p.ClaudeHome, "codex": p.CodexHome, "cursor": p.CursorHome, "cline": "/h/.cline/data/sessions", "copilot": p.CopilotHome, "opencode": p.OpenCodeData, "grok": p.GrokHome} {
 		if dir, err := wslStoreDir(p, target); err != nil || dir != want {
 			t.Fatalf("%s store: %q, %v", target, dir, err)
 		}
@@ -59,7 +62,7 @@ func TestWSLTargetsAreTheClientsWithAWSLHome(t *testing.T) {
 	if dir, err := wslStoreDir(wslProfile{Home: "/h"}, "cline"); err != nil || dir != "" {
 		t.Fatalf("a profile without Cline has a Cline store: %q, %v", dir, err)
 	}
-	if _, err := wslClientDir(p, "vim"); err == nil || !strings.Contains(err.Error(), "claude-code, cursor, codex, copilot or cline") {
+	if _, err := wslClientDir(p, "vim"); err == nil || !strings.Contains(err.Error(), "claude-code, cursor, codex, copilot, cline, opencode or grok") {
 		t.Fatalf("vim accepted: %v", err)
 	}
 }
@@ -137,15 +140,23 @@ func TestConnectAndDisconnectOneClientLeaveTheOthersAlone(t *testing.T) {
 		t.Fatal("fixture state wrong")
 	}
 
+	// The rule's place before ADR 0446: Grok reads it there, Cursor in both.
+	rules := filepath.Join(home, ".cursor", "rules")
+	former := filepath.Join(rules, "imprint.mdc")
+	writeCleanupFixture(t, former, "an earlier release's rule")
+	writeCleanupFixture(t, filepath.Join(rules, "mine.mdc"), "mine")
 	if !connectClients("cursor", func() backendPaths { return runtime }) {
 		t.Fatal("cursor target refused")
 	}
 	if !connected(cursor) || !connected(codex) {
 		t.Fatal("connecting cursor did not connect only cursor")
 	}
-	rule := filepath.Join(home, ".cursor", "rules", "imprint.mdc")
+	rule := filepath.Join(rules, "imprint", "imprint.mdc")
 	if _, err := os.Stat(rule); err != nil {
 		t.Fatal("cursor rule not written")
+	}
+	if _, err := os.Stat(former); !os.IsNotExist(err) {
+		t.Fatal("the rule's former copy remains")
 	}
 
 	if err := disconnectClients(cursor, project); err != nil {
@@ -154,8 +165,13 @@ func TestConnectAndDisconnectOneClientLeaveTheOthersAlone(t *testing.T) {
 	if connected(cursor) || !connected(codex) {
 		t.Fatal("disconnecting cursor did not disconnect only cursor")
 	}
-	if _, err := os.Stat(rule); !os.IsNotExist(err) {
-		t.Fatal("cursor rule remains")
+	// The former copy was not this release's text, so it stays as a backup.
+	left, _ := os.ReadDir(rules)
+	if len(left) != 2 || !strings.HasPrefix(left[0].Name(), "imprint.mdc.imprint-") || !strings.HasSuffix(left[0].Name(), ".bak") || left[1].Name() != "mine.mdc" {
+		t.Fatalf("cursor rules after disconnect: %v", left)
+	}
+	if kept := readFile(t, filepath.Join(rules, left[0].Name())); kept != "an earlier release's rule" {
+		t.Fatalf("the backup holds %q", kept)
 	}
 	hooks, _ := os.ReadFile(filepath.Join(home, ".cursor", "hooks.json"))
 	if strings.Contains(string(hooks), "hook_entry") {
@@ -186,7 +202,9 @@ func TestDisconnectingOneClientKeepsOtherWSLSelections(t *testing.T) {
 		if strings.Contains(strings.Join(args, " "), "imprint-probe") {
 			return "/home/me\n/home/me/.claude\n/home/me/.codex\n/home/me/.claude.json\n/home/me/.cursor\n\n\n", nil
 		}
-		return filepath.Join(root, "profiles", filepath.FromSlash(strings.TrimPrefix(args[len(args)-1], "/"))), nil
+		return answerWSL(func(value string) string {
+			return filepath.Join(root, "profiles", filepath.FromSlash(strings.TrimPrefix(value, "/")))
+		}, nil)(args...)
 	}
 	if err := cleanupWSLRegistrations(project, []string{"claude-code"}); err != nil {
 		t.Fatal(err)
@@ -237,10 +255,11 @@ func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("COPILOT_HOME", "")
+	t.Setenv("GROK_HOME", "")
 	shared := filepath.Join(home, ".agents", "skills")
 	cursorOwn := filepath.Join(home, ".cursor", "skills")
 	want := map[string]string{"claude-code": filepath.Join(home, ".claude", "skills"), "codex": shared,
-		"cursor": shared, "copilot": shared, "opencode": shared}
+		"cursor": shared, "copilot": shared, "opencode": shared, "grok": shared}
 	for _, c := range clients {
 		first, ok := want[c.name]
 		if !ok {
@@ -295,9 +314,11 @@ func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 // paths for the registry to write into (ADR 0301).
 func TestClientsListTheirFoldersInRecordedWSLProfiles(t *testing.T) {
 	profile := wslProfile{Distribution: "Ubuntu-26.04", Home: "/home/alex", ClaudeHome: "/home/alex/.claude",
-		CodexHome: "/home/alex/.codex", CursorHome: "/home/alex/.cursor", CopilotHome: "/home/alex/.copilot"}
+		CodexHome: "/home/alex/.codex", CursorHome: "/home/alex/.cursor", CopilotHome: "/home/alex/.copilot",
+		GrokHome: "/home/alex/.grok", OpenCodeHome: "/home/alex/.config/opencode"}
 	records := []wslRegistration{{Profile: profile, Target: "cursor"}, {Profile: profile, Target: "claude-code"},
 		{Profile: profile, Target: "codex"}, {Profile: profile, Target: "cline"},
+		{Profile: profile, Target: "grok"}, {Profile: profile, Target: "opencode"},
 		{Profile: profile, Target: "cursor"}} // A duplicate record lists the profile once.
 	unc := func(p string) string { return `\\wsl.localhost\Ubuntu-26.04` + strings.ReplaceAll(p, "/", `\`) }
 	want := map[string]wslFolders{
@@ -310,6 +331,13 @@ func TestClientsListTheirFoldersInRecordedWSLProfiles(t *testing.T) {
 			Skills: []string{unc("/home/alex/.claude/skills")}, Personas: []string{unc("/home/alex/.claude/agents")}},
 		"codex": {Distribution: "Ubuntu-26.04", Label: "Codex in WSL Ubuntu-26.04",
 			Skills: []string{unc("/home/alex/.agents/skills")}, Personas: []string{unc("/home/alex/.codex/agents")}},
+		"grok": {Distribution: "Ubuntu-26.04", Label: "Grok in WSL Ubuntu-26.04",
+			Skills: []string{unc("/home/alex/.agents/skills"), unc("/home/alex/.grok/skills")}},
+		"opencode": {Distribution: "Ubuntu-26.04", Label: "OpenCode in WSL Ubuntu-26.04",
+			Skills: []string{unc("/home/alex/.agents/skills"), unc("/home/alex/.config/opencode/skills"), unc("/home/alex/.claude/skills")}},
+	}
+	if got := wslPlaces("cursor", records); !slices.Equal(got, []string{"WSL Ubuntu-26.04"}) {
+		t.Errorf("imprint clients names Cursor's WSL profiles %v", got)
 	}
 	for _, c := range clients {
 		got := wslClientFolders(c, records)

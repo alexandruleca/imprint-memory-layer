@@ -15,6 +15,8 @@ import json
 import math
 import sys
 
+from .sqlite_rows import fetch
+
 COMMAND = 'apply-placements'
 
 
@@ -26,8 +28,8 @@ def manifest(workspace: str) -> dict[str, float]:
     """Every rule of the workspace, removed ones included, by its change time."""
     from . import workspace_policy as policy
     with policy._db(immediate=False) as conn:
-        return {_key(project, source): float(updated or 0) for project, source, updated in conn.execute(
-            'SELECT project, source, updated_at FROM placements WHERE workspace=?', (workspace,))}
+        return {_key(row['project'], row['source']): float(row['updated_at'] or 0) for row in fetch(
+            conn, 'SELECT project, source, updated_at FROM placements WHERE workspace=?', (workspace,))}
 
 
 def export(workspace: str, keys) -> list[dict]:

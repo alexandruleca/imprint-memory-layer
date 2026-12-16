@@ -46,7 +46,7 @@ func Status(args []string) {
 	memTotal := 0
 	byProject := map[string]int{}
 	if platform.FileExists(venvPython) {
-		out, err := runner.RunCaptureEnv(venvPython,
+		out, err := runner.PythonOutput(venvPython,
 			[]string{"PYTHONPATH=" + projectDir, "IMPRINT_DATA_DIR=" + dataDir},
 			"-c", `import json
 from imprint import qdrant_runner as q
@@ -129,7 +129,7 @@ print(json.dumps({**s, 'mem_total': mem_total, 'by_project': by_project}))`)
 
 	// ── Config overrides ─────────────────────────────────────
 	if platform.FileExists(venvPython) {
-		cfgOut, err := runner.RunCaptureEnv(venvPython,
+		cfgOut, err := runner.PythonOutput(venvPython,
 			[]string{"PYTHONPATH=" + projectDir, "IMPRINT_DATA_DIR=" + dataDir},
 			"-c", `from imprint.config_schema import cli_status_overrides; cli_status_overrides()`)
 		if err == nil {
@@ -200,7 +200,7 @@ func countImprintHooks(settingsPath, dataDir string) int {
 					continue
 				}
 				cmd, _ := hm["command"].(string)
-				if jsonutil.IsImprintCommand(cmd) || strings.Contains(cmd, dataDir+"/.sessions") {
+				if jsonutil.IsImprintHook(hm) || strings.Contains(cmd, dataDir+"/.sessions") {
 					count++
 				}
 			}

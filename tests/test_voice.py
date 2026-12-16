@@ -586,6 +586,31 @@ class VoiceRunsToCompletionTests(unittest.TestCase):
         self.assertFalse(flags["first"].is_set())
         self.assertEqual([turn["state"] for turn in self.snapshot()["turns"]], ["done", "done"])
 
+    def test_trial_and_switch_back_apply_to_the_next_microphone_question(self):
+        transcripts = {}
+        self.fixtures({"Ce oră este?": ["Zece."], "What time is it?": ["Ten."]}, transcripts)
+        first = self.speech("unused", transcripts)
+        second = self.speech("What time is it?", transcripts)
+        token, socket = self.connect()
+        with socket as ws:
+            self.open(ws, token)
+            with patch.dict(os.environ, {"IMPRINT_VOICE_STT_BACKEND": "whisper-turbo-ro-en"}), \
+                    patch.object(voice.dictation, "installed", return_value=True) as installed, \
+                    patch.object(voice.dictation.Recognizer, "transcribe", return_value="Ce oră este?") as hear:
+                ws.send_json({"type": "turn", "id": 1, "audio": first})
+                events = self.until(ws, lambda e: e["type"] in ("done", "error", "ignored"))
+                self.assertIn({"id": 1, "type": "user", "text": "Ce oră este?"}, events)
+                hear.assert_called_once_with(base64.b64decode(first)[44:])
+                self.assertNotIn("audio", voice.sessions.current().turns[1].message)
+                installed.return_value = False  # chosen, still downloading: LFM hears (ADR 0472)
+                ws.send_json({"type": "turn", "id": 2, "audio": second})
+                events = self.until(ws, lambda e: e["type"] in ("done", "error", "ignored"))
+                self.assertIn({"id": 2, "type": "user", "text": "What time is it?"}, events)
+                hear.assert_called_once()
+            ws.send_json({"type": "turn", "id": 3, "audio": second})
+            events = self.until(ws, lambda e: e["type"] in ("done", "error", "ignored"))
+            self.assertIn({"id": 3, "type": "user", "text": "What time is it?"}, events)
+
     def test_noise_is_ignored_and_a_spoken_stop_stops_the_reply_and_what_waits(self):
         release, transcripts = threading.Event(), {}
         flags, _ = self.fixtures({"first": ["Working on it.", release], "queued": ["never"]}, transcripts)

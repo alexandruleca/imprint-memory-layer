@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hunter/imprint/internal/instructions"
 	"github.com/hunter/imprint/internal/jsonutil"
@@ -66,7 +68,7 @@ func TestSetupOpenCodeRegistersServerInstructionsAndPlugin(t *testing.T) {
 	servers := data["mcp"].(map[string]any)
 	entry := servers["imprint"].(map[string]any)
 	command, _ := entry["command"].([]any)
-	if entry["type"] != "local" || len(command) != 3 || command[0] != runtime.VenvPython || servers["other"] == nil {
+	if entry["type"] != "local" || !slices.Equal(command, append([]any{runtime.VenvPython}, mcpServerArgs()...)) || servers["other"] == nil {
 		t.Fatalf("config = %v", data)
 	}
 	rule := platform.OpenCodeRulePath()
@@ -152,5 +154,194 @@ func TestOpenCodeServersLayoutIsReadAndCleaned(t *testing.T) {
 	data, _ = jsonutil.ReadJSON(config)
 	if data["mcp"].(map[string]any)["servers"].(map[string]any)["imprint"] == nil {
 		t.Fatal("disconnect removed another runtime's entry")
+	}
+}
+
+// The plugin loads in both major versions of OpenCode: 2 takes a default
+// export with an id and setup(), 1 takes server(). Version 2 tells every
+// plugin instance about every session, and only the one in the session's own
+// directory hands it over.
+func TestOpenCodePluginHandsOverSessionsInBothVersions(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	hook := write("hook.mjs", `import { appendFileSync, readFileSync } from "node:fs"
+appendFileSync(process.argv[2], readFileSync(0, "utf8") + "\n")
+`)
+	handed := filepath.Join(dir, "handed.log")
+	write("imprint.mjs", openCodePlugin("", node, hook, handed))
+	host := write("host.mjs", `import plugin from "./imprint.mjs"
+const sessions = { one: "/a", two: "/b" }
+const cleanups = []
+for (const directory of ["/a", "/b"]) {
+  cleanups.push(await plugin.setup({
+    location: { directory },
+    session: { get: async ({ sessionID }) => {
+      if (!sessions[sessionID]) throw new Error("no such session")
+      return { location: { directory: sessions[sessionID] } }
+    } },
+    event: { async *subscribe({ types }) {
+      for (const [type, sessionID] of [["session.execution.started", "started"], ["session.execution.succeeded", "gone"],
+        ["session.execution.succeeded", "one"], ["session.execution.interrupted", "two"]])
+        if (types.includes(type)) yield { type, data: { sessionID } }
+    } },
+  }))
+}
+const { event } = await plugin.server({ directory: "/c" })
+await event({ event: { type: "session.status", properties: { sessionID: "busy", status: { type: "busy" } } } })
+await event({ event: { type: "session.status", properties: { sessionID: "three", status: { type: "idle" } } } })
+await event({ event: { type: "session.idle", properties: { sessionID: "three" } } })
+setTimeout(() => cleanups.forEach((stop) => stop()), 50)
+if (plugin.id !== "imprint") throw new Error("id: " + plugin.id)
+`)
+	if out, err := exec.Command(node, host).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := []string{`{"session_id":"one","cwd":"/a"}`, `{"session_id":"three","cwd":"/c"}`, `{"session_id":"two","cwd":"/b"}`}
+	var got []string
+	// The hooks are detached, so they may finish after the host.
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		content, _ := os.ReadFile(handed)
+		if got = strings.Fields(string(content)); len(got) >= len(want) {
+			break
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("handed over %v, want %v", got, want)
+	}
+}
+
+// The plugin adds what a session's Istaryo server prepared to the result of
+// its next completed call, once and to that session only, and stamps each
+// call, so that the server leaves the telling to it (ADR 0475). Istaryo's own
+// tools run inside OpenCode's Code Mode: an inner call's result stays as it is.
+func TestOpenCodePluginTellsASessionWhatWaits(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	dir := t.TempDir()
+	data := filepath.Join(dir, "user's data")
+	folder := filepath.Join(data, "prompt-notices")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(folder, "ses_0one11111111.notice"), `"New comment: use \"blue\""`)
+	write(filepath.Join(folder, "ses_0two22222222.notice"), `"For the other session"`)
+	write(filepath.Join(dir, "imprint.mjs"), openCodePlugin(data, node))
+	host := filepath.Join(dir, "host.mjs")
+	write(host, `import plugin from "./imprint.mjs"
+import { existsSync, readFileSync } from "node:fs"
+const hooks = {}
+const parents = {}
+const stop = await plugin.setup({
+  location: { directory: "/a" },
+  event: { async *subscribe() {} },
+  session: { get: async ({ sessionID }) => ({ parentID: parents[sessionID] }) },
+  tool: { hook: async (name, run) => { hooks[name] = run } },
+})
+const folder = process.argv[2] + "/"
+const stamps = new Set()
+async function call(sessionID, event = {}) {
+  const e = { tool: "shell", sessionID, codemode: false, status: "completed", result: { content: "done" }, ...event }
+  await hooks["execute.before"](e)
+  if (existsSync(folder + sessionID + ".hook")) stamps.add(readFileSync(folder + sessionID + ".hook", "utf8"))
+  hooks["execute.after"](e)
+  return e.result
+}
+const one = "ses_0one11111111"
+console.log(JSON.stringify([
+  await call(one, { codemode: true }), await call(one, { status: "error", result: undefined }) ?? null,
+  await call(one, { result: { content: [{ type: "text", text: "ok" }], title: "kept" } }), await call(one), await call("../../etc/passwd"),
+]))
+console.log(stamps.size, existsSync(folder + "ses_0two22222222.notice"), readFileSync(folder + one + ".notice-by", "utf8"))
+stop()
+`)
+	out, err := exec.Command(node, host, folder).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := `[{"content":"done"},null,{"content":[{"type":"text","text":"ok"},{"type":"text","text":"New comment: use \"blue\""}],"title":"kept"},{"content":"done"},{"content":"done"}]` +
+		"\n4 true PostToolUse\n"
+	if string(out) != want {
+		t.Fatalf("plugin said:\n%s\nwant\n%s", out, want)
+	}
+}
+
+// A subagent's session acts as the one it works for, however deep: the plugin
+// leaves that one's id for Istaryo's server, which is told only the calling
+// session, and stamps that one. What waits for it is not told to the subagent
+// (ADR 0475).
+func TestOpenCodePluginNamesTheSessionASubagentWorksFor(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "prompt-notices")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	host := filepath.Join(dir, "host.mjs")
+	for path, content := range map[string]string{
+		filepath.Join(folder, "ses_0main1111111.notice"): `"For the main session"`,
+		filepath.Join(dir, "imprint.mjs"):                openCodePlugin(dir, node),
+		host: `import plugin from "./imprint.mjs"
+import { readdirSync, readFileSync } from "node:fs"
+const hooks = {}, asked = []
+const parents = { ses_0grandchild1: "ses_0child111111", ses_0child111111: "ses_0main1111111" }
+let failing = true
+const stop = await plugin.setup({
+  location: { directory: "/a" },
+  event: { async *subscribe() {} },
+  session: { get: async ({ sessionID }) => { asked.push(sessionID); if (failing) throw new Error("busy"); return { parentID: parents[sessionID] } } },
+  tool: { hook: async (name, run) => { hooks[name] = run } },
+})
+async function call(sessionID) {
+  const e = { tool: "shell", sessionID, codemode: false, status: "completed", result: { content: "done" } }
+  await hooks["execute.before"](e)
+  await hooks["execute.after"](e)
+  return JSON.stringify(e.result.content)
+}
+const left = () => readdirSync(process.argv[2]).filter((name) => !name.endsWith(".notice")).sort().join(" ")
+console.log(await call("ses_0grandchild1"), left())
+failing = false
+console.log(await call("ses_0grandchild1"), await call("ses_0child111111"), left())
+console.log(readFileSync(process.argv[2] + "/ses_0grandchild1.root", "utf8"), readFileSync(process.argv[2] + "/ses_0child111111.root", "utf8"))
+const before = asked.length
+console.log(await call("ses_0child111111"), await call("ses_0main1111111"), asked.length - before)
+stop()
+`} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.Command(node, host, folder).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := `"done" ses_0grandchild1.hook
+"done" "done" ses_0child111111.root ses_0grandchild1.hook ses_0grandchild1.root ses_0main1111111.hook
+ses_0main1111111 ses_0main1111111
+"done" [{"type":"text","text":"done"},{"type":"text","text":"For the main session"}] 1
+`
+	if string(out) != want {
+		t.Fatalf("plugin said:\n%s\nwant\n%s", out, want)
 	}
 }

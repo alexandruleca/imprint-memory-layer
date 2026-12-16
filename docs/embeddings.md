@@ -86,7 +86,8 @@ A matching, finite vector of the right dimension is immediately searchable if re
 The point carries `vector_provisional=true` and the original `vector_identity`.
 [Sync](sync.md#embedding-profile-compatibility) forwards that identity as `embedding_identity`, so a device using the original runtime can keep the vector as its own.
 
-With `sync.reembed_received=true` (the default), [upkeep](queue.md) replaces provisional vectors in batches of 32 and removes both markers.
+With `sync.reembed_received=true` (the default), [upkeep](queue.md) replaces provisional vectors one embedding call at a time, 8 on a GPU and 1 on the CPU, and removes both markers.
+Search and store do not wait for it, and a queued job waits only for the call in hand ([ADR 0471](adr/0471-re-embedding-received-vectors-stays-on-and-gives-way-after-each-embedding-call.md)).
 Before replacing a provisional vector from the other shipped runtime, upkeep saves it as little-endian float16 encoded in base64 in `received_vector` and records its original identity in `received_identity` ([ADR 0439](adr/0439-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md)).
 Search uses the new local vector.
 Full and delta sync send the saved copy only to a peer that advertises the same embedding identity as that copy.
@@ -107,8 +108,9 @@ Their effect on cosine similarity and ranking has yet to be measured.
 | `model.batch_size` | `0` | Texts per embedding call. Auto uses 8 on a GPU, where llama.cpp packs them into one pass, and 1 on the CPU, so progress moves after every text. |
 | `model.seq_length` | `2048` | Token cap per input, end-of-text token included; long documents are chunked beforehand. |
 | `model.threads` | `0` | CPU threads for CPU embedding and the privacy filter; `0` uses half the logical CPUs. |
+| `model.idle_seconds` | `120` | Seconds without embedding after which a process frees the model, 0 to 86400. `0` keeps it loaded while the process runs. |
 
-Texts are batched by similar length. Each process that embeds (every MCP server, the dashboard, each learner) loads its own copy of the model, about 0.6 GB plus a compute buffer, and runs one embedding call at a time. A GPU that cannot load the model, for example one with too little free memory, leaves it on the CPU with a note on standard error. Model downloads and runtime overhead still require memory and disk beyond the artifact size.
+Texts are batched by similar length. Each process that embeds (every MCP server, the dashboard, each learner) loads its own copy of the model, 1 to 2 GB with its compute buffers, and runs one embedding call at a time. It frees the copy after `model.idle_seconds` without an embedding call and loads it again for the next one, which takes one to three seconds, so open agent chats that are not searching or storing hold no model ([ADR 0466](adr/0466-a-process-frees-the-embedding-model-when-it-stops-embedding.md)). A GPU that cannot load the model, for example one with too little free memory, leaves it on the CPU with a note on standard error. Model downloads and runtime overhead still require memory and disk beyond the artifact size.
 
 ## GPU embeddings
 
@@ -126,7 +128,7 @@ Each model runs whole on one GPU ([ADR 0087](adr/0087-llama-cpp-runs-each-model-
 | llama.cpp CPU (16 threads) | 438 |
 | Earlier int8 ONNX export, ONNX Runtime CPU (WSL, 16 threads) | 291 |
 
-Settings → GPU holds every GPU setting: **GPU device** (`model.gpu_device`) lists the GPUs llama.cpp found, integrated ones included, and the embeddings' **Device** says what `auto` and `gpu` do on this device with the saved GPU device. A GPU device number is a position in that list: unplugging an external GPU renumbers the rest, and a number that names no GPU runs the models on the CPU. **Device** and `istaryo doctor` then name the number instead of saying llama.cpp found no GPU. The local helper's and chat's GPU layers are there too. `istaryo doctor` reports where embeddings run. When setup found no GPU, it installed the CPU build: after installing or updating the graphics driver, run `istaryo setup` again on the `gpu` or `auto` profile.
+Settings → GPU holds every GPU setting: **GPU device** (`model.gpu_device`) lists the GPUs llama.cpp found, integrated ones included, and the embeddings' **Device** says what `auto` and `gpu` do on this device with the saved GPU device. A GPU device number is a position in that list: unplugging an external GPU renumbers the rest, and a number that names no GPU runs the models on the CPU. **Device** and `istaryo doctor` then name the number instead of saying llama.cpp found no GPU. The local helper's and chat's GPU layers are there too. `istaryo doctor` reports where embeddings run. When setup found no GPU, it installed the CPU build, and Settings and doctor say so: after installing or updating the graphics driver, run `istaryo setup` again on the `gpu` or `auto` profile. Istaryo ignores `GGML_VK_VISIBLE_DEVICES`, which people set for other programs that run llama.cpp, such as Ollama; `model.gpu_device` picks its GPU ([ADR 0460](adr/0460-istaryo-ignores-the-vulkan-device-variable-set-for-other-programs.md)).
 
 Changing the device does not change the embedding fingerprint, so an existing index keeps working. GPU and CPU vectors of the same text are close but not bit-identical; reindex with `--force` after switching when consistent ranking matters.
 

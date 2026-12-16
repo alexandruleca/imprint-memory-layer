@@ -16,6 +16,7 @@ import re
 import time
 
 from .. import event_clock, peer_clock
+from ..sqlite_rows import fetch
 from .actors import ACTORS, SYSTEM, _actor
 from .store import ID_ALPHABET, _append, _project, _reading, _writing
 from .validation import _redacted
@@ -137,11 +138,11 @@ def sync_manifest(workspace: str | None = None) -> dict[str, float]:
     with _reading(workspace) as conn:
         if conn is None:
             return {}
-        found = {f"e:{row['id']}": 0.0 for row in conn.execute('SELECT id FROM events')}
-        found.update({f"l:{row['claim']}": float(row['renewed_at']) for row in conn.execute('SELECT claim, renewed_at FROM leases')})
-        found.update({f"s:{row['key']}": float(row['updated_at']) for row in conn.execute('SELECT key, updated_at FROM settings')})
-        found.update({f"r:{row['key'][5:]}": 0.0 for row in conn.execute(
-            "SELECT key FROM seen WHERE session = 'user' AND key LIKE 'read:%'")})
+        found = {f"e:{row['id']}": 0.0 for row in fetch(conn, 'SELECT id FROM events')}
+        found.update({f"l:{row['claim']}": float(row['renewed_at']) for row in fetch(conn, 'SELECT claim, renewed_at FROM leases')})
+        found.update({f"s:{row['key']}": float(row['updated_at']) for row in fetch(conn, 'SELECT key, updated_at FROM settings')})
+        found.update({f"r:{row['key'][5:]}": 0.0 for row in fetch(
+            conn, "SELECT key FROM seen WHERE session = 'user' AND key LIKE 'read:%'")})
     return found
 
 
@@ -151,14 +152,15 @@ def sync_export(keys: list[str], workspace: str | None = None) -> list[dict]:
     with _reading(workspace) as conn:
         if conn is None:
             return []
-        rows = conn.execute('SELECT * FROM events ORDER BY hlc, id')
-        records = [{'type': 'event', **event} for event in map(_event_record, rows) if event['id'] in wanted['e']]
+        rows = fetch(conn, 'SELECT * FROM events WHERE id IN (SELECT value FROM json_each(?)) ORDER BY hlc, id',
+                     (json.dumps(sorted(wanted['e'])),))
+        records = [{'type': 'event', **event} for event in map(_event_record, rows)]
         records += [{'type': 'lease', 'claim': row['claim'], 'renewed_at': row['renewed_at'], 'active_at': row['active_at'],
                      'device': row['device'],
                      **({'stamped_at': row['stamped_at']} if row['stamped_at'] is not None else {})}
-                    for row in conn.execute('SELECT * FROM leases') if row['claim'] in wanted['l']]
+                    for row in fetch(conn, 'SELECT * FROM leases') if row['claim'] in wanted['l']]
         records += [{'type': 'setting', 'key': row['key'], 'value': row['value'], 'updated_at': row['updated_at']}
-                    for row in conn.execute('SELECT * FROM settings') if row['key'] in wanted['s']]
+                    for row in fetch(conn, 'SELECT * FROM settings') if row['key'] in wanted['s']]
         records += [{'type': 'read', 'id': key} for key in sorted(wanted['r'])]
     return records
 
@@ -188,13 +190,14 @@ def _setting_ok(key: str, value) -> bool:
         from .platforms import setting_ok
         return setting_ok(key, value)
     if key.startswith('project:') and 8 < len(key) <= 8 + 256 and isinstance(value, str) and len(value) <= 2048:
+        from .feature_branches import is_feature_branch
         from .work import clean_branch, clean_remote
         try:
             parsed = json.loads(value)
         except ValueError:
             return False
         return isinstance(parsed, dict) and clean_remote(parsed.get('remote')) == parsed.get('remote') \
-            and clean_branch(parsed.get('base')) == parsed.get('base')
+            and clean_branch(parsed.get('base')) == parsed.get('base') and not is_feature_branch(parsed.get('base'))
     if key.startswith('release:') and 8 < len(key) <= 8 + 256:  # a project's release workflow (ADR 0332)
         from ..dispatch.releases import clean_workflow
         return clean_workflow(value) == value

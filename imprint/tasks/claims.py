@@ -9,6 +9,7 @@ import sqlite3
 import time
 
 from .. import config
+from ..sqlite_rows import fetch
 from . import actors
 from .actors import _actor
 from .names import _name
@@ -99,6 +100,8 @@ def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None =
             # The same agent after a restart: it keeps the name it had.
             _name(conn, actor['session'], holder['name'], actor.get('client'), pid, chosen=True)
             actor = {**actor, 'name': holder['name']}
+        from .feature_branches import starting
+        starting(conn, state, view)
         event = _append(conn, uid, 'claimed', data, actor)
         _lease(conn, event['id'], event['recorded_at'], pid or os.getpid(), actor['device'], event['recorded_at'])
         _project(conn, uid)
@@ -160,8 +163,17 @@ def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str |
         if state['holder'].get('landing'):
             data['landing'] = True
         if observations and state['project'] == checked['project']:
+            start = observations.pop('manual_start', None)
             data.update(observations)
+            if start:
+                from .feature_branches import record_manual_start
+                if state['feature'] != checked['feature'] or state['holder']['claim'] != checked['holder']['claim']:
+                    raise ValueError('The Task changed during the Feature branch check. Read the Task again.')
+                record_manual_start(conn, state, data, *start)
         event = _append(conn, uid, 'checkpoint', data, actor)
+        if data.get('commit') and state.get('feature'):
+            from .feature_branches import check_checkpoint
+            check_checkpoint(conn, state)
         _lease(conn, state['holder']['claim'], event['recorded_at'], os.getpid(), actor['device'], event['recorded_at'])
         _project(conn, uid)
         view = _view(conn)
@@ -181,9 +193,30 @@ def system_checkpoint(task: str, text: str, *, branch: str, commit: str,
         if check:
             check(conn, uid, _state(conn, uid))
         _append(conn, uid, 'checkpoint', data, _actor(actors.SYSTEM))
+        from .feature_branches import check_checkpoint
+        check_checkpoint(conn, _state(conn, uid))
         _project(conn, uid)
         view = _view(conn)
     return view.public(view.by_uid[uid])
+
+
+def review_resolution(task: str, session: str, *, branch: str, reviewed: str, tip: str, workspace: str) -> None:
+    """Replace the reviewed handoff and end its landing claim in the same transaction."""
+    with _writing(workspace) as conn:
+        uid = _uid(conn, task)
+        state = _state(conn, uid)
+        holder, last = state.get('holder') or {}, state.get('last_checkpoint') or {}
+        if (state['status'] != 'done' or state.get('blocked') or not holder.get('landing')
+                or holder.get('session') != session or last.get('branch') != branch
+                or not last.get('commit') or not reviewed.startswith(last['commit'])):
+            raise ValueError('The Task or landing claim changed during publication')
+        actor = _actor(actors.SYSTEM)
+        _append(conn, uid, 'checkpoint', {'text': 'Resolved the conflict with the Feature branch.',
+                                        'branch': branch, 'commit': tip, 'next': 'Review the resolution.'}, actor)
+        from .feature_branches import check_checkpoint
+        check_checkpoint(conn, state)
+        _append(conn, uid, 'moved', {'status': 'review'}, actor)
+        _project(conn, uid)
 
 
 def release(task: str, *, status: str | None = None, actor: dict | None = None,
@@ -283,7 +316,7 @@ def unseen(session: str, keys: list[str], workspace: str | None = None) -> list[
         return []
     with _reading(workspace) as conn:
         # A workspace without a Board yet has told nobody anything.
-        told = {key for (key,) in conn.execute('SELECT key FROM seen WHERE session = ?', (session,))} if conn else set()
+        told = {row['key'] for row in fetch(conn, 'SELECT key FROM seen WHERE session = ?', (session,))} if conn else set()
     return [key for key in keys if key not in told]
 
 

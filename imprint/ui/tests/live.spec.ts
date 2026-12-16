@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { agentsTab, base } from './ui-fixtures';
+import { slack } from './slack';
 
 // Live (ADR 0233): who is working on what on this device, from the API's
 // /api/agents/live, which reads local records and transcripts without a model.
@@ -75,6 +76,8 @@ async function mockLive(page: Page, data = report(agents(), [{ name: 'anvil', cl
   return asked;
 }
 
+const projectsTab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
+
 test('Live groups agents by project, waiting first, with what each is doing', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockLive(page);
@@ -101,13 +104,98 @@ test('Live groups agents by project, waiting first, with what each is doing', as
   await expect(page.getByLabel('Tokens today on this device')).toContainText('Codex, 12% of the weekly window used');
   await expect(reviewing).not.toContainText('weekly');
   await expect(reviewing).toContainText('164k in · 87% cached · 441 out');
+  await expect(page.getByRole('region', { name: 'On other devices' })).toContainText('Upload retries');
   const idle = page.locator('li[data-agent="i1"]');
-  await expect(idle).toHaveCount(0);  // folded away: idle for over 30 minutes
-  await page.getByRole('region', { name: 'site, 1 agent' }).getByRole('button', { name: '1 idle for over 30 minutes' }).click();
+  await expect(idle).toHaveCount(0);  // its project has only idle agents
+  await projectsTab(page, 'Idle projects, 1').click();
+  await expect(page.getByRole('region', { name: 'site, 1 agent' })).toBeVisible();
   await expect(idle).toHaveClass(/opacity-60/);
   await expect(idle).toContainText('only its Istaryo calls show');
-  await expect(page.getByRole('region', { name: 'On other devices' })).toContainText('Upload retries');
 });
+
+test('Live lists the projects being worked on, and those with only idle agents in a tab of their own', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asleep = (id: string, over: Record<string, unknown>) => agent({ id, name: id, state: 'idle', directory: `/code/${over.project}`,
+    activity: { kind: 'idle', label: 'Idle', detail: '', since: now - 45 * 60, long: false }, ...over });
+  const data = { ...report([...agents(), asleep('i2', { project: 'shop' }), asleep('i3', { project: 'tools' }),
+    asleep('i4', { project: 'docs', task: { id: 'T-eeee5', title: 'Rewrite the guide', status: 'in_progress', role: 'working',
+      stalling: false, next: null, checkpoint_at: null } })]),
+    devices: [device({ agents: [asleep('r3', { project: 'site' }), asleep('r4', { project: 'attic' }), agent({ id: 'r5', project: 'tools' })] }),
+      device({ fingerprint: 'cccccccc', name: 'forge', agents: [asleep('r6', { project: 'attic' })] })] };
+  await mockLive(page, data);
+  await page.goto('/agents/');
+  const active = projectsTab(page, 'Active projects, 3');  // shop and docs here; tools, at work on bedrock only
+  const idle = projectsTab(page, 'Idle projects, 2');  // site and attic, each once over three devices
+  await expect(active).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('region', { name: 'shop, 3 agents' })).toBeVisible();
+  // In an active project, an agent idle for over 30 minutes still folds away.
+  await expect(page.getByRole('region', { name: 'shop, 3 agents' }).getByRole('button', { name: '1 idle for over 30 minutes' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'docs, 1 agent' })).toBeVisible();  // idle, but holding a Task
+  await expect(page.getByRole('region', { name: 'tools, 1 agent' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'tools on bedrock, 1 agent' })).toBeVisible();
+  await expect(page.getByRole('region', { name: /^site|^attic/ })).toHaveCount(0);
+  await expect(page.getByText('Only idle projects on forge.')).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: 'Active projects, 3' }).getByRole('region', { name: 'docs, 1 agent' })).toBeVisible();
+
+  await idle.click();
+  await expect(page).toHaveURL(/\?projects=idle#live$/);
+  await expect(page.locator('li[data-agent]')).toHaveCount(4);  // all four without a fold to open
+  for (const name of ['site, 1 agent', 'site on bedrock, 1 agent', 'attic on bedrock, 1 agent', 'attic on forge, 1 agent'])
+    await expect(page.getByRole('region', { name })).toBeVisible();
+  await page.reload();
+  await expect(idle).toHaveAttribute('aria-selected', 'true');
+
+  // A count shows its agents whatever the tab, so the tabs step aside until every agent shows again.
+  await page.getByRole('button', { name: '2 working' }).click();
+  await expect(idle).toHaveCount(0);
+  await expect(page.getByRole('tabpanel')).toHaveCount(0);
+  await expect(page.locator('li[data-agent]')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Show every agent' }).click();
+  await expect(idle).toHaveAttribute('aria-selected', 'true');
+  await active.click();
+  await expect(page).toHaveURL(/\/agents\/#live$/);
+});
+
+test('an agent that waits for you keeps its project among the active ones without a Task', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, report([agent({ id: 'w1', name: 'Rook', project: 'site', state: 'waiting', task: null,
+    activity: { kind: 'idle', label: 'Waiting for you', detail: '', since: now - 120, long: false } })]));
+  await page.goto('/agents/');
+  await expect(projectsTab(page, 'Active projects, 1')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'site, 1 agent' })).toBeVisible();
+});
+
+test('the address of the idle projects shows the rest of the page when no agent runs', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const data = report([agents()[2]]);
+  await mockLive(page, data);
+  await page.goto('/agents/?projects=idle#live');
+  await expect(projectsTab(page, 'Idle projects, 1')).toHaveAttribute('aria-selected', 'true');
+  // Its last agent closes while the page is open.
+  Object.assign(data, { agents: [], devices: [device({ name: 'forge', online: false, agents: [] })] });
+  await expect(page.getByText('No agents are running on this device.')).toBeVisible({ timeout: slack(10_000) });
+  await expect(page.getByRole('region', { name: 'On other devices' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('No agents are running on this device.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'On other devices' })).toBeVisible();
+});
+
+for (const mode of ['simple', 'advanced'] as const) for (const width of [360, 1280]) {
+  test(`with only idle agents, Live says so and opens them (${mode}, ${width} px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await base(page, { mode, tutorials: false });
+    await mockLive(page, report([agents()[2]]));
+    await page.goto('/agents/#live');
+    await expect(page.getByText('No project is being worked on right now.')).toBeVisible();
+    await expect(page.locator('li[data-agent]')).toHaveCount(0);
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await overflow()).toBeLessThanOrEqual(1);
+    await page.getByRole('button', { name: 'Show 1 idle project' }).click();
+    await expect(projectsTab(page, 'Idle projects, 1')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('li[data-agent="i1"]')).toBeVisible();
+    expect(await overflow()).toBeLessThanOrEqual(1);
+  });
+}
 
 test('Live opens a Task, a History entry, messages an agent and stops only a Dispatched one', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
@@ -115,18 +203,19 @@ test('Live opens a Task, a History entry, messages an agent and stops only a Dis
   await page.goto('/agents/#live');
   const working = page.locator('li[data-agent="w1"]');
   await expect(working.getByRole('button', { name: 'Stop' })).toHaveCount(0);
-  await page.getByRole('button', { name: '1 idle for over 30 minutes' }).click();
   await working.getByRole('button', { name: 'Message' }).click();
   await working.getByLabel('Message to grimforge').fill('Use the new tax table');
   await working.getByRole('button', { name: 'Send' }).click();
   await expect(page.getByText('Sent to grimforge')).toBeVisible();
   expect(asked.find(a => a.path === '/api/agents/w1/messages' && a.method === 'POST')?.body).toEqual({ text: 'Use the new tax table' });
-  // An agent without a Task is messaged too (ADR 0245).
+  // An agent without a Task is messaged too (ADR 0245), here one in an idle project.
+  await projectsTab(page, 'Idle projects, 1').click();
   const idle = page.locator('li[data-agent="i1"]');
   await idle.getByRole('button', { name: 'Message' }).click();
   await idle.getByLabel('Message to the agent').fill('Are you still there?');
   await idle.getByRole('button', { name: 'Send' }).click();
   expect(asked.find(a => a.path === '/api/agents/i1/messages' && a.method === 'POST')?.body).toEqual({ text: 'Are you still there?' });
+  await projectsTab(page, 'Active projects, 1').click();
   const reviewing = page.locator('li[data-agent="q1"]');
   await reviewing.getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Stop' }).click();
@@ -623,7 +712,7 @@ test("a card shows the person's last messages and how far each got (ADR 0245)", 
   await expect(sent.getByRole('listitem')).toHaveCount(2);
   await expect(sent.getByRole('listitem').first()).toContainText('Told after its next tool call');
   await expect(sent.getByRole('listitem').first()).toContainText('also on T-aaaa1');
-  await expect(sent.getByRole('listitem').last()).toContainText('Waiting for its next Istaryo call');
+  await expect(sent.getByRole('listitem').last()).toContainText('Waiting for its next tool call');
 });
 
 test('an agent that needs your answer comes first and says what it asks (ADR 0246)', async ({ page }) => {
@@ -768,6 +857,48 @@ for (const [mode, width] of [['advanced', 1280], ['simple', 390]] as const) {
     expect(overflow).toBeLessThanOrEqual(1);
   });
 }
+
+// Grok's and OpenCode's sessions (ADR 0478): a terminal can go on with another
+// conversation, and OpenCode has one server for several at once.
+test('the conversation panel starts over when a Grok session goes on with another conversation', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, report([agent({ id: 'g1', name: 'forge', client: 'grok', client_version: '2.0.21', model: 'grok-code',
+    board_session: 'process:g1' })]));
+  let anew = false;
+  await page.route(/\/api\/agents\/g1\/conversation/, route => {
+    const after = new URL(route.request().url()).searchParams.get('after');
+    const text = anew ? 'Now the delivery page' : 'Fix the tax rounding';
+    return route.fulfill({ json: { client: 'grok', conversation: anew ? 'two' : 'one', start: 0, next: 400, size: 400, more_before: false, messages: [],
+      transcript: true, entries: after === null ? [{ kind: 'prompt', id: '0:p', at: now - 300, text }] : [] } });
+  });
+  await page.goto('/agents/#live');
+  await expect(page.locator('li[data-agent="g1"]')).toContainText('Grok');
+  await page.locator('li[data-agent="g1"]').getByRole('button', { name: 'Conversation' }).click();
+  const trail = page.getByRole('log', { name: 'Conversation with forge' });
+  await expect(trail.getByRole('article', { name: 'Prompt' })).toContainText('Fix the tax rounding');
+  anew = true;
+  await expect(trail.getByRole('article', { name: 'Prompt' })).toHaveText(/Now the delivery page/);
+  await expect(trail.getByText('Fix the tax rounding')).toHaveCount(0);
+});
+
+test('OpenCode conversations that share a server are read, not written to', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, report([agent({ id: 'o1~ses_two', name: null, client: 'opencode', client_version: '2.5.1', model: 'one',
+    board_session: 'process:o1~ses_two', served_by: 'o1' }), agent({ id: 'o1', name: 'smelter', client: 'opencode', served_by: 'o1' })]));
+  await page.route(/\/api\/agents\/o1~ses_two\/conversation/, route => route.fulfill({ json: { client: 'opencode', conversation: 'ses_two', start: 0,
+    next: 400, size: 400, more_before: false, messages: [], transcript: true, entries: [{ kind: 'prompt', id: '0:p', at: now - 300, text: 'Read the notes' }] } }));
+  await page.goto('/agents/#live');
+  await page.locator('li[data-agent="o1~ses_two"]').getByRole('button', { name: 'Conversation' }).click();
+  const panel = page.getByRole('dialog', { name: 'OpenCode' });
+  await expect(panel.getByRole('article', { name: 'Prompt' })).toContainText('Read the notes');
+  await expect(panel.getByLabel('Message to OpenCode')).toBeDisabled();
+  await expect(panel).toContainText('OpenCode has one connection to Istaryo for every conversation in this folder');
+  await page.keyboard.press('Escape');
+  await page.route(/\/api\/agents\/o1\/conversation/, route => route.fulfill({ json: { client: 'opencode', conversation: 'ses_one', start: 0,
+    next: 400, size: 400, more_before: false, messages: [], transcript: true, entries: [] } }));
+  await page.locator('li[data-agent="o1"]').getByRole('button', { name: 'Conversation' }).click();
+  await expect(page.getByRole('dialog', { name: 'smelter' }).getByLabel('Message to smelter')).toBeDisabled();
+});
 
 // Claude Code's permission prompts and questions, answered on the card (ADR 0249).
 const permission = { id: 'aaaa000011112222', tool: 'Bash', kind: 'permission', description: 'Run the tests', preview: 'npm test',

@@ -156,7 +156,7 @@ func updateChannel(flag release.Channel, setting func() (string, error)) (releas
 // its environment variable, then config.json, then the default.
 func channelSetting() (string, error) {
 	projectDir := platform.FindProjectDir()
-	cmd := runner.CommandWithEnv(platform.VenvPython(projectDir),
+	cmd := runner.Python(platform.VenvPython(projectDir),
 		[]string{"-c", "from imprint.config_schema import resolve; print(resolve('update.channel')[0])"},
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+platform.DataDir(projectDir))
 	out, err := cmd.Output()

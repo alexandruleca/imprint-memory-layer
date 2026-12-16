@@ -103,7 +103,7 @@ func wipeSingleWorkspace(projectDir, dataDir, workspace string, force bool) {
 			"IMPRINT_DATA_DIR=" + dataDir,
 		}
 		output.Info("deleting collection: " + coll)
-		out, err := runner.RunCaptureEnv(venvPython, envVars,
+		out, err := runner.PythonOutput(venvPython, envVars,
 			"-c", fmt.Sprintf(`
 from imprint import qdrant_runner, source_snapshots
 source_snapshots.remove(workspace=%q)
@@ -164,6 +164,7 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		".sessions/         (session state)",
 		"workspace.json     (workspace config)",
 		"extraction-results.sqlite3 (documents found to have no text)",
+		"grok_sessions/, opencode_sessions/ (conversations read from those clients)",
 		"source-snapshots.sqlite3 (redacted sources and chunk manifests)",
 		"project-associations.sqlite3 (local project links and review decisions)",
 	}
@@ -194,7 +195,7 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 			"IMPRINT_DATA_DIR=" + dataDir,
 		}
 		output.Info("stopping Qdrant server...")
-		runner.RunCaptureEnv(venvPython, envVars,
+		runner.PythonOutput(venvPython, envVars,
 			"-c", `from imprint import qdrant_runner as q; q.stop()`)
 	}
 
@@ -207,6 +208,8 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		{filepath.Join(dataDir, "qdrant_snapshots"), "snapshots"},
 		{filepath.Join(dataDir, ".sessions"), "sessions"},
 		{filepath.Join(dataDir, "artifacts"), "Artifact files"},
+		{filepath.Join(dataDir, "grok_sessions"), "Grok conversations"},
+		{filepath.Join(dataDir, "opencode_sessions"), "OpenCode conversations"},
 	} {
 		if platform.DirExists(dir.path) {
 			if err := os.RemoveAll(dir.path); err != nil {
@@ -270,7 +273,7 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 			"IMPRINT_DATA_DIR=" + dataDir,
 		}
 		output.Info("restarting Qdrant server...")
-		out, err := runner.RunCaptureEnv(venvPython, envVars,
+		out, err := runner.PythonOutput(venvPython, envVars,
 			"-c", `from imprint import qdrant_runner as q; h,p=q.ensure_running(download_now=True); print(f"running at {h}:{p}")`)
 		if err != nil {
 			output.Warn("server restart failed: " + err.Error() + "\n" + out)

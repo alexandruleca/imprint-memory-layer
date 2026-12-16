@@ -69,6 +69,8 @@ def _embedding_device_check() -> tuple[str, bool, str, str]:
         action = 'Run istaryo profile set auto to use a GPU when llama.cpp finds one.'
     elif available:
         action = 'Pick a GPU in Settings → GPU, or run istaryo config set model.gpu_device auto.'
+    elif not llama_runtime.gpu_build():
+        action = 'Update the GPU driver and run istaryo setup, which tries the GPU build again, or set model.device to auto.'
     else:
         action = 'Update the GPU driver (Vulkan on Windows and Linux) and run istaryo setup, or set model.device to auto.'
     if config.DEVICE == 'gpu':
@@ -195,7 +197,7 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
     if codex.exists():
         try:
             import tomllib
-            entry = tomllib.loads(codex.read_text()).get('mcp_servers', {}).get('imprint')
+            entry = tomllib.loads(codex.read_text(encoding='utf-8')).get('mcp_servers', {}).get('imprint')
             check('integration:codex', bool(entry and entry.get('enabled', True)), 'Registered' if entry else 'Not registered', 'Run istaryo setup codex, then reload the client and trust its hooks.')
         except (ValueError, OSError) as error:
             check('integration:codex', False, f'Invalid config: {type(error).__name__}', 'Repair the config syntax before running setup. Existing content was not changed.')
@@ -232,8 +234,8 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
             from fastmcp import Client
             from fastmcp.client.transports import StdioTransport
             with tempfile.TemporaryDirectory(prefix='imprint-doctor-') as directory:
-                transport = StdioTransport(command=sys.executable, args=['-m', 'imprint'], cwd=str(project_dir),
-                                           env=os.environ.copy(), log_file=Path(directory) / 'mcp.log')
+                transport = StdioTransport(command=sys.executable, args=['-P', '-m', 'imprint'], cwd=str(project_dir),
+                                           env={**os.environ, 'PYTHONPATH': str(project_dir)}, log_file=Path(directory) / 'mcp.log')
                 async with Client(transport) as client:
                     return len(await client.list_tools())
         try:

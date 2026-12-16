@@ -3,6 +3,104 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import Iterable
+
+
+def alive(pids: Iterable[int | None]) -> set[int]:
+    """Those of ``pids`` that are running. Windows is asked once which
+    processes there are, and then only about those: each question takes three
+    calls, and a caller's list can hold a thousand that ended long ago."""
+    wanted = {pid for pid in pids if isinstance(pid, int) and pid > 0}
+    if os.name == 'nt' and len(wanted) > 1:
+        existing = _windows_pids()
+        wanted = wanted if existing is None else wanted & existing
+    return {pid for pid in wanted if is_alive(pid)}
+
+
+def _windows_pids() -> set[int] | None:
+    """Every process id on this computer, or None when Windows does not say."""
+    import ctypes
+    from ctypes import wintypes
+    listed = ctypes.WinDLL('psapi').EnumProcesses
+    listed.argtypes = [ctypes.POINTER(wintypes.DWORD), wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    listed.restype = wintypes.BOOL
+    room = 4096
+    while True:
+        found, used = (wintypes.DWORD * room)(), wintypes.DWORD()
+        if not listed(found, ctypes.sizeof(found), ctypes.byref(used)):
+            return None
+        count = used.value // ctypes.sizeof(wintypes.DWORD)
+        if count < room:  # a full array may have left some out
+            return set(found[:count])
+        room *= 2
+
+
+def ancestors(limit: int = 6) -> list[int]:
+    """The processes this one was started by, the nearest first, as its
+    client's system numbers them: inside a WSL distribution those above the
+    launcher that the bridge names (``IMPRINT_CLIENT_PID``), read from
+    Windows. Empty or short where the system does not say."""
+    proc, named = os.environ.get('IMPRINT_CLIENT_PROC'), os.environ.get('IMPRINT_CLIENT_PID', '')
+    if proc and named.isdigit():
+        pid, above = int(named), lambda pid: _proc_parent(proc, pid)
+    elif sys.platform == 'win32':
+        parents = _windows_parents()
+        pid, above = parents.get(os.getpid(), 0), lambda pid: parents.get(pid, 0)
+    else:
+        pid, above = os.getppid(), (lambda pid: _proc_parent('/proc', pid)) if sys.platform.startswith('linux') else _ps_parent
+    found: list[int] = []
+    while pid > 1 and pid not in found and len(found) < limit:
+        found.append(pid)
+        pid = above(pid)
+    return found
+
+
+def _proc_parent(proc: str, pid: int) -> int:
+    try:
+        with open(os.path.join(proc, str(pid), 'stat'), encoding='utf-8', errors='replace') as stat:
+            return int(stat.read().rsplit(')', 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _ps_parent(pid: int) -> int:
+    import subprocess
+    try:
+        return int(subprocess.run(['ps', '-o', 'ppid=', '-p', str(pid)], capture_output=True, text=True, encoding='utf-8',
+                                  errors='replace', timeout=2).stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+
+
+def _windows_parents() -> dict[int, int]:
+    """Each process's parent, from one snapshot; empty when Windows does not say."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):  # PROCESSENTRY32W
+        _fields_ = [('dwSize', wintypes.DWORD), ('cntUsage', wintypes.DWORD), ('th32ProcessID', wintypes.DWORD),
+                    ('th32DefaultHeapID', ctypes.c_size_t), ('th32ModuleID', wintypes.DWORD), ('cntThreads', wintypes.DWORD),
+                    ('th32ParentProcessID', wintypes.DWORD), ('pcPriClassBase', wintypes.LONG), ('dwFlags', wintypes.DWORD),
+                    ('szExeFile', wintypes.WCHAR * 260)]
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    for walk in (kernel.Process32FirstW, kernel.Process32NextW):
+        walk.argtypes, walk.restype = [wintypes.HANDLE, ctypes.POINTER(Entry)], wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = kernel.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if snapshot in (None, ctypes.c_void_p(-1).value):
+        return {}
+    entry, parents = Entry(dwSize=ctypes.sizeof(Entry)), {}
+    try:
+        more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            parents[entry.th32ProcessID] = entry.th32ParentProcessID
+            more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
+    return parents
 
 
 def is_alive(pid: int | None) -> bool:
@@ -91,7 +189,7 @@ def _ps_start(pid: int, *, stable: bool) -> str | None:
     import subprocess
     env = {**os.environ, **_STABLE_PS} if stable else None
     try:
-        out = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True,
+        out = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True, encoding='utf-8', errors='replace',
                              timeout=5, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -129,7 +227,7 @@ def stopped(pid: int | None) -> bool:
         return text[text.rfind(')') + 2:].startswith('T')
     import subprocess
     try:
-        out = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True, timeout=5)
+        out = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=5)
     except (OSError, subprocess.SubprocessError):
         return False
     return out.returncode == 0 and out.stdout.strip().startswith('T')

@@ -64,7 +64,7 @@ projects = find_projects(%q)
 print(json.dumps([{"name": p["name"], "path": p["path"]} for p in projects]))
 `, projectDir, targetDir)
 
-	out, err := runner.RunCapture(venvPython, "-c", detectScript)
+	out, err := runner.PythonOutput(venvPython, nil, "-c", detectScript)
 	if err != nil {
 		output.Fail("Project detection failed: " + err.Error())
 	}
@@ -93,7 +93,7 @@ print(json.dumps([{"name": p["name"], "path": p["path"]} for p in projects]))
 		pyArgs = append(pyArgs, p.Path+":"+p.Name)
 	}
 
-	cmd := runner.CommandWithEnv(venvPython, pyArgs, envVars...)
+	cmd := runner.Python(venvPython, pyArgs, envVars...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin

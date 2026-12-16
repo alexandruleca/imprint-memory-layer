@@ -54,8 +54,9 @@ import re
 import threading
 
 from .. import event_clock, peer_clock
+from ..sqlite_rows import fetch
 from ..tasks.actors import ACTORS, SYSTEM, _actor
-from . import comments as C, demos as D, files as F
+from . import comments as C, deck, demos as D, files as F
 from .bundle import link_id, unb64
 from .links import SHARE_HOST
 from .state import COMMENT_ACTORS, DEMO_REF_ACTORS
@@ -141,8 +142,8 @@ def manifest(workspace: str) -> dict[str, float]:
     with reading(workspace) as conn:
         if conn is None:
             return {}
-        found = {f"e:{row['id']}": 0.0 for row in conn.execute('SELECT id FROM events')}
-        needed = [row['sha'] for row in conn.execute('SELECT DISTINCT sha FROM refs')]
+        found = {f"e:{row['id']}": 0.0 for row in fetch(conn, 'SELECT id FROM events')}
+        needed = [row['sha'] for row in fetch(conn, 'SELECT DISTINCT sha FROM refs')]
     found.update({f'f:{sha}': _held(workspace, sha) for sha in needed})
     return found
 
@@ -169,7 +170,7 @@ def _brought(workspace: str, ids: set[str]) -> set[str]:
             if row['id'] in ids:
                 data = json.loads(row['data'])
                 if row['kind'] == 'published':
-                    found.update(item['sha256'] for item in data['files'])
+                    found.update(item['sha256'] for item in deck.every_file(data))
                 else:
                     found.add(data['sha256'])
     return found
@@ -490,6 +491,13 @@ def _version_files(files) -> bool:
     return True
 
 
+def _notes(value) -> bool:
+    """A deck's speaker notes, which its Version names apart from its files (ADR 0457)."""
+    return value is None or (isinstance(value, dict) and isinstance(value.get('sha256'), str)
+                             and bool(_SHA.fullmatch(value['sha256'])) and type(value.get('size')) is int
+                             and 0 <= value['size'] <= F.MAX_FILE)
+
+
 def _published(data: dict) -> bool:
     return (isinstance(data.get('version'), str) and bool(VERSION_ID.fullmatch(data['version']))
             and type(data.get('number')) is int
@@ -497,7 +505,7 @@ def _published(data: dict) -> bool:
             and _version_files(data.get('files'))
             and isinstance(data.get('entry'), str) and data['entry'] in {item['path'] for item in data['files']}
             and all(_text(data.get(key), optional=True) for key in ('note', 'task', 'restored_from'))
-            and D.valid_presents(data.get('presents')))
+            and D.valid_presents(data.get('presents')) and _notes(data.get('notes')))
 
 
 # What each event the fold reads needs in its data; an event of a kind a
@@ -593,7 +601,7 @@ def _needs(workspace: str, sha: str) -> tuple[bool, int | None]:
             return False, None
         state = state_of(conn, row['artifact'])
     for version in state.get('versions', []):
-        for item in version['files']:
+        for item in deck.every_file(version):
             if item['sha256'] == sha:
                 return True, item['size']
     return True, None

@@ -144,7 +144,7 @@ ingest inside the container before handing it to your team.
 The MCP server speaks stdio. To bridge from a host-side IDE:
 
 ```bash
-docker exec -i imprint python -m imprint
+docker exec -i imprint python -P -m imprint
 ```
 
 Point your IDE's MCP config at that command. Most users prefer to install

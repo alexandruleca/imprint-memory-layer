@@ -3,16 +3,18 @@
 The dashboard server keeps one encrypted relay room open with each paired
 device it both sends to and receives from. Over it a device pushes its Live
 report every 3 seconds while the other one watches, and answers requests
-(``live``, ``watch``, ``trail`` for an agent's conversation). Nothing is
-stored: links, reports and their state live in this process.
+(``live``, ``watch``, ``trail`` for an agent's conversation, ``claim`` for a
+Dispatched session's claim). Nothing of a report is stored: links, reports
+and their state live in this process. Only ``claim`` stores anything: one
+Task's records, on the Board.
 
 The room and the key come from the pair: the room id is an HMAC of the
 pair's room keyed by its secret, and the sync handshake (``sync_ws._accept``
 and ``_join``) runs on the secret as its PIN, the lower fingerprint
 providing. After it, sealed JSON frames::
 
-    provider → {"live": V, "min": M, "name": …, "pairs": P, "device": {fingerprint, …}}
-    consumer → {"live": V, "min": M, "name": …, "pairs": P}
+    provider → {"live": V, "min": M, "name": …, "pairs": P, "claims": true, "device": {fingerprint, …}}
+    consumer → {"live": V, "min": M, "name": …, "pairs": P, "claims": true}
                or  {"refused": "version", "live": V, "min": M}
     either   → {"id": …, "op": …, "body": {…}}                  a request
              → {"id": …, "ok": true, "body": …}                 its answer
@@ -20,6 +22,8 @@ providing. After it, sealed JSON frames::
              → {"push": "live", "body": report, "at": t}        while watched
              → {"pairs": P}                                     its pairs changed
              → {"refused": "…"}                                 a frame it would not read
+
+``claims`` says the device answers ``claim``; an older release leaves it out.
 
 ``P`` is ``{"sends": [pair id, …], "receives": [pair id, …]}``: the active,
 enabled pairs with the other device that send from this one and that bring
@@ -38,6 +42,7 @@ that fails to open (altered, dropped or replayed) ends the link.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import hashlib
 import hmac
@@ -240,6 +245,53 @@ async def _live(link: 'Link', body: dict):
     return await link._read_report()
 
 
+@handler('claim')
+async def _claim(link: 'Link', body: dict):
+    """``{pair, task, records}``: the other device claimed a Task for a
+    Dispatched session. Store its records of that Task, then answer with this
+    device's: a claim made here before is among them, and one made here
+    afterwards finds the other device's. With them come those of its Blockers."""
+    return await asyncio.to_thread(_take_claim, link, body)
+
+
+def _take_claim(link: 'Link', body: dict) -> dict:
+    from . import config
+    from .tasks import travel
+    record = _claim_pair(link, body.get('pair'))
+    if record is None:
+        raise LinkError('That pairing is no longer active')
+    workspace, task = record['workspace'], body.get('task')
+    if workspace not in config.get_known_workspaces():
+        raise LinkError('That workspace no longer exists')
+    try:
+        travel.store(task, body.get('records'), workspace)
+    except ValueError as error:
+        raise LinkError(str(error)) from error
+    records = travel.records(task, workspace, blockers=True)
+    if _claim_pair(link, body.get('pair')) is None:  # paused while this was stored and read
+        raise LinkError('That pairing is no longer active')
+    return {'records': records}
+
+
+def _claim_pair(link: 'Link', pair_id) -> dict | None:
+    """This device's record of a pair that carries claims on ``link`` now:
+    active, enabled and both ways on both devices. Read again at the point of
+    use: a pause here counts before the link has told the other device."""
+    from . import sync_pairs
+    theirs = link.theirs
+    if theirs is None or not isinstance(pair_id, str) or pair_id not in theirs['sends'] & theirs['receives']:
+        return None
+    try:
+        record = sync_pairs.get(pair_id)
+    except ValueError:
+        return None
+    policy = sync_ws.SyncPolicy.parse(record['direction'])
+    if (record['state'] == 'active' and record.get('enabled') is True and policy.send and policy.receive
+            and record['peer']['fingerprint'] == link.plan.fingerprint):
+        return record
+    return None
+
+
 def _trail_page(value) -> int | None:
     """A conversation page offset from a trail request, or None when absent."""
     if value is None:
@@ -258,9 +310,9 @@ _TRAIL_WORKSPACE = '_workspace'
 async def _trail(link: 'Link', body: dict):
     """``{agent, after?, before?}``: one page of an agent's conversation on this
     device, as its own panel reads it (ADR 0244), only when the agent is shared
-    with the other device (ADR 0251). A hosted Cursor session uses this device's
+    with the other device (ADR 0251). A hosted session uses this device's
     hosted record reader (ADR 0278), not a terminal transcript."""
-    from . import agents_live
+    from . import agent_activity, agents_live
     agent_id = body.get('agent')
     if not isinstance(agent_id, str) or not agent_id or len(agent_id) > 200:
         raise LinkError('malformed trail request')
@@ -271,7 +323,7 @@ async def _trail(link: 'Link', body: dict):
     if agent is None or not link.shares(agent):
         raise LinkError('That agent is not shared with this device')
     try:
-        if agent.get('hosted') or agent.get('client') == 'cursor-hosted':
+        if agent_activity.is_hosted(agent):
             page = await asyncio.to_thread(_hosted_trail, agent_id, after, before)
         else:
             page = await asyncio.to_thread(agents_live.conversation, agent_id, after=after, before=before)
@@ -518,6 +570,7 @@ class Link:
         self.since = self.seen_at = self.report_at = None
         self.report: dict | None = None
         self.version: int | None = None
+        self.claims = False      # the other device answers ``claim``
         self.error = ''
         self.refusals = 0        # frames the other device would not read
         self.watched = False     # the other device watches this one
@@ -626,7 +679,8 @@ class Link:
         async with ws_connect(relay.url(plan.room, role), max_size=SOCKET_LIMIT, max_queue=4, close_timeout=2) as ws:
             self._socket = ws
             told = self.scope.told()
-            hello = {'live': self.speaks[0], 'min': self.speaks[1], 'name': socket.gethostname(), 'pairs': told}
+            hello = {'live': self.speaks[0], 'min': self.speaks[1], 'name': socket.gethostname(), 'pairs': told,
+                     'claims': True}
             if plan.provider:
                 channel, peer = await sync_ws._accept(ws, plan.room, plan.secret)
                 self._check_identity(peer)
@@ -649,6 +703,7 @@ class Link:
             if not plan.provider:
                 await channel.send(hello)
             self._channel, self.version, self.theirs, self._told = channel, version, pairs, told
+            self.claims = theirs.get('claims') is True
             self.name = sync_ws._printable(theirs.get('name') or self.name, 128)
             self.online, self.since, self.seen_at, self.error = True, time.time(), time.time(), ''
             self._sync_watch()
@@ -817,6 +872,7 @@ class Link:
         self._channel, self.online, self.report, self.report_at = None, False, None, None
         self.watched = self.watching = False
         self.theirs = self._told = None
+        self.claims = False
         for task in list(self._tasks):
             task.cancel()
         self._pusher = self._watch_change = self._telling = None
@@ -959,6 +1015,19 @@ def peers() -> list[dict]:
     return [link.state() for link in list(_links.values())]
 
 
+def seen_at(fingerprint: str) -> float | None:
+    """When that device was last heard on its live link, up or not."""
+    link = _links.get(fingerprint)
+    return link.seen_at if link is not None else None
+
+
+def takes_claims(fingerprint: str, pair_id: str) -> bool:
+    """Whether a claim can go to that device over its live link now, for the
+    workspace of that pair; from any thread."""
+    link = _links.get(fingerprint)
+    return link is not None and link.online and link.claims and _claim_pair(link, pair_id) is not None
+
+
 async def request(fingerprint: str, op: str, body: dict | None = None, timeout: float = REQUEST_TIMEOUT):
     """Ask a linked device; raises LinkError when it is offline, refuses or
     does not answer within ``timeout``. Any event loop may await it."""
@@ -974,12 +1043,28 @@ async def request(fingerprint: str, op: str, body: dict | None = None, timeout: 
     return await link.request(op, body, timeout)
 
 
-def call(fingerprint: str, op: str, body: dict | None = None, timeout: float = REQUEST_TIMEOUT):
-    """``request`` for code outside the event loop (a worker thread)."""
+def call(fingerprint: str, op: str, body: dict | None = None, timeout: float = REQUEST_TIMEOUT, *,
+         on_wait: Callable[[], None] | None = None):
+    """``request`` for code outside the event loop (a worker thread).
+    ``on_wait`` runs every second until the answer is there; what it raises
+    ends the wait."""
     loop = _loop
     if loop is None:
         raise LinkError('No live links run in this process')
-    return asyncio.run_coroutine_threadsafe(request(fingerprint, op, body, timeout), loop).result(timeout + 5)
+    asked = asyncio.run_coroutine_threadsafe(request(fingerprint, op, body, timeout), loop)
+    end = time.monotonic() + timeout + 5
+    try:
+        while True:
+            try:
+                return asked.result(min(1.0, max(0.0, end - time.monotonic())) if on_wait else timeout + 5)
+            except TimeoutError:
+                if asked.done() or time.monotonic() >= end or not on_wait:
+                    raise
+            on_wait()
+    except concurrent.futures.CancelledError:
+        raise LinkError('The live links of this process are closing') from None
+    finally:
+        asked.cancel()  # nothing once it has answered
 
 
 async def manage(*, tick: float = TICK, report: Callable[[], dict] = _report) -> None:

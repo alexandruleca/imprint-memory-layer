@@ -30,7 +30,7 @@ class DesktopService {
       fs.writeSync(log, `\n--- Istaryo desktop start @ ${new Date().toISOString()} ---\n`);
       this.proc = this.spawnProcess(
         this.python,
-        ['-m', 'imprint.desktop_server', '--port', String(this.port)],
+        ['-P', '-m', 'imprint.desktop_server', '--port', String(this.port)],
         {
           cwd: this.projectDir,
           env: {

@@ -5,10 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/hunter/imprint/internal/hooks"
+	"github.com/hunter/imprint/internal/instructions"
 	"github.com/hunter/imprint/internal/jsonutil"
 	"github.com/hunter/imprint/internal/platform"
 )
@@ -61,6 +61,11 @@ func TestCursorSetupWritesItsHooksBesideTheUsersOwn(t *testing.T) {
 		"beforeShellExecution": {{"command": hooks.CursorApprovalCommand(hp), "timeout": hooks.CursorApprovalTimeout}},
 		"beforeMCPExecution":   {{"command": hooks.CursorApprovalCommand(hp), "timeout": hooks.CursorApprovalTimeout}},
 	}
+	if runtime.GOOS != "windows" { // where a shell runs them (ADR 0475)
+		notices := func(event string) string { return hooks.ToolNoticesCommand(hp, event) }
+		want["postToolUse"] = append(want["postToolUse"], map[string]any{"command": notices("PostToolUse"), "timeout": 5})
+		want["preToolUse"] = []map[string]any{{"command": notices("PreToolUse"), "matcher": "^MCP:", "timeout": 5}}
+	}
 	got, _ := json.Marshal(data["hooks"])
 	wanted, _ := json.Marshal(want)
 	if string(got) != string(wanted) {
@@ -74,10 +79,8 @@ func TestCursorSetupWritesItsHooksBesideTheUsersOwn(t *testing.T) {
 	events := map[string]string{"SessionStart": "sessionStart", "PreCompact": "preCompact", "PostToolUse": "postToolUse", "Stop": "stop"}
 	for _, spec := range claudeCodeHooks(hp, true) {
 		event, ok := events[spec.event]
-		if !ok || strings.Contains(spec.command, "prompt_notices.sh") {
-			// The notice hook needs no twin: Cursor's sessions have no notice file, so when
-			// Cursor runs Claude Code's copy it prints nothing (ADR 0240).
-			continue
+		if !ok {
+			continue // The notice hooks on a prompt and after a failed call among them: the script says nothing to Cursor there.
 		}
 		found := false
 		for _, entry := range want[event] {
@@ -133,5 +136,44 @@ func TestCursorMCPEntryForwardsTheSessionsImprintVariables(t *testing.T) {
 	})
 	if string(got) != string(want) || servers["other"] == nil {
 		t.Fatalf("mcp.json = %s\nwant env %s", first, want)
+	}
+}
+
+// The rule's place before ADR 0446 is emptied, but only a text this release
+// writes is deleted there; anything else is kept as a backup.
+func TestCursorsFormerRuleIsDeletedOnlyWhenItIsIstaryos(t *testing.T) {
+	for name, c := range map[string]struct {
+		content string
+		kept    bool
+	}{
+		"the full rule":     {instructions.CursorRule, false},
+		"the short rule":    {instructions.Rule("cursor", false), false},
+		"changed by a hand": {instructions.CursorRule + "\nAlways answer in Latin.\n", true},
+		"someone else's":    {"My own rule.\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("IMPRINT_INSTRUCTIONS_FULL_RULES", "")
+			project := filepath.Join(home, "runtime")
+			bp := backendPaths{ProjectDir: project, VenvPython: filepath.Join(project, "python"), DataDir: filepath.Join(project, "data")}
+			former := platform.CursorFormerRulePath()
+			writeCleanupFixture(t, former, c.content)
+			for range 2 {
+				SetupCursor(func() backendPaths { return bp })
+			}
+			if exists(former) || !exists(platform.CursorRulePath()) {
+				t.Fatal("the former rule remains, or the new one is missing")
+			}
+			backups, _ := filepath.Glob(former + ".imprint-*.bak")
+			if !c.kept {
+				if len(backups) != 0 {
+					t.Fatalf("a text of this release was kept: %v", backups)
+				}
+			} else if len(backups) != 1 || readFile(t, backups[0]) != c.content {
+				t.Fatalf("kept %v, want one copy of the person's text", backups)
+			}
+		})
 	}
 }

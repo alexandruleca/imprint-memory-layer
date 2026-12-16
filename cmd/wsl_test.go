@@ -124,7 +124,7 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 			// each tool call, are one script beside the launcher (ADRs 0212,
 			// 0240, 0275).
 			prompt := path.Join(path.Dir(hooksFile), "imprint-prompt")
-			if strings.Count(string(encoded), "imprint-prompt'\"") != 1 || strings.Count(string(encoded), "imprint-prompt' PostToolUse") != 1 ||
+			if strings.Count(string(encoded), "imprint-prompt'\"") != 1 || strings.Count(string(encoded), "imprint-prompt' PostToolUse\"") != 1 ||
 				!strings.Contains(string(encoded), "UserPromptSubmit") {
 				t.Fatalf("%s notice hooks: %s", target, encoded)
 			}
@@ -133,6 +133,9 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 				t.Fatalf("prompt script: %s %v", script, err)
 			}
 			// Claude Code's permission prompts reach the Windows dashboard through the launcher (ADR 0249).
+			if want := map[string]int{"claude-code": 1, "codex": 0}[target]; strings.Count(string(encoded), "imprint-prompt' PostToolUseFailure") != want {
+				t.Fatalf("%s after a failed tool call: %s", target, encoded)
+			}
 			if want := map[string]int{"claude-code": 1, "codex": 0}[target]; strings.Count(string(encoded), "imprint-wsl' hook permission-request") != want ||
 				strings.Contains(string(encoded), "PermissionRequest") != (want == 1) {
 				t.Fatalf("%s permission hook: %s", target, encoded)
@@ -162,10 +165,11 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 	script := wslLauncher(p, bp, "imprint-wsl")
 	for _, part := range []string{"wslpath -u", "exec \"$python\"", "--data-dir", "--cwd \"$PWD\"", "\"$@\"",
 		// Claude Code's conversation, so the Windows server holds claims as it (ADR 0210).
-		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\"",
+		"--client-session \"${CLAUDE_CODE_SESSION_ID:-${IMPRINT_CLIENT_SESSION:-}}\"",
 		// Claude Code's inbox reaches the Windows server, which relays messages to it (ADR 0245).
-		// and a Dispatched run's marker, so its hooks leave its calls alone (ADR 0277).
-		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN\"",
+		// and a Dispatched run's marker, so its hooks leave its calls alone (ADR 0277),
+		// and what Grok's entry says of its session (ADR 0446).
+		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN:IMPRINT_WORKSPACE:IMPRINT_CLIENT\"",
 		// The launcher's process, whose ancestors hold Cursor's command line (ADR 0277).
 		"--client-pid \"$$\""} {
 		if !strings.Contains(script, part) {
@@ -176,13 +180,20 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 	if !strings.HasSuffix(script, `--home '/home/test' "$@"`+"\n") {
 		t.Fatalf("launcher fixes an action: %s", script)
 	}
+	// A registered OpenCode data directory (custom XDG) reaches the idle learner.
+	withData := wslLauncher(wslProfile{Distribution: "Ubuntu", Home: "/home/test",
+		OpenCodeData: "/home/test/xdg/opencode"}, bp, "imprint-wsl")
+	if !strings.Contains(withData, "--opencode-data '/home/test/xdg/opencode'") ||
+		!strings.HasSuffix(withData, `--home '/home/test' --opencode-data '/home/test/xdg/opencode' "$@"`+"\n") {
+		t.Fatalf("opencode data: %s", withData)
+	}
 	command := wslLauncher(p, bp, "imprint", "cli")
 	if !strings.HasSuffix(command, `--home '/home/test' cli "$@"`+"\n") || !strings.HasPrefix(command, "#!/bin/sh\n"+wslBridgeMarker+" (imprint).\n") {
 		t.Fatalf("imprint command: %s", command)
 	}
-	prompt := wslPromptScript(bp)
-	for _, part := range []string{"#!/bin/sh\n" + wslBridgeMarker + " (imprint-prompt).\n", "exec sh \"$(wslpath -u ",
-		shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")), `"$(wslpath -u 'C:\with spaces\data')"`} {
+	prompt := wslPromptScript(wslProfile{Distribution: "Lab-1.0"}, bp)
+	for _, part := range []string{"#!/bin/sh\n" + wslBridgeMarker + " (imprint-prompt).\n", "script=$(wslpath -u ",
+		shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")), `"$(wslpath -u 'C:\with spaces\data')"`, ` 'Lab-1.0'` + "\n"} {
 		if !strings.Contains(prompt, part) {
 			t.Fatalf("prompt script misses %s: %s", part, prompt)
 		}
@@ -200,6 +211,54 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 	}
 	if got := wslUNC("Ubuntu", "/home/user/../project"); got != `\\wsl.localhost\Ubuntu\home\project` {
 		t.Fatal(got)
+	}
+}
+
+// Cursor and Grok take a hook's exit of 2 for a refusal of the call it runs
+// before, and a shell that cannot read its script exits 2. So a distribution
+// whose Windows runtime is gone, or cannot be reached, keeps its calls.
+func TestWSLPromptScriptRefusesNothingWithoutTheRuntime(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the script runs in a WSL distribution's shell")
+	}
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+		file := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0755); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	wrapper := write("imprint-prompt", wslPromptScript(wslProfile{Distribution: "Lab-1.0"},
+		backendPaths{ProjectDir: filepath.Join(dir, "the runtime"), DataDir: filepath.Join(dir, "the data")}))
+	run := func(shell, wslpath string) (string, error) {
+		t.Helper()
+		write("bin/wslpath", "#!/bin/sh\n"+wslpath+"\n")
+		child := exec.Command(shell, wrapper, "PreToolUse")
+		child.Env = append(os.Environ(), "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"))
+		out, err := child.CombinedOutput()
+		return string(out), err
+	}
+	for _, shell := range []string{"sh", "bash"} {
+		if _, err := exec.LookPath(shell); err != nil {
+			continue
+		}
+		for _, wslpath := range []string{`echo "$2"`, "exit 1"} {
+			if out, err := run(shell, wslpath); err != nil || out != "" {
+				t.Fatalf("%s without the script, wslpath %q: %q %v", shell, wslpath, out, err)
+			}
+		}
+		script := write("the runtime/imprint/prompt_notices.sh", `echo "$1|$2|$3"`)
+		if out, err := run(shell, `echo "$2"`); err != nil || out != filepath.Join(dir, "the data")+"|PreToolUse|Lab-1.0\n" {
+			t.Fatalf("%s: %q %v", shell, out, err)
+		}
+		if err := os.Remove(script); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -440,7 +499,7 @@ func TestWindowsSetupGivesRegisteredWSLHomesIstaryoBesideTheirImprint(t *testing
 		if args[1] == "Gone" {
 			return "", errors.New("distribution unavailable")
 		}
-		return local(args[len(args)-1]), nil
+		return answerWSL(local, nil)(args...)
 	}
 	bp := backendPaths{ProjectDir: project, VenvPython: `D:\Custom\python.exe`, DataDir: "/data"}
 	ours := wslProfile{Distribution: "Ubuntu", Home: "/home/ours", ClaudeHome: "/home/ours/.claude", CodexHome: "/home/ours/.codex"}
@@ -566,7 +625,7 @@ func TestWSLCursorRegistrationWithoutCursorCLIRecordsItsStoreAndWritesNothing(t 
 	}
 	linux := `{"mcpServers":{"imprint":{"command":"/home/test/.local/share/imprint/.venv/bin/python"}}}`
 	writeCleanupFixture(t, local(path.Join(p.CursorHome, "mcp.json")), linux)
-	runWSL = func(args ...string) (string, error) { return local(args[len(args)-1]), nil }
+	runWSL = answerWSL(local, nil)
 	if err := cleanupWSLRegistrations(project, wslTargets()); err != nil {
 		t.Fatal(err)
 	}
@@ -664,7 +723,7 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 			probe = joined
 			return "/home/test\n\n\n/home/test/.claude.json\n/home/test/.cursor\n\n\n/home/test/.local/bin/agent\n", nil
 		}
-		return local(args[len(args)-1]), nil // wslpath -w
+		return answerWSL(local, nil)(args...)
 	}
 	p, err := probeWSL("Ubuntu", "", "", "", "")
 	if err != nil || p.CursorCLI != "/home/test/.local/bin/agent" || p.CursorHome != "/home/test/.cursor" {
@@ -676,12 +735,14 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	}
 
 	registry := local(path.Join(p.CursorHome, "mcp.json"))
-	rule := local(path.Join(p.CursorHome, "rules", "imprint.mdc"))
+	rule := local(path.Join(p.CursorHome, "rules", "imprint", "imprint.mdc"))
+	former := local(path.Join(p.CursorHome, "rules", "imprint.mdc")) // before ADR 0446
 	userRule := local(path.Join(p.CursorHome, "rules", "mine.mdc"))
 	hooksFile := local(path.Join(p.CursorHome, "hooks.json"))
 	launcher := path.Join(p.CursorHome, "imprint-wsl")
 	writeCleanupFixture(t, registry, `{"mcpServers":{"other":{"command":"keep-other","args":["serve"]}},"keep":true}`)
 	writeCleanupFixture(t, userRule, "User rule.\n")
+	writeCleanupFixture(t, former, "an earlier release's rule")
 	writeCleanupFixture(t, hooksFile, `{"version":1,"hooks":{"stop":[{"command":"./mine.sh"}]}}`)
 	bp := backendPaths{ProjectDir: project, VenvPython: filepath.Join(project, ".venv", "bin", "python"), DataDir: filepath.Join(project, "data")}
 	var executable []string
@@ -728,7 +789,13 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	if first[1] != instructions.Rule("cursor", false) {
 		t.Fatalf("rule = %q", first[1])
 	}
-	if !slices.Equal(executable, []string{launcher, launcher}) {
+	if _, err := os.Stat(former); !os.IsNotExist(err) {
+		t.Fatal("the rule's former copy remains, so Cursor would load it twice")
+	}
+	if kept, _ := filepath.Glob(former + ".imprint-*.bak"); len(kept) != 1 || readFile(t, kept[0]) != "an earlier release's rule" {
+		t.Fatalf("a former copy that is not this release's text was not kept: %v", kept)
+	}
+	if prompt := path.Join(path.Dir(launcher), wslPromptName); !slices.Equal(executable, []string{launcher, prompt, launcher, prompt}) {
 		t.Fatalf("made executable: %v", executable)
 	}
 	// Cursor's hooks, in its own format, through the launcher (ADR 0236).
@@ -747,6 +814,12 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 		"beforeShellExecution": {{"command": command("cursor-approval"), "timeout": hooks.CursorApprovalTimeout}},
 		"beforeMCPExecution":   {{"command": command("cursor-approval"), "timeout": hooks.CursorApprovalTimeout}},
 	}
+	// The notice hooks run the script beside the launcher (ADR 0475).
+	notices := func(event string) string {
+		return shellQuote(path.Join(path.Dir(launcher), wslPromptName)) + " " + event
+	}
+	want["postToolUse"] = append(want["postToolUse"], map[string]any{"command": notices("PostToolUse"), "timeout": 5})
+	want["preToolUse"] = []map[string]any{{"command": notices("PreToolUse"), "matcher": "^MCP:", "timeout": 5}}
 	gotHooks, _ := json.Marshal(hooksData["hooks"])
 	wantHooks, _ := json.Marshal(want)
 	if string(gotHooks) != string(wantHooks) || hooksData["version"] != float64(1) {
@@ -768,7 +841,7 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	if servers := data["mcpServers"].(map[string]any); servers["imprint"] != nil || servers["other"] == nil || data["keep"] != true {
 		t.Fatalf("removal left %v", data)
 	}
-	for _, gone := range []string{rule, local(launcher)} {
+	for _, gone := range []string{rule, local(launcher), local(path.Join(path.Dir(launcher), wslPromptName))} {
 		if _, err := os.Stat(gone); !os.IsNotExist(err) {
 			t.Fatalf("%s remains", gone)
 		}
@@ -965,7 +1038,8 @@ func TestWSLListingReportsProfilesAndEnrollment(t *testing.T) {
 		if args[1] == "Debian" {
 			return "", errors.New("distribution unavailable")
 		}
-		return "/home/me\n/home/me/.claude\n\n/home/me/.claude.json\n/home/me/.cursor\n/home/me/.cline\n\n", nil
+		return "/home/me\n/home/me/.claude\n\n/home/me/.claude.json\n/home/me/.cursor\n/home/me/.cline\n\n\n" +
+			"/home/me/.grok\n/home/me/.config/opencode\n/home/me/.local/share/opencode\n", nil
 	}
 	project := t.TempDir()
 	ubuntu := wslProfile{Distribution: "Ubuntu", Home: "/home/me", ClaudeHome: "/home/me/.claude", CursorHome: "/home/me/.cursor"}
@@ -983,16 +1057,19 @@ func TestWSLListingReportsProfilesAndEnrollment(t *testing.T) {
 
 	listing := listWSL(project)
 	encoded, _ := json.Marshal(listing)
-	want := `{"targets":[{"name":"claude-code","label":"Claude Code"},{"name":"cursor","label":"Cursor"},{"name":"codex","label":"Codex"},{"name":"copilot","label":"GitHub Copilot"},{"name":"cline","label":"Cline"}],` +
+	want := `{"targets":[{"name":"claude-code","label":"Claude Code"},{"name":"cursor","label":"Cursor"},{"name":"codex","label":"Codex"},{"name":"copilot","label":"GitHub Copilot"},{"name":"cline","label":"Cline"},{"name":"opencode","label":"OpenCode"},{"name":"grok","label":"Grok"}],` +
 		`"distributions":[{"distribution":"Ubuntu","home":"/home/me","clients":[` +
 		`{"name":"claude-code","profile":"/home/me/.claude","enrolled":true},` +
 		`{"name":"cursor","profile":"/home/me/.cursor","enrolled":true},` +
 		`{"name":"codex","profile":"","enrolled":false},` +
 		`{"name":"copilot","profile":"","enrolled":false},` +
-		`{"name":"cline","profile":"/home/me/.cline","enrolled":false}]},` +
+		`{"name":"cline","profile":"/home/me/.cline","enrolled":false},` +
+		`{"name":"opencode","profile":"/home/me/.config/opencode","enrolled":false},` +
+		`{"name":"grok","profile":"/home/me/.grok","enrolled":false}]},` +
 		`{"distribution":"Debian","error":"distribution unavailable","clients":[` +
 		`{"name":"claude-code","profile":"","enrolled":false},{"name":"cursor","profile":"","enrolled":false},{"name":"codex","profile":"","enrolled":false},` +
-		`{"name":"copilot","profile":"","enrolled":false},{"name":"cline","profile":"","enrolled":false}]}]}`
+		`{"name":"copilot","profile":"","enrolled":false},{"name":"cline","profile":"","enrolled":false},` +
+		`{"name":"opencode","profile":"","enrolled":false},{"name":"grok","profile":"","enrolled":false}]}]}`
 	if string(encoded) != want {
 		t.Fatalf("listing\n got %s\nwant %s", encoded, want)
 	}

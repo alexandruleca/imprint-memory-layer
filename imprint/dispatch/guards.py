@@ -291,30 +291,13 @@ FETCH_EVERY = 60.0
 # pushed since (T-ef2d4).
 _fetched: dict[tuple[str, ...], float] = {}
 NO_UPSTREAM = 'no upstream'
-_BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
-
-
-_REPOINTED_BASE = re.compile(r'^Repointed the Task base to (\S+) at ([0-9a-f]{40,64})\.$')
-
 def branch_base(task: str, workspace: str | None) -> tuple[str, str, str | None] | None:
     """The explicit base correction, or the first Dispatcher branch origin (ADR 0223)."""
     try:
         history = tasks.history(task, workspace=workspace)
     except LookupError:
         return None
-    for event in reversed(history):
-        if event['kind'] == 'checkpoint' and event.get('actor') == 'system':
-            text = event['data'].get('text')
-            tip = event['data'].get('commit')
-            corrected = _REPOINTED_BASE.fullmatch(text) if isinstance(text, str) else None
-            if corrected and isinstance(tip, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', tip):
-                return corrected.group(1), corrected.group(2), tip
-    for event in history:
-        if event['kind'] == 'checkpoint' and (event['session'] or '').startswith('dispatch:'):
-            made = _BASE_BRANCH.search(event['data'].get('text') or '')
-            if made:
-                return made.group(1), made.group(2), None
-    return None
+    return tasks.work.checkpoint_base(history)
 
 
 def branch_origin(task: str, workspace: str | None) -> tuple[str, str] | None:
@@ -335,9 +318,10 @@ def made_from(task: str, workspace: str | None) -> str | None:
 
 
 # The branches a project's work goes into, whatever the repository calls its
-# integration branch; a Task's own branch is never one (ADR 0268).
+# integration branch; a Task's or Feature's own branch is never one (ADR 0268).
 MAINLINES = ('dev', 'develop', 'main', 'master', 'trunk')
 TASK_BRANCH = 'task/'
+is_feature_branch = tasks.feature_branches.is_feature_branch
 
 
 def is_task_branch(branch: str | None) -> bool:
@@ -364,20 +348,22 @@ def project_base(folder: dict, workspace: str | None, *, network: bool = True, l
         return checked
     candidates = []
     source = tasks.project_source(folder['project'], workspace=workspace) if folder.get('project') else None
-    if source:
+    if source and not is_task_branch(source['base']) and not is_feature_branch(source['base']):
         candidates.append(source['base'])
     tracked = git.listed_remote(listing, checked) if listing is not None else git.upstream_remote(path, checked)
     default = git.default_branch(path, (checked and tracked) or 'origin', network=network, listing=listing)
     if default:
         candidates.append(default)
     for name in dict.fromkeys([*candidates, *MAINLINES]):
-        if not is_task_branch(name) and (name in listing['heads'] if listing is not None else _local_branch(path, name)):
+        if (not is_task_branch(name) and not is_feature_branch(name)
+                and (name in listing['heads'] if listing is not None else _local_branch(path, name))):
             return name
     if checked is None:
         return folder['commit']
-    if not is_task_branch(checked):
+    if not is_task_branch(checked) and not is_feature_branch(checked):
         return checked
-    raise ValueError(f"{folder.get('project') or path}: its folder {path} is on {checked}, a Task's branch, and it has "
+    kind = "a Feature's" if is_feature_branch(checked) else "a Task's"
+    raise ValueError(f"{folder.get('project') or path}: its folder {path} is on {checked}, {kind} branch, and it has "
                      f"no main branch ({', '.join(MAINLINES)}) to start new work from: check one out there")
 
 
@@ -516,6 +502,10 @@ def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None =
     commits = blocker_commits(state, workspace) if commits is None else commits
     if not commits:
         return []
+    from . import feature_work
+    scoped = feature_work.missing(state, commits, workspace, memo=memo)
+    if scoped is not None:
+        return scoped
     known_missing: list[str] = []
     if settled:
         recorded = recorded_base(state['id'], workspace)
@@ -924,7 +914,9 @@ def fetch_work(task: str, folder: dict, workspace: str, handoff: dict) -> str | 
     commit, branch = handoff.get('commit'), handoff.get('branch')
     if not commit or not branch or git.has_commit(folder['path'], commit):
         return None
-    remote = remote_of(folder, recorded_base(task, workspace))
+    from . import feature_work
+    base = recorded_base(task, workspace)
+    remote = feature_work.upstream(folder, base, workspace) if is_feature_branch(base) else remote_of(folder, base)
     if not remote:
         return NO_UPSTREAM
     key, now = (folder['path'], branch), time.monotonic()
@@ -970,7 +962,16 @@ def takeover(state: dict, folder: dict, workspace: str, *, doing: str = 'take th
     from . import git
     handoff = tasks.handoff(state['id'], workspace=workspace)
     commit = handoff.get('commit')
-    why = fetch_work(state['id'], folder, workspace, handoff) if commit else None
+    base = recorded_base(state['id'], workspace) if commit else None
+    why = None
+    if is_feature_branch(base):
+        from . import feature_work
+        try:
+            feature_work.fetch_pair(folder, base, handoff, workspace)
+        except git.GitError as error:
+            return False, {**handoff, 'fetch_error': str(error)}
+    elif commit:
+        why = fetch_work(state['id'], folder, workspace, handoff)
     if not commit or git.has_commit(folder['path'], commit):
         return True, handoff
     if wait_for_push and why != NO_UPSTREAM and push_may_follow(state):
@@ -1065,8 +1066,12 @@ def reviewer(state: dict, choices: list[str], workspace: str, place: str | None 
     Rotation of ``workspace`` at ``place`` other than the worker (ADR 0261,
     amended for per-role clients); else that client in a fresh session. An
     unavailable Review pin falls back to the Rotation with the same skip."""
+    return choose_reviewer(worker_client(state, workspace), choices, workspace, place)
+
+
+def choose_reviewer(did: str | None, choices: list[str], workspace: str, place: str | None = None) -> str | None:
+    """Apply the same pin and Rotation to the principal worker of a Task or Feature."""
     from . import clients
-    did = worker_client(state, workspace)
     others = any(client != did for client in choices)
     pinned = clients.role_pin(workspace, 'review')
     if pinned:

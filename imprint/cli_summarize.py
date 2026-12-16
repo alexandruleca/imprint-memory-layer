@@ -18,11 +18,14 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Iterable
+from itertools import islice
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from imprint import config_schema
+from imprint import transcripts
 from imprint import vectorstore as vs
 
 _SUMMARIZER_PROMPT = (
@@ -52,20 +55,42 @@ _CODEX_USER_TYPES = {"user_message"}
 _CODEX_ASSISTANT_TYPES = {"agent_message", "agent_reasoning"}
 
 
-def _detect_format(first_line: str) -> str:
-    """Inspect the first JSONL record and guess the transcript format.
+# Claude Code starts a transcript with records of its own (the session's
+# owner, its mode, queued prompts), so the first message may come later.
+_FORMAT_LINES = 200
 
-    Returns 'claude', 'codex', or 'unknown'. The extractor below handles both
-    known formats explicitly; 'unknown' falls through to best-effort parsing.
+
+def _detect_format(lines: Iterable[str]) -> str:
+    """The transcript format its first records show, as ``_format_of`` reads
+    them. A message tells Claude Code's and Cursor's apart from Codex's,
+    whose rule also fits records of theirs such as Cursor's ``turn_ended``."""
+    seen = {_format_of(line) for line in islice(lines, _FORMAT_LINES)}
+    return next((fmt for fmt in ("exported", "claude", "cursor", "codex") if fmt in seen), "unknown")
+
+
+def _format_of(line: str) -> str:
+    """Inspect one JSONL record and guess the transcript format.
+
+    Returns 'exported', 'claude', 'cursor', 'codex', or 'unknown'. The
+    extractor below handles Codex's and Imprint's exports on their own and
+    reads every other one the same way.
     """
     try:
-        obj = json.loads(first_line)
+        obj = json.loads(line)
     except (json.JSONDecodeError, ValueError):
         return "unknown"
+    if not isinstance(obj, dict):
+        return "unknown"
     t = obj.get("type")
+    # Imprint's exports of OpenCode's and Grok's sessions (session_log)
+    if t in ("opencode.session", "grok.session"):
+        return "exported"
     # Claude Code: {"type": "user"|"assistant", "message": {"content": [...]}}
     if t in ("user", "assistant") and isinstance(obj.get("message"), dict):
         return "claude"
+    # Cursor CLI: {"role": "user"|"assistant", "message": {"content": [...]}}
+    if "role" in obj and isinstance(obj.get("message"), dict):
+        return "cursor"
     # Codex rollout: {"type": "<snake_case_event>", "message": "...string..."} etc.
     # Matches both record events (thread.started, turn_started) and content events
     # (agent_message, user_message, agent_reasoning).
@@ -81,23 +106,32 @@ def _extract_transcript_text(path: Path, max_tokens: int) -> str:
 
     Tolerates multiple agent formats:
       * Claude Code: {"type": "user|assistant", "message": {"content": [...]}}
+      * Cursor CLI: {"role": "user|assistant", "message": {"content": [...]}}
       * Codex CLI rollout: {"type": "agent_message|user_message|...", "message": "str"}
         with events for reasoning, exec_command_begin/end, turn lifecycle, etc.
+      * Imprint's exports of OpenCode's and Grok's sessions
       * Generic OpenAI chat: {"role": "user|assistant", "content": "..." | [...]}
     """
     entries: list[str] = []
     if not path.exists():
         return ""
-    with path.open() as fp:
-        first_line = fp.readline()
-        fmt = _detect_format(first_line)
+    with path.open(encoding='utf-8') as fp:
+        fmt = _detect_format(fp)
         fp.seek(0)
-        if fmt != "claude":
-            print(f"istaryo cli_summarize: transcript format detected as '{fmt}'", file=sys.stderr)
+        if fmt == "unknown":
+            print("istaryo cli_summarize: transcript format not recognised, read as best it can be", file=sys.stderr)
         for line in fp:
             try:
                 rec = json.loads(line)
             except json.JSONDecodeError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+
+            if fmt == "exported":
+                role, text = transcripts.message(rec) or ("", "")
+                if text := text.strip():
+                    entries.append(f"{'USER' if role == 'user' else 'ASSISTANT'}:\n{text}")
                 continue
 
             if fmt == "codex":
@@ -209,7 +243,7 @@ def _call_summarizer_llm(full_input: str) -> str:
     if provider == "anthropic":
         key = os.environ.get("ANTHROPIC_API_KEY")
         if not key:
-            return ""
+            raise RuntimeError("ANTHROPIC_API_KEY is not set")
         import anthropic
         client = anthropic.Anthropic(api_key=key)
         resp = client.messages.create(
@@ -283,7 +317,7 @@ def summarize_transcript(
     raw = _call_summarizer_llm(_SUMMARIZER_PROMPT + body)
     parsed = _parse_json_lenient(raw)
     if not parsed:
-        return {"status": "failed", "reason": "no-json", "raw_preview": raw[:200]}
+        return {"status": "failed", "reason": "the model did not answer with the JSON it was asked for", "raw_preview": raw[:200]}
 
     session_id = path.stem or "session"
     source = f"session/{session_id}"

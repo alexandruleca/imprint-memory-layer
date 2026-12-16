@@ -7,8 +7,9 @@ import json
 import time
 
 from . import artifacts
-from .artifacts import anchors, comments as artifact_comments, demos, links as artifact_links, \
+from .artifacts import anchors, canvas, comments as artifact_comments, demos, links as artifact_links, \
     search as artifact_search
+from .artifacts.deck import every_file
 
 
 READ_CHARS = 40_000
@@ -93,16 +94,23 @@ def _demo(version: dict, workspace: str) -> str:
 
 def _details(state: dict, workspace: str) -> str:
     latest = artifacts.version_of(state, None)
+    files = every_file(latest)
     head = [f'{state["id"]} · {state["title"]}',
             ' · '.join(part for part in (f'Kind: {state.get("kind")}', f'Project: {state.get("project") or "none"}',
                                          f'Tags: {", ".join(state["tags"]) or "none"}',
                                          'Pinned' if state['pinned'] else '') if part),
             f'Description: {state["description"]}',
             f'Latest: {_version_line(latest, state)}',
-            f'Entry: {latest["entry"]} · Files: ' + ', '.join(f'{f["path"]} ({_size(f["size"])})'
-                                                             for f in latest['files'][:40])
-            + (f' and {len(latest["files"]) - 40} more' if len(latest['files']) > 40 else ''),
+            f'Entry: {latest["entry"]} · Files: ' + ', '.join(f'{f["path"]} ({_size(f["size"])})' for f in files[:40])
+            + (f' and {len(files) - 40} more' if len(files) > 40 else ''),
             _links(state, latest, workspace)]
+    if latest['kind'] == canvas.KIND:
+        board = canvas.read(latest, workspace)
+        head.append(f"Canvas screens (start on {board.get('start', board['screens'][0]['id'])}):")
+        for screen in board['screens']:
+            title, page = (json.dumps(screen[k], ensure_ascii=False) for k in ('title', 'page'))
+            head.append(f"- {screen['id']} · {title} · page {page} · {screen['width']} × {screen['height']} "
+                        f"· {screen['file']}")
     demo = _demo(latest, workspace)
     if demo:
         head.insert(4, demo)

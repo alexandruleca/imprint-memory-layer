@@ -33,8 +33,9 @@ type client struct {
 	// Cursor CLI runs inside WSL too: with it on the distribution's login
 	// PATH, Cursor's profile gets the launcher, MCP entry and rule, no hooks
 	// (ADR 0235). Without it, registering Cursor writes nothing and lets learn
-	// read the conversations the Cursor app records there (ADR 0052). Every
-	// registration puts the imprint command in the home (ADR 0091).
+	// read the conversations the Cursor app records there (ADR 0052). Grok and
+	// OpenCode run inside WSL as well. Every registration puts the imprint
+	// command in the home (ADR 0091).
 	wslHome func(wslProfile) string
 	// store is the directory where imprint learn reads the client's
 	// conversations on this computer (imprint.cli_conversations --store
@@ -119,7 +120,22 @@ var clients = []client{
 	// OpenCode keeps every session in a SQLite database in its data
 	// directory; learn exports each one to a transcript (ADR 0124).
 	{name: "opencode", label: "OpenCode", connect: SetupOpenCode, registrations: openCodeRegistrations,
-		store: platform.OpenCodeDataDir, skills: platform.OpenCodeSkillsDirs},
+		wslHome: func(p wslProfile) string { return p.OpenCodeHome },
+		store:   platform.OpenCodeDataDir, wslStore: func(p wslProfile) string { return p.OpenCodeData },
+		skills: platform.OpenCodeSkillsDirs,
+		wslSkills: func(p wslProfile) []string {
+			return append(append(wslUnder(p.Home, ".agents", "skills"), wslUnder(p.OpenCodeHome, "skills")...),
+				wslUnder(p.Home, ".claude", "skills")...)
+		}},
+	// Grok reads Claude Code's and Cursor's files beside its own; SetupGrok
+	// says how Istaryo acts once there (ADR 0446).
+	{name: "grok", label: "Grok", connect: SetupGrok, registrations: grokRegistrations,
+		wslHome: func(p wslProfile) string { return p.GrokHome },
+		store:   platform.GrokHome, wslStore: func(p wslProfile) string { return p.GrokHome },
+		skills: platform.GrokSkillsDirs,
+		wslSkills: func(p wslProfile) []string {
+			return append(wslUnder(p.Home, ".agents", "skills"), wslUnder(p.GrokHome, "skills")...)
+		}},
 	{name: "openclaw", label: "OpenClaw", aliases: []string{"clawdbot", "moltbot"}, connect: SetupOpenClaw, registrations: openClawRegistrations},
 }
 
@@ -212,6 +228,9 @@ func connectClients(target string, backend func() backendPaths) bool {
 	}
 	defer func() {
 		if resolved != nil {
+			if err := settleNativeGrokRules(resolved.ProjectDir); err != nil {
+				output.Warn("Could not update Grok's rules: " + err.Error())
+			}
 			applySkills(resolved.VenvPython, resolved.ProjectDir, resolved.DataDir)
 		}
 	}()
@@ -225,7 +244,7 @@ func connectClients(target string, backend func() backendPaths) bool {
 		c.connect(used)
 	}
 	if setupHostsRan == 0 {
-		output.Warn("No supported clients found — install Claude Code, Claude Desktop, Cursor, Codex, Copilot, Cline, OpenCode, or OpenClaw, then run this again.")
+		output.Warn("No supported clients found — install Claude Code, Claude Desktop, Cursor, Codex, Copilot, Cline, OpenCode, Grok, or OpenClaw, then run this again.")
 	}
 	return true
 }

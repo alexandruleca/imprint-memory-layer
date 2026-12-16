@@ -69,6 +69,8 @@ def fold(events: list[dict]) -> dict:
                 'at': at, 'hlc': event['hlc'], 'kept': False, 'thumbnail': None, 'pruned': False}
             if isinstance(data.get('presents'), dict):
                 versions[data['version']]['presents'] = dict(data['presents'])  # a Demo's (ADR 0419)
+            if isinstance(data.get('notes'), dict):
+                versions[data['version']]['notes'] = dict(data['notes'])  # a deck's, apart from its files (ADR 0457)
         elif kind == 'kept':
             if data['version'] in versions:
                 versions[data['version']]['kept'] = bool(data['kept'])

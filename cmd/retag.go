@@ -23,7 +23,7 @@ func Retag(args []string) {
 	pyArgs := []string{"-m", "imprint.cli_retag"}
 	pyArgs = append(pyArgs, args...)
 
-	cmd := runner.CommandWithEnv(venvPython, pyArgs,
+	cmd := runner.Python(venvPython, pyArgs,
 		"PYTHONPATH="+projectDir,
 		"IMPRINT_DATA_DIR="+dataDir,
 	)

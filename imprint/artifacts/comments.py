@@ -22,7 +22,7 @@ import time
 from typing import Callable
 
 from ..tasks.actors import USER, _actor
-from . import anchors
+from . import anchors, deck
 from .state import COMMENT_ACTORS, order, version_of
 from .store import ID_ALPHABET, ID_LENGTH, append, artifact_ref, get_file, project, reading, state_of, uid_of, \
     workspace_name, writing
@@ -371,14 +371,26 @@ def placed(state: dict, shown: dict, load: Callable[[dict], anchors.Surface]) ->
 
 def hint(workspace: str, state: dict, comment: dict) -> str:
     """What the element a Comment is pinned to holds on its own Version,
-    for agents to tell which one it is; empty when unknown."""
+    for agents to tell which one it is; empty when unknown. On a deck, the
+    slide the pin sits on is named first (ADR 0457)."""
     pin = comment.get('pin')
     if not pin or pin['type'] != 'element':
         return ''
     version = next((v for v in state['versions'] if v['id'] == comment['version']), None)
     if version is None or version['pruned']:
         return ''
-    return surface_of(workspace, version, state['title']).elements.get(pin['path'].lower(), '')
+    text = surface_of(workspace, version, state['title']).elements.get(pin['path'].lower(), '')
+    if version['kind'] != deck.KIND:
+        return text
+    try:
+        html = get_file(workspace, entry_sha(version)).decode('utf-8')
+    except (LookupError, ValueError):  # not on this device yet, or not text
+        return text
+    slide = deck.slide_of(pin, html)
+    if slide is None:
+        return text
+    named = f'slide {slide["id"]}' + (f' "{slide["title"]}"' if slide['title'] != slide['id'] else '')
+    return f'{named}: {text}' if text else named
 
 
 __all__ = ['COMMENT_ID', 'TEXT_CHARS', 'EVENTS', 'comment_ref', 'add', 'resolve', 'reopen', 'delete', 'addressed',

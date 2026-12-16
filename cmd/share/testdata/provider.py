@@ -204,6 +204,13 @@ COMMENT_PAGE = (
     '</head><body><main><h1>Pricing</h1><div class="card"><h2>Team</h2><p id="total">Total 27,500</p></div>'
     '<p>Plans renew every month.</p></main></body></html>')
 COMMENT_FILES = {
+    'deck': {'index.html': '<!doctype html><html><head><meta charset="utf-8"><style>'
+                           'section{background:#e8f0fa;color:#172541;font:42px sans-serif;padding:80px}'
+                           '#cost{background:#d4ede6}</style></head><body>'
+                           '<section id="start"><h1>Overview</h1></section>'
+                           '<section id="cost"><h1>Pricing</h1></section>'
+                           '<section id="end"><h1>Next steps</h1></section></body></html>',
+             'notes.json': '{"cost":"speaker-only-marker"}'},
     'page': {'index.html': COMMENT_PAGE},
     'document': {'notes.md': '# Launch notes\n\nWe ship on **Monday** after the review.\n\nThe review is on Friday.\n'},
     'code': {'total.py': 'def total(prices):\n    """The sum of the plan prices."""\n    return sum(prices)\n'},
@@ -243,7 +250,8 @@ def comment_links() -> dict[str, dict]:
                                ('comment-vanish', COMMENT_FILES['page'], None),
                                ('comment-ended', COMMENT_FILES['page'], None)]:
         state = artifacts.create(title=f'Comments test: {name}', description='A page for the share browser test.',
-                                 files=files, paths=paths, roots=[str(folder)], actor=actor)
+                                 files=files, paths=paths, roots=[str(folder)], actor=actor,
+                                 **({'kind': 'deck'} if name == 'comment-deck' else {}))
         made[name] = (state, L.create(state['id'], host='share.localhost'))
     items = {item['link']: item for item in L.answerable('default')}
     found = {}
@@ -288,8 +296,11 @@ async def answer_comment(ws, command: dict, by_id: dict[str, dict]) -> None:
         plain = V.open_sealed(command.get('data'), B.unb64(item['key']), command['link']) if item else None
     except V.Refused:
         plain = None
-    print(json.dumps({'comment': {'link': (link or {}).get('name'), 'status': status, 'reason': reason, 'plain': plain}}),
-          flush=True)
+    report = {'link': (link or {}).get('name'), 'status': status, 'reason': reason, 'plain': plain}
+    if item and link['kind'] == 'deck' and status == 'accepted':
+        from imprint import artifacts_tool
+        report['details'] = artifacts_tool.read('get', artifact=item['artifact'], workspace='default')
+    print(json.dumps({'comment': report}), flush=True)
     answer = {'type': 'commented', 'req': command['req'], 'status': status}
     if reason:
         answer['reason'] = reason

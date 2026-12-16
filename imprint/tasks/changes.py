@@ -8,7 +8,7 @@ import uuid
 
 from .actors import _actor
 from .state import _set_changes
-from .store import _append, _draw_id, _project, _state, _uid, _writing
+from .store import _append, _draw_id, _project, _state, _states, _uid, _writing
 from .validation import ASSIGNEES, CRITERION_CHARS, TAGS, TEXT_CHARS, TITLE_CHARS, _assignees, _criteria, _limit, _platform, _priority, _project_name, _question, _redacted, STATUS_LABELS, status_ref, _tags, _text
 from .view import _view
 
@@ -55,7 +55,7 @@ def _check_feature(conn: sqlite3.Connection, uid: str, feature_uid: str | None, 
     feature = _state(conn, feature_uid)
     if feature['feature']:
         raise ValueError("That Task belongs to a Feature, so it cannot be one: Features do not nest")
-    has_tasks = any(json.loads(row['state'])['feature'] == uid for row in conn.execute('SELECT state FROM tasks'))
+    has_tasks = any(state['feature'] == uid for state in _states(conn))
     if has_tasks or (kind or 'task') == 'feature':
         raise ValueError('This Task is a Feature, so it cannot belong to a Feature: Features do not nest')
     if feature_uid not in _view(conn).features:
@@ -81,7 +81,7 @@ def _following(conn: sqlite3.Connection, uid: str) -> str:
 def _check_blockers(conn: sqlite3.Connection, uid: str, blockers: list[str]) -> None:
     if uid in blockers:
         raise ValueError('A Task cannot block itself')
-    edges = {json.loads(r['state'])['uid']: json.loads(r['state'])['blockers'] for r in conn.execute('SELECT state FROM tasks')}
+    edges = {state['uid']: state['blockers'] for state in _states(conn)}
     seen, stack = set(), list(blockers)
     while stack:  # Does any new blocker wait, directly or not, on this Task?
         current = stack.pop()
@@ -175,7 +175,7 @@ def edit(task: str, *, title=_UNSET, description=_UNSET, project=_UNSET, priorit
     def check(conn, uid, state):
         feature = _is_feature(conn, uid)
         if fields.get('kind') == 'task' and feature and any(
-                json.loads(row['state'])['feature'] == uid for row in conn.execute('SELECT state FROM tasks')):
+                other['feature'] == uid for other in _states(conn)):
             raise ValueError(f"{state['id']} has Tasks of its own, so it stays a Feature: take them out first")
         if fields.get('kind') == 'feature' and not feature:
             if state['feature']:
@@ -186,6 +186,9 @@ def edit(task: str, *, title=_UNSET, description=_UNSET, project=_UNSET, priorit
                                  'cannot become a Feature until that claim ends')
         if 'acceptance' in fields and not fields['acceptance'] and state['status'] == 'ready' and not feature:
             raise ValueError('A Ready task keeps at least one acceptance criterion')
+        if 'project' in fields and fields['project'] != state['project'] and state['checkpoints']:
+            from .feature_branches import check_checkpoint
+            check_checkpoint(conn, {**state, 'project': fields['project']})
     return _change(task, 'edited', fields, actor, workspace, check)
 
 
@@ -258,6 +261,9 @@ def move(task: str, status: str, *, position: float | None = None, actor: dict |
             if actor['session'] in (state['worked_by'], state.get('submitted_by')):
                 raise PermissionError('The session that did the work does not mark it Done: '
                                       'another session or the user does')
+        if status in ('in_progress', 'review', 'done'):
+            from .feature_branches import starting
+            starting(conn, state)
     return _change(task, 'moved', data, actor, workspace, check)
 
 
@@ -303,7 +309,11 @@ def link(task: str, *, feature=_UNSET, add_blockers=(), remove_blockers=(), acto
         data = {}
         if feature is not _UNSET:
             data['feature'] = _uid(conn, feature) if feature else None
-            _check_feature(conn, uid, data['feature'], _state(conn, uid).get('kind'))
+            state = _state(conn, uid)
+            _check_feature(conn, uid, data['feature'], state.get('kind'))
+            if data['feature'] != state['feature'] and state['checkpoints']:
+                from .feature_branches import check_checkpoint
+                check_checkpoint(conn, {**state, 'feature': data['feature']})
         if add_blockers:
             data['add_blockers'] = [_uid(conn, b) for b in add_blockers]
             _check_blockers(conn, uid, data['add_blockers'])

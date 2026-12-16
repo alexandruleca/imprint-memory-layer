@@ -22,19 +22,37 @@ files and automatic speaker diarization are not implemented.
 ## Models and languages
 
 **Settings → Audio ingestion** controls the model, language and file limits.
-The default **Large v3** downloads approximately **2.88 GiB** once and is the
-most accurate: on OpenAI's published figures it makes about a third fewer
+The default **Large v3** downloads approximately **2.88 GiB** once.
+On OpenAI's published figures it makes about a third fewer
 mistakes than Turbo in Romanian (Common Voice 15), and on a CPU it takes
 about as long as the audio, roughly twice Turbo's time
 ([ADR 0178](adr/0178-whisper-large-v3-is-the-default-transcription-model.md)).
 **Large v3 Turbo** (approximately **1.51 GiB**) is about twice as fast and a
 little less accurate. The lighter **Small** model downloads approximately
 **464 MiB**, with lower observed accuracy on the Romanian smoke fixture. Opening the dashboard/settings never
-starts a download; using an uncached audio file does. Weights are shared across
+starts a download of these; using an uncached audio file does. Weights are shared across
 workspaces and stored under `models/` in the Istaryo data directory. Recordings
 and decoded PCM are never copied into that model cache.
 
-All three are multilingual Whisper models, run locally on CPU with int8
+**Eek Whisper Turbo (trial)** adds a fourth choice for Romanian, English and speech mixing the two.
+It requires [access to the model](https://huggingface.co/eek/whisper-turbo-ro-en) and a Hugging Face login or read token.
+Choosing it in Settings downloads about 787 MiB and verifies all five files; the choice shows how far that is, or why it failed ([ADR 0472](adr/0472-choosing-eek-whisper-in-settings-downloads-it.md)).
+In the simple dashboard it is **Recordings → Transcription quality → Romanian and English**.
+If you already [installed it for Echo](live-voice.md#try-romanian-and-english-speech-recognition), both use that copy.
+Istaryo removes the model's temporary speaker labels before building transcripts and timing individual words for recordings.
+The recording's own speaker labels still come from diarization.
+
+```bash
+istaryo config set audio.model whisper-turbo-ro-en
+istaryo config reset audio.model
+```
+
+The second command returns to Large v3.
+If you had picked another model, select it again instead.
+Choose **Transcribe again** on a recording to see how the change affects the transcript.
+We have no accuracy measurements for this trial on your voice ([ADR 0454](adr/0454-try-eek-whisper-for-romanian-and-english.md)).
+
+All four are Whisper models, run locally on CPU with int8
 inference. PyAV's wheels include the decoder libraries: no system FFmpeg,
 compiler, CUDA toolkit or microphone permission is required. Network access is
 used to fetch the selected pinned model on first use; transcription itself

@@ -15,12 +15,50 @@ Your notes are listed on the left, newest first, with the one that is open besid
 
 ## Writing
 
-- There is no Save button. What you type is saved less than a second after you stop, every few seconds while you write, and when you leave or close the page. If the save fails, the page says why and tries again by itself where that can help. Until it succeeds, the list marks the note "Not saved", and the page opens on it when you come back. Closing or reloading the dashboard before it succeeds asks you first, whichever page is open. Quitting the desktop app does not ask.
+- There is no Save button.
+  What you type is saved less than a second after you stop, every few seconds while you write, and when you leave or close the page.
+  If the save fails, the page says why and tries again by itself where that can help.
+  If the answer to the first save gets lost, trying again keeps one note, including what you typed while waiting.
+  Until it succeeds, the list marks the note "Not saved", and the page opens on it when you come back.
+  On a phone, **Back** keeps that row in the list even if another window moved the note to the Trash.
+  Open the row and choose **Restore** to save your words.
+- Closing or reloading the dashboard with a failed save asks you first, whichever page is open.
+  If you stay after an update, the dashboard waits for you to reload it once you have saved your work.
+  Quitting the desktop app does not ask.
 - Saves less than ten minutes apart count as one sitting, for at most an hour. Istaryo keeps the text each sitting started from.
 - When more than half of the longest text of a sitting is gone, that text is kept too, whether one save deleted it or many. An accidental paste over everything can be undone later.
 - The last ten versions of a Note can be read and restored. Restoring one keeps the text it replaces.
-- A Note changed in another window takes those changes while you have typed nothing yourself. When both windows changed the text, the text you are typing stays in the Note, even where the changes were in different paragraphs; the other text becomes a version, and the Note says so. The same goes for the title.
+- A Note changed in another window takes those changes while you have typed nothing yourself.
+  When both windows changed the text, the text you are typing stays in the Note, even where the changes were in different paragraphs.
+  The other text becomes a version, and the Note says so.
+  The same goes for the title.
+  If you close the page before it can read the other window's changes, that window's words stay in the Note.
+  Find the words from your last save in **Versions**, marked **from another window or device**.
 - A deleted Note goes to the Trash and leaves search. It can be restored for 30 days, then it is gone, and its words are overwritten in the file.
+
+## Dictating
+
+Place the cursor in a Note and choose **Start dictation**, the round microphone under the text.
+The microphone beside the [Chat](dashboard.md#chat) message box works the same way.
+Use the desktop app or open the dashboard with `istaryo ui open`.
+
+1. If the speech model is missing, choose **Download Eek Whisper** to install it.
+   The download needs about 787 MiB and [access to Eek Whisper](live-voice.md#dictation-in-notes-and-chat).
+   The dashboard reports progress from the bytes received.
+   Once it says the model is ready, start dictation again.
+2. Allow microphone access when asked.
+   Dictation uses the input chosen in Voice settings.
+   Stop an active recording or Echo conversation first.
+3. Speak in Romanian or English.
+   Pause for each phrase to appear at the cursor.
+   You can type or move the cursor while you speak and continue past 30 seconds.
+4. Choose **Stop dictation** and wait for the last words before leaving the editor.
+   Leaving while listening discards words still being recognized.
+
+Recognition runs locally and keeps audio only in memory.
+The Note saves the text as you type.
+In Chat you can edit the words before you press **Send**.
+[ADR 0462](adr/0462-dictation-writes-at-the-cursor.md) records how phrases cross the 30-second limit.
 
 ## Asking Echo
 
@@ -46,6 +84,7 @@ There is no tool for agents to do so, and Chat and Echo can only add one.
 
 What agents, search and Chat find is the **searchable copy**, the source `note/<id>`.
 It is replaced a few seconds after each save, with [secrets hidden](redaction.md) like every other memory.
+If the searchable copy disappears, Istaryo makes it again after two checks at least an hour apart, even if you restarted Istaryo in between ([ADR 0458](adr/0458-the-keeper-remembers-when-a-notes-searchable-copy-went-missing.md)).
 
 ## Where a Note is filed
 
@@ -71,6 +110,8 @@ Nothing here downloads the model: without it, a Note is called by its first line
 
 ## Where it is stored
 
+[`person_notes.py`](../imprint/person_notes.py) keeps the Notes, and search and agents find each one's redacted copy as the source `note/<id>`.
+While a Note is open, the page keeps its words in [`note-draft.ts`](../imprint/ui/src/lib/note-draft.ts), outside its components, and saves them against a revision.
 `person_notes.sqlite3` in the data folder for the default workspace, `person_notes_<workspace>.sqlite3` for another, readable by your account only.
 Deleting a workspace deletes its Notes.
 
@@ -79,7 +120,7 @@ Deleting a workspace deletes its Notes.
 Your Notes travel between [paired devices](sync.md#automatic-sync-between-paired-devices) that share the workspace: the exact words, secrets included, with their versions and the Trash.
 They go end-to-end encrypted, so the relay cannot read them, and only to a paired device, never in a one-time `istaryo sync` or a snapshot file.
 `sync.notes` turns this off; a device with it off still finds what your Notes say through their searchable copies, which sync like any other memory.
-[ADR 0444](adr/0444-notes-sync-by-which-edits-each-device-has-seen.md) records how it works.
+[ADR 0444](adr/0444-notes-sync-by-which-edits-each-device-has-seen.md) records how it works, and [`person_notes_sync.py`](../imprint/person_notes_sync.py) does it.
 
 - **Edited on one device, then on the other.** The newer words replace the older ones. Nothing is kept twice.
 - **Edited on both before they synced.** The words edited last stay, and the others become a version marked as written elsewhere, which you can restore.

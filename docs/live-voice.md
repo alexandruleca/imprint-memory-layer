@@ -14,10 +14,10 @@ The dashboard's **Voice** page supplies a real modeled 3D anime head, streamed l
 audio, typed or microphone questions, transient transcripts and two reasoning
 routes:
 
-- **Same local model as Chat** (default): LFM recognizes the utterance; Istaryo's
+- **Same local model as Chat** (default): LFM recognizes speech by default. Istaryo's
   existing local chat model reasons using its existing read tools; the selected
   speech backend synthesizes phrases as chat text arrives. Remote chat providers are rejected for this route.
-- **Small voice model · LFM 1.5B**: LFM recognizes the utterance, Istaryo retrieves
+- **Small voice model · LFM 1.5B**: After speech recognition, Istaryo retrieves
   compact evidence using the actual MCP search implementation, and LFM generates
   interleaved text and audio. Retrieval is fixed by Istaryo; the audio model does
   not issue arbitrary MCP calls.
@@ -82,11 +82,43 @@ rewrite unrelated configuration. This dedicated optional cache is excluded from
 distributions. [ADR 0046](adr/0046-visible-echo-runtime-setup.md) records the
 provisioning policy. The CLI path below remains available for advanced setup.
 
+## Try Romanian and English speech recognition
+
+After normal Echo setup, you can try [Eek Whisper Turbo](https://huggingface.co/eek/whisper-turbo-ro-en) for microphone questions on either route.
+1. Request access on the model page.
+2. Set a read token of the same account as the [Hugging Face token](configuration.md) in advanced Settings, or use `hf auth login`.
+3. Choose the model: **Settings → Voice → Speech recognition → Eek Whisper Turbo (trial)**, or **Settings → Echo → How Echo hears you → Romanian and English** in the simple dashboard.
+
+Choosing it downloads and verifies about 787 MiB, unless recordings already use the model.
+The choice shows how far the download is, or why it failed.
+Echo hears with LFM until the files are there ([ADR 0472](adr/0472-choosing-eek-whisper-in-settings-downloads-it.md)).
+A new token tries a refused download again.
+
+In a terminal, `istaryo config set voice.stt_backend whisper-turbo-ro-en` chooses and downloads it too.
+
+Ask a question in Romanian or English.
+Recognition runs on the CPU and detects the language for each question.
+The microphone never starts a download.
+To return to LFM for the next question, choose **LFM** or run `istaryo config reset voice.stt_backend`.
+
+The setting leaves “Hey Echo” and the question in that initial wake utterance on Whisper tiny.en.
+It does not change the voice that speaks the reply or [the model for recordings](audio-ingestion.md#models-and-languages).
+The trial makes no promise about response time or accuracy ([ADR 0454](adr/0454-try-eek-whisper-for-romanian-and-english.md)).
+
+## Dictation in Notes and Chat
+
+[Dictation](notes.md#dictating) uses the same local Eek Whisper recognizer as Echo's optional Romanian and English input.
+Request access at [Hugging Face](https://huggingface.co/eek/whisper-turbo-ro-en) and set `huggingface.token` in Settings before downloading.
+You can install it from the microphone in either editor.
+Only **Download Eek Whisper** starts the download there.
+The **Start dictation** button checks the installed files and opens the microphone once they are ready.
+Echo's own `voice.stt_backend` setting and the wake listener stay unchanged.
+
 ## Use Supertonic 3 for speech output
 
 LFM is the default speech backend.
 Supertonic 3 is an opt-in CPU voice for **Same local model as Chat** and supports English and Romanian output.
-Echo still needs the normal LFM runtime for microphone recognition and the **Small voice model** route.
+Echo still needs the normal LFM runtime for default microphone recognition and the **Small voice model** route.
 The Supertonic process receives only the phrase to speak, the look's preset voice and the language hint.
 Once installed, speech runs offline and uses Echo's existing playback, avatar effect and stop controls.
 
@@ -642,8 +674,8 @@ secrets/proxy settings; model request logs are discarded because upstream can ec
 prompts. Model/source/binary integrity is checked before starting a worker.
 
 Frames, microphone WAVs, generation duration, native tokens, request bodies,
-history and pending capabilities are bounded. Temporary WAV validation files are
-private and removed immediately. Slow socket sends time out. Closing/disconnecting
+history and pending capabilities are bounded. Echo validates microphone WAVs in memory
+and discards the audio after recognition. Slow socket sends time out. Closing/disconnecting
 voice releases the worker; API shutdown also stops it. A private lifetime pipe
 also stops the worker on abrupt API death, including Windows termination where
 Python cleanup cannot run. Hidden Windows startup works with either Selector or

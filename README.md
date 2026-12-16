@@ -35,7 +35,7 @@ It runs on your devices.
 Your agents reach it through MCP, whichever client they run in and whichever model drives them.
 
 - **Remember.** Knowledge, context and decisions outlast the session.
-  Claude Code, Codex, Cursor, Copilot and Cline search one memory, by meaning and by exact terms.
+  Claude Code, Codex, Cursor, Copilot, Cline, OpenCode and Grok search one memory, by meaning and by exact terms.
 - **Learn.** Finished conversations are learned into memory.
   Organize proposes where unsorted sources belong and drafts guidelines from your preferences, which you approve.
   Your skills and personas reach every connected client.
@@ -58,7 +58,7 @@ Five umbrellas group its features; they are not separate products.
 |---|---|
 | **Istaryo Imprint** · memory | Search and recall, your own Notes, ingest and learn, snapshots and restore, tagging, Organize, core memories, facts, URL ingest, and the Istaryo Capture browser extension |
 | **Istaryo Echo** · assistant | Chat, voice, "Hey Echo", reminders, recordings and transcription, and the floating orb |
-| **Istaryo Forge** · your agents working as one | The Board and its Tasks, the Dispatcher and its roles, the Agents page, hosted Cursor sessions, and skills and personas |
+| **Istaryo Forge** · your agents working as one | The Board and its Tasks, the Dispatcher and its roles, the Agents page, hosted Cursor, Grok and OpenCode sessions, and skills and personas |
 | **Istaryo Mesh** · sync and share | Pairing and sync, the live link, the relay, Artifacts, Public links, Presentations and Comments |
 | **Istaryo Core** · runtime | Local models and the GPU, the vector store, workspaces, redaction and the privacy filter, connections to Claude Code, Codex, Cursor and other clients, the queue and upkeep, and install, updates and the CLI |
 
@@ -110,7 +110,7 @@ The ingestion flow: scan dir → detect project → chunk files → tag (lang/la
 ```mermaid
 graph TB
     subgraph "Your Machine"
-        CC["Claude Code, Cursor, Codex,<br/>Copilot, Cline"] -->|MCP tools| MCP["Istaryo MCP Server<br/>12 core / 26 full tools"]
+        CC["Claude Code, Cursor, Codex,<br/>Copilot, Cline, OpenCode, Grok"] -->|MCP tools| MCP["Istaryo MCP Server<br/>12 core / 26 full tools"]
         MCP -->|HTTP localhost:6333| QDB[(Qdrant Server<br/>auto-spawned daemon)]
         MCP -->|facts| KG[(SQLite<br/>Imprint Graph)]
         MCP -->|artifacts / artifact_edit| ART[("Artifacts<br/>every Version's files<br/>by SHA-256")]
@@ -200,11 +200,13 @@ A custom embedding model, a custom or unversioned collection and a separately ma
 
 | Target        | Wired into                                         | Config file                                                                           | Enforcement         |
 |---------------|-----------------------------------------------------|----------------------------------------------------------------------------------------|---------------------|
-| `claude-code` | Claude Code CLI (MCP + hooks + global `CLAUDE.md`) | `~/.claude/settings.json` + MCP registered via `claude mcp add`                        | Instructions + a once-per-session reminder (PreToolUse) + Board notices on each prompt (UserPromptSubmit) |
-| `cursor`      | Cursor IDE (MCP + always-on rule + hooks)          | `~/.cursor/mcp.json` + `~/.cursor/rules/imprint.mdc` + `~/.cursor/hooks.json`          | Rule + a once-per-session reminder (postToolUse) |
+| `claude-code` | Claude Code CLI (MCP + hooks + global `CLAUDE.md`) | `~/.claude/settings.json` + MCP registered via `claude mcp add`                        | Instructions + a once-per-session reminder (PreToolUse) + Board notices after each tool call and on each prompt |
+| `cursor`      | Cursor IDE (MCP + always-on rule + hooks)          | `~/.cursor/mcp.json` + `~/.cursor/rules/imprint/imprint.mdc` + `~/.cursor/hooks.json`          | Rule + a once-per-session reminder (postToolUse) |
 | `codex`       | OpenAI Codex CLI                                   | `~/.codex/config.toml` (`[mcp_servers.imprint]`)                                       | Text-only           |
 | `copilot`     | GitHub Copilot — VS Code (1.143+), Copilot CLI, JetBrains | `~/.copilot/mcp-config.json` + `copilot-instructions.md` + `hooks/imprint.json` (honors `COPILOT_HOME`) | Instructions + SessionStart/Stop hooks |
 | `cline`       | Cline 4 — VS Code extension and forks, CLI, JetBrains, desktop | `~/.cline/data/settings/cline_mcp_settings.json` + `~/.cline/rules/imprint.md` (honors `CLINE_DIR`, `CLINE_DATA_DIR`, `CLINE_MCP_SETTINGS_PATH`) | Text-only (rule) |
+| `opencode`    | OpenCode 1.2+ and 2                                | `~/.config/opencode/opencode.json` + `imprint.md` + `plugins/imprint.js` (honors `OPENCODE_CONFIG_DIR`) | Text-only (rule) |
+| `grok`        | Grok CLI (MCP + hooks + rule)                      | `~/.grok/config.toml` + `hooks/imprint.json` + `rules/imprint.md` where Claude Code's does not reach it (honors `GROK_HOME`) | Rule + a once-per-session reminder (PreToolUse) |
 
 No hook refuses a tool: an agent that reads files before searching Istaryo is reminded once per session to prefer searching first, and carries on either way ([ADR 0142](docs/adr/0142-agents-are-reminded-to-search-imprint-never-refused.md)).
 
@@ -216,20 +218,20 @@ To rehook or unhook clients without touching the runtime or its services, use `i
 
 ```bash
 istaryo setup [target]     # install deps, register MCP, configure the chosen host tool
-                           #   target: claude-code (default) | cursor | codex | copilot | cline | all
+                           #   target: claude-code (default) | cursor | codex | copilot | cline | opencode | grok | all
 istaryo update [--version v0.3.1] [--stable|--dev] [-y] [--check]
                            # install the latest release the way this install was set up; preserves data/ and .venv/
 istaryo uninstall [-y] [--keep-data]
                            # disconnect clients, stop Istaryo, remove runtime + memories (--keep-data keeps them)
 istaryo status             # is everything wired? show enabled/disabled, server pid, memory stats
 istaryo enable [target]    # re-wire MCP + hooks + start server
-                           #   target: claude-code | claude-desktop | chatgpt-desktop | cursor | codex | copilot | cline | openclaw | all
+                           #   target: claude-code | claude-desktop | chatgpt-desktop | cursor | codex | copilot | cline | opencode | grok | openclaw | all
 istaryo disable            # disconnect managed clients, strip hooks/rules, stop services (data preserved)
 istaryo clients [--json]   # clients Istaryo connects to, and whether each is connected
 istaryo connect [client]   # register the installed runtime with clients (MCP + hooks + rules); installs and starts nothing
 istaryo disconnect [client]  # unregister clients, incl. their recorded WSL profiles; stops nothing
 istaryo ingest <path>      # index project source files (directory or single file)
-istaryo learn              # index Claude Code, Codex, Cursor, Copilot + Cline conversations (incl. WSL profiles) + memory files
+istaryo learn              # index Claude Code, Codex, Cursor, Copilot, Cline, OpenCode + Grok conversations (incl. WSL profiles) + memory files
 istaryo learn --desktop    # also ingest Claude Desktop / ChatGPT Desktop export zips from Downloads
 istaryo ingest-url <url>   # fetch URL(s), extract content, and index (html/pdf/etc)
 istaryo refresh <dir>      # re-index only changed files (SHA256-based)
@@ -243,9 +245,13 @@ istaryo restore <dir> [--to <out>] [--all] [--overwrite] [--apply]
 istaryo restore --project <name> --to <out> [--apply]
                            # preview writing indexed files back from their snapshots, e.g. after a lost
                            # folder; --apply writes only what is missing (--all/--overwrite for the rest)
+istaryo restore --notes [--apply]
+                           # re-embed journaled notes the collection lacks
 istaryo upkeep [--dry-run] # bring stored memories up to date now, as the idle queue does
 istaryo tasks [list|show|create|move|comment|next|inbox|...]
                            # the workspace's Board of Tasks that agents and you track work with
+istaryo skills [list|show|add|found|adopt|enable|disable|remove|fork|reset|apply]
+                           # your skills and personas in every client; fork or reset a built-in one
 istaryo artifacts [list|show|open|export|delete] [--workspace <name>]
                            # what agents made for you to look at: list (--project/--kind/--tag), show a Version
                            # and its history, open it in the dashboard, export a Version's files to a folder or

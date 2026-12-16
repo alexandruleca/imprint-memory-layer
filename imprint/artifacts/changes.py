@@ -4,11 +4,12 @@ delete), ADR 0406."""
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 
 from ..tasks.actors import USER, _actor
-from . import comments as C, files as F
+from . import canvas, comments as C, deck as Deck, files as F
 from .state import version_of
 from .store import append, artifact_ref, draw_id, draw_version_id, put_file, project, remove_unneeded, state_of, \
     reading, uid_of, workspace_name, writing
@@ -80,11 +81,14 @@ def _incoming(inline: dict | None, paths: dict | None, roots: list[str]) -> dict
     for path, content in (inline or {}).items():
         clean = F.clean_path(path)
         found[clean] = None if content is None else str(content).encode('utf-8')
-    for path, local in (paths or {}).items():
+    local: dict[str, str] = {}
+    for path, named in (paths or {}).items():
         clean = F.clean_path(path)
-        if clean in found:
-            raise ValueError(f'{clean} is given twice, inline and by path')
-        found[clean] = F.read_local(local, roots)
+        if clean in found or clean in local:
+            raise ValueError(f'{clean} is given twice' + (', inline and by path' if clean in found else ''))
+        local[clean] = named
+    if local:
+        found.update(zip(local, F.read_locals(list(local.values()), roots)))
     return found
 
 
@@ -97,17 +101,26 @@ def _refuse_credentials(incoming: dict[str, bytes | None]) -> None:
         text = None if data is None else F.as_text(data)
         if text is not None:
             texts[path] = text
+            if path == canvas.ENTRY and '\\u' in text:
+                # Credentials in JSON strings may use Unicode escapes.
+                try:
+                    decoded = json.loads(text)
+                except (ValueError, RecursionError):
+                    continue  # the canvas parser reports malformed JSON at publication
+                texts[path] += '\n' + json.dumps(decoded, ensure_ascii=False)
     F.refuse_credentials(texts)
 
 
-def _build(base_files: list[dict] | None, incoming: dict[str, bytes | None], entry: str, kind: str,
-           base: dict | None, workspace: str) -> tuple[dict, dict[str, bytes]]:
-    """The new Version's fields (entry, kind, files) and the bytes it adds,
-    checked against every limit. The Kind is the one given, else the base
-    Version's while its entry stays, else the entry's. Nothing is stored
-    yet; ``_refuse_credentials`` has already seen the incoming files."""
+def _build(base: dict | None, incoming: dict[str, bytes | None], entry: str, kind: str,
+           workspace: str) -> tuple[dict, dict[str, bytes]]:
+    """The new Version's fields (entry, kind, files, a deck's notes) and the
+    bytes it adds, made from the Version ``base`` and checked against every
+    limit. The Kind is the one given, else the base Version's while its entry
+    stays, else the entry's; a deck or canvas keeps its Kind until another is named.
+    Nothing is stored yet; ``_refuse_credentials`` has already seen the
+    incoming files."""
     base_entry = (base or {}).get('entry')
-    manifest = {item['path']: item for item in (base_files or [])}
+    manifest = {item['path']: item for item in (Deck.every_file(base) if base else [])}
     added: dict[str, bytes] = {}
     for path, data in incoming.items():
         if data is None:
@@ -120,6 +133,8 @@ def _build(base_files: list[dict] | None, incoming: dict[str, bytes | None], ent
         added[path] = data
     F.check_limits({path: item['size'] for path, item in manifest.items()})
     chosen = F.clean_path(entry) if entry else ''
+    if not chosen and (kind or (base or {}).get('kind') or '').strip().lower() == canvas.KIND:
+        chosen = canvas.ENTRY
     if not chosen:
         if base_entry and base_entry in manifest:
             chosen = base_entry
@@ -132,15 +147,39 @@ def _build(base_files: list[dict] | None, incoming: dict[str, bytes | None], ent
     if chosen not in manifest:
         raise ValueError(f'The entry {chosen} is not among the Version\'s files')
     entry_bytes = added[chosen] if chosen in added else _stored(workspace, manifest[chosen]['sha256'])
-    if not kind and base and chosen == base_entry:
+    if not kind and base and base['kind'] in (Deck.KIND, canvas.KIND):
+        kind = base['kind']  # A broken board or deck must not silently become a page.
+    elif not kind and base and chosen == base_entry:
         kind = base['kind']
         try:
             F.check_kind(kind, chosen, entry_bytes)
         except ValueError:
             kind = ''
     found_kind = F.check_kind(kind, chosen, entry_bytes)
-    fields = {'entry': chosen, 'kind': found_kind,
-              'files': [manifest[path] for path in sorted(manifest)]}
+    notes = None
+    if found_kind == Deck.KIND:
+        misnamed = Deck.misnamed_notes(manifest)
+        if misnamed:
+            raise ValueError(f'Speaker notes are the file {Deck.NOTES} at the top of the deck; {misnamed} would be an '
+                             'ordinary file, which a Public link shows')
+        notes = manifest.pop(Deck.NOTES, None)
+        if notes:
+            Deck.check_notes(added[Deck.NOTES] if Deck.NOTES in added else _stored(workspace, notes['sha256']),
+                             Deck.check_entry(entry_bytes))
+    elif (base or {}).get('notes') and Deck.NOTES in manifest:
+        raise ValueError(f'Only a deck keeps speaker notes to the person: as a {found_kind}, {Deck.NOTES} would be an '
+                         f'ordinary file, which a Public link shows. Remove it in the same publish, with '
+                         f'files={{"{Deck.NOTES}": null}}, or keep kind="deck"')
+    if found_kind == canvas.KIND:
+        board = canvas.parse(entry_bytes, manifest)
+        for screen in board['screens']:
+            path = screen['file']
+            data = added[path] if path in added else _stored(workspace, manifest[path]['sha256'])
+            if F.as_text(data) is None:
+                raise ValueError(f"Screen {screen['id']} needs UTF-8 HTML in {path}.")
+    fields = {'entry': chosen, 'kind': found_kind, 'files': [manifest[path] for path in sorted(manifest)]}
+    if notes:
+        fields['notes'] = {'sha256': notes['sha256'], 'size': notes['size']}
     return fields, added
 
 
@@ -211,7 +250,7 @@ def create(*, title: str, description: str, files: dict | None = None, paths: di
     if any(data is None for data in incoming.values()):
         raise ValueError('A new Artifact has no earlier files to remove')
     _refuse_credentials(incoming)
-    fields, added = _build(None, incoming, entry, kind, None, ws)
+    fields, added = _build(None, incoming, entry, kind, ws)
     with writing(ws) as conn:
         uid, _ = create_record(conn, title=title, description=description, project_name=project_name, tags=tags,
                                actor=actor)
@@ -251,7 +290,7 @@ def publish(artifact: str, *, base: str, files: dict | None = None, paths: dict 
         _not_a_demo(state, current)
         note = _note(note, state['number'] + 1)
         addressed = C.addressed(state, resolves, actor)
-        fields, added = _build(current['files'], incoming, entry, kind or '', current, ws)
+        fields, added = _build(current, incoming, entry, kind or '', ws)
         made = _version_event(conn, uid, state, fields, added, note=note, task=task, actor=actor, workspace=ws)
         C.record_addressed(conn, uid, addressed, made['data']['version'], actor)
         state = project(conn, uid, released)
@@ -276,7 +315,7 @@ def edit(artifact: str, *, base: str, path: str = '', edits: list[dict] | None =
         current = version_of(state, None)
         _not_a_demo(state, current)
         target = F.clean_path(path) if path else current['entry']
-        item = next((f for f in current['files'] if f['path'] == target), None)
+        item = next((f for f in Deck.every_file(current) if f['path'] == target), None)
         if item is None:
             raise ValueError(f'{target} is not a file of {state["id"]}\'s latest Version')
         text = F.as_text(_stored(ws, item['sha256']))
@@ -298,7 +337,7 @@ def edit(artifact: str, *, base: str, path: str = '', edits: list[dict] | None =
         _check_base(state, base)  # nobody published while the edit was scanned
         addressed = C.addressed(state, resolves, actor)
         current = version_of(state, None)
-        fields, added = _build(current['files'], changed, '', '', current, ws)
+        fields, added = _build(current, changed, '', '', ws)
         made = _version_event(conn, uid, state, fields, added, note=note, task=task, actor=actor, workspace=ws)
         C.record_addressed(conn, uid, addressed, made['data']['version'], actor)
         state = project(conn, uid, released)
@@ -370,6 +409,8 @@ def restore(artifact: str, version: str, *, actor: dict | None = USER, workspace
         if found['pruned']:
             raise ValueError(f'v{found["number"]} was pruned; its files are gone')
         fields = {'entry': found['entry'], 'kind': found['kind'], 'files': found['files']}
+        if found.get('notes'):
+            fields['notes'] = found['notes']
         if found.get('presents'):
             fields['presents'] = found['presents']  # a Demo's Version still presents what it did (ADR 0419)
         _version_event(conn, uid, state, fields, {}, note=f'Restored v{found["number"]}', task=None, actor=who,

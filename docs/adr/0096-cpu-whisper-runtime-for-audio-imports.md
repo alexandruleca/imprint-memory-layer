@@ -9,6 +9,7 @@ description: Pinned faster-whisper, CTranslate2 and PyAV wheels provide local mu
 - Amended by:
   - [ADR 0137](0137-echo-wakes-on-hey-echo-from-a-hidden-desktop-listener.md) — the English `tiny.en` model, pinned the same way, for the "Hey Echo" wake word, downloaded only when the user turns it on
   - [ADR 0178](0178-whisper-large-v3-is-the-default-transcription-model.md) — the default model is large-v3; Large v3 Turbo becomes a choice beside Small
+  - [ADR 0454](0454-try-eek-whisper-for-romanian-and-english.md) — a gated model in a pinned subfolder is an explicit choice
 - Related: [ADR 0032](0032-one-onnx-runtime-per-environment.md), [ADR 0086](0086-embeddings-run-on-llama-cpp-without-cuda.md), [ADR 0095](0095-audio-files-enter-the-source-ingestion-pipeline.md)
 
 ## Context

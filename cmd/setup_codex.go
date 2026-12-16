@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/hunter/imprint/internal/hooks"
 	"github.com/hunter/imprint/internal/instructions"
@@ -35,7 +36,7 @@ func SetupCodex(backend func() backendPaths) {
 	// would miss IMPRINT_DISPATCH_RUN and get the core tool list (T-y91xj).
 	spec := map[string]any{
 		"command": bp.VenvPython,
-		"args":    []any{"-m", "imprint"},
+		"args":    mcpServerArgs(),
 		"env": map[string]any{
 			"PYTHONPATH":       bp.ProjectDir,
 			"IMPRINT_DATA_DIR": bp.DataDir,
@@ -77,7 +78,7 @@ func SetupCodex(backend func() backendPaths) {
 	// the search sentinel are Claude Code's; Codex relies on the AGENTS.md rule.
 	hooksPath := platform.CodexHooksPath()
 	hp := hooks.Paths{ProjectDir: bp.ProjectDir, VenvPython: bp.VenvPython, DataDir: bp.DataDir}
-	writeCodexHooks(hooksPath, hp)
+	writeCodexHooks(hooksPath, hp, codexTakesServerCalls)
 
 	output.Header("═══ Istaryo → Codex setup complete ═══")
 	venvPythonVer, _ := runner.RunCapture(bp.VenvPython, "--version")
@@ -88,7 +89,7 @@ func SetupCodex(backend func() backendPaths) {
 	output.Info("MCP config: " + codexPath)
 	output.Info("Rule:       " + agentsPath)
 	output.Info("Hooks:      " + hooksPath)
-	output.Info("Review and trust the installed hooks in the client. This adapter installs SessionStart and Stop, and outside Windows the notice hooks (PostToolUse, UserPromptSubmit); other capabilities depend on the client version.")
+	output.Info("Review and trust the installed hooks in the client. This adapter installs SessionStart, Stop and the notice hooks (PostToolUse, UserPromptSubmit); other capabilities depend on the client version.")
 	output.Info("Next steps:")
 	output.Info("  1. Restart any running codex session to pick up the new MCP server + hooks")
 	output.Info("  2. In codex, verify the 'imprint' MCP server is listed")
@@ -96,37 +97,55 @@ func SetupCodex(backend func() backendPaths) {
 }
 
 // codexHooks are the hooks Imprint registers with Codex: SessionStart and
-// Stop, and, where a shell runs them, the notice hooks after each tool call
-// and on each prompt (ADR 0275). Codex sends the session id its hooks receive
+// Stop, and the notice hooks after each tool call and on each prompt (ADRs
+// 0275, 0475). Codex sends the session id its hooks receive
 // in each MCP call's _meta, so the session's Imprint server names its notice
-// file after it.
+// file after it. A hook without a command is a call of that server
+// (setCodexHook).
 func codexHooks(hp hooks.Paths) []hookSpec {
-	specs := []hookSpec{
-		{"SessionStart", "startup|resume", hooks.SessionStartCommand(hp), 10, false},
-		{"Stop", "", hooks.StopCommand(hp), 120, true},
+	return []hookSpec{
+		{"SessionStart", "startup|resume", hooks.CodexSessionStartCommand(hp), 10, false},
+		{"Stop", "", hooks.CodexStopCommand(hp), 120, true},
+		{"PostToolUse", "", hooks.CodexNoticesCommand(hp, "PostToolUse"), 5, false},
+		{"UserPromptSubmit", "", hooks.CodexNoticesCommand(hp, "UserPromptSubmit"), 5, false},
 	}
-	if notices := hooks.CodexNoticesCommand(hp, "PostToolUse"); notices != "" {
-		specs = append(specs, hookSpec{"PostToolUse", "", notices, 5, false},
-			hookSpec{"UserPromptSubmit", "", hooks.CodexNoticesCommand(hp, "UserPromptSubmit"), 5, false})
-	}
-	return specs
 }
 
-func writeCodexHooks(hooksPath string, hp hooks.Paths) {
+// codexTakesServerCalls asks the codex on PATH. One that does not answer
+// counts as old: the notices then come with Istaryo's replies.
+func codexTakesServerCalls() bool {
+	said, err := runner.RunCapture("codex", "--version")
+	return err == nil && hooks.CodexTakesServerCalls(said)
+}
+
+// setCodexHook writes one hook and reports whether Codex has it. A hook
+// without a command is a call of Istaryo's server, which an older Codex must
+// not find in the file, not even from an earlier setup.
+func setCodexHook(hooksPath string, h hookSpec, serverCalls func() bool) (bool, error) {
+	if h.command != "" {
+		return true, jsonutil.SetOwnedHookWithMatcher(hooksPath, h.event, h.matcher, h.command, h.timeout, h.async)
+	}
+	if serverCalls() {
+		return true, jsonutil.SetOwnedHook(hooksPath, h.event, h.matcher, hooks.CodexNoticesCall(h.event), h.timeout)
+	}
+	_, err := jsonutil.RemoveHooksMatching(hooksPath, nil)
+	return false, err
+}
+
+func writeCodexHooks(hooksPath string, hp hooks.Paths, serverCalls func() bool) {
+	serverCalls = sync.OnceValue(serverCalls)
 	for _, h := range codexHooks(hp) {
-		if err := jsonutil.SetOwnedHookWithMatcher(hooksPath, h.event, h.matcher, h.command, h.timeout, h.async); err != nil {
+		set, err := setCodexHook(hooksPath, h, serverCalls)
+		if err != nil {
 			output.Fail("Could not set " + h.event + " hook: " + err.Error())
+		} else if !set {
+			output.Skip("No " + h.event + " hook: it needs Codex 0.148.0 or newer, and `codex --version` names none")
 		} else {
 			label := h.event
 			if h.matcher != "" {
 				label += "(" + h.matcher + ")"
 			}
 			output.Success("Configured " + label + " hook")
-		}
-	}
-	if hooks.CodexNoticesCommand(hp, "PostToolUse") == "" { // none here: withdraw any an earlier setup wrote
-		if _, err := jsonutil.RemoveHooksMatching(hooksPath, []string{promptNoticesMarker}); err != nil && !os.IsNotExist(err) {
-			output.Fail("Could not remove the notice hooks: " + err.Error())
 		}
 	}
 }

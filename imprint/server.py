@@ -1,6 +1,7 @@
 """Imprint MCP Server — lightweight memory for Claude Code."""
 
 import sys
+from types import SimpleNamespace
 from typing import Annotated, Literal
 from pydantic import Field
 
@@ -12,6 +13,7 @@ from mcp.types import TextContent
 
 from . import config
 from . import imprint_graph as kg
+from . import session_env
 from . import vectorstore as vs
 from .read_api import (
     RELEVANCE_LEXICAL_MIN, RELEVANCE_THRESHOLD, chunk_rows, fact_rows, file_chunks, file_summary,
@@ -221,10 +223,22 @@ def start_session(directory) -> dict:
     except (OSError, ValueError, sqlite3.Error) as error:
         os.environ['IMPRINT_WORKSPACE'] = os.environ.get('IMPRINT_WORKSPACE') or config.get_active_workspace()
         _session.update(project_dir=None, notice=f"Istaryo could not resolve this directory's workspace: {error}")
+        _file_roots()
         return _session
     os.environ['IMPRINT_WORKSPACE'] = resolution['workspace']
     _session.update(resolution, notice=policy.notice(resolution, workspace_tool=not _core_tool_profile))
+    _file_roots()
     return _session
+
+
+def _file_roots() -> list[str]:
+    """The folders a publish may read files from, settled as the session
+    starts: later the session may have put a link in the place of one
+    (ADR 0456)."""
+    if 'roots' not in _session:
+        from .artifacts.files import session_roots
+        _session['roots'] = session_roots(_session.get('project_dir'))
+    return _session['roots']
 
 
 def _board_project() -> str | None:
@@ -250,6 +264,28 @@ def _request_meta(context) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
+class _HookCall(Middleware):
+    """Answer a client's hook that calls this server: Codex's on Windows,
+    where a command hook starts PowerShell after every tool call (ADR 0475).
+    It comes before everything else here, since it is no call of the
+    agent's: it is neither counted, logged nor told anything but this."""
+
+    async def on_call_tool(self, context, call_next):
+        arguments = context.message.arguments or {}
+        if context.message.name != 'tasks' or arguments.get('action') != 'hook':
+            return await call_next(context)
+        from . import tasks_tool
+        try:
+            text = tasks_tool.hook_reply(arguments.get('event'), arguments.get('session'),
+                                         _calling_client(context.fastmcp_context))
+        except Exception:  # A hook must never cost the agent its call.
+            text = ''
+        return ToolResult(content=[TextContent(type='text', text=text or '{}')])
+
+
+mcp.add_middleware(_HookCall())
+
+
 class _SessionNotice(Middleware):
     """Prefix the session's workspace question to its first tool result."""
 
@@ -272,23 +308,28 @@ mcp.add_middleware(_SessionNotice())
 
 
 class _BoardNotice(Middleware):
-    """Count each call as the session's activity for its claims' leases, and
-    prefix what the Board has for this session (ADRs 0210, 0212)."""
+    """Settle which conversation a call is for, count it as that session's
+    activity for its claims' leases, and tell the session what waits for it:
+    through its client's hook, which runs after the call, or before the
+    result when no such hook runs (ADRs 0210, 0212, 0475)."""
 
     async def on_call_tool(self, context, call_next):
+        from . import client_session, tasks_tool
         client = _calling_client(context.fastmcp_context)
+        by_hook = False
         try:
-            from . import tasks_tool
-            from .tasks import client_id
-            # Bind Codex's conversation before the tool can name or claim it.
-            if client_id(client) == 'codex':
-                tasks_tool.learn_conversation(_request_meta(context))
+            by_hook = tasks_tool.call_begins(client, _request_meta(context), context.message.name)
         except Exception:  # Learning it must never cost the agent its call.
             pass
-        result = await call_next(context)
         try:
-            from . import tasks_tool
+            result = await call_next(context)
+        finally:
+            client_session.ended()
+        try:
             tasks_tool.touch()
+            if by_hook:
+                tasks_tool.refresh_prompt_notices(client=client)
+                return result
             notice = tasks_tool.notices(client=client)
         except Exception:  # The Board must not cost the agent its result.
             return result
@@ -313,12 +354,19 @@ def _client_info(params):
     return getattr(params, 'client_info', None) or getattr(params, 'clientInfo', None)
 
 
+def _discovering_client(params):
+    """The client's Implementation from server/discover's params (protocol
+    2026-07-28), which carry it in ``_meta``."""
+    info = (getattr(params, 'meta', None) or {}).get('io.modelcontextprotocol/clientInfo')
+    return SimpleNamespace(**info) if isinstance(info, dict) else info
+
+
 class _ActivityLog(Middleware):
     """Record the client and each tool call for the Agents page (ADR 0117).
 
-    A client on protocol 2026-07-28 may skip initialize and send its details
-    with each request, so the first tool call names it when the handshake
-    did not.
+    A client on protocol 2026-07-28 may skip initialize: OpenCode names
+    itself in server/discover (ADR 0478), and one that sends its details only
+    with each request is named by its first tool call.
     """
 
     def __init__(self):
@@ -328,12 +376,22 @@ class _ActivityLog(Middleware):
         if info is None or self.named:
             return
         from . import agent_activity
-        agent_activity.name_client(getattr(info, 'name', None), getattr(info, 'version', None))
+        announced = getattr(info, 'name', None)
+        name = session_env.client_name(announced)
+        # Grok announces Cursor's name and version (ADR 0446): keep neither.
+        agent_activity.name_client(name, getattr(info, 'version', None) if name == announced else None)
         self.named = True
 
     async def on_initialize(self, context, call_next):
         try:
             self._name(_client_info(getattr(context.message, 'params', None)))
+        except Exception:
+            pass
+        return await call_next(context)
+
+    async def on_discover(self, context, call_next):
+        try:
+            self._name(_discovering_client(getattr(context.message, 'params', None)))
         except Exception:
             pass
         return await call_next(context)
@@ -377,7 +435,8 @@ class _ClientInstructions(Middleware):
     client that does not gets every one."""
 
     @staticmethod
-    def _fit(result, name):
+    def _fit(result, announced):
+        name = session_env.client_name(announced)
         if result is None or not name:
             return result
         fitted = _instructions(name)
@@ -396,10 +455,8 @@ class _ClientInstructions(Middleware):
     async def on_discover(self, context, call_next):
         result = await call_next(context)
         try:
-            meta = getattr(getattr(context.message, 'params', None), 'meta', None) or {}
-            info = meta.get('io.modelcontextprotocol/clientInfo')
-            name = info.get('name') if isinstance(info, dict) else getattr(info, 'name', None)
-            return self._fit(result, name)
+            info = _discovering_client(getattr(context.message, 'params', None))
+            return self._fit(result, getattr(info, 'name', None))
         except Exception:
             return result
 
@@ -1031,12 +1088,12 @@ def skill_edit(
 # ── The Board (ADRs 0208-0212) ────────────────────────────────────────────
 
 def _calling_client(ctx: Context | None) -> str | None:
-    """The client of this connection, as it named itself."""
+    """The client of this connection, as its MCP entry or it named itself."""
     try:
         info = _client_info(getattr(getattr(ctx, 'session', None), 'client_params', None))
-        return getattr(info, 'name', None)
+        return session_env.client_name(getattr(info, 'name', None))
     except Exception:
-        return None
+        return session_env.client_name(None)
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
@@ -1213,7 +1270,7 @@ def artifacts(
         version: For read, a Version id or "v3"; default the latest
         path: For read, the file; default the entry file
         project: Only this project's Artifacts
-        kind: Only this Kind: page, document, diagram, svg, image, code or demo
+        kind: Only this Kind: page, document, diagram, svg, image, code, demo, deck or canvas
         tag: Only Artifacts with this tag
         text: Only Artifacts whose id, title, description, project or tags contain this
         start: For read, the character to start from
@@ -1267,8 +1324,8 @@ def artifact_edit(
         files: Text files by their path in the Artifact, e.g. {"index.html": "<!DOCTYPE html>..."}
         paths: Images and other files by their path in the Artifact, each read from a file on this
                device inside the project folder or the temp folder: {"img/shot.png": "/tmp/shot.png"}
-        entry: The file the viewer opens first (default index.html, or the only file)
-        kind: page, document, diagram, svg, image or code (default: from the entry's name)
+        entry: The file the viewer opens first (board.json for canvas, otherwise index.html or the only file)
+        kind: page, document, diagram, svg, image, code, deck or canvas (default: from the entry's name)
         path: For edit, the file to change (default the entry)
         edits: For edit, [{"old": "text that occurs once", "new": "its replacement"}], applied in order
         note: For publish and edit, one line on what changed
@@ -1282,13 +1339,12 @@ def artifact_edit(
     ws, err = _validate_ws(workspace)
     if err:
         return err
-    from . import artifacts as artifact_store, artifacts_tool, tasks_tool
+    from . import artifacts_tool, tasks_tool
     who = tasks_tool.actor(_calling_client(ctx), ws)
-    roots = artifact_store.session_roots(_session.get('project_dir'))
     return artifacts_tool.change(action, artifact=artifact, base=base, title=title, description=description,
                                  project=project, kind=kind, entry=entry, files=files, paths=paths, path=path,
                                  edits=edits, note=note, tags=tags, pinned=pinned, thumbnail=thumbnail,
-                                 resolves=resolves, actor=who, roots=roots, session_project=_board_project(),
+                                 resolves=resolves, actor=who, roots=_file_roots(), session_project=_board_project(),
                                  workspace=ws)
 
 

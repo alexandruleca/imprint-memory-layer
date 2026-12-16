@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/hunter/imprint/internal/configfile"
@@ -23,8 +24,11 @@ type clientCleanup struct {
 	toml               bool
 	hooks, rules, rule string
 	// short is the short form of an owned rule file (ADR 0214), also removed.
-	short      string
-	permission bool
+	short string
+	// createdRules marks rules as a file Istaryo created for its managed
+	// block (Grok's): it goes too when nothing else is in it.
+	createdRules bool
+	permission   bool
 	// stale marks a layout the client no longer reads, such as an older
 	// Claude Desktop config: disconnect still cleans it, but an entry there
 	// does not make the client connected.
@@ -72,8 +76,12 @@ func chatGPTDesktopRegistrations() []clientCleanup {
 }
 
 func cursorRegistrations() []clientCleanup {
-	return []clientCleanup{{registry: platform.CursorMCPPath(), keys: []string{"mcpServers"}, hooks: platform.CursorHooksPath(), rules: filepath.Join(platform.CursorRulesDir(), "imprint.mdc"), rule: instructions.CursorRule,
-		short: instructions.Rule("cursor", false)}}
+	current := clientCleanup{registry: platform.CursorMCPPath(), keys: []string{"mcpServers"}, hooks: platform.CursorHooksPath(), rules: platform.CursorRulePath(), rule: instructions.CursorRule,
+		short: instructions.Rule("cursor", false)}
+	// Where setup wrote the rule before ADR 0446.
+	former := current
+	former.rules = platform.CursorFormerRulePath()
+	return []clientCleanup{current, former}
 }
 
 func codexRegistrations() []clientCleanup {
@@ -130,6 +138,20 @@ func openCodeRegistrations() []clientCleanup {
 		rules: platform.OpenCodeRulePath(), rule: instructions.OpenCodeRule, short: instructions.Rule("opencode", false),
 		owned: platform.OpenCodePluginPath(), instruction: platform.OpenCodeRulePath()},
 		{registry: config, keys: []string{"mcp", "servers"}}}
+}
+
+// grokRegistrations: Grok's config.toml entry, Istaryo's hooks file and its
+// rules file (ADR 0446).
+func grokRegistrations() []clientCleanup {
+	in := func(dir string) clientCleanup {
+		return clientCleanup{registry: filepath.Join(dir, "config.toml"), keys: []string{"mcp_servers"}, toml: true,
+			owned: filepath.Join(dir, "hooks", "imprint.json"), rules: filepath.Join(dir, "rules", "imprint.md"), createdRules: true}
+	}
+	registrations := []clientCleanup{in(platform.GrokHome())}
+	if dir := filepath.Join(platform.HomeDir(), ".grok"); dir != platform.GrokHome() {
+		registrations = append(registrations, in(dir))
+	}
+	return registrations
 }
 
 func openClawRegistrations() []clientCleanup {
@@ -252,6 +274,31 @@ func claudeNamesFormerProject(project string) bool {
 	return false
 }
 
+// protectEntries puts -P into the entries an earlier release wrote, whose server
+// loads modules from the folder the client starts it in (ADR 0450). Everything
+// else in such an entry stays, and so does an entry the person wrote in another way.
+func protectEntries(registrations []clientCleanup, project string) {
+	for _, r := range registrations {
+		value, err := registeredEntry(r)
+		if err != nil {
+			if content, _ := os.ReadFile(r.registry); strings.Contains(string(content), `"imprint"`) {
+				output.Warn("Could not check the entry in " + err.Error() + ". If it starts Python with -m, put -P before that.")
+			}
+			continue
+		}
+		entry, _ := value.(map[string]any)
+		args, _ := entry["args"].([]any)
+		if !namesProject(entry["command"], platform.VenvDir(project)) || !slices.Equal(args, mcpServerArgs()[1:]) {
+			continue
+		}
+		if _, err := jsonutil.EnsureMCPServerNested(r.registry, r.keys, "imprint", map[string]any{"args": mcpServerArgs()}); err != nil {
+			output.Warn("Could not update " + r.registry + ": " + err.Error())
+			continue
+		}
+		output.Success("The MCP server in " + r.registry + " loads no code from your projects' folders now")
+	}
+}
+
 func cleanupClient(c clientCleanup, project string) error {
 	if c.registry != "" {
 		entry, err := registeredEntry(c)
@@ -299,6 +346,9 @@ func cleanupClient(c clientCleanup, project string) error {
 			}
 		}
 	}
+	if c.createdRules {
+		return removeRuleFile(c.rules)
+	}
 	if c.rules != "" {
 		content, err := os.ReadFile(c.rules)
 		if os.IsNotExist(err) {
@@ -309,7 +359,11 @@ func cleanupClient(c clientCleanup, project string) error {
 		}
 		if c.rule != "" {
 			if string(content) == c.rule || (c.short != "" && string(content) == c.short) {
-				return os.Remove(c.rules)
+				if err := os.Remove(c.rules); err != nil {
+					return err
+				}
+				removeRuleFolder(c.rules)
+				return nil
 			}
 			output.Skip("Preserving edited rule " + c.rules)
 		} else if strings.Contains(string(content), instructions.MarkerStart) {
@@ -320,6 +374,14 @@ func cleanupClient(c clientCleanup, project string) error {
 		}
 	}
 	return nil
+}
+
+// removeRuleFolder removes the folder Istaryo made for its own rule (Cursor's,
+// platform.CursorRulePath), unless something else is in it.
+func removeRuleFolder(rule string) {
+	if folder := filepath.Dir(rule); filepath.Base(folder) == "imprint" {
+		_ = os.Remove(folder)
+	}
 }
 
 func removePermission(file, permission string) error {
@@ -361,6 +423,10 @@ func disconnectClients(selected []client, project string) error {
 		failures = append(failures, err)
 	}
 	if err := cleanupNativeClients(registrationsOf(selected), project); err != nil {
+		failures = append(failures, err)
+	}
+	// Without Claude Code's block, a connected Grok needs its own (ADR 0446).
+	if err := settleNativeGrokRules(project); err != nil {
 		failures = append(failures, err)
 	}
 	// Skills and personas leave the folders no connected client reads now.

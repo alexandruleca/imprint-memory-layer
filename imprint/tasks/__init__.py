@@ -21,7 +21,8 @@ projection), ``state`` (folding events into a Task's state), ``view``
 ``claims``, ``names``, ``comments``, ``pickup`` (the person's hand-back,
 ADR 0266), ``questions`` (Questions to the person, ADR 0256), ``work`` (what to take next, handoffs),
 ``generations`` (how far dispatched work is from the person's, ADR 0259),
-``platforms`` (where a Task's work can be done, ADR 0438) and
+``platforms`` (where a Task's work can be done, ADR 0438),
+``feature_branches`` (a Feature's branch and landing state per repository) and
 ``merge`` (events from another device). Callers use the names below.
 """
 
@@ -42,8 +43,9 @@ from .work import KEEP, set_keep_to_device, keeping, kept_away, AUTONOMY, autono
 from .platforms import (announce as announce_platform, announce_everywhere as announce_platform_everywhere,
                         devices as device_platforms, label as platform_label, matches as platform_matches,
                         served as platform_served)
+from . import feature_branches
 from .merge import import_events, sync_export, sync_import, sync_manifest
 from .progress import features, progress
 from . import sessions
 
-__all__ = ['CLIENTS', 'USER', 'agent', 'client_id', 'device_name', 'label', 'STATUS_LABELS', 'status_ref', 'sessions', 'STATUSES', 'PRIORITIES', 'ID_ALPHABET', 'ID_LENGTH', 'task_ref', 'ASSIGNEES', 'CRITERIA', 'PLATFORMS', 'QUESTION_CATEGORIES', 'TAGS', 'ARCHIVE_DAYS', 'KINDS', 'get', 'listing', 'board', 'history', 'related', 'claimed_by', 'create', 'edit', 'dispatch_feature', 'append', 'move', 'tag', 'assign', 'link', 'block', 'unblock', 'delete', 'claim', 'checkpoint', 'system_checkpoint', 'release', 'renew', 'lost_claims', 'taken_over', 'take_unseen', 'unseen', 'RESERVED_NAMES', 'choose_name', 'name_of', 'ensure_name', 'comment', 'inbox', 'user_inbox', 'mark_user_read', 'ready_for_pickup', 'answer', 'assume_due', 'assumption', 'pending_question', 'recommended', 'KEEP', 'set_keep_to_device', 'keeping', 'kept_away', 'AUTONOMY', 'autonomy', 'set_autonomy', 'clean_remote', 'clean_branch', 'record_project_source', 'project_source', 'announce_dispatching', 'dispatching', 'dispatched_sessions', 'LAST_GENERATION', 'generations', 'generation', 'follow_up_generation', 'takeable', 'next_task', 'frontier', 'handoff', 'announce_platform', 'announce_platform_everywhere', 'device_platforms', 'platform_label', 'platform_matches', 'platform_served', 'import_events', 'sync_export', 'sync_import', 'sync_manifest', 'features', 'progress']
+__all__ = ['CLIENTS', 'USER', 'agent', 'client_id', 'device_name', 'label', 'STATUS_LABELS', 'status_ref', 'sessions', 'STATUSES', 'PRIORITIES', 'ID_ALPHABET', 'ID_LENGTH', 'task_ref', 'ASSIGNEES', 'CRITERIA', 'PLATFORMS', 'QUESTION_CATEGORIES', 'TAGS', 'ARCHIVE_DAYS', 'KINDS', 'get', 'listing', 'board', 'history', 'related', 'claimed_by', 'create', 'edit', 'dispatch_feature', 'append', 'move', 'tag', 'assign', 'link', 'block', 'unblock', 'delete', 'claim', 'checkpoint', 'system_checkpoint', 'release', 'renew', 'lost_claims', 'taken_over', 'take_unseen', 'unseen', 'RESERVED_NAMES', 'choose_name', 'name_of', 'ensure_name', 'comment', 'inbox', 'user_inbox', 'mark_user_read', 'ready_for_pickup', 'answer', 'assume_due', 'assumption', 'pending_question', 'recommended', 'KEEP', 'set_keep_to_device', 'keeping', 'kept_away', 'AUTONOMY', 'autonomy', 'set_autonomy', 'clean_remote', 'clean_branch', 'record_project_source', 'project_source', 'announce_dispatching', 'dispatching', 'dispatched_sessions', 'LAST_GENERATION', 'generations', 'generation', 'follow_up_generation', 'takeable', 'next_task', 'frontier', 'handoff', 'announce_platform', 'announce_platform_everywhere', 'device_platforms', 'platform_label', 'platform_matches', 'platform_served', 'feature_branches', 'import_events', 'sync_export', 'sync_import', 'sync_manifest', 'features', 'progress']

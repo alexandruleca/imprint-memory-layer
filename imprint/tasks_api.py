@@ -8,6 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from . import config, tasks, tasks_tool
+from .page_reading import page_reading
 
 router = APIRouter(prefix="/api/tasks")
 
@@ -57,8 +58,9 @@ def board(project: str = "", feature: str = "", tag: str = "", status: str = "",
     try:
         found = tasks_tool.filters(project=project, feature=feature, tag=tag, status=status, priority=priority,
                                    assignee=assignee, holder=holder, text=text)
-        shown = tasks.listing(archived=archived, **found)
-        every = tasks.listing(archived=archived) if found else shown
+        with page_reading():
+            shown = tasks.listing(archived=archived, **found)
+            every = tasks.listing(archived=archived) if found else shown
         workspace = config.get_active_workspace()
         mode = tasks.autonomy()
     except (ValueError, LookupError) as error:
@@ -79,8 +81,11 @@ def features(project: str = "", archived: bool = False):
     """Every Feature with its progress and its Tasks in working order, for
     the Features tab (ADR 0242)."""
     try:
-        found = tasks.features(project=project or None, archived=archived)
+        from .dispatch import feature_status
         workspace = config.get_active_workspace()
+        with page_reading():
+            found = tasks.features(project=project or None, archived=archived, workspace=workspace)
+            feature_status.attach(found, workspace)
     except (ValueError, LookupError) as error:
         return _refused(error)
     return {'workspace': workspace, 'features': found}
@@ -117,9 +122,9 @@ def inbox():
 def needs_you():
     """What waits for the person, each row with its reason (ADR 0241): the
     list on Home and atop the Board."""
-    from . import needs_you as listing
+    from . import needs_you as listing, shared_reads
     try:
-        return listing.rows()
+        return shared_reads.shared('needs-you', listing.rows)
     except (ValueError, LookupError) as error:
         return _refused(error)
 
@@ -179,12 +184,13 @@ def dispatch_refresh():
 
 
 def _dispatch_status(*, refresh: bool):
+    from . import shared_reads
     from .dispatch import status
     try:
-        return status.status(
+        return shared_reads.shared(f'dispatch refresh={refresh}', lambda: status.status(
             config.get_active_workspace(), projects=False, refresh=refresh,
             client_check_seconds=status.CLI_CLIENT_CHECK_SECONDS,
-        )
+        ))
     except (ValueError, LookupError, OSError) as error:
         return _refused(error)
 
@@ -330,7 +336,7 @@ def delete(task_id: str):
 @router.post("/{task_id}/{action}")
 async def change(task_id: str, action: str, request: Request):
     """move, edit, append, comment, tags, assignees, link, block (a Question
-    with ``options``), answer (a Question, ADR 0256), unblock, release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
+    with ``options``), answer (a Question, ADR 0256), unblock, release, pickup (Ready for pickup, ADR 0266), branch or dispatch (a Feature, ADR
     0258), as the user."""
     try:
         body = await _body(request) if action not in ('unblock', 'release', 'pickup') else {}
@@ -378,6 +384,10 @@ async def change(task_id: str, action: str, request: Request):
         elif action == 'pickup':
             done = tasks.ready_for_pickup(task_id)
             return {'task': done['task'], 'read': done['read']}
+        elif action == 'branch':
+            from .dispatch import feature_status
+            state = await run_in_threadpool(feature_status.change, task_id, body)
+            return {'task': state}
         elif action == 'dispatch':
             state = tasks.dispatch_feature(task_id, body.get('on'))
         else:

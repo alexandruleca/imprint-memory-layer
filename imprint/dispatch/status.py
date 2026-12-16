@@ -11,6 +11,7 @@ from contextlib import nullcontext
 
 from .. import landing, tasks
 from ..device import current
+from ..page_reading import page_reading
 from . import base_ci, claimcheck, clients, folders, git, github, guards, loop, setup, store, symptoms, worktrees
 
 
@@ -150,7 +151,7 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False,
     ``REUSE_FOR`` seconds (T-r2w21). A client check budget permits a partial
     status and reports locations whose checks did not finish."""
     max_age = 0.0 if refresh else REUSE_FOR
-    with folders.reuse(max_age), landing.cached_only():
+    with folders.reuse(max_age), landing.cached_only(), page_reading():
         places = folders.distributions(workspace, max_age=max_age)
         snapshot = (nullcontext([]) if client_check_seconds is None else
                     clients.status_snapshot(places, refresh=refresh, seconds=client_check_seconds))
@@ -223,7 +224,7 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         'held': guards.held(),
         # Only while a role is on: a backup/receive-only device with roles off
         # must not show a permanent "claims on hold" amber (T-dam8y).
-        'claim_hold': claimcheck.hold_reason(workspace) if roles else None,
+        'claim_hold': claimcheck.hold_reason(workspace, server=loop.server_running()) if roles else None,
         # Today's starts against the limits the person set in Settings (T-pngn6).
         'limits': {'today': guards.started_today(), 'daily': guards.limit('dispatch.daily_limit'),
                    'concurrency': guards.limit('dispatch.concurrency')},
@@ -250,7 +251,7 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299).
         # The strip shows the last CI answer and checks again in the background; the CLI asks.
         'symptoms': symptoms.compute(workspace, ci=symptoms.ASK if refresh else symptoms.SOON,
-                                     show_unknown_landing=True),
+                                     show_unknown_landing=True, show_merge_waits=True),
         # This device's gh calls in the last hour, the budget left and what the gate holds (ADR 0326).
         'github': github.summary(),
     }

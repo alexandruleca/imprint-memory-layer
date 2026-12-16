@@ -43,7 +43,94 @@ A device that previously enabled only Shepherd lands through approved pull reque
 The CLI accepts the old `deploy` and `shepherd` names with a migration note for one release.
 Each pass resolves a project's folder and remote once; an open pull request is re-checked about every five minutes, and a merged, closed or missing one is not asked again until the Task changes; a lasting refusal (a Task's branch as base, no upstream remote, or a default branch not allowed) is not retried until the Task changes or you list the base for Land ([ADR 0280](../adr/0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md)).
 
+## Tasks on a Feature branch
+
+With [Feature branches](worktrees.md#feature-branches) enabled, Land merges a reviewed Task into its Feature’s shared branch in the same repository.
+Moving the Task to Done yourself gives the same approval.
+The shared branch must match the Task’s recorded base and the Feature’s Board entry.
+Land uses the remote tracked by the Feature’s project base, even after you switch branches locally.
+It opens no pull request for an individual Task, including where the project base requires a pull request.
+A device restricted to approved pull requests cannot make this direct push.
+After a merge, Land removes the Task branch only if it still points at the reviewed commit.
+A newer push stays on that branch.
+
+If a Task conflicts with the Feature branch, a [landing session](#landing-sessions) resolves it in isolation.
+Istaryo checks the merge parents, publishes the resolution as a fast-forward of the Task branch, records the new checkpoint and returns the Task to Review.
+The Feature branch stays unchanged until the new review passes or you move the Task to Done ([ADR 0461](../adr/0461-a-feature-branch-conflict-returns-the-task-to-review.md)).
+
+A merged Task shows **on the Feature branch** until its Feature lands on the project base.
+It stays out of **Waiting to land**.
+A finished Feature awaiting landing counts once per project toward the pause on new Work, so an unfinished Feature can still start its remaining Tasks.
+
+### Combined review and CI
+
+When you enable the Feature for dispatch, Land checks full CI on the shared branch from its first merged Task ([ADR 0465](../adr/0465-review-and-ci-must-pass-on-the-same-feature-commit.md)).
+For a GitHub Actions `.github/workflows/ci.yml` or `ci.yaml` that runs only on a pull request into the base, Land opens a draft then and marks it ready after review.
+If neither workflow exists and the repository has other workflows, or the branch filters cannot be read, Land reports why it cannot verify full CI.
+If there are no workflows, the Feature says no CI ran and the review decides.
+
+Once the repository's Tasks are Done or Cancelled and their changes have landed on the shared branch, Land brings the project base into that branch.
+With branch reviews enabled, one Review session checks the combined change against the Feature description in a detached checkout.
+It uses another client than the one that worked the most Tasks when available.
+The completed Task used for the claim stays Done.
+Each finding becomes a Ready Task in the Feature, with its file and reason.
+At `dispatch.review_rounds`, the findings wait in Backlog assigned to you in **Needs you**.
+Choose which ones to work and return those to the agents through the Board.
+
+Open the Feature's details to see the branch, commit and review and CI results.
+A changed branch commit must pass a new review and its own full CI before it can enter the queue.
+A failed, pending or unreadable CI run holds the Feature out of the queue.
+See [ADR 0453](../adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md).
+
+### Landing a complete Feature
+
+Each repository lands once its own Tasks are complete.
+A Blocker in another repository of the Feature holds publication until its work reaches that repository's base.
+Adding a Task after landing reopens only its repository, on a fresh branch.
+The next review and landing cover only the new work ([ADR 0469](../adr/0469-feature-publications-are-recorded-per-repository.md)).
+
+Where a GitHub repository requires a pull request, Land opens one for the Feature and lists its Tasks, reusing any draft from CI.
+The Feature details link to the pull request for you to merge.
+Land checks the reviewed head, target and reported merge commit on the remote base before recording the landing, including after a squash merge.
+If you need one pull request per Task, list the project in `dispatch.per_task_pr_projects` before starting the Feature.
+Set this on each device that starts Tasks.
+
+When direct landing is enabled, Land publishes one reviewed Feature at a time to the project base.
+It can use the remote’s default branch only if you list it in `dispatch.deploy_branches`.
+Devices configured to land only pull requests skip this direct step.
+
+Land brings base updates into the shared branch, including any [ADR renumbering](../adr/0321-land-integrates-adrs-before-publication.md).
+A conflict or failed full CI starts a landing session to fix the Feature on its branch.
+The changed commit needs a new combined review and full CI.
+After two unsuccessful attempts, a Task in **Needs you** explains the problem and the queue continues.
+
+Use `istaryo tasks branches FEATURE pause` to hold publication while the branch takes in base changes.
+Other Features can land in the meantime.
+Use `istaryo tasks branches FEATURE resume` to continue with checks against the current base.
+
+The merge contains the exact files that passed review and CI.
+If another device lands first, the next Feature must take in that change and pass the checks again.
+The Board records the merge commit on the Feature and its completed Tasks in this repository.
+Land removes the shared branch and managed Task branches from the remote when they still point to the published revisions.
+See [ADR 0467](../adr/0467-features-land-one-at-a-time-on-the-tested-tree.md).
+
+### Conflicts between Features
+
+After a Task lands on a Feature branch, Istaryo tries that branch against each other open Feature branch in the same project on the same upstream.
+It also checks after bringing the project base into the branch.
+A trial reads the published tips, leaves worktrees and refs alone and pushes nothing.
+A pair of unchanged tips reuses its last result.
+
+If Git finds a conflict, both Features show the files and the Tasks that changed them in `istaryo tasks show` and the Board data.
+The next Dispatched session on either side gets the same warning for its project.
+Work, Review and Land can continue.
+A clean trial clears the warning, as does landing, cancelling or opting out either Feature.
+If Git cannot check the pair, Istaryo keeps the previous result until it can try again ([ADR 0464](../adr/0464-one-trial-merge-warns-both-features.md)).
+
 ## Blockers
+
+Inside a Feature, a Done Blocker counts once its work is on the shared branch in this repository.
+Outside that Feature, the project base must contain the work, even if another Feature’s branch already includes it.
 
 Land holds a Task with a Blocked mark or an open Question, including an approved pull request.
 The CLI and the Board's Dispatcher strip show a reviewed Done Task under Waiting to land with `blocked: <reason>`.

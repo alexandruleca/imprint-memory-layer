@@ -236,7 +236,7 @@ def read_holder() -> dict | None:
     """
     p = lock_path()
     try:
-        text = p.read_text().strip()
+        text = p.read_text(encoding='utf-8').strip()
     except OSError:
         return None
     if not text:

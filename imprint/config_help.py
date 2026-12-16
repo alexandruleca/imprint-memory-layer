@@ -47,6 +47,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How many texts go into one embedding call. 0 means automatic: 8 on a GPU, which processes them together, and 1 on the CPU, so progress updates after every text. Larger batches can speed up GPU indexing but use more GPU memory. The vectors do not change, so no reindex is needed.",
         "example": "16: on a GPU with plenty of free memory, to index a large codebase faster.",
     },
+    "model.idle_seconds": {
+        "help": "How long a running Istaryo process (an agent's MCP server, the dashboard) keeps the embedding model in memory after it last searched or stored something. Every open agent chat has a process of its own, and the model takes 1 to 2 GB in each. The next search after that loads it again, which takes one to three seconds. 0 keeps it loaded for as long as the process runs. Running processes use a new value once they restart.",
+        "example": "0: on a machine with plenty of memory, when every search should answer at once.",
+    },
     "model.pooling": {
         "help": "How the model's per-token outputs are combined into one vector. \"auto\" uses the last token for Qwen3, the CLS (first, summary) token for BGE-M3, and the model file's own setting for other models; \"cls\", \"mean\" and \"last\" force a method. The wrong choice gives poor search results. It is part of the embedding profile, so changing it means a new workspace and a reindex. Leave it on auto unless a custom model's documentation says otherwise.",
         "example": "\"mean\": for a custom embedding model whose model card says to use mean pooling and whose GGUF lacks that metadata.",
@@ -262,7 +266,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "false: on a slow laptop where every minute of transcription counts and the calls are always one-to-one.",
     },
     "audio.model": {
-        "help": "The speech-to-text model. All handle many languages and run locally on the CPU. \"large-v3\" (the default, about a 2.9 GiB download) is the most accurate, with clearly fewer mistakes in Romanian, and takes about as long as the audio lasts, roughly twice as long as Turbo. \"large-v3-turbo\" (about 1.5 GiB) is about twice as fast and a little less accurate. \"small\" (about 464 MiB) is the fastest and lightest but makes the most mistakes. A change re-transcribes audio files the next time they are indexed; recordings keep their transcript until you choose Transcribe again.",
+        "help": "The local CPU model for audio files and recordings. Large v3 (default, 2.9 GiB) takes about as long as the audio lasts. Large v3 Turbo (1.5 GiB) is about twice as fast. Small (464 MiB) is the lightest. Eek Whisper Turbo (787 MiB) is a Romanian and English trial requiring access to eek/whisper-turbo-ro-en and a Hugging Face login or token. A change transcribes audio files again on the next index. Recordings keep their transcripts until you choose Transcribe again.",
         "example": "\"large-v3-turbo\": on a laptop where transcribing an hour-long meeting with the default model takes too long.",
     },
     "audio.language": {
@@ -282,8 +286,12 @@ HELP: dict[str, dict[str, str]] = {
         "help": "The folder for Istaryo Echo's live voice runtime, which voice setup unpacks or builds. Empty uses the voice folder in Istaryo's data directory. Setup needs a few gigabytes free there: about 2 GB with the prebuilt bundle, 4 GB when building. Set it to put the runtime on a larger disk or reuse one you already built.",
         "example": "\"/mnt/data/imprint-voice\": when your home drive is short on space.",
     },
+    "voice.stt_backend": {
+        "help": "How Echo hears microphone questions. LFM is the default. Eek Whisper Turbo is a trial for Romanian and English. Choosing it downloads it (787 MiB), which needs a Hugging Face account with access to eek/whisper-turbo-ro-en and its token in huggingface.token; Echo hears with LFM until it is there. This leaves Hey Echo detection and speech output unchanged. Choose LFM to switch back.",
+        "example": "whisper-turbo-ro-en: to ask Echo questions in Romanian.",
+    },
     "voice.tts_backend": {
-        "help": "Speech synthesis for Istaryo Echo’s Same local model as Chat route. Supertonic 3 runs on CPU and requires separate setup. LFM remains the speech recognizer and powers the Small voice model route.",
+        "help": "Speech synthesis for Istaryo Echo’s Same local model as Chat route. Supertonic 3 runs on CPU and requires separate setup. LFM powers the Small voice model route.",
         "example": "supertonic, after completing the optional Supertonic setup in the Echo voice guide.",
     },
     "voice.tts_language": {
@@ -433,8 +441,8 @@ HELP: dict[str, dict[str, str]] = {
     },
     # ── The Dispatcher ───────────────────────────────────────────────────
     "agents.hosted_max": {
-        "help": "How many Cursor sessions you started from Live (New Cursor session) may run at once on this device. Istaryo runs each one and you talk to it in its panel; they have no sandbox, so commands outside Cursor's allowlist ask you there. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
-        "example": "2: to keep at most two hosted Cursor sessions open at a time.",
+        "help": "How many sessions you started from Live (New session) may run at once on this device, in Cursor, Grok and OpenCode together. Istaryo runs each one and you talk to it in its panel, which says what confines it. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
+        "example": "2: to keep at most two hosted sessions open at a time.",
     },
     "dispatch.concurrency": {
         "help": "How many Dispatched sessions may run at once on this device, across every workspace whose Dispatcher you switched on, counting ones started with istaryo tasks dispatch run. Each one works in its own worktree and uses your client's usage. 1 by default; 0 starts none.",
@@ -473,7 +481,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "false: hide the switch-off symptom. The comment on the last failed Task still appears.",
     },
     "dispatch.mend.not_landed_hours": {
-        "help": "How many hours a Done Task may wait to land on its base before that wait is a symptom. Waiting to land still lists every not-landed Done Task. 2 hours by default; 0 turns the check off.",
+        "help": "How many hours a Done Task may wait to land on its base before that wait is a symptom. Tasks waiting for your merge stay in Waiting to land without triggering this symptom. The default is 2 hours. Set 0 to turn the check off.",
         "example": "6: to treat a shorter wait as ordinary Landing work.",
     },
     "dispatch.mend.deploy_conflicts": {
@@ -532,8 +540,16 @@ HELP: dict[str, dict[str, str]] = {
         "help": "The Cursor CLI binary for Dispatched and hosted sessions. Left empty, Istaryo takes cursor-agent, else agent, on the PATH of the system the project lives on (in WSL, its login shell's PATH) when that program is Cursor CLI, else the newest version Cursor's installer keeps in ~/.local/share/cursor-agent/versions. Cursor CLI is started only where its sandbox runs: on Linux, a kernel with Landlock. Empty by default.",
         "example": "/opt/cursor/cursor-agent: when Cursor CLI is installed outside PATH and its installer's folder.",
     },
+    "dispatch.opencode.command": {
+        "help": "The OpenCode binary for Dispatched sessions, when opencode is neither on the PATH of the system the project lives on nor in a folder its installers use, such as ~/.opencode/bin. OpenCode runs only inside Istaryo's own sandbox, on Linux and in WSL with bubblewrap, with the model your opencode.json sets. Empty by default.",
+        "example": "/opt/opencode/bin/opencode: when OpenCode is installed outside PATH and its installers' folders.",
+    },
+    "dispatch.grok.command": {
+        "help": "The Grok binary for Dispatched sessions, when grok is neither on the PATH of the system the project lives on nor in a folder its installer uses, such as ~/.grok/bin. Grok runs only inside Istaryo's own sandbox, on Linux and in WSL with bubblewrap, with the model and sign-in of your own Grok. Empty by default.",
+        "example": "/opt/grok/bin/grok: when Grok is installed outside PATH and its installer's folders.",
+    },
     "dispatch.default_client": {
-        "help": "Empty by default: when a role has no pin of its own, Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead, unless a role pin or Task assignee says otherwise. Per-role pins are set on the Board's strip or with istaryo tasks dispatch client (ADR 0298). A Task assigned to a client always goes to that client, or waits when it is not available here.",
+        "help": "Empty by default: when a role has no pin of its own, Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI, OpenCode, Grok), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex, cursor, opencode or grok to send every unassigned Task to that client instead, unless a role pin or Task assignee says otherwise. Per-role pins are set on the Board's strip or with istaryo tasks dispatch client (ADR 0298). A Task assigned to a client always goes to that client, or waits when it is not available here.",
         "example": "codex: to have Codex work every unassigned Task, and the other clients review it.",
     },
     "dispatch.ci_wait_minutes": {
@@ -544,6 +560,14 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Land pushes to the remote’s default branch (usually main) only if it is listed here. The list is empty by default. A device migrated from Shepherd alone lands only approved pull requests into non-default branches, regardless of this list.",
         "example": "main: when Tasks are worked from main and a passed review should reach it by itself.",
     },
+    "dispatch.per_task_pr_projects": {
+        "help": "List projects that should keep landing each Task separately, with one pull request per Task where needed. Separate the names with commas. Set this before the first Task starts on each device that starts Features.",
+        "example": "shop, api keeps the per-Task workflow for shop and api while other projects use Feature branches.",
+    },
+    "dispatch.feature_branches": {
+        "help": "When on, each new Feature gets a Feature branch (feature/<id>-<slug>) that its Tasks merge into; the Feature lands on the project base as a whole once its Tasks are Done. Off by default. Features that already had a started Task when you turn it on keep landing each Task on the base. In Features, pause landing or choose to land each Task separately before the first Task starts.",
+        "example": "Set true to combine the Tasks of each new Feature before landing them.",
+    },
     "dispatch.excluded_clients": {
         "help": "Clients the Dispatcher never starts on this device, though they are installed and connected; the Board's strip unticks them here. Empty by default: every available client is allowed.",
         "example": "codex: to keep Dispatched sessions to Claude Code.",
@@ -553,7 +577,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "/home/me/.local/bin/claude: when Claude Code is installed outside PATH.",
     },
     "instructions.full_rules": {
-        "help": "Clients that get Istaryo's full rules block in their global instructions file instead of the short one. Claude Code, Codex, Cursor, Copilot and OpenCode load skills, so setup writes them four lines that say to search Istaryo Imprint first and to load the imprint skill for the rest; a client listed here gets the whole guidance in its file, as Cline and the desktop apps always do. Istaryo adds a client itself when its agents search first less often after the switch. Takes effect the next time setup or istaryo connect runs for that client. Empty by default.",
+        "help": "Clients that get Istaryo's full rules block in their global instructions file instead of the short one. Claude Code, Codex, Cursor, Copilot, OpenCode and Grok load skills, so setup writes them four lines that say to search Istaryo Imprint first and to load the imprint skill for the rest; a client listed here gets the whole guidance in its file, as Cline and the desktop apps always do. Istaryo adds a client itself when its agents search first less often after the switch. Takes effect the next time setup or istaryo connect runs for that client. Empty by default.",
         "example": "codex,cursor: to keep the full guidance in Codex's AGENTS.md and Cursor's rule.",
     },
     "organize.auto_move": {

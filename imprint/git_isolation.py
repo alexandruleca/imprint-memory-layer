@@ -96,7 +96,7 @@ def no_hooks_file() -> Path:
     path = config.get_data_dir() / NO_HOOKS_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with open(path, 'x'):
+        with open(path, 'x', encoding='utf-8'):
             pass
     except OSError:  # FileExistsError; on Windows, PermissionError when a folder is there
         if not os.path.lexists(path):

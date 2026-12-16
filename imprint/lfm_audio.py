@@ -164,7 +164,11 @@ def verify_runtime(root: Path) -> Path:
 def wav_info(path: Path) -> dict:
     if not 44 <= path.stat().st_size <= 24 * 1024 * 1024:
         raise memory.VoiceMemoryError("WAV must contain audio and be at most 24 MiB.")
-    data = path.read_bytes()
+    return wav_parts(path.read_bytes())[0]
+
+
+def wav_parts(data: bytes) -> tuple[dict, bytes]:
+    """Validate a WAV in memory and return its metadata and raw samples."""
     if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         raise memory.VoiceMemoryError("Expected a RIFF WAV file.")
     offset, fmt, audio = 12, None, None
@@ -191,7 +195,7 @@ def wav_info(path: Path) -> dict:
             raise memory.VoiceMemoryError("Nonfinite audio samples.")
         energy += value * value
     return {"sample_rate": rate, "seconds": count / rate, "rms": math.sqrt(energy / count),
-            "format": "pcm16" if encoding == 1 else "float32"}
+            "format": "pcm16" if encoding == 1 else "float32"}, audio
 
 
 def run_turn(root: Path, output: Path, *, text: str = "", audio: Path | None = None,
@@ -242,7 +246,7 @@ def run_turn(root: Path, output: Path, *, text: str = "", audio: Path | None = N
                     if time.monotonic() - start > timeout:
                         raise memory.VoiceMemoryError("Native audio turn timed out.")
                     try:
-                        status = Path(f"/proc/{process.pid}/status").read_text()
+                        status = Path(f"/proc/{process.pid}/status").read_text(encoding="utf-8")
                         rss = next((int(line.split()[1]) for line in status.splitlines() if line.startswith("VmRSS:")), 0)
                         peak = max(peak, rss)
                     except OSError:

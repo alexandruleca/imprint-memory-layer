@@ -6,7 +6,7 @@
 //
 //   go build -o /tmp/imprint . &&
 //   node cmd/share/testdata/browser.mjs --relay /tmp/imprint --python .venv/bin/python \
-//     --playwright imprint/ui/node_modules/playwright-core [--chromium PATH] [--out DIR] [--only presentations|demos|presence|follow]
+//     --playwright imprint/ui/node_modules/playwright-core [--chromium PATH] [--out DIR] [--only presentations|demos|presence|follow|decks|legacy-deck]
 //
 // It exits non-zero when a check fails and writes screenshots to --out.
 // Presentations (ADR 0418) are checked in present-checks.mjs, with its own
@@ -29,6 +29,7 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
 import {checkPresentations} from './present-checks.mjs';
+import {checkDeckFollow} from './deck-checks.mjs';
 import {checkFollowing} from './follow-checks.mjs';
 import {checkPresence} from './presence-checks.mjs';
 import {Device} from './present-device.mjs';
@@ -628,6 +629,44 @@ try {
       check('sent again, it reaches the device', /^Sent\./.test(sent) && got.status === 'accepted' &&
         got.plain.text === 'Is anyone there?', `${sent}; ${JSON.stringify(got)}`);
       await page.close();
+    }
+
+    // Decks through the current relay and the v0.78.0 relay (legacy-deck).
+    if (classic || options.only === 'decks' || options.only === 'legacy-deck') {
+      for (const width of [1440, 390]) {
+        const session = await browser.newContext({viewport: {width, height: width === 390 ? 844 : 900}});
+        const {page, frame} = await framed(session, 'comment-deck', 'index.html');
+        check('the shared deck has no speaker notes', !((await frame.content()).includes('speaker-only-marker')));
+        if (options.only === 'legacy-deck') {
+          const ys = await frame.$$eval('body > section', (slides) => slides.map((slide) => slide.getBoundingClientRect().top));
+          check('the older relay shows all slides in document order at ' + width,
+            ys.length === 3 && ys[0] < ys[1] && ys[1] < ys[2] && await frame.locator('#end').isVisible());
+        } else {
+          await frame.waitForSelector('#start[data-imprint-slide="on"]');
+          const next = page.getByRole('button', {name: 'Next slide'});
+          const previous = page.getByRole('button', {name: 'Previous slide'});
+          await next.click();
+          await frame.waitForSelector('#cost[data-imprint-slide="on"]');
+          check('the visitor turns a slide at ' + width, !(await frame.locator('#start').isVisible()) &&
+            await page.textContent('#slide-count') === '2 / 3' &&
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+          await page.screenshot({path: join(out, 'deck-' + width + '.png')});
+          if (width === 390) {
+            await pinTool(frame);
+            const said = await comment(page, frame, {at: () => centerOf(frame, '#cost h1'), text: 'Is tax included?'});
+            const got = await arrived('comment-deck', 1);
+            check('the stored visitor Comment names the second slide',
+              /^Sent\./.test(said) && got.details?.includes('slide cost ') && got.details.includes('Pricing') && got.details.includes('Is tax included?'),
+              got.plain?.pin?.path);
+            await page.click('.ic-close');
+          }
+          await previous.click();
+          await frame.waitForSelector('#start[data-imprint-slide="on"]');
+          check('the first slide has no predecessor', await previous.isDisabled());
+        }
+        await session.close();
+      }
+      if (options.only !== 'legacy-deck') await checkDeckFollow({browser, port, host, check, waitFor, status});
     }
   }
   // 15. A Demo (ADR 0419): the device's bundle holds the player as its

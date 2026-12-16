@@ -1,0 +1,388 @@
+{
+ "recorded": "OpenCode 2.5.1",
+ "schema": [
+  "CREATE TABLE `session_message` (\n          `id` text PRIMARY KEY,\n          `session_id` text NOT NULL,\n          `type` text NOT NULL,\n          `seq` integer NOT NULL,\n          `time_created` integer NOT NULL,\n          `time_updated` integer NOT NULL,\n          `data` text NOT NULL,\n          CONSTRAINT `fk_session_message_session_id_session_v2_id_fk` FOREIGN KEY (`session_id`) REFERENCES `session_v2`(`id`) ON DELETE CASCADE\n        )",
+  "CREATE TABLE `session_part` (\n          `message_id` text NOT NULL,\n          `session_id` text NOT NULL,\n          `ordinal` integer NOT NULL,\n          `type` text NOT NULL,\n          `call_id` text,\n          `time_created` integer NOT NULL,\n          `time_updated` integer NOT NULL,\n          `data` text NOT NULL,\n          CONSTRAINT `session_part_pk` PRIMARY KEY(`message_id`, `ordinal`),\n          CONSTRAINT `fk_session_part_message_id_session_message_id_fk` FOREIGN KEY (`message_id`) REFERENCES `session_message`(`id`) ON DELETE CASCADE,\n          CONSTRAINT `fk_session_part_session_id_session_v2_id_fk` FOREIGN KEY (`session_id`) REFERENCES `session_v2`(`id`) ON DELETE CASCADE\n        )",
+  "CREATE TABLE `session_v2` (\n          `id` text PRIMARY KEY,\n          `project_id` text NOT NULL,\n          `workspace_id` text,\n          `parent_id` text,\n          `fork_session_id` text,\n          `fork_boundary` text,\n          `slug` text NOT NULL,\n          `directory` text NOT NULL,\n          `path` text,\n          `title` text,\n          `version` text NOT NULL,\n          `share_url` text,\n          `summary_additions` integer,\n          `summary_deletions` integer,\n          `summary_files` integer,\n          `summary_diffs` text,\n          `metadata` text,\n          `cost` real DEFAULT 0 NOT NULL,\n          `tokens_input` integer DEFAULT 0 NOT NULL,\n          `tokens_output` integer DEFAULT 0 NOT NULL,\n          `tokens_reasoning` integer DEFAULT 0 NOT NULL,\n          `tokens_cache_read` integer DEFAULT 0 NOT NULL,\n          `tokens_cache_write` integer DEFAULT 0 NOT NULL,\n          `revert` text,\n          `permission` text,\n          `agent` text,\n          `model` text,\n          `time_created` integer NOT NULL,\n          `time_updated` integer NOT NULL,\n          `time_busy` integer,\n          `time_idle` integer,\n          `time_viewed` integer,\n          `idle_outcome` text,\n          `time_compacting` integer,\n          `time_archived` integer,\n          `time_suspended` integer,\n          `resume_attempts` integer DEFAULT 0 NOT NULL,\n          CONSTRAINT `fk_session_v2_project_id_project_id_fk` FOREIGN KEY (`project_id`) REFERENCES `project`(`id`) ON DELETE CASCADE\n        )"
+ ],
+ "states": [
+  [
+   [
+    "session_v2",
+    {
+     "id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "project_id": "3c4a74166927542bee3ed27af8c96b747cde166e",
+     "workspace_id": null,
+     "parent_id": null,
+     "fork_session_id": null,
+     "fork_boundary": null,
+     "slug": "kind-harbor",
+     "directory": "/home/person/work/shop-front/ow",
+     "path": "",
+     "title": null,
+     "version": "2.5.1",
+     "share_url": null,
+     "summary_additions": null,
+     "summary_deletions": null,
+     "summary_files": null,
+     "summary_diffs": null,
+     "metadata": null,
+     "cost": 0.0,
+     "tokens_input": 0,
+     "tokens_output": 0,
+     "tokens_reasoning": 0,
+     "tokens_cache_read": 0,
+     "tokens_cache_write": 0,
+     "revert": null,
+     "permission": null,
+     "agent": null,
+     "model": null,
+     "time_created": 1797430898631,
+     "time_updated": 1797430898778,
+     "time_busy": 1797430898665,
+     "time_idle": null,
+     "time_viewed": null,
+     "idle_outcome": null,
+     "time_compacting": null,
+     "time_archived": null,
+     "time_suspended": 1797430898666,
+     "resume_attempts": 0
+    }
+   ],
+   [
+    "session_message",
+    {
+     "id": "msg_27f3aefda0010TyXpLFpM5PvgT",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "type": "user",
+     "seq": 4,
+     "time_created": 1797430898685,
+     "time_updated": 1797430898686,
+     "data": "{\"time\":{\"created\":1797430898685},\"text\":\"both: sleep 2; echo one || sleep 4; echo two\\nread: /home/person/work/shop-front/ow/notes.txt\\nslow: The shop front lists every product now\",\"files\":[]}"
+    }
+   ],
+   [
+    "session_message",
+    {
+     "id": "msg_27f3af025001cKGR6QT3Z3T1sE",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "type": "assistant",
+     "seq": 5,
+     "time_created": 1797430898738,
+     "time_updated": 1797430898786,
+     "data": "{\"time\":{\"created\":1797430898738,\"firstToken\":1797430898784},\"agent\":\"build\",\"model\":{\"id\":\"one\",\"providerID\":\"lab\"},\"content\":[],\"snapshot\":{\"start\":\"ffeecc5b230b1cdf4cd199c4e6b3fd5f8956d10c\"}}"
+    }
+   ],
+   [
+    "session_part",
+    {
+     "message_id": "msg_27f3af025001cKGR6QT3Z3T1sE",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "ordinal": 0,
+     "type": "text",
+     "call_id": null,
+     "time_created": 1797430898787,
+     "time_updated": 1797430898787,
+     "data": "{\"type\":\"text\",\"text\":\"\"}"
+    }
+   ]
+  ],
+  [
+   [
+    "session_message",
+    {
+     "id": "msg_27f3af025001cKGR6QT3Z3T1sE",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "type": "assistant",
+     "seq": 5,
+     "time_created": 1797430898738,
+     "time_updated": 1797430898824,
+     "data": "{\"time\":{\"created\":1797430898738,\"firstToken\":1797430898784,\"streamed\":1797430898822},\"agent\":\"build\",\"model\":{\"id\":\"one\",\"providerID\":\"lab\"},\"content\":[],\"snapshot\":{\"start\":\"ffeecc5b230b1cdf4cd199c4e6b3fd5f8956d10c\"}}"
+    }
+   ],
+   [
+    "session_part",
+    {
+     "message_id": "msg_27f3af025001cKGR6QT3Z3T1sE",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "ordinal": 0,
+     "type": "text",
+     "call_id": null,
+     "time_created": 1797430898787,
+     "time_updated": 1797430898819,
+     "data": "{\"type\":\"text\",\"text\":\"Step 1: I run it.\"}"
+    }
+   ],
+   [
+    "session_part",
+    {
+     "message_id": "msg_27f3af025001cKGR6QT3Z3T1sE",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "ordinal": 1,
+     "type": "tool",
+     "call_id": "call_2_0_0",
+     "time_created": 1797430898791,
+     "time_updated": 1797430900854,
+     "data": "{\"type\":\"tool\",\"id\":\"call_2_0_0\",\"name\":\"shell\",\"executed\":false,\"state\":{\"status\":\"completed\",\"input\":{\"command\":\"sleep 2; echo one\",\"description\":\"a lab command\"},\"content\":[{\"type\":\"text\",\"text\":\"one\\n\"}],\"metadata\":{\"status\":\"completed\",\"truncated\":false,\"exit\":0}},\"time\":{\"created\":1797430898791,\"ran\":1797430898806,\"completed\":1797430900854}}"
+    }
+   ],
+   [
+    "session_part",
+    {
+     "message_id": "msg_27f3af025001cKGR6QT3Z3T1sE",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "ordinal": 2,
+     "type": "tool",
+     "call_id": "call_2_0_1",
+     "time_created": 1797430898797,
+     "time_updated": 1797430898814,
+     "data": "{\"type\":\"tool\",\"id\":\"call_2_0_1\",\"name\":\"shell\",\"executed\":false,\"state\":{\"status\":\"running\",\"input\":{\"command\":\"sleep 4; echo two\",\"description\":\"a lab command\"},\"metadata\":{}},\"time\":{\"created\":1797430898797,\"ran\":1797430898814}}"
+    }
+   ]
+  ],
+  [
+   [
+    "session_v2",
+    {
+     "id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "project_id": "3c4a74166927542bee3ed27af8c96b747cde166e",
+     "workspace_id": null,
+     "parent_id": null,
+     "fork_session_id": null,
+     "fork_boundary": null,
+     "slug": "kind-harbor",
+     "directory": "/home/person/work/shop-front/ow",
+     "path": "",
+     "title": "The shop front lists every product now",
+     "version": "2.5.1",
+     "share_url": null,
+     "summary_additions": null,
+     "summary_deletions": null,
+     "summary_files": null,
+     "summary_diffs": null,
+     "metadata": null,
+     "cost": 0.0,
+     "tokens_input": 2100,
+     "tokens_output": 60,
+     "tokens_reasoning": 0,
+     "tokens_cache_read": 1800,
+     "tokens_cache_write": 0,
+     "revert": null,
+     "permission": null,
+     "agent": null,
+     "model": null,
+     "time_created": 1797430898631,
+     "time_updated": 1797430903030,
+     "time_busy": 1797430898665,
+     "time_idle": null,
+     "time_viewed": null,
+     "idle_outcome": null,
+     "time_compacting": null,
+     "time_archived": null,
+     "time_suspended": 1797430898666,
+     "resume_attempts": 0
+    }
+   ],
+   [
+    "session_message",
+    {
+     "id": "msg_27f3af025001cKGR6QT3Z3T1sE",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "type": "assistant",
+     "seq": 5,
+     "time_created": 1797430898738,
+     "time_updated": 1797430902891,
+     "data": "{\"time\":{\"created\":1797430898738,\"firstToken\":1797430898784,\"streamed\":1797430898822,\"completed\":1797430902888},\"agent\":\"build\",\"model\":{\"id\":\"one\",\"providerID\":\"lab\"},\"content\":[],\"snapshot\":{\"start\":\"ffeecc5b230b1cdf4cd199c4e6b3fd5f8956d10c\",\"end\":\"ffeecc5b230b1cdf4cd199c4e6b3fd5f8956d10c\",\"files\":[]},\"finish\":\"tool-calls\",\"rawFinish\":\"tool_calls\",\"cost\":0,\"tokens\":{\"input\":600,\"output\":20,\"reasoning\":0,\"cache\":{\"read\":600,\"write\":0}}}"
+    }
+   ],
+   [
+    "session_message",
+    {
+     "id": "msg_27f3b008d001AYapAmePlD4lLt",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "type": "assistant",
+     "seq": 21,
+     "time_created": 1797430902939,
+     "time_updated": 1797430903032,
+     "data": "{\"time\":{\"created\":1797430902939,\"firstToken\":1797430902974,\"streamed\":1797430902998,\"completed\":1797430903030},\"agent\":\"build\",\"model\":{\"id\":\"one\",\"providerID\":\"lab\"},\"content\":[],\"snapshot\":{\"start\":\"ffeecc5b230b1cdf4cd199c4e6b3fd5f8956d10c\",\"end\":\"ffeecc5b230b1cdf4cd199c4e6b3fd5f8956d10c\",\"files\":[]},\"finish\":\"tool-calls\",\"rawFinish\":\"tool_calls\",\"cost\":0,\"tokens\":{\"input\":900,\"output\":20,\"reasoning\":0,\"cache\":{\"read\":600,\"write\":0}}}"
+    }
+   ],
+   [
+    "session_part",
+    {
+     "message_id": "msg_27f3af025001cKGR6QT3Z3T1sE",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "ordinal": 2,
+     "type": "tool",
+     "call_id": "call_2_0_1",
+     "time_created": 1797430898797,
+     "time_updated": 1797430902858,
+     "data": "{\"type\":\"tool\",\"id\":\"call_2_0_1\",\"name\":\"shell\",\"executed\":false,\"state\":{\"status\":\"completed\",\"input\":{\"command\":\"sleep 4; echo two\",\"description\":\"a lab command\"},\"content\":[{\"type\":\"text\",\"text\":\"two\\n\"}],\"metadata\":{\"status\":\"completed\",\"truncated\":false,\"exit\":0}},\"time\":{\"created\":1797430898797,\"ran\":1797430898814,\"completed\":1797430902858}}"
+    }
+   ],
+   [
+    "session_part",
+    {
+     "message_id": "msg_27f3b008d001AYapAmePlD4lLt",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "ordinal": 0,
+     "type": "text",
+     "call_id": null,
+     "time_created": 1797430902977,
+     "time_updated": 1797430902995,
+     "data": "{\"type\":\"text\",\"text\":\"Step 2: I run it.\"}"
+    }
+   ],
+   [
+    "session_part",
+    {
+     "message_id": "msg_27f3b008d001AYapAmePlD4lLt",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "ordinal": 1,
+     "type": "tool",
+     "call_id": "call_5_1_0",
+     "time_created": 1797430902983,
+     "time_updated": 1797430903009,
+     "data": "{\"type\":\"tool\",\"id\":\"call_5_1_0\",\"name\":\"read\",\"executed\":false,\"state\":{\"status\":\"error\",\"input\":{\"path\":\"/home/person/work/shop-front/ow/notes.txt\"},\"error\":{\"type\":\"tool.execution\",\"message\":\"File not found: /home/person/work/shop-front/ow/notes.txt\"}},\"time\":{\"created\":1797430902983,\"ran\":1797430902991,\"completed\":1797430903009}}"
+    }
+   ]
+  ],
+  [
+   [
+    "session_v2",
+    {
+     "id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "project_id": "3c4a74166927542bee3ed27af8c96b747cde166e",
+     "workspace_id": null,
+     "parent_id": null,
+     "fork_session_id": null,
+     "fork_boundary": null,
+     "slug": "kind-harbor",
+     "directory": "/home/person/work/shop-front/ow",
+     "path": "",
+     "title": "The shop front lists every product now",
+     "version": "2.5.1",
+     "share_url": null,
+     "summary_additions": null,
+     "summary_deletions": null,
+     "summary_files": null,
+     "summary_diffs": null,
+     "metadata": null,
+     "cost": 0.0,
+     "tokens_input": 2100,
+     "tokens_output": 60,
+     "tokens_reasoning": 0,
+     "tokens_cache_read": 1800,
+     "tokens_cache_write": 0,
+     "revert": null,
+     "permission": null,
+     "agent": null,
+     "model": null,
+     "time_created": 1797430898631,
+     "time_updated": 1797430903098,
+     "time_busy": 1797430898665,
+     "time_idle": null,
+     "time_viewed": null,
+     "idle_outcome": null,
+     "time_compacting": null,
+     "time_archived": null,
+     "time_suspended": 1797430898666,
+     "resume_attempts": 0
+    }
+   ],
+   [
+    "session_message",
+    {
+     "id": "msg_27f3b0113001voIEd245UQTztU",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "type": "assistant",
+     "seq": 31,
+     "time_created": 1797430903074,
+     "time_updated": 1797430906595,
+     "data": "{\"time\":{\"created\":1797430903074,\"firstToken\":1797430903102,\"streamed\":1797430906593},\"agent\":\"build\",\"model\":{\"id\":\"one\",\"providerID\":\"lab\"},\"content\":[],\"snapshot\":{\"start\":\"ffeecc5b230b1cdf4cd199c4e6b3fd5f8956d10c\"}}"
+    }
+   ],
+   [
+    "session_part",
+    {
+     "message_id": "msg_27f3b0113001voIEd245UQTztU",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "ordinal": 0,
+     "type": "text",
+     "call_id": null,
+     "time_created": 1797430903104,
+     "time_updated": 1797430906589,
+     "data": "{\"type\":\"text\",\"text\":\"The shop front lists every product now \"}"
+    }
+   ]
+  ],
+  [
+   [
+    "session_v2",
+    {
+     "id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "project_id": "3c4a74166927542bee3ed27af8c96b747cde166e",
+     "workspace_id": null,
+     "parent_id": null,
+     "fork_session_id": null,
+     "fork_boundary": null,
+     "slug": "kind-harbor",
+     "directory": "/home/person/work/shop-front/ow",
+     "path": "",
+     "title": "The shop front lists every product now",
+     "version": "2.5.1",
+     "share_url": null,
+     "summary_additions": null,
+     "summary_deletions": null,
+     "summary_files": null,
+     "summary_diffs": null,
+     "metadata": null,
+     "cost": 0.0,
+     "tokens_input": 3200,
+     "tokens_output": 80,
+     "tokens_reasoning": 0,
+     "tokens_cache_read": 2400,
+     "tokens_cache_write": 0,
+     "revert": null,
+     "permission": null,
+     "agent": null,
+     "model": null,
+     "time_created": 1797430898631,
+     "time_updated": 1797430906616,
+     "time_busy": 1797430898665,
+     "time_idle": 1797430906635,
+     "time_viewed": null,
+     "idle_outcome": "succeeded",
+     "time_compacting": null,
+     "time_archived": null,
+     "time_suspended": null,
+     "resume_attempts": 0
+    }
+   ],
+   [
+    "session_message",
+    {
+     "id": "msg_27f3b0113001voIEd245UQTztU",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "type": "assistant",
+     "seq": 31,
+     "time_created": 1797430903074,
+     "time_updated": 1797430906619,
+     "data": "{\"time\":{\"created\":1797430903074,\"firstToken\":1797430903102,\"streamed\":1797430906593,\"completed\":1797430906616},\"agent\":\"build\",\"model\":{\"id\":\"one\",\"providerID\":\"lab\"},\"content\":[],\"snapshot\":{\"start\":\"ffeecc5b230b1cdf4cd199c4e6b3fd5f8956d10c\",\"end\":\"ffeecc5b230b1cdf4cd199c4e6b3fd5f8956d10c\",\"files\":[]},\"finish\":\"stop\",\"rawFinish\":\"stop\",\"cost\":0,\"tokens\":{\"input\":1100,\"output\":20,\"reasoning\":0,\"cache\":{\"read\":600,\"write\":0}}}"
+    }
+   ],
+   [
+    "session_message",
+    {
+     "id": "msg_27f3b0f0b0013cLA0JRESit4T7",
+     "session_id": "ses_d80c51040ffe1vU5xY4VzvlzIj",
+     "type": "idle",
+     "seq": 37,
+     "time_created": 1797430906635,
+     "time_updated": 1797430906636,
+     "data": "{\"time\":{\"created\":1797430906635},\"outcome\":\"succeeded\"}"
+    }
+   ]
+  ]
+ ]
+}

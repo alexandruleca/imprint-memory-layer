@@ -3796,7 +3796,7 @@ def launch_app_window(url: str):
     system = plat.system()
 
     if system == "Linux":
-        is_wsl = os.path.exists("/proc/version") and "microsoft" in open("/proc/version").read().lower()
+        is_wsl = os.path.exists("/proc/version") and "microsoft" in open("/proc/version", encoding="utf-8").read().lower()
         if is_wsl:
             for win_path in [
                 "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe",

@@ -94,8 +94,8 @@ def _downloads_roots() -> list[Path]:
     # resolveFromUsersDir().
     if Path("/proc/version").is_file():
         try:
-            if "microsoft" in Path("/proc/version").read_text().lower() or \
-               "wsl" in Path("/proc/version").read_text().lower():
+            if "microsoft" in Path("/proc/version").read_text(encoding="utf-8").lower() or \
+               "wsl" in Path("/proc/version").read_text(encoding="utf-8").lower():
                 users = Path("/mnt/c/Users")
                 if users.is_dir():
                     skip = {"Public", "Default", "Default User", "All Users",
@@ -118,7 +118,7 @@ def _load_tracker() -> dict:
     if not path.exists():
         return {"seen": {}}
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding='utf-8'))
     except (json.JSONDecodeError, OSError):
         return {"seen": {}}
 
@@ -126,7 +126,7 @@ def _load_tracker() -> dict:
 def _save_tracker(data: dict) -> None:
     path = config.get_data_dir() / _tracker_name()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2))
+    path.write_text(json.dumps(data, indent=2), encoding='utf-8')
 
 
 def _sha256(path: Path, chunk: int = 1 << 20) -> str:

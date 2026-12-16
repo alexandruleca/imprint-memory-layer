@@ -2,6 +2,7 @@
 
 import os
 import time
+import unittest
 from unittest.mock import patch
 
 from imprint import needs_you, tasks
@@ -477,6 +478,20 @@ class WorkspaceRequestTests(NeedsYouCase):
         self.assertTrue((repo / '.imprint' / 'workspace.json').is_file())
         self.assertEqual(self.rows('workspace'), [])
         self.assertEqual(self.api.post(f"/api/workspace/requests/{asked['request']}/approve", json={}).status_code, 404)
+
+    @unittest.skipIf(os.name == 'nt', 'symbolic links need privileges on Windows')
+    def test_approving_a_folder_whose_project_file_is_a_link_says_so_and_approves_nothing(self):
+        from imprint import workspace_policy as policy
+        repo, asked = self.ask()
+        outside = self.root / 'precious'
+        outside.write_text('precious', encoding='utf-8')
+        (repo / '.imprint').mkdir()
+        (repo / '.imprint' / 'workspace.json').symlink_to(outside)
+        refused = self.api.post(f"/api/workspace/requests/{asked['request']}/approve", json={})
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn('workspace.json is a link', refused.json()['error'])
+        self.assertEqual((outside.read_text(encoding='utf-8'), policy.roots('beta')), ('precious', []))
+        self.assertEqual(len(self.rows('workspace')), 1)
 
     def test_declining_or_dismissing_forgets_it_and_approves_nothing(self):
         from imprint import workspace_policy as policy

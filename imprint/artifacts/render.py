@@ -20,6 +20,8 @@ import hashlib
 import html
 from pathlib import Path, PurePosixPath
 
+from .deck import shows_itself
+
 MERMAID_VERSION = '12.4.1'
 MERMAID_URL = f'https://cdn.jsdelivr.net/npm/mermaid@{MERMAID_VERSION}/dist/mermaid.min.js'
 MERMAID_INTEGRITY = 'sha384-z0cuOi4jvuyyFKlaE/uufTDT1IuX+FasUgwIYWcQpTQbzihEruzZs4waB7YMxREO'
@@ -185,9 +187,9 @@ def demo(title: str) -> str:
 
 
 def view(kind: str, entry: str, data: bytes, title: str) -> str | None:
-    """The viewer page of a Version's entry, or None for a page, which shows
-    itself."""
-    if kind == 'page':
+    """The viewer page of a Version's entry, or None for a page or deck,
+    which shows itself."""
+    if shows_itself(kind):
         return None
     if kind == 'demo':
         return demo(title)

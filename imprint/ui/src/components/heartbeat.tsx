@@ -7,6 +7,9 @@ import { Button } from "@/components/ui/button";
 
 type Activity = Parameters<typeof describeJob>[0];
 
+// A busy computer can keep a running service from answering one check in time.
+const CHECKS_MISSED = 3;
+
 export function Heartbeat() {
   const [offline, setOffline] = useState(false);
   // While the service is down the desktop app still reads the running job,
@@ -15,14 +18,18 @@ export function Heartbeat() {
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let cancelled = false;
+    let missed = 0;
     async function ping() {
-      let down = true;
+      let answered = false;
       try {
         const response = await fetch(`${API_BASE}/api/ping`, { signal: AbortSignal.timeout(4000) });
-        down = !response.ok;
+        answered = response.ok;
       } catch { /* Unreachable. */ }
+      missed = answered ? 0 : missed + 1;
+      const down = missed >= CHECKS_MISSED;
       const running = down ? await window.electronAPI?.activity?.().catch(() => null) ?? null : null;
-      if (!cancelled) { setOffline(down); setActivity(running); }
+      // Below the limit what shows stays, so checking again does not hide the notice for a service still down.
+      if (!cancelled && (answered || down)) { setOffline(down); setActivity(running); }
     }
     void ping();
     const interval = setInterval(ping, 5000);

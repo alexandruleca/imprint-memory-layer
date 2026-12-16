@@ -77,7 +77,7 @@ class ThumbnailTestCase(ArtifactsTestCase):
     def image(self, name='shot.png', data=None, **overrides):
         (self.project / name).write_bytes(data or png((2000, 500)))
         return self.make(title='Screenshot', files={}, paths={name: str(self.project / name)},
-                         roots=[str(self.project)], **overrides)
+                         roots=[os.path.realpath(self.project)], **overrides)
 
     def thumbnail(self, state, version=None) -> Image.Image:
         found = artifacts.version_of(artifacts.get(state['id']), version)

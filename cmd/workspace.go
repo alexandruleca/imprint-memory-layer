@@ -202,7 +202,7 @@ func workspaceDelete(projectDir, dataDir, name string) {
 			"IMPRINT_DATA_DIR=" + dataDir,
 		}
 		output.Info("deleting collection: " + coll)
-		out, err := runner.RunCaptureEnv(venvPython, envVars,
+		out, err := runner.PythonOutput(venvPython, envVars,
 			"-c", fmt.Sprintf(`
 from imprint import qdrant_runner, source_snapshots
 source_snapshots.remove(workspace=%q)
@@ -239,7 +239,7 @@ except Exception as e:
 	}
 
 	if platform.FileExists(venvPython) {
-		_, err := runner.RunCaptureEnv(venvPython, []string{"PYTHONPATH=" + projectDir, "IMPRINT_DATA_DIR=" + dataDir},
+		_, err := runner.PythonOutput(venvPython, []string{"PYTHONPATH=" + projectDir, "IMPRINT_DATA_DIR=" + dataDir},
 			"-c", fmt.Sprintf("from imprint.workspace_policy import remove_workspace; remove_workspace(%q)", name))
 		if err != nil {
 			output.Fail("Could not remove workspace policy: " + err.Error())
@@ -281,7 +281,7 @@ func workspacePython(projectDir, dataDir string, args ...string) ([]byte, error)
 	if !platform.FileExists(python) {
 		return nil, errors.New("Python venv not found — run 'istaryo setup' first")
 	}
-	child := runner.CommandWithEnv(python, append([]string{"-m", "imprint.cli_workspace"}, args...),
+	child := runner.Python(python, append([]string{"-m", "imprint.cli_workspace"}, args...),
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+dataDir)
 	var stderr bytes.Buffer
 	child.Stderr = &stderr

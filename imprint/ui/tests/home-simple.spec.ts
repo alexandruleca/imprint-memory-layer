@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { base } from './ui-fixtures';
+import { slack } from './slack';
 
 // Home in the simple dashboard (ADR 0182): the same summary, the review
 // inbox in place of the job notices, and no technical breakdowns.
@@ -216,6 +217,29 @@ test('a job that did not finish can be tried again from Home', async ({ page }) 
   await expect(row.getByRole('link', { name: 'Details' })).toHaveAttribute('href', '/queue/');
   await row.getByRole('button', { name: 'Try again' }).click();
   await expect.poll(() => retried).toBe('POST');
+});
+
+test('conversations that keep failing to be learned can be tried again from Home', async ({ page }) => {
+  const learning = [
+    { client: 'codex', name: 'Codex', step: 'conversation', workspace: 'default', conversations: 1, runs: 4, since: now() - 7200, last: now() - 60, error: 'OSError: Source changed while reading' },
+    { client: 'codex', name: 'Codex', step: 'summary', workspace: 'default', conversations: 1, runs: 4, since: now() - 7200, last: now() - 60, error: 'ConnectError: no model' },
+  ];
+  await home(page, { queue: { active: null, queued: [], recent: [], learning } });
+  let asked = '';
+  await page.route('**/api/commands/learn', route => { asked = route.request().method(); return route.fulfill({ json: { job_id: 'l1', position: 0 } }); });
+  await page.goto('/');
+  const row = page.getByRole('listitem').filter({ hasText: 'Codex conversations are not being learned' });
+  await expect(row).toContainText('1 conversation, 4 failed runs: the first 2 h ago, the last 1 min ago. OSError: Source changed while reading');
+  // Learning again writes no summary, so that notice offers no button that would change nothing.
+  const summaries = page.getByRole('listitem').filter({ hasText: 'Codex conversations are not being summarized' });
+  await expect(summaries).toContainText('ConnectError: no model');
+  await expect(summaries.getByRole('button')).toHaveCount(0);
+  await row.getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(() => asked).toBe('POST');
+  await expect(row).toHaveCount(0);
+  // It failed again: the notice comes back.
+  learning[0] = { ...learning[0], runs: 5, last: now() };
+  await expect(row).toContainText('5 failed runs', { timeout: slack(8_000) });
 });
 
 test('a job that ends is announced in plain words', async ({ page }) => {
