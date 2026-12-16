@@ -1,6 +1,7 @@
 """Imprint MCP Server — lightweight memory for Claude Code."""
 
 import sys
+from types import SimpleNamespace
 from typing import Annotated, Literal
 from pydantic import Field
 
@@ -326,12 +327,19 @@ def _client_info(params):
     return getattr(params, 'client_info', None) or getattr(params, 'clientInfo', None)
 
 
+def _discovering_client(params):
+    """The client's Implementation from server/discover's params (protocol
+    2026-07-28), which carry it in ``_meta``."""
+    info = (getattr(params, 'meta', None) or {}).get('io.modelcontextprotocol/clientInfo')
+    return SimpleNamespace(**info) if isinstance(info, dict) else info
+
+
 class _ActivityLog(Middleware):
     """Record the client and each tool call for the Agents page (ADR 0117).
 
-    A client on protocol 2026-07-28 may skip initialize and send its details
-    with each request, so the first tool call names it when the handshake
-    did not.
+    A client on protocol 2026-07-28 may skip initialize: OpenCode names
+    itself in server/discover (ADR 0462), and one that sends its details only
+    with each request is named by its first tool call.
     """
 
     def __init__(self):
@@ -350,6 +358,13 @@ class _ActivityLog(Middleware):
     async def on_initialize(self, context, call_next):
         try:
             self._name(_client_info(getattr(context.message, 'params', None)))
+        except Exception:
+            pass
+        return await call_next(context)
+
+    async def on_discover(self, context, call_next):
+        try:
+            self._name(_discovering_client(getattr(context.message, 'params', None)))
         except Exception:
             pass
         return await call_next(context)
@@ -413,10 +428,8 @@ class _ClientInstructions(Middleware):
     async def on_discover(self, context, call_next):
         result = await call_next(context)
         try:
-            meta = getattr(getattr(context.message, 'params', None), 'meta', None) or {}
-            info = meta.get('io.modelcontextprotocol/clientInfo')
-            name = info.get('name') if isinstance(info, dict) else getattr(info, 'name', None)
-            return self._fit(result, name)
+            info = _discovering_client(getattr(context.message, 'params', None))
+            return self._fit(result, getattr(info, 'name', None))
         except Exception:
             return result
 

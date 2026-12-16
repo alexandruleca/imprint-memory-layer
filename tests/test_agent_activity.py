@@ -344,6 +344,16 @@ class MiddlewareTests(AgentActivityCase, unittest.IsolatedAsyncioTestCase):
         self.assertEqual((broken['tool'], broken['ok']), ('broken', 0))
         self.assertIn('nope', broken['error'])
 
+    async def test_a_client_that_only_discovers_is_named_before_its_first_call(self):
+        # OpenCode skips initialize (protocol 2026-07-28) and may never call a tool (ADR 0462).
+        app = FastMCP('t')
+        app.add_middleware(server._ActivityLog())
+        sid = aa.start_session('/work', 'default')
+        async with Client(app, client_info=Implementation(name='opencode', version='2.5.1'), mode='auto') as client:
+            self.assertIsNone(client.initialize_result)
+            session = aa.get_session(sid)
+        self.assertEqual((session['client'], session['client_version']), ('opencode', '2.5.1'))
+
     async def test_a_grok_session_is_groks_though_it_announces_cursor(self):
         # Grok's handshake is Cursor's name and version; its MCP entry names the client (ADR 0446).
         from imprint import session_env
