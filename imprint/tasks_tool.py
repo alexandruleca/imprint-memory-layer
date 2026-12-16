@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 
-from . import client_session, tasks
+from . import board_device, client_session, tasks
 from .tasks.text import indented, one_line
 
 STATUS_LABELS = tasks.STATUS_LABELS
@@ -131,9 +131,10 @@ def renew_now() -> int:
     from .tasks import claims as claim_leases
     client_session.announce()
     renewed = 0
-    for conversation in client_session.served():
-        with client_session.acting_as(conversation):
-            renewed += tasks.renew(session(), active_at=_active_at.get(session()))
+    if board_device.enabled():
+        for conversation in client_session.served():
+            with client_session.acting_as(conversation):
+                renewed += tasks.renew(session(), active_at=_active_at.get(session()))
     if claim_leases.past_dispatch_deadline():
         _stop_dispatch_run_past_deadline()
     for conversation in client_session.served():
@@ -277,7 +278,7 @@ def _board_section(me: dict, workspace: str | None):
     """The Board's part of a notice (ADRs 0212, 0240); nothing on a
     workspace without a Board."""
     from . import notices as registry
-    if not board_exists(workspace or ''):
+    if not board_device.enabled() or not board_exists(workspace or ''):
         return None
     keys, lines = _pending(me, workspace)
     return registry.Section('From the Istaryo Board:', keys, lines,
@@ -459,7 +460,7 @@ def session_start(cwd: str, workspace: str, conversation: str | None, project_na
     """The Board's part of the session-start context: the project's Ready
     and Stale Tasks, the session's unread comments, its name, and what it
     may take unasked. Nothing when the project has no Tasks."""
-    if not board_exists(workspace):
+    if not board_device.enabled() or not board_exists(workspace):
         return ''
     if not project_name:
         from .projects import derive_project

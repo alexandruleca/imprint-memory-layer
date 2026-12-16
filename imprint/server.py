@@ -1,6 +1,9 @@
 """Imprint MCP Server — lightweight memory for Claude Code."""
 
+import asyncio
+import contextvars
 import sys
+import weakref
 from types import SimpleNamespace
 from typing import Annotated, Literal
 from pydantic import Field
@@ -11,7 +14,7 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 
-from . import config
+from . import board_device, config
 from . import imprint_graph as kg
 from . import session_env
 from . import vectorstore as vs
@@ -123,6 +126,43 @@ def _instructions(client: str | None = None) -> str:
 
 
 mcp = FastMCP("imprint", instructions=_instructions())
+
+
+class _BoardTools(Transform):
+    """Apply the device switch to both profiles and to clients caching a tool name."""
+
+    async def list_tools(self, tools):
+        if board_device.enabled():
+            return tools
+        return [tool for tool in tools if tool.name not in board_device.TOOLS]
+
+    async def get_tool(self, name, call_next, *, version=None):
+        if name in board_device.TOOLS and not board_device.enabled():
+            return None
+        return await call_next(name, version=version)
+
+
+mcp.add_transform(_BoardTools())
+_watches = set()
+
+
+async def _watch_board(session_ref, previous):
+    """A CLI or another process may switch the Board while this client is idle."""
+    while session_ref() is not None:
+        await asyncio.sleep(2)
+        current = board_device.enabled()
+        if current == previous:
+            continue
+        session = session_ref()
+        if session is None:
+            return
+        try:
+            await session.send_tool_list_changed()
+        except Exception as error:
+            print(f'[imprint] Board tool list notification failed: {error}', file=sys.stderr, flush=True)
+            return
+        del session
+        previous = current
 
 
 _CORE_ARGUMENT_HINTS = {
@@ -446,6 +486,12 @@ class _ClientInstructions(Middleware):
 
     async def on_initialize(self, context, call_next):
         result = await call_next(context)
+        if context.fastmcp_context is not None:
+            # Do not keep the request context or a disconnected session alive.
+            session = weakref.ref(context.fastmcp_context.session)
+            watch = asyncio.create_task(_watch_board(session, board_device.enabled()), context=contextvars.Context())
+            _watches.add(watch)
+            watch.add_done_callback(_watches.discard, context=contextvars.Context())
         try:
             info = _client_info(getattr(context.message, 'params', None))
             return self._fit(result, getattr(info, 'name', None))

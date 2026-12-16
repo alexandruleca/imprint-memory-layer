@@ -25,6 +25,9 @@ def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_b
     (ADR 0331): this device records its earlier state to restore. Without
     one, a role the person switches by hand ends its stopgap."""
     from . import stopgaps
+    from .. import board_device
+    if roles and not board_device.enabled():
+        raise ValueError(board_device.OFF)
     previous = store.roles(workspace)
     condition = None
     if failure is None:

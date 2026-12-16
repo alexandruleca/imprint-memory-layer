@@ -649,6 +649,8 @@ SETTINGS: list[Setting] = [
             "Move sources with strong evidence without review; weaker proposals still wait"),
 
     # ── The Board (ADRs 0210, 0211) ───────────────────────────
+    Setting("tasks.enabled", "IMPRINT_TASKS_ENABLED", True, bool,
+            "Allow Board work on this device, including its WSL distributions. Board data keeps syncing when off."),
     Setting("tasks.lease_minutes",    "IMPRINT_TASKS_LEASE_MINUTES",    15,  int,
             "Minutes a claim lasts without its holder's Istaryo renewing it; then the Task is Stale"),
     Setting("tasks.stalling_minutes", "IMPRINT_TASKS_STALLING_MINUTES", 60,  int,
