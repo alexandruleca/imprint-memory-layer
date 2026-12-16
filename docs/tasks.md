@@ -84,6 +84,9 @@ The Dispatcher records that branch as the Task's base so older devices read the 
 You can move a Task with existing Git work into a branched Feature or repository only if its recorded base matches that Feature branch.
 After approval, [Land merges each Task into that branch](dispatcher/landing.md#tasks-on-a-feature-branch).
 The Board and CLI show **on the Feature branch** until the Feature lands.
+A [trial merge](dispatcher/landing.md#conflicts-between-features) can add `branch_warnings` to both Features and to their Tasks in the affected project.
+Each entry names the project, the other Feature, the conflicting files and the Tasks known to have changed them.
+Warnings leave eligibility and Blockers unchanged.
 A sibling can start once its Blocker is there, while Tasks outside the Feature wait for the project base.
 Automatic landing of the whole Feature is still pending.
 Leave the setting off or opt out before starting to continue landing per Task.

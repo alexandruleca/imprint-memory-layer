@@ -229,6 +229,8 @@ def prepare(folder: dict, state: dict, workspace: str, recorded: str | None) -> 
         if not code:
             if not git.is_ancestor(path, merged, newer):
                 raise git.GitError(f'{remote}/{branch} does not contain the published merge')
+            from . import feature_trials
+            feature_trials.check(folder, workspace, remote, branch)
             return branch, newer
         if newer == tip:
             raise git.GitError(git.diagnostic(out, err, f'Could not update {branch}'))

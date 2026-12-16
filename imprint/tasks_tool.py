@@ -561,6 +561,7 @@ def with_platform_note(state: dict, workspace: str | None = None) -> dict:
 
 
 def detail(state: dict) -> str:
+    from .tasks.feature_trials import lines as branch_warnings
     lines = [f"{state['id']} · {one_line(state['title'])}",
              f"Status: {STATUS_LABELS[state['status']]} · Priority: {state['priority']} · Project: {state['project']}"]
     if state.get('platform'):
@@ -575,6 +576,7 @@ def detail(state: dict) -> str:
         lines.append('A Feature: its status follows its Tasks' + ('' if state.get('tasks') else ', and it has none yet'))
     if state.get('tasks'):
         lines.append('Tasks: ' + ', '.join(state['tasks']))
+    lines.extend(branch_warnings(state))
     if state.get('tags'):
         lines.append('Tags: ' + ', '.join(state['tags']))
     if state.get('assignees'):

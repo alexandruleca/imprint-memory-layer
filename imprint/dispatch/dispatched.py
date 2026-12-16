@@ -31,6 +31,7 @@ import uuid
 from .. import OWN_ENV, dashboard_auth, git_isolation, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
+from ..tasks.feature_trials import lines as branch_warnings
 from ..tasks.text import indented, one_line
 from . import feature_work, folders, git, grok, guards, landing_session, opencode, refguard, run_temp, runners, store, worktrees
 
@@ -510,6 +511,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         + ('a symptom of the flow' if role == 'mend' else 'one Task of its Board') + '.',
         '',
         task_line,
+        *(f"- {_line(warning)}" for warning in branch_warnings(state)),
         f'- Workspace: {workspace}: pass workspace="{workspace}" on every Istaryo call',
         f"- Project: {project}: pass project=\"{project}\" when you create a Task",
         where,
@@ -1333,16 +1335,18 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 branch, commit = on_branch, start_at
         if landing:
             text = f"Dispatched to land with {runner.label}: {worktree['branch']} from {base} at {landing['target']}."
+        prompt_state = claimed.get('task') or state
         if state.get('id') and not skip_claim:
-            tasks.checkpoint(state['id'], text, branch=branch, commit=commit,
-                             next_step='The Dispatched session takes the claim over and works the Task.',
-                             actor=actor, workspace=workspace)
+            # Preparing the shared branch may have changed a warning since we claimed.
+            prompt_state = tasks.checkpoint(
+                state['id'], text, branch=branch, commit=commit,
+                next_step='The Dispatched session takes the claim over and works the Task.',
+                actor=actor, workspace=workspace)
         elif state.get('id') and role == 'mend':
             tasks.comment(state['id'], text, actor=SYSTEM, workspace=workspace,
                           to=['holder'] if live_holder else ['user'])
         review_base = (worktree['merge_pending'] or worktree['base_commit']) if role == 'review' else None
         landed = landed_work(folder['path'], worktree, checked=start_at, made=made) if role == 'review' else None
-        prompt_state = claimed.get('task') or state
         text = prompt(prompt_state, workspace=workspace, worktree=worktree, token=claimed.get('token') or '',
                       role=role, note=runner.note, handoff=handoff, base=review_base,
                       said=persons_comments(state['id'], workspace) if state.get('id') else (),
