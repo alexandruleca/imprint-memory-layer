@@ -18,10 +18,11 @@ Public entry points:
 
 from __future__ import annotations
 
-import locale
 import os
 from dataclasses import dataclass, field
 from typing import Callable
+
+from ..text_files import read_text
 
 
 class ExtractorUnavailable(RuntimeError):
@@ -188,18 +189,6 @@ _TEXT_EXTS = {
 }
 
 _PROSE_TEXT_EXTS = {".md", ".txt", ".rst", ".mdx"}
-
-
-def read_text(path: str, newline: str | None = None) -> str:
-    """A text file's words: UTF-8, or the system's own encoding for a file
-    that is not (an older Windows program's), leaving out what neither reads."""
-    try:
-        with open(path, "r", encoding="utf-8", newline=newline) as f:
-            return f.read()
-    except UnicodeDecodeError:
-        own = locale.getpreferredencoding(False)
-        with open(path, "r", encoding=own, errors="ignore", newline=newline) as f:
-            return f.read()
 
 
 def _extract_text(path: str) -> ExtractedDoc:

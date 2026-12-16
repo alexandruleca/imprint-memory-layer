@@ -8,6 +8,7 @@ decodes it dies and its caller sees nothing.
 
 import ast
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -15,10 +16,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import cli_summarize, extractors
+from imprint import cli_ingest_url, cli_summarize, config_schema, extractors, text_files
 from imprint.dispatch import github
 
 RUNTIME = Path(__file__).resolve().parents[1] / 'imprint'
+OWN_ENCODING = 'getencoding' if sys.version_info >= (3, 11) else 'getpreferredencoding'
 WORDS = 'Łukasz’s café – naïve “quotes” ✓ 東京'
 
 
@@ -87,8 +89,30 @@ class TextEncodingTests(unittest.TestCase):
             path.write_bytes(WORDS.encode('utf-8'))
             self.assertEqual(extractors.read_text(str(path)), WORDS)
             path.write_bytes('café'.encode('cp1252'))
-            with patch.object(extractors.locale, 'getpreferredencoding', return_value='cp1252'):
+            with patch.object(text_files.locale, OWN_ENCODING, return_value='cp1252'):
                 self.assertEqual(extractors.read_text(str(path)), 'café')
+
+    def test_settings_and_url_lists_saved_in_the_systems_own_encoding_are_read(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'IMPRINT_DATA_DIR': folder}), \
+                patch.object(text_files.locale, OWN_ENCODING, return_value='cp1252'):
+            Path(folder, 'config.json').write_bytes('{"model": {"name": "café"}}'.encode('cp1252'))
+            self.assertEqual(config_schema.read_config(), {'model': {'name': 'café'}})
+            Path(folder, 'config.json').write_text('{}', encoding='utf-16')  # as Windows PowerShell's > writes it
+            self.assertEqual(config_schema.read_config(), {})
+            urls = Path(folder, 'urls.txt')
+            urls.write_bytes('# café\nhttps://example.com/a\n'.encode('cp1252'))
+            self.assertEqual(cli_ingest_url._parse_args(['--from-file', str(urls)])[0], ['https://example.com/a'])
+
+    def test_cursors_conversations_are_read_though_their_turns_end_in_a_record_like_codexs(self):
+        records = [{'role': 'user', 'message': {'content': [{'type': 'text', 'text': WORDS}]}},
+                   {'role': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Done.'}]}}, {'type': 'turn_ended', 'status': 'completed'}]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'session.jsonl'
+            for order in (records, records[::-1]):
+                path.write_text('\n'.join(json.dumps(record, ensure_ascii=False) for record in order), encoding='utf-8')
+                text = cli_summarize._extract_transcript_text(path, 1000)
+                self.assertIn(f'USER:\n{WORDS}', text)
+                self.assertIn('ASSISTANT:\nDone.', text)
 
     def test_a_transcript_that_starts_with_claude_codes_own_records_is_read_as_claude_codes(self):
         records = [{'type': 'session-owner', 'sessionId': 's'}, {'type': 'queue-operation', 'operation': 'enqueue'}, ['odd'],

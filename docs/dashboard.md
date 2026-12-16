@@ -143,7 +143,7 @@ Each page is described as the advanced dashboard shows it; [Simple and advanced]
 - The running job is shown with its phase, progress, time so far and left, and **Cancel**.
 - **Memories**: the total, how many arrived in the last 7 days, and a column per calendar month for the last year (hover a column for its count; screen readers get the table).
   Beside it, the number of projects, sources, topics and languages; each opens its page.
-- **Needs attention**: a job that failed in the last day, clients whose conversations failed to be learned three times or more since they last were, with the reason and since when (**Learn now** learns them again; the notice goes once they are learned, or a week after the last try), memories waiting for LLM tagging and what background tagging is doing about them, or "Nothing needs you right now".
+- **Needs attention**: a job that failed in the last day, clients whose conversations failed to be learned three times or more since they last were, with the reason and since when (**Learn now** learns them again in their workspace; the notice goes once they are learned, or a week after the last try), memories waiting for LLM tagging and what background tagging is doing about them, or "Nothing needs you right now".
   **Recently added** lists the sources of the newest memories, named by a conversation's first question, and opens their project.
 - **What is in memory**: the largest projects, topics, types, languages, domains and layers, each with its count and share of all memories; a project opens on Projects.
 - An empty workspace shows the steps to build a first memory.

@@ -90,15 +90,17 @@ export function runTime(job: { status: string; started_at: number | null; ended_
   return job.started_at && job.ended_at ? job.ended_at - job.started_at : null;
 }
 
-/** A client whose conversations keep failing to be learned, as Home says it. */
+/** A client whose conversations keep failing to be learned, as Home says it.
+ * A new failure gives it a new id, so a list that put it away shows it again. */
 export function describeLearning(problem: LearningProblem): { id: string; title: string; detail: string } {
   const whose = problem.name ? `${problem.name} conversations` : "Some AI conversations";
   const what = { conversation: "learned", extraction: "searched for decisions", summary: "summarized" }[problem.step];
   const many = problem.conversations === 1 ? "1 conversation" : `${problem.conversations.toLocaleString()} conversations`;
+  const where = problem.workspace === "default" ? "" : ` in the workspace ${problem.workspace}`;
   return {
-    id: `learning:${problem.client}:${problem.step}`,
+    id: `learning:${problem.workspace}:${problem.client}:${problem.step}:${problem.last}`,
     title: `${whose} are not being ${what}`,
-    detail: `${many}, ${problem.runs.toLocaleString()} failed runs: the first ${ago(problem.since)}, the last ${ago(problem.last)}. ${problem.error}`,
+    detail: `${many}${where}, ${problem.runs.toLocaleString()} failed runs: the first ${ago(problem.since)}, the last ${ago(problem.last)}. ${problem.error}`,
   };
 }
 

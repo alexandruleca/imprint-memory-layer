@@ -23,6 +23,7 @@ from imprint.chunker import chunk_file
 from imprint.extractors import url as url_ext
 from imprint.progress import Task
 from imprint._cli_signals import install as _install_signals
+from imprint.text_files import read_text
 
 _install_signals()
 
@@ -61,11 +62,10 @@ def _parse_args(argv: list[str]) -> tuple[list[str], str, bool, bool, bool, int 
                 sys.exit(1)
             path = argv[i + 1]
             try:
-                with open(path, encoding='utf-8') as f:
-                    for line in f:
-                        line = line.strip()
-                        if line and not line.startswith("#"):
-                            urls.append(line)
+                for line in read_text(path).splitlines():
+                    line = line.strip()
+                    if line and not line.startswith("#"):
+                        urls.append(line)
             except OSError as e:
                 print(f"cannot read {path}: {e}", file=sys.stderr)
                 sys.exit(1)

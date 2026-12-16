@@ -21,8 +21,8 @@ export function useNow(every = 60_000) {
 }
 
 type Notice = { id: string; tone: "problem" | "waiting"; title: string; detail?: string;
-  /** Where to see to it, or ``learn`` for a button that learns the conversations now. */
-  href?: string; action?: string; learn?: boolean };
+  /** Where to see to it, or ``learn``, the workspace a button learns the conversations of now. */
+  href?: string; action?: string; learn?: string };
 
 const TAGGING: Partial<Record<string, string>> = {
   running: "Background tagging is working through them.",
@@ -42,10 +42,10 @@ export function Attention({ summary, queue }: { summary: DashboardSummary | unde
   const notices: Notice[] = [];
   const [asking, setAsking] = useState(false);
   const learning = asking || [queue?.active, ...(queue?.queued ?? [])].some((job) => job?.command === "learn");
-  async function learnNow() {
+  async function learnNow(workspace: string) {
     setAsking(true);
     try {
-      await enqueueCommand("learn", {});
+      await enqueueCommand("learn", { workspace });
       toast.success("Learning your conversations", { description: "The notice goes once they are learned." });
     } catch (error) {
       toast.error("Could not start learning", { description: error instanceof Error ? error.message : String(error) });
@@ -62,7 +62,7 @@ export function Attention({ summary, queue }: { summary: DashboardSummary | unde
     });
   }
   for (const problem of queue?.learning ?? []) {
-    notices.push({ ...describeLearning(problem), tone: "problem", learn: problem.step === "conversation" });
+    notices.push({ ...describeLearning(problem), tone: "problem", learn: problem.step === "conversation" ? problem.workspace : undefined });
   }
   if (summary && summary.tag_pending > 0) {
     const state = queue?.background?.state;
@@ -95,8 +95,8 @@ export function Attention({ summary, queue }: { summary: DashboardSummary | unde
                     <p className="text-sm font-medium">{notice.title}</p>
                     {notice.detail && <p className="line-clamp-2 text-xs text-muted-foreground" title={notice.detail}>{notice.detail}</p>}
                   </div>
-                  {notice.learn && (
-                    <Button size="sm" variant="outline" className="ml-7 sm:ml-0" disabled={learning} onClick={() => void learnNow()}>
+                  {notice.learn !== undefined && (
+                    <Button size="sm" variant="outline" className="ml-7 sm:ml-0" disabled={learning} onClick={() => void learnNow(notice.learn!)}>
                       {learning ? "Learning" : "Learn now"}
                     </Button>
                   )}

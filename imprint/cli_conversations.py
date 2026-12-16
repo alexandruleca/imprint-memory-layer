@@ -473,6 +473,7 @@ def learn(stores: list[tuple[str, str]]) -> int:
             except Exception as error:
                 errors += 1
                 task.note(f"  {C_YELLOW}Failed {source}: {type(error).__name__}: {error}{C_RESET}")
+                learning_health.failed(path, "conversation", error)
 
         task.update(completed, total=len(filtered), phase="reading", unit="conversations",
                     stored=total_stored, skipped=total_skipped, detail="")

@@ -50,7 +50,7 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
     && m.conflicts.some((c) => c.resolution === "") && !gone.includes(`conflict:${m.id}`));
   const failed = queue?.recent?.find((job) => job.status === "failed" && (job.ended_at ?? 0) > now / 1000 - 86400
     && !gone.includes(`job:${job.id}`));
-  const unlearned = (queue?.learning ?? []).map((problem) => ({ ...describeLearning(problem), step: problem.step }))
+  const unlearned = (queue?.learning ?? []).map((problem) => ({ ...describeLearning(problem), step: problem.step, workspace: problem.workspace }))
     .filter((problem) => !gone.includes(problem.id));
   const workspace = organize.data?.workspace ?? "";
 
@@ -122,7 +122,7 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
             {unlearned.map((problem) => (
               <Row key={problem.id} icon={CircleAlert} tone="problem" busy={busy !== null} title={problem.title} detail={problem.detail}
                 choices={problem.step === "conversation"
-                  ? [{ label: "Try again", primary: true, done: "Trying again", run: () => enqueueCommand("learn", {}) }] : []}
+                  ? [{ label: "Try again", primary: true, done: "Trying again", run: () => enqueueCommand("learn", { workspace: problem.workspace }) }] : []}
                 onChoose={(choice) => void decide(problem.id, choice)} />
             ))}
             {proposals.slice(0, SHOWN).map((p) => (

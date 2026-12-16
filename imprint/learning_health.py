@@ -3,7 +3,7 @@
 The Stop hook's learner runs out of sight, so a conversation whose learning
 fails turn after turn used to look learned. Each failed run is counted here
 per conversation and step until that step succeeds, and Home says so once a
-client has ``REPEATED`` failed runs. ``data/learning.json`` holds it: learners
+client has ``REPEATED`` failed runs in a workspace. ``data/learning.json`` holds it: learners
 take turns through the queue lock, so one process writes at a time.
 """
 
@@ -34,6 +34,16 @@ def client_of(transcript: str) -> str:
     return next((client for client, pattern in _PLACES if re.search(pattern, place)), "")
 
 
+def _same(transcript: str) -> str:
+    """One spelling for a conversation the Stop hook and ``istaryo learn`` name
+    differently: a WSL share's two names, a drive's letter, slashes, and an
+    OpenCode session against the transcript exported from it."""
+    place = transcript.replace("\\", "/").casefold()
+    if exported := re.search(r"/opencode_sessions/.*?([^/]+)\.jsonl$", place):
+        return f"opencode:{exported[1]}"
+    return re.sub(r"^//wsl\$/", "//wsl.localhost/", place)
+
+
 def _path() -> Path:
     from .config import get_data_dir
     return get_data_dir() / "learning.json"
@@ -48,12 +58,22 @@ def _read() -> list[dict]:
     return [entry for entry in kept if entry["last"] > oldest] if isinstance(kept, list) else []
 
 
+def _reason(error: BaseException) -> str:
+    from . import redaction
+    said = f"{type(error).__name__}: {error}"
+    try:
+        said = redaction.redact(said)
+    except RuntimeError as refused:  # the Privacy Filter cannot run: say that, and keep nothing it did not read
+        said = redaction.apply(str(refused), redaction.rule_spans(str(refused)))
+    return " ".join(said.split())[:_REASON_CHARS]
+
+
 def _write(entries: list[dict]) -> None:
     path = _path()
     partial = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     for attempt in range(5):
         try:
-            partial.write_text(json.dumps(entries, ensure_ascii=False), encoding="utf-8")
+            partial.write_text(json.dumps(entries), encoding="utf-8")
             os.replace(partial, path)
             return
         except OSError as error:  # Windows refuses while a reader has it open for a moment.
@@ -64,40 +84,47 @@ def _write(entries: list[dict]) -> None:
 
 
 def failed(transcript: str, step: str, error: BaseException) -> None:
-    """One more run of ``step`` ('conversation' or 'summary') that did not learn ``transcript``."""
-    from .redaction import redact
+    """One more run of ``step`` ('conversation', 'extraction' or 'summary') that did not learn ``transcript``."""
+    from .config import get_active_workspace
     entries = _read()
-    entry = next((e for e in entries if (e["transcript"], e["step"]) == (transcript, step)), None)
+    entry = next((e for e in entries if (_same(e["transcript"]), e["step"]) == (_same(transcript), step)), None)
     now = time.time()
     if entry is None:
         entry = {"transcript": transcript, "step": step, "client": client_of(transcript), "runs": 0, "since": now}
         entries.append(entry)
-    reason = " ".join(redact(f"{type(error).__name__}: {error}").split())
-    entry.update(runs=entry["runs"] + 1, last=now, error=reason[:_REASON_CHARS])
+    entry.update(runs=entry["runs"] + 1, last=now, error=_reason(error), workspace=get_active_workspace())
     _write(entries)
 
 
 def learned(transcript: str, step: str) -> None:
-    """``step`` succeeded for ``transcript``: forget its failed runs."""
+    """``step`` succeeded for ``transcript``: forget its failed runs. The steps
+    after the first run only when a turn ends, so a conversation that is over
+    never has another: a success with any of the client's ends theirs."""
+    client = client_of(transcript)
+
+    def over(entry: dict) -> bool:
+        return entry["step"] == step and (_same(entry["transcript"]) == _same(transcript)
+                                          or (step != "conversation" and entry["client"] == client))
     entries = _read()
-    left = [entry for entry in entries if (entry["transcript"], entry["step"]) != (transcript, step)]
+    left = [entry for entry in entries if not over(entry)]
     if len(left) != len(entries):
         _write(left)
 
 
 def repeated() -> list[dict]:
-    """What Home says: per client and step with at least ``REPEATED`` failed
-    runs, how many conversations and runs, since when, and the latest reason."""
+    """What Home says: per client, step and workspace with at least
+    ``REPEATED`` failed runs, how many conversations and runs, since when, and
+    the latest reason."""
     from .cli_conversations import CLIENTS
-    groups: dict[tuple[str, str], list[dict]] = {}
+    groups: dict[tuple[str, str, str], list[dict]] = {}
     for entry in _read():
-        groups.setdefault((entry["client"], entry["step"]), []).append(entry)
+        groups.setdefault((entry["client"], entry["step"], entry["workspace"]), []).append(entry)
     found = []
-    for (client, step), entries in groups.items():
+    for (client, step, workspace), entries in groups.items():
         runs = sum(entry["runs"] for entry in entries)
         if runs >= REPEATED:
             latest = max(entries, key=lambda entry: entry["last"])
-            found.append({"client": client, "name": CLIENTS.get(client, ""), "step": step, "conversations": len(entries),
-                          "runs": runs, "since": min(entry["since"] for entry in entries), "last": latest["last"],
+            found.append({"client": client, "name": CLIENTS.get(client, ""), "step": step, "workspace": workspace,
+                          "conversations": len(entries), "runs": runs, "since": min(entry["since"] for entry in entries), "last": latest["last"],
                           "error": latest["error"]})
     return sorted(found, key=lambda group: group["since"])

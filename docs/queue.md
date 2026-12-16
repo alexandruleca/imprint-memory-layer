@@ -36,7 +36,7 @@ Ingest, refresh, retag, and ingest-url all load the embedding model, scan Qdrant
 | `data/progress.json` | The lock holder's progress: command, phase, processed of total and the unit it counts (files, conversations, chunks, memories, pages, steps). Python jobs, the Stop hook's learner and Go setup write it; `/api/queue` joins it into the active job, the top bar shows it on every page, the desktop app reads it while the dashboard server is down, and a waiting command prints it ([ADR 0089](adr/0089-one-progress-record-for-the-running-job.md)) |
 | `data/learn_slots/{hash}.lock` | Stop hook learners' waiting slots, one per conversation and workspace; removed when the waiting learner takes the queue lock |
 | `data/session_learn.log` | Stop hook learners' output; starts over past 1 MiB |
-| `data/learning.json` | The conversations whose learning failed since it last succeeded: client, step, failed runs, since when and the latest reason. `/api/queue` gives it as `learning` once a client has three failed runs, and Home shows it ([`learning_health.py`](../imprint/learning_health.py)) |
+| `data/learning.json` | The conversations whose learning failed since it last succeeded: client, step, workspace, failed runs, since when and the latest reason. `/api/queue` gives it as `learning` once a client has three failed runs in a workspace, and Home shows it. Extraction and summaries run only after a turn, so one that succeeds ends the client's notice for that step ([`learning_health.py`](../imprint/learning_health.py)) |
 | `data/provisional-vectors-{workspace}` | Local marker updated when the workspace receives provisional vectors |
 
 ### Schema

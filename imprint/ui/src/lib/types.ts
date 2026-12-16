@@ -398,6 +398,8 @@ export interface LearningProblem {
   /** The client as people know it; empty when the transcript's place does not tell. */
   name: string;
   step: "conversation" | "extraction" | "summary";
+  /** Where they belong: learning them again runs there. */
+  workspace: string;
   conversations: number;
   runs: number;
   since: number;
