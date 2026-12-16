@@ -155,7 +155,7 @@ A dashed red arrow and a broken link count flag a selector that matches nothing 
 Open the count to see the screen, selector and destination.
 `artifacts(action="get", artifact="…")` checks the saved HTML without running scripts.
 An element created by JavaScript or a selector specific to the browser may therefore appear missing to the agent.
-See [ADR 0488](adr/0488-the-dashboard-follows-a-prototype-link-by-screen-id.md).
+See [ADR 0489](adr/0489-the-dashboard-follows-a-prototype-link-by-screen-id.md).
 
 Comments on a canvas are for the whole Artifact for now.
 A [Public link](#public-links) to a canvas still shows the board's JSON source, and **Present** is not offered.

@@ -1,5 +1,5 @@
 ---
-title: ADR 0488 — The dashboard follows a prototype link by screen id
+title: ADR 0489 — The dashboard follows a prototype link by screen id
 description: A sandbox can request a destination already linked from the current screen and the dashboard resolves it within the displayed board.
 ---
 
