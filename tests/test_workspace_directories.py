@@ -251,6 +251,115 @@ class DirectoryWorkspaceTests(Fixture):
         self.assertEqual(config_schema.resolve('workspace.unassigned'), ('', 'default'))
 
 
+class LinkedProjectFileTests(Fixture):
+    """A project, such as a cloned one, may hold a link where Istaryo writes
+    its project file. What the link leads to is not the project's (T-0svk2)."""
+
+    def setUp(self):
+        super().setUp()
+        self.outside = self.home / 'settings'
+        self.outside.mkdir()
+        self.precious = self.outside / 'workspace.json'
+        self.precious.write_text('precious', encoding='utf-8')
+
+    def linked(self, name, part):
+        """A repository whose ``.imprint`` folder or project file is a link."""
+        repo = self.repo(name)
+        link = repo / '.imprint'
+        if part == 'folder' and os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(self.outside), str(link))
+        elif part == 'folder':
+            link.symlink_to(self.outside, target_is_directory=True)
+        else:
+            link.mkdir()
+            try:
+                (link / 'workspace.json').symlink_to(self.precious)
+            except OSError as error:
+                self.skipTest(f'this Windows user may not make symbolic links: {error}')
+        return repo
+
+    def refused_in_each(self, attempt):
+        """Run ``attempt(repo, named)`` in a project with each kind of link."""
+        for part, named in (('folder', r'\.imprint'), ('file', r'workspace\.json')):
+            with self.subTest(part=part):
+                attempt(self.linked(part, part), f'{named} is a link')
+                self.assertEqual(self.precious.read_text(encoding='utf-8'), 'precious')
+                self.assertEqual(os.listdir(self.outside), ['workspace.json'])
+
+    def test_the_command_refuses_a_link_and_changes_nothing(self):
+        env = {**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[1])}
+
+        def attempt(repo, said):
+            done = subprocess.run([sys.executable, '-m', 'imprint.cli_workspace', 'use', 'gamma'], cwd=repo, env=env,
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertRegex(done.stderr, said)
+            self.assertNotIn('Traceback', done.stderr)
+            self.assertNotIn('gamma', config.get_known_workspaces())
+        self.refused_in_each(attempt)
+
+    def test_an_approval_refuses_a_link_and_keeps_the_request(self):
+        def attempt(repo, said):
+            policy.request_workspace('alpha', repo)
+            [request] = policy.use_requests()
+            with self.assertRaisesRegex(ValueError, said):
+                policy.approve_request(request['id'])
+            self.assertEqual(policy.roots('alpha'), [])
+            self.assertEqual([waiting['id'] for waiting in policy.use_requests()], [request['id']])
+            policy.decline_request(request['id'])
+        self.refused_in_each(attempt)
+
+    def test_an_agents_call_in_an_approved_folder_refuses_a_link(self):
+        policy.add_root(str(self.home), 'alpha')
+
+        def attempt(repo, said):
+            with patch.dict(os.environ):
+                server.start_session(str(repo))
+                self.assertRegex(server.use_workspace('alpha'), f'Nothing changed: .*{said}')
+        self.refused_in_each(attempt)
+
+    @unittest.skipIf(os.name == 'nt', 'Windows has no way to write inside an opened folder')
+    def test_a_folder_that_becomes_a_link_after_the_check_is_not_written_through(self):
+        repo = self.repo('app')
+        (repo / '.imprint').mkdir()
+        checking = policy._refuse_links
+
+        def checked(directory):
+            checking(directory)
+            (repo / '.imprint').rename(repo / 'before')
+            (repo / '.imprint').symlink_to(self.outside, target_is_directory=True)
+        with patch.object(policy, '_refuse_links', checked), self.assertRaisesRegex(ValueError, 'could not be written'):
+            policy.use_workspace('alpha', repo)
+        self.assertEqual(self.precious.read_text(encoding='utf-8'), 'precious')
+        self.assertEqual(policy.roots('alpha'), [])
+
+    def test_an_ordinary_project_file_is_made_and_replaced_and_nothing_is_left_beside_it(self):
+        repo = self.repo('app')
+        for name in ('alpha', 'beta'):
+            policy.use_workspace(name, repo, allow_overlap=True)
+            self.assertEqual(json.loads((repo / '.imprint' / 'workspace.json').read_text(encoding='utf-8')),
+                             {'workspace': name})
+            self.assertEqual(os.listdir(repo / '.imprint'), ['workspace.json'])
+
+    def test_a_write_that_fails_says_so_and_leaves_the_old_file_alone(self):
+        repo = self.repo('app')
+        policy.use_workspace('alpha', repo)
+        with patch.object(policy.os, 'replace', side_effect=OSError('disk full')), \
+                self.assertRaisesRegex(ValueError, r'workspace\.json could not be written: disk full'):
+            policy.use_workspace('beta', repo, allow_overlap=True)
+        self.assertEqual(os.listdir(repo / '.imprint'), ['workspace.json'])
+        self.assertEqual((policy.resolve(repo)['workspace'], policy.roots('beta')), ('alpha', []))
+
+    @unittest.skipIf(os.name == 'nt', 'Windows keeps no file mode of this kind')
+    def test_the_project_file_can_be_read_by_whoever_may_read_the_project(self):
+        repo = self.repo('app')
+        before = os.umask(0o022)
+        self.addCleanup(os.umask, before)
+        policy.use_workspace('alpha', repo)
+        self.assertEqual((repo / '.imprint' / 'workspace.json').stat().st_mode & 0o777, 0o644)
+
+
 class SessionTests(Fixture):
     """The MCP process's session: pinned workspace, one notice, use_workspace."""
 
