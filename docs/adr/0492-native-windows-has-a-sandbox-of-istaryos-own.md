@@ -1,5 +1,5 @@
 ---
-title: ADR 0488 — Native Windows has a sandbox of Istaryo's own
+title: ADR 0492 — Native Windows has a sandbox of Istaryo's own
 description: On Windows 11 with process security environments, Istaryo confines a client's whole process by path, as bubblewrap does on Linux, checks it before each run, and passes its own tools in over a named pipe only that run can open.
 ---
 

@@ -10,7 +10,7 @@ description: On Linux and in WSL, Istaryo can confine a client's whole process w
 - Amended by:
   - [ADR 0455](0455-dispatched-opencode-works-on-copies-with-a-model-the-person-set.md) — its "Istaryo's tools": the server starts before the client, which starts only once the server answers
   - [ADR 0476](0476-istaryos-sandbox-trusts-nothing-a-client-left-behind.md) — its "What a run can write": which branch that is, what makes a folder a worktree, and what is done with the folders before and after a run
-  - [ADR 0488](0488-native-windows-has-a-sandbox-of-istaryos-own.md) — its consequence that native Windows has no such sandbox
+  - [ADR 0492](0492-native-windows-has-a-sandbox-of-istaryos-own.md) — its consequence that native Windows has no such sandbox
 - Related: [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (what a Dispatched session may not do), [ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md) (Codex's own sandbox), [ADR 0322](0322-a-hosted-cursor-session-runs-inside-cursors-own-sandbox-helper.md) (a hosted Cursor session's sandbox)
 
 ## Context

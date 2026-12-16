@@ -48,7 +48,7 @@ On Linux and WSL, [Istaryo's own sandbox check](../adr/0448-a-client-without-a-f
 If the name is already in use, the check stops and leaves the existing file alone.
 Before and after a session, the sandbox removes the symbolic links that session left in its worktree's folder and beside its branch in the repository, because git run outside would write through them ([ADR 0476](../adr/0476-istaryos-sandbox-trusts-nothing-a-client-left-behind.md)).
 
-On native Windows, Istaryo has a sandbox of its own as well, built on Windows 11's process security environments (24H2 or 25H2 with the update of August 2026 or later; [ADR 0488](../adr/0488-native-windows-has-a-sandbox-of-istaryos-own.md)).
+On native Windows, Istaryo has a sandbox of its own as well, built on Windows 11's process security environments (24H2 or 25H2 with the update of August 2026 or later; [ADR 0492](../adr/0492-native-windows-has-a-sandbox-of-istaryos-own.md)).
 No client runs in it yet: OpenCode and Grok on native Windows wait for runners of their own.
 It writes and reads what the Linux sandbox does, reaches the internet and nothing that listens on your computer, and gets Istaryo's tools over a named pipe only that run can open.
 It cannot hide the registry, so a token you keep in a Windows user variable is readable inside, though it is removed from the run's own variables: keep tokens out of user variables on a computer that runs it.

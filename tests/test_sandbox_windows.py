@@ -1,5 +1,5 @@
 """Istaryo's own sandbox on native Windows: its command line, its specification, what a run may write, its check, and
-the real thing where Windows offers process security environments (ADR 0488)."""
+the real thing where Windows offers process security environments (ADR 0492)."""
 
 import ast
 import json

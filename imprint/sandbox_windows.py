@@ -1,4 +1,4 @@
-"""Istaryo's own sandbox on native Windows (ADR 0488).
+"""Istaryo's own sandbox on native Windows (ADR 0492).
 
 The counterpart of ``sandbox.py`` for a client that runs as a Windows
 program. Windows 11 24H2 and 25H2 since their August 2026 update confine a
