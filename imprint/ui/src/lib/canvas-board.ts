@@ -1,8 +1,9 @@
 /** A canvas's board (ADR 0470): where its screens and notes are, and the arithmetic of looking at it. */
 export type Placed = { id: string; page: string; x: number; y: number };
-export type Screen = Placed & { title: string; file: string; width: number; height: number };
+export type ScreenLink = { selector: string; to: string };
+export type Screen = Placed & { title: string; file: string; width: number; height: number; links?: ScreenLink[] };
 export type Note = Placed & { text: string };
-export type Board = { screens: Screen[]; notes: Note[] };
+export type Board = { start?: string; screens: Screen[]; notes: Note[] };
 /** A board point p is drawn at p * k + (x, y) of the view. */
 export type View = { x: number; y: number; k: number };
 export type Size = { width: number; height: number };
@@ -27,14 +28,20 @@ const placed = (value: unknown): value is Placed => {
 
 /** The board in `text`, or null for anything else: a paired device may have sent it. */
 export function readBoard(text: string | null): Board | null {
-  let value: { screens?: unknown; notes?: unknown } | null;
+  let value: { start?: unknown; screens?: unknown; notes?: unknown } | null;
   try { value = JSON.parse(text ?? ""); } catch { return null; }
   const screens = value?.screens;
   const notes = value?.notes ?? [];
   if (!Array.isArray(screens) || !screens.length || !Array.isArray(notes)) return null;
-  const whole = screens.every((s) => placed(s) && typeof (s as Screen).title === "string" && typeof (s as Screen).file === "string"
-    && (s as Screen).width > 0 && (s as Screen).height > 0) && notes.every((n) => placed(n) && typeof (n as Note).text === "string");
-  return whole ? { screens, notes } as Board : null;
+  const ids = new Set(screens.map((s) => s?.id));
+  const start = value?.start;
+  if (ids.size !== screens.length || (start !== undefined && (typeof start !== "string" || !ids.has(start)))) return null;
+  const whole = screens.every((s: Screen) => placed(s) && typeof s.title === "string" && typeof s.file === "string"
+    && s.file.split("/").every((part) => /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(part)) && /\.html?$/i.test(s.file)
+    && [s.width, s.height].every((n) => Number.isInteger(n) && n > 0 && n <= 32768)
+    && (s.links === undefined || (Array.isArray(s.links) && s.links.every((link) =>
+      typeof link?.selector === "string" && ids.has(link.to)))));
+  return whole && notes.every((n: Note) => placed(n) && typeof n.text === "string") ? { start, screens, notes } : null;
 }
 
 /** The board's pages in the order their first screens come. */

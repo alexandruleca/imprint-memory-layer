@@ -287,6 +287,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   // CommentedArtifact remounts for every Version. A slide's id survives reordering.
   const lastSlide = useRef<string | null>(null);
   const [deckPanels, setDeckPanels] = useState({ list: true, notes: true });
+  const [playing, setPlaying] = useState(false);
   const canvasPlace = useRef<CanvasPlace | null>(null);
   const [frameWidth, setFrameWidth] = useState<FrameWidth>("full");
   const escapeRef = useRef(false);
@@ -422,7 +423,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
     );
     return (
       <>
-        <EscapeOwner taken={parts.escapeTaken} escapeRef={escapeRef} />
+        <EscapeOwner taken={parts.escapeTaken || playing} escapeRef={escapeRef} />
         <div inert={covered} className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
           <Pill className="max-w-[min(100%,34rem)] min-w-0 pr-2">
             <Button size="icon-sm" variant="ghost" className="shrink-0 rounded-full" aria-label="All Artifacts" title="All Artifacts" onClick={onBack}>
@@ -504,7 +505,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
                 {content}
               </DeckStage>
             ) : shown.kind === "canvas" && shown.view ? (
-              <CanvasStage artifact={artifact.id} version={shown} workspace={workspace} sandbox={FRAME_SANDBOX} full={covered} placeRef={canvasPlace} />
+              <CanvasStage artifact={artifact.id} version={shown} workspace={workspace} sandbox={FRAME_SANDBOX} full={covered} placeRef={canvasPlace} onPlaying={setPlaying} />
             ) : content}
           </StageBox>
           {layout !== "phone" && sidePanel}
