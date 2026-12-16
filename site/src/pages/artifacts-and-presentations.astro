@@ -15,20 +15,20 @@ import demo from '../assets/artifacts/demo.png';
 
 const title = 'Artifacts and Presentations — Istaryo';
 const description =
-  'The pages, reports, diagrams and mockups your AI agents make, kept as versioned Artifacts on your own devices. Comment on any spot, share one Version through an end-to-end encrypted link, present it live and replay it as a Demo.';
+  'Keep reports, slide decks and design canvases on your own devices. Comment on a Version, share it by encrypted link and present it live in a browser.';
 
 const steps = [
   {
     n: 1,
     title: 'An agent makes it',
-    body: 'When an agent makes something for you to look at rather than code to keep, it publishes it through Istaryo and gives you its link. The Artifacts page shows each one as a card with a thumbnail, searchable and filtered by project, kind, agent and device. Every change is a new Version, with a note on what changed and who made it.',
+    body: 'Ask your agent for a deck, a canvas or a page. It sends you a link to the Artifact. Find it again by project, Kind, agent or device. Each change adds a Version with a note about the edit.',
     src: library,
     alt: 'The Artifacts page on alice-laptop: eight cards with thumbnails for the northwind project, among them Pricing page at v4, pinned, with 2 open Comments, a live link and a Demo, made by the agents artificer (Claude Code) and runesmith (Codex)',
   },
   {
     n: 2,
     title: 'You comment on a spot',
-    body: 'Press Comment and click a spot: an element of a page, a point of a picture, a passage of a document. The agent session that published the Version hears of it while it runs, and its next Version names the Comments it addressed. Only you resolve or delete a Comment.',
+    body: 'Choose Comment and click a spot on a page, a slide or a screen. Ask for the change there. The agent can name your Comment on the next Version so you can check the result and close it.',
     src: comments,
     alt: 'Northwind’s pricing page with numbered pins on its headline and on the Team plan’s button, beside the Comments panel: two Comments of yours and one from Sam, a visitor via a Public link, marked unverified',
   },
@@ -42,14 +42,14 @@ const steps = [
   {
     n: 4,
     title: 'You present it live',
-    body: 'Press Present, and everyone with the link open follows you through the page itself, laid out for their own screen. Each of them sees everyone’s pointer and name, pings a spot to say “look here”, or switches Follow off to look around and catches up later. Mark the page with callouts, highlights, arrows and Chapters as you go.',
+    body: 'Choose Present on a live link. Visitors follow your slide, your view of the canvas or your place on the page. They can turn Follow off to explore and turn it on again to catch up.',
     src: present,
     alt: 'Presenting v3 of the pricing page to three visitors, two of them following: pointers labelled Sam, Visitor 3 and Mia over the page, and Callout, Highlight, Arrow, Chapter and Stop in the presenting bar',
   },
   {
     n: 5,
-    title: 'It replays as a Demo',
-    body: 'Stop, and save the Presentation as a Demo: an Artifact of its own that replays with play, pause, a timeline and its Chapters, carrying the Annotations and the Comments made while you presented. Share it by link like any Version, and its visitors watch it on their own.',
+    title: 'Replay a page or deck',
+    body: 'When you finish, save a page or deck Presentation as a Demo. Each slide you showed starts a named Chapter. Share the Demo so people can jump straight to the part they missed. Canvas Presentations are live only.',
     src: demo,
     alt: 'A Demo named Launch walkthrough replaying a saved Presentation of Launch plan v2, with Alice’s pointer, a timeline and the Chapters Overview, Status and Risks',
   },
@@ -67,7 +67,15 @@ const trust = [
 const faqs = [
   {
     q: 'Where do my agents put the pages, reports and mockups they make for me?',
-    a: 'In Istaryo, as Artifacts. When an agent makes something for you to look at rather than code to keep, such as a web page, a report, a Mermaid diagram, an SVG, a picture or a design mockup, it publishes it through Istaryo and gives you its link, unless you ask for another place. The dashboard\'s Artifacts page lists them as cards with thumbnails, searchable and filtered by project, kind, agent, device and tag, and Home shows the newest four. Every change is a new Version with a note on what changed and who made it: open any Version, compare two line by line, keep one from being pruned, restore an old one, download it, or copy a link to the Artifact or to one Version. Pages run in a sandbox on a port of their own, so they cannot read the dashboard, your memory or each other, and they sync to your paired devices with their whole history. `istaryo artifacts` lists, opens, exports and deletes them from a terminal. To show one Version to someone without Istaryo, share it through a Public link that lasts up to 7 days: one of your devices that holds it answers through your relay, encrypted with a key only the link carries, and you can revoke it at any time. A relay\'s operator may let only the people they give a share token share through it, and can take down a link someone reports.',
+    a: 'Your agent sends you an Artifact link. Find the same work on the Artifacts page on each paired device. A revision adds a Version to the same card, so you can compare drafts or return to an earlier one.',
+  },
+  {
+    q: 'Who can see my speaker notes?',
+    a: 'You and your agents can read the speaker notes on your paired devices. They stay out of Public links, Presentations and Demos. Any text on a slide itself travels with the slide.',
+  },
+  {
+    q: 'What can visitors do with a canvas?',
+    a: 'Visitors can pan, zoom, open screens and try the prototype. They can comment on the Version as a whole. Only you can save layout and note changes. During a Presentation, visitors follow the screen you open, while typing and scrolling inside it stay local.',
   },
   {
     q: 'Can I comment on what an agent made for me?',
@@ -78,12 +86,12 @@ const faqs = [
     a: 'Yes, through its Public link. Press Present on a live link, and everyone who has the link open follows what you do in the page: not a video but the page itself, laid out for their own screen as usual and kept at the part you show, with your cursor labelled with your name, and the Version\'s other pages you move to. Exact view shows your window itself instead, scaled to theirs, with your clicks and typing. Password fields are masked. A visitor can switch Follow off to look around a live copy of their own, with a chip showing where you are, and switch it back on to catch up. Mark the page with Annotations (a callout, a highlight or an arrow) and Chapters, see how many people follow, and see new Comments appear as pins for everyone. The stream is sealed under the link\'s key, so the relay forwards what it cannot read and stores none of it. A Presentation takes up to 50 visitors by default, and ends when you press Stop, when its link ends, or 30 seconds after your dashboard tab closes.',
   },
   {
-    q: 'Can the people watching show me something?',
-    a: 'Yes. Everyone at a Presentation sees everyone else: each visitor picks a name when they join (or stays "Visitor 3"), and their pointers show over your page with their names, each in its own colour, as yours shows to them. A visitor can ping a spot to say "look here": Alt-click or Ping in the default Follow view, a plain click in Exact view, or a long press on a phone; a ripple shows there, and Go to takes you to it. Your Visitors list shows who follows and, for those who switched Follow off, the page and heading they are at, and Ask everyone to follow offers them a one-click Follow without forcing it. Anyone can hide their own pointer or everyone else\'s. Names and pointers are drawn above the page, never inside it, so the page\'s own scripts cannot see who is there, a Demo never records them, and the relay passes them sealed to your device alone.',
+    q: 'Can someone following my page point something out?',
+    a: 'Yes. When you present a page, each visitor picks a name when they join (or stays "Visitor 3"), and their pointers show over your page with their names, each in its own colour, as yours shows to them. A visitor can ping a spot to say "look here": Alt-click or Ping in the default Follow view, a plain click in Exact view, or a long press on a phone; a ripple shows there, and Go to takes you to it. Your Visitors list shows who follows and, for those who switched Follow off, the page and heading they are at, and Ask everyone to follow offers them a one-click Follow without forcing it. Anyone can hide their own pointer or everyone else\'s. Names and pointers are drawn above the page, never inside it, so the page\'s own scripts cannot see who is there, a Demo never records them, and the relay passes them sealed to your device alone.',
   },
   {
     q: 'Can I keep a Presentation and show it again later?',
-    a: 'Yes, as a Demo. When you stop a Presentation, save it as a Demo: an Artifact of its own that replays on the dashboard with play, pause, a timeline and its Chapters to jump to, carrying the Annotations and the Comments made while you presented. Share it through a Public link like any Version, and its visitors watch it on their own, with no Presentation running. A Demo is silent. It carries the files of the page it presented, so it still plays after that page is deleted, and it fits the limits of any Version, 50 MB: while you present, the dashboard shows how much the recording uses and warns at 80%, and at the limit the recording stops while the Presentation goes on.',
+    a: 'For a page or a deck, save the Presentation as a Demo and share it by Public link. People can replay it and jump between Chapters. A canvas can be presented live but cannot yet be saved as a Demo.',
   },
   {
     q: 'Does a link work while my computer is off?',
@@ -104,9 +112,8 @@ const faqs = [
             What your agents make, ready to show. <span class="grad-text">Live.</span>
           </h1>
           <p class="lede max-w-xl">
-            The pages, reports, diagrams and mockups your agents make for you land in one library on your own devices,
-            each Version with a note on what changed. Comment on any spot, share one Version through a link only its holder can
-            read, walk people through it live, and keep the walk-through to replay.
+            Keep reports, slide decks and design canvases in one library on your devices.
+            Pin a Comment where you want a change, then walk people through the new Version in their browser.
           </p>
           <div class="mt-8 flex flex-wrap gap-3">
             <a href="/#install" class="btn btn-primary">Install Istaryo <Icon name="arrowRight" size={16} /></a>
@@ -129,6 +136,30 @@ const faqs = [
           <p class="lede">
             Five steps, all on the dashboard’s Artifacts page. People you share with need only a browser and the link.
           </p>
+        </div>
+        <div class="mt-8 grid gap-4 md:grid-cols-2">
+          <article class="card p-6">
+            <div class="eyebrow"><Icon name="presentation" size={16} /> Deck</div>
+            <h3 class="mt-3 text-xl font-bold">Tell a story one slide at a time</h3>
+            <p class="mt-2 text-[color:var(--color-text-muted)] leading-relaxed">
+              Ask for a launch deck with speaker notes. Jump to a slide by preview, copy a link to that slide
+              for your review or swipe through the slides on your phone. Each slide fits a fixed 16:9 frame. Visitors follow the slides without seeing the notes.
+            </p>
+            <a class="mt-4 inline-flex items-center gap-2 font-semibold text-accent" href="/artifacts/#decks">
+              Present a deck <Icon name="arrowRight" size={16} />
+            </a>
+          </article>
+          <article class="card p-6">
+            <div class="eyebrow"><Icon name="layers" size={16} /> Canvas</div>
+            <h3 class="mt-3 text-xl font-bold">Try the path between screens</h3>
+            <p class="mt-2 text-[color:var(--color-text-muted)] leading-relaxed">
+              Ask for a shop and a basket side by side. Pick the shop, press Play and try the Buy button.
+              Move the screens and leave a note beside them. Visitors can read those notes and try the same path.
+            </p>
+            <a class="mt-4 inline-flex items-center gap-2 font-semibold text-accent" href="/artifacts/#canvases">
+              Explore a canvas <Icon name="arrowRight" size={16} />
+            </a>
+          </article>
         </div>
         <ol class="mt-14 space-y-16">
           {steps.map((s, i) => (
