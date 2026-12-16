@@ -292,6 +292,51 @@ class RunTests(LoopCase):
         self.assertTrue(found)
         return found[0]
 
+    def _review_pass_over(self):
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        tasks.claim(self.task, actor=agent)
+        tasks.checkpoint(self.task, 'worked', branch='task/x-work', commit='a' * 40, actor=agent)
+        tasks.move(self.task, 'review', actor=agent)
+        store.remember_pass_over('default', self.task, 'review', 'branch already checked out', time.time() - 2400)
+        return symptoms._pass_overs('default', now=time.time())[0]
+
+    def test_a_review_closed_after_listing_cannot_reserve_a_mending(self):
+        symptom = self._review_pass_over()
+        tasks.move(self.task, 'done')
+        with patch.object(mending.board_mend, 'claim', return_value=None) as reserve, \
+                self.assertRaisesRegex(LookupError, 'pass-over'):
+            dispatched.start(self.task, workspace='default', role='mend', client='claude-code',
+                             symptom=symptom, folder=self.folder)
+        reserve.assert_not_called()
+        self.assertEqual(store.recent(5), [])
+
+    def test_closure_received_during_confirmation_prevents_the_client_start(self):
+        symptom = self._review_pass_over()
+
+        def closed(*args, **kwargs):
+            tasks.move(self.task, 'done')
+
+        with patch.object(claimcheck, 'exchange', side_effect=closed), \
+                self.assertRaisesRegex(dispatched.Cancelled, 'pass-over'):
+            dispatched.start(self.task, workspace='default', role='mend', client='claude-code',
+                             symptom=symptom, folder=self.folder)
+        self.assertFalse(self.record.exists())
+
+    def test_an_unconfirmed_review_mending_is_not_retried_after_closure(self):
+        self._review_pass_over()
+        _pair(seen=30)
+        with patch.object(claimcheck, 'exchange', return_value='timed out confirming Board delivery') as exchange, \
+                patch.object(mending.folders, 'resolve', return_value=self.folder), \
+                patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+                patch.object(loop.folders, 'resolve', return_value=self.folder):
+            self.assertIsNone(self.dispatcher.mend())
+            self.assertEqual(exchange.call_count, 1)
+            store.hold_claims('default', 0, '')
+            tasks.move(self.task, 'done')
+            self.assertIsNone(self.dispatcher.mend())
+            self.assertEqual(exchange.call_count, 1)
+            self.assertEqual(len(store.recent(5)), 1)
+
     def test_a_mending_starts_first_diagnoses_and_writes_a_log(self):
         symptom = self._symptom()
         # Ready work would otherwise start first if Mend were later in the pass.

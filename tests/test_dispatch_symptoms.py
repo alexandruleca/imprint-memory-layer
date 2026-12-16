@@ -82,6 +82,21 @@ class BoardCase(unittest.TestCase):
 
 
 class PassOverTests(BoardCase):
+    def test_a_review_pass_over_keeps_its_age_only_while_in_review(self):
+        now = time.time()
+        since = now - 2400
+        for status in ('done', 'cancelled'):
+            with self.subTest(status=status):
+                task = tasks.create('Occupied', project='shop', status='ready', acceptance=['ok'])['id']
+                agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+                tasks.claim(task, actor=agent)
+                tasks.checkpoint(task, 'worked', branch='task/x-work', commit='a' * 40, actor=agent)
+                tasks.move(task, 'review', actor=agent)
+                store.remember_pass_over('default', task, 'review', 'branch already checked out', since)
+                self.assertEqual([s['since'] for s in symptoms._pass_overs('default', now=now)], [since])
+                tasks.move(task, status)
+                self.assertEqual(symptoms._pass_overs('default', now=now + 1), [])
+
     def test_the_same_pass_over_reason_becomes_a_symptom_after_the_threshold(self):
         now = time.time()
         self._seed_pass_over(self.task, 'waiting for T-other to reach dev', since=now - 40 * 60)

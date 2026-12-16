@@ -1043,6 +1043,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         skip_claim = True
         if task:
             state = tasks.get(task, workspace=workspace)
+            if mending.departed(symptom, state):
+                raise LookupError(f'{task}: the pass-over no longer applies')
             # Read again since Mend lined it up: Keep or an assignment may have arrived by sync.
             if elsewhere := mending.left_elsewhere(state, workspace):
                 raise LookupError(elsewhere)
@@ -1394,8 +1396,12 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         if distro:
             argv = wsl.launch(distro, worktree['cwd'], argv, run_id, run_temp.variables(tmp_dir))
         _call_off(cancelled)  # the last moment it can be called off
-        if role == 'mend' and not mending.holds_claim(run):
-            raise Cancelled('another device claimed the mending first')
+        if role == 'mend':
+            if not mending.holds_claim(run):
+                raise Cancelled('another device claimed the mending first')
+            # The exchange confirming delivery may itself bring the Task's closure.
+            if task and symptom['kind'] == 'pass_over' and mending.departed(symptom, tasks.get(task, workspace=workspace)):
+                raise Cancelled('the pass-over no longer applies')
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
         env = _env(workspace, run_id, distro)
