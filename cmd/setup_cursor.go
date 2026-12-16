@@ -172,11 +172,12 @@ func cursorHookSet(hp hooks.Paths) []cursorHook {
 }
 
 // cursorNoticeHooks are Cursor's notice hooks, each with the event the script
-// is told, natively and in a WSL profile: after every tool call, and before
-// an MCP tool, where the script leaves other servers' calls alone.
+// is told, natively and in a WSL profile: after every call that succeeds, and
+// before an MCP tool, where the script leaves other servers' calls alone.
+// None after a failed call: Cursor reports a call it refused as one and drops
+// what the hook says.
 var cursorNoticeHooks = []wslHook{
 	{"postToolUse", "", "PostToolUse", 5, false},
-	{"postToolUseFailure", "", "PostToolUseFailure", 5, false},
 	{"preToolUse", "^MCP:", "PreToolUse", 5, false},
 }
 

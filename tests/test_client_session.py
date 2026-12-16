@@ -305,7 +305,7 @@ class ScriptTests(Served):
     def test_each_client_gets_its_own_form_of_the_answer(self):
         for shell in ('sh', 'bash'):
             for client in ('claude', 'cursor', 'grok'):
-                for event in ('PostToolUse', 'PostToolUseFailure'):
+                for event in ('PostToolUse',) if client == 'cursor' else ('PostToolUse', 'PostToolUseFailure'):
                     with self.subTest(shell=shell, client=client, event=event):
                         self.ready()
                         said = json.loads(self.run_hook(client, event, shell))
@@ -314,13 +314,26 @@ class ScriptTests(Served):
                         self.assertEqual(said, expected)
                         self.assertEqual(self.run_hook(client, event, shell), '')
 
-    def test_a_prompt_hook_takes_nothing_in_a_client_that_drops_what_it_prints(self):
-        for client in ('cursor', 'grok'):
-            with self.subTest(client=client):
+    def test_a_hook_takes_nothing_where_the_client_drops_what_it_prints(self):
+        # Cursor reports a call it refused as a failed one and keeps no context for it.
+        for client, event in (('cursor', 'UserPromptSubmit'), ('grok', 'UserPromptSubmit'), ('cursor', 'PostToolUseFailure')):
+            with self.subTest(client=client, event=event):
                 self.ready()
-                self.assertEqual(self.run_hook(client, 'UserPromptSubmit'), '')
+                self.assertEqual(self.run_hook(client, event), '')
                 self.assertIn('new', self.waiting(ONE))
                 self.assertIsNone(notices.stamp(ONE))
+
+    def test_a_call_the_person_stopped_leaves_the_notice_for_later(self):
+        for shell in ('sh', 'bash'):
+            for client, field in (('claude', 'is_interrupt'), ('grok', 'isInterrupt')):
+                with self.subTest(shell=shell, client=client):
+                    self.ready()
+                    stopped = {**self.payload(client, 'PostToolUseFailure'), 'error': 'x' * 5000, field: True}
+                    with patch.object(self, 'payload', return_value=stopped):
+                        self.assertEqual(self.run_hook(client, 'PostToolUseFailure', shell), '')
+                    self.assertIn('new', self.waiting(ONE))
+                    with patch.object(self, 'payload', return_value={**stopped, field: False}):
+                        self.assertIn('new', self.run_hook(client, 'PostToolUseFailure', shell))
 
     def test_every_run_after_a_tool_leaves_a_new_stamp(self):
         stamps = []

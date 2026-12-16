@@ -19,7 +19,9 @@ distribution=$3
 case "$event" in UserPromptSubmit | PostToolUse | PostToolUseFailure | PreToolUse) ;; *) exit 0 ;; esac
 folder="$data/prompt-notices"
 [ -d "$folder" ] || exit 0
-if [ -n "${BASH_VERSION:-}" ]; then
+if [ "$event" = PostToolUseFailure ]; then
+	input=$(cat) # a failed call says last whether the person stopped it
+elif [ -n "${BASH_VERSION:-}" ]; then
 	IFS= read -r -n 2048 input
 else
 	input=$(head -c 2048)
@@ -73,8 +75,14 @@ if [ "$event" = PreToolUse ]; then
 	exit 0
 fi
 
-# Cursor and Grok run Claude Code's prompt hooks too and drop what they print.
-[ -z "$client" ] || [ "$event" != UserPromptSubmit ] || exit 0
+# Cursor and Grok run Claude Code's hooks too. Both drop what a prompt's hook
+# prints, and Cursor what one prints after a call it refused, which it reports
+# as any failed call: there the notice waits for the next call or reply.
+case "$client-$event" in cursor-UserPromptSubmit | grok-UserPromptSubmit | cursor-PostToolUseFailure) exit 0 ;; esac
+# A call the person stopped ends the turn, and its hook with it: the same.
+if [ "$event" = PostToolUseFailure ]; then
+	case "$input" in *'"is_interrupt":true'* | *'"isInterrupt":true'*) exit 0 ;; esac
+fi
 # That this hook runs: the server then leaves what waits to it.
 printf '%s %s' "$event" "$$" >"$folder/$id.hook"
 file="$folder/$id.notice"

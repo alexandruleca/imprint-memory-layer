@@ -771,7 +771,6 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 		return shellQuote(path.Join(path.Dir(launcher), wslPromptName)) + " " + event
 	}
 	want["postToolUse"] = append(want["postToolUse"], map[string]any{"command": notices("PostToolUse"), "timeout": 5})
-	want["postToolUseFailure"] = []map[string]any{{"command": notices("PostToolUseFailure"), "timeout": 5}}
 	want["preToolUse"] = []map[string]any{{"command": notices("PreToolUse"), "matcher": "^MCP:", "timeout": 5}}
 	gotHooks, _ := json.Marshal(hooksData["hooks"])
 	wantHooks, _ := json.Marshal(want)
