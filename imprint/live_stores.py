@@ -1,0 +1,426 @@
+"""Grok's and OpenCode's running sessions, for Live, the conversation panel
+and History (ADR 0464).
+
+Both clients keep their conversations in a database, which is exported to a
+file that only grows (``grok_sessions``, ``opencode_sessions``). Here each
+session Live knows is matched to its conversation, and the conversation's
+export is brought up to date when something changed.
+
+- Grok starts one worker process per window, and the worker starts Imprint's
+  server. A lease file names the worker of each conversation it opened, so the
+  newest lease of a worker above the server is the conversation on screen,
+  also after ``/new``. Where no lease tells, the conversation is the one the
+  session's hook recorded nearest its start, in its folder.
+- OpenCode starts one server per folder for every conversation there. The
+  server's session on Live is the conversation in that folder that works, or
+  the one used last; others that are under way have cards of their own. A
+  conversation nobody used for a while is written to History by itself, since
+  the server outlives it by days.
+- A Dispatched run names its conversation and keeps it in the run's own temp
+  folder (ADRs 0447, 0463).
+
+An unchanged conversation costs one ``stat``. Reading a changed one is done
+behind the request when it takes longer than :data:`WAIT`, and then not again
+for ten times as long: a database inside a WSL distribution is copied first.
+"""
+from __future__ import annotations
+
+import sqlite3
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from pathlib import Path
+from typing import NamedTuple
+
+from . import agent_activity, client_database, grok_sessions, opencode_sessions
+
+CLIENTS = ('grok', 'opencode')
+WAIT = 0.15               # how long one request waits for what is being read
+SETTLING = 2.0            # seconds a change stays young: more of the same moment may follow it
+PAUSE = 10                # a read that took a second is followed by a pause of this many
+QUIET = 15 * 60.0         # an OpenCode conversation unused for this long is over, as Live's WAITING_MINUTES
+MATCH = 300.0             # a hook's record or a lease is this near its session's start (agents_live.MATCH)
+_LOOK = 30.0              # how often the databases of an OpenCode folder are listed
+_KEEP = 1800.0            # what nobody asked about for this long is dropped (live_transcripts.TAIL_TTL)
+_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='live-stores')
+_lock = threading.RLock()
+
+
+class _Source:
+    """Something a client writes to, read again when it changed."""
+
+    def __init__(self):
+        self._seen: tuple | None = None     # what it was like when it was last read whole
+        self._again = 0.0                   # not read again before this
+        self._future: Future | None = None
+        self._said = ''
+        self.asked = time.monotonic()
+
+    def state(self) -> tuple | None:
+        """What changes with every write, its newest time (ns) first; None when it is gone."""
+        raise NotImplementedError
+
+    def take(self) -> bool:
+        """Read what is new; False when another process is at it."""
+        raise NotImplementedError
+
+    def refresh(self) -> Future | None:
+        """The read under way, one started when something changed, or None."""
+        with _lock:
+            self.asked = time.monotonic()
+            if self._future and not self._future.done():
+                return self._future
+            state = self.state()
+            if state is None or state == self._seen or time.monotonic() < self._again:
+                return None
+            self._future = _pool.submit(self._run, state)
+            return self._future
+
+    def _run(self, state: tuple) -> None:
+        began, said = time.monotonic(), ''
+        try:
+            done = self.take()
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+            done, said = True, f'{type(error).__name__}: {error}'  # again at its next change
+            if said != self._said:
+                print(f'[imprint] Live could not read {self}: {said}', file=sys.stderr, flush=True)
+        self._said = said
+        self._again = time.monotonic() + PAUSE * (time.monotonic() - began)
+        if done and time.time() - state[0] / 1e9 > SETTLING:
+            self._seen = state
+
+
+class _Grok(_Source):
+    """One Grok conversation."""
+
+    def __init__(self, folder: Path):
+        super().__init__()
+        self.session = grok_sessions.Session(folder)
+        self.path = str(self.session.path)
+
+    def __str__(self) -> str:
+        return f'the Grok session {self.session.folder}'
+
+    def state(self):
+        return grok_sessions.changed(self.session.folder)
+
+    def take(self):
+        return self.session.update(wait=False)
+
+
+class _OpenCode(_Source):
+    """One OpenCode database: the conversations in it, and the exports of
+    those used in a folder since a server started there (``folders``)."""
+
+    def __init__(self, database: Path):
+        super().__init__()
+        self.database = database
+        self.folders: dict[str, float] = {}
+        self.sessions: list[dict] = []
+        self._readers: dict[str, opencode_sessions.Session] = {}
+        self._taken: dict[str, tuple] = {}
+
+    def __str__(self) -> str:
+        return f'the OpenCode database {self.database}'
+
+    def state(self):
+        times = []
+        for path in (self.database, client_database.log_of(self.database)):
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            times.append((stat.st_mtime_ns, stat.st_size))
+        return (max(at for at, _ in times), *times, *sorted(self.folders.items())) if times else None
+
+    def want(self, folder: str, since: float) -> None:
+        """Export what was used in ``folder`` since a time as well."""
+        self.folders[folder] = min(since, self.folders.get(folder, since))
+
+    def take(self):
+        done = True
+        with client_database.connect(self.database) as conn:
+            tables = opencode_sessions._tables(conn)
+            # Databases of OpenCode 1.x say neither when a turn ends nor what is finished.
+            listed = opencode_sessions._sessions(conn, tables) if 'session_v2' in tables else []
+            for session in listed:
+                name, since = session['id'], self.folders.get(_folder(session['directory']))
+                if since is None or used(session) < since or not opencode_sessions.SESSION_ID.match(name):
+                    continue
+                state = (session['updated'], session['busy'], session['idle'])
+                if self._taken.get(name) == state and not opencode_sessions.running(session):
+                    continue
+                reader = self._readers.get(name) or self._readers.setdefault(name, opencode_sessions.Session(self.database, name))
+                if reader.update(conn, tables, session, wait=False):
+                    self._taken[name] = state
+                else:
+                    done = False
+        self.sessions = listed
+        return done
+
+    def path_of(self, name: str) -> str | None:
+        return str(self._readers[name].path) if name in self._taken else None
+
+
+_groks: dict[str, _Grok] = {}              # session folder → its conversation
+_databases: dict[str, _OpenCode] = {}      # database → its conversations
+_listed: dict[str, tuple[float, list[Path]]] = {}             # OpenCode data folder → its databases, and when looked
+_leases: dict[str, tuple[int, dict[int, list[tuple[float, str]]]]] = {}  # lease folder → its mtime, worker → conversations
+_shown: dict[str, tuple[_Source, str]] = {}    # Live's session id → where its conversation is, and its name
+_settled: dict[str, float] = {}            # OpenCode conversation → when it was used last, as History has it
+
+
+class Found(NamedTuple):
+    paths: dict[str, str]       # Live's session id → its conversation's export
+    further: list[dict]         # OpenCode conversations beside their server's own, as sessions of Live's
+    reading: bool               # whether something is still being read
+
+
+def forget() -> None:
+    """Drop everything read so far (tests)."""
+    with _lock:
+        for kept in (_groks, _databases, _listed, _leases, _shown, _settled):
+            kept.clear()
+
+
+def _drop_old() -> None:
+    for kept in (_groks, _databases):
+        for key in [key for key, source in kept.items() if time.monotonic() - source.asked > _KEEP]:
+            del kept[key]
+    for key in [key for key, (source, _) in _shown.items() if time.monotonic() - source.asked > _KEEP]:
+        del _shown[key]
+
+
+def _folder(directory: str | None) -> str:
+    return (directory or '').replace('\\', '/').rstrip('/').casefold()
+
+
+def used(session: dict) -> float:
+    """When an OpenCode conversation was last used, in seconds."""
+    return max(session.get(key) or 0 for key in ('updated', 'busy', 'idle', 'created')) / 1000
+
+
+# ── Where a session's client keeps its conversations ─────────────────
+
+def _place(session: dict, run: dict | None, client: str) -> Path:
+    """Grok's home, or OpenCode's data folder, for a session: its Dispatched
+    run's own, the one of its WSL distribution, or this computer's."""
+    from .agents_live import _home, _join
+    home, _ = _home(session.get('directory'))
+    share = bool(home) and home.startswith('\\\\')
+    if run and home:
+        own = _join(home, '.imprint', 'tmp', run['id'])
+        return Path(_join(own, '.grok') if client == 'grok' else _join(own, '.opencode', 'data', 'opencode'))
+    if share:
+        return Path(_join(home, '.grok') if client == 'grok' else _join(home, '.local', 'share', 'opencode'))
+    return grok_sessions.default_home() if client == 'grok' else opencode_sessions.data_dir()
+
+
+# ── Grok ──────────────────────────────────────────────────────────────
+
+def _workers(home: Path) -> dict[int, list[tuple[float, str]]]:
+    """The conversations each Grok worker process opened, and when, from the
+    lease files: a conversation's third line is its worker."""
+    found: dict[int, list[tuple[float, str]]] = {}
+    for place in grok_sessions.stores(home):
+        folder = place.parent / 'session-leases'
+        try:
+            changed = folder.stat().st_mtime_ns
+        except OSError:
+            continue
+        kept = _leases.get(str(folder))
+        if kept is None or kept[0] != changed:
+            held: dict[int, list[tuple[float, str]]] = {}
+            for path in folder.glob('*.lock'):
+                try:
+                    lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+                    if len(lines) > 2 and lines[2].isdigit():
+                        held.setdefault(int(lines[2]), []).append((path.stat().st_mtime, str(place / path.stem)))
+                except OSError:
+                    continue
+            kept = _leases[str(folder)] = changed, held
+        for worker, opened in kept[1].items():
+            found.setdefault(worker, []).extend(opened)
+    return found
+
+
+def _grok_folder(session: dict, conversation: str | None, home: Path, until: float) -> str | None:
+    """The folder of the conversation a Grok session has open."""
+    if conversation:
+        folder = grok_sessions.folder_of(home, conversation)
+        return str(folder) if folder else None
+    above = {int(pid) for pid in (session.get('client_pids') or '').split(',') if pid}
+    opened = [lease for worker, leases in _workers(home).items() if worker in above for lease in leases
+              if session['started_at'] - MATCH <= lease[0] <= until]
+    return max(opened)[1] if opened else None
+
+
+def _hooked(sessions: list[dict], hooks: list[dict], until: Callable[[dict], float]) -> dict[str, str]:
+    """Each session's conversation by the hook record nearest its start in its folder, one to one."""
+    pairs = sorted((abs(t['recorded_at'] - s['started_at']), s['id'], t['conversation']) for s in sessions for t in hooks
+                   if t.get('client') == 'grok' and _folder(t.get('cwd')) == _folder(s.get('directory'))
+                   and abs(t['recorded_at'] - s['started_at']) <= MATCH and t['recorded_at'] <= until(s))
+    found: dict[str, str] = {}
+    for _, session_id, conversation in pairs:
+        if session_id not in found and conversation not in found.values():
+            found[session_id] = conversation
+    return found
+
+
+# ── OpenCode ──────────────────────────────────────────────────────────
+
+def _sources(place: Path, wanted: list[tuple[str, float]]) -> list[_OpenCode]:
+    """The databases in an OpenCode data folder, told which folders are of interest."""
+    looked = _listed.get(str(place))
+    if looked is None or time.monotonic() - looked[0] > _LOOK:
+        looked = _listed[str(place)] = time.monotonic(), opencode_sessions.databases(place)
+    sources = [_databases.get(str(database)) or _databases.setdefault(str(database), _OpenCode(database)) for database in looked[1]]
+    for source in sources:
+        for folder, since in wanted:
+            source.want(folder, since)
+    return sources
+
+
+def _served(server: dict, sources: Iterable[_OpenCode], until: float) -> list[tuple[dict, str, _OpenCode]]:
+    """The conversations used in a server's folder while it ran, with their
+    exports and databases, the last used first."""
+    folder = _linux(server.get('directory'))
+    found = [(session, path, source) for source in sources for session in source.sessions
+             if _folder(session['directory']) == folder and server['started_at'] <= used(session) <= until
+             and (path := source.path_of(session['id']))]
+    return sorted(found, key=lambda one: -used(one[0]))
+
+
+def _linux(directory: str | None) -> str:
+    """A session's folder as its client names it, to compare."""
+    from .agents_live import _home
+    return _folder(_home(directory)[1] or directory)
+
+
+# ── For Live and History ─────────────────────────────────────────────
+
+def find(sessions: list[dict], now: float, *, hooks: Iterable[dict] = (), runs: Callable[[], list[dict]] = list,
+         patience: float | None = None) -> Found:
+    """Each Grok and OpenCode session's export, brought up to date. What is
+    still being read after ``patience`` seconds (:data:`WAIT`) shows at the
+    next request.
+    ``runs``: the Dispatcher's unfinished ones, asked for when needed."""
+    from .agents_live import _client, _until
+    from .tasks.sessions import conversation_id
+    sessions = [s for s in sessions if _client(s.get('client')) in CLIENTS]
+    if not sessions:
+        return Found({}, [], False)
+    named = {s['id']: conversation_id(s.get('board_session')) for s in sessions}
+    by_run = {r.get('conversation'): r for r in runs()} if any(named.values()) else {}
+    recorded = {t['conversation']: t['path'] for t in agent_activity.transcripts([c for c in named.values() if c])}
+    with _lock:
+        _drop_old()
+        kept: dict[str, str] = {}
+        groks: dict[str, _Grok] = {}
+        servers: list[tuple[dict, str | None, list[_OpenCode]]] = []
+        unmatched = []
+        for session in sessions:
+            client, conversation = _client(session.get('client')), named[session['id']]
+            run = by_run.get(conversation) if conversation else None
+            if not session.get('connected') and session.get('transcript'):
+                kept[session['id']] = session['transcript']
+                continue
+            if conversation and run is None and recorded.get(conversation, '').endswith('.jsonl') and _exported(recorded[conversation]):
+                kept[session['id']] = recorded[conversation]  # a Dispatched run that ended
+                continue
+            place = _place(session, run, client)
+            if client == 'opencode':
+                servers.append((session, conversation, _sources(place, [(_linux(session.get('directory')), session['started_at'])])))
+                continue
+            folder = _grok_folder(session, conversation, place, _until(session))
+            if folder:
+                groks[session['id']] = _groks.get(folder) or _groks.setdefault(folder, _Grok(Path(folder)))
+            else:
+                unmatched.append((session, place))
+        for session_id, conversation in _hooked([s for s, _ in unmatched], list(hooks), _until).items():
+            place = next(place for session, place in unmatched if session['id'] == session_id)
+            if folder := grok_sessions.folder_of(place, conversation):
+                groks[session_id] = _groks.get(str(folder)) or _groks.setdefault(str(folder), _Grok(folder))
+        sources: list[_Source] = [*groks.values(), *{id(s): s for _, _, found in servers for s in found}.values()]
+        waiting = [future for source in sources if (future := source.refresh())]
+    reading = bool(waiting and wait(waiting, timeout=WAIT if patience is None else patience).not_done)
+    with _lock:
+        for session in sessions:
+            source = groks.get(session['id'])
+            if source and Path(source.path).is_file():
+                kept[session['id']], _shown[session['id']] = source.path, (source, source.session.folder.name)
+                if session.get('transcript') != source.path:
+                    agent_activity.set_transcript(session['id'], source.path)
+        return Found(kept, _opencode(servers, kept, now), reading)
+
+
+def _exported(path: str) -> bool:
+    return any(root in path.replace('\\', '/') for root in ('/grok_sessions/', '/opencode_sessions/')) and Path(path).is_file()
+
+
+def _opencode(servers: list[tuple[dict, str | None, list[_OpenCode]]], kept: dict[str, str], now: float) -> list[dict]:
+    """Each OpenCode server's conversation into ``kept``, those that are over
+    into History, and the others that are under way as sessions."""
+    from .agents_live import _until
+    further: list[dict] = []
+    taken: set[str] = set()
+    for server, conversation, sources in sorted(servers, key=lambda one: (not one[0].get('connected'), -one[0]['started_at'])):
+        served = [one for one in _served(server, sources, _until(server)) if one[0]['id'] not in taken]
+        taken.update(session['id'] for session, *_ in served)
+        if not served:
+            continue
+        before = _shown.get(server['id'], (None, ''))[1]
+        at_work = [one for one in served if opencode_sessions.running(one[0])]
+        main = next((one for one in at_work if one[0]['id'] == before), None) or (at_work or served)[0]
+        if server.get('connected') or conversation:
+            kept[server['id']], _shown[server['id']] = main[1], (main[2], main[0]['id'])
+        if conversation:  # a Dispatched run has the one
+            if server.get('transcript') != main[1]:
+                agent_activity.set_transcript(server['id'], main[1])
+            continue
+        for session, path, source in served:
+            name, last = session['id'], used(session)
+            if not server.get('connected') or not (opencode_sessions.running(session) or now - last < QUIET):
+                if _settled.get(name) != last:
+                    agent_activity.record_served(name, server, started_at=max(server['started_at'], (session['created'] or 0) / 1000),
+                                                 last_seen=last, transcript=path)
+                    _settled[name] = last
+            elif name != main[0]['id']:
+                own = f"{server['id']}~{name}"
+                kept[own], _shown[own] = path, (source, name)
+                further.append({**server, 'id': own, 'board_session': f'process:{own}', 'agent_name': None, 'calls': 0, 'errors': 0,
+                                'last_tool': None, 'started_at': (session['created'] or 0) / 1000, 'last_seen': last,
+                                'served_by': server['id']})
+    return further
+
+
+def name_of(session_id: str) -> str | None:
+    """The client's own id of the conversation a session of Live's shows now."""
+    return _shown.get(session_id, (None, None))[1]
+
+
+def shown(session_id: str) -> str | None:
+    """That conversation's export, brought up to date; None when Live has none."""
+    source, name = _shown.get(session_id, (None, ''))
+    if source is None:
+        return None
+    if future := source.refresh():
+        wait([future], timeout=WAIT)
+    path = source.path if isinstance(source, _Grok) else source.path_of(name)
+    return path if path and Path(path).is_file() else None
+
+
+def settle(now: float | None = None, patience: float = 5.0) -> None:
+    """Write the OpenCode conversations that are over to History, also those
+    nobody looked at Live for while they ran."""
+    from .tasks.sessions import conversation_id
+    servers = agent_activity.unsettled('opencode')
+    if not servers:
+        return
+    found = find(servers, time.time() if now is None else now, patience=patience)
+    for server in servers:
+        # A Dispatched run's server has its conversation, and History reads its totals.
+        if not (server['connected'] or found.reading or conversation_id(server.get('board_session'))):
+            agent_activity.save_totals(server['id'], model=None, transcript=None, tokens=None)

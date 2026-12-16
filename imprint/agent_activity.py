@@ -30,8 +30,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import config
-from .processes import alive, is_alive
+from . import config, session_env
+from .processes import alive, ancestors, is_alive
 from .redaction import redact
 from .sqlite_rows import fetch
 from .sqlite_wal import enable_wal
@@ -154,6 +154,12 @@ def _connect() -> sqlite3.Connection:
     for column in ("hosted_id", "hosted_run"):
         if column not in columns:
             conn.execute(f"ALTER TABLE agent_sessions ADD COLUMN {column} TEXT")
+    # ADR 0464: the processes above a Grok session's server, one of which its conversation's
+    # lease names; and, for a conversation an OpenCode server held, that server's session.
+    for column in ("client_pids", "served_by"):
+        if column not in columns:
+            conn.execute(f"ALTER TABLE agent_sessions ADD COLUMN {column} TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_sessions_served ON agent_sessions(served_by)")
     conn.commit()
     _conn = conn
     return conn
@@ -193,13 +199,15 @@ def start_session(directory: str | None, workspace: str | None) -> str:
     _session_id = uuid.uuid4().hex
     now = time.time()
     hosted_run = (os.environ.get('IMPRINT_HOSTED_SESSION') or '').strip() or None
+    # Asking costs a moment, and only Grok's leases name a process.
+    above = ','.join(map(str, ancestors())) if session_env.client_name(None) == 'grok' else None
     _write("DELETE FROM agent_sessions WHERE last_seen < ?", (now - RETENTION_DAYS * 86400,))
     _write("DELETE FROM agent_transcripts WHERE recorded_at < ?", (now - RETENTION_DAYS * 86400,))
     _write("DELETE FROM agent_messages WHERE sent_at < ?", (now - RETENTION_DAYS * 86400,))
     _write(
-        "INSERT INTO agent_sessions (id, pid, directory, workspace, started_at, last_seen, hosted_run) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (_session_id, os.getpid(), directory, workspace, now, now, hosted_run),
+        "INSERT INTO agent_sessions (id, pid, directory, workspace, started_at, last_seen, hosted_run, client_pids) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (_session_id, os.getpid(), directory, workspace, now, now, hosted_run, above),
     )
     return _session_id
 
@@ -455,6 +463,35 @@ def save_totals(session_id: str, *, model: str | None, transcript: str | None, t
             session_id))
 
 
+def set_transcript(session_id: str, transcript: str) -> None:
+    """Where a running session's conversation is, so that History finds it
+    once the session has ended (ADR 0464)."""
+    _write("UPDATE agent_sessions SET transcript = ? WHERE id = ?", (transcript, session_id))
+
+
+def record_served(session_id: str, server: dict, *, started_at: float, last_seen: float, transcript: str) -> None:
+    """A conversation that an OpenCode server's session held and that is over,
+    as a session of History's own (ADR 0464). One that was used again since is
+    counted anew."""
+    _write("INSERT INTO agent_sessions (id, pid, client, client_version, directory, workspace, started_at, last_seen, ended_at,"
+           " transcript, served_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen,"
+           " ended_at = excluded.ended_at, transcript = excluded.transcript, served_by = excluded.served_by, totals_at = NULL"
+           " WHERE excluded.last_seen > last_seen + 1",
+           (session_id, server["pid"], server["client"], server.get("client_version"), server.get("directory"), server.get("workspace"),
+            started_at, last_seen, last_seen, transcript, server["id"]))
+
+
+def unsettled(client: str) -> list[dict]:
+    """A client's sessions whose conversations may not all be in History yet."""
+    if not _db_path().exists():
+        return []
+    with connection() as conn:
+        live = _running(conn)
+        rows = fetch(conn, f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.client = ? AND s.served_by IS NULL"
+                           " AND s.totals_at IS NULL", (client,))
+    return [_session(row, live) for row in rows]
+
+
 def _project_directories(project: str) -> list[str]:
     """The recorded folders whose project, as the Board names it, is ``project``."""
     from .agents_live import _project
@@ -488,9 +525,10 @@ def _filters(client: str | None, query: str | None, project: str | None = None, 
     (no call, no agent name, under :data:`BRIEF_SECONDS`)."""
     sql, params = "", []
     if substantial:
-        # Hosted Cursor sessions are never brief empty MCP probes (ADR 0283).
+        # Hosted Cursor sessions (ADR 0283) and OpenCode's conversations (ADR 0464) are never brief empty MCP probes.
         sql += (" AND (EXISTS (SELECT 1 FROM agent_calls c WHERE c.session_id = s.id)"
-                " OR s.agent_name IS NOT NULL OR s.hosted_id IS NOT NULL OR s.last_seen - s.started_at >= ?)")
+                " OR s.agent_name IS NOT NULL OR s.hosted_id IS NOT NULL OR s.served_by IS NOT NULL"
+                " OR s.last_seen - s.started_at >= ?)")
         params.append(BRIEF_SECONDS)
     if project:
         folders = _project_directories(project)
@@ -534,6 +572,9 @@ def page_sessions(limit: int = 50, before: str | None = None, *, client: str | N
     limit = max(1, min(limit, 500))
     # MCP bridges of hosted Cursor sessions are not History rows of their own (ADR 0283).
     bridge = " AND (s.hosted_run IS NULL OR s.hosted_id IS NOT NULL)"
+    # Nor is an OpenCode server whose conversations have rows and that called nothing (ADR 0464).
+    bridge += (" AND (s.ended_at IS NULL OR NOT EXISTS (SELECT 1 FROM agent_sessions o WHERE o.served_by = s.id)"
+               " OR EXISTS (SELECT 1 FROM agent_calls c WHERE c.session_id = s.id))")
     with connection() as conn:
         alive_now = _running(conn)
         open_rows = conn.execute(

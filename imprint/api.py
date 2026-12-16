@@ -1633,7 +1633,9 @@ def api_agents(limit: int = 50, before: str | None = None, client: str | None = 
     a Dispatched run's outcome, its model and tokens, and its learned
     conversation (ADR 0233). ``substantial`` leaves out brief sessions that
     called nothing."""
-    from . import agent_activity, agents_live
+    from . import agent_activity, agents_live, live_stores
+    if before is None:
+        live_stores.settle()  # OpenCode conversations that ended while nobody looked at Live
     try:
         page = agent_activity.page_sessions(limit, before, client=client, query=q, project=project, agent=agent,
                                             substantial=substantial)

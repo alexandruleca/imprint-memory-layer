@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -27,6 +28,7 @@ from . import queue_lock
 FORMAT = 2                 # what a file holds; one of another format is written anew
 WAIT = 30.0                # seconds an export waits for another process's
 _KEY = re.compile(rb'^\{"key": "([^"]+)"')
+_threads = threading.Lock()    # this process's threads write one at a time; the files' lock is between processes
 _known: dict[str, tuple[int, set[str]]] = {}   # file → its size after this process's last look, and its keys
 
 Event = tuple[str, dict]   # a record's key, and the record
@@ -126,7 +128,7 @@ def update(path: Path, header: dict, events: Iterable[Event], *, whole: bool, an
     not say what is finished. False when another process is writing and the
     caller does not wait."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with _locked(path.parent, wait) as held:
+    with _threads, _locked(path.parent, wait) as held:
         if not held:
             return False
         keys = None if anew else _keys(path)

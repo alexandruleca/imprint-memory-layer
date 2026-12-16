@@ -44,6 +44,13 @@ class SessionLogTests(unittest.TestCase):
         session_log.update(self.path, HEADER, [event('b', 'second'), event('c', 'third')], whole=False)
         self.assertEqual(self.texts(), ['first', 'second', 'third'])
 
+    def test_threads_of_one_process_take_turns_even_when_they_do_not_wait_for_others(self):
+        from concurrent.futures import ThreadPoolExecutor
+        texts = [event(f'k{n}', 'x' * 1000) for n in range(300)]
+        with ThreadPoolExecutor(8) as pool:
+            done = list(pool.map(lambda n: session_log.update(self.path.with_name(f'{n}.jsonl'), HEADER, texts, whole=True, wait=False), range(40)))
+        self.assertEqual(done, [True] * 40)
+
     def test_a_line_a_crash_left_unfinished_is_written_again(self):
         session_log.update(self.path, HEADER, [event('a', 'first')], whole=True)
         with open(self.path, 'ab') as file:

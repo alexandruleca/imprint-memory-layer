@@ -16,7 +16,9 @@ running totals in ``token_count`` events, with the model's context window
 and its rate-limit use. Cursor writes a step, its text and tool calls, only
 once the step's tools have run, and records no time, result, model or usage
 (ADR 0262): its records are timed by when they were read, its tool calls
-are finished when read, and it has no tokens.
+are finished when read, and it has no tokens. Grok's and OpenCode's
+conversations come from their databases, exported to files of one format
+(``session_log``, ADR 0464), with times, results, model and tokens.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from pathlib import Path
 
 from .redaction import redact
 
+EXPORTED = ('grok', 'opencode')   # clients whose conversations are read from an export of their database
 ACTIONS = 3                    # finished tool calls a card shows
 DETAIL_CHARS = 80              # a command or file as a card shows it
 INITIAL_BYTES = 32 * 1024 * 1024  # a first read of a larger file starts this far from its end
@@ -56,19 +59,23 @@ _SEARCH_TOOLS = {'search', 'recall', 'get_memory', 'neighbors', 'file_chunks', '
 _BOARD_TOOLS = {'tasks', 'task_edit'}
 _SAVE_TOOLS = {'store', 'ingest_url', 'ingest_content', 'kg_edit', 'skill_edit', 'delete', 'purge_sources'}
 # Claude Code's own tools that are neither code nor shell, by what they do.
-_NAMED_TOOLS = {'TodoWrite': 'Planning', 'SendMessage': 'Messaging a session', 'ToolSearch': 'Loading tools', 'GetDynamicTools': 'Loading tools',
-                'Skill': 'Loading a skill', 'ScheduleWakeup': 'Scheduling', 'Monitor': 'Watching a command'}
+_NAMED_TOOLS = {'TodoWrite': 'Planning', 'todowrite': 'Planning', 'SendMessage': 'Messaging a session', 'SendToAgent': 'Messaging an agent',
+                'ToolSearch': 'Loading tools', 'GetDynamicTools': 'Loading tools', 'GetMcpTools': 'Loading tools',
+                'Skill': 'Loading a skill', 'skill': 'Loading a skill', 'ScheduleWakeup': 'Scheduling',
+                'Monitor': 'Watching a command', 'Await': 'Watching a command'}
 # Cursor's names are Shell, Read and Grep (seen in its transcripts, ADR 0262),
-# and StrReplace, Delete and EditNotebook, which its hooks document.
-_EDIT_TOOLS = {'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'StrReplace', 'Delete', 'EditNotebook'}
-_READ_TOOLS = {'Read', 'Grep', 'Glob', 'LS', 'NotebookRead'}
-_WEB_TOOLS = {'WebFetch', 'WebSearch', 'web_search', 'web_fetch'}
-_DELEGATE_TOOLS = {'Task', 'Agent'}
-_ASK_TOOLS = {'AskUserQuestion', 'ExitPlanMode', 'request_user_input'}
-_SHELL_TOOLS = {'Bash', 'shell', 'Shell', 'exec_command', 'local_shell_call', 'container.exec', 'unified_exec'}
+# and StrReplace, Delete and EditNotebook, which its hooks document. Grok has
+# the same; OpenCode's are in lower case (both seen in their databases, ADR 0464).
+_EDIT_TOOLS = {'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'StrReplace', 'Delete', 'EditNotebook', 'edit', 'write', 'patch'}
+_READ_TOOLS = {'Read', 'ReadFile', 'Grep', 'Glob', 'LS', 'NotebookRead', 'read', 'grep', 'glob', 'list'}
+_WEB_TOOLS = {'WebFetch', 'WebSearch', 'web_search', 'web_fetch', 'webfetch', 'websearch'}
+_DELEGATE_TOOLS = {'Task', 'Agent', 'task', 'subagent'}
+_ASK_TOOLS = {'AskUserQuestion', 'ExitPlanMode', 'request_user_input', 'AskQuestion', 'question'}
+_SHELL_TOOLS = {'Bash', 'bash', 'shell', 'Shell', 'exec_command', 'local_shell_call', 'container.exec', 'unified_exec'}
 # Tools a client usually asks the person to approve: a call to one without a
 # result for a while may be waiting in its terminal (ADR 0246).
-APPROVAL_TOOLS = _SHELL_TOOLS | {'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'WebFetch', 'web_fetch'}
+APPROVAL_TOOLS = _SHELL_TOOLS | {'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'StrReplace', 'Delete', 'EditNotebook',
+                                 'WebFetch', 'web_fetch'}
 QUESTION_CHARS = 300           # a question as Live and Needs you quote it
 OPTIONS = 6                    # a choice question's options shown
 
@@ -116,14 +123,14 @@ def classify(tool: str, payload) -> dict:
             return {'kind': 'imprint', 'label': 'Saving to Istaryo Imprint', 'detail': name}
         return {'kind': 'imprint', 'label': 'Using Istaryo', 'detail': name}
     if tool in _EDIT_TOOLS or (isinstance(payload, str) and '*** Begin Patch' in payload):
-        path = data.get('file_path') or data.get('notebook_path') or data.get('path') or ''
+        path = data.get('file_path') or data.get('notebook_path') or data.get('path') or data.get('filePath') or ''
         if not path and isinstance(payload, str):
             found = _PATCH_FILE.search(payload)
             path = found.group(1) if found else ''
         name = Path(str(path).replace('\\', '/')).name if path else ''
         return {'kind': 'editing', 'label': f'Editing {_short(name, 48)}' if name else 'Editing', 'detail': _short(path)}
     if tool in _READ_TOOLS:
-        target = data.get('file_path') or data.get('pattern') or data.get('path') or ''
+        target = data.get('file_path') or data.get('pattern') or data.get('path') or data.get('filePath') or ''
         return {'kind': 'reading', 'label': 'Reading code', 'detail': _short(target)}
     if tool in _WEB_TOOLS:
         return {'kind': 'web', 'label': 'Searching the web', 'detail': _short(data.get('url') or data.get('query') or '')}
@@ -189,10 +196,26 @@ def _cursor_tool(block: dict) -> tuple[str, object]:
     ``toolName`` and ``arguments`` (seen in a real run, ADR 0262), which reads
     as ``mcp__<namespace>__<toolName>``."""
     name, payload = str(block.get('name') or ''), block.get('input')
-    if name == 'CallDynamicTool' and isinstance(payload, dict) and payload.get('toolName'):
-        server = re.sub(r'\W', '_', str(payload.get('namespace') or 'mcp'))
+    if name in ('CallDynamicTool', 'CallMcpTool') and isinstance(payload, dict) and payload.get('toolName'):
+        server = re.sub(r'\W', '_', str(payload.get('namespace') or payload.get('server') or 'mcp'))
         return f"mcp__{server}__{re.sub(r'[^\w-]', '_', str(payload['toolName']))}", payload.get('arguments')
     return name, payload
+
+
+def exported_tool(client: str, block: dict) -> tuple[str, object]:
+    """The same for a Grok or OpenCode call. Grok's are named as Cursor's;
+    OpenCode puts the server's name before an MCP tool's, as
+    ``imprint_search``, where only Imprint's own can be told apart."""
+    name, payload = _cursor_tool(block)
+    if client == 'opencode' and name.startswith('imprint_'):
+        name = f"mcp__imprint__{name.removeprefix('imprint_')}"
+    return name, payload
+
+
+def exported_at(record: dict) -> float | None:
+    """When a record of an export was written, which says it in ms."""
+    at = record.get('at') or record.get('timestamp')
+    return at / 1000 if isinstance(at, (int, float)) and not isinstance(at, bool) and at > 0 else None
 
 
 def _day(at: float | None) -> str:
@@ -207,7 +230,8 @@ def asked(tool: str, payload) -> dict:
     """What an asking tool asks the person (ADR 0246): ``{question,
     options}``, redacted and shortened. Claude Code's AskUserQuestion takes
     ``questions``, each with ``options`` labelled; ExitPlanMode asks to
-    approve a plan; Codex's request_user_input names a prompt."""
+    approve a plan; Codex's request_user_input names a prompt. Grok's
+    AskQuestion calls a question's words its ``prompt``."""
     if isinstance(payload, str):
         try:
             payload = json.loads(payload)
@@ -218,7 +242,7 @@ def asked(tool: str, payload) -> dict:
     questions = payload.get('questions')
     if isinstance(questions, list) and questions and isinstance(questions[0], dict):
         first = questions[0]
-        question = first.get('question') or first.get('header')
+        question = first.get('question') or first.get('prompt') or first.get('header')
         options = [o.get('label') if isinstance(o, dict) else str(o) for o in first.get('options') or []]
         if len(questions) > 1 and question:
             question = f'{question} (and {len(questions) - 1} more)'
@@ -258,8 +282,8 @@ class State:
         self.rate_limit: dict | None = None
         self.context = 0
         self.usage: dict[str, tuple[int, int, int, int, int, str]] = {}  # Claude Code: message id → usage, day
-        self.totals = {'new_input': 0, 'cached_input': 0, 'output': 0, 'thinking': 0}  # Codex: running totals
-        self.days: dict[str, dict[str, int]] = {}  # Codex: tokens per local day
+        self.totals = {'new_input': 0, 'cached_input': 0, 'output': 0, 'thinking': 0}  # Codex, exported: running totals
+        self.days: dict[str, dict[str, int]] = {}  # Codex, exported: tokens per local day
         self.pending: dict[str, dict] = {}  # tool calls without a result, by call id
         self.done: deque[dict] = deque(maxlen=ACTIONS)
         self.turn_running = False
@@ -331,12 +355,8 @@ class State:
             last = info.get('last_token_usage') if isinstance(info.get('last_token_usage'), dict) else {}
             if total:
                 cached, given = _int(total.get('cached_input_tokens')), _int(total.get('input_tokens'))
-                now = {'new_input': max(0, given - cached), 'cached_input': cached,
-                       'output': _int(total.get('output_tokens')), 'thinking': _int(total.get('reasoning_output_tokens'))}
-                day = self.days.setdefault(_day(at), {'new_input': 0, 'cached_input': 0, 'output': 0})
-                for key in day:
-                    day[key] += max(0, now[key] - self.totals[key])
-                self.totals = now
+                self._total({'new_input': max(0, given - cached), 'cached_input': cached,
+                             'output': _int(total.get('output_tokens')), 'thinking': _int(total.get('reasoning_output_tokens'))}, at)
             self.context = _int(last.get('input_tokens')) or self.context
             self.window = _int(info.get('model_context_window')) or self.window
             limits = payload.get('rate_limits') if isinstance(payload.get('rate_limits'), dict) else {}
@@ -394,7 +414,46 @@ class State:
             if not self.turn_running:
                 self._turn(True, at)
 
+    # ── Grok and OpenCode ────────────────────────────────────────────────
+
+    def _exported(self, record: dict, at: float | None) -> None:
+        """A record of an export (``grok_sessions``, ``opencode_sessions``): a
+        message's block, a turn's start or end, or the tokens so far."""
+        kind = str(record.get('type') or '').rpartition('.')[2]
+        if kind == 'turn':
+            self.pending.clear()
+            if record.get('status') == 'started':
+                self.last_text = None
+            self._turn(record.get('status') == 'started', at)
+        elif kind == 'usage':
+            self.model = record.get('model') or self.model
+            self.context = _int(record.get('context')) or self.context
+            self.window = _int(record.get('window')) or self.window
+            if isinstance(record.get('tokens'), dict):
+                self._total({key: _int(record['tokens'].get(key)) for key in self.totals}, at)
+        elif kind == 'message':
+            for block in record.get('content') or []:
+                said = str(block.get('text') or '').strip() if block.get('type') == 'text' else ''
+                if said and record.get('role') == 'user':
+                    if not self.turn_running:
+                        self.pending.clear()
+                    self.last_text = None
+                    self._turn(True, at)
+                elif said and record.get('role') == 'assistant':
+                    self.last_text = said
+                elif block.get('type') == 'tool_use' and block.get('id'):
+                    self._call(block['id'], *exported_tool(self.client, block), at)
+                elif block.get('type') == 'tool_result':
+                    self._finish(block.get('tool_use_id'), at)
+
     # ── Shared ───────────────────────────────────────────────────────────
+
+    def _total(self, now: dict[str, int], at: float | None) -> None:
+        """Running totals; what they grew by was used on that day."""
+        day = self.days.setdefault(_day(at), {'new_input': 0, 'cached_input': 0, 'output': 0})
+        for key in day:
+            day[key] += max(0, now[key] - self.totals[key])
+        self.totals = now
 
     def _call(self, call_id: str, tool: str, payload, at: float | None) -> None:
         """A tool call in flight: its activity, its tool, and what an asking tool asks."""
@@ -417,7 +476,7 @@ class State:
         no time of its own."""
         if not isinstance(record, dict):
             return
-        at = _timestamp(record)
+        at = exported_at(record) if self.client in EXPORTED else _timestamp(record)
         if at is None and self.client == 'cursor':
             at = read_at
         if at is not None:
@@ -426,12 +485,17 @@ class State:
             self._codex(record, at)
         elif self.client == 'cursor':
             self._cursor(record, at)
+        elif self.client in EXPORTED:
+            self._exported(record, at)
         else:
             self._claude(record, at)
 
-    def tokens(self) -> dict:
-        """Context in use, the model's window where known, and this session's tokens."""
-        if self.client == 'codex':
+    def tokens(self) -> dict | None:
+        """Context in use, the model's window where known, and this session's
+        tokens; None for an exported one that says nothing of them."""
+        if self.client in EXPORTED and not self.context and not any(self.totals.values()):
+            return None
+        if self.client in ('codex', *EXPORTED):
             totals = dict(self.totals)
         else:
             totals = {'new_input': sum(u[0] + u[1] for u in self.usage.values()),
@@ -445,7 +509,7 @@ class State:
 
     def day_tokens(self, day: str) -> dict[str, int]:
         """Tokens of one local day, for the header's totals."""
-        if self.client == 'codex':
+        if self.client in ('codex', *EXPORTED):
             return dict(self.days.get(day, {'new_input': 0, 'cached_input': 0, 'output': 0}))
         found = [u for u in self.usage.values() if u[5] == day]
         return {'new_input': sum(u[0] + u[1] for u in found), 'cached_input': sum(u[2] for u in found),

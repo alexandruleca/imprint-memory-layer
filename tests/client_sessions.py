@@ -73,18 +73,21 @@ class OpenCodeStore:
                 conn.execute(statement)
             conn.commit()
 
-    def show(self, state=-1, *, session=None, cwd=None, shift=0):
+    def show(self, state=-1, *, session=None, cwd=None, shift=0, turn=0):
         """Bring a session to a state, with those before it; ``shift`` moves
-        its times, in ms."""
+        its times, in ms, and another ``turn`` adds the same messages anew."""
         states = self.recording['states']
         name = session or self.session
+        tail = f"{name[-4:] if name != self.session else ''}{turn or ''}"
         with closing(sqlite3.connect(self.database)) as conn:
             for rows in states[:state % len(states) + 1]:
                 for table, row in rows:
                     row = json.loads(json.dumps(row).replace(self.session, name)) if name != self.session else dict(row)
-                    if name != self.session and table != 'session_v2':
+                    if tail and table != 'session_v2':
                         column = 'id' if table == 'session_message' else 'message_id'
-                        row[column] = f'{row[column]}{name[-4:]}'
+                        row[column] += tail
+                        if 'seq' in row:
+                            row['seq'] += 100 * turn
                     if cwd and table == 'session_v2':
                         row['directory'] = str(cwd)
                     for column, value in row.items():

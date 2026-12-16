@@ -15,6 +15,7 @@ Transcripts are found by the path the client's SessionStart or Stop hook
 recorded, else by Claude Code's layout (folder and conversation id), else,
 for Codex, by matching the folder and start time to a rollout, and for
 Cursor to a transcript in its folder's ``agent-transcripts`` (ADR 0262).
+Grok's and OpenCode's come from their databases (``live_stores``, ADR 0464).
 A finished session matches only evidence from its own lifespan. They are
 read only when Live is asked for, and only the bytes added since the last
 read.
@@ -28,7 +29,7 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
-from . import agent_activity, live_transcripts
+from . import agent_activity, live_stores, live_transcripts
 
 WAITING_MINUTES = 15      # after a turn ends, the agent waits for you this long, then counts as idle
 RECENT_CALL = 60.0        # an Imprint call this recent is what a session without a transcript is doing
@@ -97,8 +98,8 @@ def _claude_path(directory: str | None, conversation: str) -> str | None:
 
 
 def _reader(client: str) -> str:
-    """How a client's transcript is read: ``codex``, ``cursor`` or ``claude``."""
-    return client if client in ('codex', 'cursor') else 'claude'
+    """How a client's transcript is read: its own name, or ``claude``."""
+    return client if client in ('codex', 'cursor', *live_stores.CLIENTS) else 'claude'
 
 
 def _cursor_path(directory: str | None, conversation: str) -> str | None:
@@ -210,14 +211,15 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
     again after :data:`RESCAN`. Cursor sessions are matched apart and again
     on every call (:func:`_match_cursor`): ``known`` are the other Cursor
     sessions around them, which keep their own evidence though they are not
-    matched here. ``taken``: transcripts other sessions hold. With discovery
+    matched here. Grok's and OpenCode's are ``live_stores``' to find.
+    ``taken``: transcripts other sessions hold. With discovery
     off, use known paths and hook records without searching transcript
     directories (Needs you)."""
     from .tasks.sessions import conversation_id
     found: dict[str, str] = {}
     taken = set(taken)
     cursor = [s for s in sessions if _client(s.get('client')) == 'cursor']
-    others = [s for s in sessions if _client(s.get('client')) != 'cursor']
+    others = [s for s in sessions if _client(s.get('client')) not in ('cursor', *live_stores.CLIENTS)]
     for session in others:
         conversation = conversation_id(session.get('board_session'))
         path = _found.get(session['id'])
@@ -357,14 +359,17 @@ def _match_cursor(sessions: list[dict], known: list[dict], hooks: list[dict], fo
 
 def transcript_for(session_id: str) -> tuple[str, str] | None:
     """The transcript of a running session on this device and how to read it
-    (``claude``, ``codex`` or ``cursor``), for its conversation panel (ADRs
-    0244, 0276); None while none is found."""
-    if session_id not in _found:
+    (:func:`_reader`), for its conversation panel (ADRs 0244, 0276); None
+    while none is found."""
+    stored = live_stores.shown(session_id)
+    if not stored and session_id not in _found:
         live()  # finds and keeps every running session's transcript
-    path = _found.get(session_id)
+        stored = live_stores.shown(session_id)
+    path = stored or _found.get(session_id)
     if not path:
         return None
-    session = next((s for s in agent_activity.connected_sessions() if s['id'] == session_id), None)
+    server = session_id.partition('~')[0]  # an OpenCode server's further conversation (live_stores)
+    session = next((s for s in agent_activity.connected_sessions() if s['id'] == server), None)
     if session is None:
         return None
     return path, _reader(_client(session.get('client')))
@@ -396,7 +401,10 @@ def conversation(session_id: str, *, after: int | None = None, before: int | Non
     if shown:
         agent_messages.mark_seen(shown)
         sent = agent_messages.messages(board_session)
-    return {**part, 'client': client, 'messages': sent, 'transcript': True, **audit}
+    # A panel starts over when this changes: Grok's /new and OpenCode's server go on with another conversation.
+    name = live_stores.name_of(session_id)
+    which = {'conversation': name} if name else {}
+    return {**part, **which, 'client': client, 'messages': sent, 'transcript': True, **audit}
 
 
 # ── What a session is doing ───────────────────────────────────────────
@@ -481,7 +489,8 @@ def activity(state: live_transcripts.State | None, session: dict, now: float) ->
             since = current.get('at') or state.last_at or now
             if current['kind'] == 'asking':
                 return _needs_answer(current, since, 'choice', current.get('question') or 'It asks you to choose.')
-            if current.get('tool') in live_transcripts.APPROVAL_TOOLS and now - since > LONG_TOOL:
+            # OpenCode runs commands and edits without asking unless the person set it otherwise.
+            if current.get('tool') in live_transcripts.APPROVAL_TOOLS and now - since > LONG_TOOL and state.client != 'opencode':
                 said = f"{current['label']}: {current['detail']}" if current.get('detail') else current['label']
                 return _needs_answer(current, since, 'permission', said)
             return 'working', {**current, 'since': since, 'long': now - since > LONG_TOOL}
@@ -648,9 +657,13 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
     calls = {} if answers_only else _calls([s['id'] for s in sessions])
     waiting_prompts = prompts()
     matched: set[str] = set()
+    hooks = agent_activity.transcripts(since=matching_since)
+    paths = _paths(sessions, ended, hooks, now, discover=not answers_only)
+    stored = live_stores.find(sessions, now, hooks=hooks, runs=_runs)
+    paths.update(stored.paths)
+    sessions += stored.further
     for session in sessions:
         session['last_call_at'] = calls.get(session['id'])
-    paths = _paths(sessions, ended, agent_activity.transcripts(since=matching_since), now, discover=not answers_only)
     workspaces = {s['workspace'] for s in sessions if s.get('workspace')} | {_active_workspace()}
     boards = {} if answers_only else _boards(workspaces)
     held = {t['holder'].get('session'): t for tasks_ in boards.values() for t in tasks_}
@@ -658,7 +671,7 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
     from . import agent_messages
     sent = {} if answers_only else agent_messages.recent([s['board_session'] for s in sessions])
     today = time.strftime('%Y-%m-%d', time.localtime(now))
-    agents, day_tokens = [], {}
+    agents, day_tokens, counted = [], {}, set()
     for session in sessions:
         client = _client(session.get('client'))
         path = paths.get(session['id'])
@@ -670,7 +683,8 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
                     or (client == 'cursor' and p.get('client') == 'cursor' and path and _stem(path) == p.get('session')))]
         matched.update(p['id'] for p in own)
         state = live_transcripts.read(path, _reader(client)) if path and not (answers_only and own) else None
-        if state is not None and tokens and client not in TOKENLESS:
+        if state is not None and tokens and client not in TOKENLESS and path not in counted:
+            counted.add(path)  # an OpenCode conversation used again is in History and here
             totals = day_tokens.setdefault(client, {'new_input': 0, 'cached_input': 0, 'output': 0})
             for key, value in state.day_tokens(today).items():
                 totals[key] += value
@@ -692,6 +706,8 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
             'question': doing.get('question') if status == 'needs_answer' else None,
             'since': doing.get('since') if status == 'needs_answer' else None,
             'prompts': [_prompt_view(p) for p in own],
+            # One of several conversations an OpenCode server holds: a message would reach the server's, not this one.
+            **({'served_by': session['served_by']} if session.get('served_by') else {}),
         }
         if answers_only:
             agents.append(agent)
@@ -949,7 +965,7 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
         hooks = agent_activity.transcripts(since=matching_since)
         for session in active:
             _looked.pop(session['id'], None)
-        running = _paths(active, ended, hooks, now)
+        running = {**_paths(active, ended, hooks, now), **live_stores.find(active, now, hooks=hooks, runs=_runs).paths}
         # Cursor's running sessions participate in the next pass as known owners.
         taken = {running[s['id']] for s in active if s['id'] in running and _client(s.get('client')) != 'cursor'}
         reserved = set(running.values())
@@ -960,11 +976,13 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
             _looked.pop(session['id'], None)  # its totals are saved once: look for its transcript now
             if _client(session.get('client')) != 'cursor' and not conversations[session['id']]:
                 _found.pop(session['id'], None)  # recheck inferred evidence against its end and the active reservations
-        paths = _resolve(pending, recorded, hooks, now, known=known, taken=taken)
+        paths = {**_resolve(pending, recorded, hooks, now, known=known, taken=taken),
+                 **live_stores.find(pending, now, hooks=hooks, patience=5.0).paths}
         for session in pending:
             path = paths.get(session['id'])
             client = _client(session.get('client'))
-            state = live_transcripts.summarize(path, _reader(client)) if path and path not in reserved else None
+            # An OpenCode conversation that is over may still be the one its server shows (live_stores).
+            state = live_transcripts.summarize(path, _reader(client)) if path and (path not in reserved or session.get('served_by')) else None
             figures = state.tokens() if state and client not in TOKENLESS else None
             agent_activity.save_totals(session['id'], model=state.model if state else None, transcript=path if state else None,
                                        tokens=figures)
