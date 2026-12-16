@@ -120,7 +120,7 @@ def codex_session(record):
     return None
 
 
-def message(record):
+def message(record, *, legacy=False):
     """``(role, text)`` for a user or assistant message record, else None.
 
     Only text blocks count: tool calls, tool output and reasoning are not
@@ -130,6 +130,10 @@ def message(record):
     typed = None
     if _claude_injected(record):
         return None
+    # Older summarizer exports include bare Codex events and unwrapped
+    # Cursor text. Keep learning's stricter source attribution unchanged.
+    if legacy and record.get('type') in ('user_message', 'agent_message') and isinstance(record.get('message'), str):
+        return ('user' if record['type'] == 'user_message' else 'assistant'), record['message']
     if record.get('type') in ('opencode.message', 'grok.message'):  # exported (opencode_sessions, grok_sessions)
         role, content = record.get('role'), record.get('content')
     elif record.get('type') == 'response_item':  # Codex
@@ -164,6 +168,8 @@ def message(record):
                             and isinstance(block.get('text'), str))
     else:
         return None
+    if legacy and typed is _cursor_query and '<' not in text:
+        return role, text
     if typed and role == 'user':
         text = typed(text)
     return role, text
