@@ -509,7 +509,7 @@ def _who(person: dict) -> str:
     if person.get('kind') == 'user':
         return 'the user'
     if person.get('kind') == 'system':
-        return 'Istaryo'
+        return person.get('name') or 'Istaryo'  # Mend signs what it decides (ADR 0488)
     name = person.get('name') or 'an agent'
     client = person.get('client')
     return f'{name} ({client})' if client else name
@@ -659,8 +659,11 @@ def detail(state: dict, *, guide: bool = False, workspace: str | None = None) ->
         lines.append(f"Blocked: {indented(state['blocked']['reason'])} ({_who(state['blocked']['by'])})")
     assumed = tasks.assumption(state)
     if assumed and not asked:
-        lines.append(f"Assumption: nobody answered \"{one_line(assumed['text'])}\" in time, so Istaryo assumed "
-                     f"\"{one_line(assumed['answer']['text'])}\" (the recommendation); the person may still answer")
+        held = assumed['answer']
+        lines.append(f"Assumption: Mend settled \"{one_line(assumed['text'])}\" with \"{one_line(held['text'])}\" "
+                     f"({one_line(held['why'])}); the person may still answer" if 'why' in held else
+                     f"Assumption: nobody answered \"{one_line(assumed['text'])}\" in time, so Istaryo assumed "
+                     f"\"{one_line(held['text'])}\" (the recommendation); the person may still answer")
     if state.get('generation'):
         lines.append(generation_text(state['generation']))
     holder = state.get('holder')
@@ -734,7 +737,9 @@ def list_text(states: list[dict]) -> str:
 def history_text(events: list[dict]) -> str:
     lines = []
     for event in events:
-        who = ('the user' if event['actor'] == 'user' else 'Istaryo' if event['actor'] == 'system'
+        who = ('the user' if event['actor'] == 'user'
+               else 'Mend' if event['actor'] == 'system' and event['data'].get('by') == 'mend'
+               else 'Istaryo' if event['actor'] == 'system'
                else (event.get('agent') or event.get('client') or 'an agent'))
         data = {k: v for k, v in event['data'].items() if k != 'id'}
         lines.append(f"{_when(event['recorded_at'])} {event['kind']} by {who}" + (f': {data}' if data else ''))

@@ -198,6 +198,10 @@ def _parser() -> argparse.ArgumentParser:
                               help='Keep to this device: take only Tasks made on it, and have paired devices leave '
                                    'those alone (ADR 0272)')
     keep.add_argument('state', choices=('on', 'off'))
+    decides = actions.add_parser('mend-decides', parents=[common],
+                                 help='Let Mend decide for you what does not need you, beside the Mend role, or stop '
+                                      'it (ADR 0488)')
+    decides.add_argument('state', choices=('on', 'off'))
     feature = actions.add_parser('feature', parents=[common],
                                  help="Let every device's Dispatcher work a Feature's Tasks, or stop it (ADR 0258)")
     feature.add_argument('task', help='The Feature, e.g. T-gx3ck')
@@ -256,6 +260,8 @@ def _dispatch_status_text(status: dict) -> str:
         lines.append(f'Dispatched claims on hold: {hold}')
     for pause in status.get('paused') or []:
         lines.append(pause['message'] if isinstance(pause, dict) else str(pause))
+    if 'mend' in roles and status.get('mend_decides'):
+        lines.append('Mend decides for you what does not need you')
     if status.get('keep'):
         lines.append('Keeps to this device: takes only Tasks made here, and paired devices leave those alone')
     if status.get('board_off'):
@@ -343,10 +349,11 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
     from .dispatch import dispatched, guards, loop, status as dispatch_status
     from .workspace_policy import workspace_name
     action, name = args.dispatch_command, workspace_name(workspace)
-    if action in ('on', 'run', 'client', 'keep') or (action in ('refine', 'feature') and args.state == 'on'):
+    if action in ('on', 'run', 'client', 'keep', 'mend-decides') or (action in ('refine', 'feature') and args.state == 'on'):
         _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on',
                                    'client': f'client {getattr(args, "role", "")}',
-                                   'keep': f'keep {getattr(args, "state", "")}'}.get(action, action))
+                                   'keep': f'keep {getattr(args, "state", "")}',
+                                   'mend-decides': f'mend-decides {getattr(args, "state", "")}'}.get(action, action))
     if action == 'repoint-base':
         if os.environ.get('IMPRINT_DISPATCH_RUN'):
             raise PermissionError('Only the person can re-point a Task base')
@@ -411,6 +418,13 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
                f"This device keeps to itself in {name}: {args.state}. "
                + ('It takes only Tasks made on it, and paired devices leave those alone.' if args.state == 'on'
                   else 'It takes any Task, and paired devices may take its Tasks.'))
+        return
+    if action == 'mend-decides':
+        on = dispatch_status.set_mend_decides(name, args.state == 'on')
+        idle = ('' if not on or 'mend' in dispatch_status.store.roles(name) else
+                ' The Mend role is off here, so it decides nothing until you switch that on too.')
+        _print({'workspace': name, 'mend_decides': on}, as_json,
+               f"Mend decides for you in {name} on this device: {args.state}.{idle}")
         return
     if action == 'refine':
         dispatch_status.switch_refining(name, args.state == 'on')

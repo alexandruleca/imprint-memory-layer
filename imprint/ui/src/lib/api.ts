@@ -1668,6 +1668,8 @@ export type TaskQuestion = {
   id: string; text: string; options: string[]; recommendation: number | null;
   category: "decision" | "security" | "data-loss" | "spending" | "access";
   assumed: string | null; assumed_at: number | null; until: number | null;
+  /** Why Mend chose `assumed` (ADR 0488); null for a recommendation taken after the wait. An older API omits it. */
+  why?: string | null;
 };
 export type NeedsYouRow = {
   kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "blocker_cycle" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom" | "digest" | "workspace";
@@ -1841,6 +1843,8 @@ export type DispatchStatus = {
   /** Other paired devices whose Dispatcher is on for this workspace, with the roles each announced. */
   board_off?: string[];
   devices: { device: string; name: string; on: boolean; roles?: string[]; at: number; keep?: boolean }[];
+  /** Whether Mend may decide for the person here, the switch beside Mend (ADR 0488); an older API omits it. */
+  mend_decides?: boolean;
   /** Whether this device keeps to itself (ADR 0272); an older API omits it. */
   keep?: boolean;
   /** Paired devices, by id, that keep to themselves. */
@@ -1870,13 +1874,13 @@ export function refreshDispatch() {
 }
 /** What a switch answers: the switch's own state, not the whole status (ADR 0337). An older API
  * answers with the whole status, which holds these too. */
-export type DispatchSwitch = Pick<DispatchStatus, "workspace" | "on" | "roles" | "refine" | "role_clients" | "keep" | "keeping" | "stopgaps">;
+export type DispatchSwitch = Pick<DispatchStatus, "workspace" | "on" | "roles" | "refine" | "role_clients" | "mend_decides" | "keep" | "keeping" | "stopgaps">;
 /** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), pin role
  * clients, keep-to-device, or the older on/refine switches; the person's choice only. With `roles`,
  * an `until_*` condition marks the roles it switches as a temporary stopgap (ADR 0331). */
 export function setDispatch(change: {
   roles?: DispatchRole[]; role_clients?: Partial<Record<DispatchClientRole, string>>;
-  on?: boolean; refine?: boolean; keep?: boolean;
+  on?: boolean; refine?: boolean; keep?: boolean; mend_decides?: boolean;
   until_tasks?: string; until_commits?: string; until_date?: string;
 }) {
   return fetchAPI<DispatchSwitch>("/api/tasks/dispatch", { method: "PUT", body: JSON.stringify(change) });

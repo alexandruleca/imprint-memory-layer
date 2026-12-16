@@ -214,8 +214,9 @@ async def dispatch_switch(request: Request):
     """Switch this device's Dispatcher for the active workspace; the person's
     choice, made on the Board (agents have no tool for it). ``roles`` sets
     exactly the roles on (ADR 0237); ``role_clients`` pins a client per
-    session-starting role; ``on`` and ``refine`` are the older switches,
-    kept as shortcuts. With ``roles``, ``until_tasks``, ``until_commits`` or
+    session-starting role; ``mend_decides`` lets Mend decide for the person
+    (ADR 0488); ``on`` and ``refine`` are the older switches, kept as
+    shortcuts. With ``roles``, ``until_tasks``, ``until_commits`` or
     ``until_date`` marks the switch temporary (a stopgap, ADR 0331).
 
     It answers with the switch alone, and switches in a worker thread: on a
@@ -231,9 +232,9 @@ async def dispatch_switch(request: Request):
 def _switch_dispatch(body: dict):
     from .dispatch import status
     try:
-        given = [key for key in ('on', 'refine', 'keep') if key in body]
+        given = [key for key in ('on', 'refine', 'keep', 'mend_decides') if key in body]
         if any(not isinstance(body[key], bool) for key in given):
-            raise ValueError('on, refine and keep are true or false')
+            raise ValueError('on, refine, keep and mend_decides are true or false')
         roles = body.get('roles')
         if roles is not None and (not isinstance(roles, list) or not all(isinstance(r, str) for r in roles)):
             raise ValueError('roles is a list of role names')
@@ -243,7 +244,7 @@ def _switch_dispatch(body: dict):
                                                     for k, v in role_clients.items())):
             raise ValueError('role_clients is a map of role name to client name or ""')
         if not given and roles is None and role_clients is None:
-            raise ValueError('give roles, role_clients, on, refine or keep')
+            raise ValueError('give roles, role_clients, on, refine, keep or mend_decides')
         until = {key: body.get(key) for key in ('until_tasks', 'until_commits', 'until_date') if body.get(key)}
         if until and roles is None:
             raise ValueError('until_tasks, until_commits and until_date mark a roles change temporary: give roles')
@@ -258,6 +259,8 @@ def _switch_dispatch(body: dict):
             status.switch_refining(workspace, body['refine'])  # Backlog refinement (ADR 0230)
         if 'keep' in body:
             tasks.set_keep_to_device(body['keep'], workspace=workspace)  # this device keeps to itself (ADR 0272)
+        if 'mend_decides' in body:
+            status.set_mend_decides(workspace, body['mend_decides'])
         return status.switch_state(workspace)
     except (ValueError, LookupError, PermissionError, OSError) as error:
         return _refused(error)

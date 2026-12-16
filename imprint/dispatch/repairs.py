@@ -16,6 +16,7 @@ from typing import Callable
 
 from .. import git_isolation, processes, tasks
 from ..tasks.actors import SYSTEM
+from ..tasks.settlements import DECISIONS
 from ..tasks.store import _events, _state, _uid, _writing
 from ..tasks.view import _view
 from . import folders, git, guards, mending, prs, store
@@ -396,10 +397,12 @@ def request(repair: str, *, task: str = '', blocker: str = '', evidence: str = '
 
 
 def refusals_for(run_id: str) -> list[dict]:
-    """Mend log entries for refused repairs of ``run_id``, oldest first."""
+    """Mend log entries for what ``run_id`` was refused, repairs and decisions
+    (ADR 0488), oldest first."""
     with closing(store._connect()) as conn:
         mending._ensure_tables(conn)
         rows = conn.execute(
             "SELECT * FROM mend_log WHERE run_id = ? AND outcome = 'refused' ORDER BY at",
             (run_id,)).fetchall()
-    return [dict(row) for row in rows if (row['detail'] or '').split(':', 1)[0] in REPAIRS]
+    asked = {*REPAIRS, *DECISIONS}
+    return [dict(row) for row in rows if (row['detail'] or '').split(':', 1)[0] in asked]

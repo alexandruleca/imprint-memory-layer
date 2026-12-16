@@ -68,6 +68,8 @@ def switch_state(workspace: str) -> dict:
         'refine': 'refine' in roles,
         # Optional client per session-starting role; '' is Any (Rotation). Land's Git merge has none.
         'role_clients': store.role_clients(workspace),
+        # Whether the person lets Mend decide for them here, the switch beside Mend (ADR 0488).
+        'mend_decides': store.mend_decides(workspace),
         # Whether this device keeps to itself, and the paired devices that do (ADR 0272).
         'keep': here in kept,
         'keeping': sorted(kept - {here}),
@@ -94,6 +96,17 @@ def switch_refining(workspace: str, on: bool) -> bool:
     """Switch the Refine role (Backlog refinement, ADR 0230) on or off."""
     current_roles = store.roles(workspace)
     set_roles(workspace, current_roles | {'refine'} if on else current_roles - {'refine'})
+    return on
+
+
+def set_mend_decides(workspace: str, on: bool) -> bool:
+    """Let Mend decide for the person in ``workspace`` on this device, or stop
+    it (ADR 0488). The person's choice alone: a Dispatched session is refused
+    either way. A mending under way reads it at each decision."""
+    from . import stopgaps
+    stopgaps.refuse_dispatched('letting Mend decide')
+    store.set_mend_decides(workspace, on)
+    loop.poke()
     return on
 
 

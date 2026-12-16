@@ -412,6 +412,11 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     void change({ keep: on }, on ? "This device keeps to itself" : "This device takes any task again");
   }
 
+  /** Whether Mend decides for the person here (ADR 0488), the switch beside Mend. */
+  function toggleDecides(on: boolean) {
+    void change({ mend_decides: on }, on ? "Mend decides what does not need you" : "Mend only diagnoses and repairs");
+  }
+
   async function stop(run: DispatchRun) {
     try {
       await stopDispatched(run.id);
@@ -539,6 +544,17 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                         <div id={`${panelId}-${r.role}`} className="text-xs text-muted-foreground">{r.short}</div>
                       </div>
                       {r.client && <RoleClient data={data} role={r.role} label={r.label} saving={saving} onPin={pinRoleClient} />}
+                      {r.role === "mend" && on && data.mend_decides !== undefined && (
+                        <label className="flex basis-full items-start gap-2 pl-11 text-xs"
+                          title="Mend may answer a plain decision or an access question that has an option needing nothing from you, hand back tasks agents gave you, correct a task's text and blockers, clear a blocked mark, release follow-ups and settle comments. Security, data loss and spending, tasks you took yourself and tasks in a live session's hands stay with you. Each decision shows its reason, and your later answer or edit wins.">
+                          <Checkbox className="mt-0.5" checked={data.mend_decides} disabled={saving} aria-describedby={`${panelId}-decides`}
+                            onCheckedChange={(value) => toggleDecides(value === true)} />
+                          <span>
+                            <span className={cn("font-medium", !data.mend_decides && "text-muted-foreground")}>Decides for you</span>
+                            <span id={`${panelId}-decides`} className="block text-muted-foreground">Settles what waits for you but does not need you</span>
+                          </span>
+                        </label>
+                      )}
                     </li>
                   );
                 })}

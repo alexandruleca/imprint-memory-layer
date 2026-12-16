@@ -5,7 +5,7 @@ description: The full and core MCP tool profiles Istaryo exposes to coding agent
 ## MCP Tools
 
 Coding-client MCP sessions expose **twelve core tools** by default: `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`, `artifacts` and `artifact_edit`, with shorter schemas.
-Run `istaryo config set mcp.tools full` on this device and reconnect the client to expose all 26 tools documented on this page.
+Run `istaryo config set mcp.tools full` on this device and reconnect the client to expose all 27 tools documented on this page.
 `IMPRINT_MCP_TOOLS=full` also selects the full profile for a new process.
 Dispatched sessions keep the full tools their prompts need.
 When [Board work on this device](tasks.md#board-work-on-this-device) is off, both profiles omit `tasks` and `task_edit`.
