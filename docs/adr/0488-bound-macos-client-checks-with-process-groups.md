@@ -1,5 +1,5 @@
 ---
-title: ADR 0486 — Bound macOS client checks with process groups
+title: ADR 0488 — Bound macOS client checks with process groups
 description: Use the Dispatcher's process cleanup on macOS without requiring GNU timeout.
 ---
 
