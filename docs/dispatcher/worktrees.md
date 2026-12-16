@@ -26,6 +26,21 @@ The reviewer checkpoints the reviewed commit at the verdict and Istaryo retries 
 Istaryo pushes a merge completed during review for Deploy.
 [ADR 0254](../adr/0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md).
 
+## A start that finds an old branch
+
+A Task worked on several devices can leave this one behind.
+Before a work or review session, Istaryo checks two things and puts them right itself ([ADR 0495](../adr/0495-a-start-moves-off-an-abandoned-task-branch-and-off-a-base-that-is-gone.md)):
+
+- **The worktree is on another of the Task's branches** than the Handoff names.
+  It moves, in place, to the Handoff's branch, which starts at the Handoff's commit when it is not here yet.
+  Files the repository ignores stay, and so does the old branch.
+  The worktree stays where it is when it has edits, when its branch has a commit that is neither on a remote nor in the Handoff's work, or when Git refuses, such as for a branch checked out elsewhere.
+  The workspace file Istaryo writes into a project is not an edit.
+- **The Task's recorded base is not here.**
+  A base branch only the remote has is fetched.
+  Another Task's branch that is neither here nor on the remote landed or was given up: the work goes on from the project's main branch, which the Board records, with a comment for the session.
+  Any other missing base, or a remote that does not answer, passes the Task over with the reason, before anything is claimed.
+
 ## Feature branches
 
 The experimental `dispatch.feature_branches` setting is off by default ([ADR 0453](../adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
