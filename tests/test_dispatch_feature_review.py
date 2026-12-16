@@ -124,3 +124,35 @@ class CombinedReviewTests(DeployCase):
         for verdict in ({'head': 'old', 'findings': []}, {'head': head}, {'head': head, 'findings': [{}]}):
             with self.assertRaises(ValueError):
                 feature_review._findings(json.dumps(verdict), head)
+
+    def test_normal_pass_reviews_the_published_tip_once_and_drops_the_old_pass_after_a_push(self):
+        head = self.merged()
+        before = tasks.handoff(self.task)['commit']
+        verdict = json.dumps({'head': head, 'findings': []})
+        with patch.dict(os.environ, {'FAKE_MODE': 'combined', 'FAKE_VERDICT': verdict}):
+            run = self.dispatcher.dispatch()
+            self.assertEqual(run['role'], 'review')
+            self.settle()
+        self.assertEqual(store.get(run['id'])['outcome'], 'passed')
+        self.assertEqual(tasks.handoff(self.task)['commit'], before)
+        self.assertIsNone(self.dispatcher.dispatch())
+        _git(self.other, 'fetch', 'origin', self.branch)
+        _git(self.other, 'checkout', '--detach', 'FETCH_HEAD')
+        _git(self.other, 'commit', '--allow-empty', '-m', 'Another change')
+        _git(self.other, 'push', 'origin', f'HEAD:{self.branch}')
+        feature_review.refresh('default')
+        proof = self.entry()['verification']
+        self.assertNotEqual(proof['head'], head)
+        self.assertEqual(proof['head'], self.remote(self.branch))
+        self.assertEqual(proof['review'], 'pending')
+        self.assertEqual(self.entry()['landing'], 'review')
+
+    def test_a_review_needs_the_whole_group_and_ignores_a_stale_response(self):
+        head = self.merged()
+        before = tasks.get(self.feature)
+        tasks.create('More work', project='shop', status='ready', feature=self.feature, acceptance=['One more'])
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            tasks.feature_branches.verification(before, 'shop', 'queued', dict(self.entry()['verification'],
+                                                head=head, review='passed'), workspace='default')
+        self.assertFalse(loop.reviews('default'))
+        self.assertEqual(self.entry()['verification']['review'], 'pending')
