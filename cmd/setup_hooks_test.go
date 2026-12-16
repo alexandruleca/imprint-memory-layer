@@ -53,7 +53,7 @@ func TestSetupHooksOwnsThePromptHookAcrossRelocationAndWithdrawal(t *testing.T) 
 	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/old place", VenvPython: "/old place/python", DataDir: "/data"}, true)
 	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/new place", VenvPython: "/new place/python", DataDir: "/data"}, true)
 	content := read()
-	// One notice hook on each prompt, one after each tool call and one after each that failed (ADRs 0212, 0240, 0462).
+	// One notice hook on each prompt, one after each tool call and one after each that failed (ADRs 0212, 0240, 0464).
 	if strings.Count(content, "prompt_notices.sh") != 3 || strings.Count(content, "/new place/imprint/prompt_notices.sh") != 3 ||
 		strings.Count(content, "IMPRINT_NOTICE_EVENT=PostToolUse ") != 1 || strings.Count(content, "IMPRINT_NOTICE_EVENT=PostToolUseFailure ") != 1 || !strings.Contains(content, "my-own-hook") {
 		t.Fatalf("relocated notice hooks: %s", content)
@@ -66,7 +66,7 @@ func TestSetupHooksOwnsThePromptHookAcrossRelocationAndWithdrawal(t *testing.T) 
 }
 
 // Codex gets the notice hooks, after each tool call and on each prompt, on
-// every platform: Windows through Istaryo's own command (ADRs 0275, 0462).
+// every platform: Windows through Istaryo's own command (ADRs 0275, 0464).
 func TestCodexHooksIncludeNotices(t *testing.T) {
 	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data", Command: "/opt/imprint/bin/imprint"}
 	found := map[string]hookSpec{}

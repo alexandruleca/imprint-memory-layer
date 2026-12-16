@@ -223,7 +223,7 @@ if (plugin.id !== "imprint") throw new Error("id: " + plugin.id)
 
 // The plugin adds what a session's Istaryo server prepared to the result of
 // its next completed call, once and to that session only, and stamps each
-// call, so that the server leaves the telling to it (ADR 0462). Istaryo's own
+// call, so that the server leaves the telling to it (ADR 0464). Istaryo's own
 // tools run inside OpenCode's Code Mode: an inner call's result stays as it is.
 func TestOpenCodePluginTellsASessionWhatWaits(t *testing.T) {
 	node, err := exec.LookPath("node")

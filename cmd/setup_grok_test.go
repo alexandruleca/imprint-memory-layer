@@ -397,7 +397,7 @@ func TestWSLGrokRegistration(t *testing.T) {
 			t.Errorf("no %s hook: %s", action, first[2])
 		}
 	}
-	// Around tool calls the notice hooks run the script beside the launcher (ADR 0462).
+	// Around tool calls the notice hooks run the script beside the launcher (ADR 0464).
 	for _, event := range []string{"PostToolUse", "PostToolUseFailure", "PreToolUse"} {
 		if strings.Count(first[2], jsonEscape(shellQuote(prompt)+" "+event)+`"`) != 1 {
 			t.Errorf("no %s notice hook: %s", event, first[2])

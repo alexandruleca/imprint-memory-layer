@@ -372,7 +372,7 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 		// itself (ADR 0249); a Dispatched run's marker, so its hooks leave
 		// its calls alone, and this process, whose ancestors hold Cursor's
 		// command line (ADR 0277), and its parent, the client, which the
-		// client's hooks find too (ADR 0462); and the workspace and client that Grok's
+		// client's hooks find too (ADR 0464); and the workspace and client that Grok's
 		// entry names (ADR 0446).
 		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN:IMPRINT_WORKSPACE:IMPRINT_CLIENT\"\n" +
 		"exec \"$python\" " + shellQuote(wslBridge(bp.ProjectDir)) +
@@ -384,7 +384,7 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 func wslBridge(project string) string { return filepath.Join(project, "imprint", "wsl_bridge.py") }
 
 // wslPromptScript is the notice hook of a client in a WSL profile (ADRs 0212,
-// 0240, 0275, 0462): the Windows installation's shell script over the Windows
+// 0240, 0275, 0464): the Windows installation's shell script over the Windows
 // data folder, where the conversation's Windows Imprint server writes,
 // without Python. Its first argument is the hook event, UserPromptSubmit by
 // default. The script names the client's process with its distribution, as
@@ -667,7 +667,7 @@ func wslLayoutOf(p wslProfile, target, dir, data string) wslLayout {
 		return wslLayout{registry: wslClaudeRegistry(p), rootKey: "mcpServers", spec: stdio,
 			rules: path.Join(dir, "CLAUDE.md"), rule: instructions.ClaudeCodeCLAUDE,
 			hooks: path.Join(dir, "settings.json"), permission: true, prompt: path.Join(dir, wslPromptName),
-			// After a failed tool call too, which Claude Code reports apart (ADR 0462).
+			// After a failed tool call too, which Claude Code reports apart (ADR 0464).
 			promptHooks: append(notices, wslHook{"PostToolUseFailure", "", "PostToolUseFailure", 5, false}), hookSet: append(lifecycle,
 				wslHook{"PreCompact", "", "pre-compact", 90, false},
 				wslHook{"PostToolUse", "mcp__imprint__search", "post-search", 10, true},

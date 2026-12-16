@@ -148,7 +148,7 @@ func removeOpenCodeInstruction(config, path string) error {
 //
 // In OpenCode 2 it also adds to a tool's result what the session's Istaryo
 // server prepared for it in data, as the other clients' notice hooks do (ADR
-// 0462). Istaryo's own tools run inside OpenCode's Code Mode, whose one
+// 0464). Istaryo's own tools run inside OpenCode's Code Mode, whose one
 // result the model sees, so the text goes there and not into an inner call's.
 // data is the runtime's folder as this setup names it; inside WSL that is a
 // Windows path, which the plugin translates. OpenCode 1 tells an MCP server

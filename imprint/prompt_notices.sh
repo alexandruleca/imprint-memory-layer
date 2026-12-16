@@ -1,6 +1,6 @@
 #!/bin/sh
 # Istaryo's notice hook for Claude Code, Codex, Cursor and Grok (ADRs 0212,
-# 0240, 0275, 0462), in shell so that no Python starts:
+# 0240, 0275, 0464), in shell so that no Python starts:
 # - after a tool call (PostToolUse, PostToolUseFailure) or before a prompt
 #   (UserPromptSubmit) it prints, once, what this conversation's Istaryo
 #   server prepared for it;

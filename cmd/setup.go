@@ -1163,7 +1163,7 @@ func setupShellAlias(name, targetPath string) {
 //   - PermissionRequest: offer each permission prompt and question to the
 //     dashboard beside the terminal's dialog (ADR 0249)
 //   - UserPromptSubmit, PostToolUse, PostToolUseFailure: tell what the
-//     session's Istaryo server prepared for it (ADRs 0212, 0240, 0462)
+//     session's Istaryo server prepared for it (ADRs 0212, 0240, 0464)
 func setupHooks(settingsPath string, bp backendPaths) {
 	writeClaudeCodeHooks(settingsPath, bp, runtime.GOOS != "windows" || gitBashFound())
 }
@@ -1178,7 +1178,7 @@ type hookSpec struct {
 
 // claudeCodeHooks are the hooks Imprint registers with Claude Code; the
 // notice hooks, on each prompt and after each tool call, only where a shell
-// runs them (ADRs 0212, 0240, 0462).
+// runs them (ADRs 0212, 0240, 0464).
 func claudeCodeHooks(hp hooks.Paths, promptHook bool) []hookSpec {
 	specs := []hookSpec{
 		{"Stop", "", hooks.StopCommand(hp), 120, true},

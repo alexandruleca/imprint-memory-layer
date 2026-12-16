@@ -93,7 +93,7 @@ func PromptNoticesCommand(bp Paths) string { return sourcedNotices(bp, "") }
 // ToolNoticesCommand is the same script for the events around a tool call:
 // PostToolUse and PostToolUseFailure print the notice, so a working agent
 // hears the person's comment mid-turn (ADR 0240), and PreToolUse tells
-// Cursor's or Grok's Istaryo server which conversation calls it (ADR 0462).
+// Cursor's or Grok's Istaryo server which conversation calls it (ADR 0464).
 // The three clients get one text for an event, since Cursor and Grok also run
 // Claude Code's hooks and run a command they know from both once.
 func ToolNoticesCommand(bp Paths, event string) string {
@@ -110,7 +110,7 @@ func sourcedNotices(bp Paths, event string) string {
 // Codex runs a hook in the user's login shell ($SHELL -lc), which need not
 // be a POSIX shell, so the script runs in sh rather than being sourced. On
 // native Windows Codex runs hooks in cmd.exe, which has no sh: there
-// Istaryo's own command does what the script does (ADR 0462).
+// Istaryo's own command does what the script does (ADR 0464).
 func CodexNoticesCommand(bp Paths, event string) string {
 	if runtime.GOOS == "windows" {
 		return quote(bp.Command) + " " + NoticeHookCommand + " " + quote(bp.DataDir) + " " + event

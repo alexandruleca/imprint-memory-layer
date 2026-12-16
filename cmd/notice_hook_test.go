@@ -10,7 +10,7 @@ import (
 
 // Codex on Windows runs its hooks in cmd.exe, so Istaryo's command does what
 // prompt_notices.sh does: it prints what waits for the session, once, and
-// leaves a stamp on every run (ADR 0462).
+// leaves a stamp on every run (ADR 0464).
 func TestNoticeHookPrintsOnceAndStampsEveryRun(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "user's data")
 	folder := filepath.Join(data, "prompt-notices")

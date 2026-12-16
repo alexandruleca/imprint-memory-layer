@@ -61,7 +61,7 @@ func TestCursorSetupWritesItsHooksBesideTheUsersOwn(t *testing.T) {
 		"beforeShellExecution": {{"command": hooks.CursorApprovalCommand(hp), "timeout": hooks.CursorApprovalTimeout}},
 		"beforeMCPExecution":   {{"command": hooks.CursorApprovalCommand(hp), "timeout": hooks.CursorApprovalTimeout}},
 	}
-	if runtime.GOOS != "windows" { // where a shell runs them (ADR 0462)
+	if runtime.GOOS != "windows" { // where a shell runs them (ADR 0464)
 		notices := func(event string) string { return hooks.ToolNoticesCommand(hp, event) }
 		want["postToolUse"] = append(want["postToolUse"], map[string]any{"command": notices("PostToolUse"), "timeout": 5})
 		want["preToolUse"] = []map[string]any{{"command": notices("PreToolUse"), "matcher": "^MCP:", "timeout": 5}}

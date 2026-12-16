@@ -98,7 +98,7 @@ func SetupCodex(backend func() backendPaths) {
 
 // codexHooks are the hooks Imprint registers with Codex: SessionStart and
 // Stop, and the notice hooks after each tool call and on each prompt (ADRs
-// 0275, 0462). Codex sends the session id its hooks receive
+// 0275, 0464). Codex sends the session id its hooks receive
 // in each MCP call's _meta, so the session's Imprint server names its notice
 // file after it.
 func codexHooks(hp hooks.Paths) []hookSpec {

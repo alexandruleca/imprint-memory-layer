@@ -13,7 +13,7 @@ var noticeSession = regexp.MustCompile(`"session_id"\s*:\s*"([A-Za-z0-9_-]{8,128
 
 // NoticeHook does what imprint/prompt_notices.sh does after a tool call or on
 // a prompt, for a client without a shell to run that in: Codex on Windows
-// (ADR 0462). args are the data folder and the event. It leaves a stamp that
+// (ADR 0464). args are the data folder and the event. It leaves a stamp that
 // this hook runs and prints, once, what the conversation's Istaryo server
 // prepared. A hook must never fail a tool call, so whatever goes wrong only
 // means that it prints nothing.

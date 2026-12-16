@@ -1,5 +1,5 @@
 """Whose call an MCP call is, and whether its client's hook tells the session
-what waits or the reply does (ADR 0462)."""
+what waits or the reply does (ADR 0464)."""
 import asyncio
 import json
 import os

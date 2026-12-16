@@ -306,7 +306,7 @@ def notices(workspace: str | None = None, client: str | None = None) -> str:
     return text
 
 
-# ── The clients' notice hooks (ADRs 0212, 0240, 0275, 0462) ──────
+# ── The clients' notice hooks (ADRs 0212, 0240, 0275, 0464) ──────
 #
 # After each tool call, and on each prompt where the client takes it, a shell
 # script (prompt_notices.sh), OpenCode's plugin or, for Codex on Windows,
