@@ -3,13 +3,15 @@
 the same rule, and the built-in imprint-artifacts skill says how to write one
 with the tools, Kinds and sandbox this release has."""
 import asyncio
+import json
 import re
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import artifacts, config, registry, server
+from imprint import artifacts, artifacts_tool, config, registry, server
+import test_artifacts
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / 'imprint/builtin_skills/imprint-artifacts/SKILL.md'
@@ -54,12 +56,54 @@ class SkillTests(unittest.TestCase):
         for kind in artifacts.KINDS:
             self.assertIn(f'| `{kind}` |', self.text)
         for origin in artifacts.CDNS:
-            self.assertIn(f'`{origin}`', self.text)
+            self.assertIn(f'`{origin}`', (SKILL.parent / 'page.md').read_text())
 
     def test_its_limits_are_the_stores(self):
         mb = 1024 * 1024
         self.assertIn(f'{artifacts.MAX_FILE // mb} MB and a Version {artifacts.MAX_VERSION // mb} MB in up to '
                       f'{artifacts.MAX_FILES} files', self.text)
+
+
+class SkillExampleTests(test_artifacts.ArtifactsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.files = next(item['files'] for item in registry.builtins() if item['name'] == 'imprint-artifacts')
+
+    def publish_example(self, kind):
+        guide = kind + '.md'
+        self.assertIn(f']({guide})', self.files['SKILL.md'])
+        # The filename above each fenced block is the path the agent publishes.
+        files = dict(re.findall(r"^`([^`\n]+)`\n\n```(?:html|json)\n(.*?)\n```", self.files[guide], re.M | re.S))
+        self.assertTrue(files)
+        made = artifacts.create(title='Skill example', description=test_artifacts.DESCRIPTION, kind=kind,
+                                files=files, actor=test_artifacts.AGENT)
+        self.assertEqual(made['kind'], kind)
+        return made
+
+    def test_slide_and_screen_edits_work_on_the_published_examples(self):
+        for kind in ('deck', 'canvas'):
+            with self.subTest(kind=kind):
+                made = self.publish_example(kind)
+                guide = self.files[kind + '.md']
+                [(path, changes)] = re.findall(r'path="([^"]+)", edits=(\[.*?\])', guide)
+                edits = json.loads(changes)
+                revised = artifacts.edit(made['id'], base=made['latest'], path=path, edits=edits,
+                                         note='Revise example', actor=test_artifacts.AGENT)
+                self.assertEqual((revised['kind'], revised['number']), (kind, 2))
+                self.assertIn(edits[0]['new'].encode(), artifacts.read_file(made['id'], path=path)[-1])
+                if kind == 'canvas':
+                    details = artifacts_tool.read('get', artifact=made['id'], workspace='default')
+                    self.assertIn('Canvas screens', details)
+                    self.assertNotIn('Broken link', details)
+
+    def test_react_example_pins_its_scripts_on_permitted_hosts(self):
+        made = self.publish_example('page')
+        html = artifacts.read_file(made['id'])[-1].decode()
+        scripts = re.findall(r'<script[^>]+src="([^"]+)"', html)
+        self.assertEqual(len(scripts), 3)
+        for url in scripts:
+            self.assertTrue(any(url.startswith(origin + '/') for origin in artifacts.CDNS))
+            self.assertRegex(url, r'@\d+\.\d+\.\d+/')
 
 
 if __name__ == '__main__':
