@@ -102,8 +102,9 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual((required['mcp_servers']['imprint']['command'], required['mcp_servers']['imprint']['args']), ('sh', ['/t/.tools/connect']))
         self.assertEqual((required['sandbox'], required['mcp_servers']['theirs']), ({'profile': 'strict'}, {'command': 'y'}))
 
-    def test_groks_own_sandbox_writes_in_the_worktree_and_the_temp_folder(self):
-        self.assertEqual(self.files({})['sandbox.toml'], {'profiles': {'istaryo': {'extends': 'workspace', 'read_write': ['/t', '/w']}}})
+    def test_groks_own_sandbox_writes_where_a_session_works_and_commits(self):
+        made = grok.files(ME, '/w', '/t', '/repo/.git')['sandbox.toml']
+        self.assertEqual(made, {'profiles': {'istaryo': {'extends': 'workspace', 'read_write': ['/t', '/w', '/repo/.git']}}})
 
     def test_toml_comes_back_as_it_was(self):
         text = 'a = 1\nb = 1.5\nc = [true, "x\\"\\\\\\u0001\\u007fé😀"]\nd = 2026-12-16T10:00:00Z\n"odd key.x" = {e = [{f = 1}, {}]}\ng = inf\nh = 07:30:00'
@@ -259,7 +260,7 @@ FAKE = textwrap.dedent('''\
         except OSError: return False
     seen = dict(auth=open(os.path.join(mine, 'auth.json')).read(), renewed=tried(os.path.join(mine, 'auth.json'), os.O_WRONLY), home=tried(os.path.join(home, 'x'), os.O_WRONLY | os.O_CREAT),
                 config=config, locked=required['ui']['disable_bypass_permissions_mode'], rules=os.listdir(os.path.join(mine, 'rules')), temp=os.environ['TMPDIR'], cwd=os.getcwd(),
-                grok=[name for name in os.environ if name.startswith('GROK_')], note='$TMPDIR' in prompt)
+                grok=[name for name in os.environ if name.startswith('GROK_')], note='$TMPDIR' in prompt, writes=profiles['profiles']['istaryo']['read_write'])
     json.dump(seen, open('seen.json', 'w'))
     async def work():
         from mcp import ClientSession, StdioServerParameters
@@ -342,6 +343,7 @@ class RunTests(DispatchCase):
             self.assertNotIn('ui', seen['config'])
             self.assertEqual(set(seen['grok']), {'GROK_HOME', 'GROK_DISABLE_AUTOUPDATER', 'GROK_AUTH_EARLY_INVALIDATION_SECS'})
             self.assertEqual(Path(seen['cwd']).resolve(), Path(run['worktree']).resolve())
+            self.assertIn(str(self.repo / '.git'), seen['writes'])  # or Grok's own sandbox keeps it from committing
             self.assertFalse(Path(seen['temp']).exists())
             claims = [e['session'] for e in tasks.history(task) if e['kind'] == 'claimed']
             self.assertEqual(claims[-1], f"conversation:{run['conversation']}")

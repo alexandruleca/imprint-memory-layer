@@ -169,8 +169,10 @@ def _over(below: dict, above: dict) -> dict:
                         for name, of in above.items()}}
 
 
-def files(person: Person, cwd: str, tmp: str) -> dict[str, dict]:
-    """The settings files in a run's own Grok home."""
+def files(person: Person, cwd: str, tmp: str, git_dir: str = '') -> dict[str, dict]:
+    """The settings files in a run's own Grok home. Commits write in the
+    repository's ``git_dir``: Grok's sandbox leaves all of it to Istaryo's,
+    which lets only the parts be written that a commit needs."""
     taken = {name: person.settings[name] for name in TAKEN if person.settings.get(name)}
     if isinstance(taken.get('shell_environment_policy'), dict):  # its values reach every command
         taken['shell_environment_policy'] = {name: of for name, of in taken['shell_environment_policy'].items() if name != 'set'}
@@ -180,7 +182,7 @@ def files(person: Person, cwd: str, tmp: str) -> dict[str, dict]:
     ours = {'ui': {'disable_bypass_permissions_mode': True},
             'mcp_servers': {'imprint': {'command': command, 'args': args, 'enabled': True}}}
     return {'config.toml': _over(taken, SET), 'requirements.toml': _over(person.required, ours),
-            'sandbox.toml': {'profiles': {PROFILE: {'extends': 'workspace', 'read_write': [tmp, cwd]}}}}
+            'sandbox.toml': {'profiles': {PROFILE: {'extends': 'workspace', 'read_write': [tmp, cwd, *([git_dir] if git_dir else [])]}}}}
 
 
 def _own(tmp: str) -> str:
@@ -271,14 +273,14 @@ def _step(call) -> str:
     return ' '.join(f'Its last step: {name} {what}'.split())
 
 
-def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None) -> None:
+def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None, git_dir: str = '') -> None:
     """Make the run's own Grok home in ``tmp``, for work in ``cwd``."""
     own = _own(tmp)
     try:
         _run(where, ['sh', '-c', COPY, 'sh', own, person.home])
     except Unready as error:
         raise Unready(f'its settings could not be copied: {error}') from None
-    for name, made in files(person, cwd, tmp).items():
+    for name, made in files(person, cwd, tmp, git_dir).items():
         _run(where, ['sh', '-c', STORE, 'sh', posixpath.join(own, name)], tomltext.document(made))
 
 
@@ -295,11 +297,11 @@ def outlasted(person: Person) -> str | None:
 
 def prepare(context: dict, call, where: str | None = None) -> None:
     """Before a session starts: its folders, and the sandbox tried with exactly the folders it gets."""
-    person = context['grok']
-    open_ = sandbox.check(call, home=_home(where), cwd=context['cwd'], tmp=context['tmp_dir'], git_dir=context.get('git_dir') or '', shown=SHOWN)
+    git_dir = context.get('git_dir') or ''
+    open_ = sandbox.check(call, home=_home(where), cwd=context['cwd'], tmp=context['tmp_dir'], git_dir=git_dir, shown=SHOWN)
     if open_:
         raise Unready(open_)
-    lay_out(person, context['cwd'], context['tmp_dir'], where)
+    lay_out(context['grok'], context['cwd'], context['tmp_dir'], where, git_dir)
 
 
 def problem(binary: str, call, where: str | None = None) -> str | None:
