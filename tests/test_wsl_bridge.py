@@ -166,7 +166,7 @@ class WSLPathTests(unittest.TestCase):
             self.assertIn('additionalContext', json.loads(output.getvalue()))
 
     def test_opencodes_plugin_passes_through_the_bridge(self):
-        # OpenCode's database is in the distribution, where the learner looks for it (ADR 0446).
+        # OpenCode's database is in the distribution, where the learner looks for it (ADR 0447).
         from imprint import hook_entry, opencode_sessions
         with tempfile.TemporaryDirectory() as data, patch.dict(os.environ, {'XDG_DATA_HOME': 'C:/elsewhere'}), \
                 patch.object(wsl_bridge.os, 'chdir'), \

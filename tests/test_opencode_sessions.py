@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import sqlite3
@@ -6,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import opencode_sessions, transcripts
+from imprint import opencode_sessions, session_learn, transcripts
 
 
 def _v2(path, sessions):
@@ -114,7 +116,7 @@ class OpenCodeSessionTests(unittest.TestCase):
         self.assertFalse(path.exists())
 
     def test_a_database_on_a_wsl_share_is_read_from_a_copy_with_what_its_log_holds(self):
-        # SQLite cannot open a write-ahead database over \\\\wsl.localhost (ADR 0446).
+        # SQLite cannot open a write-ahead database over \\\\wsl.localhost (ADR 0447).
         database = self.store / 'opencode.db'
         _v2(database, [{'id': 'ses_a', 'cwd': '/home/u/app', 'messages': [('msg_1', 'user', {'text': 'First'}, [])]}])
         writer = sqlite3.connect(database)
@@ -151,6 +153,52 @@ class OpenCodeSessionTests(unittest.TestCase):
             with patch.object(opencode_sessions.shutil, 'copyfile', side_effect=lambda *_: os.utime(database, (next(times),) * 2)), \
                     self.assertRaises(sqlite3.OperationalError):
                 opencode_sessions._copy(database, Path(folder))
+
+    def test_a_copy_is_taken_again_when_opencode_quits_during_it(self):
+        # Closing the last connection folds the log into the database and deletes it.
+        database, log = self.store / 'opencode.db', self.store / 'opencode.db-wal'
+        _v2(database, [{'id': 'ses_a', 'cwd': '/home/u/app', 'messages': [('msg_1', 'user', {'text': 'Kept'}, [])]}])
+        writer = sqlite3.connect(database)
+        writer.execute('PRAGMA journal_mode=WAL')
+        writer.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)',
+                       ('msg_2', 'ses_a', 'user', 1, 2000, 2000, json.dumps({'text': 'From the log'})))
+        writer.commit()
+        self.assertTrue(log.exists())
+        copyfile, copied = opencode_sessions.shutil.copyfile, []
+
+        def copy(source, target):
+            if Path(source) == log:
+                writer.close()
+                self.assertFalse(log.exists())
+            copied.append(Path(source).name)
+            return copyfile(source, target)
+        with patch.object(opencode_sessions, '_on_share', return_value=True), patch.object(opencode_sessions.time, 'sleep'), \
+                patch.object(opencode_sessions.shutil, 'copyfile', side_effect=copy):
+            exported = opencode_sessions.export_session('ses_a', self.store)
+        self.assertEqual(copied, ['opencode.db', 'opencode.db-wal', 'opencode.db'])
+        self.assertEqual(self.messages(exported), [('user', 'Kept'), ('user', 'From the log')])
+
+    def test_the_learners_log_says_why_a_session_could_not_be_exported(self):
+        _v2(self.store / 'opencode.db', [{'id': 'ses_a', 'cwd': '/home/u/app'}])
+        _v2(self.store / 'opencode-beta.db', [{'id': 'ses_b', 'cwd': '/home/u/app'}])
+        log = io.StringIO()
+        read = opencode_sessions._export_database
+
+        def export(database, only=None):
+            if database.name == 'opencode.db':
+                raise sqlite3.OperationalError(f'{database} kept changing while it was copied')
+            return read(database, only)
+        with patch.object(opencode_sessions, '_export_database', side_effect=export), \
+                patch.object(session_learn.time, 'sleep'), patch.object(session_learn, '_learn') as learned, \
+                patch.object(session_learn.queue_lock, 'try_lock', return_value=1), patch.object(session_learn.queue_lock, 'unlock'), \
+                patch.object(session_learn.queue_lock, 'acquire', return_value=1), patch.object(session_learn.queue_lock, 'release'), \
+                patch.object(session_learn, '_log', return_value=contextlib.nullcontext(log)):
+            session_learn.learn('opencode:ses_a', export=lambda: opencode_sessions.export_session('ses_a', self.store))
+            learned.assert_not_called()
+            self.assertIn('kept changing while it was copied', log.getvalue())
+            self.assertNotIn('not found', log.getvalue())
+            # Another channel's database that can be read still answers for its own sessions.
+            self.assertEqual(opencode_sessions.export_session('ses_b', self.store).name, 'ses_b.jsonl')
 
     def test_v1_database_is_read_from_its_messages_and_parts(self):
         _v1(self.store / 'opencode-beta.db')

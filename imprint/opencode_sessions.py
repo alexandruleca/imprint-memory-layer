@@ -29,7 +29,7 @@ sessions (those with a parent) are not learned, as no other client's are.
 
 A database inside a WSL distribution, read by Istaryo on Windows, is copied
 first: OpenCode keeps it in write-ahead mode, which SQLite cannot open over
-the distribution's network share (ADR 0446).
+the distribution's network share (ADR 0447).
 
 Stdlib only: the OpenCode plugin's learner reads a session through it.
 """
@@ -106,18 +106,22 @@ def _state(database: Path, log: Path) -> tuple:
 def _copy(database: Path, directory: Path, attempts: int = 5) -> Path:
     """Copy a database and its write-ahead log while OpenCode may be writing
     to it; again when a checkpoint ran in between, since the two files would
-    then be of different times."""
+    then be of different times, or when OpenCode quit, which takes the log
+    away."""
     log = database.with_name(database.name + '-wal')
     copy = directory / 'opencode.db'
     for attempt in range(attempts):
-        before = _state(database, log)
-        shutil.copyfile(database, copy)
-        if before[2]:
-            shutil.copyfile(log, directory / 'opencode.db-wal')
-        else:
-            (directory / 'opencode.db-wal').unlink(missing_ok=True)
-        if _state(database, log) == before:
-            return copy
+        try:
+            before = _state(database, log)
+            shutil.copyfile(database, copy)
+            if before[2]:
+                shutil.copyfile(log, directory / 'opencode.db-wal')
+            else:
+                (directory / 'opencode.db-wal').unlink(missing_ok=True)
+            if _state(database, log) == before:
+                return copy
+        except FileNotFoundError:
+            pass
         time.sleep(0.2 * (attempt + 1))
     raise sqlite3.OperationalError(f'{database} kept changing while it was copied')
 
@@ -336,16 +340,21 @@ def export(store: str | os.PathLike | None = None) -> list[Path]:
 
 def export_session(session_id: str, store: str | os.PathLike | None = None) -> Path | None:
     """Export one session, wherever its database is; its transcript's path,
-    or None when no database in the data directory has it."""
+    or None when no database in the data directory has it. One that could not
+    be read is named by its error when no other has the session."""
     if not SESSION_ID.match(session_id or ''):
         return None
+    failure = None
     for database in databases(store):
         try:
             found = _export_database(database, only=session_id)
-        except sqlite3.Error:
+        except sqlite3.Error as error:
+            failure = error
             continue
         if found:
             return found[0]
+    if failure:
+        raise failure
     return None
 
 
