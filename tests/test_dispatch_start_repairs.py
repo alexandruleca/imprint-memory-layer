@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import tasks, workspace_policy
+from imprint import needs_you, tasks, workspace_policy
 from imprint.dispatch import git, guards, status, store
 
 from test_dispatch_loop import LoopCase
@@ -200,6 +200,36 @@ class GoneBaseTests(RepairCase):
         self.checkpointed('Rewrote the policy', self.branch, amended, session='conversation:again')
         run = self.dispatched()
         self.assertEqual(run['outcome'], 'review', run)
+
+    def blocked(self, commit):
+        """The Task waits for another one, Done, whose last checkpoint names ``commit``."""
+        prerequisite = tasks.create('Admin accounts', project='shop', status='ready', acceptance=['they exist'])['id']
+        agent = tasks.agent('conversation:accounts', name='mason', client='codex')
+        tasks.claim(prerequisite, actor=agent)
+        tasks.checkpoint(prerequisite, 'Landed', commit=commit, actor=agent)
+        tasks.release(prerequisite, actor=agent)
+        tasks.move(prerequisite, 'done')
+        tasks.link(self.work, add_blockers=[prerequisite])
+        return prerequisite
+
+    def waits_for(self):
+        """What the Blocker check and Needs you say the Task waits for, by this copy's refs."""
+        _git(self.repo, 'fetch', '-q', '--prune', 'origin')
+        rows = [r['reason'] for r in needs_you._task_rows('default') if r['kind'] == 'blocker' and r['task'] == self.work]
+        return guards.unlanded_blockers(tasks.get(self.work), 'default'), rows
+
+    def test_a_blocker_on_the_projects_base_holds_nothing_up_once_the_recorded_base_is_gone(self):
+        self.blocked(self.squash_and_delete())
+        self.assertEqual(self.waits_for(), ([], []))
+        tip = self.out(self.repo, 'rev-parse', 'origin/dev')
+        self.assertEqual(guards.blocker_tips(tasks.get(self.work), 'default', {}), (str(self.repo), {tip}))
+
+    def test_a_blocker_that_is_on_no_base_still_holds_the_task_up(self):
+        self.squash_and_delete()
+        elsewhere = self.commit(self.other, 'accounts.txt', branch='task/9zzzz-accounts')
+        prerequisite = self.blocked(elsewhere)
+        missing, rows = self.waits_for()
+        self.assertEqual((missing, len(rows)), ([prerequisite], 1))
 
     def test_a_base_branch_only_the_remote_has_is_fetched(self):
         run = self.dispatched()
