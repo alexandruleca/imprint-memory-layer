@@ -483,12 +483,14 @@ def record_served(session_id: str, server: dict, *, started_at: float, last_seen
 
 def unsettled() -> list[dict]:
     """The sessions whose conversations History may not know of yet:
-    OpenCode's servers, and Grok's whose conversation was never found."""
+    OpenCode's servers, and Grok's whose conversation was never found. Not
+    the server inside a hosted session, which Istaryo records itself."""
     if not _db_path().exists():
         return []
     with connection() as conn:
         live = _running(conn)
         rows = fetch(conn, f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.served_by IS NULL AND s.totals_at IS NULL"
+                           " AND s.hosted_run IS NULL AND s.hosted_id IS NULL"
                            " AND (s.client = 'opencode' OR s.client = 'grok' AND s.transcript IS NULL)")
     return [_session(row, live) for row in rows]
 

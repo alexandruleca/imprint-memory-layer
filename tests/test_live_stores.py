@@ -310,6 +310,16 @@ class OpenCodeTests(StoreCase):
         with patch.object(live_stores, 'find', side_effect=AssertionError('looked again')):
             live_stores.settle()
 
+    def test_the_server_inside_a_hosted_session_does_not_take_the_persons_conversation(self):
+        own, hosted = self.server(), self.server()
+        aa._write("UPDATE agent_sessions SET hosted_run = 'hosted-1' WHERE id = ?", (hosted,))
+        self.store.show()
+        for sid in (own, hosted):
+            self.end(sid, self.now)
+        live_stores.forget()
+        self.assertEqual([session['id'] for session in aa.unsettled()], [own])
+        self.assertEqual(self.page()[self.store.session]['served_by'], own)
+
     def test_a_conversation_used_again_is_counted_once_today_and_anew_in_history(self):
         noon = time.mktime((*time.localtime(self.began)[:3], 12, 0, 0, 0, 0, -1))  # one day, in every time zone
         shift, self.began = round((noon - self.began) * 1000), noon
