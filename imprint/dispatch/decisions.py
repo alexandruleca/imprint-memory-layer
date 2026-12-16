@@ -6,7 +6,7 @@ workspace on this device, and only on a Task this device may take. The
 decision itself, with the boundary it keeps, is ``tasks.settlements``. Each
 request is a Mend log entry, performed or refused, beside the repairs.
 
-A mending of what waits for the person (``waiting``, ADR 0493) decides only
+A mending of what waits for the person (``waiting``, ADR 0494) decides only
 on the Tasks it was given, and says of what it does not settle why the person
 is needed (``LEAVE``).
 """

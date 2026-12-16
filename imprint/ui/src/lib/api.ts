@@ -1700,7 +1700,7 @@ export type MendDigest = {
   day: string;
   counts: {
     mendings: number; diagnosed: number; undiagnosed: number; performed: number; refused: number;
-    /** Decisions made for the person, those refused (ADR 0491), and Tasks left with them (ADR 0493). */
+    /** Decisions made for the person, those refused (ADR 0491), and Tasks left with them (ADR 0494). */
     decided?: number; decisions_refused?: number; left?: number;
   };
   entries: MendLogEntry[]; more: number; filed: MendFiled[];

@@ -442,7 +442,7 @@ def _workspace_requests(workspace: str) -> list[dict]:
 
 def task_rows(workspace: str) -> list[dict]:
     """What waits for the person on the Tasks of ``workspace``, without what
-    they dismissed: what Mend looks at first (``dispatch.waiting``, ADR 0493)."""
+    they dismissed: what Mend looks at first (``dispatch.waiting``, ADR 0494)."""
     found = [*_comments([workspace]), *_task_rows(workspace)]
     dismissed = set(_dismissed([r for r in found if r['kind'] != 'comment'], workspace))
     return [r for r in found if r['id'] not in dismissed]

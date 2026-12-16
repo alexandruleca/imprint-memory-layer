@@ -1,4 +1,4 @@
-"""What waits for the person wakes Mend first (ADR 0493).
+"""What waits for the person wakes Mend first (ADR 0494).
 
 With Mend's decisions on (ADR 0491), each Needs-you row a mending could end is
 offered to one once for each version of its reason, after

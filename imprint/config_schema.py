@@ -738,7 +738,7 @@ SETTINGS: list[Setting] = [
     # Landed work waiting for a release (ADR 0332).
     Setting("dispatch.mend.release_due", "IMPRINT_DISPATCH_MEND_RELEASE_DUE", True, bool,
             "Whether landed work waiting for a release that a green base commit could carry is a symptom when gh is available"),
-    # What waits for the person, offered to a mending first (ADR 0493).
+    # What waits for the person, offered to a mending first (ADR 0494).
     Setting("dispatch.mend.waiting_minutes", "IMPRINT_DISPATCH_MEND_WAITING_MINUTES", 30,
             lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.waiting_minutes']),
             "Minutes something waits in Needs you before Mend looks at it, when you let Mend decide; 0 never"),

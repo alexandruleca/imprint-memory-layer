@@ -1,4 +1,4 @@
-"""What waits for the person wakes Mend first, in batches (ADR 0493 / T-d79pw)."""
+"""What waits for the person wakes Mend first, in batches (ADR 0494 / T-d79pw)."""
 
 from __future__ import annotations
 

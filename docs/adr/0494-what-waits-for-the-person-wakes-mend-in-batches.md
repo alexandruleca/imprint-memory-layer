@@ -1,5 +1,5 @@
 ---
-title: ADR 0493 — What waits for the person wakes Mend in batches
+title: ADR 0494 — What waits for the person wakes Mend in batches
 description: With "Decides for you" on, Needs-you rows that have waited a while start one mending for up to ten rows of a project, each reserved on its Task; it settles them or leaves them with the person and says why.
 ---
 

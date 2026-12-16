@@ -288,7 +288,7 @@ Each entry about a Task (a Question, a Task assigned to you, one to review or me
 One mending takes up to ten entries of one project, those that hold up most other Tasks first.
 It settles what it can and leaves the rest with you, with one sentence on what each needs from you.
 Agents' permission prompts and workspaces to approve are never offered, nor are the entries of a Task you took, one a live session holds, or one that waits on a `security`, `data-loss` or `spending` Question.
-Before the session starts, each entry is reserved on the Board, so two paired devices do not look at the same one ([ADR 0493](adr/0493-what-waits-for-the-person-wakes-mend-in-batches.md)).
+Before the session starts, each entry is reserved on the Board, so two paired devices do not look at the same one ([ADR 0494](adr/0494-what-waits-for-the-person-wakes-mend-in-batches.md)).
 
 These stay with you:
 
