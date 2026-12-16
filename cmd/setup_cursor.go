@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/hunter/imprint/internal/hooks"
+	"github.com/hunter/imprint/internal/instructions"
 	"github.com/hunter/imprint/internal/jsonutil"
 	"github.com/hunter/imprint/internal/output"
 	"github.com/hunter/imprint/internal/platform"
@@ -70,9 +73,7 @@ func SetupCursor(backend func() backendPaths) {
 	// Setup wrote this file whole until ADR 0446; left there, Cursor would
 	// load the rule twice.
 	if former := platform.CursorFormerRulePath(); platform.FileExists(rulePath) {
-		if err := os.Remove(former); err == nil {
-			output.Success("Removed the Cursor rule's former copy at " + former)
-		} else if !os.IsNotExist(err) {
+		if err := retireFormerCursorRule(former); err != nil {
 			output.Warn("Could not remove the Cursor rule's former copy at " + former + ": " + err.Error())
 		}
 	}
@@ -158,4 +159,31 @@ func cursorHookSet(hp hooks.Paths) []cursorHook {
 		{"beforeShellExecution", "", hooks.CursorApprovalCommand(hp), hooks.CursorApprovalTimeout},
 		{"beforeMCPExecution", "", hooks.CursorApprovalCommand(hp), hooks.CursorApprovalTimeout},
 	}
+}
+
+// retireFormerCursorRule takes file, where setup wrote Cursor's rule before
+// ADR 0446, out of Cursor's reach. Only the text this release writes is
+// deleted: anything else, an earlier release's or the person's, becomes a
+// backup beside it, which neither Cursor nor Grok reads.
+func retireFormerCursorRule(file string) error {
+	content, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if text := string(content); text == instructions.CursorRule || text == instructions.Rule("cursor", false) {
+		if err := os.Remove(file); err != nil {
+			return err
+		}
+		output.Success("Removed the Cursor rule's former copy at " + file)
+		return nil
+	}
+	backup := fmt.Sprintf("%s.imprint-%d.bak", file, time.Now().UnixNano())
+	if err := os.Rename(file, backup); err != nil {
+		return err
+	}
+	output.Warn("Moved " + file + " to " + backup + ": Istaryo's Cursor rule has another place now, and this one was not the text this release writes")
+	return nil
 }

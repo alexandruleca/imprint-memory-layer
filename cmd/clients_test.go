@@ -168,8 +168,13 @@ func TestConnectAndDisconnectOneClientLeaveTheOthersAlone(t *testing.T) {
 	if connected(cursor) || !connected(codex) {
 		t.Fatal("disconnecting cursor did not disconnect only cursor")
 	}
-	if left, _ := os.ReadDir(rules); len(left) != 1 || left[0].Name() != "mine.mdc" {
+	// The former copy was not this release's text, so it stays as a backup.
+	left, _ := os.ReadDir(rules)
+	if len(left) != 2 || !strings.HasPrefix(left[0].Name(), "imprint.mdc.imprint-") || !strings.HasSuffix(left[0].Name(), ".bak") || left[1].Name() != "mine.mdc" {
 		t.Fatalf("cursor rules after disconnect: %v", left)
+	}
+	if kept := readFile(t, filepath.Join(rules, left[0].Name())); kept != "an earlier release's rule" {
+		t.Fatalf("the backup holds %q", kept)
 	}
 	hooks, _ := os.ReadFile(filepath.Join(home, ".cursor", "hooks.json"))
 	if strings.Contains(string(hooks), "hook_entry") {

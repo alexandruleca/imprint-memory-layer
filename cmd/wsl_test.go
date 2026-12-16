@@ -734,6 +734,9 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	if _, err := os.Stat(former); !os.IsNotExist(err) {
 		t.Fatal("the rule's former copy remains, so Cursor would load it twice")
 	}
+	if kept, _ := filepath.Glob(former + ".imprint-*.bak"); len(kept) != 1 || readFile(t, kept[0]) != "an earlier release's rule" {
+		t.Fatalf("a former copy that is not this release's text was not kept: %v", kept)
+	}
 	if !slices.Equal(executable, []string{launcher, launcher}) {
 		t.Fatalf("made executable: %v", executable)
 	}

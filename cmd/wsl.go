@@ -754,7 +754,7 @@ func applyWSLProfile(p wslProfile, bp backendPaths, target string, local func(st
 			return err
 		}
 		if layout.formerRules != "" {
-			if err := os.Remove(local(layout.formerRules)); err != nil && !os.IsNotExist(err) {
+			if err := retireFormerCursorRule(local(layout.formerRules)); err != nil {
 				return err
 			}
 		}
