@@ -31,17 +31,21 @@ def samples(pcm: bytes):
     return np.concatenate([item.to_ndarray().reshape(-1) for item in frames])
 
 
+def installed() -> bool:
+    """Quick presence check. Loading verifies all five hashes before use."""
+    root = audio.model_root(MODEL)
+    return all((root / name).is_file() for name in MODEL.files)
+
+
 class Recognizer:
-    """One local model per active Echo session, also serializing cancelled calls
+    """One local model per active session, also serializing cancelled calls
     that are still finishing in a worker thread."""
     def __init__(self):
         self.lock = threading.Lock()
         self.model = None
 
-    def transcribe(self, pcm: bytes) -> str:
-        data = samples(pcm)
-        if not len(data):
-            return ""
+    def prepare(self) -> None:
+        """Load before opening the microphone so the first phrase need not wait for verification."""
         with self.lock:
             if self.model is None:
                 try:
@@ -52,6 +56,13 @@ class Recognizer:
                 except (ImportError, OSError, RuntimeError, ValueError) as error:
                     raise SetupError("Echo could not load Eek Whisper. Check the installation with "
                                      "python -m imprint.dictation install or choose LFM in Settings.") from error
+
+    def transcribe(self, pcm: bytes) -> str:
+        data = samples(pcm)
+        if not len(data):
+            return ""
+        self.prepare()
+        with self.lock:
             parts, _ = self.model.transcribe(data, task="transcribe", beam_size=1, best_of=1,
                                              temperature=0.0, without_timestamps=True, vad_filter=True,
                                              condition_on_previous_text=False)
