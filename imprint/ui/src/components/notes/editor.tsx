@@ -188,12 +188,13 @@ function useVersions(note: DraftView, workspace: string, open: boolean) {
   return { data, error, refresh };
 }
 
-export function NoteEditor({ draft, model, firstUse, now, onBack, onTrash, onRestored, onRemoved }: {
+export function NoteEditor({ draft, model, firstUse, now, backToTrash, onBack, onTrash, onRestored, onRemoved }: {
   draft: NoteDraft;
   /** The local model is installed. */
   model: boolean;
   firstUse: boolean;
   now: Date;
+  backToTrash: boolean;
   /** A narrow window goes back to the list. */
   onBack: () => void;
   onTrash: () => void;
@@ -230,7 +231,7 @@ export function NoteEditor({ draft, model, firstUse, now, onBack, onTrash, onRes
   };
 
   const back = (
-    <Button id="notes-back" variant="ghost" size="icon-sm" className={cn("lg:hidden", TOUCH_ICON)} aria-label={trashed ? "Back to the Trash" : "Back to the list"} onClick={onBack}><ArrowLeft /></Button>
+    <Button id="notes-back" variant="ghost" size="icon-sm" className={cn("lg:hidden", TOUCH_ICON)} aria-label={backToTrash ? "Back to the Trash" : "Back to the list"} onClick={onBack}><ArrowLeft /></Button>
   );
   const header = "flex min-h-12 shrink-0 items-center gap-x-1 border-b border-border px-1 py-1.5 sm:gap-x-2 sm:px-3";
   if (note.gone || (note.id && !note.note)) {

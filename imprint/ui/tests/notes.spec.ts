@@ -870,6 +870,26 @@ test.describe('the page', () => {
       expect(api.get('made-1').body).toBe('From the phone');
     });
 
+    test('Back still lists a note trashed elsewhere while words here are unsaved', async ({ page }) => {
+      const api = new NotesApi();
+      await openNotes(page, api);
+      await row(page, /Tour of the workshop/).tap();
+      await expect(text(page)).toHaveValue(/band saw/);
+      api.change('tour', { trashed_at: 1_797_000_000 });
+      await text(page).fill('Wait, I need this.');
+      await page.clock.runFor(1000);
+      await expect(page.getByText('Your last words here are not saved. Restore the note and they are.')).toBeVisible();
+      await page.getByRole('button', { name: 'Back to the list' }).tap();
+      await expect(page.getByRole('button', { name: 'Trash 2' })).toBeVisible();
+      const waiting = row(page, /Tour of the workshop.*Not saved/);
+      await expect(waiting).toHaveCount(1);
+      await expect(waiting).toBeFocused();
+      await waiting.tap();
+      await page.getByRole('button', { name: 'Restore', exact: true }).tap();
+      await expect(text(page)).toHaveValue('Wait, I need this.');
+      await expect.poll(() => api.get('tour').body).toBe('Wait, I need this.');
+    });
+
     test('with the keyboard up, the text keeps some room above the bar', async ({ page }) => {
       await openNotes(page, new NotesApi(), { address: '/notes/?note=tour' });
       await expect(page.locator('meta[name="viewport"]')).toHaveAttribute('content', /interactive-widget=resizes-content/);

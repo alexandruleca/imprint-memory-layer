@@ -29,6 +29,8 @@ type Phase =
   | { kind: "starting" }
   // Until the new version serves; the dashboard then reloads into it.
   | { kind: "updating" }
+  // The new version is running, but the person may decline the reload.
+  | { kind: "ready" }
   // The updater or the installer exited with an error.
   | { kind: "stopped" }
   // The installer finished, yet this server still runs the old version.
@@ -57,11 +59,17 @@ export function UpdateButton() {
   const watching = phase.kind === "updating";
   useEffect(() => {
     if (!watching || !target) return;
+    let active = true;
     const timer = setInterval(async () => {
       try {
         const [{ version }, status] = await Promise.all([getVersion(), getUpdate()]);
-        // The restarted server runs the new release: load its dashboard.
-        if (version === target) return window.location.reload();
+        if (!active) return; // A slower poll may finish after the last one.
+        if (version === target) {
+          // Ask only once, even when unsaved words keep this page open.
+          active = false;
+          setPhase({ kind: "ready" });
+          return window.location.reload();
+        }
         setLog(status.log);
         // A successful exit hands over to the installer or the server restart.
         if (status.failed) return setPhase({ kind: "stopped" });
@@ -77,7 +85,7 @@ export function UpdateButton() {
         // The server is restarting.
       }
     }, POLL_MS);
-    return () => clearInterval(timer);
+    return () => { active = false; clearInterval(timer); };
   }, [watching, target]);
 
   async function begin() {
@@ -94,14 +102,15 @@ export function UpdateButton() {
 
   if (!info?.update_available || !target) return null;
   const busy = phase.kind === "starting" || phase.kind === "updating";
+  const action = busy ? "Updating" : phase.kind === "ready" ? "Reload" : "Update";
+  const label = `${action} to ${target}${busy ? "…" : ""}`;
 
   return (
     <>
-      <Button onClick={() => setOpen(true)} className="shrink-0 max-[1100px]:px-2" aria-label={busy ? `Updating to ${target}…` : `Update to ${target}`}
-        title={busy ? `Updating to ${target}…` : `Update to ${target}`}>
+      <Button onClick={() => setOpen(true)} className="shrink-0 max-[1100px]:px-2" aria-label={label} title={label}>
         {busy ? <Spinner /> : <ArrowUpCircle aria-hidden />}
-        <span className="max-[1100px]:hidden min-[1500px]:hidden">{busy ? "Updating" : "Update"}</span>
-        <span className="hidden min-[1500px]:inline">{busy ? `Updating to ${target}…` : `Update to ${target}`}</span>
+        <span className="max-[1100px]:hidden min-[1500px]:hidden">{action}</span>
+        <span className="hidden min-[1500px]:inline">{label}</span>
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent showCloseButton={false} className="gap-0 p-0 sm:max-w-lg">
@@ -131,6 +140,7 @@ export function UpdateButton() {
             <Button variant="ghost" onClick={() => setOpen(false)}>
               {busy ? "Hide" : "Close"}
             </Button>
+            {phase.kind === "ready" && <Button onClick={() => window.location.reload()}>Reload dashboard</Button>}
             {!info.unsupported && (phase.kind === "idle" || phase.kind === "stopped" || phase.kind === "error") && (
               <Button onClick={begin}>
                 {phase.kind === "idle" ? "Update now" : "Try again"}
@@ -161,6 +171,7 @@ function Body({ phase, info, target, log }: { phase: Phase; info: UpdateInfo; ta
           <Spinner /> Updating to {target}. The dashboard reloads when the new version is running.
         </p>
       )}
+      {phase.kind === "ready" && <p role="status">Istaryo {target} is running. Save your work, then reload the dashboard.</p>}
       {phase.kind === "stopped" && (
         <p role="alert">The update to {target} failed. Its log shows why.</p>
       )}
