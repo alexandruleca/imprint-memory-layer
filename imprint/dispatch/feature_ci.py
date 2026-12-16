@@ -51,7 +51,7 @@ def event_for(workflow: str, branch: str, base: str) -> str:
     raise ValueError('The full CI workflow runs on neither this branch nor a pull request into its base')
 
 
-def _pull(url: str, repo: str, branch: str, base: str, head: str, feature: dict, passed: bool) -> str:
+def _pull(url: str, repo: str, branch: str, base: str, head: str, feature: dict, passed: bool) -> dict:
     pr = prs.find(url, branch, refresh=True, optional=False)
     if not pr:
         pr = prs.create(url, base=base, head=branch, title=f"{feature['title']} ({feature['id']})",
@@ -65,7 +65,7 @@ def _pull(url: str, repo: str, branch: str, base: str, head: str, feature: dict,
     if passed and pr.get('isDraft'):
         prs._gh('pr', 'ready', str(int(pr['number'])), '--repo', repo, optional=False)
         prs.forget(url, branch)
-    return pr.get('url') or ''
+    return {'pull': pr.get('url') or '', 'draft': bool(pr.get('isDraft') and not passed)}
 
 
 def check(path: str, remote: str, branch: str, base: str, head: str, feature: dict, *, passed: bool) -> dict:
@@ -87,7 +87,7 @@ def check(path: str, remote: str, branch: str, base: str, head: str, feature: di
         if not repo or not prs.available():
             raise ValueError('Reading full CI requires a GitHub remote and the GitHub CLI (gh)')
         if event == 'pull_request':
-            result['pull'] = _pull(url, repo, branch, base, head, feature, passed)
+            result.update(_pull(url, repo, branch, base, head, feature, passed))
         ci, detail = base_ci._verdict(repo, branch, head, event=event, workflow=workflow.split('/')[-1])
         return dict(result, ci=ci, detail=detail or f'Full CI on {head[:12]} is {ci}.')
     except (ImportError, ValueError, git.GitError, prs.GitHubError) as error:

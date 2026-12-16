@@ -57,6 +57,9 @@ FAKE_CLAUDE = textwrap.dedent('''\
         os.chmod(os.path.join(cache, 'go.mod'), 0o444)
         os.chmod(cache, 0o555)
     mode = os.environ.get('FAKE_MODE', 'review')
+    if mode == 'combined':
+        print(os.environ['FAKE_VERDICT'])
+        sys.exit(0)
     if mode == 'signed-out':
         # What Claude Code printed for T-ja5sb on 2026-11-28, 0.8 s after it started (ADR 0255).
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'is_error': True, 'result': 'Not logged in \\u00b7 Please run /login'}}))

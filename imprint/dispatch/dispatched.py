@@ -32,7 +32,7 @@ from .. import OWN_ENV, dashboard_auth, git_isolation, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from ..tasks.text import indented, one_line
-from . import feature_work, folders, git, grok, guards, landing_session, opencode, refguard, run_temp, runners, store, worktrees
+from . import feature_review, feature_work, folders, git, grok, guards, landing_session, opencode, refguard, run_temp, runners, store, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -119,8 +119,14 @@ def is_handback(run: dict) -> bool:
     return bool(run.get('handback')) or run['role'] == 'shepherd'
 
 
+def combined_review(run: dict) -> dict | None:
+    if run.get('role') == 'review' and run.get('refs'):
+        return json.loads(run['refs']).get('combined')
+    return None
+
+
 def read_only(run: dict) -> bool:
-    return is_handback(run) or run['role'] in ('refine', 'mend')
+    return bool(combined_review(run)) or is_handback(run) or run['role'] in ('refine', 'mend')
 
 
 def instructions() -> str:
@@ -999,6 +1005,7 @@ def _published_task_tip(task: str, folder: dict, workspace: str, *,
 
 def start(task: str, *, workspace: str | None = None, client: str | None = None,
           role: str = 'work', handback: bool = False, landing: dict | None = None,
+          combined: dict | None = None,
           symptom: dict | None = None, live_holder: dict | None = None, folder: dict | None = None,
           on_wait=None, cancelled=None, minutes: float | None = None) -> tuple[dict, subprocess.Popen]:
     """Claim ``task`` and start a Dispatched session of ``client`` on it
@@ -1042,7 +1049,11 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if role == 'work' and state['status'] not in WORKABLE:
         raise ValueError(f"{state['id']} is {tasks.STATUS_LABELS.get(state['status'], state['status'])}: "
                          'a Dispatched session works on Backlog, Ready or Stale Tasks')
-    if role == 'review' and state['status'] != 'review':
+    if combined and (role != 'review' or landing or state['status'] != 'done' or state.get('holder')
+                     or state.get('feature') != combined['feature'] or state['project'] != combined['project']
+                     or state['id'] not in combined['members']):
+        raise ValueError('The completed Task is unavailable for combined review')
+    if role == 'review' and not combined and state['status'] != 'review':
         raise ValueError(f"{state['id']} is not in Review: a Dispatched review checks finished work")
     if role == 'refine' and state['status'] != 'backlog':
         raise ValueError(f"{state['id']} is not in Backlog: a Dispatched refinement grooms Backlog Tasks (ADR 0230)")
@@ -1096,11 +1107,12 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         binary = found['binary']
     if problem := clients.launch_problem(runner, binary, distro):
         raise LookupError(f'{runner.label} is not available{where}: {problem}')
+    scratch = role in READ_ONLY_ROLES or bool(combined)
     base = target = refresh_error = origin = fetched = None
     # A Task worked on before continues from its Handoff (ADR 0223).
     handoff = (tasks.handoff(state['id'], workspace=workspace)
-               if state.get('checkpoints') and role not in READ_ONLY_ROLES else None)
-    if role not in READ_ONLY_ROLES:
+               if state.get('checkpoints') and not scratch else None)
+    if not scratch:
         if state.get('blocked') or state.get('open_blockers'):
             raise ValueError(f"{state['id']} is blocked or waiting for its Blockers to reach Done")
         origin = guards.branch_base(state['id'], workspace)
@@ -1157,7 +1169,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     # T-cyhks): never an older "Dispatched … continuing at" that outranked a
     # worker's later commit as the Handoff's last event.
     prior_branch = prior_tip = None
-    if not landing and role not in READ_ONLY_ROLES:
+    if not landing and not scratch:
         prior_branch, prior_tip = _published_task_tip(state['id'], folder, workspace, fetched=fetched)
     if prior_tip and on_branch.startswith(prefix):
         # Task-branch review or takeover: the Handoff is the last checkpoint, so
@@ -1169,7 +1181,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         prior_branch = prior_tip = None
     elif not (role == 'review' and start_at and not on_branch.startswith(prefix)):
         prior_branch = prior_tip = None  # only interactive reviews seed from prior_*
-    if role not in READ_ONLY_ROLES and not landing:
+    if not scratch and not landing:
         occupied = worktrees.occupied(folder, state['id'], state['title'], prior_branch=prior_branch, prune=True)
         if occupied:
             marker = 'The Dispatcher passed over this Task because its branch is checked out in another worktree.'
@@ -1188,7 +1200,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         last_message = wsl.linux_path(distro, last_message)
     actor = tasks.agent(session_of(run_id), client=runner.client)
     scratch_id = state.get('id') or (f"mend-{(symptom or {}).get('kind') or run_id}" if role == 'mend' else '')
-    mend_refs = None
+    mend_refs = {'combined': combined} if combined else None
     if role == 'mend':
         mend_refs = {'symptom': symptom, 'live_holder': bool(live_holder), 'scratch_id': scratch_id,
                      'skip_claim': bool(skip_claim)}
@@ -1212,7 +1224,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         if not skip_claim:
             try:
                 claimed = tasks.claim(state['id'], actor=actor, pid=os.getpid(), workspace=workspace,
-                                      for_person=role == 'shepherd', landing=bool(landing))
+                                      for_person=role == 'shepherd', landing=bool(landing or combined))
             except (PermissionError, ValueError) as error:
                 store.update(run_id, ended_at=time.time(), outcome='refused', detail=str(error))
                 raise
@@ -1255,7 +1267,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 finish(run_id, None, reason=f'was not started: {who or "its claim ended"}', stopped=True, started=False)
                 raise ClaimLost(f"{state['id']}: {who or 'its claim ended'} before the session started")
         _call_off(cancelled)
-        if role not in READ_ONLY_ROLES:
+        if not scratch:
             if guards.branch_base(state['id'], workspace) != origin:
                 raise Cancelled('the Task base changed while its claim was being prepared')
             # Sync can bring new Blocker links or a changed Blocker's work while the claim travels.
@@ -1277,8 +1289,14 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             if (current_handoff['task']['status'] != 'done' or 'user' in current_handoff['task']['assignees']
                     or current_handoff.get('last_checkpoint') != handoff.get('last_checkpoint')):
                 raise Cancelled('the reviewed checkpoint changed while the claim travelled')
+        if combined:
+            try:
+                feature, children = feature_review.current(combined, folder, workspace)
+            except (git.GitError, ValueError, LookupError) as error:
+                raise Cancelled(str(error)) from error
+            folder = dict(folder, commit=combined['head'], branch=combined['branch'])
         worktree = (landing_session.prepare(folder, state, run_id, landing) if landing
-                    else worktrees.scratch(folder, scratch_id) if role in READ_ONLY_ROLES  # read only, no branch (ADR 0230)
+                    else worktrees.scratch(folder, scratch_id) if scratch  # read only, no branch (ADR 0230)
                     else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
                                            base=base, target=target, refresh_error=refresh_error,
                                            prior_branch=prior_branch, prior_tip=prior_tip,
@@ -1306,7 +1324,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                     f" for {(symptom or {}).get('kind')}"
                     + (f" on {state['id']}" if state.get('id') else '') + '.')
             branch = commit = None
-        elif role in READ_ONLY_ROLES:
+        elif scratch:
             text = (f"{REFINE_MARK if role == 'refine' else HANDBACK_MARK} with {runner.label} on this device{where}: "
                     f"a read-only copy at {worktree['path']} of {worktree['base']} at {worktree['base_commit']}.")
             branch = commit = None
@@ -1333,21 +1351,24 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 branch, commit = on_branch, start_at
         if landing:
             text = f"Dispatched to land with {runner.label}: {worktree['branch']} from {base} at {landing['target']}."
-        if state.get('id') and not skip_claim:
+        if state.get('id') and not skip_claim and not combined:
             tasks.checkpoint(state['id'], text, branch=branch, commit=commit,
                              next_step='The Dispatched session takes the claim over and works the Task.',
                              actor=actor, workspace=workspace)
         elif state.get('id') and role == 'mend':
             tasks.comment(state['id'], text, actor=SYSTEM, workspace=workspace,
                           to=['holder'] if live_holder else ['user'])
-        review_base = (worktree['merge_pending'] or worktree['base_commit']) if role == 'review' else None
-        landed = landed_work(folder['path'], worktree, checked=start_at, made=made) if role == 'review' else None
-        prompt_state = claimed.get('task') or state
-        text = prompt(prompt_state, workspace=workspace, worktree=worktree, token=claimed.get('token') or '',
-                      role=role, note=runner.note, handoff=handoff, base=review_base,
-                      said=persons_comments(state['id'], workspace) if state.get('id') else (),
-                      symptom=symptom, live_holder=live_holder, landed=landed, tmp_dir=tmp_dir,
-                      distro=distro)
+        if combined:
+            text = feature_review.prompt(feature, children, combined)
+        else:
+            review_base = (worktree['merge_pending'] or worktree['base_commit']) if role == 'review' else None
+            landed = landed_work(folder['path'], worktree, checked=start_at, made=made) if role == 'review' else None
+            prompt_state = claimed.get('task') or state
+            text = prompt(prompt_state, workspace=workspace, worktree=worktree, token=claimed.get('token') or '',
+                          role=role, note=runner.note, handoff=handoff, base=review_base,
+                          said=persons_comments(state['id'], workspace) if state.get('id') else (),
+                          symptom=symptom, live_holder=live_holder, landed=landed, tmp_dir=tmp_dir,
+                          distro=distro)
         # What the client may do where it runs beyond what every run gets
         # (Codex: loopback behind its proxy), asked of the binary that starts
         # now, in the worktree it starts in: a Codex updated or replaced since
@@ -1904,6 +1925,28 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     if exit_code not in (0, None) and not (stopped or lost or reason):
         clients.forget(run.get('distro'))
     state = _state_or_none(task, workspace)
+    if plan := combined_review(run):
+        outcome, detail = 'stopped' if stopped else 'failed', reason or 'The review did not finish'
+        try:
+            verdict, who = claimcheck.standing(task, workspace, session_of(run_id))
+            if lost or verdict != claimcheck.HELD:
+                outcome, detail = 'lost', lost or who or 'The review claim ended'
+            elif not reason and exit_code in (0, None):
+                text = log_tail(store.log_path(run_id), limit=20000, client=run['client'])
+                outcome, detail = feature_review.finish(plan, run, text)
+        except (ValueError, LookupError, git.GitError, OSError) as error:
+            detail = f'Could not verify the combined review: {error}'
+        finally:
+            holder = (state.get('holder') or state.get('previous_holder')) if state else None
+            if holder and holder.get('session') == run['session']:
+                try:
+                    tasks.release(task, actor=SYSTEM, workspace=workspace, expected_session=run['session'])
+                except (ValueError, PermissionError):
+                    pass  # another holder or the person ended this claim
+            store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome=outcome, detail=detail)
+            if run.get('worktree'):
+                _remove_scratch(run)
+        return store.get(run_id)
     # An ordinary review's own Done/Ready move is recognised before a claim-loss,
     # claim-ended stop, or session time-limit failure (ADR 0304): another claim,
     # a person move that ends the claim (ENDED), or a timeout while the reviewer
