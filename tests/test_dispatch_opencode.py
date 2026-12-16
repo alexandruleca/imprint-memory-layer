@@ -235,7 +235,7 @@ class SignInTests(unittest.TestCase):
                 self.lay_out(agents=agents)
 
 
-@unittest.skipIf(sys.platform == 'win32', 'OpenCode is never started on native Windows')
+@unittest.skipUnless(sys.platform.startswith('linux'), 'OpenCode is started on Linux only, and macOS has no timeout program')
 class LimitTests(unittest.TestCase):
     def test_a_command_that_takes_too_long_ends_with_all_it_started(self):
         with tempfile.TemporaryDirectory() as temp:
