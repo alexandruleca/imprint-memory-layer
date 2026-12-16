@@ -53,7 +53,7 @@ On every page, on the right of the top row; below 1400 pixels wide most of them 
   Its menu switches to another one (the dashboard reloads), creates one with **New workspace…** and switches to it, and opens **Manage workspaces…**.
   The simple dashboard leaves it out while there is one workspace.
 
-**Connection and job notices.** When the local service stops answering, a banner says so and offers **Retry connection**; the dashboard reconnects on its own.
+**Connection and job notices.** When the local service misses three checks in a row, a banner says so and offers **Retry connection**; the dashboard reconnects on its own.
 A job this tab saw waiting or running is announced when it finishes, fails or is cancelled, whichever page is open; a failure says why and offers **Retry** and **Open queue**.
 
 ## Simple and advanced
