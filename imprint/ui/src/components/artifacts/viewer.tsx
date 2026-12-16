@@ -32,6 +32,7 @@ import { cn } from "@/lib/utils";
 import { artifactHref, KindChip } from "./artifact-card";
 import { CommentedArtifact, type CommentedParts } from "./comments";
 import { CompareDialog } from "./compare";
+import { CanvasStage, type CanvasPlace } from "./canvas";
 import { DeckStage } from "./deck";
 import { FullscreenBar, fullscreenClass, useFullscreen, type FullscreenMode } from "./fullscreen";
 import { AboutPanel, SharePanel, VersionsPanel, type ComparePair, type Editing } from "./panels";
@@ -282,10 +283,11 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   // The person's choice of panel; until they make one, Comments where the panel has room beside the Artifact.
   const [chosen, setPanel] = useState<PanelKey | null | undefined>(undefined);
   const selected = artifact?.versions.find((v) => v.id === version || `v${v.number}` === version) ?? artifact?.versions[0];
-  const panel = chosen === undefined ? (layout === "wide" && selected?.kind !== "deck" ? "comments" : null) : chosen;
+  const panel = chosen === undefined ? (layout === "wide" && selected?.kind !== "deck" && selected?.kind !== "canvas" ? "comments" : null) : chosen;
   // CommentedArtifact remounts for every Version. A slide's id survives reordering.
   const lastSlide = useRef<string | null>(null);
   const [deckPanels, setDeckPanels] = useState({ list: true, notes: true });
+  const canvasPlace = useRef<CanvasPlace | null>(null);
   const [frameWidth, setFrameWidth] = useState<FrameWidth>("full");
   const escapeRef = useRef(false);
   // The page, not the box that shows the Artifact: that box is made again when another Version opens (ADR 0428).
@@ -352,8 +354,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   const links = artifact.links ?? [];
   const live = links.filter((l) => standing(l, now) === "live");
   const newest = artifact.latest;
-  // A Demo replays a Presentation; it is not presented itself (ADR 0419).
-  const presentsLinks = shown.kind !== "demo";
+  // A Demo replays a Presentation; it is not presented itself (ADR 0419). A Presentation records one page, and a canvas is many.
+  const presentsLinks = shown.kind !== "demo" && shown.kind !== "canvas";
   const openVersion = (v: ArtifactVersion) => onOpenVersion(v.id === artifact.latest ? undefined : v.id);
 
   /** Presents a live link: its Version opens first when another is shown. */
@@ -451,7 +453,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
                 aria-controls={controls} onClick={() => toggle("share")} />
               <ToolButton icon={Info} label="About" labels={false} pressed={panel === "about"} aria-controls={controls} onClick={() => toggle("about")} />
               <span className="mx-1 h-5 w-px bg-border" aria-hidden />
-              <WidthSwitch value={frameWidth} onChange={setFrameWidth} />
+              {shown.kind !== "canvas" && <WidthSwitch value={frameWidth} onChange={setFrameWidth} />}
               <Button size="icon-sm" variant="ghost" className="rounded-full" aria-label="Full screen" title="Full screen" onClick={fullscreen.enter}>
                 <Maximize />
               </Button>
@@ -501,6 +503,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
                 onExit={fullscreen.exit} onCopy={(url) => void copy(url, "Slide link")}>
                 {content}
               </DeckStage>
+            ) : shown.kind === "canvas" && shown.view ? (
+              <CanvasStage artifact={artifact.id} version={shown} workspace={workspace} sandbox={FRAME_SANDBOX} full={covered} placeRef={canvasPlace} />
             ) : content}
           </StageBox>
           {layout !== "phone" && sidePanel}

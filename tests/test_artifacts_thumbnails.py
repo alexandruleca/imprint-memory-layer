@@ -5,6 +5,7 @@ that wait and then stop, and the desktop app's claim and delivery."""
 
 import contextlib
 import io
+import json
 import os
 import http.server
 import socket
@@ -441,6 +442,25 @@ class RealBrowserTests(ThumbnailTestCase):
         self.assertLess(low, 100)  # text on a light page
         self.assertGreater(high, 200)
         self.assertEqual(self.thumbnail(picture).size, (640, 400))
+
+    def test_a_canvas_shows_the_screens_of_its_first_page_with_their_scripts_run(self):
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            free = probe.getsockname()[1]
+        with patch.object(origin, 'port', return_value=free):
+            self.assertIsNone(origin.start(8420)['error'])
+        self.addCleanup(origin.stop)
+        # Two screens of 600 x 700 fill the still's height: drawn at 1:1, from 24 to 624 and from 656 to 1256.
+        placed = [dict(id=name, title=name, page=page, file=f'{name}.html', x=x, y=0, width=600, height=700)
+                  for name, page, x in (('left', 'Flow', 0), ('right', 'Flow', 632), ('other', 'Later', 0))]
+        paint = '<!DOCTYPE html><body><script>document.body.style.background = "%s"</script>'
+        canvas = self.make(title='Flow', kind='canvas', files={
+            'board.json': json.dumps({'screens': placed}), 'left.html': paint % 'rgb(20, 160, 60)',
+            'right.html': paint % 'rgb(30, 60, 200)', 'other.html': paint % 'rgb(200, 30, 30)'})
+        with patch.dict(os.environ, {'IMPRINT_ARTIFACTS_THUMBNAIL_BROWSER': test_browser()}):
+            self.assertTrue(thumbnails.Renderer().step())
+        shot = self.thumbnail(canvas).convert('RGB')
+        self.assertEqual([shot.getpixel((x, 200)) for x in (160, 480)], [(20, 160, 60), (30, 60, 200)])
 
     def test_a_page_cannot_send_the_browser_elsewhere_to_be_captured(self):
         hits = []

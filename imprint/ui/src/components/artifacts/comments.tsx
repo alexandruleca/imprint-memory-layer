@@ -197,8 +197,8 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<ArtifactComment | null>(null);
   const viewable = !!shown.view;
-  // A Demo's player has no pin tool: its Comments are on the whole Artifact (ADR 0419).
-  const pinnable = shown.kind !== "demo";
+  // A Demo's player has no pin tool (ADR 0419), nor does a canvas's board: their Comments are on the whole Artifact.
+  const pinnable = shown.kind !== "demo" && shown.kind !== "canvas";
 
   // Numbered in the order they were made, as their pins show.
   const labels = useMemo(() => new Map(comments.map((comment, index) => [comment.id, index + 1])), [comments]);
@@ -404,8 +404,9 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
       {!cached.data && !cached.error && <Skeleton className="h-24 w-full" />}
       {cached.data && comments.length === 0 && (
         <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
-          No Comments yet. Press <span className="font-medium text-foreground">Comment</span>, click a spot and write what should change:
-          the agent that made it reads them.
+          No Comments yet. {pinnable
+            ? <>Press <span className="font-medium text-foreground">Comment</span>, click a spot and write</> : "Write"} what should change: the
+          agent that made it reads them.
         </p>
       )}
       {listed.length > 0 && (
