@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from client_sessions import WORK, GrokSession
 
-from imprint import grok_sessions, transcripts
+from imprint import cli_conversations, cli_summarize, grok_sessions, learning_health, session_learn, transcripts
 
 
 class GrokSessionTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class GrokSessionTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name) / '.grok'
-        patcher = patch.object(grok_sessions, 'export_root', return_value=Path(folder.name) / 'exports')
+        patcher = patch.object(grok_sessions, 'export_root', return_value=Path(folder.name) / 'grok_sessions')
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -147,6 +147,28 @@ class GrokSessionTests(unittest.TestCase):
         with patch.dict(os.environ, {'GROK_HOME': '/elsewhere/grok'}):
             os.environ.pop('IMPRINT_WSL_DISTRO', None)
             self.assertEqual(grok_sessions.default_home(), Path('/elsewhere/grok'))
+
+    def test_learn_reads_the_store_and_the_stop_hook_the_same_session(self):
+        session = GrokSession(self.home)
+        path, = cli_conversations.store_transcripts('grok', self.home)
+        self.assertEqual(cli_conversations.identify(str(path)), ('conversation/602eeba1', cli_conversations.derive_project(f'{WORK}/w')))
+        named = self.home / 'agent-host' / 'projects' / 'home-person' / 'agent-transcripts' / session.id / f'{session.id}.jsonl'
+        for argument, learned in ((named, path), (self.home / 'projects' / 'other.jsonl', None)):
+            with patch.object(session_learn.sys, 'argv', ['session_learn', str(argument)]), patch.object(session_learn, 'learn') as learn, \
+                    patch('imprint._cli_signals.install'):
+                session_learn.main()
+            self.assertEqual(learn.call_args.args, (str(argument),))
+            export = learn.call_args.kwargs['export']
+            self.assertEqual(export and export(), learned)
+        self.assertEqual({learning_health.client_of(str(place)) for place in (named, path)}, {'grok'})
+        self.assertEqual(learning_health._same(str(named)), learning_health._same(str(path)))
+
+    def test_a_summary_reads_the_conversation(self):
+        GrokSession(self.home, 'grok-turns.json')
+        path, = grok_sessions.export(self.home)
+        text = cli_summarize._extract_transcript_text(path, 10_000)
+        self.assertTrue(text.startswith('USER:\nrun: sleep 12; echo finished-sleeping\n\nASSISTANT:\nStep 1: I run it.'), text[:200])
+        self.assertNotIn('user_info', text)
 
 
 if __name__ == '__main__':

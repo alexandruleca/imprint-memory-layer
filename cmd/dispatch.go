@@ -34,9 +34,8 @@ type client struct {
 	// PATH, Cursor's profile gets the launcher, MCP entry and rule, no hooks
 	// (ADR 0235). Without it, registering Cursor writes nothing and lets learn
 	// read the conversations the Cursor app records there (ADR 0052). Grok and
-	// OpenCode run inside WSL as well; Grok's conversations are not learned, so
-	// it has no store (ADR 0446). Every registration puts the imprint command in
-	// the home (ADR 0091).
+	// OpenCode run inside WSL as well. Every registration puts the imprint
+	// command in the home (ADR 0091).
 	wslHome func(wslProfile) string
 	// store is the directory where imprint learn reads the client's
 	// conversations on this computer (imprint.cli_conversations --store
@@ -132,7 +131,8 @@ var clients = []client{
 	// says how Istaryo acts once there (ADR 0446).
 	{name: "grok", label: "Grok", connect: SetupGrok, registrations: grokRegistrations,
 		wslHome: func(p wslProfile) string { return p.GrokHome },
-		skills:  platform.GrokSkillsDirs,
+		store:   platform.GrokHome, wslStore: func(p wslProfile) string { return p.GrokHome },
+		skills: platform.GrokSkillsDirs,
 		wslSkills: func(p wslProfile) []string {
 			return append(wslUnder(p.Home, ".agents", "skills"), wslUnder(p.GrokHome, "skills")...)
 		}},
@@ -192,14 +192,6 @@ func wslClientDir(p wslProfile, target string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("target must be %s", wslTargetChoices())
-}
-
-// wslNotLearned reports whether target can be registered for WSL but keeps
-// conversations learn does not read.
-func wslNotLearned(target string) bool {
-	return slices.ContainsFunc(clients, func(c client) bool {
-		return c.name == target && c.wslHome != nil && c.wslStore == nil
-	})
 }
 
 // wslStoreDir is where learn reads a registered target's conversations.

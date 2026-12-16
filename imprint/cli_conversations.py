@@ -1,22 +1,23 @@
 """Learn coding-client conversations into imprint memory.
 
 Reads Claude Code session transcripts (plus Claude's auto-memory files), Codex
-rollouts, Cursor agent conversations, GitHub Copilot sessions, Cline
-sessions and OpenCode sessions, extracts Q+A exchange pairs, classifies each by type, and stores them as searchable memories. A
-conversation's recorded working directory decides its workspace (ADR 0034)
-and its project name.
+rollouts, Cursor agent conversations, GitHub Copilot sessions, Cline sessions,
+OpenCode sessions and Grok sessions, extracts Q+A exchange pairs, classifies
+each by type, and stores them as searchable memories. A conversation's
+recorded working directory decides its workspace (ADR 0034) and its project
+name.
 
 A store is the directory a client keeps its conversations in: Claude Code's
 CLAUDE_CONFIG_DIR (default ~/.claude), Codex's CODEX_HOME (default ~/.codex),
-Cursor's ~/.cursor, Copilot's COPILOT_HOME (default ~/.copilot) or Cline's
-sessions directory (default ~/.cline/data/sessions) or OpenCode's data
-directory (default ~/.local/share/opencode). The Go CLI's client table names them. In a WSL path
-context (IMPRINT_WSL_DISTRO, as the WSL bridge sets it) Linux paths, the
-store's and the recorded cwds, resolve the way the bridge resolves them
-(ADR 0026, ADR 0037).
+Cursor's ~/.cursor, Copilot's COPILOT_HOME (default ~/.copilot), Cline's
+sessions directory (default ~/.cline/data/sessions), OpenCode's data directory
+(default ~/.local/share/opencode) or Grok's GROK_HOME (default ~/.grok). The
+Go CLI's client table names them. In a WSL path context (IMPRINT_WSL_DISTRO,
+as the WSL bridge sets it) Linux paths, the store's and the recorded cwds,
+resolve the way the bridge resolves them (ADR 0026, ADR 0037).
 
 Usage:
-  python -m imprint.cli_conversations --store claude-code|codex|cursor|copilot|cline|opencode <dir> [--store ...]
+  python -m imprint.cli_conversations --store claude-code|codex|cursor|copilot|cline|opencode|grok <dir> [--store ...]
   python -m imprint.cli_conversations --transcript <path>
 """
 
@@ -57,7 +58,7 @@ MIN_EXCHANGE_LEN = 1
 LEARNER_VERSION = 3
 
 CLIENTS = {"claude-code": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot", "cline": "Cline",
-           "opencode": "OpenCode"}
+           "opencode": "OpenCode", "grok": "Grok"}
 
 
 def parse_exchanges(transcript_path: str) -> list[dict]:
@@ -178,6 +179,10 @@ def store_transcripts(client: str, root: Path) -> list[Path]:
         # transcript in Imprint's data directory (ADR 0124).
         from . import opencode_sessions
         return opencode_sessions.export(root)
+    if client == "grok":
+        # One SQLite database per session, exported likewise (ADR 0462).
+        from . import grok_sessions
+        return grok_sessions.export(root)
     return [*root.glob("sessions/**/rollout-*.jsonl"), *root.glob("archived_sessions/rollout-*.jsonl")]
 
 
@@ -501,7 +506,7 @@ def learn(stores: list[tuple[str, str]]) -> int:
 def main():
     parser = argparse.ArgumentParser(description="Learn coding-client conversations.")
     parser.add_argument("--store", nargs=2, action="append", default=[], metavar=("CLIENT", "DIR"),
-                        help="client store to learn (claude-code, codex, cursor, copilot, cline or opencode); repeatable")
+                        help="client store to learn (claude-code, codex, cursor, copilot, cline, opencode or grok); repeatable")
     parser.add_argument("--transcript", help="index a single transcript")
     parser.add_argument("--repair-worktrees", action="store_true", help="preview project moves for indexed worktree conversations")
     parser.add_argument("--apply", action="store_true", help="apply the worktree conversation repair")

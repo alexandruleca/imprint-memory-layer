@@ -53,14 +53,11 @@ func TestWSLTargetsAreTheClientsWithAWSLHome(t *testing.T) {
 		}
 	}
 	// Learn reads each target's store; Cline's sessions are in its data
-	// directory, OpenCode's database in its own, and Grok's are not learned.
-	for target, want := range map[string]string{"claude-code": p.ClaudeHome, "codex": p.CodexHome, "cursor": p.CursorHome, "cline": "/h/.cline/data/sessions", "copilot": p.CopilotHome, "opencode": p.OpenCodeData} {
-		if dir, err := wslStoreDir(p, target); err != nil || dir != want || wslNotLearned(target) {
+	// directory and OpenCode's database in its own.
+	for target, want := range map[string]string{"claude-code": p.ClaudeHome, "codex": p.CodexHome, "cursor": p.CursorHome, "cline": "/h/.cline/data/sessions", "copilot": p.CopilotHome, "opencode": p.OpenCodeData, "grok": p.GrokHome} {
+		if dir, err := wslStoreDir(p, target); err != nil || dir != want {
 			t.Fatalf("%s store: %q, %v", target, dir, err)
 		}
-	}
-	if !wslNotLearned("grok") {
-		t.Fatal("learn expects a store for Grok")
 	}
 	if dir, err := wslStoreDir(wslProfile{Home: "/h"}, "cline"); err != nil || dir != "" {
 		t.Fatalf("a profile without Cline has a Cline store: %q, %v", dir, err)

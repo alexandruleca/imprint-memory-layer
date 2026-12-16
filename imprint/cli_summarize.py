@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from imprint import config_schema
+from imprint import transcripts
 from imprint import vectorstore as vs
 
 _SUMMARIZER_PROMPT = (
@@ -64,14 +65,15 @@ def _detect_format(lines: Iterable[str]) -> str:
     them. A message tells Claude Code's and Cursor's apart from Codex's,
     whose rule also fits records of theirs such as Cursor's ``turn_ended``."""
     seen = {_format_of(line) for line in islice(lines, _FORMAT_LINES)}
-    return next((fmt for fmt in ("claude", "cursor", "codex") if fmt in seen), "unknown")
+    return next((fmt for fmt in ("exported", "claude", "cursor", "codex") if fmt in seen), "unknown")
 
 
 def _format_of(line: str) -> str:
     """Inspect one JSONL record and guess the transcript format.
 
-    Returns 'claude', 'cursor', 'codex', or 'unknown'. The extractor below
-    handles Codex's on its own and reads every other one the same way.
+    Returns 'exported', 'claude', 'cursor', 'codex', or 'unknown'. The
+    extractor below handles Codex's and Imprint's exports on their own and
+    reads every other one the same way.
     """
     try:
         obj = json.loads(line)
@@ -80,6 +82,9 @@ def _format_of(line: str) -> str:
     if not isinstance(obj, dict):
         return "unknown"
     t = obj.get("type")
+    # Imprint's exports of OpenCode's and Grok's sessions (session_log)
+    if t in ("opencode.session", "grok.session"):
+        return "exported"
     # Claude Code: {"type": "user"|"assistant", "message": {"content": [...]}}
     if t in ("user", "assistant") and isinstance(obj.get("message"), dict):
         return "claude"
@@ -104,6 +109,7 @@ def _extract_transcript_text(path: Path, max_tokens: int) -> str:
       * Cursor CLI: {"role": "user|assistant", "message": {"content": [...]}}
       * Codex CLI rollout: {"type": "agent_message|user_message|...", "message": "str"}
         with events for reasoning, exec_command_begin/end, turn lifecycle, etc.
+      * Imprint's exports of OpenCode's and Grok's sessions
       * Generic OpenAI chat: {"role": "user|assistant", "content": "..." | [...]}
     """
     entries: list[str] = []
@@ -120,6 +126,12 @@ def _extract_transcript_text(path: Path, max_tokens: int) -> str:
             except json.JSONDecodeError:
                 continue
             if not isinstance(rec, dict):
+                continue
+
+            if fmt == "exported":
+                role, text = transcripts.message(rec) or ("", "")
+                if text := text.strip():
+                    entries.append(f"{'USER' if role == 'user' else 'ASSISTANT'}:\n{text}")
                 continue
 
             if fmt == "codex":
