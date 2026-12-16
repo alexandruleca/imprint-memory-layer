@@ -6,7 +6,7 @@ description: A paired exchange confirms a Dispatched claim when outbound Board r
 - Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) — which exchanges confirm delivery and how unconfirmed delivery holds startup
-- Amended by: [ADR 0446](0446-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) — what confirms delivery to a linked device, when its failed sync holds claims, and where a hold is kept
+- Amended by: [ADR 0448](0448-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) — what confirms delivery to a linked device, when its failed sync holds claims, and where a hold is kept
 - Related: [Dispatcher sessions](../dispatcher/sessions.md), [the Board](../tasks.md)
 
 ## Context

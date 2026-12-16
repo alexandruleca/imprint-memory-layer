@@ -1,12 +1,12 @@
 ---
-title: ADR 0447 — After a claim hold, the other kinds of start go first
+title: ADR 0449 — After a claim hold, the other kinds of start go first
 description: A pass still tries a mending, a landing session, a Review and Work in that order, but a kind whose claim did not reach a paired device lets the later ones go first, so that one slow device cannot keep every other Task from being tried.
 ---
 
 - Status: Accepted
 - Date: 2026-12-16
 - Amends: [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) — a mending's place in the pass after one that could not be claimed
-- Related: [ADR 0352](0352-dispatch-waits-for-outbound-board-delivery.md) (the hold), [ADR 0446](0446-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) (claims over the live link)
+- Related: [ADR 0352](0352-dispatch-waits-for-outbound-board-delivery.md) (the hold), [ADR 0448](0448-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) (claims over the live link)
 
 ## Context
 

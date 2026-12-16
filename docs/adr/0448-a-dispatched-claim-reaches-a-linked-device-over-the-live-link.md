@@ -1,5 +1,5 @@
 ---
-title: ADR 0446 — A Dispatched claim reaches a linked device over the live link
+title: ADR 0448 — A Dispatched claim reaches a linked device over the live link
 description: The Dispatcher sends a claim's Task to a paired device over their live link and gets that device's record of it back, instead of waiting for a sync that compares every memory; devices without a link still use the sync.
 ---
 
