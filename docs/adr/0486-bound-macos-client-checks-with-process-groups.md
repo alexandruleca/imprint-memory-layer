@@ -40,3 +40,8 @@ Revisit this if the Dispatcher gains a shared command runner with bounded input 
 
 - `test_dispatch_opencode.LimitTests` checks standard input and output without GNU timeout, the timeout error and termination of a command's child process.
 - `test_seatbelt` compares the linked worktree write rules in disposable repositories and does not start either client.
+- On 2026-12-16, [Apple Silicon job 153708148479](https://github.com/alexandruleca/istaryo/actions/runs/49873677963/job/153708148479) ran both timeout tests and the probe successfully.
+  On macOS and Linux under WSL, the probe wrote to scratch and the worktree, committed on `task/probe`, and was refused writes to the home folder, main checkout, protected Git files and refs.
+  Both refused the private fixture reads and the connection to a disposable Unix listener named `docker.sock`.
+  The Mac runner found neither client on PATH.
+  Real Dispatched runs on a Mac and a live Docker daemon remain unverified.
