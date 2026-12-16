@@ -1,5 +1,5 @@
 ---
-title: ADR 0460 — Dictation writes at the cursor
+title: ADR 0462 — Dictation writes at the cursor
 description: A local dictation session writes successive phrases into the open Note or Chat draft and releases the microphone on Stop.
 ---
 

@@ -58,7 +58,7 @@ Use the desktop app or open the dashboard with `istaryo ui open`.
 Recognition runs locally and keeps audio only in memory.
 The Note saves the text as you type.
 In Chat you can edit the words before you press **Send**.
-[ADR 0460](adr/0460-dictation-writes-at-the-cursor.md) records how phrases cross the 30-second limit.
+[ADR 0462](adr/0462-dictation-writes-at-the-cursor.md) records how phrases cross the 30-second limit.
 
 ## Asking Echo
 
