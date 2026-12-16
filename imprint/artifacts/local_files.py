@@ -170,10 +170,12 @@ def _on_windows_drive(device):
     """Whether a device number on Linux is a Windows drive in WSL. Windows
     opens what is named inside an open folder by that folder's path, so it
     follows a junction that took the folder's place since (ADR 0453)."""
+    if 'microsoft' not in os.uname().release.lower():
+        return False
     number = f'{os.major(device)}:{os.minor(device)}'
     with open('/proc/self/mountinfo', encoding='utf-8', errors='replace') as mounts:
-        kinds = [fields[fields.index('-') + 1] for fields in map(str.split, mounts) if fields[2] == number]
-    return any(kind in ('9p', 'drvfs') for kind in kinds)
+        return any(fields[2] == number and fields[fields.index('-') + 1] in ('9p', 'drvfs', 'virtiofs')
+                   for fields in map(str.split, mounts))
 
 
 def _plain(path):

@@ -1,6 +1,8 @@
 """A publish by path reads the file it checked, whatever the session does to
 its folders meanwhile (ADR 0453)."""
 
+import io
+import ntpath
 import os
 import subprocess
 import sys
@@ -61,6 +63,11 @@ class LocalFilesCase(ArtifactsTestCase):
     def read(self, path=None):
         return F.read_local(path or self.named, [str(self.root)])
 
+    @staticmethod
+    def open_files():
+        """How many files and folders this process holds open."""
+        return len(os.listdir('/dev/fd'))
+
     def swapped_before_opening(self, swap):
         """The reader with ``swap`` run between its check and its open."""
         opening = local_files._open
@@ -106,6 +113,26 @@ class SwapTests(LocalFilesCase):
                 if not reading.done():  # a reader that waits gets its writer, so the test ends
                     os.close(os.open(self.named, os.O_WRONLY | os.O_NONBLOCK))
 
+    @unittest.skipIf(os.name == 'nt', 'Windows opens no folder as a file')
+    def test_a_file_that_becomes_a_folder_is_refused_and_leaves_nothing_open(self):
+        def swap():
+            os.unlink(self.named)
+            os.mkdir(self.named)
+        opened = self.open_files()
+        with self.swapped_before_opening(swap), self.assertRaisesRegex(ValueError, 'is not a file'):
+            self.read()
+        self.assertEqual(self.open_files(), opened)
+
+    def test_a_project_folder_replaced_by_a_link_is_no_root(self):
+        """No race: the session may write around its root, such as one in the temp folder."""
+        link_folder(self.place / 'link', self.outside)
+        roots = F.session_roots(str(self.root))[:1]
+        self.root.rename(self.place / 'spare')
+        (self.place / 'link').rename(self.root)
+        self.assertEqual((self.root / 'home.png').read_bytes(), OUTSIDE)
+        with self.assertRaisesRegex(ValueError, 'outside this session'):
+            F.read_local(str(self.root / 'home.png'), roots)
+
     def test_a_file_that_grows_after_the_check_is_held_to_the_limit(self):
         def swap():
             Path(self.named).write_bytes(b'x' * 65)
@@ -145,8 +172,8 @@ class OrdinaryFilesTests(LocalFilesCase):
 
     def test_a_project_reached_through_a_link_still_publishes(self):
         link_folder(self.place / 'alias', self.root)
-        self.assertEqual(F.read_local(str(self.place / 'alias' / 'shots' / 'home.png'), [str(self.place / 'alias')]),
-                         INSIDE)
+        roots = F.session_roots(str(self.place / 'alias'))[:1]
+        self.assertEqual(F.read_local(str(self.place / 'alias' / 'shots' / 'home.png'), roots), INSIDE)
 
     @unittest.skipIf(os.name == 'nt', 'symbolic links need privileges on Windows')
     def test_a_link_to_a_file_inside_the_project_still_publishes(self):
@@ -159,6 +186,31 @@ class OrdinaryFilesTests(LocalFilesCase):
         self.place.chmod(0o311)
         self.addCleanup(self.place.chmod, 0o700)
         self.assertEqual(self.read(), INSIDE)
+
+    @unittest.skipIf(os.name == 'nt', 'counts the descriptors of a POSIX process')
+    def test_reading_leaves_no_file_or_folder_open(self):
+        opened = self.open_files()
+        for _ in range(20):
+            self.read()
+        self.assertEqual(self.open_files(), opened)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'the mounts of a Linux system')
+    def test_a_file_on_a_windows_drive_in_wsl_is_refused_with_what_to_do(self):
+        device = os.stat(self.named).st_dev
+        system = os.uname()
+
+        def mounted(kind):
+            return io.StringIO(f'28 1 8:1 / / rw - ext4 /dev/sda1 rw\n'
+                               f'135 85 {os.major(device)}:{os.minor(device)} / /mnt/c rw,noatime - {kind} C:\\134 rw\n')
+        for release, kind, refused in (('6.18-microsoft-standard-WSL2', '9p', True), ('6.18-microsoft-standard-WSL2', 'ext4', False),
+                                       ('6.18-generic', '9p', False)):
+            with self.subTest(release=release, kind=kind), \
+                    patch.object(local_files.os, 'uname', return_value=type(system)((*system[:2], release, *system[3:]))), \
+                    patch.object(local_files, 'open', create=True, side_effect=lambda *_, kind=kind, **__: mounted(kind)):
+                if refused:
+                    self.assertRaisesRegex(ValueError, 'home.png is on a Windows drive.*copy it to /tmp', self.read)
+                else:
+                    self.assertEqual(self.read(), INSIDE)
 
     def test_files_come_back_in_the_order_they_were_named(self):
         (self.root / 'b.png').write_bytes(b'b')
@@ -210,6 +262,12 @@ class WslFilesTests(LocalFilesCase):
                 self.assertRaisesRegex(ValueError, 'home.png could not be read inside ubuntu, which needs python3'):
             self.read()
 
+    def test_what_wsl_itself_says_is_passed_on(self):
+        failed = subprocess.CompletedProcess([], 1, 'There is no distribution with the supplied name.\r\n'.encode(), b'')
+        with patch.object(F.subprocess, 'run', return_value=failed), \
+                self.assertRaisesRegex(ValueError, r'could not be read inside ubuntu: There is no distribution'):
+            self.read()
+
     def test_a_distribution_that_does_not_answer_refuses_the_publish(self):
         with patch.object(F.subprocess, 'run', side_effect=subprocess.TimeoutExpired('wsl.exe', 120)), \
                 self.assertRaisesRegex(ValueError, 'could not be read inside ubuntu'):
@@ -219,17 +277,27 @@ class WslFilesTests(LocalFilesCase):
 class LocatedTests(unittest.TestCase):
     """Which paths of a Windows runtime belong to a distribution."""
 
+    def on_windows(self, folder='C:\\work'):
+        for patcher in (patch.object(F.sys, 'platform', 'win32'), patch.object(F.os, 'path', ntpath),
+                        patch.object(F.os, 'getcwd', return_value=folder)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_every_spelling_of_the_share_is_read_inside_the_distribution(self):
-        with patch.object(F.sys, 'platform', 'win32'):
-            for path in (r'\\wsl.localhost\Ubuntu\home\a\x.png', r'\\wsl$\Ubuntu\home\a\x.png',
-                         r'\\?\UNC\wsl.localhost\Ubuntu\home\a\x.png', r'\\WSL.LOCALHOST\UBUNTU\home\a\x.png'):
-                with self.subTest(path=path):
-                    self.assertEqual(F._located(path), ('ubuntu', '/home/a/x.png'))
+        self.on_windows()
+        for path in (r'\\wsl.localhost\Ubuntu\home\a\x.png', r'\\wsl$\Ubuntu\home\a\x.png',
+                     r'\\?\UNC\wsl.localhost\Ubuntu\home\a\x.png', r'\\WSL.LOCALHOST\UBUNTU\home\a\x.png'):
+            with self.subTest(path=path):
+                self.assertEqual(F._located(path), ('ubuntu', '/home/a/x.png'))
+
+    def test_a_relative_path_starts_in_the_folder_the_session_works_in(self):
+        self.on_windows(r'\\wsl.localhost\Ubuntu\home\a\project')
+        self.assertEqual(F._located('shots/x.png'), ('ubuntu', '/home/a/project/shots/x.png'))
 
     def test_other_paths_are_read_here(self):
         self.assertEqual(F._located('/home/a/x.png'), (None, '/home/a/x.png'))
-        with patch.object(F.sys, 'platform', 'win32'):
-            self.assertEqual(F._located(r'C:\work\x.png'), (None, r'C:\work\x.png'))
+        self.on_windows()
+        self.assertEqual(F._located(r'C:\work\x.png'), (None, r'C:\work\x.png'))
         self.assertIsNone(F._on_share(r'\\server\share\x.png'))
 
 

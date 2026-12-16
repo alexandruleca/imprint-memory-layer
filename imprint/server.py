@@ -222,10 +222,22 @@ def start_session(directory) -> dict:
     except (OSError, ValueError, sqlite3.Error) as error:
         os.environ['IMPRINT_WORKSPACE'] = os.environ.get('IMPRINT_WORKSPACE') or config.get_active_workspace()
         _session.update(project_dir=None, notice=f"Istaryo could not resolve this directory's workspace: {error}")
+        _file_roots()
         return _session
     os.environ['IMPRINT_WORKSPACE'] = resolution['workspace']
     _session.update(resolution, notice=policy.notice(resolution, workspace_tool=not _core_tool_profile))
+    _file_roots()
     return _session
+
+
+def _file_roots() -> list[str]:
+    """The folders a publish may read files from, settled as the session
+    starts: later the session may have put a link in the place of one
+    (ADR 0453)."""
+    if 'roots' not in _session:
+        from .artifacts.files import session_roots
+        _session['roots'] = session_roots(_session.get('project_dir'))
+    return _session['roots']
 
 
 def _board_project() -> str | None:
@@ -1287,13 +1299,12 @@ def artifact_edit(
     ws, err = _validate_ws(workspace)
     if err:
         return err
-    from . import artifacts as artifact_store, artifacts_tool, tasks_tool
+    from . import artifacts_tool, tasks_tool
     who = tasks_tool.actor(_calling_client(ctx), ws)
-    roots = artifact_store.session_roots(_session.get('project_dir'))
     return artifacts_tool.change(action, artifact=artifact, base=base, title=title, description=description,
                                  project=project, kind=kind, entry=entry, files=files, paths=paths, path=path,
                                  edits=edits, note=note, tags=tags, pinned=pinned, thumbnail=thumbnail,
-                                 resolves=resolves, actor=who, roots=roots, session_project=_board_project(),
+                                 resolves=resolves, actor=who, roots=_file_roots(), session_project=_board_project(),
                                  workspace=ws)
 
 
