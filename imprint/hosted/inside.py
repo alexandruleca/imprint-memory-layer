@@ -33,6 +33,7 @@ AT_MOST = 'most=$1; shift; "$@" | head -c "$most"'
 NOTICE = ("In Istaryo's sandbox: it writes only in this project, and your key files and other sign-ins are hidden from it; "
           'it can read other files, API keys in environment variables too, and use the network')
 NO_COMMITS = 'it cannot commit here, since the git folder is read-only'
+BESIDE_MAIN = 'it cannot commit on this branch: one without a slash in its name lies beside main and every other, which it may not write'
 ONLY_OURS = "of MCP servers it has only Istaryo's"
 NO_TOOLS = ("it has no MCP servers, Istaryo's neither, because Istaryo is not connected to {client} in this WSL distribution: "
             'run `istaryo wsl setup --target {client}`')
@@ -57,15 +58,20 @@ find "$top" -mindepth 1 -maxdepth 1 ! -name .kept -exec rm -rf -- {} + || exit
 find "$kept" -mindepth 1 -maxdepth 1 -exec mv -- {} "$top/" \; && rmdir -- "$kept"'''
 
 
-def _repository(path: str) -> tuple[str, bool]:
-    """(the git folder that commits made in ``path`` write to, whether the
-    sandbox lets them): only a linked worktree's parts of it can be written."""
+def _repository(path: str) -> tuple[str, str]:
+    """(the git folder that commits made in ``path`` write to, why the sandbox
+    lets none be made, if so): only a linked worktree's parts of it can be
+    written, and of the branches only those in the folder of its own."""
     from ..dispatch import git
     try:
         own, common = git.run(path, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir').splitlines()
     except (git.GitError, ValueError):
-        return '', True   # no repository: nothing to commit to
-    return common, own != common
+        return '', ''   # no repository: nothing to commit to
+    if own == common:
+        return common, NO_COMMITS
+    _, branch, _ = git.result(path, 'symbolic-ref', '-q', 'HEAD')
+    together = git.result(path, 'config', 'extensions.refStorage')[1].strip() == 'reftable'   # all its branches are in one place
+    return common, BESIDE_MAIN if branch.strip().count('/') == 2 and not together else ''
 
 
 class Inside(HostedClient):
@@ -84,7 +90,7 @@ class Inside(HostedClient):
     def start(self, found, place, *, session_id, model, task, again) -> Start:
         from ..dispatch import clients as dispatch_clients
         distro, cwd = place['distro'], place['cwd']
-        git_dir, commits = _repository(place['path'])
+        git_dir, closed = _repository(place['path'])
         try:
             person = self._person(found, distro, model)
             tmp = run_temp.make(session_id, distro)
@@ -95,7 +101,7 @@ class Inside(HostedClient):
         except (RuntimeError, OSError, ValueError) as error:
             raise LookupError(f'{self.label} cannot start here: {error}') from None
         tools = ONLY_OURS if person.server else NO_TOOLS.format(client=self.client)
-        said = [NOTICE, *([] if commits else [NO_COMMITS]), tools, *more]
+        said = [NOTICE, *([closed] if closed else []), tools, *more]
         return Start(runners.check(argv), True, '; '.join(said), None, ends)
 
     def _server(self, person, session_id: str) -> str:

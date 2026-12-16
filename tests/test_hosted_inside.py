@@ -469,10 +469,15 @@ class WholeSessionTests(InsideCase):
         self.answer(session, {'decision': 'allow'})
         self.wait_state(session, 'waiting')
         self.assertNotIn('made', [e for e in self.entries(session) if e['kind'] == 'result'][-1]['text'])
-        self.assertEqual(inside._repository(str(self.project_dir)), (str(self.project_dir / '.git'), False))
+        self.assertEqual(inside._repository(str(self.project_dir)), (str(self.project_dir / '.git'), inside.NO_COMMITS))
         linked = self.project_dir.parent / 'linked'
         git(self.project_dir, 'worktree', 'add', '-q', str(linked))
-        self.assertEqual(inside._repository(str(linked)), (str(self.project_dir / '.git'), True))
+        self.assertEqual(inside._repository(str(linked)), (str(self.project_dir / '.git'), inside.BESIDE_MAIN))
+        git(linked, 'switch', '-q', '-c', 'work/linked')
+        self.assertEqual(inside._repository(str(linked)), (str(self.project_dir / '.git'), ''))
+        git(linked, 'switch', '-q', '--detach')
+        self.assertEqual(inside._repository(str(linked)), (str(self.project_dir / '.git'), ''))
+        self.assertEqual(inside._repository(str(self.home)), ('', ''))
 
 
 class EndingTests(InsideCase):
