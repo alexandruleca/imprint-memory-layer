@@ -32,6 +32,8 @@ ESCALATE_AFTER = 24 * 3600
 
 LANDED = 'landed'
 ON_FEATURE = 'on_feature_branch'
+CANCELLED_FEATURE = 'cancelled_feature'
+_FEATURE_HOLDS = (ON_FEATURE, CANCELLED_FEATURE)
 WAITING_DEPLOY = 'waiting_for_deploy'
 WAITING_MERGE = 'waiting_for_your_merge'
 CONFLICTS = 'conflicts_with_the_base'
@@ -44,6 +46,7 @@ UNKNOWN = 'unknown_here'
 
 REASON_LABELS = {
     ON_FEATURE: 'on the Feature branch',
+    CANCELLED_FEATURE: 'Feature cancelled',
     WAITING_DEPLOY: 'waiting for Land',
     WAITING_MERGE: 'waiting for your merge',
     CONFLICTS: 'conflicts with the base',
@@ -146,7 +149,7 @@ def _answer(*, landed: bool, reason: str | None = None, action: str | None = Non
         'links': list(links or []) if not landed else [],
         'since': since,
         'age': age,
-        'escalated': not landed and reason != ON_FEATURE and age >= ESCALATE_AFTER,
+        'escalated': not landed and reason not in _FEATURE_HOLDS and age >= ESCALATE_AFTER,
         'unknown': bool(unknown),
         'device': device or actors._device() or tasks.device_name(),  # noqa: SLF001
         'computed_at': now,
@@ -551,6 +554,9 @@ def _as_guard(listing: dict | None, into: str, remote: str | None) -> bool:
 
 def _on_feature(state: dict) -> dict:
     entry = state['feature_branch']
+    if entry.get('cancelled') and entry.get('landing') != 'landed':
+        return _answer(landed=False, reason=CANCELLED_FEATURE, since=_since(state),
+                       action=f"The Feature was cancelled. No automatic landing from {entry['branch']}.")
     return _answer(landed=entry.get('landing') == 'landed', reason=ON_FEATURE, since=_since(state),
                    action=f"On {entry['branch']} until the Feature lands on {entry['base']}.")
 
@@ -560,7 +566,7 @@ def _merged_task(state: dict) -> bool:
     work = (state.get('last_checkpoint') or {}).get('commit')
     reviewed = (state.get('landing_commit') or {}).get('reviewed')
     return bool(work and reviewed and len(work) >= 7 and reviewed.startswith(work)
-                and feature_work.destination(state))
+                and (feature_work.destination(state) or (state.get('feature_branch') or {}).get('cancelled')))
 
 
 def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
@@ -1059,7 +1065,7 @@ def _served(answer: dict) -> dict:
     since = out.get('since')
     age = max(0.0, time.time() - since) if since else 0.0
     out['age'] = age
-    out['escalated'] = not out.get('landed') and out.get('reason') != ON_FEATURE and age >= ESCALATE_AFTER
+    out['escalated'] = not out.get('landed') and out.get('reason') not in _FEATURE_HOLDS and age >= ESCALATE_AFTER
     return out
 
 
@@ -1120,7 +1126,7 @@ def waits(answer: dict | None) -> bool:
     ran out) says nothing about the work, so it neither pauses Work nor lists
     the Task as waiting (T-99bj7)."""
     return (bool(answer) and not answer.get('landed') and not answer.get('unknown')
-            and answer.get('reason') != ON_FEATURE)
+            and answer.get('reason') not in _FEATURE_HOLDS)
 
 
 def rows(workspace: str, *, memo: dict | None = None) -> list[dict]:

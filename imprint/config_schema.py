@@ -681,9 +681,11 @@ SETTINGS: list[Setting] = [
             "Comma-separated clients the Dispatcher never starts, though available"),
     Setting("dispatch.deploy_branches",     "IMPRINT_DISPATCH_DEPLOY_BRANCHES",     "", str,
             "Comma-separated branches Land may push to though they are the remote's default (ADR 0239)"),
+    Setting("dispatch.per_task_pr_projects", "IMPRINT_DISPATCH_PER_TASK_PR_PROJECTS", "", str,
+            "Comma-separated projects where new Features keep the per-Task landing and pull request workflow"),
     Setting("dispatch.feature_branches",    "IMPRINT_DISPATCH_FEATURE_BRANCHES",    False, bool,
             "Whether new Features get a Feature branch that their Tasks merge into before the Feature lands "
-            "as a whole; off by default until the landing queue is ready. Features that already had a started "
+            "as a whole; off by default. Features that already had a started "
             "Task when it is turned on keep landing per Task"),
     Setting("dispatch.ci_wait_minutes", "IMPRINT_DISPATCH_CI_WAIT_MINUTES", 60, dispatch_ci_wait_minutes,
             "Minutes Land waits for an unknown base CI verdict; a known failure always holds"),

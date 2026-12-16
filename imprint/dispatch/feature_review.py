@@ -10,10 +10,29 @@ import json
 import sys
 
 from .. import tasks
-from . import feature_ci, feature_work, folders, git, guards
+from . import feature_ci, feature_work, folders, git, guards, prs
 
 
-def _groups(workspace: str, feature_id: str | None = None, *, include_paused: bool = False):
+def _blocked(group: list, children: list, workspace: str) -> bool:
+    """A cross-project dependency is satisfied on the other project's base."""
+    blockers = {uid for task in group for uid in task['blockers']}
+    for child in children:
+        if child['id'] not in blockers or child['project'] == group[0]['project']:
+            continue
+        if child['status'] != 'done':
+            return True
+        if child.get('feature_branch'):
+            if child['feature_branch'].get('landing') != 'landed':
+                return True
+        elif (child.get('last_checkpoint') or {}).get('commit'):
+            from .. import landing
+            if not (landing.of(child, workspace) or {}).get('landed'):
+                return True
+    return False
+
+
+def _groups(workspace: str, feature_id: str | None = None, *, include_paused: bool = False,
+            publishing: bool = False):
     if not tasks.feature_branches.enabled():
         return
     kept = tasks.keeping(workspace)
@@ -26,8 +45,11 @@ def _groups(workspace: str, feature_id: str | None = None, *, include_paused: bo
         for project, entry in feature['branches'].items():
             if entry.get('landing') == 'landed' or (entry.get('paused') and not include_paused) or entry.get('mode') != 'branch':
                 continue
-            group = [t for t in children if t['project'] == project and t['status'] != 'cancelled']
+            group = [t for t in children if t['project'] == project and t['status'] != 'cancelled'
+                     and (t.get('feature_branch') or {}).get('landing') != 'landed']
             if group and feature_work.destination(group[0]) and not any(tasks.kept_away(t, kept) for t in group):
+                if publishing and _blocked(group, children, workspace):
+                    continue
                 yield feature, entry, sorted(group, key=lambda t: t['id'])
 
 
@@ -101,8 +123,15 @@ def _observe(feature: dict, entry: dict, group: list, workspace: str) -> None:
     review = 'pending' if complete else 'waiting'
     if same and complete and previous.get('review') in ('returned', 'passed'):
         review = previous['review']
-    ci = feature_ci.check(path, remote, branch, base, head, feature, passed=review == 'passed')
+    ready = review == 'passed' and not entry.get('paused')
+    if ready and any(t['blockers'] for t in group):
+        ready = not _blocked(group, tasks.listing(feature=feature['id'], archived=True, workspace=workspace), workspace)
+    ci = feature_ci.check(path, remote, branch, base, head, feature, passed=ready, group=group)
     result = dict(inputs, **ci, review=review, rounds=0 if waiting else previous.get('rounds', 0))
+    if previous.get('manual'):
+        result.update(manual=True, pull=result.get('pull') or previous['pull'])
+        if same and previous.get('requested'):
+            result['requested'] = True
     if previous.get('attempts') and previous.get('base') == latest and previous.get('members') == inputs['members']:
         result['attempts'] = previous['attempts']
     if conflict:
@@ -117,10 +146,10 @@ def refresh(workspace: str, *, only: str | None = None) -> None:
     for feature, entry, group in _groups(workspace, only, include_paused=True):
         try:
             _observe(feature, entry, group, workspace)
-        except (git.GitError, LookupError, ValueError, OSError) as error:
+        except (git.GitError, prs.GitHubError, LookupError, ValueError, OSError) as error:
             print(f"[imprint] could not verify {feature['id']} in {group[0]['project']}: {error}",
                   file=sys.stderr, flush=True)
-            if isinstance(error, git.GitError) and entry.get('verification'):
+            if isinstance(error, (git.GitError, prs.GitHubError)) and entry.get('verification'):
                 result = dict(entry['verification'], ci='unavailable', detail=str(error)[:500])
                 try:
                     tasks.feature_branches.verification(feature, group[0]['project'], _standing(result),

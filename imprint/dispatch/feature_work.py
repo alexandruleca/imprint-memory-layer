@@ -48,6 +48,15 @@ def upstream(folder: dict, branch: str | None, workspace: str) -> str | None:
     return git.upstream_remote(folder['path'], base)
 
 
+def retire(path: str, remote: str, name: str, tip: str) -> None:
+    """Compare and delete one remote ref. A later push must survive."""
+    ref = f'refs/heads/{name}'
+    code, out, err = git.result(path, 'push', '--quiet', f'--force-with-lease={ref}:{tip}',
+                                '--delete', '--', remote, ref, timeout=git.NETWORK_TIMEOUT, network=True)
+    if code:
+        raise git.GitError(git.diagnostic(out, err, f'Could not retire {name}'))
+
+
 def _fetch(path: str, remote: str, branch: str) -> str:
     """Require a successful fetch. A stale local ref cannot seed a shared branch."""
     tip = git.fetch_branch(path, remote, branch)

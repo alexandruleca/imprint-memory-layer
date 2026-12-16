@@ -38,6 +38,11 @@ def enabled() -> bool:
     return bool(resolve(SETTING)[0])
 
 
+def _per_task_projects() -> set[str]:
+    from ..config_schema import resolve
+    return {name.strip() for name in resolve('dispatch.per_task_pr_projects')[0].split(',') if name.strip()}
+
+
 def is_feature_branch(branch: str | None) -> bool:
     return isinstance(branch, str) and _MANAGED.fullmatch(branch) is not None
 
@@ -73,7 +78,7 @@ def repo_entry(feature: str | dict, project: str, *, workspace: str | None = Non
     state = feature if isinstance(feature, dict) else get(feature, workspace=workspace)
     project = _project_name(project)
     entry = (state.get('branches') or {}).get(project) or {}
-    return {key: entry[key] for key in BRANCH_FIELDS | {'verification'} if key in entry}
+    return {key: entry[key] for key in BRANCH_FIELDS | {'verification', 'reopened_from'} if key in entry}
 
 
 def inferred_mode(feature: str | dict, project: str, workspace: str | None = None) -> str:
@@ -84,6 +89,8 @@ def inferred_mode(feature: str | dict, project: str, workspace: str | None = Non
     entry = repo_entry(state, project)
     if entry.get('mode') in MODES:
         return entry['mode']
+    if project in _per_task_projects():
+        return 'per-task'
     if state.get('branch_default') in MODES:
         return state['branch_default']
     return 'per-task' if feature_has_started(state, workspace=workspace) else 'branch'
@@ -164,6 +171,8 @@ def merge_branches(current: dict | None, update: dict, *, actor: str) -> dict:
         except ValueError:
             continue
         entry = dict(merged.get(name) or {})
+        if fields.get('branch') and fields['branch'] != entry.get('branch'):
+            entry.pop('verification', None)
         for key, value in fields.items():
             if key == 'verification' and actor == 'system' and isinstance(value, dict):
                 entry[key] = value
@@ -176,6 +185,16 @@ def merge_branches(current: dict | None, update: dict, *, actor: str) -> dict:
             if key in PERSON_FIELDS and actor != 'user':
                 continue  # only the person opts out or pauses, whatever a device sends
             entry[key] = value
+        # Rebuild the publication history from existing system verdicts too.
+        # A Task keeps its landing when this project starts the next branch.
+        proof = fields.get('verification')
+        if (actor == 'system' and fields.get('landing') == 'landed' and isinstance(proof, dict)
+                and proof.get('landed') and isinstance(proof.get('members'), dict)):
+            published = dict(entry.get('published') or {})
+            for task in proof['members']:
+                published[task] = dict(branch=entry.get('branch'), base=entry.get('base'),
+                                       commit=proof['landed'])
+            entry['published'] = published
         merged[name] = entry
     return merged
 
@@ -244,7 +263,8 @@ def verification(feature: dict, project: str, standing: str, result: dict, *, wo
                     or not holder.get('landing') or 'user' in state['assignees']):
                 raise ValueError('The combined review no longer holds its Task')
         if standing == 'queued' or claim:
-            members = [t for t in view.tasks_of[uid] if t['project'] == project and t['status'] != 'cancelled']
+            members = [t for t in view.tasks_of[uid] if t['project'] == project and t['status'] != 'cancelled'
+                       and t['id'] not in view.by_uid[uid]['branches'][project].get('published', {})]
             if (any(t['status'] != 'done' or t.get('blocked') for t in members)
                     or {t['id']: (t.get('landing_commit') or {}).get('commit') for t in members} != result['members']):
                 raise ValueError('The Feature has more work')
@@ -266,7 +286,9 @@ def _initialize(conn, view, uid: str, project: str) -> None:
         default = 'per-task' if _any_started(conn, children) else 'branch'
     projects = {project, *(child['project'] for child in children)}
     branches = feature.get('branches') or {}
-    missing = {name: {'mode': default} for name in sorted(projects) if 'mode' not in branches.get(name, {})}
+    per_task = _per_task_projects()
+    missing = {name: {'mode': 'per-task' if name in per_task else default}
+               for name in sorted(projects) if 'mode' not in branches.get(name, {})}
     if missing or 'branch_default' not in feature:
         _append(conn, uid, 'edited', {'branch_default': default, 'branches': missing}, _actor(SYSTEM))
         _project(conn, uid)

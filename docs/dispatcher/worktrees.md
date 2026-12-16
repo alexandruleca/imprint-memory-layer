@@ -32,6 +32,7 @@ The experimental `dispatch.feature_branches` setting is off by default ([ADR 045
 When enabled for a new Feature, the first confirmed Work run in each repository creates or reuses `feature/<id>-<slug>` from the project base's freshly fetched upstream tip.
 The name uses the Feature's short id and original title, so two devices agree even during a rename.
 The Board remembers the branch and its project base.
+When you add work after landing, the next branch starts at the latest upstream base and its name ends with the first 12 characters of the previous landing commit.
 An ordinary branch like `feature/search` remains a valid project base.
 
 Before each Work or Review run, Istaryo fetches the shared branch and the project base.
