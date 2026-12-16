@@ -1,5 +1,5 @@
 ---
-title: ADR 0471 — The dashboard distinguishes Done Tasks from a landed Feature
+title: ADR 0474 — The dashboard distinguishes Done Tasks from a landed Feature
 description: The Features tab keeps pending publications visible and shows each repository’s position from the same evidence Land uses.
 ---
 

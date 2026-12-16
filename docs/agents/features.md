@@ -35,4 +35,4 @@ A possible conflict does not stop work.
   Unpublished changes can be lost.
   Cancelling alone leaves the branch in place.
 
-See [how Land publishes a Feature](../dispatcher/landing.md#landing-a-complete-feature) and [ADR 0471](../adr/0471-the-dashboard-distinguishes-done-tasks-from-a-landed-feature.md).
+See [how Land publishes a Feature](../dispatcher/landing.md#landing-a-complete-feature) and [ADR 0474](../adr/0474-the-dashboard-distinguishes-done-tasks-from-a-landed-feature.md).
