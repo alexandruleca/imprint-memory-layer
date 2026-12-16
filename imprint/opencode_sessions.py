@@ -55,11 +55,15 @@ _MANIFEST = 'manifest.json'
 
 def data_dir() -> Path:
     """OpenCode's data directory, as OpenCode resolves it. For a session in a
-    WSL distribution, the default one in the home the bridge names."""
+    WSL distribution, the registered path the bridge names (probe's
+    OpenCodeData, which follows that home's XDG_DATA_HOME), else the default
+    under that home."""
     home = os.environ.get('IMPRINT_WSL_HOME')
     if os.environ.get('IMPRINT_WSL_DISTRO') and home:
         from .wsl_paths import native_path
-        return Path(native_path(f'{home}/.local/share/opencode'))
+        named = os.environ.get('IMPRINT_OPENCODE_DATA')
+        linux = named if named and named.startswith('/') else f'{home}/.local/share/opencode'
+        return Path(native_path(linux))
     base = os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local' / 'share')
     return Path(base) / 'opencode'
 

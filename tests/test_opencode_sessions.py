@@ -214,6 +214,21 @@ class OpenCodeSessionTests(unittest.TestCase):
         self.assertIsNone(opencode_sessions.export_session('ses_missing', self.store))
         self.assertIsNone(opencode_sessions.export_session('../../etc/passwd', self.store))
 
+    def test_wsl_data_dir_prefers_the_registered_opencode_path(self):
+        # Idle learn under the WSL bridge must follow OpenCodeData, not only
+        # the default under the home (T-1eqna review P2).
+        with patch.dict(os.environ, {
+                'IMPRINT_WSL_DISTRO': 'Ubuntu', 'IMPRINT_WSL_HOME': '/home/u',
+                'IMPRINT_OPENCODE_DATA': '/home/u/xdg/opencode', 'XDG_DATA_HOME': '/wrong'}, clear=False), \
+                patch('imprint.wsl_paths.sys.platform', 'linux'):
+            self.assertEqual(opencode_sessions.data_dir(), Path('/home/u/xdg/opencode'))
+        with patch.dict(os.environ, {
+                'IMPRINT_WSL_DISTRO': 'Ubuntu', 'IMPRINT_WSL_HOME': '/home/u',
+                'XDG_DATA_HOME': '/wrong'}, clear=False):
+            os.environ.pop('IMPRINT_OPENCODE_DATA', None)
+            with patch('imprint.wsl_paths.sys.platform', 'linux'):
+                self.assertEqual(opencode_sessions.data_dir(), Path('/home/u/.local/share/opencode'))
+
 
 if __name__ == '__main__':
     unittest.main()

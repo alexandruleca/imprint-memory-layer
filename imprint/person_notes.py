@@ -169,6 +169,8 @@ def _db(workspace: str):
             add_column(conn, 'notes', 'trashed_here', 'REAL')
             # When this device last saved its words, by the same clock: a sitting ends by it.
             add_column(conn, 'notes', 'saved_here', 'REAL NOT NULL DEFAULT 0')
+            # First look that missed the searchable copy on this device.
+            add_column(conn, 'notes', 'gone_at', 'REAL')
             conn.execute('CREATE TABLE IF NOT EXISTS removed (id TEXT PRIMARY KEY, stamp REAL NOT NULL, '
                          'edits TEXT NOT NULL, acted_at REAL NOT NULL, removed_at REAL NOT NULL)')
             conn.commit()
@@ -408,23 +410,31 @@ def picked_sources(workspace: str) -> set[str]:
 # ── Writing ─────────────────────────────────────────────────────
 
 def create(body: str = '', title: str = '', *, project: str | None = None, made_by: str = 'person',
-           workspace: str | None = None) -> dict:
-    """Write a new Note. One made by Echo has Echo's title, not the person's."""
+           workspace: str | None = None, note_id: str | None = None) -> dict:
+    """Write a new Note, or return the Note a first save with this id already made."""
     if made_by not in MAKERS:
         raise NoteError(f'made_by must be one of {", ".join(MAKERS)}')
+    if note_id is None:
+        note_id = uuid.uuid4().hex
+    elif not isinstance(note_id, str) or not _ID.fullmatch(note_id):
+        raise NoteError('A note id must be 32 lowercase hexadecimal digits')
     ws, title, body = _workspace(workspace), _clean_title(title), _clean_body(body)
     project = _clean_project(project) if project else None
-    note_id, now = uuid.uuid4().hex, time.time()
-    if project:
-        # Before the Note, so that one that could not be placed was not written either.
-        _choose(ws, source_of(note_id), project, stored=False)
     with _db(ws) as conn:
-        device = _device()
-        conn.execute('INSERT INTO notes (id, title, titled_by, body, picked, picked_at, made_by, device, edits, created_at, '
-                     'edited_at, changed_at, sitting_at, saved_here, index_at, settle_at) '
-                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                     (note_id, title, _TITLERS[made_by] if title else '', body, int(bool(project)), now if project else 0,
-                      made_by, device, json.dumps({device: now}), now, now, now, now, now, now + INDEX_SECONDS, now + SETTLE_SECONDS))
+        conn.execute('BEGIN IMMEDIATE')
+        # A retry cannot undo a deletion or repeat a project choice, even
+        # when it arrives before the first request has finished.
+        if conn.execute('SELECT 1 FROM removed WHERE id=?', (note_id,)).fetchone():
+            raise NotFound(note_id)
+        if not conn.execute('SELECT 1 FROM notes WHERE id=?', (note_id,)).fetchone():
+            if project:
+                _choose(ws, source_of(note_id), project, stored=False)
+            device, now = _device(), time.time()
+            conn.execute('INSERT INTO notes (id, title, titled_by, body, picked, picked_at, made_by, device, edits, created_at, '
+                         'edited_at, changed_at, sitting_at, saved_here, index_at, settle_at) '
+                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                         (note_id, title, _TITLERS[made_by] if title else '', body, int(bool(project)), now if project else 0,
+                          made_by, device, json.dumps({device: now}), now, now, now, now, now, now + INDEX_SECONDS, now + SETTLE_SECONDS))
     poke()
     return get(note_id, ws)
 
@@ -446,12 +456,23 @@ def update(note_id: str, *, revision: int, title: str | None = None, body: str |
         row = _row(conn, note_id)
         if row['trashed_at']:
             raise InTrash('This note is in the Trash. Restore it to change it.')
-        if type(revision) is not int or revision != row['revision']:
-            raise Changed('This note was changed somewhere else. Read it again before saving.')
         new_title = row['title'] if title is None else title
         new_body = row['body'] if body is None else body
+        changed = (new_title, new_body) != (row['title'], row['body'])
+        titled_by = row['titled_by'] if new_title == row['title'] else titled_by if new_title else ''
+        if type(revision) is not int or revision != row['revision']:
+            if done and changed and type(revision) is int and 0 < revision < row['revision']:
+                # The page may be gone before the 409 reaches it. Commit the
+                # version before raising, and let it travel on the next sync
+                # without advancing the revision or replacing the current text.
+                stamp = _stamp(row['changed_at'])
+                _keep(conn, {'id': note_id, 'title': new_title, 'titled_by': titled_by, 'body': new_body,
+                             'device': _device(), 'edited_at': stamp}, ELSEWHERE, stamp)
+                conn.execute('UPDATE notes SET changed_at=? WHERE id=?', (stamp, note_id))
+                conn.commit()
+            raise Changed('This note was changed somewhere else. Read it again before saving.')
         now, stamp = time.time(), _stamp(row['changed_at'])
-        if (new_title, new_body) != (row['title'], row['body']):
+        if changed:
             started, fullest = row['sitting_at'], ''
             # A clock that was set back ends the sitting too.
             if reason or keep or abs(now - row['saved_here']) >= SITTING_SECONDS or abs(now - started) >= SITTING_LIMIT:
@@ -460,7 +481,6 @@ def update(note_id: str, *, revision: int, title: str | None = None, body: str |
                 started = 0 if reason else now
             else:
                 fullest = _keep_fullest(conn, row, new_body, stamp)
-            titled_by = row['titled_by'] if new_title == row['title'] else titled_by if new_title else ''
             device = _device()
             conn.execute("UPDATE notes SET title=?, titled_by=?, body=?, device=?, edits=?, edited_at=?, changed_at=?, "
                          "sitting_at=?, saved_here=?, fullest=?, revision=revision+1, index_at=?, settle_at=?, error='' WHERE id=?",
@@ -744,7 +764,7 @@ def index(note_id: str, workspace: str) -> int:
         organize.reword(workspace, PROJECT, source_of(note_id), redact(_text(row)) if status == 'stored' else '')
     with _db(workspace) as conn:
         # Last, so that whatever failed is done again. A copy asked for meanwhile is still due.
-        conn.execute('UPDATE notes SET indexed=MAX(indexed, ?) WHERE id=? AND renewed=?',
+        conn.execute('UPDATE notes SET indexed=MAX(indexed, ?), gone_at=NULL WHERE id=? AND renewed=?',
                      (row['revision'], note_id, row['renewed']))
         here = conn.execute('SELECT 1 FROM notes WHERE id=?', (note_id,)).fetchone()
     if here is None:  # Deleted for good while its copy was stored.
@@ -1011,8 +1031,6 @@ class Keeper:
         # By step, workspace and Note: the state that failed, how often, and when to try again.
         self._failures: dict[tuple[str, str, str], tuple[tuple[int, int], int, float]] = {}
         self._purged = 0.0
-        # By workspace: the copies that were gone an hour ago.
-        self._missing: dict[str, set[str]] = {}
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name='notes', daemon=True)
@@ -1068,8 +1086,17 @@ class Keeper:
         except Exception as error:  # The memories cannot be read now; everything else goes on.
             log.warning('Looking for missing copies of notes in %s failed: %s', workspace, error)
             return
-        renew(workspace, gone & self._missing.get(workspace, set()))
-        self._missing[workspace] = gone
+        # A restart brings the next look forward. Remember the first miss
+        # across restarts, until the copy returns or the clock goes back.
+        now = self.clock()
+        with _db(workspace) as conn:
+            since = {source_of(row['id']): row['gone_at'] for row in conn.execute(
+                'SELECT id, gone_at FROM notes WHERE gone_at IS NOT NULL')}
+            conn.executemany('UPDATE notes SET gone_at=NULL WHERE id=?',
+                             [(source[len(PREFIX):],) for source in since.keys() - gone])
+            conn.executemany('UPDATE notes SET gone_at=? WHERE id=? AND trashed_at IS NULL AND indexed>=revision',
+                             [(now, source[len(PREFIX):]) for source in gone if source not in since or since[source] > now])
+        renew(workspace, [source for source in gone if now - since.get(source, now) >= self.PURGE_SECONDS])
 
     def step(self) -> float:
         """Do what is due; returns how long to sleep."""

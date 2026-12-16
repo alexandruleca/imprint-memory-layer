@@ -96,6 +96,8 @@ export class NoteDraft {
   private removing = false;
   /** What is on its way to the server. */
   private sent: Words | null = null;
+  /** While the first reply is uncertain, repeat that save and send later words as edits. */
+  private first: (Words & { id: string }) | null = null;
   /** The first reading, for what waits for the words. */
   private reading: Promise<void> | null = null;
   private listeners = new Set<() => void>();
@@ -245,19 +247,30 @@ export class NoteDraft {
         break;
       }
       this.saving = true;
-      this.sent = words;
+      this.sent = this.first ?? words;
       this.since = 0;
       this.changed();
       try {
         const { note } = this;
-        const answer = note
-          ? await saveNote(this.workspace, note.id, {
-            revision: note.revision, ...Object.fromEntries(fields.map((field) => [field, words[field]])),
-            ...(tell && { done: true }), ...(this.keep && { keep: true }),
-          })
-          : await createNote(this.workspace, { ...words, ...(this.picked && { project: this.picked }) });
+        if (!note) {
+          const first = this.first ??= { id: newNoteId(), ...words };
+          const answer = await createNote(this.workspace, { ...first, ...(this.picked && { project: this.picked }) });
+          this.first = null;
+          this.saved = { title: first.title, body: first.body };
+          // On the first revision the server only trimmed our words. Leave
+          // them as typed. A later edit or a model title is news on a retry.
+          this.note = answer.revision > 1 || answer.titled_by === "model" ? { ...answer, ...this.saved } : answer;
+          this.meet(answer);
+          this.touched = true;
+          this.error = "";
+          continue;
+        }
+        const answer = await saveNote(this.workspace, note.id, {
+          revision: note.revision, ...Object.fromEntries(fields.map((field) => [field, words[field]])),
+          ...(tell && { done: true }), ...(this.keep && { keep: true }),
+        });
         // What was sent is saved, whatever the server trimmed from it: only the other fields can hold news.
-        const news = { ...(note ?? answer) };
+        const news = { ...note };
         for (const field of fields) {
           this.saved[field] = words[field];
           news[field] = answer[field];
@@ -297,7 +310,9 @@ export class NoteDraft {
       return true;
     }
     if (note && code(cause) === "trashed") this.note = { ...note, trashed_at: note.trashed_at ?? Date.now() / 1000 };
-    // A new Note may be stored although the server answered with a fault: sent again and again, it would be made each time.
+    // A rejected first save can be corrected. A lost answer or a server
+    // failure leaves its outcome uncertain, so keep its id for the retry.
+    if (!note && cause instanceof ApiError && cause.status === 400) this.first = null;
     if (!(cause instanceof ApiError) || (cause.status >= 500 && note)) this.schedule(RETRY_MS);
     return this.refused(said(cause));
   }
@@ -433,6 +448,11 @@ export class NoteDraft {
     this.clash = false;
     this.changed();
   }
+}
+
+function newNoteId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function headingOf(title: string, body: string): string {

@@ -8,7 +8,9 @@ description: The serving dashboard registers itself, and every launcher starts i
 - Amends:
   - [ADR 0023](0023-update-by-installation-type.md) — the update methods' server stop/restart
   - [ADR 0025](0025-desktop-owned-background-service.md) — desktop-owned servers now register themselves
-- Amended by: [ADR 0084](0084-setup-frees-the-runtime-before-replacing-its-files.md) — the server's launchers wait while setup changes the runtime, and setup restarts the server
+- Amended by:
+  - [ADR 0084](0084-setup-frees-the-runtime-before-replacing-its-files.md) — the server's launchers wait while setup changes the runtime, and setup restarts the server
+  - [ADR 0459](0459-a-dashboard-update-attempts-one-automatic-reload.md) — the update dialog stops after one automatic reload attempt when the person stays
 - Restructured: 2026-10-25
 
 ## Context

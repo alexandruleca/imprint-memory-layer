@@ -49,6 +49,9 @@ def main(argv=None):
     parser.add_argument('--home', required=True)
     parser.add_argument('--cli', default=str(Path(__file__).resolve().parent.parent / 'bin' / 'imprint.exe'))
     parser.add_argument('--mounts', default='')
+    # OpenCode's data directory inside the distribution (probe's OpenCodeData),
+    # so idle learn opens the same store istaryo learn uses (ADR 0447).
+    parser.add_argument('--opencode-data', default='')
     # Claude Code's conversation id, or that of a Dispatched OpenCode session, when there is one (ADRs 0210, 0455).
     parser.add_argument('--client-session', default='')
     # The launcher's own process in the distribution, whose ancestors hold
@@ -61,12 +64,16 @@ def main(argv=None):
     cwd = linux_to_windows(args.cwd, args.distribution, args.mounts)
     if not args.cwd.startswith('/') or not args.home.startswith('/'):
         parser.error('WSL working directory and home must be absolute Linux paths')
+    if args.opencode_data and not args.opencode_data.startswith('/'):
+        parser.error('WSL OpenCode data directory must be an absolute Linux path')
     if sys.platform != 'win32':
         parser.error('This bridge must run with the Windows Istaryo interpreter')
     os.environ.update(PYTHONPATH=project, IMPRINT_DATA_DIR=args.data_dir,
                       IMPRINT_WSL_DISTRO=args.distribution, IMPRINT_WSL_CWD=args.cwd,
                       IMPRINT_WSL_HOME=args.home, IMPRINT_WSL_PYTHON=sys.executable,
                       IMPRINT_WSL_MOUNTS=args.mounts)
+    if args.opencode_data:
+        os.environ['IMPRINT_OPENCODE_DATA'] = args.opencode_data
     if re.fullmatch(r'[A-Za-z0-9._-]{1,128}', args.client_session):
         os.environ['IMPRINT_CLIENT_SESSION'] = args.client_session
     if re.fullmatch(r'[0-9]{1,10}', args.client_pid):

@@ -46,7 +46,8 @@ export class NotesApi {
   /** Holds an answer back until the test lets it go. */
   hold: { path: RegExp; until: Promise<void> } | null = null;
   private stopping = false;
-  private made = 0;
+  /** Lose the reply after storing the first save. */
+  loseReply = false;
 
   constructor(notes: Stored[] = NOTES()) { this.notes = notes; }
   get(id: string) { return this.notes.find(note => note.id === id)!; }
@@ -98,8 +99,11 @@ export class NotesApi {
     }
     if (!path) {
       this.saves.push(body);
-      const note = stored({ id: `made-${++this.made}`, title: body.title, body: body.body, project: body.project ?? 'notes', picked: !!body.project, edited_at: now() });
+      const existing = body.id && this.get(body.id);
+      if (existing) return ok(this.whole(existing));
+      const note = stored({ id: body.id, title: body.title.trim(), body: body.body, project: body.project ?? 'notes', picked: !!body.project, edited_at: now() });
       this.notes.push(note);
+      if (this.loseReply) return route.abort('connectionreset');
       return ok(this.whole(note));
     }
     const [, id, ...rest] = path.split('/'), action = rest.join('/');

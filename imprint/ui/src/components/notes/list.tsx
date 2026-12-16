@@ -127,9 +127,10 @@ export function NotesList({ view, list, failed, draft, unsaved, query, project, 
           </div>
         )}
         {made && <OpenRow draft={made} now={now} onOpen={(byKey) => onOpen(made, byKey)} />}
-        {/* Not in the list as it was read, such as a new one: only this row leads back to their words. */}
-        {!trash && unsaved.filter((note) => note !== draft && !rows.some((row) => row.id === note.id)).map((note) => (
-          <Row key={note.key} heading={note.snapshot().heading} meta={<NotSaved />} onOpen={(byKey) => onOpen(note, byKey)} />
+        {/* Even the open note needs a row: on a phone Back hides its editor. */}
+        {!trash && unsaved.filter((note) => note !== made && !rows.some((row) => row.id === note.id)).map((note) => (
+          note === draft ? <OpenRow key={note.key} draft={note} now={now} onOpen={(byKey) => onOpen(note, byKey)} />
+            : <Row key={note.key} heading={note.snapshot().heading} meta={<NotSaved />} onOpen={(byKey) => onOpen(note, byKey)} />
         ))}
         {trash
           ? rows.map((row) => item(row, `${timeLeft(row.removed_at, now)} left`))
@@ -142,7 +143,7 @@ export function NotesList({ view, list, failed, draft, unsaved, query, project, 
         {list && list.total > rows.length && (
           <Button variant="ghost" size="sm" className={cn("w-full text-muted-foreground", TOUCH)} onClick={onMore}>Show more ({list.total - rows.length} left)</Button>
         )}
-        {list && !rows.length && (
+        {list && !rows.length && (trash || !unsaved.length) && (
           <p className="px-2.5 py-2 text-sm text-muted-foreground">
             {trash ? "Trash is empty." : firstUse ? "Your notes will be listed here, newest first." : query || project ? "No note matches." : made ? "" : "You have no notes now."}
           </p>
