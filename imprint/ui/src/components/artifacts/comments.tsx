@@ -147,6 +147,7 @@ function Composer({ draft, shown, text, saving, onText, onSave, onCancel }: {
 export type CommentedParts = {
   frame: RefObject<HTMLIFrameElement | null>; onLoad: () => void; marker: string | null; overlay: ReactNode;
   presenter: ReactNode;
+  presentSlide?: (id: string, title: string) => void;
   comment: {
     /** Comment mode takes spots; a Demo's player has none (ADR 0419). */
     can: boolean; on: boolean; disabled: boolean; title?: string; toggle: () => void;
@@ -431,6 +432,7 @@ export function CommentedArtifact({ artifact, shown, workspace, now, presenting 
           <PresenceLayer store={presentation.presence} frame={frame} page={presentation.page} confirmed={presentation.confirmed}
             showing={presentation.phase === "live" && !presentation.away} canAsk={presentation.canLocate} locate={presentation.locate} />
         ),
+        presentSlide: presentation.presentSlide,
         presenter: (
           <PresenterBar version={shown.number}
             presentation={{ ...presentation, pick: (shape) => { setCommenting(false); presentation.pick(shape); } }} />

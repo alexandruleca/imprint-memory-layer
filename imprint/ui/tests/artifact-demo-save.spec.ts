@@ -80,6 +80,7 @@ const TOKEN = 'Q2FuZGxlLXRva2VuLWZvci10ZXN0cw';
 const ORIGIN = `http://127.0.0.1:8421/${TOKEN}`;
 const ARTIFACTS = join(__dirname, '..', '..', 'artifacts');
 // The tools origin.py adds under the presented folder: the pin tool, and rrweb's recorder with the bridge.
+const DECK_TOOL = "<script>" + readFileSync(join(ARTIFACTS, 'deck.js'), 'utf8') + "</script>";
 const PIN_TOOL = `<script data-kind="page">${readFileSync(join(ARTIFACTS, 'pin.js'), 'utf8')}</script>`;
 const PRESENT_TOOL = '<script data-imprint-present>(function(){var vendor={};(function(define,module,exports){\n'
   + `${readFileSync(join(ARTIFACTS, 'vendor', 'rrweb-record-2.4.0.umd.min.cjs'), 'utf8')}\n}).call(vendor);\n`
@@ -148,7 +149,10 @@ async function mockPresenting(page: Page, { size = 200, html = PLANS, demos = []
     if (folder) path = path.slice(folder[0].length);
     if (path !== 'index.html') return route.fulfill({ status: 404, body: 'Not found' });
     const at = html.toLowerCase().lastIndexOf('</body');
-    const body = folder || url.searchParams.has('pin') ? `${html.slice(0, at)}${PIN_TOOL}${folder ? PRESENT_TOOL : ''}${html.slice(at)}` : html;
+    const tools = (kind === 'deck' ? DECK_TOOL : '') +
+      (folder || url.searchParams.has('pin') ? PIN_TOOL.replace('data-kind="page"', 'data-kind="' + kind + '"') : '') +
+      (folder ? PRESENT_TOOL : '');
+    const body = html.slice(0, at) + tools + html.slice(at);
     const policy = [`default-src 'none'`, `script-src ${own} 'unsafe-inline' 'unsafe-eval'`, `style-src ${own} 'unsafe-inline'`,
       `img-src ${own} data: blob:`, `worker-src ${own} blob:`, `connect-src ${own}`, `form-action 'none'`, `base-uri 'none'`,
       'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox'].join('; ');
@@ -177,6 +181,25 @@ test.describe('the presenter bar', () => {
   test.beforeEach(async ({ page }) => {
     await base(page);
     await mockUi(page, { mode: 'advanced', tutorials: false });
+  });
+
+  test('a deck saves a Chapter for each slide shown, with its stable id and title', async ({ page }) => {
+    const html = '<!doctype html><body><section id="intro"><h1>Overview</h1></section>' +
+      '<section id="cost" data-title="Three plans"><h1>Pricing</h1></section><section id="end">End</section></body>';
+    const state = await mockPresenting(page, { html, kind: 'deck' });
+    await present(page, state);
+    const chapters = (batches: Batch[]) => batches.flatMap((b) => b.events)
+      .filter((e) => e.k === 'chapter').map((e) => [e.slide, e.title]);
+    const shown = [['intro', 'Overview'], ['cost', 'Three plans'], ['end', 'end']];
+    await expect.poll(() => chapters(state.batches)).toEqual(shown.slice(0, 1));
+    for (let i = 1; i < shown.length; i++) {
+      await page.getByRole('button', { name: 'Next slide', exact: true }).click();
+      await expect.poll(() => chapters(state.batches)).toEqual(shown.slice(0, i + 1));
+    }
+    await bar(page).getByRole('button', { name: 'Stop' }).click();
+    await saveForm(page).getByRole('button', { name: 'Save Demo' }).click();
+    await expect.poll(() => state.saves.length).toBe(1);
+    expect(chapters(state.saves[0].batches as Batch[])).toEqual(shown);
   });
 
   test('stopping offers to save the Presentation as a new Demo with every batch it posted', async ({ page }) => {

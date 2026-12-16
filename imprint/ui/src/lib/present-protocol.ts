@@ -83,7 +83,7 @@ export type PresentEvent =
   | { k: "where"; heading: string; t: number }
   | { k: "annotation"; id: string; op: "add"; shape: AnnotationShape; pin: PinSpot; to: PinSpot | null; text: string; t: number }
   | { k: "annotation"; id: string; op: "remove"; t: number }
-  | { k: "chapter"; title: string; t: number }
+  | { k: "chapter"; title: string; slide?: string; t: number }
   | ({ k: "comment"; op: "add"; t: number } & ShownComment)
   | { k: "comment"; id: string; op: "hide"; t: number }
   /** Where the person is (ADR 0426): the page of the Version and the spot of content at the top of their view, which

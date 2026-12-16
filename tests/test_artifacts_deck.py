@@ -175,6 +175,19 @@ class DeckTests(ArtifactsTestCase):
         self.assertNotIn(SECRET.encode(), held)
         self.assertNotIn('notes', demo)
 
+    def test_saved_demo_lists_the_slides_shown_once_per_turn_even_after_a_late_join(self):
+        state = make_deck()
+        batches = recording(state['latest'])
+        # The second key batch repeats the Chapter already on screen.
+        slides = deck.slides_of(SLIDES)
+        for batch, index in zip(batches, [0, 1, 1, 2]):
+            event = next(e for e in batch['events'] if e['k'] == 'chapter')
+            event.update(slide=slides[index]['id'], title=slides[index]['title'])
+        saved = demos.save(state['id'], batches, title='Demo of the deck')['state']['versions'][-1]
+        chapters = demos.manifest_of('default', saved)['chapters']
+        self.assertEqual([c['title'] for c in chapters], ['Welcome', 'Three plans', 'next'])
+        self.assertEqual([c['at'] for c in chapters], [0, 1100, 2800])
+
     def test_the_person_finds_the_notes_among_the_files(self):
         state = make_deck()
         shown = artifacts_api._version(state, state['versions'][0], 'default', {})

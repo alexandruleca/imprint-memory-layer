@@ -78,7 +78,7 @@
   // origin adds it on the dashboard, so the viewer's Comment tool can take
   // spots on the page; the other HTML pages carry it for presence alone
   // (ADR 0425). It loads from the relay, under the reserved /.imprint/.
-  const KINDS = ['page', 'document', 'diagram', 'svg', 'image', 'code'];
+  const KINDS = ['page', 'document', 'diagram', 'svg', 'image', 'code', 'deck'];
   const BODY_END = Array.from('</body', (c) => c.charCodeAt(0));
 
   // lastBodyEnd is where the page's last "</body" starts, in any case, or -1.
@@ -99,8 +99,9 @@
     if (file.type !== 'text/html' || (page[0] === 0xff && page[1] === 0xfe) || (page[0] === 0xfe && page[1] === 0xff)) {
       return file;
     }
+    const deck = kind === 'deck' ? '<script src="/.imprint/deck.js"></script>' : '';
     const tag = new TextEncoder().encode(entry
-      ? `<script src="/.imprint/pin.js" data-kind="${KINDS.includes(kind) ? kind : 'page'}"></script>`
+      ? deck + `<script src="/.imprint/pin.js" data-kind="${KINDS.includes(kind) ? kind : 'page'}"></script>`
       : '<script src="/.imprint/pin.js" data-kind="page" data-comments="off"></script>');
     const found = lastBodyEnd(page);
     const at = found === -1 ? page.length : found;

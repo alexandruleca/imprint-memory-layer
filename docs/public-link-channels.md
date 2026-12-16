@@ -150,6 +150,11 @@ A visitor who follows sees their own live copy of the Version, laid out at their
   A page whose pin tool answers later, before another page opens, is followed in the copy again.
 - **A late visitor lands at the person's place**: the key batch it joins with carries the latest `place` and `pointer`.
 
+For a deck, the relay's page bootstrap adds the deck script before the pin tool.
+The viewer checks the origin and source frame of deck messages and addresses the current slide by its stable id.
+The latest Chapter carries that id, so visitors can turn Follow back on or join late and see the current slide even when two slides have the same title.
+A v0.78.0 relay shows the sections as an ordinary page ([ADR 0470](adr/0470-a-deck-presentation-names-the-slide-in-each-chapter.md)).
+
 ### Presence in the viewer
 
 - **Joining asks a name.**
@@ -199,7 +204,7 @@ Each element of a batch's `events` is an object whose `k` names it.
 | `place` | `page`, `spot`, `t` | Where the person is: `spot` (an `element` or `point` spot) is the content at the top of their view on `page`, which a visitor following in their own copy keeps at the top of theirs ([ADR 0426](adr/0426-presentation-followers-see-their-own-copy-at-the-persons-place.md)); at most every 100 ms |
 | `pointer` | `at` (`{page, spot}` or `null`), `t` | The spot of content under the person's mouse or pen, drawn over a visitor's own copy; `null` once it left the person's window; at most every 100 ms |
 | `annotation` | `id`, `op` (`add`, `remove`), `shape` (`callout`, `highlight`, `arrow`), `pin`, `to`, `text`, `t` | An Annotation; `pin` and the arrow's `to` are spots in the pin protocol's shape |
-| `chapter` | `title`, `t` | A Chapter starts |
+| `chapter` | `title`, `t`, optional `slide` | A Chapter starts. On a deck each turn starts one with the slide title and id. |
 | `comment` | `id`, `op` (`add`, `hide`), `pin`, `label`, `author` (`person`, `visitor`), `name`, `text`, `t` | A Comment shown as a pin for everyone |
 | `end` | `reason` | The person stopped |
 

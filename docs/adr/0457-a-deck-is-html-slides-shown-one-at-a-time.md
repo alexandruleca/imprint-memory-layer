@@ -3,7 +3,7 @@ title: ADR 0457 — A deck is HTML slides shown one at a time
 description: Kind deck is an HTML entry whose top-level sections are slides with ids of their own; a script of Istaryo's lays each out at 1280 x 720 and shows one, scaled to the frame; a Version names its speaker notes apart from its files, so nothing made for others can hold them.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-16
 - Amends:
   - [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md) — Kind `deck` is published, and its Version names speaker notes apart from its files
@@ -11,6 +11,7 @@ description: Kind deck is an HTML entry whose top-level sections are slides with
   - [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) — a Comment pinned on a deck slide names that slide
   - [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) — the Artifact origin never serves a deck's speaker notes, so a presented page cannot read them
   - [ADR 0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) — a Demo of a deck carries its files, which do not include the speaker notes
+- Amended by: [ADR 0470](0470-a-deck-presentation-names-the-slide-in-each-chapter.md) — a Public link runs the same deck script and follows slides by id
 - Related: [ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md) (the sandbox, unchanged), [ADR 0408](0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md) (paired devices get the notes), [ADR 0409](0409-each-artifact-version-gets-a-thumbnail-one-device-renders.md) (the thumbnail is the first slide)
 
 ## Context

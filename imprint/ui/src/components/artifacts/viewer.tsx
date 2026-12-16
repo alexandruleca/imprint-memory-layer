@@ -496,7 +496,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
                 onPresent={presentsLinks && live.length > 0 && !presenting ? () => presentNow() : undefined} onExit={fullscreen.exit} />
             )}>
             {shown.kind === "deck" && shown.view ? (
-              <DeckStage artifact={artifact.id} version={shown} workspace={workspace} frame={parts.frame} lastSlide={lastSlide}
+              <DeckStage artifact={artifact.id} version={shown} workspace={workspace} frame={parts.frame} lastSlide={lastSlide} presentSlide={parts.presentSlide}
                 panels={deckPanels} onPanels={setDeckPanels} sandbox={FRAME_SANDBOX} full={covered} busy={parts.escapeTaken}
                 onExit={fullscreen.exit} onCopy={(url) => void copy(url, "Slide link")}>
                 {content}
