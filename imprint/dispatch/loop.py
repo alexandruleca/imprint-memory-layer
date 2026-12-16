@@ -780,6 +780,8 @@ class Dispatcher:
         for extra in checks:
             ok, handoff = guards.takeover(state, folder, workspace, **extra)
             if not ok:
+                if handoff.get('fetch_error'):
+                    return handoff['fetch_error'], folder
                 commit = (handoff.get('commit') or '')[:12]
                 return (f"{commit} {guards.MISSING_WORK}" if commit else "its last commit is not on this device"), folder
         return None, folder

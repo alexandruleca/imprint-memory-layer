@@ -26,6 +26,25 @@ The reviewer checkpoints the reviewed commit at the verdict and Istaryo retries 
 Istaryo pushes a merge completed during review for Deploy.
 [ADR 0254](../adr/0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md).
 
+## Feature branches
+
+The experimental `dispatch.feature_branches` setting is off by default ([ADR 0453](../adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
+When enabled for a new Feature, the first confirmed Work run in each repository creates `feature/<id>-<slug>` from the project base's freshly fetched upstream tip.
+The name uses the Feature's short id and original title, so two devices agree even during a rename.
+The Board remembers the branch and its project base.
+An ordinary branch like `feature/search` remains a valid project base.
+
+Before each Work or Review run, Istaryo fetches the shared branch and the project base.
+If the base has new commits, Istaryo makes a two-parent merge in its [isolated merge repository](../adr/0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md).
+It pushes without force and retries on a new tip if a sibling pushed first.
+If the merge conflicts, Istaryo records the affected files on the Feature and starts the run from the unchanged shared branch.
+The Task gets its usual worktree and its first checkpoint names the shared branch as its base.
+
+Reviews and takeovers fetch both the shared branch and the published Task branch, even when the checkpoint is already here.
+A failed fetch stops the start and reports Git's reason.
+There is no local fallback for shared branches, and a missing recorded branch is never recreated from the project base.
+Standalone Tasks and Features that were already underway keep the usual workflow.
+
 ## Occupied branches
 
 Before claiming work, a review or a Stale takeover, the Dispatcher checks the repository's Git worktrees, inside its WSL distribution when applicable.

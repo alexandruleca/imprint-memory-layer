@@ -190,13 +190,14 @@ def _setting_ok(key: str, value) -> bool:
         from .platforms import setting_ok
         return setting_ok(key, value)
     if key.startswith('project:') and 8 < len(key) <= 8 + 256 and isinstance(value, str) and len(value) <= 2048:
+        from .feature_branches import is_feature_branch
         from .work import clean_branch, clean_remote
         try:
             parsed = json.loads(value)
         except ValueError:
             return False
         return isinstance(parsed, dict) and clean_remote(parsed.get('remote')) == parsed.get('remote') \
-            and clean_branch(parsed.get('base')) == parsed.get('base')
+            and clean_branch(parsed.get('base')) == parsed.get('base') and not is_feature_branch(parsed.get('base'))
     if key.startswith('release:') and 8 < len(key) <= 8 + 256:  # a project's release workflow (ADR 0332)
         from ..dispatch.releases import clean_workflow
         return clean_workflow(value) == value

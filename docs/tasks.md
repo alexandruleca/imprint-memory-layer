@@ -79,9 +79,11 @@ This setting is off by default.
 Features that already had a started Task when the setting was turned on keep landing each Task on the project base.
 A manual start counts even if you moved the Task back to Ready.
 The first start records the default for all repositories, including ones added later.
-Work in branch mode waits for a matching Feature base before writing git checkpoints so older devices read the correct target.
+The first confirmed Work run creates the [shared branch](dispatcher/worktrees.md#feature-branches) from the remote project base.
+The Dispatcher records that branch as the Task's base so older devices read the correct target.
 You can move a Task with existing Git work into a branched Feature or repository only if its recorded base matches that Feature branch.
-Until branch creation is available, leave the setting off or opt out to continue landing per Task.
+Automatic landing of the whole Feature is still pending.
+Leave the setting off or opt out before starting to continue landing per Task.
 The person opts a Feature out, or pauses its landing, with `istaryo tasks branches FEATURE opt-out|pause|resume` (refused inside a Dispatched session).
 
 ## Claims

@@ -32,7 +32,7 @@ from .. import OWN_ENV, dashboard_auth, git_isolation, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from ..tasks.text import indented, one_line
-from . import folders, git, guards, landing_session, opencode, refguard, run_temp, runners, store, worktrees
+from . import feature_work, folders, git, guards, landing_session, opencode, refguard, run_temp, runners, store, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -953,7 +953,8 @@ def _newer_tip(path: str, tip: str | None, candidate: str) -> str:
     return tip
 
 
-def _published_task_tip(task: str, folder: dict, workspace: str) -> tuple[str | None, str | None]:
+def _published_task_tip(task: str, folder: dict, workspace: str, *,
+                        fetched: tuple[str, str | None] | None = None) -> tuple[str | None, str | None]:
     """The newest Task-branch commit among its checkpoints and, when fetched,
     its remote-tracking tip (T-ef2d4, T-cyhks). A later checkpoint wins, as
     the Handoff does, unless the tip already chosen holds it: a Dispatcher's
@@ -969,7 +970,8 @@ def _published_task_tip(task: str, folder: dict, workspace: str) -> tuple[str | 
         name, commit = (data.get('branch') or ''), data.get('commit')
         if not commit or not name.startswith(prefix):
             continue
-        guards.fetch_work(task, folder, workspace, data)
+        if not fetched:
+            guards.fetch_work(task, folder, workspace, data)
         if not git.has_commit(path, commit):
             continue
         try:
@@ -980,6 +982,11 @@ def _published_task_tip(task: str, folder: dict, workspace: str) -> tuple[str | 
             branch, tip = name, commit
     if not branch:
         return None, None
+    if fetched:
+        name, published = fetched
+        if published and name == branch:
+            tip = _newer_tip(path, tip, published)
+        return branch, tip
     remote = guards.remote_of(folder, guards.recorded_base(task, workspace))
     if remote:
         guards.refresh_branch(path, remote, branch)
@@ -1087,15 +1094,22 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         binary = found['binary']
     if problem := clients.launch_problem(runner, binary, distro):
         raise LookupError(f'{runner.label} is not available{where}: {problem}')
-    base = target = refresh_error = origin = None
+    base = target = refresh_error = origin = fetched = None
+    # A Task worked on before continues from its Handoff (ADR 0223).
+    handoff = (tasks.handoff(state['id'], workspace=workspace)
+               if state.get('checkpoints') and role not in READ_ONLY_ROLES else None)
     if role not in READ_ONLY_ROLES:
         if state.get('blocked') or state.get('open_blockers'):
             raise ValueError(f"{state['id']} is blocked or waiting for its Blockers to reach Done")
         origin = guards.branch_base(state['id'], workspace)
         base = (landing or {}).get('base') or (origin[0] if origin else guards.project_base(folder, workspace))
+        if not landing and guards.is_feature_branch(base):
+            target, published = feature_work.fetch_pair(folder, base, handoff or {}, workspace)
+            fetched = ((handoff or {}).get('branch'), published)
         commits = guards.blocker_commits(state, workspace)
         if commits:
-            target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
+            if target is None:
+                target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
             project_target = None
             if guards.is_task_branch(base):
                 try:
@@ -1105,19 +1119,16 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                     project_target = None
             waiting_on = guards.missing_from_base(
                 folder['path'], target, commits, workspace=workspace,
-                remote=guards.remote_of(folder, None if guards.is_task_branch(base) else base),
+                remote=(feature_work.upstream(folder, base, workspace) if guards.is_feature_branch(base)
+                        else guards.remote_of(folder, None if guards.is_task_branch(base) else base)),
                 fetch=True, project_target=project_target)
             if waiting_on:
                 raise ValueError(f"{state['id']} is waiting for {', '.join(waiting_on)} to reach {base}")
-        elif not landing and base != folder.get('branch') and git.upstream_remote(folder['path'], base):
+        elif not landing and target is None and base != folder.get('branch') and git.upstream_remote(folder['path'], base):
             # A base this checkout does not hold starts from its remote tip: fetched
             # before the claim, so a base Imprint never fetched here claims nothing
             # while its remote cannot be reached (NeverFetched passes the Task over).
             target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
-    # A Task worked on before continues from its Handoff: on its own task
-    # branch, at its last commit when that branch is not here yet (ADR 0223).
-    handoff = (tasks.handoff(state['id'], workspace=workspace)
-               if state.get('checkpoints') and role not in READ_ONLY_ROLES else None)
     # Where the Task's own commits start, read before this run's checkpoint adds a base of its own (T-z4vek).
     made = origin[1] if origin and role == 'review' else None
     if landing and (not handoff or not git.has_commit(folder['path'], handoff.get('commit'))):
@@ -1130,7 +1141,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     prefix = worktrees.branch_prefix(state['id'])
     if not landing and handoff and handoff.get('commit') and (role == 'review' or on_branch.startswith(prefix)):
         # A review checks the work where it ends, on whatever branch it was done.
-        guards.fetch_work(state['id'], folder, workspace, handoff)  # from the remote, when not here (ADR 0238)
+        if not fetched:
+            guards.fetch_work(state['id'], folder, workspace, handoff)  # from the remote, when not here (ADR 0238)
         start_at = handoff['commit']
         try:
             start_at = git.run(folder['path'], 'rev-parse', '--verify', '--end-of-options', f'{start_at}^{{commit}}')
@@ -1141,7 +1153,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     # worker's later commit as the Handoff's last event.
     prior_branch = prior_tip = None
     if not landing and role not in READ_ONLY_ROLES:
-        prior_branch, prior_tip = _published_task_tip(state['id'], folder, workspace)
+        prior_branch, prior_tip = _published_task_tip(state['id'], folder, workspace, fetched=fetched)
     if prior_tip and on_branch.startswith(prefix):
         # Task-branch review or takeover: the Handoff is the last checkpoint, so
         # the tip is the Handoff or holds it (a worker's commit that a later
@@ -1246,10 +1258,15 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             if current.get('blocked') or current.get('open_blockers') or \
                     guards.blocker_commits(current, workspace) != commits:
                 raise Cancelled('its Blockers changed while the claim travelled')
-            if role == 'work' and tasks.feature_branches.blocks_task_landing(current, workspace):
-                entry = tasks.feature_branches.repo_entry(current['feature'], current['project'], workspace=workspace)
-                if not guards.is_feature_branch(base) or base != entry.get('branch'):
-                    raise Cancelled('Work needs a matching Feature branch as its base. Wait for it or opt out.')
+            if (state.get('project'), state.get('feature')) != (current.get('project'), current.get('feature')):
+                raise Cancelled('The Task changed project or Feature while its claim travelled')
+            if not landing and tasks.feature_branches.blocks_task_landing(current, workspace):
+                try:
+                    base, target = feature_work.prepare(folder, current, workspace, origin[0] if origin else None)
+                except git.GitError as error:
+                    raise Cancelled(str(error)) from error
+                refresh_error = None
+                _call_off(cancelled)
         if landing:
             current_handoff = tasks.handoff(state['id'], workspace=workspace)
             if (current_handoff['task']['status'] != 'done' or 'user' in current_handoff['task']['assignees']
@@ -1748,7 +1765,7 @@ def _push(run: dict, *, quiet: bool = False) -> tuple[bool | None, str]:
     folder = folders.resolve(run['project'], run['workspace'])
     if not folder.get('ok'):
         return None, ''
-    remote = git.upstream_remote(folder['path'], run.get('base'))
+    remote = feature_work.upstream(folder, run.get('base'), run['workspace'])
     if not remote:
         return None, ''
     try:
@@ -1779,7 +1796,7 @@ def _push_unpublished(run: dict) -> str:
     if not folder.get('ok'):
         return ''
     path = folder['path']
-    remote = git.upstream_remote(path, base)
+    remote = feature_work.upstream(folder, base, run['workspace'])
     tip = git.tip_of(path, f'refs/heads/{branch}') if remote else None
     if not tip:
         return ''

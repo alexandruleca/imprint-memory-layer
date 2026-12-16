@@ -273,7 +273,7 @@ def clone(project: str, source: dict, distro: str | None) -> str:
     fails."""
     name = folder_name(project)
     remote = tasks.clean_remote(source['remote'])
-    base = tasks.clean_branch(source['base'])
+    base = tasks.work._project_base(source['base'])
     if not remote or not base:
         raise RuntimeError('the recorded source cannot be cloned')
     if distro:
