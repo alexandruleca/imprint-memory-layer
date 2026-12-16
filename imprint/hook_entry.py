@@ -143,12 +143,17 @@ def learn_later(transcript, *options):
     queue lock, and clients stop a hook that outlives its timeout but not the
     processes it started. It inherits the session's workspace and paths, but
     not a Dispatched run's marker: stopping the run ends what carries it, and
-    the learner is meant to outlive the session (ADR 0247)."""
+    the learner is meant to outlive the session (ADR 0247).
+
+    It runs in Imprint's own folder: ``-m`` looks for modules in the current
+    one first, so in a session's folder that holds another version of Imprint
+    that version learned, against this one's data."""
     detach = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
               if os.name == 'nt' else {'start_new_session': True})
     env = {key: value for key, value in os.environ.items() if key != 'IMPRINT_DISPATCH_RUN'}
     subprocess.Popen([sys.executable, '-m', 'imprint.session_learn', *options, transcript], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **detach)
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**env, 'PYTHONSAFEPATH': '1'},
+                     cwd=Path(__file__).resolve().parent.parent, **detach)
 
 
 def remember_transcript(payload):
