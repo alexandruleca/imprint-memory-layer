@@ -209,7 +209,7 @@ class _View:
             if isinstance(branches, dict) and branches:
                 shown['branches'] = {
                     project: {key: value for key, value in entry.items()
-                              if key in ('branch', 'base', 'mode', 'paused', 'landing')}
+                              if key in ('branch', 'base', 'mode', 'paused', 'landing', 'verification')}
                     for project, entry in branches.items() if isinstance(entry, dict) and entry
                 }
         if feature or shown['feature']:

@@ -29,9 +29,9 @@ def _unsupported(path: str, head: str) -> str:
     return ''
 
 
-def _verdict(repo: str, base: str, head: str) -> tuple[str, str]:
-    raw = prs._gh('run', 'list', '--repo', repo, '--workflow', 'ci.yml', '--all',
-                  '--branch', base, '--event', 'push', '--commit', head, '--limit', '1',
+def _verdict(repo: str, base: str, head: str, *, event: str = 'push', workflow: str = 'ci.yml') -> tuple[str, str]:
+    raw = prs._gh('run', 'list', '--repo', repo, '--workflow', workflow, '--all',
+                  '--branch', base, '--event', event, '--commit', head, '--limit', '1',
                   '--json', 'headSha,headBranch,event,status,conclusion,url',
                   optional=False)  # it gates Land's merges: the floor never holds it (ADR 0326)
     runs = json.loads(raw)
@@ -41,7 +41,7 @@ def _verdict(repo: str, base: str, head: str) -> tuple[str, str]:
         return 'pending', ''
     run = runs[0]
     if (run.get('headSha'), run.get('headBranch'), run.get('event'), run.get('status')) != (
-            head, base, 'push', 'completed'):
+            head, base, event, 'completed'):
         return 'pending', ''
     conclusion = run.get('conclusion')
     if conclusion == 'success':

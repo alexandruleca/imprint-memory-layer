@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 
 from .actors import SYSTEM, USER, _actor
 from .changes import _change, _is_feature
@@ -72,7 +73,7 @@ def repo_entry(feature: str | dict, project: str, *, workspace: str | None = Non
     state = feature if isinstance(feature, dict) else get(feature, workspace=workspace)
     project = _project_name(project)
     entry = (state.get('branches') or {}).get(project) or {}
-    return {key: entry[key] for key in BRANCH_FIELDS if key in entry}
+    return {key: entry[key] for key in BRANCH_FIELDS | {'verification'} if key in entry}
 
 
 def inferred_mode(feature: str | dict, project: str, workspace: str | None = None) -> str:
@@ -164,6 +165,9 @@ def merge_branches(current: dict | None, update: dict, *, actor: str) -> dict:
             continue
         entry = dict(merged.get(name) or {})
         for key, value in fields.items():
+            if key == 'verification' and actor == 'system' and isinstance(value, dict):
+                entry[key] = value
+                continue
             if key not in BRANCH_FIELDS:
                 continue
             if key == 'mode' and actor == 'system' and value in MODES:
@@ -195,6 +199,62 @@ def record(feature: str, project: str, *, branch: str | None = None, base: str |
         if state.get('kind') != 'feature' and not _is_feature(conn, uid):
             raise ValueError(f"{state['id']} is not a Feature")
     return _change(feature, 'edited', {'branches': {project: fields}}, actor or SYSTEM, workspace, check)
+
+
+def verification(feature: dict, project: str, standing: str, result: dict, *, workspace: str,
+                 findings=(), claim: tuple[str, str] | None = None) -> None:
+    """Compare and replace one repository's complete verdict, including any new Tasks.
+
+    A second watcher, a late verdict or a changed claim must not create another
+    set of findings. Compare under the same Board lock that appends the events.
+    """
+    from .store import _draw_id
+    from .validation import _redacted
+
+    previous = feature['branches'][project]
+    updates = {'landing': _clean_landing(standing), 'verification': dict(result)}
+    if 'detail' in result:
+        updates['verification']['detail'] = _redacted([result['detail']])[0]
+    if not findings and all(previous.get(k) == v for k, v in updates.items()):
+        return
+    children = []
+    handback = result['review'] == 'needs_user'
+    for path, reason in findings:
+        title, description, criterion = _redacted([
+            f"Fix {path} after review of {feature['id']}"[:200],
+            f"Combined review of {feature['id']} at {result['head']}\n{path}\n{reason}",
+            f"Resolve the finding in {path} and verify the combined behavior."[:500],
+        ])
+        children.append(dict(title=title, description=description, project=project,
+                             status='backlog' if handback else 'ready',
+                             priority=feature['priority'], acceptance=[criterion],
+                             tags=['feature-review'], assignees=['user'] if handback else []))
+
+    def apply(conn, uid):
+        view = _view(conn)
+        current = view.public(view.by_uid[uid])
+        if (current.get('branches', {}).get(project) != previous or current.get('status') == 'cancelled'
+                or current.get('dispatch') is not True or current['tasks'] != feature['tasks']):
+            raise ValueError('The Feature changed during verification')
+        if claim:
+            task, session = claim
+            state = view.by_uid[_uid(conn, task)]
+            holder = state.get('holder') or {}
+            if (state['feature'] != uid or state['status'] != 'done' or holder.get('session') != session
+                    or not holder.get('landing') or 'user' in state['assignees']):
+                raise ValueError('The combined review no longer holds its Task')
+        if standing == 'queued' or claim:
+            members = [t for t in view.tasks_of[uid] if t['project'] == project and t['status'] != 'cancelled']
+            if (any(t['status'] != 'done' or t.get('blocked') for t in members)
+                    or {t['id']: (t.get('landing_commit') or {}).get('commit') for t in members} != result['members']):
+                raise ValueError('The Feature has more work')
+        for child in children:
+            child_id = uuid.uuid4().hex
+            _append(conn, child_id, 'created', dict(child, id=_draw_id(conn), feature=uid), _actor(SYSTEM))
+            _project(conn, child_id)
+        return {'branches': {project: updates}}
+
+    _change(feature['id'], 'edited', apply, SYSTEM, workspace)
 
 
 def _initialize(conn, view, uid: str, project: str) -> None:

@@ -24,7 +24,7 @@ import time
 from .. import config, platform_profile, processes, tasks
 from ..tasks import refinement
 from ..tasks.view import _order as board_order
-from . import (claimcheck, clients, dispatched, folders, guards, landing_session, mending, pr_ci, releases, runners, store,
+from . import (claimcheck, clients, dispatched, feature_review, folders, guards, landing_session, mending, pr_ci, releases, runners, store,
                symptoms, worktrees)
 
 PASS_SECONDS = 30.0
@@ -244,6 +244,7 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
         client = guards.reviewer(state, here, workspace, place)
         if client:
             found.append({**state, 'client': client, 'role': 'review'})
+    found.extend(feature_review.candidates(workspace, where, busy))
     return sorted(found, key=board_order)
 
 
@@ -752,7 +753,10 @@ class Dispatcher:
                     print(f"[imprint] dispatcher did not deploy {state['id']}: {error}", file=sys.stderr, flush=True)
                     continue
                 if run is not None:
+                    if state.get('feature') and run.get('outcome') == 'deployed':
+                        feature_review.refresh(workspace, only=state['feature'])
                     return run
+            feature_review.refresh(workspace)
         return None
 
     def _start_landing(self, state: dict, workspace: str, plan: dict) -> dict | None:
@@ -775,7 +779,7 @@ class Dispatcher:
             self.skipped[state['project']] = folder['reason']
             return folder['reason'], folder
         checks = ([{'doing': 'review this Task', 'wait_for_push': True}]
-                  if state['role'] == 'review' and not state.get('handback') else []) \
+                  if state['role'] == 'review' and not state.get('handback') and not state.get('combined') else []) \
             + ([{}] if state.get('stale') else [])
         for extra in checks:
             ok, handoff = guards.takeover(state, folder, workspace, **extra)
@@ -790,7 +794,7 @@ class Dispatcher:
         """Start a session for ``state``: its run; None when the pass must
         end (a failed start, ADR 0228); ``_PASSED`` when it was passed over."""
         handback = state.get('handback', False)
-        if state.get('stale'):  # before its work is looked for: its holder may be at work on another device
+        if state.get('stale') and not state.get('combined'):  # before its work is looked for: its holder may be at work on another device
             try:
                 state = {**dispatched.still_stale(state, workspace, on_wait=self.watch),
                          **{key: state[key] for key in ('client', 'role', 'handback', 'landing') if key in state}}
@@ -809,6 +813,7 @@ class Dispatcher:
         try:
             run, proc = dispatched.start(state['id'], workspace=workspace, client=state['client'],
                                          role=state['role'], **({'handback': True} if handback else {}),
+                                         **({'combined': state['combined']} if state.get('combined') else {}),
                                          **({'landing': state['landing']} if state.get('landing') else {}),
                                          on_wait=self.watch,  # its sessions are watched while the claim travels
                                          cancelled=lambda: self._called_off(workspace, state['role'], handback=handback))

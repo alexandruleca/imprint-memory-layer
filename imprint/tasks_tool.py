@@ -574,6 +574,12 @@ def detail(state: dict) -> str:
         lines.append(f"Feature: {state['feature']} {one_line(state.get('feature_title') or '')}".rstrip())
     if state.get('kind') == 'feature':
         lines.append('A Feature: its status follows its Tasks' + ('' if state.get('tasks') else ', and it has none yet'))
+        for project, entry in (state.get('branches') or {}).items():
+            check = entry.get('verification')
+            if check:
+                lines.append(f"{one_line(project)} · {one_line(entry.get('branch') or '')} "
+                             f"@ {one_line(check.get('head') or '')[:12]} · {entry.get('landing')} · "
+                             f"review {check.get('review')} · {one_line(check.get('detail') or '')}")
     if state.get('tasks'):
         lines.append('Tasks: ' + ', '.join(state['tasks']))
     lines.extend(branch_warnings(state))
