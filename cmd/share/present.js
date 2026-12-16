@@ -265,7 +265,10 @@
       }
       case 'chapter': {
         const title = text(event.title, 500);
-        return title !== null ? {k: 'chapter', title: title.trim(), t: time(event.t)} : null;
+        if (title === null) return null;
+        const chapter = {k: 'chapter', title: title.trim(), t: time(event.t)};
+        if (typeof event.slide === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(event.slide)) chapter.slide = event.slide;
+        return chapter;
       }
       case 'annotation': {
         const id = text(event.id, 64);
