@@ -201,6 +201,7 @@ Each element of a batch's `events` is an object whose `k` names it.
 | `meta` | `name`, `version`, `base`, `page` | First in every key batch: the person's display name, the presented Version's id, the URL prefix that stands for the Version's files in the events, which the viewer replaces with its own copy's, and the path inside the Version of the page the person shows (`index.html`, `docs/about.html`). The dashboard writes `https://version.imprint.invalid/` in place of its frame's own prefix, which holds the Artifact origin's token, so the token never leaves the device. `base` stays that prefix on every page: rrweb writes the page's addresses out in full, so `https://version.imprint.invalid/logo.svg` names the Version's `logo.svg` from any page |
 | `rr` | `e` | One rrweb event, as rrweb 2.4.0's recorder emits it |
 | `where` | `heading`, `t` | The heading nearest the top of the person's view, for visitors who do not follow |
+| `canvas` | `view` | The board rectangle in pixels (`x`, `y`, `width`, `height`), `page` as its first screen id and `screen` as the open screen id or null. A canvas key batch repeats this view without rrweb events ([ADR 0493](adr/0493-visitors-follow-a-canvas-in-their-own-copy.md)). |
 | `place` | `page`, `spot`, `t` | Where the person is: `spot` (an `element` or `point` spot) is the content at the top of their view on `page`, which a visitor following in their own copy keeps at the top of theirs ([ADR 0426](adr/0426-presentation-followers-see-their-own-copy-at-the-persons-place.md)); at most every 100 ms |
 | `pointer` | `at` (`{page, spot}` or `null`), `t` | The spot of content under the person's mouse or pen, drawn over a visitor's own copy; `null` once it left the person's window; at most every 100 ms |
 | `annotation` | `id`, `op` (`add`, `remove`), `shape` (`callout`, `highlight`, `arrow`), `pin`, `to`, `text`, `t` | An Annotation; `pin` and the arrow's `to` are spots in the pin protocol's shape |
@@ -208,7 +209,9 @@ Each element of a batch's `events` is an object whose `k` names it.
 | `comment` | `id`, `op` (`add`, `hide`), `pin`, `label`, `author` (`person`, `visitor`), `name`, `text`, `t` | A Comment shown as a pin for everyone |
 | `end` | `reason` | The person stopped |
 
-A key batch carries `meta`, then rrweb's full snapshot, then every Annotation and Comment still shown on that page, the current Chapter, the latest `where`, and the person's latest `place` and `pointer` on that page, so a visitor who joins needs nothing earlier.
+For a canvas, a key batch carries `meta` and the current `canvas` view, plus any Chapter.
+Visitors follow in their own copies, and the view is a live event excluded from Demo files.
+For a recorded page, a key batch carries `meta`, then rrweb's full snapshot, then every Annotation and Comment still shown on that page, the current Chapter, the latest `where`, and the person's latest `place` and `pointer` on that page, so a visitor who joins needs nothing earlier.
 A Demo keeps neither `place` nor `pointer`: its player replays the person's own view, whose rrweb events carry both, and its save leaves them out without counting them as malformed.
 When the person moves to another page of the Version, that page's first full snapshot starts a key batch for it, which visitors replay as the page they now see.
 An Annotation belongs to the page it was made on, and Comments to the Version's entry page, whose text their spots are in: a key batch carries only its page's, and the events between key batches only those of the page shown.

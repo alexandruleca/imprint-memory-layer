@@ -22,7 +22,7 @@ import time
 from typing import Callable
 
 from ..tasks.actors import USER, _actor
-from . import anchors, deck
+from . import anchors, canvas, deck
 from .state import COMMENT_ACTORS, order, version_of
 from .store import ID_ALPHABET, ID_LENGTH, append, artifact_ref, get_file, project, reading, state_of, uid_of, \
     workspace_name, writing
@@ -180,6 +180,10 @@ def add(artifact: str, version: str | None, text: str, pin: dict | None = None, 
         state = state_of(conn, uid)
         found = version_of(state, version)
         pin = _redacted_pin(anchors.clean(pin, found['kind']))
+        if pin and found['kind'] == canvas.KIND:
+            surface = surface_of(ws, found)
+            if anchors.refind(pin, {}, surface) is None:
+                raise ValueError('The canvas has no such screen or page.')
         if visitor is not None:
             _visitor_may(state, found, author)
             pin = _visitor_pin(ws, found, state['title'], pin)
@@ -325,7 +329,14 @@ def surface_of(workspace: str, version: dict, title: str = '') -> anchors.Surfac
     with _SURFACES_LOCK:
         if key in _SURFACES:
             return _SURFACES[key]
-    if kind in anchors.PICTURES:
+    if kind == canvas.KIND:
+        try:
+            screens = canvas.read(version, workspace)['screens']
+        except (ValueError, LookupError):
+            return anchors.Surface(kind, sha)
+        found = anchors.Surface(kind, sha, screens=frozenset(s['id'] for s in screens),
+                                pages=frozenset(s['page'] for s in screens))
+    elif kind in anchors.PICTURES:
         found = anchors.surface(kind, sha, None)
     else:
         try:
@@ -379,6 +390,15 @@ def hint(workspace: str, state: dict, comment: dict) -> str:
     version = next((v for v in state['versions'] if v['id'] == comment['version']), None)
     if version is None or version['pruned']:
         return ''
+    if 'screen' in pin:
+        try:
+            screens = canvas.read(version, workspace)['screens']
+            path = next(s['file'] for s in screens if s['id'] == pin['screen'])
+            sha = next(f['sha256'] for f in version['files'] if f['path'] == path)
+            html = get_file(workspace, sha).decode('utf-8')
+            return anchors.surface('page', sha, html).elements.get(pin['path'].lower(), '')
+        except (LookupError, ValueError, StopIteration):
+            return ''
     text = surface_of(workspace, version, state['title']).elements.get(pin['path'].lower(), '')
     if version['kind'] != deck.KIND:
         return text

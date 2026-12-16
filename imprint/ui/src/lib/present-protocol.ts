@@ -77,7 +77,9 @@ export type ShownComment = {
 };
 
 /** One element of a batch's `events` (docs/public-link-channels.md, Presentation events). */
+export type CanvasView = { page: string; screen: string | null; x: number; y: number; width: number; height: number };
 export type PresentEvent =
+  | { k: "canvas"; view: CanvasView }
   | { k: "meta"; name: string; version: string; base: string; page: string }
   | { k: "rr"; e: RrEvent }
   | { k: "where"; heading: string; t: number }
@@ -95,7 +97,7 @@ export type PresentEvent =
 
 /** The events only a live Presentation needs: a Demo replays the person's view itself, whose rrweb events carry the
  * scroll and the pointer, and keeps neither (ADR 0426). */
-export const LIVE_ONLY_KINDS: ReadonlySet<PresentEvent["k"]> = new Set(["place", "pointer"]);
+export const LIVE_ONLY_KINDS: ReadonlySet<PresentEvent["k"]> = new Set(["place", "pointer", "canvas"]);
 
 export type Batch = { key: boolean; events: PresentEvent[] };
 
@@ -294,7 +296,7 @@ const MAX_SPOT_PATH = 2048;
  * passage, its path within the pin protocol's limits; null otherwise. */
 function readContentSpot(value: unknown): PresenceSpot | null {
   const spot = readSpot(value);
-  if (!spot || spot.type === "passage" || (spot.type === "element" && spot.path.length > MAX_SPOT_PATH)) return null;
+  if (!spot || spot.type === "board" || spot.type === "passage" || (spot.type === "element" && spot.path.length > MAX_SPOT_PATH)) return null;
   return spot;
 }
 
@@ -327,7 +329,7 @@ const visitorId = (value: unknown): value is number => typeof value === "number"
 export function readPresenceAt(value: unknown): PresenceAt | null {
   if (!isRecord(value) || !versionPath(value.page)) return null;
   const spot = readSpot(value.spot);
-  if (!spot || spot.type === "passage") return null;
+  if (!spot || spot.type === "board" || spot.type === "passage") return null;
   const { view } = value;
   if (view === undefined || view === null) return { page: value.page, spot, view: null };
   const inView = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= MAX_VIEW;

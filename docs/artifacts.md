@@ -157,8 +157,22 @@ Open the count to see the screen, selector and destination.
 An element created by JavaScript or a selector specific to the browser may therefore appear missing to the agent.
 See [ADR 0489](adr/0489-the-dashboard-follows-a-prototype-link-by-screen-id.md).
 
-Comments on a canvas are for the whole Artifact for now.
-A [Public link](#public-links) to a canvas still shows the board's JSON source, and **Present** is not offered.
+### Sharing a canvas
+
+Choose **Comment** and click a spot on the board or an element on a screen.
+A board pin stays at its coordinates on that page.
+An element pin follows its screen by id when the layout changes.
+An agent reading the Comment gets that id and the element path.
+
+Visitors to a [Public link](#public-links) can pan, zoom, open screens, play the prototype and comment on the whole Version.
+Only the person at the dashboard can change the layout and notes.
+A v0.78.0 relay shows a list of screen links and the notes.
+Update the relay to get the interactive board.
+
+During a [Presentation](#presentations), visitors follow your view of the board and the screen you open, including turns in Play.
+Each visitor runs their own copy of the screen, so typing and scrolling inside it stay local.
+Exact view, shared pins, Annotations and saving a Demo are unavailable for a canvas.
+See [ADR 0493](adr/0493-visitors-follow-a-canvas-in-their-own-copy.md).
 
 ### Arranging a canvas
 

@@ -35,7 +35,7 @@ from typing import Iterator
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import files as F, render
+from . import canvas, files as F, render
 from .store import get_file, workspace_name
 
 
@@ -126,7 +126,10 @@ def pack(state: dict, version: dict | str, workspace: str | None, expires_at: in
     header = {'format': FORMAT, 'title': state['title'], 'kind': found['kind'], 'number': found['number'],
               'version': found['id'], 'entry': found['entry'], 'expires_at': expires_at, 'files': entries}
     shown = next((data for item, data in zip(found['files'], contents) if item['path'] == found['entry']), b'')
-    page = render.view(found['kind'], found['entry'], shown, state['title'])
+    if found['kind'] == canvas.KIND:
+        page = render.canvas_index(canvas.parse(shown, {item['path'] for item in entries}), state['title'])
+    else:
+        page = render.view(found['kind'], found['entry'], shown, state['title'])
     if page is not None:
         data = page.encode('utf-8')
         entry = str(PurePosixPath(found['entry']).parent / VIEW_NAME).removeprefix('./')

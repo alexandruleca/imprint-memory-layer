@@ -58,7 +58,8 @@ EVENT_KINDS = ('meta', 'rr', 'where', 'annotation', 'chapter', 'comment', 'end')
 # counting them as malformed: the person's place and pointer as spots of
 # content, for visitors who follow in their own copy (ADR 0426). The player
 # replays the person's own view, whose rrweb events carry both.
-LIVE_ONLY = ('place', 'pointer')
+# A canvas view likewise applies only to a visitor's live copy.
+LIVE_ONLY = ('place', 'pointer', 'canvas')
 # Room kept for demo.json beside the events, and what the events and the
 # presented files together may hold: the Version limit less that room. The
 # presented files take at most half of it (ADR 0419).

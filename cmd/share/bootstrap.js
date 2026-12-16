@@ -102,6 +102,7 @@
     const deck = kind === 'deck' ? '<script src="/.imprint/deck.js"></script>' : '';
     const tag = new TextEncoder().encode(entry
       ? deck + `<script src="/.imprint/pin.js" data-kind="${KINDS.includes(kind) ? kind : 'page'}"></script>`
+      : kind === 'canvas' ? '<script src="/.imprint/canvas.js"></script>'
       : '<script src="/.imprint/pin.js" data-kind="page" data-comments="off"></script>');
     const found = lastBodyEnd(page);
     const at = found === -1 ? page.length : found;
