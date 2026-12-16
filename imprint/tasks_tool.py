@@ -576,11 +576,13 @@ def detail(state: dict) -> str:
         lines.append('A Feature: its status follows its Tasks' + ('' if state.get('tasks') else ', and it has none yet'))
         for project, entry in (state.get('branches') or {}).items():
             check = entry.get('verification')
-            if check:
+            if entry.get('branch') and (state['status'] == 'cancelled' or not check):
+                lines.append(f"{one_line(project)} · {one_line(entry['branch'])} · {state['status']}")
+            elif check:
                 lines.append(f"{one_line(project)} · {one_line(entry.get('branch') or '')} "
                              f"@ {one_line(check.get('head') or '')[:12]} · {entry.get('landing')} · "
                              f"review {check.get('review')} · {one_line(check.get('detail') or '')}")
-                if check.get('pull') and entry.get('landing') != 'landed' and state['status'] != 'cancelled':
+                if check.get('pull') and entry.get('landing') != 'landed':
                     label = 'Waiting for your merge' if check.get('manual') and entry['landing'] == 'queued' else 'Pull request'
                     lines.append(f"{label} · {one_line(check['pull'])}")
     if state.get('tasks'):

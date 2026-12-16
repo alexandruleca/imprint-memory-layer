@@ -69,12 +69,13 @@ def _request(workspace, feature, entry, group, url, base):
     repo = prs.github_repo(url)
     if not repo or not prs.available():
         raise ValueError(f'Landing on {base} needs a GitHub pull request and the GitHub CLI (gh)')
-    pull = feature_pr.ensure(url, repo, entry['branch'], base, proof['head'], feature, group, ready=True)
+    pull = feature_pr.ensure(url, repo, entry['branch'], base, proof['head'], feature, group,
+                             ready=True, known=proof.get('pull'))
     tasks.feature_branches.verification(feature, group[0]['project'], 'queued',
-                                        dict(proof, **pull, manual=True), workspace=workspace)
+                                        dict(proof, **pull, manual=True, requested=True), workspace=workspace)
 
 
-def _publish(workspace: str, feature: dict, entry: dict, group: list, deferred: set):
+def _publish(workspace: str, feature: dict, entry: dict, group: list, deferred: set, *, pr_only: bool):
     project, proof = group[0]['project'], entry['verification']
     folder = folders.resolve(project, workspace)
     if not folder['ok']:
@@ -86,7 +87,7 @@ def _publish(workspace: str, feature: dict, entry: dict, group: list, deferred: 
         return None
     target, head = proof['base'], proof['head']
     url = git.run(path, 'remote', 'get-url', remote)
-    direct = deploy._allowed(base, default) and not proof.get('manual') and not store.pr_only(workspace)
+    direct = deploy._allowed(base, default) and not proof.get('manual') and not pr_only
     if direct:
         if not base_ci.permits(workspace, project, path, remote, url, base, target, deferred=deferred):
             return None
@@ -128,9 +129,9 @@ def land(workspace: str, *, pr_only: bool, deferred: set, start_landing):
                 if run:
                     return run
             elif _ready(feature, entry, group):
-                if pr_only and not store.pr_only(workspace):
-                    continue  # policy changed during the pass
-                run = _publish(workspace, feature, entry, group, deferred)
+                if proof.get('requested') and proof.get('pull'):
+                    continue  # refresh checks for a merge when the upstream base changes
+                run = _publish(workspace, feature, entry, group, deferred, pr_only=pr_only)
                 if run:
                     return run
         except (git.GitError, prs.GitHubError, OSError, LookupError, ValueError) as error:

@@ -1,6 +1,8 @@
 """One GitHub pull request per publication, shared by CI and the person doing the merge."""
 from __future__ import annotations
 
+from html import escape
+
 from . import git, guards, prs
 
 
@@ -8,7 +10,7 @@ def _body(feature: dict, group: list, existing: str) -> str:
     """Replace only the managed Task list, preserving any notes from the person."""
     start = f"<!-- istaryo {feature['id']} -->"
     end = f"<!-- /istaryo {feature['id']} -->"
-    tasks = [f"- {t['id']} · {t['title']}" for t in group]
+    tasks = [f"- {t['id']} · {escape(' '.join(t['title'].split()), quote=False)}" for t in group]
     block = '\n'.join([start, f"Tasks in {feature['id']}", '', *tasks, end])
     prefix, found, rest = existing.partition(start)
     if found and end in rest:
@@ -22,8 +24,10 @@ def _matches(pr: dict, branch: str, base: str, head: str) -> bool:
 
 
 def ensure(url: str, repo: str, branch: str, base: str, head: str, feature: dict, group: list,
-           *, ready: bool) -> dict:
+           *, ready: bool, known: str | None = None) -> dict:
     pr = prs.find(url, branch, refresh=True, optional=False)
+    if known and (pr or {}).get('url') != known:
+        raise ValueError('Cannot confirm the original Feature pull request')
     existing = (pr or {}).get('body') or ''
     body = _body(feature, group, existing)
     if not pr:

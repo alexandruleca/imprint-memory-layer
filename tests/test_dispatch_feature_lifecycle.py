@@ -5,7 +5,7 @@ import os
 from unittest.mock import patch
 
 from imprint import cli_tasks, landing, tasks, tasks_tool, workspace_policy
-from imprint.dispatch import git, guards, prs
+from imprint.dispatch import base_ci, feature_work, git, guards, prs
 from test_dispatch_feature_review import CombinedCase
 from test_dispatch_run import _git
 
@@ -91,14 +91,51 @@ class FeatureLifecycleTests(CombinedCase):
         self.assertFalse(answer['landed'])
         self.assertIn('cancelled', landing.shown(answer).lower())
         self.assertFalse(landing.waits(answer))
+        self.assertIn(self.branch, tasks_tool.detail(tasks.get(self.feature)))
         command = ['branches', self.feature, 'delete', '--project', 'shop', '--confirm']
+        retire = feature_work.retire
+
+        def race(path, remote, name, tip):
+            new = git.run(str(self.repo), 'commit-tree', f'{tip}^{{tree}}', '-p', tip, '-m', 'Late work')
+            _git(self.repo, 'push', 'origin', f'{new}:refs/heads/{name}')
+            retire(path, remote, name, tip)
+
         with redirect_stderr(StringIO()), redirect_stdout(StringIO()):
             self.assertNotEqual(cli_tasks.main(command + ['dev']), 0)
             with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': 'role'}):
                 self.assertNotEqual(cli_tasks.main(command + [self.branch]), 0)
             self.assertEqual(self.remote(self.branch), head)
+            with patch.object(feature_work, 'retire', side_effect=race):
+                self.assertNotEqual(cli_tasks.main(command + [self.branch]), 0)
+            self.assertEqual(self.remote(self.branch + '^'), head)
             self.assertEqual(cli_tasks.main(command + [self.branch]), 0)
         self.assertFalse(git.remote_tip(str(self.repo), 'origin', self.branch))
+        self.assertEqual(self.remote('dev'), base)
+
+    def test_protected_push_reuses_draft_and_preserves_person_notes(self):
+        head = self.queued()
+        base = self.remote('dev')
+        url = 'https://github.com/example/shop/pull/42'
+        draft = dict(headRefOid=head, headRefName=self.branch, baseRefName='dev', state='OPEN',
+                     number=42, isDraft=True, url=url, body='Keep this migration note.')
+        self.enterContext(patch.object(prs, 'github_repo', return_value='example/shop'))
+        self.enterContext(patch.object(prs, 'available', return_value=True))
+        self.enterContext(patch.object(prs, 'find', return_value=draft))
+        create = self.enterContext(patch.object(prs, 'create'))
+        edit = self.enterContext(patch.object(prs, 'edit'))
+        ready = self.enterContext(patch.object(prs, '_gh'))
+        self.enterContext(patch.object(base_ci, 'permits', return_value=True))
+        with patch.object(git, 'push_ref', return_value=(1, '', 'GH006: Protected branch')) as push:
+            self.dispatcher.land()
+            self.dispatcher.land()
+            push.assert_called_once()
+        create.assert_not_called()
+        edit.assert_called_once()
+        body = edit.call_args.kwargs['body']
+        self.assertIn(draft['body'], body)
+        self.assertIn(self.task, body)
+        ready.assert_called_once_with('pr', 'ready', '42', '--repo', 'example/shop', optional=False)
+        self.assertEqual(self.entry()['verification']['pull'], url)
         self.assertEqual(self.remote('dev'), base)
 
     def test_single_pull_names_the_tasks_and_requires_exact_merge_on_the_remote_base(self):

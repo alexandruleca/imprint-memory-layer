@@ -130,6 +130,8 @@ def _observe(feature: dict, entry: dict, group: list, workspace: str) -> None:
     result = dict(inputs, **ci, review=review, rounds=0 if waiting else previous.get('rounds', 0))
     if previous.get('manual'):
         result.update(manual=True, pull=result.get('pull') or previous['pull'])
+        if same and previous.get('requested'):
+            result['requested'] = True
     if previous.get('attempts') and previous.get('base') == latest and previous.get('members') == inputs['members']:
         result['attempts'] = previous['attempts']
     if conflict:
