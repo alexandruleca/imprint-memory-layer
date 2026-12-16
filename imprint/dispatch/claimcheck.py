@@ -24,7 +24,7 @@ from . import store
 
 WAIT_SECONDS = 120.0
 SEEN_WITHIN = 600.0
-LINK_SECONDS = 15.0  # for a linked device to store a claim and answer it
+LINK_SECONDS = 30.0  # for a linked device to store a claim and answer it; a busy one took 13 s
 POLL = 1.0
 
 

@@ -3,9 +3,10 @@ title: ADR 0352 — Dispatch waits for outbound Board delivery
 description: A paired exchange confirms a Dispatched claim when outbound Board reconciliation completes after the claim was recorded.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) — which exchanges confirm delivery and how unconfirmed delivery holds startup
+- Amended by: [ADR 0445](0445-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) — what confirms delivery to a linked device, when its failed sync holds claims, and where a hold is kept
 - Related: [Dispatcher sessions](../dispatcher/sessions.md), [the Board](../tasks.md)
 
 ## Context

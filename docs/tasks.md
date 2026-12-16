@@ -150,7 +150,9 @@ This check uses the claims known to the device accepting the change.
 A claim is a lease, not a lock, and the Board runs work at least once, not exactly once.
 Two devices can claim a Task within the same minute, and a takeover can overlap a holder that was only slow; the earlier claim holds and the other holder is told to stop, but its work stays on its branch.
 Landing a branch whose work the base already holds changes nothing. The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) has the rest.
-Before a Dispatched client starts, each enabled peer seen in the last ten minutes must complete an outbound Board reconciliation that began after the claim. A known peer pause, a local receive-only pairing, or a recent peer whose last exchange failed holds new claims before they are made. A timeout ends the pass and delays the next claim attempt. Dispatcher status shows the reason for the workspace's hold only while a role is on. See [ADR 0352](adr/0352-dispatch-waits-for-outbound-board-delivery.md).
+Before a Dispatched client starts, its claim must reach the paired devices that are there. A device with a [live link](sync.md#live-link-between-paired-devices) stores the claim and answers with its own record of the Task, usually within seconds.
+Any other device seen in the last ten minutes must complete a sync of the Board that began after the claim, within two minutes. A known pause, a local receive-only pairing, or a device without a link whose last sync failed holds new claims before they are made.
+A timeout ends the pass and delays the next claim by two minutes; after a mending's timeout, Reviews and Work go first. Dispatcher status shows the reason for the workspace's hold only while a role is on. See ADRs [0352](adr/0352-dispatch-waits-for-outbound-board-delivery.md), [0445](adr/0445-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) and [0446](adr/0446-after-a-claim-hold-reviews-and-work-go-before-the-next-mending.md).
 
 ## Dispatched sessions
 
@@ -169,7 +171,7 @@ Concurrency for session starts is taken when the run is recorded, so the CLI and
 
 ### Mending
 
-With **Mend** on, a due symptom starts a **mending** on a throwaway read-only copy of the project before other Dispatched session starts in that pass.
+With **Mend** on, a due symptom starts a **mending** on a throwaway read-only copy of the project before other Dispatched session starts in that pass, except right after a mending whose claim did not reach a paired device ([ADR 0446](adr/0446-after-a-claim-hold-reviews-and-work-go-before-the-next-mending.md)).
 Mend is off by default; the Board strip and `istaryo tasks dispatch roles` switch it on, and Settings sets its daily cap.
 The Dispatcher uses the usual client choice (role pin, then default, then Rotation).
 Each device runs one mending at a time.
