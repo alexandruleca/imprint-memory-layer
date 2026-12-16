@@ -1,5 +1,5 @@
 ---
-title: ADR 0471 — Istaryo's sandbox trusts nothing a client left behind
+title: ADR 0476 — Istaryo's sandbox trusts nothing a client left behind
 description: The script that builds Istaryo's sandbox runs outside it, so it makes its files anew, removes the links a client left where git writes, asks the repository whether a folder is its worktree, and keeps what a client may write from one start to the next.
 ---
 
