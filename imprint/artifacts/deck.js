@@ -23,6 +23,8 @@
  * To the parent:
  *   {type: "ready", slides: [{id, title}], index, seq?}
  *   {type: "slide", index, id, title}  another slide is shown
+ *   {type: "step", delta: -1 | 1}      a click, for the parent in full screen
+ *   {type: "escape"}                   leave the parent's full screen
  *
  * With the pin tool, through events on the document: "imprint-reveal" on an
  * element shows the slide it is on, and "imprint-slide" says another slide is
@@ -117,7 +119,15 @@
     return event.target instanceof Element && !!event.target.closest(selector);
   }
 
+  function onClick(event) {
+    if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (within(event, FIELDS) || within(event, PRESSED) || within(event, '[role="button"], [role="link"], [data-imprint-pins]')) return;
+    if (window.getSelection() && !window.getSelection().isCollapsed) return;
+    send('step', { delta: event.clientX < window.innerWidth / 3 ? -1 : 1 });
+  }
+
   function onKey(event) {
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) send('escape', {});
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || within(event, FIELDS)) return;
     var next;
     switch (event.key) {
@@ -167,6 +177,7 @@
   show(0);
   window.addEventListener('resize', fit);
   window.addEventListener('keydown', onKey);
+  window.addEventListener('click', onClick);
   window.addEventListener('touchstart', onTouchStart, { passive: true });
   window.addEventListener('touchend', onTouchEnd, { passive: true });
   window.addEventListener('touchcancel', function () { touch = null; }, { passive: true });

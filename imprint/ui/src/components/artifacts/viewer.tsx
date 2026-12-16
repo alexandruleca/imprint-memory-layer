@@ -32,6 +32,7 @@ import { cn } from "@/lib/utils";
 import { artifactHref, KindChip } from "./artifact-card";
 import { CommentedArtifact, type CommentedParts } from "./comments";
 import { CompareDialog } from "./compare";
+import { DeckStage } from "./deck";
 import { FullscreenBar, fullscreenClass, useFullscreen, type FullscreenMode } from "./fullscreen";
 import { AboutPanel, SharePanel, VersionsPanel, type ComparePair, type Editing } from "./panels";
 import { LinksDialog, ShareDialog, standing } from "./share";
@@ -280,7 +281,11 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   const { layout, labels } = useStageLayout(root);
   // The person's choice of panel; until they make one, Comments where the panel has room beside the Artifact.
   const [chosen, setPanel] = useState<PanelKey | null | undefined>(undefined);
-  const panel = chosen === undefined ? (layout === "wide" ? "comments" : null) : chosen;
+  const selected = artifact?.versions.find((v) => v.id === version || `v${v.number}` === version) ?? artifact?.versions[0];
+  const panel = chosen === undefined ? (layout === "wide" && selected?.kind !== "deck" ? "comments" : null) : chosen;
+  // CommentedArtifact remounts for every Version. A slide's id survives reordering.
+  const lastSlide = useRef<string | null>(null);
+  const [deckPanels, setDeckPanels] = useState({ list: true, notes: true });
   const [frameWidth, setFrameWidth] = useState<FrameWidth>("full");
   const escapeRef = useRef(false);
   // The page, not the box that shows the Artifact: that box is made again when another Version opens (ADR 0428).
@@ -331,7 +336,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
       </div>,
     );
   }
-  if (!artifact) {
+  if (!artifact || !selected) {
     return frame(
       <>
         <Skeleton className="h-10 w-72 rounded-full" />
@@ -340,7 +345,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
     );
   }
 
-  const shown = artifact.versions.find((v) => v.id === version || `v${v.number}` === version) ?? artifact.versions[0];
+  const shown = selected;
   const latest = shown.id === artifact.latest;
   const texts = artifact.versions.filter((v) => !v.pruned);
   const canCompare = shown.kind !== "image" && shown.kind !== "demo" && texts.length > 1;
@@ -409,6 +414,10 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
     // While the Artifact fills the screen the keyboard cannot reach the controls the box covers either: they are in
     // the page that is in the browser's full screen with the box (ADR 0428), or under the window-filling view.
     const covered = !!fullscreen.mode;
+    const content = (
+      <Frame artifact={artifact} version={shown} origin={origin} frame={parts.frame} onLoad={parts.onLoad} marker={parts.marker}
+        overlay={parts.overlay} commenting={comment.on} width={covered ? null : FRAME_WIDTHS[frameWidth]} />
+    );
     return (
       <>
         <EscapeOwner taken={parts.escapeTaken} escapeRef={escapeRef} />
@@ -486,8 +495,13 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
                 onComments={() => { fullscreen.exit(); setPanel("comments"); }}
                 onPresent={presentsLinks && live.length > 0 && !presenting ? () => presentNow() : undefined} onExit={fullscreen.exit} />
             )}>
-            <Frame artifact={artifact} version={shown} origin={origin} frame={parts.frame} onLoad={parts.onLoad} marker={parts.marker}
-              overlay={parts.overlay} commenting={comment.on} width={fullscreen.mode ? null : FRAME_WIDTHS[frameWidth]} />
+            {shown.kind === "deck" && shown.view ? (
+              <DeckStage artifact={artifact.id} version={shown} workspace={workspace} frame={parts.frame} lastSlide={lastSlide}
+                panels={deckPanels} onPanels={setDeckPanels} sandbox={FRAME_SANDBOX} full={covered} busy={parts.escapeTaken}
+                onExit={fullscreen.exit} onCopy={(url) => void copy(url, "Slide link")}>
+                {content}
+              </DeckStage>
+            ) : content}
           </StageBox>
           {layout !== "phone" && sidePanel}
         </div>
