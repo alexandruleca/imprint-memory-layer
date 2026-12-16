@@ -360,8 +360,9 @@ class RunTests(DispatchCase):
         for folder in (binary.parent, self.settings, self.data):
             folder.mkdir(parents=True)
         executable(binary, FAKE.format(python=sys.executable))
-        # What the repository's other tests may leave in the environment.
-        env = patch.dict(os.environ, {'IMPRINT_DISPATCH_OPENCODE_COMMAND': '', 'IMPRINT_QDRANT_NO_SPAWN': '1', 'IMPRINT_QDRANT_PORT': '1'})
+        # What the repository's other tests may leave in the environment, and an OpenCode installed on this computer.
+        env = patch.dict(os.environ, {'IMPRINT_DISPATCH_OPENCODE_COMMAND': '', 'IMPRINT_QDRANT_NO_SPAWN': '1', 'IMPRINT_QDRANT_PORT': '1',
+                                      'PATH': os.pathsep.join((str(binary.parent), os.environ['PATH']))})
         env.start()
         self.addCleanup(env.stop)
         for variable in ('OPENCODE_CONFIG_DIR', *(variable for variable, _ in opencode.FOLDERS.values())):
