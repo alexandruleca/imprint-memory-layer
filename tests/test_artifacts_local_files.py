@@ -1,5 +1,5 @@
 """A publish by path reads the file it checked, whatever the session does to
-its folders meanwhile (ADR 0453)."""
+its folders meanwhile (ADR 0456)."""
 
 import io
 import ntpath

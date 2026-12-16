@@ -233,7 +233,7 @@ def start_session(directory) -> dict:
 def _file_roots() -> list[str]:
     """The folders a publish may read files from, settled as the session
     starts: later the session may have put a link in the place of one
-    (ADR 0453)."""
+    (ADR 0456)."""
     if 'roots' not in _session:
         from .artifacts.files import session_roots
         _session['roots'] = session_roots(_session.get('project_dir'))

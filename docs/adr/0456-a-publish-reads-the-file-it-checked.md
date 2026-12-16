@@ -1,5 +1,5 @@
 ---
-title: ADR 0453 — A publish reads the file it checked
+title: ADR 0456 — A publish reads the file it checked
 description: A file an agent publishes by path is opened through no link once its path is checked, and on a Windows runtime a WSL distribution's files are read inside the distribution, because its share cannot say which file was opened.
 ---
 

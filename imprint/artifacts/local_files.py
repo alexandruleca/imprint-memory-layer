@@ -1,5 +1,5 @@
 """Reads the files a publish names by path, each exactly the file that was
-checked (ADRs 0410, 0453).
+checked (ADRs 0410, 0456).
 
 A session may change its folders while the server works. A path that was
 checked and is then opened by its name can lead somewhere else by that time:
@@ -133,7 +133,7 @@ def _is_opened_from(handle, target):
     """Whether an open file on Windows is the one at ``target``. Windows says
     where an open file really is, except on a WSL distribution's share
     (``9P``): there it repeats the path it was asked for, whichever file the
-    distribution opened (ADR 0453)."""
+    distribution opened (ADR 0456)."""
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -158,7 +158,7 @@ def _is_opened_from(handle, target):
 def _on_windows_drive(device):
     """Whether a device number on Linux is a Windows drive in WSL. Windows
     opens what is named inside an open folder by that folder's path, so it
-    follows a junction that took the folder's place since (ADR 0453)."""
+    follows a junction that took the folder's place since (ADR 0456)."""
     if 'microsoft' not in os.uname().release.lower():
         return False
     number = f'{os.major(device)}:{os.minor(device)}'

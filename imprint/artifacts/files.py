@@ -140,7 +140,7 @@ def read_locals(named: list[str], roots: list[str]) -> list[bytes]:
     or ValueError: each must be a regular file inside one of ``roots``,
     reached through no hidden folder, and not named like a secret. What comes
     back was read from the file that was checked, whatever the session does
-    to its folders meanwhile (ADR 0453)."""
+    to its folders meanwhile (ADR 0456)."""
     from ..wsl_paths import native_path
     if not roots:
         raise ValueError('This session has no project folder, so files can only be sent inline')
@@ -206,7 +206,7 @@ _INSIDE = ("import json, sys; request = json.load(sys.stdin.buffer); names = {'_
 def _read_inside(distribution: str, files: list[tuple[str, str]], roots: list[str]) -> list[bytes]:
     """``local_files.read`` inside a WSL distribution, as its default user,
     as the share would read them. Through the share neither the check nor the
-    opened file says which file the distribution opened (ADR 0453)."""
+    opened file says which file the distribution opened (ADR 0456)."""
     request = json.dumps({'code': Path(local_files.__file__).read_text(encoding='utf-8'), 'files': files,
                           'roots': roots, 'file_limit': MAX_FILE, 'total_limit': MAX_VERSION})
     options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
@@ -240,7 +240,7 @@ def session_roots(project_dir: str | None) -> list[str]:
     On macOS also the person's own temp folder, which TMPDIR names: a client
     that starts the server with a minimal environment leaves TMPDIR out.
     Called once, as the session starts, and resolved then: a root a session
-    later replaces with a link is none (ADR 0453)."""
+    later replaces with a link is none (ADR 0456)."""
     import tempfile
     roots = [tempfile.gettempdir()]
     if sys.platform == 'darwin':
