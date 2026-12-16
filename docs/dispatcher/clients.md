@@ -24,6 +24,9 @@ or one whose node comes from an empty or relative PATH entry ([ADR 0260](../adr/
 Before claiming work, the Dispatcher checks that the selected client command still matches the detected command and runs the client's sandbox check again where it has one.
 If that check fails, the executable cannot start, or the client exits with an error on its own, the next selection and status read recheck clients at that location. This also applies to Mend.
 
+On Linux and WSL, [Istaryo's own sandbox check](../adr/0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md) uses a fresh random filename to test writes in the worktree and the run's temp folder.
+If the name is already in use, the check stops and leaves the existing file alone.
+
 On Windows, `istaryo tasks dispatch status` waits up to two seconds for client checks, including checks in the WSL distributions where projects live ([ADR 0307](../adr/0307-the-dispatchers-status-answers-from-what-the-device-knows.md)).
 If a location's checks are incomplete, the command names it under `Client checks incomplete` (`client_checks_pending` in JSON).
 The client list and predicted session starts use the locations whose checks finished, and role pin notices wait for a complete client list.

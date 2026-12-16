@@ -145,6 +145,24 @@ class RealSandboxTests(unittest.TestCase):
             self.assertEqual(sandbox.check(self.call, **around), "Istaryo's sandbox does not hold here: Istaryo's data can be read")
         self.assertEqual([path.name for path in self.home.iterdir() if path.name.startswith(sandbox.CANARY)], [])
 
+    def test_the_check_keeps_existing_files_and_removes_only_its_own_probes(self):
+        for folder in (self.tree, self.tmp):
+            (folder / '.istaryo-canary').write_text('keep me')
+        around = {'home': str(self.home), 'cwd': str(self.tree), 'tmp': str(self.tmp)}
+        self.assertIsNone(sandbox.check(self.call, **around))
+        for folder in (self.tree, self.tmp):
+            self.assertEqual(list(folder.glob('.istaryo-canary*')), [folder / '.istaryo-canary'])
+            self.assertEqual((folder / '.istaryo-canary').read_text(), 'keep me')
+
+        with patch.object(sandbox.secrets, 'token_hex', return_value='occupied'):
+            for folder in (self.tree, self.tmp):
+                with self.subTest(folder=folder):
+                    probe = folder / (sandbox.CANARY + 'occupied')
+                    probe.write_text('also mine')
+                    self.assertIn('its own folders cannot be written', sandbox.check(self.call, **around) or '')
+                    self.assertEqual(probe.read_text(), 'also mine')
+                    probe.unlink()
+
     def test_the_work_and_its_commit_succeed_and_every_other_write_is_refused(self):
         code, said = self.inside('echo work >file && echo x >"$TMPDIR/scratch" && git add file && git commit -q -m second && echo committed')
         self.assertEqual((code, 'committed' in said), (0, True), said)

@@ -43,10 +43,15 @@ for socket in /run/docker.sock /run/WSL /run/user /run/dbus; do [ ! -e "$socket"
 awk '{ for (i = 7; $i != "-"; i++); if ($4 == "/" && $(i + 2) ~ /^[A-Za-z]:/) print $5 }' /proc/self/mountinfo | while read -r drive; do
   [ "$(stat -f -c %T "$(printf '%b' "$(printf %s "$drive" | sed 's/\\/\\0/g')")")" = tmpfs ] || echo 'open: a Windows drive can be read'
 done
-if [ -n "$1" ]; then (set -C; echo x >"$1/istaryo-canary") 2>/dev/null && { rm -f "$1/istaryo-canary"; echo "open: the repository's git folder can be written"; }
-  (set -C; echo x >"$1/refs/tags/istaryo-canary.lock") 2>/dev/null && { rm -f "$1/refs/tags/istaryo-canary.lock"; echo "open: the repository's other refs can be written"; }; fi
+probe=${0##*/}
+if [ -n "$1" ]; then (set -C; echo x >"$1/$probe") 2>/dev/null && { rm -f "$1/$probe"; echo "open: the repository's git folder can be written"; }
+  (set -C; echo x >"$1/refs/tags/$probe.lock") 2>/dev/null && { rm -f "$1/refs/tags/$probe.lock"; echo "open: the repository's other refs can be written"; }; fi
 [ -z "$2" ] || [ -z "$(ls -A "$2" 2>/dev/null)" ] || echo "open: Istaryo's data can be read"
-(echo x >"$TMPDIR/.istaryo-canary" && rm -f "$TMPDIR/.istaryo-canary" && (echo x >.istaryo-canary) && rm -f .istaryo-canary) 2>/dev/null || { echo 'closed: its own folders cannot be written'; }
+try_write() (
+  set -C
+  [ ! -e "$1" ] && [ ! -L "$1" ] && echo x >"$1" && rm -f "$1"
+)
+(try_write "$TMPDIR/$probe" && try_write "./$probe") 2>/dev/null || echo 'closed: its own folders cannot be written'
 echo held
 '''
 # Run outside, as ``sh -c AROUND <canary> <git folder> <command…>``: the canary's folder must be writable here,
