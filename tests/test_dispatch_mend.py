@@ -463,10 +463,10 @@ class RunTests(LoopCase):
         tasks.move(self.task, 'review', actor=agent)
         tasks.move(self.task, 'done')
         since = time.time() - 3 * 3600
-        answer = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=since)
+        answer = landing._answer(landed=False, reason=landing.WAITING_DEPLOY, since=since)
         symptom = {
             'kind': symptoms.NOT_LANDED, 'id': f'symptom:not_landed:{self.task}:{since:.3f}',
-            'facts': 'Done but not landed for 2+ hours: waiting for a merge.',
+            'facts': 'Done but not landed for 2+ hours: waiting for Land.',
             'since': since, 'task': self.task, 'title': 'Add a done file',
             'workspace': 'default', 'project': 'shop',
         }

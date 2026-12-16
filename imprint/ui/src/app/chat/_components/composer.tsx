@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useImperativeHandle, useRef, useState } from "react";
 import { ArrowUp, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dictate } from "@/components/dictate";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 type Props = {
+  chat?: string | null;
   onSend: (text: string) => void;
   onStop: () => void;
   streaming: boolean;
@@ -21,9 +23,12 @@ type Props = {
 /** The message box. Enter sends, Shift+Enter adds a line; while a reply
  * streams the send button stops it and typing the next message continues.
  * While the reply waits for an answer, Enter sends the answer. */
-export function Composer({ onSend, onStop, streaming, answering, model, autoFocus, className, ref }: Props) {
+export function Composer({ chat, onSend, onStop, streaming, answering, model, autoFocus, className, ref }: Props) {
   const [text, setText] = useState("");
-  const canSend = (!streaming || !!answering) && text.trim().length > 0;
+  const field = useRef<HTMLTextAreaElement>(null);
+  useImperativeHandle(ref, () => field.current!, []);
+  const [dictating, setDictating] = useState(false);
+  const canSend = !dictating && (!streaming || !!answering) && text.trim().length > 0;
 
   function send() {
     if (!canSend) return;
@@ -39,7 +44,7 @@ export function Composer({ onSend, onStop, streaming, answering, model, autoFocu
     >
       <div className="rounded-2xl border border-input bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:shadow-md">
         <Textarea
-          ref={ref}
+          ref={field}
           value={text}
           autoFocus={autoFocus}
           onChange={(event) => setText(event.target.value)}
@@ -55,7 +60,8 @@ export function Composer({ onSend, onStop, streaming, answering, model, autoFocu
           className="max-h-52 min-h-12 resize-none border-0 bg-transparent px-4 pt-3.5 pb-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
         <div className="flex items-center justify-between gap-3 px-3 pb-2.5">
-          <span className="truncate text-xs text-muted-foreground" title={model}>{model}</span>
+          <span className="mr-auto truncate text-xs text-muted-foreground" title={model}>{model}</span>
+          <Dictate key={chat} field={field} compact onActive={setDictating} />
           {streaming ? (
             <div className="flex gap-1.5">
               {answering && (

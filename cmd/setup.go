@@ -471,11 +471,15 @@ func installModelRuntime(uv, venvPython, venvPip, projectDir, profile string) {
 func installLlama(uv, venvPython, venvPip, projectDir, profile string) {
 	if profile != "cpu" {
 		installLlamaBuild(uv, venvPython, venvPip, requirementsFile(projectDir, "llm-gpu"))
-		if llamaOffloads(venvPython) {
+		offloads, said := llamaOffloads(venvPython)
+		if offloads {
 			output.Success("llama.cpp runs on the GPU")
 			return
 		}
-		output.Info("llama.cpp found no GPU it can use — installing its CPU build")
+		output.Warn("llama.cpp found no GPU it can use, so embeddings and the local LLM will run on the CPU — installing its CPU build")
+		if said != "" {
+			output.Info("llama.cpp said: " + said)
+		}
 	}
 	installLlamaBuild(uv, venvPython, venvPip, requirementsFile(projectDir, "llm"))
 	if out, err := runner.PythonOutput(venvPython, nil, "-c", "import llama_cpp"); err != nil {
@@ -487,11 +491,21 @@ func installLlama(uv, venvPython, venvPip, projectDir, profile string) {
 // llamaOffloads reports whether the installed binding loads and has a GPU
 // device: llama_supports_gpu_offload() asks llama.cpp's device registry, so
 // it is false on a GPU build that found no usable GPU. A build whose Vulkan
-// loader is missing fails to import.
-func llamaOffloads(venvPython string) bool {
+// loader is missing fails to import. When it reports false, the second value
+// is what llama.cpp or Python said about it, if anything.
+//
+// GGML_VK_VISIBLE_DEVICES, set for another program such as Ollama, would hide
+// the GPU from the check; Istaryo picks its GPU with model.gpu_device and
+// drops the variable in imprint/llama_runtime.py too (ADR 0460).
+func llamaOffloads(venvPython string) (bool, string) {
+	os.Unsetenv("GGML_VK_VISIBLE_DEVICES")
 	out, err := runner.PythonOutput(venvPython, nil, "-c",
 		"import llama_cpp.llama_cpp as ll; print(ll.llama_supports_gpu_offload())")
-	return err == nil && strings.HasSuffix(strings.TrimSpace(out), "True")
+	out = strings.TrimSpace(out)
+	if err == nil && strings.HasSuffix(out, "True") {
+		return true, ""
+	}
+	return false, lastNonBlankLines(strings.TrimSuffix(out, "False"), 2)
 }
 
 // scopeUv scopes every uv invocation (including nested pip calls) to

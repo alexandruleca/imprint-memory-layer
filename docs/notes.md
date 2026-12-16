@@ -36,6 +36,30 @@ Your notes are listed on the left, newest first, with the one that is open besid
   Find the words from your last save in **Versions**, marked **from another window or device**.
 - A deleted Note goes to the Trash and leaves search. It can be restored for 30 days, then it is gone, and its words are overwritten in the file.
 
+## Dictating
+
+Place the cursor in a Note and choose **Start dictation**, the round microphone under the text.
+The microphone beside the [Chat](dashboard.md#chat) message box works the same way.
+Use the desktop app or open the dashboard with `istaryo ui open`.
+
+1. If the speech model is missing, choose **Download Eek Whisper** to install it.
+   The download needs about 787 MiB and [access to Eek Whisper](live-voice.md#dictation-in-notes-and-chat).
+   The dashboard reports progress from the bytes received.
+   Once it says the model is ready, start dictation again.
+2. Allow microphone access when asked.
+   Dictation uses the input chosen in Voice settings.
+   Stop an active recording or Echo conversation first.
+3. Speak in Romanian or English.
+   Pause for each phrase to appear at the cursor.
+   You can type or move the cursor while you speak and continue past 30 seconds.
+4. Choose **Stop dictation** and wait for the last words before leaving the editor.
+   Leaving while listening discards words still being recognized.
+
+Recognition runs locally and keeps audio only in memory.
+The Note saves the text as you type.
+In Chat you can edit the words before you press **Send**.
+[ADR 0462](adr/0462-dictation-writes-at-the-cursor.md) records how phrases cross the 30-second limit.
+
 ## Asking Echo
 
 Say "take a note" to [Echo](live-voice.md), or write it in Chat, followed by what to write down.

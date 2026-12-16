@@ -87,7 +87,7 @@ class SwapTests(LocalFilesCase):
             self.link.rename(self.shots)
         with self.swapped_before_opening(swap), self.assertRaisesRegex(ValueError, 'changed while'):
             self.make(files={'index.html': '<img src="home.png">'}, paths={'home.png': self.named},
-                      roots=[str(self.root)])
+                      roots=[os.path.realpath(self.root)])
         self.assertEqual((self.shots / 'home.png').read_bytes(), OUTSIDE)  # the swap did take place
         self.assertEqual(self.files_on_disk(), set())
 
@@ -167,7 +167,7 @@ class OrdinaryFilesTests(LocalFilesCase):
     def test_a_link_to_a_folder_inside_the_project_still_publishes(self):
         link_folder(self.link, self.shots)
         state = self.make(files={'index.html': '<img src="home.png">'},
-                          paths={'home.png': str(self.link / 'home.png')}, roots=[str(self.root)])
+                          paths={'home.png': str(self.link / 'home.png')}, roots=[os.path.realpath(self.root)])
         self.assertIn('home.png', {f['path'] for f in state['versions'][0]['files']})
 
     def test_a_project_reached_through_a_link_still_publishes(self):

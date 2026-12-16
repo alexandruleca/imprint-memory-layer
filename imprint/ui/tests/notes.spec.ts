@@ -506,12 +506,13 @@ test.describe('the local model', () => {
     await expect(text(page)).toBeEditable();
   });
 
-  test('without the model there are no buttons for it, only when the note was saved', async ({ page }) => {
+  test('without the text model only dictation and the saved time remain', async ({ page }) => {
     const api = new NotesApi();
     api.model = false;
     await openNotes(page, api);
     await expect(saved(page)).toBeVisible();
-    await expect(bar(page).getByRole('button')).toHaveCount(0);
+    await expect(bar(page).getByRole('button')).toHaveCount(1);
+    await expect(bar(page).getByRole('button', { name: 'Start dictation' })).toBeVisible();
     await page.getByRole('button', { name: 'New note' }).click();
     await expect(title(page)).toHaveAttribute('placeholder', 'Title');
   });

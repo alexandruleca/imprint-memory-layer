@@ -5,6 +5,7 @@ Artifact page asks, and only the person changes Artifacts there."""
 
 import io
 import json
+import os
 import socket
 import urllib.error
 import urllib.request
@@ -104,7 +105,7 @@ class OriginTests(ArtifactsTestCase):
                     folder = self.data / 'upload'
                     folder.mkdir(exist_ok=True)
                     (folder / name).write_bytes(text)
-                    state = self.make(files=None, paths={name: str(folder / name)}, roots=[str(folder)])
+                    state = self.make(files=None, paths={name: str(folder / name)}, roots=[os.path.realpath(folder)])
                 else:
                     state = self.make(files={name: text})
                 kinds.add(state['versions'][-1]['kind'])
@@ -426,7 +427,7 @@ class PinToolTests(ArtifactsTestCase):
         from pathlib import Path
         folder = tempfile.mkdtemp()
         (Path(folder) / 'shot.png').write_bytes(PNG)
-        return self.make(files=None, paths={'shot.png': str(Path(folder) / 'shot.png')}, roots=[folder])
+        return self.make(files=None, paths={'shot.png': str(Path(folder) / 'shot.png')}, roots=[os.path.realpath(folder)])
 
     def test_the_pin_script_reads_whitespace_and_context_as_the_server_does(self):
         # The browser runs pin.js in the dashboard's Playwright suite (artifact-comments.spec.ts).

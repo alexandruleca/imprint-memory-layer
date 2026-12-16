@@ -193,7 +193,7 @@ def _parser() -> argparse.ArgumentParser:
                                 help="Pin a client for a session-starting role, or any for Rotation "
                                      "(work, review, refine, land, mend)")
     client.add_argument('role', help='The role: work, review, refine, land or mend')
-    client.add_argument('client', help='A client (claude-code, codex, cursor, opencode) or any')
+    client.add_argument('client', help='A client (claude-code, codex, cursor, opencode, grok) or any')
     keep = actions.add_parser('keep', parents=[common],
                               help='Keep to this device: take only Tasks made on it, and have paired devices leave '
                                    'those alone (ADR 0272)')
@@ -534,10 +534,15 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         return
     if command == 'list':
         states = tasks.listing(archived=args.archived, workspace=workspace, **_filters(args))
+        from . import landing
+        landing.attach(states, workspace)
         _print(states, as_json, tasks_tool.list_text(states))
         return
     if command == 'show':
         state = {**tasks.get(args.task, workspace=workspace), 'generation': tasks.generation(args.task, workspace=workspace)}
+        if state['status'] == 'done':
+            from . import landing
+            landing.attach([state], workspace)
         _print(state, as_json, tasks_tool.detail(tasks_tool.with_platform_note(state, workspace)))
         return
     if command == 'history':

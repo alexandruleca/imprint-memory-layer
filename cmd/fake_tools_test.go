@@ -171,6 +171,11 @@ func fakeTool(log string, args []string) int {
 			fmt.Fprintln(os.Stderr, "OSError: vulkan-1.dll not found")
 			return 1
 		case "True":
+			if index := os.Getenv("GGML_VK_VISIBLE_DEVICES"); index != "" {
+				fmt.Println("ggml_vulkan: Invalid device index " + index + " in GGML_VK_VISIBLE_DEVICES.")
+				fmt.Println("False")
+				return 0
+			}
 			fmt.Println("ggml_vulkan: Found 1 Vulkan devices:")
 			fmt.Println("True")
 		default:

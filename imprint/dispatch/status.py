@@ -251,7 +251,7 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299).
         # The strip shows the last CI answer and checks again in the background; the CLI asks.
         'symptoms': symptoms.compute(workspace, ci=symptoms.ASK if refresh else symptoms.SOON,
-                                     show_unknown_landing=True),
+                                     show_unknown_landing=True, show_merge_waits=True),
         # This device's gh calls in the last hour, the budget left and what the gate holds (ADR 0326).
         'github': github.summary(),
     }

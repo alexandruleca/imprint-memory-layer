@@ -82,6 +82,9 @@ The first start records the default for all repositories, including ones added l
 The first confirmed Work run creates the [shared branch](dispatcher/worktrees.md#feature-branches) from the remote project base.
 The Dispatcher records that branch as the Task's base so older devices read the correct target.
 You can move a Task with existing Git work into a branched Feature or repository only if its recorded base matches that Feature branch.
+After approval, [Land merges each Task into that branch](dispatcher/landing.md#tasks-on-a-feature-branch).
+The Board and CLI show **on the Feature branch** until the Feature lands.
+A sibling can start once its Blocker is there, while Tasks outside the Feature wait for the project base.
 Automatic landing of the whole Feature is still pending.
 Leave the setting off or opt out before starting to continue landing per Task.
 The person opts a Feature out, or pauses its landing, with `istaryo tasks branches FEATURE opt-out|pause|resume` (refused inside a Dispatched session).
@@ -350,7 +353,7 @@ istaryo tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher w
 istaryo tasks branches T-2b9h0 opt-out         # each Task of this Feature lands on the base (ADR 0453)
 istaryo tasks branches T-2b9h0 pause           # hold the Feature's landing; resume continues it
 istaryo tasks dispatch status                  # its roles, running sessions, what it would take next
-istaryo tasks dispatch run T-7f3kq             # start a Dispatched session on it now and wait, within the daily and concurrency limits; --client codex, cursor or opencode, --review (ADRs 0220, 0229)
+istaryo tasks dispatch run T-7f3kq             # start a Dispatched session on it now and wait, within the daily and concurrency limits; --client codex, cursor, opencode or grok, --review (ADRs 0220, 0229)
 istaryo tasks dispatch stop 46b07b86f855       # stop a running Dispatched session
 istaryo tasks dispatch repoint-base T-7f3kq <published-tip>  # record the project base after porting and pushing a Task
 istaryo tasks mend T-7f3kq                     # ask for a mending of it on this device now and wait for its diagnosis; refused in a Dispatched session (ADR 0314)

@@ -362,7 +362,7 @@ export default function ChatPage() {
                 {simple ? "Istaryo answers from what you added: your projects, documents and past conversations." : "Istaryo answers from your indexed projects, decisions and past conversations."}
               </p>
             </div>
-            <Composer ref={composerRef} autoFocus model={model} streaming={streaming} onSend={send}
+            <Composer chat={activeId} ref={composerRef} autoFocus model={model} streaming={streaming} onSend={send}
               onStop={stop} className="max-w-2xl" />
             <div className="flex flex-wrap justify-center gap-2">
               {SUGGESTIONS.map((suggestion) => (
@@ -410,7 +410,7 @@ export default function ChatPage() {
             </div>
             <div className="mx-auto w-full max-w-3xl space-y-2 px-4 pb-4">
               {status?.error && <SetupNotice status={status} />}
-              <Composer ref={composerRef} model={model} streaming={streaming} onSend={send}
+              <Composer chat={activeId} ref={composerRef} model={model} streaming={streaming} onSend={send}
                 answering={!!waitingQuestion(turns[turns.length - 1])?.allowOther} onStop={stop} />
             </div>
           </>

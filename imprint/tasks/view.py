@@ -178,6 +178,12 @@ class _View:
         shown['platform'] = state.get('platform')  # a projection stored by an earlier release has none (ADR 0438)
         shown['feature'] = self.id(state['feature'])
         shown['feature_title'] = self.by_uid[state['feature']]['title'] if shown['feature'] else None
+        if shown['feature']:
+            # Keep each Task and its repository's Feature state in the same Board snapshot.
+            parent = self.by_uid[state['feature']]
+            entry = (parent.get('branches') or {}).get(state['project'])
+            if entry and entry.get('branch'):
+                shown['feature_branch'] = dict(entry, cancelled=parent['status'] == 'cancelled')
         shown['blockers'] = [i for i in map(self.id, state['blockers']) if i]
         shown['open_blockers'] = [self.id(uid) for uid in state['blockers']
                                   if uid in self.by_uid and self.by_uid[uid]['status'] != 'done']

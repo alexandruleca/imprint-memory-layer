@@ -122,6 +122,9 @@ def connected(runner: runners.Runner, where: str | None = None) -> bool:
                 return _cursor_has_imprint(wsl.read(where, home + '/.cursor/mcp.json'))
             if runner.client == 'opencode':
                 return _opencode_has_imprint(wsl.read(where, home + '/.config/opencode/opencode.json'))
+            if runner.client == 'grok':
+                text = wsl.read(where, home + '/.grok/config.toml')
+                return bool(text) and 'imprint' in (tomllib.loads(text).get('mcp_servers') or {})
         except (ValueError, tomllib.TOMLDecodeError):
             return False
         return False
@@ -145,6 +148,9 @@ def connected(runner: runners.Runner, where: str | None = None) -> bool:
                 os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config', 'opencode')
             path = Path(folder, 'opencode.json')
             return path.is_file() and _opencode_has_imprint(path.read_text(encoding='utf-8'))
+        if runner.client == 'grok':
+            path = Path(os.environ.get('GROK_HOME') or Path.home() / '.grok') / 'config.toml'
+            return path.is_file() and 'imprint' in (tomllib.loads(path.read_text(encoding='utf-8')).get('mcp_servers') or {})
     except (OSError, ValueError, tomllib.TOMLDecodeError):
         return False
     return False
