@@ -502,6 +502,7 @@ async function startOwnedService(runtime, id) {
       // (ADR 0084); it is not late while setup works.
       if (busy.command === 'setup') deadline = Date.now() + 60000;
     }
+    if (service?.waiting) deadline = Date.now() + 60000;
     if (Date.now() >= deadline) throw new Error('The local service did not become ready within 60 seconds. Check the startup log, then try again.');
     await new Promise(resolve => setTimeout(resolve, 300));
   }
@@ -1449,7 +1450,11 @@ ipcMain.on('startup-log', event => {
   if (startupWin?.webContents === event.sender && service) shell.openPath(service.logPath);
 });
 
-app.on('second-instance', showWindow);
+app.on('second-instance', () => {
+  // The Windows installer's final launch can reach the original instance.
+  if (phase === 'error') void start();
+  showWindow();
+});
 app.on('activate', showWindow);
 // Closing the dashboard hides it; explicit Quit also stops its owned service.
 app.on('window-all-closed', () => { if (!quitting) app.quit(); });

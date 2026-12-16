@@ -104,6 +104,43 @@ test('a restart status during quit does not start the service again', async t =>
   assert.equal(procs.length, 1);
 });
 
+test('setup stops a child in wait_for_runtime and releases one restart after unlocking', async t => {
+  const children = [];
+  const service = fixture(t, () => { children.push(child()); return children.at(-1); });
+  let locked = false;
+  service.runtimeBusy = () => locked;
+  const failures = [];
+  service.start(message => failures.push(message));
+  locked = true; // setup won the race after spawn, before registration
+  children[0].emit('exit', 1, null); // freeRuntime, not a restart request
+  assert.deepEqual(failures, []);
+  assert.equal(children.length, 1);
+  locked = false;
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.equal(children.length, 2);
+  const stopped = service.stop();
+  children[1].emit('exit', 0);
+  await stopped;
+});
+
+test('quit cancels a start held back by setup, including a requested restart', async t => {
+  for (const running of [false, true]) {
+    let locked = !running;
+    let spawned = 0;
+    const service = fixture(t, () => { spawned++; return child(); });
+    service.runtimeBusy = () => locked;
+    service.start(message => assert.fail(message));
+    if (running) {
+      locked = true;
+      service.proc.emit('exit', RESTART_EXIT_CODE);
+    }
+    await service.stop();
+    locked = false;
+    await new Promise(resolve => setTimeout(resolve, 450));
+    assert.equal(spawned, Number(running));
+  }
+});
+
 test('spawn and runtime failures become actionable errors', async t => {
   for (const event of ['error', 'exit']) {
     const proc = child();

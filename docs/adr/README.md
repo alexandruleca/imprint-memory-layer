@@ -519,6 +519,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0085](0085-main-only-fast-forwards-to-dev.md) **Main only fast-forwards to dev.** Every change reaches main by fast-forwarding main to a dev commit; pull requests target dev, and no workflow fast-forwards dev after pushes to main.
 
 - [ADR 0084](0084-setup-frees-the-runtime-before-replacing-its-files.md) **Setup frees the runtime before replacing its files.** Setup holds the queue and runtime locks while it changes the venv; before it replaces or removes packages it restarts the dashboard server and, on Windows, stops every other process running from the runtime. Amended by [ADR 0086](0086-embeddings-run-on-llama-cpp-without-cuda.md) (Settings starts no bootstrap).
+- [ADR 0481](0481-windows-desktop-waits-out-setup.md) **The Windows desktop waits for setup before replacing a stopped service.** The Windows desktop defers starting the service while setup holds the runtime lock and retries a failed start when the installer reopens the app.
 
 - [ADR 0105](0105-project-analysis-continues-after-model-timeouts.md) **Project analysis continues after model timeouts.** Preserve identifier suggestions, warn and retry incomplete model analysis.
 - [ADR 0099](0099-sources-can-belong-to-several-projects.md) **Sources can belong to several projects.** Reviewable local links add retrieval membership while preserving the canonical source. Amended by [ADR 0105](0105-project-analysis-continues-after-model-timeouts.md) (per-source timeout recovery).
@@ -1035,6 +1036,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0478](0478-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md) | 2026-12-16 | Accepted | Grok's and OpenCode's sessions are read as exports that only grow |
 | [0479](0479-a-note-echo-took-says-so-on-the-page-and-beside-its-searchable-text.md) | 2026-12-16 | Accepted | A Note Echo took says so on the page and beside its searchable text |
 | [0480](0480-a-reply-saves-one-note.md) | 2026-12-16 | Accepted | A reply saves one Note |
+| [0481](0481-windows-desktop-waits-out-setup.md) | 2026-12-16 | Accepted | The Windows desktop waits for setup before replacing a stopped service |
 
 ## How to write and maintain ADRs
 

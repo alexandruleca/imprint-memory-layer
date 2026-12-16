@@ -584,13 +584,24 @@ test('cancel during startup prevents service spawn or dashboard opening', async 
   assert.ok(h.calls.includes('quit'));
 });
 
+test('the installer relaunch retries a failed service once, even with repeated launches', async () => {
+  const h = harness();
+  await settle();
+  h.services[0].onFailure('Service exited');
+  h.app.emit('second-instance');
+  h.app.emit('second-instance');
+  await settle();
+  assert.equal(h.services[0].stopped, true);
+  assert.equal(h.services.length, 2);
+  assert.equal(h.windows.at(-1).visible, true);
+});
+
 test('service failure shows recovery screen and retry waits for old service', async () => {
   const h = harness();
   await settle();
   h.services[0].onFailure('Service exited');
   assert.equal(h.windows[1].destroyed, true);
   const error = h.windows[2];
-  h.app.emit('second-instance');
   assert.equal(error.visible, true);
   h.emit('startup-retry', error);
   await settle();
