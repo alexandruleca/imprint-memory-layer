@@ -49,7 +49,7 @@ def main(argv=None):
     parser.add_argument('--home', required=True)
     parser.add_argument('--cli', default=str(Path(__file__).resolve().parent.parent / 'bin' / 'imprint.exe'))
     parser.add_argument('--mounts', default='')
-    # Claude Code's conversation id, or that of a Dispatched OpenCode session, when there is one (ADRs 0210, 0451).
+    # Claude Code's conversation id, or that of a Dispatched OpenCode session, when there is one (ADRs 0210, 0455).
     parser.add_argument('--client-session', default='')
     # The launcher's own process in the distribution, whose ancestors hold
     # the client's command line (Cursor's flags, ADR 0277).

@@ -1,5 +1,5 @@
 ---
-title: ADR 0451 — Dispatched OpenCode works on copies, with a model the person set
+title: ADR 0455 — Dispatched OpenCode works on copies, with a model the person set
 description: The Dispatcher starts OpenCode inside Istaryo's sandbox on copies of the person's settings and sign-in that end with the run, with the model they set, what they want to be asked about left undone, and Istaryo's tools answering before it starts.
 ---
 

@@ -8,7 +8,7 @@ run with less safety), whatever else keeps it from running where it was
 found (Cursor CLI's sandbox), what a run needs written before it starts
 (Cursor CLI's own settings, ADR 0247), and builds its exact command line;
 every command line is checked against the refused flags before it runs.
-A client without either runs inside Istaryo's own sandbox (OpenCode, ADR 0451).
+A client without either runs inside Istaryo's own sandbox (OpenCode, ADR 0455).
 Adding a client is one entry in ``RUNNERS``.
 """
 
@@ -752,7 +752,7 @@ def check(argv: list[str], env: dict | None = None, runner: Runner | None = None
     starts its client with; ValueError otherwise."""
     why = runner.refused(argv) if runner else None
     if why:
-        raise ValueError(f'A Dispatched {runner.label} session never runs {why} (ADR 0451)')
+        raise ValueError(f'A Dispatched {runner.label} session never runs {why} (ADR 0455)')
     whole = argv
     argv = sandbox.inner(argv) if sandbox.confined(argv) else argv
     refused = [arg for arg in argv[1:] if arg in REFUSED or arg.split('=', 1)[0] in REFUSED

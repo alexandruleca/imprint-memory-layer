@@ -1,4 +1,4 @@
-"""OpenCode for Dispatched sessions, confined by Istaryo's sandbox (ADR 0451).
+"""OpenCode for Dispatched sessions, confined by Istaryo's sandbox (ADR 0455).
 
 OpenCode has no sandbox and asks only for what its rules name, so it runs
 inside Istaryo's (ADR 0448), always with ``--standalone``: without it the

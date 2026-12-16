@@ -1,5 +1,5 @@
 """OpenCode for Dispatched sessions: what a run takes from the person's, its command line, and whole runs
-through Istaryo's sandbox and real server with a stand-in for OpenCode (ADR 0451)."""
+through Istaryo's sandbox and real server with a stand-in for OpenCode (ADR 0455)."""
 
 import fnmatch
 import json
