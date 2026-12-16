@@ -66,17 +66,19 @@ def _input(raw) -> str:
     return clean(raw, TOOL_CHARS)
 
 
-def output(update: dict) -> tuple[str, bool]:
+def output(update: dict, repeats: bool = False) -> tuple[str, bool]:
     """A finished tool call's result as text, and whether it failed: a
-    command's standard output and error with a nonzero exit code, the text
-    and diffs of its content, and its raw output as JSON where those say
-    nothing."""
+    command's standard output and error with a nonzero exit code, else its
+    raw output as JSON, and the text and diffs of its content. Where the raw
+    output only ``repeats`` the content, it is shown when that says nothing."""
     raw = update.get('rawOutput')
     parts, failed = [], update.get('status') == 'failed'
     if isinstance(raw, dict) and {'stdout', 'stderr', 'exitCode'} & raw.keys():
         for key in ('stdout', 'stderr'):
             if isinstance(raw.get(key), str) and raw[key].strip():
                 parts.append(raw[key].rstrip('\n'))
+    elif raw not in (None, {}, '') and not repeats:
+        parts.append(raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False, default=str))
     for block in update.get('content') or []:
         if not isinstance(block, dict):
             continue
@@ -115,6 +117,7 @@ class Record:
 
     def __init__(self, path: Path | None = None):
         self.path = path
+        self.raw_repeats = False             # of its client: see ``output``
         self.version = 0
         self._n = 0
         self._entries: dict[str, dict] = {}
@@ -267,7 +270,7 @@ class Record:
         return True
 
     def _finish_tool(self, entry: dict, update: dict) -> None:
-        text, failed = output(update)
+        text, failed = output(update, self.raw_repeats)
         if not text and entry['id'] in self._not_run:
             text, failed = self._not_run[entry['id']], True
         entry['done'] = True

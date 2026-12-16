@@ -238,9 +238,10 @@ def lend(entries: list[dict], now: float) -> tuple[list[dict], list[str]]:
     return lent, over
 
 
-def borrow(person: Person, tmp: str, where: str | None = None, watched: bool = False) -> None:
+def borrow(person: Person, tmp: str, where: str | None = None, watched: bool = False) -> float | None:
     """Make the folders and settings in ``tmp`` of a run, which so has the
-    person's providers and models; Unready when the sign-in for its model is over."""
+    person's providers and models; Unready when the sign-in for its model is
+    over. Returns when that one ends, None when it does not say."""
     own = posixpath.join(tmp, '.opencode')
     try:
         _run(where, ['sh', '-c', COPY, 'sh', own, person.folders['config'], person.folders['cache']])
@@ -258,12 +259,14 @@ def borrow(person: Person, tmp: str, where: str | None = None, watched: bool = F
     except (ValueError, KeyError, TypeError, AttributeError):
         raise Unready('its sign-in could not be read: this version prints it in another form') from None
     _store(where, tmp, settings(person, tmp, watched=watched))
+    return max((entry['value']['expires'] / 1000 for entry in entries if entry['integrationID'] == person.provider
+                and entry['value'].get('type') == 'oauth' and entry['value'].get('expires')), default=None)
 
 
-def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None, watched: bool = False) -> None:
+def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None, watched: bool = False) -> float | None:
     """The same for a run that works in ``cwd``, with the rules that each of
     its agents has there."""
-    borrow(person, tmp, where, watched)
+    ends = borrow(person, tmp, where, watched)
     try:
         agents = json.loads(_run(where, confine(person, ['debug', 'agents'], cwd=cwd, tmp=tmp)))
         full = settings(person, tmp, agents, watched)
@@ -274,6 +277,7 @@ def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None, watche
     if SESSION_AGENT not in full['agents']:
         raise Unready(f'its agent "{SESSION_AGENT}", which a session works as, is switched off in its settings')
     _store(where, tmp, full)
+    return ends
 
 
 def _store(where: str | None, tmp: str, made: dict) -> None:

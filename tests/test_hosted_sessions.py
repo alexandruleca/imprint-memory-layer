@@ -150,6 +150,21 @@ class StartTests(HostedCase):
         self.assertIn('1 waiting message was not sent', self.entries(session)[-1]['text'])
         self.assertEqual(self.prompts_sent(), [])
 
+    def test_a_stop_that_comes_while_it_starts_ends_what_was_started(self):
+        started = processes.started
+
+        def stopped(pid):   # its process is there, and nothing but the start knows of it yet
+            [session] = sessions.running()
+            session.stop()
+            return started(pid)
+        with patch.object(sessions.processes, 'started', stopped):
+            view = hosted.start('shop', 'Say hello')
+        session = hosted.get(view['id'])
+        self.assertEqual((view['state'], session.outcome, session.finished.is_set()), ('ended', 'stopped', True))
+        self.assertIsNotNone(session.proc.poll())
+        self.assertEqual(self.prompts_sent(), [])
+        self.assertIn('1 waiting message was not sent', self.entries(session)[-1]['text'])
+
     def test_a_flag_that_switches_approvals_off_never_reaches_the_command_line(self):
         for model in ('--force', '-f', '--yolo', 'a b', 'x;rm'):
             with self.assertRaises(ValueError):

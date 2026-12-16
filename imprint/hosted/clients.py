@@ -73,6 +73,8 @@ class HostedClient:
     always_ends: bool = False
     # Whether it only runs inside Istaryo's sandbox, in a folder of its own that has to be put away when it ends.
     confined: bool = False
+    # Whether a tool call's raw output says what its content says already, so that only the content is shown.
+    raw_repeats: bool = False
 
     @property
     def hosted(self) -> str:
@@ -127,13 +129,15 @@ class HostedClient:
         all. LookupError when only the list is missing."""
         return {'models': models(self, distro), 'choice': False, 'reason': None}
 
-    def put_away(self, place: dict, session_id: str, acp_session: str | None) -> bool:
+    def put_away(self, place: dict, session_id: str, acp_session: str | None) -> str:
         """Once it has ended: take everything of the person's out of the
-        session's own folder; True when it can still be reopened."""
-        return True
+        session's own folder. What the folder is then: "kept" with what
+        reopening needs, "gone", or still "open" when it could not be removed."""
+        return 'gone'
 
-    def forget(self, distro: str | None, session_id: str) -> None:
-        """Remove what is left of the session's own folder."""
+    def forget(self, distro: str | None, session_id: str) -> bool:
+        """Remove what is left of the session's own folder: True once it is gone."""
+        return True
 
 
 def _cursor_answer(questions: list[dict], chosen: list[list[int]]) -> dict:

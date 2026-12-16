@@ -169,12 +169,17 @@ class Session:
         self.own_folder: str | None = None
         self.identity: str | None = None
         self.conn: acp.Connection | None = None
+        self._launching = True          # its process may still be started: an end that comes meanwhile waits for that
+        self._end_as: tuple | None = None   # how such an end wants it
+        self._ending = False            # one end only, whoever asks for it
+        self._putting_away = threading.Lock()
         # Keep Cursor's id across a reopen that fails before session/load returns (ADR 0283).
         self.acp_session: str | None = load_id
         self.load_id = load_id          # the client's ACP session id to reopen with session/load
         self._loading = False           # True while session/load runs: drop its replayed content
         path = folder() / f'{self.id}.jsonl'
         self.record = Record.reopened(path) if load_id and path.is_file() else Record(path)
+        self.record.raw_repeats = client.raw_repeats
         self._lock = threading.RLock()
         self._learned = False
         # Set once its end is recorded: the notice, History's rows and its learning.
@@ -184,7 +189,16 @@ class Session:
     # ── Starting ──────────────────────────────────────────────────────
 
     def launch(self) -> None:
-        """Start the client's ACP server; LookupError or ValueError with why it cannot."""
+        """Start the client's ACP server; LookupError or ValueError with why
+        it cannot. A session that was stopped meanwhile has ended on return."""
+        self._launch()
+        with self._lock:
+            self._launching = False
+            asked = self._end_as
+        if asked:
+            self.end(*asked)
+
+    def _launch(self) -> None:
         place = clients.place(self.project, self.workspace)
         distro = place['distro']
         reason = self.client.unsupported(distro)
@@ -195,7 +209,11 @@ class Session:
         if self.client.confined:   # recorded first: whatever ends this, the folder is found and put away
             self.own_folder = 'open'
             _write(folder() / f'{self.id}.json', self.meta())
+        if self._end_as:
+            return
         self.started = self.client.start(found, place, session_id=self.id, model=self.model, task=bool(self.task), again=self.load_id)
+        if self._end_as:
+            return
         argv = self.started.argv
         env = _env(self.workspace, self.run_id)
         from ..dispatch import dispatched, wsl
@@ -427,7 +445,8 @@ class Session:
             self.record.decided(prompt['call'], prompt['title'], said + source, True, decision=decision)
             self.conn.respond(prompt['request'], result)
             return
-        option = next(o for o in prompt['options'] if o.get('kind') in permission_prompts.CURSOR_CHOICES[kept['decision']])
+        # As the buttons choose it: to reject once comes before to reject always.
+        option = next(o for kind in permission_prompts.CURSOR_CHOICES[kept['decision']] for o in prompt['options'] if o.get('kind') == kind)
         if kept['decision'] == 'allow_always' and record.get('allowlist'):
             said = f"You chose Always allow {', '.join(record['allowlist'])}, added to Cursor's allowlist"
         elif kept['decision'] == 'allow_always':
@@ -483,17 +502,21 @@ class Session:
         self.end('stopped', why)
 
     def end(self, outcome: str, detail: str | None = None) -> None:
-        """End its process group and record how it ended; learn its conversation."""
+        """End its process group and record how it ended; learn its
+        conversation. The first call does it, and while its process may still
+        be started ``launch`` does, with what the first one said."""
         with self._lock:
-            if self.state == 'ended':
+            if self._ending:
                 return
             self.state = 'stopping'
             self._unanswered('the session ended')
+            if self._launching:
+                self._end_as = self._end_as or (outcome, detail)
+                return
+            self._ending = True
         self._kill()
         self._put_away()
         with self._lock:
-            if self.state == 'ended':
-                return
             self.state, self.turn, self.ended_at = 'ended', False, time.time()
             self.outcome, self.detail = outcome, detail
             dropped = len(self.queue)
@@ -512,9 +535,14 @@ class Session:
             self.finished.set()
 
     def _put_away(self) -> None:
-        """Its own folder, once nothing of it runs: only what reopening needs."""
-        if self.own_folder == 'open':
-            self.own_folder = 'kept' if self.client.put_away(self.place, self.id, self.acp_session) else 'gone'
+        """Its own folder, once nothing of it runs: only what reopening needs.
+        One that could not be put away stays "open", and ``tidy`` tries again."""
+        with self._putting_away:
+            if self.own_folder == 'open':
+                try:
+                    self.own_folder = self.client.put_away(self.place, self.id, self.acp_session)
+                except Exception as error:  # noqa: BLE001 - its end is recorded either way
+                    print(f'[imprint] the folder of hosted session {self.id} was not put away: {error}', file=sys.stderr, flush=True)
 
     def _kill(self) -> None:
         if self.proc is None:
@@ -673,7 +701,8 @@ class Session:
 
     def signed_out(self, now: float | None = None) -> bool:
         """Whether its sign-in is about to end, and with it the session: one
-        that Grok renewed in here would be lost to the person (ADR 0463)."""
+        that Grok renewed in here would be lost to the person (ADR 0463), and
+        OpenCode has none of what renews it."""
         now = now if now is not None else time.time()
         ends = self.started.ends if self.started else None
         return self.state not in ('stopping', 'ended') and ends is not None and now >= ends - SIGN_IN_SPARE
@@ -720,8 +749,8 @@ def _idle_loop() -> None:
                 if session.idle_due():
                     session.end('idle', 'Closed after 2 hours with no turn.')
                 elif session.signed_out():
-                    session.end('signed_out', f"Closed because {session.client.label}'s sign-in ends now, and renewed in here it would "
-                                f'be lost to you. Open {session.client.label} once and send a message, then reopen this session.')
+                    session.end('signed_out', f"Closed because {session.client.label}'s sign-in ends now, and it cannot be renewed "
+                                f'in here. Open {session.client.label} once and send a message, then reopen this session.')
             if time.monotonic() - tidied >= TIDY_CHECK:
                 tidied = time.monotonic()
                 tidy()
@@ -768,10 +797,15 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
             _sessions.pop(session.id, None)
         session._kill()
         if session.own_folder:   # it never was a session: its record and its folder go
-            session.client.forget(session.place.get('distro'), session.id)
-            (folder() / f'{session.id}.json').unlink(missing_ok=True)
+            record = folder() / f'{session.id}.json'
+            if session.client.forget(session.place.get('distro'), session.id):
+                record.unlink(missing_ok=True)
+            else:   # what it copied of the person's is still there: ``tidy`` finds it by this
+                _write(record, {**session.meta(), 'acp_session': None, 'ended_at': time.time(), 'outcome': 'failed'})
+        session.finished.set()
         raise
-    threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
+    if session.state == 'starting':
+        threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
     return session.view()
 
 
@@ -827,9 +861,11 @@ def reopen(session_id: str) -> dict:
             session.acp_session = acp_id
             session._put_away()
             _write(folder() / f'{session_id}.json', {**meta, 'own_folder': session.own_folder})
+        session.finished.set()
         raise
-    session.record.notice('Reopened from History.')
-    threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
+    if session.state == 'starting':
+        session.record.notice('Reopened from History.')
+        threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
     return session.view()
 
 
@@ -975,10 +1011,11 @@ def tidy(now: float | None = None) -> None:
         try:
             client = clients.get(meta.get('client'))
             if meta['own_folder'] == 'kept':
-                client.forget(distro, meta['id'])
+                if not client.forget(distro, meta['id']):
+                    continue
                 meta['own_folder'] = 'gone'
             else:
-                meta['own_folder'] = 'kept' if client.put_away(meta, meta['id'], meta.get('acp_session')) else 'gone'
+                meta['own_folder'] = client.put_away(meta, meta['id'], meta.get('acp_session'))
             _write(path, meta)
             if current is not None:
                 current.own_folder = meta['own_folder']

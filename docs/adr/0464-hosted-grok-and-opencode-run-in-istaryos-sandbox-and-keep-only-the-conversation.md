@@ -23,22 +23,22 @@ Seen on 2026-12-16 in WSL (Ubuntu 26.04), with lab settings and a scripted model
 - **"Always" ends with the session.** Neither writes it where another session reads it. After reopening, both ask again.
 - **What a session leaves behind holds sign-ins.** Grok keeps a conversation in `sessions/` and its model in its daemon's `data.sqlite`; without that file it goes on with another model and says so. OpenCode keeps everything in one database, with the sign-ins it was lent. After `opencode auth logout`, the text of the key was still in the file.
 - **OpenCode can hand a conversation over.** `opencode session export` prints it as JSON, and `opencode session import` followed by `session/load` in a fresh folder continues it.
-- **A main checkout's git folder is read-only in the sandbox.** The session edits there but cannot commit. In a linked worktree it can.
+- **A main checkout's git folder is read-only in the sandbox.** The session edits there but cannot commit. In a linked worktree it can, unless the branch has no folder of its own in `refs/heads`, where `main` lies too.
 - **Preparing OpenCode takes time:** about 6 s, and 13 s while other work keeps the computer busy.
 
 ## Decision
 
 **The person chooses the client.** The start form asks which of the three are installed where the project lives. One is named, two or three are a choice, and one that cannot run there is off, with the reason. Models and modes are each client's own. Where the settings name no model, the form has the person choose one.
 
-**Grok and OpenCode run only inside Istaryo's sandbox.** It is checked at each start, and a session does not start where it does not hold. There is no start without it, unlike Cursor's. The notice says what it hides, what stays open, and whether the session can commit.
+**Grok and OpenCode run only inside Istaryo's sandbox.** It is checked at each start, and a session does not start where it does not hold. There is no start without it, unlike Cursor's. The notice says what it hides, what stays open (API keys in environment variables too), whether the session can commit, and whether it has Istaryo's tools, which a WSL distribution that Istaryo is not connected in does not give it.
 
 **They get their Dispatched sessions' settings, with the person there to ask.** What the person's rules have OpenCode ask, it asks. Grok takes the person's permission mode where that asks, and its reviewer (`auto`) otherwise, so a setting that approves everything does not count here. Pictures, videos and artifacts ask in OpenCode and are off in Grok. Only Istaryo's MCP server is connected, through the sandbox's pipes, and it knows the session as `hosted-<id>`, also after it is reopened.
 
-**Requests keep the client's words and meaning.** An "always" that ends with the session says so and names no allowlist entry. Grok's plan shows in the conversation, with **Start building**, **Change it** and **Drop it**; closing the question or ending the turn never approves it.
+**Requests keep the client's words and meaning.** A model or mode the person chose is asked for even where the client does not say which it is on, so a client that cannot work so says why instead of starting otherwise. An "always" that ends with the session says so and names no allowlist entry. Grok's plan shows in the conversation, with **Start building**, **Change it** and **Drop it**; closing the question or ending the turn never approves it.
 
-**A session works in a folder of its own, and only the conversation outlives it.** The folder is `~/.imprint/tmp/<id>`. When the session ends, everything goes but, for Grok, its `sessions/` folders and the daemon's `data.sqlite`, and for OpenCode `conversation.json`, the export. The agent could write there, so nothing in the folder is run or read outside the sandbox, and no path that leads through a link is kept. When putting it away fails, the whole folder goes. It goes in any case 30 days after the session ended; History still has Istaryo's own record of the conversation.
+**A session works in a folder of its own, and only the conversation outlives it.** The folder is `~/.imprint/tmp/<id>`. When the session ends, everything goes but, for Grok, its `sessions/` folders and the daemon's `data.sqlite`, and for OpenCode `conversation.json`, the export. The agent could write there, so nothing in the folder is run or read outside the sandbox, and no path that leads through a link is kept. When putting it away fails, the whole folder goes, and one that cannot be removed is tried again every hour. A session is ended once, by whoever asks first, so that nothing puts its folder away twice. OpenCode exports with nothing else of the session in the folder, and what it prints is read up to 64 MB. The folder goes in any case 30 days after the session ended; History still has Istaryo's own record of the conversation.
 
-**A hosted Grok session ends with its sign-in.** Two minutes before the sign-in is over, Istaryo closes the session and says how to go on, for the reason in [ADR 0463](0463-dispatched-grok-has-a-home-of-its-own-and-borrows-the-sign-in.md): a renewal made inside would be lost to the person.
+**A session ends with its sign-in.** Two minutes before the sign-in of its model is over, Istaryo closes the session and says how to go on. A renewal that Grok made inside would be lost to the person ([ADR 0463](0463-dispatched-grok-has-a-home-of-its-own-and-borrows-the-sign-in.md)), and OpenCode gets no token to renew one with ([ADR 0455](0455-dispatched-opencode-works-on-copies-with-a-model-the-person-set.md)). An API key has no such end.
 
 ## Rejected alternatives
 
@@ -52,9 +52,9 @@ Seen on 2026-12-16 in WSL (Ubuntu 26.04), with lab settings and a scripted model
 
 ## Consequences
 
-- A session in a main checkout cannot commit. Whoever wants that opens it in a linked worktree, or commits themselves.
-- Files outside the project can be read and the network is open, so what a session reads it can also send. Keys and sign-ins are hidden, except the one the agent itself uses.
-- A hosted Grok session lasts at most as long as the sign-in, and one whose sign-in ends within 15 minutes does not start.
+- A session in a main checkout, or on a branch whose name has no slash, cannot commit. Whoever wants that opens it in a linked worktree, or commits themselves.
+- Files outside the project can be read and the network is open, so what a session reads it can also send. Key files and sign-ins are hidden, except the one the agent itself uses. An API key in an environment variable is not, since a client's own provider may need it.
+- A session lasts at most as long as the sign-in, and one of Grok's whose sign-in ends within 15 minutes does not start.
 - After reopening, the person is asked again for what they always allowed.
 - "Work on this" on a Task stays Cursor's. A Task's session has to commit, which needs a worktree of its own.
 - Starting takes 5 to 15 seconds.
@@ -68,7 +68,7 @@ Seen on 2026-12-16 in WSL (Ubuntu 26.04), with lab settings and a scripted model
 
 ## Validation
 
-- `tests/test_hosted_inside.py`: what each client is asked and answers, with calls and requests recorded from the real ones; what stays of a folder, with links in every place; and whole sessions with stand-ins in the real sandbox: what can be reached, permissions, questions, a plan, stop, what is left, reopening, a server that ended early, a failed reopening, and the end of the 30 days. `imprint/ui/tests/hosted.spec.ts`: the form with one, two and three clients at 360 and 1280 px.
+- `tests/test_hosted_inside.py`: what each client is asked and answers, with calls and requests recorded from the real ones; what stays of a folder, with links in every place; and whole sessions with stand-ins in the real sandbox: what can be reached, permissions, questions, a plan, stop, what is left, reopening, a server that ended early, a client that exits as it is reopened, a stop while a session starts, a folder that cannot be removed, a failed reopening, and the end of the 30 days. `imprint/ui/tests/hosted.spec.ts`: the form with one, two and three clients at 360 and 1280 px.
 - Grok 2.0.21 and OpenCode 2.5.1 through the dashboard's API in WSL: a message, permissions answered once, always and no, Istaryo's tools, a question and a plan of Grok's, its Ask mode, stop without a process left, reopening with the model and the conversation kept.
 - The same from Istaryo on Windows with both clients in WSL, without the question and the plan.
 - Not verified: a session with the person's own sign-in and a model of xAI's, the end of a real sign-in during a session, and native Linux outside WSL.

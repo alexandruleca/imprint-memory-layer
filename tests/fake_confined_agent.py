@@ -98,6 +98,8 @@ if said is not None:
     print(said)
     sys.exit()
 
+if os.environ.get('FAKE_EXIT'):
+    sys.exit(int(os.environ['FAKE_EXIT']))
 state = {'session': None, 'model': 'one' if GROK else 'acme/one', 'mode': 'default' if GROK else 'build', 'said': []}
 asked = [100]
 
@@ -130,10 +132,12 @@ def run(command):
             'title': f'Execute `{command}`' if GROK else command, 'rawInput': {'command': command}}
     update(sessionUpdate='tool_call', **call)
     words = [('Yes, proceed', 'once', 'allow_once'), ("Yes, and don't ask again for bash commands", 'always', 'allow_always'),
-             ('No, and tell Grok what to do differently', 'no', 'reject_once')] if GROK else [
+             ('No, and never', 'never', 'reject_always'), ('No, and tell Grok what to do differently', 'no', 'reject_once')] if GROK else [
                  ('Allow once', 'once', 'allow_once'), ('Always allow', 'always', 'allow_always'), ('Reject', 'no', 'reject_once')]
     answer = ask('session/request_permission', toolCall=call,
                  options=[{'name': name, 'optionId': option, 'kind': kind} for name, option, kind in words])
+    if (answer.get('outcome') or {}).get('optionId') == 'never':
+        reply('Never again')
     if (answer.get('outcome') or {}).get('optionId') not in ('once', 'always'):
         update(sessionUpdate='tool_call_update', toolCallId=call['toolCallId'], status='failed')
         return

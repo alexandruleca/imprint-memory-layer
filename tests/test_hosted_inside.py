@@ -32,6 +32,9 @@ class GrokWordsTests(unittest.TestCase):
         self.assertEqual(GROK.settle(opened, 's', 'two', 'plan', True), [
             ('session/set_config_option', {'sessionId': 's', 'configId': 'model', 'value': 'two'}),
             ('session/set_mode', {'sessionId': 's', 'modeId': 'plan'})])
+        # One that does not say what it is on is asked all the same: it then works so, or says why it cannot.
+        self.assertEqual(GROK.settle({}, 's', None, 'agent', False), [])
+        self.assertEqual([method for method, _ in GROK.settle({}, 's', 'two', 'ask', False)], ['session/set_config_option', 'session/set_mode'])
 
     def test_its_own_mode_names_are_istaryos(self):
         def mode(name):
@@ -71,7 +74,8 @@ class OpenCodeWordsTests(unittest.TestCase):
         self.assertEqual(OPENCODE.settle(opened, 's', 'acme/two#high', 'plan', False), [
             ('session/set_config_option', {'sessionId': 's', 'configId': 'model', 'value': 'acme/two'}),
             ('session/set_config_option', {'sessionId': 's', 'configId': 'mode', 'value': 'plan'})])
-        self.assertEqual(OPENCODE.settle({}, 's', 'acme/two', 'agent', False), [])   # it offers no such choice
+        self.assertEqual(OPENCODE.settle({}, 's', None, 'agent', False), [])
+        self.assertEqual([params['value'] for _, params in OPENCODE.settle({}, 's', 'acme/two', 'plan', False)], ['acme/two', 'plan'])
 
     def test_its_modes_are_agents_and_ask_is_none_of_them(self):
         def mode(name):
@@ -99,6 +103,7 @@ class RecordedCallTests(unittest.TestCase):
 
     def rows(self, *updates):
         kept = record.Record()
+        kept.raw_repeats = True
         for update in updates:
             (kept.tool if update.pop('sessionUpdate', '') == 'tool_call' else kept.tool_update)({'toolCallId': 'call_0', **update})
         tool, *result = kept.since(0)[0]
@@ -275,6 +280,16 @@ class SignInEndTests(unittest.TestCase):
         session.state = 'ended'
         self.assertFalse(session.signed_out(now))
 
+    def test_opencode_says_when_the_sign_in_for_its_model_ends(self):
+        def entry(provider, **value):
+            return {'id': provider, 'integrationID': provider, 'value': {'type': 'oauth', 'access': 'a', 'refresh': 'r', **value}}
+        later, person = time.time() + 7200, opencode.Person('/o', '/home/me', 'acme/one', '', (), {'config': '/c', 'cache': '/h'})
+        for given, ends in (([entry('acme', expires=later * 1000), entry('other', expires=(later + 60) * 1000)], later),
+                            ([{'id': 'k', 'integrationID': 'acme', 'value': {'type': 'api', 'key': 'k'}}], None),
+                            ([entry('other', expires=later * 1000)], None), ([], None)):
+            with patch.object(opencode, '_run'), patch.object(opencode, '_ask', return_value=json.dumps(given)):
+                self.assertEqual(opencode.borrow(person, '/t'), ends and later)
+
 
 @unittest.skipUnless(_runs(), 'needs bubblewrap and leave to make its namespaces')
 class InsideCase(HostedCase):
@@ -381,6 +396,7 @@ class WholeSessionTests(InsideCase):
                 self.answer(session, {'decision': 'deny'})
                 self.wait_state(session, 'waiting')
                 self.assertFalse((self.project_dir / 'never.txt').exists())
+                self.assertNotIn('Never again', self.replies(session))   # the button said once
 
                 hosted.stop(session.id)
                 self.wait_state(session, 'ended', 60)
@@ -457,6 +473,76 @@ class WholeSessionTests(InsideCase):
         linked = self.project_dir.parent / 'linked'
         git(self.project_dir, 'worktree', 'add', '-q', str(linked))
         self.assertEqual(inside._repository(str(linked)), (str(self.project_dir / '.git'), True))
+
+
+class EndingTests(InsideCase):
+    """A session ends once, whoever asks for it and whenever."""
+
+    def test_one_whose_client_exits_as_it_is_reopened_is_put_away_once_and_can_be_reopened_again(self):
+        for name, kept in WholeSessionTests.KEPT.items():
+            with self.subTest(name):
+                session = self.start(client=name)
+                self.wait_state(session, 'waiting', 60)
+                hosted.stop(session.id)
+                self.wait_state(session, 'ended', 60)
+                calls, put_away = [], type(session.client).put_away
+
+                def slowly(client, *args):
+                    calls.append(args)
+                    time.sleep(.5)   # the other thread that hears of the end would come meanwhile
+                    return put_away(client, *args)
+                with patch.object(type(session.client), 'put_away', slowly), patch.dict(os.environ, {'FAKE_EXIT': '3'}):
+                    hosted.reopen(session.id)
+                    failed = hosted.get(session.id)
+                    self.wait_state(failed, 'ended', 60)
+                    time.sleep(.6)
+                self.assertIn(failed.outcome, ('failed', 'exited'))
+                self.assertEqual((len(calls), self.left(session.id), self.meta(session.id)['own_folder']), (1, kept, 'kept'))
+                hosted.reopen(session.id)
+                self.wait_state(hosted.get(session.id), 'waiting', 60)
+                hosted.stop(session.id)
+
+    def test_one_stopped_while_it_is_made_ready_starts_nothing_and_leaves_nothing(self):
+        check = sandbox.check
+
+        def stopped(*args, **options):
+            [session] = sessions.running()
+            session.stop()
+            self.assertEqual(session.view()['state'], 'stopping')
+            return check(*args, **options)
+        with patch.object(sandbox, 'check', stopped):
+            view = hosted.start('shop', 'hi', client='grok')
+        session = hosted.get(view['id'])
+        self.assertEqual((view['state'], session.outcome, session.proc), ('ended', 'stopped', None))
+        self.assertIn('You stopped this session. 1 waiting message was not sent.', self.entries(session)[-1]['text'])
+        self.assertEqual((self.meta(session.id)['own_folder'], self.own(session.id).exists()), ('gone', False))
+
+    def test_a_folder_that_could_not_be_removed_is_not_said_to_be_gone(self):
+        with patch.object(run_temp, 'remove', return_value=False), patch.object(sandbox, 'check', return_value='not here'):
+            with self.assertRaises(LookupError):
+                hosted.start('shop', 'hi', client='grok')
+        [path] = (self.data / 'hosted').glob('*.json')
+        sid = path.stem
+        self.assertEqual((self.meta(sid)['own_folder'], self.own(sid).exists()), ('open', True))
+        with patch.object(run_temp, 'remove', return_value=False):
+            sessions.tidy()
+        self.assertEqual(self.meta(sid)['own_folder'], 'open')
+        sessions.tidy()
+        self.assertEqual((self.meta(sid)['own_folder'], self.own(sid).exists()), ('gone', False))
+
+    def test_a_conversation_too_long_to_keep_is_read_no_further_and_an_earlier_one_stays(self):
+        session = self.start(client='opencode')
+        self.wait_state(session, 'waiting', 60)
+        read, run = [], confined.run
+
+        def seen(where, argv, *args, **options):
+            said = run(where, argv, *args, **options)
+            read.append(len(said))
+            return said
+        with patch.object(inside, 'EXPORT_MOST', 20), patch.object(confined, 'run', seen):
+            hosted.stop(session.id)
+            self.wait_state(session, 'ended', 60)
+        self.assertEqual((max(read), self.meta(session.id)['own_folder'], self.own(session.id).exists()), (21, 'gone', False))
 
 
 class FolderTests(InsideCase):

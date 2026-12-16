@@ -19,6 +19,7 @@ import posixpath
 import re
 import shlex
 from dataclasses import replace
+from datetime import datetime
 
 from .. import sandbox
 from ..dispatch import confined, grok, opencode, run_temp, runners
@@ -26,11 +27,15 @@ from .clients import CANCELLED, MODES, Asked, HostedClient, Start, binary, remem
 
 KEPT_DAYS = 30
 LEAST_MINUTES = 15         # that Grok's sign-in must still last when a session starts
-EXPORT_MOST = 64_000_000   # characters of a conversation that is kept for reopening
-NOTICE = ("In Istaryo's sandbox: it writes only in this project, and your keys and sign-ins are hidden from it; "
-          'it can read other files and use the network')
+EXPORT_MOST = 64_000_000   # bytes of a conversation that is kept for reopening
+# ``sh -c AT_MOST sh <bytes> <command>...``: the start of what the command prints.
+AT_MOST = 'most=$1; shift; "$@" | head -c "$most"'
+NOTICE = ("In Istaryo's sandbox: it writes only in this project, and your key files and other sign-ins are hidden from it; "
+          'it can read other files, API keys in environment variables too, and use the network')
 NO_COMMITS = 'it cannot commit here, since the git folder is read-only'
 ONLY_OURS = "of MCP servers it has only Istaryo's"
+NO_TOOLS = ("it has no MCP servers, Istaryo's neither, because Istaryo is not connected to {client} in this WSL distribution: "
+            'run `istaryo wsl setup --target {client}`')
 # ``sh -c KEEP sh <folder> <path in it>...``: empties the folder but for these paths; one with a ``?`` before it need
 # not be there. None of them, nor a folder on the way there, may be a link: it was the agent's to write.
 KEEP = r'''set -f; umask 077; top=$1; shift
@@ -89,7 +94,8 @@ class Inside(HostedClient):
             argv, ends, more = self._ready(person, cwd, tmp, distro, git_dir, session_id, again)
         except (RuntimeError, OSError, ValueError) as error:
             raise LookupError(f'{self.label} cannot start here: {error}') from None
-        said = [NOTICE, *([] if commits else [NO_COMMITS]), ONLY_OURS, *more]
+        tools = ONLY_OURS if person.server else NO_TOOLS.format(client=self.client)
+        said = [NOTICE, *([] if commits else [NO_COMMITS]), tools, *more]
         return Start(runners.check(argv), True, '; '.join(said), None, ends)
 
     def _server(self, person, session_id: str) -> str:
@@ -117,21 +123,20 @@ class Inside(HostedClient):
             return {'models': [], 'choice': False, 'reason': f'{self.label} cannot start here: {error}'}
         return {'models': said, 'choice': not any(model['current'] for model in said), 'reason': None}
 
-    def put_away(self, place: dict, session_id: str, acp_session: str | None) -> bool:
-        distro = place.get('distro')
-        try:
-            if acp_session and self._keep(place, session_id, acp_session):
-                return True
-        except (RuntimeError, OSError, ValueError, LookupError):
-            pass
-        self.forget(distro, session_id)
-        return False
+    def put_away(self, place: dict, session_id: str, acp_session: str | None) -> str:
+        if acp_session:
+            try:
+                self._keep(place, session_id, acp_session)
+                return 'kept'
+            except (RuntimeError, OSError, ValueError, LookupError):
+                pass
+        return 'gone' if self.forget(place.get('distro'), session_id) else 'open'
 
     def _only(self, distro: str | None, session_id: str, *paths: str) -> None:
         confined.run(distro, ['sh', '-c', KEEP, 'sh', run_temp.path(session_id, distro), *paths])
 
-    def forget(self, distro: str | None, session_id: str) -> None:
-        run_temp.remove(session_id, distro)
+    def forget(self, distro: str | None, session_id: str) -> bool:
+        return run_temp.remove(session_id, distro)
 
 
 def _option(opened: dict, name: str):
@@ -178,11 +183,11 @@ class Grok(Inside):
         return [{'id': name, 'name': name, 'current': bool(default)} for name, default in rows]
 
     def settle(self, opened, session, model, mode, again):
-        now = (opened.get('modes') or {}).get('currentModeId')
+        now = (opened.get('modes') or {}).get('currentModeId', self.MODE_IDS['agent'])
         wanted = self.MODE_IDS[mode]
         asked = [('session/set_config_option', {'sessionId': session, 'configId': 'model', 'value': model})] if (
             model and _option(opened, 'model') != model) else []
-        return asked + ([('session/set_mode', {'sessionId': session, 'modeId': wanted})] if now not in (None, wanted) else [])
+        return asked + ([('session/set_mode', {'sessionId': session, 'modeId': wanted})] if now != wanted else [])
 
     def mode_of(self, update):
         now = update.get('currentModeId') if update.get('sessionUpdate') == 'current_mode_update' else None
@@ -214,9 +219,8 @@ class Grok(Inside):
         name = re.search(r'^name: *(.+)$', head[1], re.MULTILINE) if head else None
         return '\n\n'.join(part for part in (f'**Plan: {name[1]}**' if name else '', text[head.end():].strip() if head else text) if part)
 
-    def _keep(self, place, session_id, acp_session) -> bool:
+    def _keep(self, place, session_id, acp_session) -> None:
         self._only(place.get('distro'), session_id, *self.KEPT)
-        return True
 
 
 class OpenCode(Inside):
@@ -235,14 +239,15 @@ class OpenCode(Inside):
     def _ready(self, person, cwd, tmp, distro, git_dir, session_id, again):
         if not person.model:
             raise confined.Unready('no model is set for it: choose one, or put "model": "provider/model" in OpenCode\'s opencode.json')
-        opencode.lay_out(person, cwd, tmp, distro, watched=True)
+        ends = opencode.lay_out(person, cwd, tmp, distro, watched=True)
         if again:
             try:
                 confined.run(distro, opencode.confine(person, ['session', 'import', posixpath.join(tmp, self.CONVERSATION),
                                                                '--directory', cwd], cwd=cwd, tmp=tmp))
             except confined.Unready as error:
                 raise confined.Unready(f'its conversation could not be opened again: {error}') from None
-        return opencode.confine(person, ['acp'], cwd=cwd, tmp=tmp, server=self._server(person, session_id)), None, []
+        more = [f'its sign-in to {person.provider} ends on {datetime.fromtimestamp(ends):%Y-%m-%d at %H:%M}, and this session with it'] if ends else []
+        return opencode.confine(person, ['acp'], cwd=cwd, tmp=tmp, server=self._server(person, session_id)), ends, more
 
     def _models(self, found, work, tmp, distro) -> list[dict]:
         person = self._person(found, distro, None)
@@ -252,30 +257,32 @@ class OpenCode(Inside):
         return [{'id': name, 'name': name, 'current': name == own} for name in said.split() if '/' in name]
 
     def settle(self, opened, session, model, mode, again):
+        usual = {'model': None, 'mode': self.MODE_IDS['agent']}   # where it does not say
         wanted = {'model': model.partition('#')[0] if model else None, 'mode': self.MODE_IDS[mode]}
         return [('session/set_config_option', {'sessionId': session, 'configId': name, 'value': value})
-                for name, value in wanted.items() if value and _option(opened, name) not in (None, value)]
+                for name, value in wanted.items() if value and (_option(opened, name) or usual[name]) != value]
 
     def mode_of(self, update):
         now = _option(update, 'mode') if update.get('sessionUpdate') == 'config_option_update' else None
         return next((mode for mode, name in self.MODE_IDS.items() if name == now), None)
 
-    def _keep(self, place, session_id, acp_session) -> bool:
+    def _keep(self, place, session_id, acp_session) -> None:
         distro = place.get('distro')
         tmp = run_temp.path(session_id, distro)
+        self._only(distro, session_id, '?.opencode', f'?{self.CONVERSATION}')   # nothing else of it is there when it exports
         try:
             person = self._person(binary(self, distro), distro, None)
-            said = confined.run(distro, opencode.confine(person, ['session', 'export', acp_session], cwd=place['cwd'], tmp=tmp))
+            said = confined.run(distro, ['sh', '-c', AT_MOST, 'sh', str(EXPORT_MOST + 1),
+                                         *opencode.confine(person, ['session', 'export', acp_session], cwd=place['cwd'], tmp=tmp)])
             whole = len(said) <= EXPORT_MOST and json.loads(said)['info']['id'] == acp_session
         except (RuntimeError, LookupError, ValueError, TypeError):
             whole = False
         if not whole:  # one that was reopened still has the conversation up to then
             self._only(distro, session_id, self.CONVERSATION)
-            return True
+            return
         self._only(distro, session_id)
         confined.run(distro, ['sh', '-c', confined.STORE, 'sh', posixpath.join(tmp, self.CONVERSATION)], said)
-        return True
 
 
-GROK = Grok('grok', 'Grok', runners.GROK, modes=MODES, always_ends=True, confined=True)
-OPENCODE = OpenCode('opencode', 'OpenCode', runners.OPENCODE, modes=('agent', 'plan'), always_ends=True, confined=True)
+GROK = Grok('grok', 'Grok', runners.GROK, modes=MODES, always_ends=True, confined=True, raw_repeats=True)
+OPENCODE = OpenCode('opencode', 'OpenCode', runners.OPENCODE, modes=('agent', 'plan'), always_ends=True, confined=True, raw_repeats=True)
