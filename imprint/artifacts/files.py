@@ -177,10 +177,11 @@ def read_locals(named: list[str], roots: list[str]) -> list[bytes]:
 def _located(path: str) -> tuple[str | None, str]:
     """(None, the path), or for a path in a WSL distribution on a Windows
     runtime (the distribution's name in lower case, its Linux path). A path
-    here that leads into a distribution counts as one there."""
+    here that leads into a distribution counts as one there, and a relative
+    one starts in the folder this process runs in."""
     if sys.platform != 'win32':
         return None, path
-    found = _on_share(path)
+    found = _on_share(os.path.join(os.getcwd(), path))
     if found is None:
         try:
             found = _on_share(str(Path(path).expanduser().resolve(strict=True)))
@@ -219,9 +220,11 @@ def _read_inside(distribution: str, files: list[tuple[str, str]], roots: list[st
     if 'refused' in reply:
         raise ValueError(reply['refused'])
     if len(reply.get('files', ())) != len(files):
-        said = done.stderr.decode('utf-8', 'replace').strip().splitlines()[-1:] or ['it gave no answer']
-        raise ValueError(f'{files[0][0]} could not be read inside {distribution}, which needs python3 for this: '
-                         f'{said[0]}')
+        # wsl.exe says what went wrong on either stream.
+        said = ' '.join((done.stderr.strip() or done.stdout).decode('utf-8', 'replace').split())[-300:]
+        needs = ', which needs python3 for this' if 'python3' in said else ''
+        raise ValueError(f'{files[0][0]} could not be read inside {distribution}{needs}: '
+                         f'{said or "it gave no answer"}')
     return [base64.b64decode(data) for data in reply['files']]
 
 
@@ -235,10 +238,11 @@ def session_roots(project_dir: str | None) -> list[str]:
     the folder the client started in) and the temp folders: this system's,
     /tmp, which agents use whatever TMPDIR says, and a WSL client's /tmp.
     On macOS also the person's own temp folder, which TMPDIR names: a client
-    that starts the server with a minimal environment leaves TMPDIR out."""
+    that starts the server with a minimal environment leaves TMPDIR out.
+    Called once, as the session starts, and resolved then: a root a session
+    later replaces with a link is none (ADR 0453)."""
     import tempfile
-    roots = [project_dir] if project_dir else []
-    roots.append(tempfile.gettempdir())
+    roots = [tempfile.gettempdir()]
     if sys.platform == 'darwin':
         try:
             own = os.confstr(DARWIN_USER_TEMP_DIR)
@@ -246,8 +250,11 @@ def session_roots(project_dir: str | None) -> list[str]:
             own = None
         if own:
             roots.append(own)
-    if os.name == 'posix' or os.environ.get('IMPRINT_WSL_DISTRO'):
+    if os.name == 'posix':
         roots.append('/tmp')
+    roots = [os.path.realpath(root) for root in ([project_dir] if project_dir else []) + roots]
+    if os.environ.get('IMPRINT_WSL_DISTRO'):
+        roots.append('/tmp')  # in the client's distribution, where this system resolves nothing
     return list(dict.fromkeys(roots))
 
 

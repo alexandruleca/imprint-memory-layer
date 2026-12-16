@@ -18,6 +18,7 @@ import errno
 import fnmatch
 import os
 import stat
+import sys
 from pathlib import Path
 
 
@@ -31,7 +32,8 @@ SECRET_NAMES = ('.env', '.env.*', '*.env', '*.pem', '*.key', '*.p12', '*.pfx', '
 def read(files, roots, file_limit, total_limit):
     """The bytes of each of ``files``, pairs of the name to say in a message
     and the path, or ValueError: each must be a regular file inside one of
-    ``roots``, in no hidden folder, and not named like a secret."""
+    ``roots``, in no hidden folder, and not named like a secret. The roots
+    are the resolved paths they had when the session started."""
     bases = [base for base in map(_base, roots) if base is not None]
     found, total = [], 0
     for name, path in files:
@@ -61,9 +63,13 @@ def answer(request):
 
 
 def _base(root):
-    """A root as a resolved folder; None when it is missing or too wide."""
+    """A root as a folder; None when it is missing, too wide, or its path now
+    leads elsewhere: a session that may write around a root can put a link
+    in its place."""
+    base = Path(root)
     try:
-        base = Path(root).expanduser().resolve(strict=True)
+        if base.resolve(strict=True) != base:
+            return None
     except (OSError, RuntimeError, ValueError):
         return None
     return None if too_wide(base) else base
@@ -84,7 +90,7 @@ def _checked(name, path, bases):
             raise ValueError(f'{name} is inside a hidden folder or is a hidden file; publish it from elsewhere')
         if any(fnmatch.fnmatchcase(target.name.lower(), pattern) for pattern in SECRET_NAMES):
             raise ValueError(f'{name} is named like a file that holds secrets; it cannot be published')
-        if not target.is_file():
+        if not os.path.isfile(target):
             raise ValueError(f'{name} is not a file')
         return target
     raise ValueError(f'{name} is outside this session\'s project folder and the temp folder')
@@ -160,6 +166,16 @@ def _is_opened_from(handle, target):
     return _plain(path.value) == _plain(str(target))
 
 
+def _on_windows_drive(device):
+    """Whether a device number on Linux is a Windows drive in WSL. Windows
+    opens what is named inside an open folder by that folder's path, so it
+    follows a junction that took the folder's place since (ADR 0453)."""
+    number = f'{os.major(device)}:{os.minor(device)}'
+    with open('/proc/self/mountinfo', encoding='utf-8', errors='replace') as mounts:
+        kinds = [fields[fields.index('-') + 1] for fields in map(str.split, mounts) if fields[2] == number]
+    return any(kind in ('9p', 'drvfs') for kind in kinds)
+
+
 def _plain(path):
     """A Windows path without the prefix that marks it as a full one."""
     if path.startswith('\\\\?\\UNC\\'):
@@ -169,10 +185,19 @@ def _plain(path):
 
 def _content(handle, name, limit):
     """An open file's bytes, at most ``limit``; closes it."""
-    with os.fdopen(handle, 'rb') as file:
-        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+    try:
+        opened = os.fstat(handle)
+        if not stat.S_ISREG(opened.st_mode):
             raise ValueError(f'{name} is not a file')
-        data = file.read(limit + 1)
+        if sys.platform.startswith('linux') and _on_windows_drive(opened.st_dev):
+            raise ValueError(f'{name} is on a Windows drive, where Istaryo inside WSL cannot tell which file it '
+                             'opened; copy it to /tmp and publish that')
+        with os.fdopen(handle, 'rb', closefd=False) as file:
+            data = file.read(limit + 1)
+    except OSError as error:
+        raise ValueError(f'{name} cannot be read ({error.strerror or error})') from None
+    finally:
+        os.close(handle)
     if len(data) > limit:
         raise ValueError(f'{name} holds more than {limit:,} bytes, the most a file may hold')
     return data
