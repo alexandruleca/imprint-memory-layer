@@ -1066,8 +1066,12 @@ def reviewer(state: dict, choices: list[str], workspace: str, place: str | None 
     Rotation of ``workspace`` at ``place`` other than the worker (ADR 0261,
     amended for per-role clients); else that client in a fresh session. An
     unavailable Review pin falls back to the Rotation with the same skip."""
+    return choose_reviewer(worker_client(state, workspace), choices, workspace, place)
+
+
+def choose_reviewer(did: str | None, choices: list[str], workspace: str, place: str | None = None) -> str | None:
+    """Apply the same pin and Rotation to the principal worker of a Task or Feature."""
     from . import clients
-    did = worker_client(state, workspace)
     others = any(client != did for client in choices)
     pinned = clients.role_pin(workspace, 'review')
     if pinned:

@@ -104,6 +104,7 @@ Every Istaryo process reads the token when it downloads, so a token saved in the
 | `model.threads` | `0` | CPU threads for CPU embedding and the privacy filter (0 = half the logical CPUs) |
 | `model.gpu_device` | `auto` | GPU that runs embeddings and the local LLM, each model whole on it: `auto` = the discrete GPU with the most memory (an integrated GPU only when there is no discrete one), else an index into the GPUs Settings lists, integrated ones after the discrete ([ADR 0087](adr/0087-llama-cpp-runs-each-model-on-one-gpu.md), [ADR 0125](adr/0125-integrated-gpus-can-be-chosen-beside-a-discrete-one.md)) |
 | `model.batch_size` | `0` | Embedding batch size (0 = auto: 8 on a GPU, 1 on the CPU) |
+| `model.idle_seconds` | `120` | Seconds without embedding after which a process frees the embedding model, 0 to 86400 (0 = never); the next search or store loads it again in one to three seconds ([ADR 0466](adr/0466-a-process-frees-the-embedding-model-when-it-stops-embedding.md)) |
 | `model.pooling` | `auto` | Pooling strategy: auto / cls / mean / last. `auto` follows the model family (Qwen3 last token, BGE-M3 CLS), else the GGUF's own metadata |
 | `model.query_instruction` | `auto` | Model-specific query task; Qwen wraps Instruct/Query |
 | **Hugging Face Hub** | | |

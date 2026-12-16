@@ -197,3 +197,11 @@ class EmbeddingModel:
             hidden = self.backbone(batch)
             pooled = hidden[mx.arange(len(tokens)), mx.array([len(row) - 1 for row in tokens])]
             return np.array(pooled.astype(mx.float32))
+
+    def close(self):
+        """Give the memory back: MLX keeps the buffers of freed arrays to
+        use again until its cache is cleared."""
+        import mlx.core as mx
+
+        self.backbone = self.tokenizer = None
+        mx.clear_cache()

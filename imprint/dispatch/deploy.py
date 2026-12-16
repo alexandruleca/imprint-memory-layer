@@ -53,7 +53,8 @@ import uuid
 
 from .. import adr_landing, tasks
 from ..tasks.actors import SYSTEM
-from . import base_ci, feature_work, folders, git, github, guards, landing_session, merge_repo, pr_landing, prs, store, worktrees
+from . import (base_ci, feature_trials, feature_work, folders, git, github, guards, landing_session, merge_repo,
+               pr_landing, prs, store, worktrees)
 
 # A branch's ADRs are numbered, and the index merged, as Land merges it (ADR 0305).
 adr_landing.configure(git.command, git.GitError, network=git.inherited_network,
@@ -888,6 +889,8 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
     _note(task, workspace, run_id, 'deployed',
           f'Deployed {shown[:12]} to {remote}/{into}: {how}' + (f' ({pushed[:12]}).' if pushed != shown else '.'),
           reviewed=work, landed=pushed)
+    if shared:
+        feature_trials.check(folder, workspace, remote, into)
     return _record(run_id, state, workspace, started, 'deployed', f'{how}; {remote}/{into} at {pushed[:12]}',
                    branch, into)
 

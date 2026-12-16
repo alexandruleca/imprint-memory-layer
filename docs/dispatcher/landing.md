@@ -62,7 +62,39 @@ A merged Task shows **on the Feature branch** until its Feature lands on the pro
 It stays out of **Waiting to land**.
 A finished Feature awaiting landing counts once per project toward the pause on new Work, so an unfinished Feature can still start its remaining Tasks.
 Automatic landing of the whole Feature is still pending.
+
+### Combined review and CI
+
+When you enable the Feature for dispatch, Land checks full CI on the shared branch from its first merged Task ([ADR 0465](../adr/0465-review-and-ci-must-pass-on-the-same-feature-commit.md)).
+For a GitHub Actions `.github/workflows/ci.yml` or `ci.yaml` that runs only on a pull request into the base, Land opens a draft then and marks it ready after review.
+If neither workflow exists and the repository has other workflows, or the branch filters cannot be read, Land reports why it cannot verify full CI.
+If there are no workflows, the Feature says no CI ran and the review decides.
+
+Once the repository's Tasks are Done or Cancelled and their changes have landed on the shared branch, Land brings the project base into that branch.
+With branch reviews enabled, one Review session checks the combined change against the Feature description in a detached checkout.
+It uses another client than the one that worked the most Tasks when available.
+The completed Task used for the claim stays Done.
+Each finding becomes a Ready Task in the Feature, with its file and reason.
+At `dispatch.review_rounds`, the findings wait in Backlog assigned to you in **Needs you**.
+Choose which ones to work and return those to the agents through the Board.
+
+Open the Feature's details to see the branch, commit and review and CI results.
+A changed branch commit must pass a new review and its own full CI before it can enter the queue.
+A failed, pending or unreadable CI run holds the Feature out of the queue.
 See [ADR 0453](../adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md).
+
+### Conflicts between Features
+
+After a Task lands on a Feature branch, Istaryo tries that branch against each other open Feature branch in the same project on the same upstream.
+It also checks after bringing the project base into the branch.
+A trial reads the published tips, leaves worktrees and refs alone and pushes nothing.
+A pair of unchanged tips reuses its last result.
+
+If Git finds a conflict, both Features show the files and the Tasks that changed them in `istaryo tasks show` and the Board data.
+The next Dispatched session on either side gets the same warning for its project.
+Work, Review and Land can continue.
+A clean trial clears the warning, as does landing, cancelling or opting out either Feature.
+If Git cannot check the pair, Istaryo keeps the previous result until it can try again ([ADR 0464](../adr/0464-one-trial-merge-warns-both-features.md)).
 
 ## Blockers
 

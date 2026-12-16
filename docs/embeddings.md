@@ -107,8 +107,9 @@ Their effect on cosine similarity and ranking has yet to be measured.
 | `model.batch_size` | `0` | Texts per embedding call. Auto uses 8 on a GPU, where llama.cpp packs them into one pass, and 1 on the CPU, so progress moves after every text. |
 | `model.seq_length` | `2048` | Token cap per input, end-of-text token included; long documents are chunked beforehand. |
 | `model.threads` | `0` | CPU threads for CPU embedding and the privacy filter; `0` uses half the logical CPUs. |
+| `model.idle_seconds` | `120` | Seconds without embedding after which a process frees the model, 0 to 86400. `0` keeps it loaded while the process runs. |
 
-Texts are batched by similar length. Each process that embeds (every MCP server, the dashboard, each learner) loads its own copy of the model, about 0.6 GB plus a compute buffer, and runs one embedding call at a time. A GPU that cannot load the model, for example one with too little free memory, leaves it on the CPU with a note on standard error. Model downloads and runtime overhead still require memory and disk beyond the artifact size.
+Texts are batched by similar length. Each process that embeds (every MCP server, the dashboard, each learner) loads its own copy of the model, 1 to 2 GB with its compute buffers, and runs one embedding call at a time. It frees the copy after `model.idle_seconds` without an embedding call and loads it again for the next one, which takes one to three seconds, so open agent chats that are not searching or storing hold no model ([ADR 0466](adr/0466-a-process-frees-the-embedding-model-when-it-stops-embedding.md)). A GPU that cannot load the model, for example one with too little free memory, leaves it on the CPU with a note on standard error. Model downloads and runtime overhead still require memory and disk beyond the artifact size.
 
 ## GPU embeddings
 

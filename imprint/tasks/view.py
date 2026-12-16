@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from functools import cached_property
 
 from .. import config, page_reading
 from ..sqlite_rows import fetch
@@ -172,8 +173,13 @@ class _View:
         state = self.by_uid.get(uid) if uid else None
         return state['id'] if state else None
 
+    @cached_property
+    def branch_warnings(self) -> dict[str, list[dict]]:
+        from .feature_trials import warnings
+        return warnings(self)
+
     def public(self, state: dict) -> dict:
-        shown = {key: value for key, value in state.items() if key not in ('uid', 'appended', '_landing_at')}
+        shown = {key: value for key, value in state.items() if key not in ('uid', 'appended', '_landing_at', '_trials')}
         shown['description'] = '\n\n'.join(part for part in [state['description'], *state['appended']] if part)
         shown['platform'] = state.get('platform')  # a projection stored by an earlier release has none (ADR 0438)
         shown['feature'] = self.id(state['feature'])
@@ -203,9 +209,14 @@ class _View:
             if isinstance(branches, dict) and branches:
                 shown['branches'] = {
                     project: {key: value for key, value in entry.items()
-                              if key in ('branch', 'base', 'mode', 'paused', 'landing')}
+                              if key in ('branch', 'base', 'mode', 'paused', 'landing', 'verification')}
                     for project, entry in branches.items() if isinstance(entry, dict) and entry
                 }
+        if feature or shown['feature']:
+            warnings = self.branch_warnings.get(state['uid'] if feature else state['feature'], ())
+            relevant = [row for row in warnings if feature or row['project'] == state['project']]
+            if relevant:
+                shown['branch_warnings'] = relevant
         shown['tasks'] = sorted(s['id'] for s in children)
         shown['blocking'] = sorted(self.blocked_by.get(state['uid'], []))
         live = [s for s in children if s['status'] != 'cancelled']
