@@ -133,6 +133,37 @@ class AudioTranscribeTests(unittest.TestCase):
         with patch.dict(os.environ, {'IMPRINT_CHAT_ANALYSIS_WORKERS': '7'}):
             self.assertEqual(audio.profile(), original)
 
+    def test_trial_removes_split_speaker_tags_from_both_recording_words_and_text(self):
+        path = self.root / 'meeting.wav'; wav(path)
+        parts = [' [', 'S1', ']', ' Bună', ' ziua!', ' [S2] Hello.']
+        words = [SimpleNamespace(word=part, start=i / 10, end=(i+1) / 10, probability=.95)
+                 for i, part in enumerate(parts)]
+        segment = SimpleNamespace(words=words, avg_logprob=-.2)
+        original = audio.profile()
+        with patch.dict(os.environ, {'IMPRINT_AUDIO_MODEL': 'whisper-turbo-ro-en'}), \
+                patch.object(audio, 'load_model') as load, patch.object(audio, 'report'):
+            load.return_value.transcribe.return_value = ([segment], SimpleNamespace(language='ro'))
+            result, meta = audio.transcribe(str(path), words=True)
+            self.assertNotEqual(meta['audio_profile'], original)
+        self.assertEqual(meta['transcription_model'], 'eek/whisper-turbo-ro-en')
+        self.assertFalse(load.return_value.transcribe.call_args.kwargs['condition_on_previous_text'])
+        self.assertEqual(result[0]['text'], 'Bună ziua! Hello.')
+        self.assertEqual(result[0]['start'], .3)
+        self.assertEqual([w[2] for w in result[0]['words']], [' Bună', ' ziua!', ' Hello.'])
+
+    def test_trial_uses_pinned_subfolder_and_refuses_missing_access(self):
+        import httpx
+        spec = audio.MODELS['whisper-turbo-ro-en']
+        self.assertEqual(len(spec.revision), 40)
+        self.assertEqual(sum(size for size, _ in spec.files.values()), 825317645)
+        with patch('httpx.stream') as network, patch.object(audio, 'report'):
+            response = httpx.Response(403, request=httpx.Request('GET', 'https://huggingface.co'))
+            network.return_value.__enter__.return_value = response
+            with self.assertRaisesRegex(ValueError, 'huggingface.token'):
+                audio.ensure_model(spec)
+        self.assertIn(f'/{spec.revision}/ctranslate2-int8/', network.call_args.args[1])
+        self.assertFalse(any(audio.model_root(spec).glob('*.part')))
+
     def test_partial_model_download_never_becomes_a_verified_asset(self):
         content = b'pinned model'
         spec = audio.ModelSpec('fixture/model', 'fixed-revision', {'model.bin': (len(content), hashlib.sha256(content).hexdigest())})

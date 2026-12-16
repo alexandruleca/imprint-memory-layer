@@ -262,7 +262,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "false: on a slow laptop where every minute of transcription counts and the calls are always one-to-one.",
     },
     "audio.model": {
-        "help": "The speech-to-text model. All handle many languages and run locally on the CPU. \"large-v3\" (the default, about a 2.9 GiB download) is the most accurate, with clearly fewer mistakes in Romanian, and takes about as long as the audio lasts, roughly twice as long as Turbo. \"large-v3-turbo\" (about 1.5 GiB) is about twice as fast and a little less accurate. \"small\" (about 464 MiB) is the fastest and lightest but makes the most mistakes. A change re-transcribes audio files the next time they are indexed; recordings keep their transcript until you choose Transcribe again.",
+        "help": "The local CPU model for audio files and recordings. Large v3 (default, 2.9 GiB) takes about as long as the audio lasts. Large v3 Turbo (1.5 GiB) is about twice as fast. Small (464 MiB) is the lightest. Eek Whisper Turbo (787 MiB) is a Romanian and English trial requiring access to eek/whisper-turbo-ro-en and a Hugging Face login or token. A change transcribes audio files again on the next index. Recordings keep their transcripts until you choose Transcribe again.",
         "example": "\"large-v3-turbo\": on a laptop where transcribing an hour-long meeting with the default model takes too long.",
     },
     "audio.language": {
@@ -282,8 +282,12 @@ HELP: dict[str, dict[str, str]] = {
         "help": "The folder for Istaryo Echo's live voice runtime, which voice setup unpacks or builds. Empty uses the voice folder in Istaryo's data directory. Setup needs a few gigabytes free there: about 2 GB with the prebuilt bundle, 4 GB when building. Set it to put the runtime on a larger disk or reuse one you already built.",
         "example": "\"/mnt/data/imprint-voice\": when your home drive is short on space.",
     },
+    "voice.stt_backend": {
+        "help": "How Echo hears microphone questions. LFM is the default. To try Eek Whisper Turbo for English and Romanian, first install the model with python -m imprint.dictation install from the Istaryo installation. This leaves Hey Echo detection and speech output unchanged. Choose LFM to switch back.",
+        "example": "whisper-turbo-ro-en for Romanian questions after installing the model.",
+    },
     "voice.tts_backend": {
-        "help": "Speech synthesis for Istaryo Echo’s Same local model as Chat route. Supertonic 3 runs on CPU and requires separate setup. LFM remains the speech recognizer and powers the Small voice model route.",
+        "help": "Speech synthesis for Istaryo Echo’s Same local model as Chat route. Supertonic 3 runs on CPU and requires separate setup. LFM powers the Small voice model route.",
         "example": "supertonic, after completing the optional Supertonic setup in the Echo voice guide.",
     },
     "voice.tts_language": {
