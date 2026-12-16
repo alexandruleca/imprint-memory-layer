@@ -38,6 +38,7 @@ Opened over `\\wsl.localhost` with Python's `sqlite3` on Windows:
 
 **Inside WSL.** `istaryo wsl setup --target opencode` writes the launcher, the server entry, the instructions file and the plugin into the profile's OpenCode folder.
 The plugin runs the launcher's `hook opencode-idle`.
+The launcher passes the profile's registered OpenCode data directory (probe's `OpenCodeData`, which follows that home's `XDG_DATA_HOME`) so the idle export opens the same store `istaryo learn` uses.
 
 **Reading the database.** A database on a Windows share is copied with its `-wal` file to a temporary folder and read there.
 It is taken again when the database file or its log's header changed meanwhile, which is what a checkpoint does, or when the log went away, which is what quitting OpenCode does.
