@@ -9,6 +9,7 @@ import {
 } from "@/lib/canvas-board";
 import { useNear } from "@/lib/use-near";
 import { cn } from "@/lib/utils";
+import { CanvasContext, useScreenPins, type CanvasTools } from "./canvas-pins";
 import { LinkedFrame, LinkArrows, Prototype, type Missing } from "./canvas-play";
 import { Pill } from "./stage";
 
@@ -16,6 +17,7 @@ import { Pill } from "./stage";
 export type CanvasPlace = { page: string; view: View | null; screen: string | null; alone: boolean; list: boolean };
 type Point = { x: number; y: number };
 type StageProps = {
+  tools: CanvasTools;
   artifact: string; version: ArtifactVersion; workspace?: string; sandbox: string; full: boolean; onPlaying: (active: boolean) => void; placeRef: RefObject<CanvasPlace | null>;
 };
 /** A screen that stops running has to be this much further away than one that starts, so the edge of the view does not flicker. */
@@ -126,7 +128,7 @@ function useView(board: Board, page: string, start: View | null, full: boolean, 
     return () => element.removeEventListener("wheel", wheel);
   }, [hand, pan]);
 
-  return { box, world, running, percent, fitPage, hand, pan, zoom, actual, show, at };
+  return { box, world, running, view, percent, fitPage, hand, pan, zoom, actual, show, at };
 }
 
 /** Mouse and touch: one pointer drags the board, two also zoom it, and one that does not move picks what is under it. */
@@ -241,9 +243,11 @@ function ScreenList({ board, page, picked, src, sandbox, onPage, onPick }: {
 
 /** One screen at its real size, scrolled when it is larger than the room. */
 function Alone({ screen, src, sandbox }: { screen: Screen; src: string; sandbox: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  useScreenPins(frame, screen.id);
   return (
     <div className="flex size-full overflow-auto">
-      <iframe key={screen.id} title={screen.title} sandbox={sandbox} referrerPolicy="no-referrer" src={src} width={screen.width} height={screen.height}
+      <iframe ref={frame} key={screen.id} title={screen.title} sandbox={sandbox} referrerPolicy="no-referrer" src={src + "?pin"} width={screen.width} height={screen.height}
         className="m-auto block max-w-none shrink-0 bg-white shadow-xl ring-1 ring-border" />
     </div>
   );
@@ -257,7 +261,7 @@ function placeOn(board: Board, last: CanvasPlace | null): CanvasPlace {
   return { page, view: last?.page === page ? last.view : null, screen: screen?.id ?? null, alone: !!screen && !!last?.alone, list: last?.list ?? true };
 }
 
-function Canvas({ board, start, version, sandbox, full, placeRef, onPlaying }: StageProps & { board: Board; start: CanvasPlace }) {
+function Canvas({ tools, board, start, version, sandbox, full, placeRef, onPlaying }: StageProps & { board: Board; start: CanvasPlace }) {
   const pages = pagesOf(board);
   const [at, setAt] = useState(start);
   const { page } = at;
@@ -286,7 +290,7 @@ function Canvas({ board, start, version, sandbox, full, placeRef, onPlaying }: S
   // Full screen leaves the room to the board; its list is one press away.
   const [listed, setListed] = useState(false);
   const list = full ? listed : at.list;
-  const { box, world, running, percent, fitPage, hand, pan, zoom, actual, show, at: under } = useView(board, page, start.view, full, keepView);
+  const { box, world, running, view, percent, fitPage, hand, pan, zoom, actual, show, at: under } = useView(board, page, start.view, full, keepView);
   const root = useRef<HTMLDivElement>(null);
   useKeptFocus(root);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -345,6 +349,48 @@ function Canvas({ board, start, version, sandbox, full, placeRef, onPlaying }: S
     if (next) pick(next);
   };
   const pointers = usePointers({ hand, at: under }, pick);
+  const active = useRef<string | null>(null);
+  const playing = useCallback((id: string) => { active.current = id; }, []);
+  const present = useRef(tools.present);
+  useLayoutEffect(() => { present.current = tools.present; });
+  const presenting = !!tools.present;
+  const firstOnPage = onPage[0].id;
+  useEffect(() => {
+    if (!presenting) return;
+    let last = "";
+    const report = () => {
+      const room = box.current, v = view.current;
+      if (!room || !v) return;
+      const screen = play ? active.current : alone ? alone.id : null;
+      const snapshot = { screen, page: firstOnPage, x: -v.x / v.k, y: -v.y / v.k,
+        width: room.clientWidth / v.k, height: room.clientHeight / v.k };
+      const key = JSON.stringify(snapshot);
+      if (key !== last) present.current?.(snapshot);
+      last = key;
+    };
+    report();
+    const timer = setInterval(report, 100);
+    return () => clearInterval(timer);
+  }, [presenting, firstOnPage, alone, play, box, view]);
+
+  const focused = useRef(tools.focus);
+  useLayoutEffect(() => {
+    if (!tools.focus || tools.focus === focused.current) return;
+    focused.current = tools.focus;
+    const { pin } = tools.focus;
+    // Show a pin named by the Comments panel even when its screen had stopped running.
+    const screen = pin.type === "element" && board.screens.find((s) => s.id === pin.screen);
+    const request = requestAnimationFrame(() => {
+      setPlay(null);
+      if (screen) setAt((now) => ({ ...now, page: screen.page, alone: true, screen: screen.id }));
+      if (pin.type === "board") {
+        setAt((now) => ({ ...now, page: pin.page, alone: false, screen: null }));
+        requestAnimationFrame(() => hand((v) => ({ k: v.k, x: (box.current?.clientWidth ?? 0) / 2 - pin.x * v.k,
+          y: (box.current?.clientHeight ?? 0) / 2 - pin.y * v.k })));
+      }
+    });
+    return () => cancelAnimationFrame(request);
+  }, [tools.focus, board, box, hand]);
 
   const onKeys = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -370,8 +416,9 @@ function Canvas({ board, start, version, sandbox, full, placeRef, onPlaying }: S
   };
 
   return (
+    <CanvasContext.Provider value={tools}>
     <div ref={root} className="@container relative size-full" onKeyDown={onKeys}>
-      {play && <Prototype board={board} first={play} view={version.view!} sandbox={sandbox} full={full} onExit={exitPlay} onCheck={check} />}
+      {play && <Prototype onScreen={playing} board={board} first={play} view={version.view!} sandbox={sandbox} full={full} onExit={exitPlay} onCheck={check} />}
       <div inert={!!play} className={cn("flex size-full flex-col @3xl:flex-row", play && "invisible")}>
         {list && <ScreenList board={board} page={page} picked={picked} src={src} sandbox={sandbox} onPage={turn} onPick={choose} />}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -399,6 +446,12 @@ function Canvas({ board, start, version, sandbox, full, placeRef, onPlaying }: S
             )}
             {alone && <Alone screen={alone} src={src(alone)} sandbox={sandbox} />}
             <div ref={box} hidden={!!alone} tabIndex={0} role="group" aria-label={`Board: ${page}`} aria-describedby={help}
+              onClick={(event) => {
+                const v = view.current;
+                if (!tools.commenting || !v || (event.target as Element).closest("button")) return;
+                const at = pointers.point(event);
+                tools.take({ type: "board", page, x: Math.round((at.x - v.x) / v.k), y: Math.round((at.y - v.y) / v.k) });
+              }}
               onPointerDown={pointers.onPointerDown} onPointerMove={pointers.onPointerMove} onPointerUp={pointers.onPointerUp} onPointerCancel={pointers.onPointerCancel}
               onDoubleClick={(event) => { const screen = under(pointers.point(event)); if (screen) open(screen); }}
               className="relative size-full cursor-grab touch-none overflow-hidden bg-[radial-gradient(circle,var(--border)_1px,transparent_1px)] bg-size-[24px_24px] outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:cursor-grabbing">
@@ -416,14 +469,13 @@ function Canvas({ board, start, version, sandbox, full, placeRef, onPlaying }: S
                         <p className="absolute bottom-full left-0 origin-bottom-left truncate pb-1.5 text-xs font-medium text-muted-foreground group-data-picked:text-sky-600 dark:group-data-picked:text-sky-400"
                           style={{ transform: "scale(calc(1 / var(--k)))", maxWidth: `calc(${s.width}px * var(--k))` }}>{s.title}</p>
                       )}
-                      <div inert className={cn("size-full overflow-hidden", runs ? "bg-white" : "bg-muted")}
+                      <div inert={!tools.commenting} className={cn("size-full overflow-hidden", runs ? "bg-white" : "bg-muted")}
                         style={{
                           borderRadius: "calc(8px / var(--k))",
                           boxShadow: "0 0 0 calc(1px / var(--k)) var(--border), 0 calc(6px / var(--k)) calc(22px / var(--k)) calc(-6px / var(--k)) rgb(0 0 0 / .25)",
                           outline: s === picked ? "calc(2.5px / var(--k)) solid #0284c7" : undefined, outlineOffset: "calc(4px / var(--k))",
                         }}>
-                        {runs && (s.links?.length ? <LinkedFrame screen={s} src={src(s)} sandbox={sandbox} onCheck={check} /> :
-                          <iframe title={s.title} tabIndex={-1} sandbox={sandbox} referrerPolicy="no-referrer" src={src(s)} className="block size-full" />)}
+                        {runs && <LinkedFrame screen={s} src={src(s)} sandbox={sandbox} onCheck={check} />}
                       </div>
                       {s === picked && (
                         <div className="absolute top-full left-1/2 z-10 origin-top" style={{ transform: "translateX(-50%) scale(calc(1 / var(--k))) translateY(12px)" }}
@@ -437,6 +489,11 @@ function Canvas({ board, start, version, sandbox, full, placeRef, onPlaying }: S
                     </div>
                   );
                 })}
+                {tools.pins.map(({ id, label, pin }) => pin.type === "board" && pin.page === page && (
+                  <button key={id} type="button" aria-label={`Open Comment ${label}`} className="absolute z-20 size-7 origin-top-left rounded-full bg-amber-700 text-sm text-white shadow"
+                    style={{ left: pin.x, top: pin.y, transform: "scale(calc(1 / var(--k))) translate(-50%, -50%)" }}
+                    onPointerDown={(e) => e.stopPropagation()} onClick={() => tools.open(id)}>{label}</button>
+                ))}
                 {board.notes.filter((n) => n.page === page).map((n) => (
                   <p key={n.id} data-note={n.id} style={{ left: n.x, top: n.y, width: NOTE_WIDTH, fontSize: "clamp(15px, calc(11px / var(--k)), 24px)" }}
                     className="absolute rounded-lg border border-amber-300/70 bg-amber-100 p-4 leading-snug break-words whitespace-pre-wrap text-amber-950 shadow-sm dark:border-amber-500/30 dark:bg-amber-950 dark:text-amber-100">
@@ -478,6 +535,7 @@ function Canvas({ board, start, version, sandbox, full, placeRef, onPlaying }: S
         </div>
       </div>
     </div>
+    </CanvasContext.Provider>
   );
 }
 

@@ -355,8 +355,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   const links = artifact.links ?? [];
   const live = links.filter((l) => standing(l, now) === "live");
   const newest = artifact.latest;
-  // A Demo replays a Presentation; it is not presented itself (ADR 0419). A Presentation records one page, and a canvas is many.
-  const presentsLinks = shown.kind !== "demo" && shown.kind !== "canvas";
+  // A Demo replays a Presentation (ADR 0419).
+  const presentsLinks = shown.kind !== "demo";
   const openVersion = (v: ArtifactVersion) => onOpenVersion(v.id === artifact.latest ? undefined : v.id);
 
   /** Presents a live link: its Version opens first when another is shown. */
@@ -505,7 +505,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
                 {content}
               </DeckStage>
             ) : shown.kind === "canvas" && shown.view ? (
-              <CanvasStage artifact={artifact.id} version={shown} workspace={workspace} sandbox={FRAME_SANDBOX} full={covered} placeRef={canvasPlace} onPlaying={setPlaying} />
+              <CanvasStage tools={parts.canvas} artifact={artifact.id} version={shown} workspace={workspace} sandbox={FRAME_SANDBOX} full={covered} placeRef={canvasPlace} onPlaying={setPlaying} />
             ) : content}
           </StageBox>
           {layout !== "phone" && sidePanel}

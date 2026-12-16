@@ -8,6 +8,7 @@ import { base, mockUi } from './ui-fixtures';
 // zoomed by mouse, trackpad, touch and keyboard; one screen alone at its real size; each screen an agent's page in a
 // sandboxed frame of its own, which runs only while it is near the view.
 
+const PIN = readFileSync(join(__dirname, '..', '..', 'artifacts', 'pin.js'), 'utf8');
 const BRIDGE = readFileSync(join(__dirname, '..', '..', 'artifacts', 'canvas.js'), 'utf8');
 const ORIGIN = 'http://127.0.0.1:8421/tok';
 const CSP = `default-src 'none'; script-src ${ORIGIN}/ 'unsafe-inline' 'unsafe-eval'; style-src ${ORIGIN}/ 'unsafe-inline'; connect-src ${ORIGIN}/; `
@@ -33,7 +34,7 @@ ${id === 'time' ? "document.querySelector('input').focus(); document.getElementB
 var n = 0; document.querySelector('button').onclick = function () { this.textContent = 'Count ' + (++n); };
 </script></body></html>`;
 
-async function open(page: Page, board: object = BOARD, versions: Record<string, object> = {}) {
+async function open(page: Page, board: object = BOARD, versions: Record<string, object> = {}, links: object[] = []) {
   const made = (id: string, number: number) => ({
     id, number, note: '', at: now - 3600, by: agent, task: null, kind: 'canvas', entry: 'board.json', parent: null, restored_from: null, kept: false,
     pruned: false, thumbnail: false, shared: 0, size: 200, concurrent: false, files: [{ path: 'board.json', size: 200, type: 'application/json' }],
@@ -44,7 +45,7 @@ async function open(page: Page, board: object = BOARD, versions: Record<string, 
   await page.route(/\/api\/artifacts\/A-canvs(\?.*)?$/, route => route.fulfill({ json: {
     id: 'A-canvs', title: 'Table booking', description: 'A flow.', kind: 'canvas', project: 'anvil', tags: [], pinned: false,
     created_at: now - 86400, updated_at: now - 60, number: all.length, latest: all[0].id, by: agent, created_by: agent, thumbnail: false,
-    link: 'http://127.0.0.1:8420/artifacts/?id=A-canvs', workspace: 'default', links: [], origin: { port: 8421, url: `${ORIGIN}/`, error: null }, versions: all,
+    link: 'http://127.0.0.1:8420/artifacts/?id=A-canvs', workspace: 'default', links, origin: { port: 8421, url: `${ORIGIN}/`, error: null }, versions: all,
   } }));
   await page.route(/\/api\/artifacts\/A-canvs\/comments(\?.*)?$/, route => route.fulfill({
     json: { artifact: 'A-canvs', version: 'c1', number: 1, open: 0, comments: [] } }));
@@ -52,7 +53,8 @@ async function open(page: Page, board: object = BOARD, versions: Record<string, 
     contentType: 'text/plain', body: JSON.stringify(boards[route.request().url().match(/versions\/(\w+)\//)![1]]) }));
   await page.route(`${ORIGIN}/**`, route => route.fulfill({
     contentType: 'text/html', headers: { 'content-security-policy': CSP }, body: html(route.request().url().match(/views\/(\w+)\.html/)![1])
-      .replace('</body>', (route.request().url().includes('?prototype') ? '<script>' + BRIDGE + '</script>' : '') + '</body>') }));
+      .replace('</body>', () => (route.request().url().includes('?prototype') ? '<script>' + BRIDGE + '</script>' : '')
+        + (new URL(route.request().url()).searchParams.has('pin') ? '<script data-kind="page">' + PIN + '</script>' : '') + '</body>') }));
   await page.goto('/artifacts/?id=A-canvs' + (all.length > 1 ? '&v=c1' : ''));
 }
 
@@ -439,4 +441,59 @@ test('only the active sandbox can follow one of its declared links', async ({ pa
   for (const file of ['../page.html', '//outside.invalid/page.html', 'https://outside.invalid/page.html']) {
     expect(readBoard(JSON.stringify({ screens: [{ ...BOARD.screens[0], file }] }))).toBeNull();
   }
+});
+
+test('Comment on the board or a screen element, binding it to the sending screen', async ({ page }) => {
+  await open(page);
+  const pins: unknown[] = [];
+  await page.route(/\/A-canvs\/comments(\?.*)?$/, route => {
+    if (route.request().method() === 'POST') pins.push(route.request().postDataJSON().pin);
+    return route.fulfill({ json: { artifact: 'A-canvs', version: 'c1', number: 1, open: 0, comments: [] } });
+  });
+  const button = page.getByRole('button', { name: 'Comment', exact: true });
+  const save = async (text: string) => {
+    const form = page.getByRole('form', { name: 'New Comment' });
+    await form.getByLabel('Your Comment').fill(text);
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toHaveCount(0);
+  };
+  await expect(live(page)).toHaveCount(3);
+  await button.click();
+  const screen = placed(page, 'home').locator('iframe').contentFrame();
+  await expect(screen.locator('[data-imprint-pins] .catch')).toHaveCount(1);
+  await screen.locator('h1').click({ force: true });
+  await save('Shorten');
+  expect(pins[0]).toMatchObject({ type: 'element', screen: 'home', path: 'h1:nth-of-type(1)' });
+  await button.click();
+  await boardOf(page).click({ position: { x: 8, y: 170 } });
+  await save('Add a step');
+  expect(pins[1]).toMatchObject({ type: 'board', page: 'Booking', x: expect.any(Number), y: expect.any(Number) });
+});
+
+test('Present sends board bounds and the opened screen without recording sandbox content', async ({ page }) => {
+  const events: { k: string; view?: { screen: string | null; x: number } }[] = [];
+  await page.route('**/api/config/share.presenter_name', route => route.fulfill({ json: { value: 'Alex' } }));
+  await page.route(/\/A-canvs\/links\/\w+\/present.*/, async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/events')) {
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      return route.fulfill({ contentType: 'text/event-stream', body: '' });
+    }
+    if (path.endsWith('/frames')) events.push(...route.request().postDataJSON().events);
+    return route.fulfill({ json: { presentation: '0011223344556677' } });
+  });
+  await open(page, BOARD, {}, [{ link: 'abcdefghijklmnopqrstuvwx', version: 'c1', number: 1, host: 'share.example.com',
+    expires_at: now + 3600, created_at: now - 60, created_by: { kind: 'user' }, views: 1, ended: null, live: true }]);
+  await page.getByRole('button', { name: 'Present', exact: true }).click();
+  const views = () => events.filter(e => e.k === 'canvas').map(e => e.view);
+  await expect.poll(views).toContainEqual(expect.objectContaining({ screen: null, page: 'home', width: expect.any(Number) }));
+  const before = views().at(-1)?.x;
+  await boardOf(page).press('ArrowRight');
+  await expect.poll(() => views().at(-1)?.x).not.toBe(before);
+  await list(page).getByRole('button', { name: 'Home' }).click();
+  await controls(page).getByRole('button', { name: 'Open screen' }).click();
+  await expect.poll(() => views().at(-1)?.screen).toBe('home');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  expect(events.some(e => e.k === 'rr')).toBe(false);
+  expect(JSON.stringify(events)).not.toContain(ORIGIN);
 });
