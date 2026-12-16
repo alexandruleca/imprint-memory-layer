@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/hunter/imprint/cmd"
-	"github.com/hunter/imprint/internal/hooks"
 )
 
 var version = "dev"
@@ -117,8 +116,6 @@ func main() {
 		cmd.Wipe(os.Args[2:])
 	case "update":
 		cmd.Update(os.Args[2:], version)
-	case hooks.NoticeHookCommand: // a client's hook, not a person's command
-		cmd.NoticeHook(os.Args[2:], os.Stdin, os.Stdout)
 	case "version", "--version":
 		// The line names the command run: an older release's update reads
 		// "imprint <tag>" from bin/imprint once it has installed a new one.

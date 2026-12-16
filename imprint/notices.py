@@ -173,6 +173,28 @@ def stamp(conversation: str) -> tuple[int, str] | None:
         return None
 
 
+def leave_stamp(conversation: str, event: str) -> None:
+    """What a hook's script leaves, for a hook that is a call of this server."""
+    folder().mkdir(parents=True, exist_ok=True)
+    (folder() / f'{conversation}.hook').write_text(f'{event} {time.time_ns()}', encoding='utf-8')
+
+
+def take(found: Files, event: str) -> str:
+    """Take the prepared notice for a hook's ``event``, as the script does:
+    which hook tells it first, so the server never finds it gone without."""
+    if not found.notice.exists():
+        return ''
+    taken = found.notice.with_name(f'{found.notice.name}.{os.getpid()}.taken')
+    try:
+        found.by.write_text(event, encoding='utf-8')
+        os.replace(found.notice, taken)
+        text = json.loads(taken.read_text(encoding='utf-8'))
+        taken.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        return ''
+    return text if isinstance(text, str) else ''
+
+
 def poke(board_sessions) -> None:
     """Have each session's server refresh its notice within seconds: touch
     ``<conversation>.poke`` for each client conversation among them."""

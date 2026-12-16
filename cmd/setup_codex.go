@@ -76,8 +76,7 @@ func SetupCodex(backend func() backendPaths) {
 	// each tool call and on each prompt (ADR 0275). The Read|Grep gate and
 	// the search sentinel are Claude Code's; Codex relies on the AGENTS.md rule.
 	hooksPath := platform.CodexHooksPath()
-	command, _ := os.Executable()
-	hp := hooks.Paths{ProjectDir: bp.ProjectDir, VenvPython: bp.VenvPython, DataDir: bp.DataDir, Command: canonicalBinary(command)}
+	hp := hooks.Paths{ProjectDir: bp.ProjectDir, VenvPython: bp.VenvPython, DataDir: bp.DataDir}
 	writeCodexHooks(hooksPath, hp)
 
 	output.Header("═══ Istaryo → Codex setup complete ═══")
@@ -100,11 +99,12 @@ func SetupCodex(backend func() backendPaths) {
 // Stop, and the notice hooks after each tool call and on each prompt (ADRs
 // 0275, 0464). Codex sends the session id its hooks receive
 // in each MCP call's _meta, so the session's Imprint server names its notice
-// file after it.
+// file after it. A hook without a command is a call of that server
+// (hooks.CodexNoticesCall).
 func codexHooks(hp hooks.Paths) []hookSpec {
 	return []hookSpec{
-		{"SessionStart", "startup|resume", hooks.SessionStartCommand(hp), 10, false},
-		{"Stop", "", hooks.StopCommand(hp), 120, true},
+		{"SessionStart", "startup|resume", hooks.CodexSessionStartCommand(hp), 10, false},
+		{"Stop", "", hooks.CodexStopCommand(hp), 120, true},
 		{"PostToolUse", "", hooks.CodexNoticesCommand(hp, "PostToolUse"), 5, false},
 		{"UserPromptSubmit", "", hooks.CodexNoticesCommand(hp, "UserPromptSubmit"), 5, false},
 	}
@@ -112,7 +112,13 @@ func codexHooks(hp hooks.Paths) []hookSpec {
 
 func writeCodexHooks(hooksPath string, hp hooks.Paths) {
 	for _, h := range codexHooks(hp) {
-		if err := jsonutil.SetOwnedHookWithMatcher(hooksPath, h.event, h.matcher, h.command, h.timeout, h.async); err != nil {
+		var err error
+		if h.command == "" {
+			err = jsonutil.SetOwnedHook(hooksPath, h.event, h.matcher, hooks.CodexNoticesCall(h.event), h.timeout)
+		} else {
+			err = jsonutil.SetOwnedHookWithMatcher(hooksPath, h.event, h.matcher, h.command, h.timeout, h.async)
+		}
+		if err != nil {
 			output.Fail("Could not set " + h.event + " hook: " + err.Error())
 		} else {
 			label := h.event

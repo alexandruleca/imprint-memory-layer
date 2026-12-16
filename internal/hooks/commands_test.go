@@ -238,14 +238,13 @@ func TestPromptNoticesCommandPrintsOnce(t *testing.T) {
 
 // Codex's notice hooks run the script in sh from the user's login shell, and
 // print the notice its server named after the session id Codex puts first in
-// the hook's input (ADR 0275). Native Windows uses cmd.exe, where Istaryo's
-// own command stands in for the script (ADR 0464).
+// the hook's input (ADR 0275). Native Windows uses PowerShell, too slow to
+// start after every tool call: a call of the server stands in (ADR 0464).
 func TestCodexNoticesCommandPrintsOnce(t *testing.T) {
-	bp := Paths{ProjectDir: "/unused", VenvPython: "unused", DataDir: `C:\user's data`, Command: `C:\Istaryo app\bin\imprint.exe`}
+	bp := Paths{ProjectDir: "/unused", VenvPython: "unused", DataDir: `C:\user's data`}
 	if runtime.GOOS == "windows" {
-		want := `"C:\Istaryo app\bin\imprint.exe" notice-hook "C:\user's data" PostToolUse`
-		if got := CodexNoticesCommand(bp, "PostToolUse"); got != want {
-			t.Fatalf("Codex's notice hook on Windows: %s", got)
+		if got := CodexNoticesCommand(bp, "PostToolUse"); got != "" {
+			t.Fatalf("Codex would start PowerShell after every tool call: %s", got)
 		}
 		return
 	}

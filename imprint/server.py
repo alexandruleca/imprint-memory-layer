@@ -263,6 +263,28 @@ def _request_meta(context) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
+class _HookCall(Middleware):
+    """Answer a client's hook that calls this server: Codex's on Windows,
+    where a command hook starts PowerShell after every tool call (ADR 0464).
+    It comes before everything else here, since it is no call of the
+    agent's: it is neither counted, logged nor told anything but this."""
+
+    async def on_call_tool(self, context, call_next):
+        arguments = context.message.arguments or {}
+        if context.message.name != 'tasks' or arguments.get('action') != 'hook':
+            return await call_next(context)
+        from . import tasks_tool
+        try:
+            text = tasks_tool.hook_reply(arguments.get('event'), arguments.get('session'),
+                                         _calling_client(context.fastmcp_context))
+        except Exception:  # A hook must never cost the agent its call.
+            text = ''
+        return ToolResult(content=[TextContent(type='text', text=text or '{}')])
+
+
+mcp.add_middleware(_HookCall())
+
+
 class _SessionNotice(Middleware):
     """Prefix the session's workspace question to its first tool result."""
 

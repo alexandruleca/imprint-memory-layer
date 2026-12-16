@@ -11,7 +11,6 @@ type Paths struct {
 	ProjectDir string
 	VenvPython string
 	DataDir    string
-	Command    string // Istaryo's own binary; only Codex's hooks on Windows run it
 }
 
 func quote(value string) string {
@@ -105,19 +104,29 @@ func sourcedNotices(bp Paths, event string) string {
 		quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
 }
 
+// Codex runs a hook in the user's login shell ($SHELL -lc) and, on native
+// Windows, as powershell -NoProfile -Command, where a quoted path needs the
+// call operator (ADR 0464).
+func CodexSessionStartCommand(bp Paths) string { return powershellCommand(bp, "session-start") }
+func CodexStopCommand(bp Paths) string         { return powershellCommand(bp, "stop") }
+
 // CodexNoticesCommand prints the same notice to a Codex session, for event
-// (PostToolUse or UserPromptSubmit), as the WSL bridge does (ADR 0275).
-// Codex runs a hook in the user's login shell ($SHELL -lc), which need not
-// be a POSIX shell, so the script runs in sh rather than being sourced. On
-// native Windows Codex runs hooks in cmd.exe, which has no sh: there
-// Istaryo's own command does what the script does (ADR 0464).
+// (PostToolUse or UserPromptSubmit), as the WSL bridge does (ADR 0275). The
+// login shell need not be a POSIX shell, so the script runs in sh rather than
+// being sourced. On native Windows it is empty: PowerShell alone takes half a
+// second to start, after every tool call, so there CodexNoticesCall stands in
+// for it (ADR 0464).
 func CodexNoticesCommand(bp Paths, event string) string {
 	if runtime.GOOS == "windows" {
-		return quote(bp.Command) + " " + NoticeHookCommand + " " + quote(bp.DataDir) + " " + event
+		return ""
 	}
 	return "sh " + quote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + " " + quote(bp.DataDir) + " " + event
 }
 
-// NoticeHookCommand is the istaryo subcommand that stands in for
-// prompt_notices.sh where a client has no shell to run it in.
-const NoticeHookCommand = "notice-hook"
+// CodexNoticesCall is the hook that asks the session's own Istaryo server for
+// the notice, which starts nothing. The server answers it before its tools
+// do, so no agent is shown the action (imprint/server.py, _HookCall).
+func CodexNoticesCall(event string) map[string]any {
+	return map[string]any{"type": "mcp_tool", "server": "imprint", "tool": "tasks",
+		"input": map[string]any{"action": "hook", "event": event, "session": "${session_id}"}}
+}

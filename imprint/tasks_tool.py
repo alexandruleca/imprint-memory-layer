@@ -309,11 +309,12 @@ def notices(workspace: str | None = None, client: str | None = None) -> str:
 # ── The clients' notice hooks (ADRs 0212, 0240, 0275, 0464) ──────
 #
 # After each tool call, and on each prompt where the client takes it, a shell
-# script (prompt_notices.sh), OpenCode's plugin or, for Codex on Windows,
-# `istaryo notice-hook` prints `<conversation>.notice` from
-# data/prompt-notices as the hook's reply, without starting Python. This
-# server keeps the file current on each renewal, when poked and after each
-# call whose reply leaves the telling to the hook (imprint/notices.py).
+# script (prompt_notices.sh) or OpenCode's plugin prints
+# `<conversation>.notice` from data/prompt-notices as the hook's reply,
+# without starting Python; the hook of Codex on Windows asks this server for
+# it (hook_reply). This server keeps the file current on each renewal, when
+# poked and after each call whose reply leaves the telling to the hook
+# (imprint/notices.py).
 
 POKE_SECONDS = 2.0
 # Each conversation's poke file's mtime at its last refresh, compared as file
@@ -351,6 +352,25 @@ def refresh_prompt_notices(workspace: str | None = None, client: str | None = No
     keys, text = registry.gather(me, workspace)
     if keys:
         registry.write(found, keys, text)
+
+
+def hook_reply(event: object, conversation: object, client: str | None = None) -> str:
+    """Answer a client's hook that calls this server instead of a script:
+    what waits for the session, once, as the hook's JSON; '' when nothing
+    does. It opens no database unless something arrived."""
+    from . import notices as registry
+    if event not in registry.EVENTS or not isinstance(conversation, str):
+        return ''
+    if client_session.introduce(conversation):
+        _learned(client, first=True)
+    found = registry.files(session())
+    if found is None:
+        return ''
+    registry.leave_stamp(session().partition(':')[2], event)
+    if poked():
+        refresh_prompt_notices(client=client)
+    text = registry.take(found, event)
+    return json.dumps({'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}) if text else ''
 
 
 def _poke_time(found) -> int | None:

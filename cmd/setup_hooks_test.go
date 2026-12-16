@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/hunter/imprint/internal/hooks"
-	"github.com/hunter/imprint/internal/jsonutil"
 )
 
 // Claude Code gets the prompt hook where a shell runs it: everywhere but a
@@ -66,9 +65,9 @@ func TestSetupHooksOwnsThePromptHookAcrossRelocationAndWithdrawal(t *testing.T) 
 }
 
 // Codex gets the notice hooks, after each tool call and on each prompt, on
-// every platform: Windows through Istaryo's own command (ADRs 0275, 0464).
+// every platform: on Windows as calls of Istaryo's server (ADRs 0275, 0464).
 func TestCodexHooksIncludeNotices(t *testing.T) {
-	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data", Command: "/opt/imprint/bin/imprint"}
+	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data"}
 	found := map[string]hookSpec{}
 	for _, spec := range codexHooks(hp) {
 		found[spec.event] = spec
@@ -77,8 +76,9 @@ func TestCodexHooksIncludeNotices(t *testing.T) {
 		t.Fatalf("lifecycle hooks: %+v", found)
 	}
 	tool, prompt := found["PostToolUse"], found["UserPromptSubmit"]
-	if !jsonutil.IsImprintCommand(tool.command) || !jsonutil.IsImprintCommand(prompt.command) {
-		t.Fatalf("setup would not know its own notice hooks again: %+v", found)
+	if windows := runtime.GOOS == "windows"; windows != (tool.command == "") || windows != (prompt.command == "") ||
+		windows != strings.HasPrefix(found["SessionStart"].command, "& '") || windows != strings.HasPrefix(found["Stop"].command, "& '") {
+		t.Fatalf("hooks PowerShell cannot run, or would be started for: %+v", found)
 	}
 	if tool.command != hooks.CodexNoticesCommand(hp, "PostToolUse") || tool.matcher != "" || tool.async || tool.timeout != 5 ||
 		prompt.command != hooks.CodexNoticesCommand(hp, "UserPromptSubmit") || prompt.async || prompt.timeout != 5 {
@@ -102,12 +102,11 @@ func TestWriteCodexHooksOwnsTheNoticeHooksAcrossRelocation(t *testing.T) {
 	if !strings.Contains(content, "my-own-hook") || strings.Contains(content, "/old place") || strings.Contains(content, "/gone/") {
 		t.Fatalf("hooks: %s", content)
 	}
-	marker, after := "prompt_notices.sh", "'"
+	notices := []string{"' PostToolUse\"", "' UserPromptSubmit\""}
 	if runtime.GOOS == "windows" {
-		marker, after = " notice-hook ", `\"` // the script an earlier release left gives way to the command
+		notices = []string{`"event": "PostToolUse"`, `"event": "UserPromptSubmit"`}
 	}
-	if strings.Count(content, marker) != 2 || strings.Count(content, "\"PostToolUse\":") != 1 || !strings.Contains(content, after+" PostToolUse") ||
-		!strings.Contains(content, after+" UserPromptSubmit") {
+	if strings.Count(content, "\"PostToolUse\":") != 1 || strings.Count(content, notices[0]) != 1 || strings.Count(content, notices[1]) != 1 {
 		t.Fatalf("notice hooks: %s", content)
 	}
 }

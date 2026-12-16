@@ -273,6 +273,61 @@ class WhoTellsTests(Served):
         self.assertNotIn('For the first', self.waiting(TWO))
 
 
+class ServerHookTests(Served):
+    """Codex on Windows: the hook is a call of this server (ADR 0464)."""
+
+    def hook(self, conversation=ONE, event='PostToolUse'):
+        from imprint import server
+        result = asyncio.run(server.mcp.call_tool('tasks', {'action': 'hook', 'event': event, 'session': conversation}))
+        return json.loads(result.content[0].text)
+
+    def codex(self):
+        return self.call('codex-mcp-client', {'sessionId': ONE})
+
+    def test_it_tells_what_waits_once_in_the_form_codex_takes(self):
+        task = self.holding(ONE)
+        self.codex()
+        self.assertEqual(self.hook(), {})
+        for event in ('PostToolUse', 'UserPromptSubmit'):
+            tasks.comment(task, f'Heard by {event}', actor=tasks.USER, workspace='default')
+            answer = self.hook(event=event)['hookSpecificOutput']
+            self.assertEqual(answer['hookEventName'], event)
+            self.assertIn(f'Heard by {event}', answer['additionalContext'])
+            self.assertEqual(self.hook(event=event), {})
+        self.assertEqual(self.codex(), 'the answer')
+
+    def test_replies_then_leave_the_telling_to_it(self):
+        task = self.holding(ONE)
+        self.assertEqual(self.hook(event='UserPromptSubmit'), {})  # before the agent's first call
+        tasks.comment(task, 'Use the new rules', actor=tasks.USER, workspace='default')
+        self.assertEqual(self.codex(), 'the answer')
+        self.assertIn('Use the new rules', self.hook()['hookSpecificOutput']['additionalContext'])
+
+    def test_it_is_no_call_of_the_agents(self):
+        from imprint import server
+        with patch.dict(server._session, {'notice': 'Which workspace?'}), \
+                patch.object(tasks_tool, 'touch') as touched:
+            self.assertEqual(self.hook(), {})
+            self.assertEqual(server._session['notice'], 'Which workspace?')
+        touched.assert_not_called()
+
+    def test_it_opens_no_database_while_nothing_arrived(self):
+        self.holding(ONE)
+        self.codex()
+        self.hook()
+        with patch.object(tasks_tool, 'refresh_prompt_notices') as looked:
+            before = notices.stamp(ONE)
+            self.assertEqual(self.hook(), {})
+            self.assertNotEqual(notices.stamp(ONE), before)
+        looked.assert_not_called()
+
+    def test_what_names_no_conversation_or_event_gets_nothing(self):
+        for conversation, event in (('../../etc', 'PostToolUse'), (None, 'PostToolUse'), (ONE, 'Stop'), (ONE, None)):
+            with self.subTest(conversation=conversation, event=event):
+                self.assertEqual(self.hook(conversation, event), {})
+        self.assertEqual(list(self.folder.glob('*.hook')), [])
+
+
 @unittest.skipIf(os.name == 'nt', 'Cursor and Grok run this script on Linux, in WSL and on macOS')
 class ScriptTests(Served):
     """prompt_notices.sh with what each client gives it."""

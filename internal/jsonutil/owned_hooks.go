@@ -6,10 +6,10 @@ import (
 )
 
 // IsImprintCommand reports whether a hook command is one Imprint wrote, in
-// today's forms (hook_entry.py, the WSL launcher, prompt_notices.sh and what
-// stands in for it) or a historical one.
+// today's forms (hook_entry.py, the WSL launcher, prompt_notices.sh) or a
+// historical one.
 func IsImprintCommand(command string) bool {
-	for _, marker := range []string{"imprint/hook_entry.py", `imprint\hook_entry.py`, "imprint-wsl' hook ", "prompt_notices.sh", "imprint-prompt", " notice-hook ", "imprint.cli_", "Imprint MCP available", "Imprint MCP gate:", "COMPACTION IMMINENT", "Imprint MCP: compaction"} {
+	for _, marker := range []string{"imprint/hook_entry.py", `imprint\hook_entry.py`, "imprint-wsl' hook ", "prompt_notices.sh", "imprint-prompt", "imprint.cli_", "Imprint MCP available", "Imprint MCP gate:", "COMPACTION IMMINENT", "Imprint MCP: compaction"} {
 		if strings.Contains(command, marker) {
 			return true
 		}
@@ -17,8 +17,27 @@ func IsImprintCommand(command string) bool {
 	return false
 }
 
+// IsImprintHook reports whether a hook handler is Imprint's: one of its
+// commands, or a call of its own server (Codex on Windows, ADR 0464).
+func IsImprintHook(handler map[string]any) bool {
+	command, _ := handler["command"].(string)
+	input, _ := handler["input"].(map[string]any)
+	return IsImprintCommand(command) ||
+		handler["type"] == "mcp_tool" && handler["server"] == "imprint" && input["action"] == "hook"
+}
+
 // SetOwnedHookWithMatcher retains unrelated handlers even on the same matcher.
 func SetOwnedHookWithMatcher(path, event, matcher, command string, timeout int, asynchronous bool) error {
+	hook := map[string]any{"type": "command", "command": command}
+	if asynchronous {
+		hook["async"] = true
+	}
+	return SetOwnedHook(path, event, matcher, hook, timeout)
+}
+
+// SetOwnedHook puts Imprint's handler for one event and matcher in place of
+// the one it wrote before.
+func SetOwnedHook(path, event, matcher string, hook map[string]any, timeout int) error {
 	data, err := ReadJSON(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -32,13 +51,10 @@ func SetOwnedHookWithMatcher(path, event, matcher, command string, timeout int, 
 		data["hooks"] = hooks
 	}
 	groups, _ := hooks[event].([]any)
-	hook := map[string]any{"type": "command", "command": command}
 	if timeout > 0 {
 		hook["timeout"] = timeout
 	}
-	if asynchronous {
-		hook["async"] = true
-	}
+	command, _ := hook["command"].(string)
 	inserted := false
 	for _, value := range groups {
 		group, ok := value.(map[string]any)
@@ -50,7 +66,7 @@ func SetOwnedHookWithMatcher(path, event, matcher, command string, timeout int, 
 		for _, value := range previous {
 			current, ok := value.(map[string]any)
 			cmd, _ := current["command"].(string)
-			if !ok || !IsImprintCommand(cmd) && cmd != command {
+			if !ok || !IsImprintHook(current) && (cmd == "" || cmd != command) {
 				keep = append(keep, value)
 			}
 		}

@@ -21,7 +21,9 @@ A call that names no conversation belongs to the last one named, and before
 any was named to this server's process.
 
 A hook that tells notices leaves a stamp each time it runs. A reply carries
-what waits only while no stamp says that the hook after the call will.
+what waits only while no stamp says that the hook after the call will. Codex
+on Windows would start PowerShell for a command hook, so there its hook is a
+call of this server, which leaves the stamp itself (``tasks_tool.hook_reply``).
 """
 
 from __future__ import annotations
@@ -105,6 +107,16 @@ def begin(client: str | None, meta: dict | None, tool: str = '') -> bool:
     if found is None or found == _state['last']:
         return False
     _state['last'] = found
+    return True
+
+
+def introduce(name: str) -> bool:
+    """A client's hook called this server itself and named its conversation,
+    maybe before the agent's first call could. Returns whether it is news."""
+    if fixed() or _state['last'] is not None or not _usable(name):
+        return False
+    _state['last'] = name
+    _served[name] = time.time()
     return True
 
 
