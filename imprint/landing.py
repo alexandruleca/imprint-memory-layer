@@ -628,6 +628,17 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         memo['tips'][tip_key] = tip
     where['tip'] = tip if guards.is_oid(tip) else None
 
+    # A manual merge into dev is already integrated, even before release.
+    # This proves nothing about a Blocker needed on main (ADR 0303).
+    dev = guards.integration_tip(listing, into, remote, branch) if not recorded else None
+    if dev and dev != tip and commit and (branch == 'dev' or state.get('landing_commit')):
+        if _one_question.get() and memo.get(BLOCKER_COMMITS, {}).get(commit):
+            raise guards.Deferred(f'{state["id"]}: check the integration branch in the background')
+        if guards.recorded_landing(path, state, commit, dev) or (
+                branch == 'dev' and guards.in_history(path, commit, dev, memo=memo)):
+            where.update(target=_target(path, 'dev'), tip=dev, as_guard=False, into_project=False)
+            return _answer(landed=True, since=since)
+
     # A Blocker the read also checks: its check asks git about the commit, at the
     # base commits it compares with. Landing asks at one of them or not at all,
     # and its answer then waits for the background (ADR 0303).

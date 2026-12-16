@@ -86,6 +86,7 @@ def _observe(
         tip = commit
 
     base = guards.recorded_base(state['id'], workspace)
+    recorded = base
     start = None
     if not base and state.get('feature') and outcome.get('pushed') and tasks.feature_branches.enabled():
         from .branch_guide import manual_start
@@ -106,8 +107,13 @@ def _observe(
             return
         base_tip = git.run(path, 'rev-parse', '--verify', '--end-of-options', f'{base}^{{commit}}')
 
+    integrated = [f'^{base_tip}']
+    if not recorded and not start:
+        dev = guards.integration_tip(listing, base, git.listed_remote(listing, base), branch)
+        if dev and dev != base_tip:
+            integrated.append(f'^{dev}')
     exclusive = git.run(
-        path, 'rev-list', '--reverse', f'--max-count={_MAX_STACK_COMMITS}', tip, f'^{base_tip}',
+        path, 'rev-list', '--reverse', f'--max-count={_MAX_STACK_COMMITS}', tip, *integrated,
     ).splitlines()
     if not exclusive:
         outcome['stacked_on'] = []

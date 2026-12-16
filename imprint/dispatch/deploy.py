@@ -634,7 +634,8 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
     handoff = tasks.handoff(task, workspace=workspace)
     branch, commit = handoff.get('branch'), handoff.get('commit')
     try:
-        base = guards.recorded_base(task, workspace) or guards.project_base(folder, workspace)
+        recorded = guards.recorded_base(task, workspace)
+        base = recorded or guards.project_base(folder, workspace)
     except ValueError:
         base = None  # only a Task branch checked out there (ADR 0268)
     if not commit or not base:
@@ -686,6 +687,15 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         # device may not push to the base: it is not a merge (ADR 0286).
         found = guards.landing(path, state, work, target, branch=branch, remote_url=remote_url or None,
                                made=guards.made_from(task, workspace))
+        if (not found and not recorded and into == 'main' and branch == 'dev' and work.startswith(commit)
+                and state.get('via') != 'pr' and not state.get('approved_pr')):
+            dev = guards.integration_tip(git.branches(path), into, remote, branch)
+            if dev and guards.in_history(path, work, dev):
+                # Before recording a manual landing, confirm the remote
+                # still has it. Only an already-in result can name dev.
+                fresh = git.fetch_branch(path, remote, 'dev') or git.remote_tip(path, remote, 'dev')
+                if fresh and guards.in_history(path, work, fresh):
+                    into, target, found = 'dev', fresh, ('ancestor', work)
         default = git.default_branch(path, remote, refresh=True) if not found else None
         can_push = _allowed(into, default, never_default=pr_only)
         approved = None if shared else state.get('approved_pr')
