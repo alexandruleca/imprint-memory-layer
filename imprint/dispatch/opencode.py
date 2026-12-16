@@ -10,15 +10,18 @@ Their own database is never in its reach. It holds approvals, the addresses
 of remote settings and paired machines, which the person's OpenCode acts on
 later, outside any sandbox.
 
-Every command that reads the person's settings starts in ``/``: a project's
-``.opencode`` folder holds plugins, and they run in whatever reads it.
+A command that reads the person's settings outside the sandbox starts in
+``/``: a project's ``.opencode`` folder holds plugins, and they run in
+whatever reads it. What the project adds is read inside.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import posixpath
+import re
 import shlex
 import subprocess
 import time
@@ -39,21 +42,30 @@ HELD = frozenset({'*', 'shell', 'edit', 'read', 'glob', 'grep', 'external_direct
                   'webfetch', 'websearch'})
 RENEWED_WITHIN = 300       # seconds before the end in which OpenCode renews a sign-in
 TIMEOUT = 60
-# Rules after the person's own; the last one that matches counts. The sandbox decides which folders can be written.
-# Nobody can answer a question, a published artifact leaves the device, and pictures and videos cost money.
-RULES = [{'action': 'external_directory', 'resource': '*', 'effect': 'allow'},
-         *({'action': action, 'resource': '*', 'effect': 'deny'}
-           for action in ('question', 'artifact_publish', 'image_generate', 'video_generate'))]
-# ``sh -c COPY sh <the run's folders> <the person's settings> <their cache>``. The service's file holds the password
-# that has commands run outside.
+EVERYTHING = re.compile(r'\*+( \*)?')   # as OpenCode's isUniversalPattern
+# The last rule that matches counts, so these come after all others. Nobody can answer a question or give a secret, a
+# published artifact leaves the device, and pictures and videos cost money.
+REFUSED = [{'action': action, 'resource': '*', 'effect': 'deny'}
+           for action in ('question', 'request_secret', 'artifact_publish', 'generate_image', 'generate_video')]
+# Agents that a session never works as: it is started as ``build``, and others are asked as subagents.
+SESSION_AGENT = 'build'
+# ``sh -c COPY sh <the run's folders> <the person's settings> <their cache>``. A link that leads nowhere is left out.
+# The services' files (service.json, and service-<name>.json of other channels) hold the password that has commands run
+# outside.
 COPY = ('umask 077; for kind in config data state cache; do mkdir -p -- "$1/$kind/opencode" || exit; done; '
-        '[ ! -d "$2" ] || cp -RL -- "$2/." "$1/config/opencode/" || exit; rm -f -- "$1/config/opencode/"service.json*; '
+        '[ ! -d "$2" ] || cp -RL -- "$2/." "$1/config/opencode/" || [ -n "$(find -L "$2" -type l | head -n 1)" ] || exit; '
+        'rm -f -- "$1/config/opencode/"service*.json*; '
         '[ ! -d "$3/bin" ] || cp -R -- "$3/bin" "$1/cache/opencode/"')
 # A folder for trying the sandbox, beside the runs' own temp folders; prints the home folder and the new one. It gets a
 # copy of the sign-in, so one that a crash left goes first.
 SCRATCH = ('umask 077; mkdir -p -- "$HOME/.imprint/tmp" && '
-           'find "$HOME/.imprint/tmp" -maxdepth 1 -name "check-*" -mmin +60 -exec rm -rf -- {} + ; made=$(mktemp -d -- "$HOME/.imprint/tmp/check-XXXXXX") && '
+           'find "$HOME/.imprint/tmp" -maxdepth 1 -name "check-*" -mmin +15 -exec rm -rf -- {} + ; made=$(mktemp -d -- "$HOME/.imprint/tmp/check-XXXXXX") && '
            'mkdir -- "$made/work" "$made/tmp" && printf "%s\\n" "@scratch" "$HOME" "$made"')
+# ``sh -c STORE sh <file>``, with what goes into it on standard input.
+STORE = 'umask 077; cat >"$1"'
+# ``sh -c START sh <the run's settings> <OpenCode> <words>...``: rules for every agent can outgrow a command line.
+START = 'OPENCODE_CONFIG_CONTENT=$(cat -- "$1") && export OPENCODE_CONFIG_CONTENT && shift && exec "$@"'
+LONGEST = 120_000          # Linux starts no program with a variable of 131,072 bytes
 
 
 class Unready(RuntimeError):
@@ -65,11 +77,9 @@ class Person:
     """What a run takes from the person's own OpenCode."""
     binary: str
     home: str
-    model: str = ''                                      # "provider/model", with "#variant" when they chose one
-    rules: list[dict] = field(default_factory=list)      # permission rules for every agent, in order
-    agents: dict[str, list[dict]] = field(default_factory=dict)
-    server: str = ''                                     # the shell command of Istaryo's server for this client
-    others: tuple[str, ...] = ()                         # the names of their other MCP servers
+    model: str = ''                  # "provider/model", with "#variant" when they chose one
+    server: str = ''                 # the shell command of Istaryo's server for this client
+    others: tuple[str, ...] = ()     # the names of their other MCP servers
     folders: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -77,18 +87,22 @@ class Person:
         return self.model.partition('/')[0]
 
 
-def _run(where: str | None, argv: list[str], given: str = '') -> str:
+def _run(where: str | None, argv: list[str], given: str = '', limit: int = TIMEOUT) -> str:
     """The standard output of ``argv`` where OpenCode runs; Unready when it
-    fails. ``given`` goes to its standard input, and may hold a sign-in."""
+    fails. ``given`` goes to its standard input, and may hold a sign-in.
+    ``timeout`` ends all that ``argv`` started, also inside a distribution."""
+    argv = ['timeout', '-k', '5', str(limit), *argv]
     if where:
         from . import wsl
-        code, out, err = wsl.call(where, argv, timeout=TIMEOUT, given=given.encode())
+        code, out, err = wsl.call(where, argv, timeout=limit + 30, given=given.encode())
     else:
         try:
-            done = subprocess.run(argv, input=given.encode(), capture_output=True, timeout=TIMEOUT, check=False)
+            done = subprocess.run(argv, input=given.encode(), capture_output=True, timeout=limit + 30, check=False)
         except (OSError, subprocess.SubprocessError) as error:
-            raise Unready(f'{argv[0]} did not run: {type(error).__name__}') from None
+            raise Unready(f'it did not run: {type(error).__name__}') from None
         code, out, err = done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace')
+    if code in (124, 137):
+        raise Unready(f'it did not answer within {limit} seconds')
     if code:
         raise Unready(' '.join(err.split())[:300] or f'it ended with exit code {code}')
     return out
@@ -121,44 +135,58 @@ def read(binary: str, where: str | None = None) -> Person:
         raise Unready(f'its settings could not be read: {error}') from None
     except (ValueError, KeyError, TypeError, AttributeError):
         raise Unready('its settings could not be read: this version prints them in another form') from None
-    model, rules, agents, servers = '', [], {}, {}
+    model, servers = '', {}
     for info in documents:
         chosen = info.get('model') or {}
         if chosen.get('model'):
             model = f"{chosen['providerID']}/{chosen['model']}" + (f"#{chosen['variant']}" if chosen.get('variant') else '')
-        rules += info.get('permissions') or []
-        for name, agent in (info.get('agents') or {}).items():
-            agents.setdefault(name, []).extend(agent.get('permissions') or [])
         servers.update((info.get('mcp') or {}).get('servers') or {})
     command = (servers.pop('imprint', None) or {}).get('command') or []
     home = _home(where)
     launcher = command[0] if where and len(command) == 2 and command[1] == 'mcp' else None
     server = '' if where and not launcher else sandbox.server_command(launcher)
-    return Person(binary, home, model, rules, agents, server, tuple(servers), _folders(home, where))
+    return Person(binary, home, model, server, tuple(servers), _folders(home, where))
 
 
 def _answered(rules: list[dict]) -> list[dict]:
-    """``rules`` again, with what they ask about for everything of a ``HELD``
-    action allowed. OpenCode turns every other question of an unattended run
-    down and lets it go on, so what the person singled out to be asked about
-    (``git push *``, a tool that sends messages) is not done without them."""
-    lifted = [{**rule, 'effect': 'allow'} if _blanket(rule) else rule for rule in rules]
-    return [] if lifted == rules else lifted
+    """An agent's ``rules`` with a question about everything of a ``HELD``
+    action answered with yes. OpenCode turns every other question of an
+    unattended run down and lets it go on, so what is singled out to be asked
+    about (``git push *``, a ``.env`` file) is not done without the person.
+
+    Such a question also covers what earlier rules say about parts of it, and
+    a yes must not: those rules are said again after it."""
+    made: list[dict] = []
+    for rule in rules:
+        made.append(rule)
+        if rule['effect'] == 'ask' and rule['action'] in HELD and EVERYTHING.fullmatch(rule['resource']):
+            *earlier, _ = made
+            again = [{**old, 'action': old['action'] if rule['action'] == '*' else rule['action']}
+                     for old in earlier if _part(old, rule)]
+            made = [old for old in earlier if old not in again] + [{**rule, 'effect': 'allow'}, *again]
+    return made
 
 
-def _blanket(rule: dict) -> bool:
-    return rule.get('effect') == 'ask' and rule.get('resource') == '*' and rule.get('action') in HELD
+def _part(old: dict, rule: dict) -> bool:
+    """Whether ``old`` speaks of a part of what ``rule`` is about: of one
+    action where that is about all, or of some of its files or commands."""
+    everything = bool(EVERYTHING.fullmatch(old['resource']))
+    if rule['action'] == '*':
+        return old['action'] != '*' or not everything
+    return fnmatch.fnmatchcase(rule['action'], old['action']) and not everything
 
 
-def settings(person: Person, tmp: str) -> dict:
-    """A run's settings, which OpenCode puts after the person's and the project's."""
-    asked = {name: rules for name, given in person.agents.items() if (rules := _answered(given))}
+def settings(person: Person, tmp: str, agents: list[dict] | None = None) -> dict:
+    """A run's settings, which OpenCode puts after the person's and the
+    project's. ``agents`` are its agents with all their rules, as OpenCode
+    itself puts them together; their own rules count after these."""
     # Their other servers act with the person's own accounts elsewhere, which no sandbox holds.
     servers = {name: {'type': 'local', 'command': ['true'], 'disabled': True} for name in person.others}
+    used = [agent for agent in agents or () if agent['id'] == SESSION_AGENT or agent.get('mode') != 'primary']
     return {'mcp': {'servers': {**servers, 'imprint': {'type': 'local', 'command': sandbox.connect(tmp), 'codemode': False}}},
             'plugins': ['-imprint'],  # Istaryo's own plugin: the session gets its instructions in the prompt
-            'permissions': _answered(person.rules) + RULES,
-            'agents': {name: {'permissions': rules} for name, rules in asked.items()},
+            'permissions': REFUSED,
+            'agents': {agent['id']: {'permissions': _answered(agent['permissions']) + REFUSED} for agent in used},
             'share': 'disabled', 'update': 'disable', 'automations': False, 'snapshots': False, 'warming': False}
 
 
@@ -166,18 +194,16 @@ def _own(tmp: str, kind: str) -> str:
     return posixpath.join(tmp, '.opencode', kind)
 
 
-def confine(person: Person, words: list[str], *, cwd: str, tmp: str, session: str = '') -> list[str]:
+def confine(person: Person, words: list[str], *, cwd: str, tmp: str, server: str = '') -> list[str]:
     """OpenCode with ``words``, inside the sandbox and on the run's own
-    folders. Istaryo's server outside takes ``session`` for its conversation:
-    OpenCode names none to its MCP servers."""
-    server = f'IMPRINT_CLIENT_SESSION={shlex.quote(session)} {person.server}' if session and person.server else person.server
-    variables = {'OPENCODE_CONFIG_CONTENT': json.dumps(settings(person, tmp), separators=(',', ':')),
-                 'OPENCODE_DB': 'opencode.db',  # in its data folder, whatever the person's variable says
+    folders and settings (``lay_out``)."""
+    variables = {'OPENCODE_DB': 'opencode.db',  # in its data folder, whatever the person's variable says
                  'OPENCODE_DISABLE_AUTOUPDATE': '1'}
     if person.provider != FREE:
         # Otherwise a title or a subtask could send the project's text to a provider the person never chose.
         variables['OPENCODE_DISABLE_FREE_MODELS'] = '1'
-    return sandbox.wrap(['env', *(f'{name}={value}' for name, value in variables.items()), person.binary, *words, '--standalone'],
+    return sandbox.wrap(['env', *(f'{name}={value}' for name, value in variables.items()), 'sh', '-c', START, 'sh',
+                         _own(tmp, 'settings.json'), person.binary, *words, '--standalone'],
                         cwd=cwd, tmp=tmp, shown=SHOWN, server=server,
                         over=tuple((posixpath.join(_own(tmp, kind), 'opencode'), path) for kind, path in person.folders.items()))
 
@@ -189,7 +215,9 @@ def command(binary: str, context: dict) -> list[str]:
              '--title', f"Dispatched session {context['session_id'][:8]}"]
     if person.model:
         words += ['--model', person.model]
-    return confine(person, words, cwd=context['cwd'], tmp=context['tmp_dir'], session=context['session_id'])
+    # OpenCode names no conversation to its MCP servers, so Istaryo's gets the run's from here.
+    server = f"IMPRINT_CLIENT_SESSION={shlex.quote(context['session_id'])} {person.server}" if person.server else ''
+    return confine(person, words, cwd=context['cwd'], tmp=context['tmp_dir'], server=server)
 
 
 def refused(argv: list[str]) -> str | None:
@@ -244,8 +272,9 @@ def lend(entries: list[dict], now: float) -> tuple[list[dict], list[str]]:
     return lent, over
 
 
-def lay_out(person: Person, tmp: str, where: str | None = None) -> None:
-    """Make the run's own folders in ``tmp``; Unready when the sign-in for its model is over."""
+def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None) -> None:
+    """Make the folders and settings in ``tmp`` of a run that works in
+    ``cwd``; Unready when the sign-in for its model is over."""
     own = posixpath.join(tmp, '.opencode')
     try:
         _run(where, ['sh', '-c', COPY, 'sh', own, person.folders['config'], person.folders['cache']])
@@ -262,6 +291,24 @@ def lay_out(person: Person, tmp: str, where: str | None = None) -> None:
                 *(f'{variable}={_own(tmp, kind)}' for kind, (variable, _) in FOLDERS.items())))
     except (ValueError, KeyError, TypeError, AttributeError):
         raise Unready('its sign-in could not be read: this version prints it in another form') from None
+    _store(where, tmp, settings(person, tmp))
+    try:
+        agents = json.loads(_run(where, confine(person, ['debug', 'agents'], cwd=cwd, tmp=tmp)))
+        full = settings(person, tmp, agents)
+    except Unready as error:
+        raise Unready(f'its permission rules could not be read: {error}') from None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise Unready('its permission rules could not be read: this version prints them in another form') from None
+    if SESSION_AGENT not in full['agents']:
+        raise Unready(f'its agent "{SESSION_AGENT}", which a session works as, is switched off in its settings')
+    _store(where, tmp, full)
+
+
+def _store(where: str | None, tmp: str, made: dict) -> None:
+    text = json.dumps(made, separators=(',', ':'))
+    if len(text.encode()) > LONGEST:
+        raise Unready('its permission rules are too many for a Dispatched session')
+    _run(where, ['sh', '-c', STORE, 'sh', _own(tmp, 'settings.json')], text)
 
 
 def prepare(context: dict, call, where: str | None = None) -> None:
@@ -270,7 +317,7 @@ def prepare(context: dict, call, where: str | None = None) -> None:
     open_ = sandbox.check(call, home=person.home, cwd=context['cwd'], tmp=context['tmp_dir'], git_dir=context.get('git_dir') or '', shown=SHOWN)
     if open_:
         raise Unready(open_)
-    lay_out(person, context['tmp_dir'], where)
+    lay_out(person, context['cwd'], context['tmp_dir'], where)
 
 
 def problem(binary: str, call, where: str | None = None) -> str | None:
@@ -292,8 +339,8 @@ def problem(binary: str, call, where: str | None = None) -> str | None:
         if not person.model:
             return ('no model is set for it: put "model": "provider/model" in OpenCode\'s opencode.json, '
                     'so that a session nobody watches uses one you chose')
-        lay_out(person, tmp, where)
-        listed = _run(where, confine(person, ['models'], cwd=work, tmp=tmp)).split()
+        lay_out(person, work, tmp, where)
+        listed = _run(where, confine(person, ['models'], cwd=work, tmp=tmp, server=person.server), limit=sandbox.STARTING + TIMEOUT).split()
         if person.model.partition('#')[0] not in listed:
             return (f'its model {person.model} cannot be used in a Dispatched session: sign in to {person.provider} '
                     f'with `opencode auth login`, or set another "model" in its opencode.json')

@@ -1,6 +1,7 @@
 """OpenCode for Dispatched sessions: what a run takes from the person's, its command line, and whole runs
 through Istaryo's sandbox and real server with a stand-in for OpenCode (ADR 0451)."""
 
+import fnmatch
 import json
 import os
 import subprocess
@@ -15,7 +16,7 @@ from unittest.mock import patch
 
 from imprint import sandbox, tasks
 from imprint.dispatch import clients, dispatched, opencode, runners, store
-from test_dispatch_run import DispatchCase, executable
+from test_dispatch_run import DispatchCase, _git, executable
 from test_sandbox import _runs
 
 BINARY = '/home/me/.opencode/bin/opencode'
@@ -36,8 +37,18 @@ def documents(*infos):
 def inside(argv):
     """The variables and the words of the command that runs inside the sandbox."""
     given = sandbox.inner(argv)[1:]
-    words = given[next(i for i, word in enumerate(given) if '=' not in word):]
-    return dict(word.split('=', 1) for word in given[:-len(words)]), words
+    at = given.index('sh')
+    assert given[at:at + 5] == ['sh', '-c', opencode.START, 'sh', f'{argv[5]}/.opencode/settings.json']
+    return dict(word.split('=', 1) for word in given[:at]), given[at + 5:]
+
+
+def decided(rules, action, resource):
+    """What OpenCode does: the last rule that matches counts."""
+    return next(r['effect'] for r in reversed(rules) if fnmatch.fnmatchcase(action, r['action']) and fnmatch.fnmatchcase(resource, r['resource']))
+
+
+# What OpenCode 2.5.1 starts every agent with.
+DEFAULTS = [rule('*', '*', 'allow'), rule('read', '*.env', 'ask'), rule('read', '*.env.*', 'ask'), rule('read', '*.env.example', 'allow')]
 
 
 class ReadingTests(unittest.TestCase):
@@ -46,17 +57,13 @@ class ReadingTests(unittest.TestCase):
                 patch.dict(os.environ, {'OPENCODE_CONFIG_DIR': '', 'XDG_DATA_HOME': '/data'}):
             return opencode.read(BINARY, where), ran
 
-    def test_the_later_document_wins_and_rules_add_up(self):
+    def test_the_later_document_wins(self):
         person, ran = self.read(documents(
-            {'model': {'providerID': 'acme', 'model': 'old'}, 'permissions': [rule('shell', '*', 'ask')],
-             'mcp': {'servers': {'imprint': {'command': ['/bin/imprint-wsl', 'mcp']}, 'mail': {'type': 'remote'}}}},
-            {'model': {'providerID': 'acme', 'model': 'org/one', 'variant': 'high'}, 'permissions': [rule('shell', 'ls', 'allow')],
-             'agents': {'build': {'permissions': [rule('edit', '*', 'ask')]}}},
+            {'model': {'providerID': 'acme', 'model': 'old'}, 'mcp': {'servers': {'imprint': {'command': ['/bin/imprint-wsl', 'mcp']}, 'mail': {'type': 'remote'}}}},
+            {'model': {'providerID': 'acme', 'model': 'org/one', 'variant': 'high'}},
             {}), where='Ubuntu')
 
         self.assertEqual((person.model, person.provider), ('acme/org/one#high', 'acme'))
-        self.assertEqual(person.rules, [rule('shell', '*', 'ask'), rule('shell', 'ls', 'allow')])
-        self.assertEqual(person.agents, {'build': [rule('edit', '*', 'ask')]})
         self.assertEqual((person.server, person.others), ("exec /bin/imprint-wsl mcp", ('mail',)))
         self.assertEqual(person.folders['data'], '/home/me/.local/share/opencode')  # this system's variables are not the distribution's
         # A project's .opencode folder holds plugins, which run in whatever reads it.
@@ -78,25 +85,53 @@ class ReadingTests(unittest.TestCase):
 
 
 class SettingsTests(unittest.TestCase):
-    def test_only_a_blanket_question_about_what_the_sandbox_holds_is_answered(self):
-        asked = [rule('shell', '*', 'ask'), rule('shell', 'git push *', 'ask'), rule('shell', 'rm *', 'deny'), rule('edit', '*', 'ask'),
-                 rule('webfetch', '*', 'allow'), rule('mail_send', '*', 'ask'), rule('edit', 'docs/*', 'ask')]
-        made = opencode.settings(replace(ME, rules=asked, agents={'build': [rule('*', '*', 'ask')], 'plan': [rule('edit', '*', 'deny')]}), '/t')
+    def rules(self, *rules, agent='build'):
+        """An agent's rules in a run, after OpenCode's defaults and ``rules`` of the person's and the project's."""
+        given = [*DEFAULTS, *opencode.settings(ME, '/t')['permissions'], *rules]
+        made = opencode.settings(ME, '/t', [{'id': agent, 'mode': 'primary' if agent == 'build' else 'subagent', 'permissions': given}])
+        return [*given, *made['agents'][agent]['permissions']]
 
-        self.assertEqual(made['permissions'][:-len(opencode.RULES)],
-                         [rule('shell', '*', 'allow'), rule('shell', 'git push *', 'ask'), rule('shell', 'rm *', 'deny'), rule('edit', '*', 'allow'),
-                          rule('webfetch', '*', 'allow'), rule('mail_send', '*', 'ask'), rule('edit', 'docs/*', 'ask')])
-        self.assertEqual(made['agents'], {'build': {'permissions': [rule('*', '*', 'allow')]}})
+    def test_a_question_about_everything_the_sandbox_holds_is_answered(self):
+        for asked in (rule('edit', '*', 'ask'), rule('*', '*', 'ask'), rule('edit', '**', 'ask')):
+            self.assertEqual(decided(self.rules(asked), 'edit', 'a.py'), 'allow', asked)
+        self.assertEqual(decided(self.rules(rule('mail_send', '*', 'ask')), 'mail_send', 'x'), 'ask')
 
-    def test_rules_without_a_question_are_left_as_they_are(self):
-        made = opencode.settings(replace(ME, rules=[rule('shell', 'git push *', 'ask')], agents={'build': [rule('edit', '*', 'deny')]}), '/t')
-        self.assertEqual((made['permissions'], made['agents']), (opencode.RULES, {}))
+    def test_what_is_singled_out_stays_a_question_or_refused_wherever_it_is_said(self):
+        singled = [rule('shell', 'git push *', 'ask'), rule('shell', 'rm *', 'deny'), rule('webfetch', '*', 'deny'), rule('*', '*.pem', 'deny')]
+        for rules in ([*singled, rule('shell', '*', 'ask'), rule('read', '*', 'ask')], [rule('shell', '*', 'ask'), *singled], [*singled, rule('*', '*', 'ask')],
+                      [rule('*', '*', 'ask'), *singled, rule('shell', '*', 'ask'), rule('*', '*', 'ask')]):
+            with self.subTest(rules=rules):
+                made = self.rules(*rules)
+                self.assertEqual([decided(made, *of) for of in (('shell', 'ls'), ('shell', 'git push origin'), ('shell', 'rm x'), ('webfetch', 'x'), ('read', 'a.pem'))],
+                                 ['allow', 'ask', 'deny', 'deny', 'deny'])
 
-    def test_nothing_that_publishes_costs_money_or_waits_for_a_person_is_left_on(self):
-        refused = {r['action'] for r in opencode.RULES if r['effect'] == 'deny'}
-        self.assertEqual(refused, {'question', 'artifact_publish', 'image_generate', 'video_generate'})
+    def test_a_question_before_reading_an_env_file_stays_one(self):
+        for asked in ([], [rule('read', '*', 'ask')], [rule('*', '*', 'ask')], [rule('read', '*', 'ask'), rule('*', '*', 'ask'), rule('read', '*', 'ask')]):
+            made = self.rules(*asked)
+            self.assertEqual([decided(made, 'read', name) for name in ('/w/.env', '/w/.env.local', '/w/.env.example', '/w/a.py')],
+                             ['ask', 'ask', 'allow', 'allow'], asked)
+
+    def test_a_folder_outside_that_is_refused_stays_refused(self):
+        self.assertEqual(decided(self.rules(rule('external_directory', '*', 'deny')), 'external_directory', '/etc/*'), 'deny')
+        self.assertEqual(decided(self.rules(rule('external_directory', '*', 'ask')), 'external_directory', '/etc/*'), 'allow')
+
+    def test_nothing_that_publishes_costs_money_or_waits_for_a_person_is_left_on_for_any_agent(self):
+        """The names are those of OpenCode's tools (core/src/tool/plugin), not of the settings for them."""
+        for agent in ('build', 'explore'):
+            made = self.rules(rule('*', '*', 'ask'), rule('question', '*', 'allow'), rule('artifact_publish', '*', 'allow'), agent=agent)
+            for tool in ('question', 'request_secret', 'artifact_publish', 'generate_image', 'generate_video'):
+                self.assertEqual(decided(made, tool, 'x'), 'deny', tool)
         made = opencode.settings(ME, '/t')
         self.assertEqual((made['share'], made['automations'], made['plugins']), ('disabled', False, ['-imprint']))
+
+    def test_asking_again_and_again_does_not_make_the_rules_grow(self):
+        many = [rule('shell', f'command-{i} *', 'ask') for i in range(50)]
+        self.assertLess(len(self.rules(*many, *([rule('shell', '*', 'ask'), rule('*', '*', 'ask')] * 20))), 400)
+
+    def test_agents_a_session_never_works_as_are_left_alone(self):
+        agents = [{'id': name, 'mode': mode, 'permissions': DEFAULTS} for name, mode in
+                  (('build', 'primary'), ('plan', 'primary'), ('title', 'primary'), ('mine', 'all'), ('explore', 'subagent'))]
+        self.assertEqual(set(opencode.settings(ME, '/t', agents)['agents']), {'build', 'mine', 'explore'})
 
     def test_the_run_has_istaryos_tools_and_no_other_server_of_the_persons(self):
         servers = opencode.settings(replace(ME, others=('mail', 'docs')), '/t')['mcp']['servers']
@@ -119,6 +154,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(argv[9].split('\n'), [f'/home/me/t/.opencode/{kind}/opencode\t{ME.folders[kind]}' for kind in ME.folders])
         self.assertEqual(argv[10], f'IMPRINT_CLIENT_SESSION=0f0e-12 {ME.server}')
         self.assertEqual(variables['OPENCODE_DB'], 'opencode.db')
+        self.assertNotIn('OPENCODE_CONFIG_CONTENT', variables)
 
     def test_a_free_model_is_used_only_when_the_person_chose_one(self):
         self.assertIn('OPENCODE_DISABLE_FREE_MODELS', inside(self.argv())[0])
@@ -141,8 +177,7 @@ class CommandLineTests(unittest.TestCase):
         runners.check(runners.OPENCODE.argv(BINARY, early), runner=runners.OPENCODE)
 
     def test_it_fits_a_windows_command_line(self):
-        many = [rule('shell', f'command-{i} *', 'ask') for i in range(60)] + [rule('shell', '*', 'ask')]
-        self.assertLess(sum(len(word) + 3 for word in self.argv(rules=many)), 32_000)
+        self.assertLess(len(subprocess.list2cmdline(self.argv(others=tuple(f'server-{i}' for i in range(100))))), 20_000)
 
 
 class SignInTests(unittest.TestCase):
@@ -161,14 +196,14 @@ class SignInTests(unittest.TestCase):
         self.assertEqual(lent[2]['value'], {'type': 'oauth', 'access': 'a', 'refresh': '', 'expires': 0})
         self.assertEqual((len(lent), over), (3, ['old']))
 
-    def lay_out(self, *entries):
+    def lay_out(self, *entries, agents='[{"id": "build", "mode": "primary", "permissions": []}]'):
         sent = []
 
         def run(where, argv, given=''):
             sent.append((argv, given))
-            return json.dumps(entries) if 'export' in argv else ''
+            return json.dumps(entries) if 'export' in argv else agents if 'agents' in argv else ''
         with patch.object(opencode, '_run', side_effect=run):
-            opencode.lay_out(ME, '/t')
+            opencode.lay_out(ME, '/w', '/t')
         return sent
 
     def test_a_sign_in_that_is_over_stops_only_a_run_that_needs_it(self):
@@ -178,11 +213,40 @@ class SignInTests(unittest.TestCase):
         self.assertFalse([argv for argv, _ in self.lay_out(self.entry('other', **over)) if 'import' in argv])
 
     def test_a_sign_in_goes_in_on_standard_input_and_into_the_runs_own_folders(self):
-        argv, given = self.lay_out(self.entry('acme', type='key', key='k3y'))[-1]
+        argv, given = next(call for call in self.lay_out(self.entry('acme', type='key', key='k3y')) if 'import' in call[0])
         self.assertIn('k3y', given)
         self.assertNotIn('k3y', ' '.join(argv))
         self.assertIn('XDG_DATA_HOME=/t/.opencode/data', argv)
         self.assertLess(argv.index('XDG_DATA_HOME=/t/.opencode/data'), argv.index(BINARY))
+
+    def test_rules_are_read_in_the_worktree_inside_the_sandbox_before_the_runs_settings_are_written(self):
+        calls = self.lay_out()
+        at = next(i for i, (argv, _) in enumerate(calls) if 'agents' in argv)
+        self.assertTrue(sandbox.confined(calls[at][0]))
+        self.assertEqual((calls[at][0][4], calls[at][0][10]), ('/w', ''))  # where the project's settings are, without Istaryo's server
+        wrote = [(i, json.loads(given)) for i, (argv, given) in enumerate(calls) if opencode.STORE in argv]
+        self.assertEqual([(i < at, list(made['agents'])) for i, made in wrote], [(True, []), (False, ['build'])])
+
+    def test_rules_that_cannot_be_read_or_used_start_nothing(self):
+        for agents, said in (('agents: none', 'prints them in another form'), ('[{"id": "build"}]', 'prints them in another form'),
+                             ('[{"id": "plan", "mode": "primary", "permissions": []}]', 'is switched off in its settings'),
+                             (json.dumps([{'id': 'build', 'mode': 'primary', 'permissions': [rule('shell', 'x' * 130_000, 'ask')]}]), 'are too many')):
+            with self.assertRaisesRegex(opencode.Unready, said):
+                self.lay_out(agents=agents)
+
+
+@unittest.skipIf(sys.platform == 'win32', 'OpenCode is never started on native Windows')
+class LimitTests(unittest.TestCase):
+    def test_a_command_that_takes_too_long_ends_with_all_it_started(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(opencode.Unready, '^it did not answer within 1 seconds$'):
+                opencode._run(None, ['sh', '-c', 'sleep 300 & echo $! >"$1/pid"; wait', 'sh', temp], limit=1)
+            pid = int((Path(temp) / 'pid').read_text())
+            end = time.monotonic() + 5
+            while Path(f'/proc/{pid}').exists() and time.monotonic() < end:
+                time.sleep(0.05)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
 
 
 class LogTests(unittest.TestCase):
@@ -216,6 +280,8 @@ class CopyTests(unittest.TestCase):
             (theirs / 'opencode.json').symlink_to('../dotfiles/opencode.json')
             (theirs / 'service.json').write_text('{"password": "p"}')
             (theirs / 'service.json.tmp').write_text('{"password": "p"}')
+            (theirs / 'service-3f2a1b.json').write_text('{"password": "p"}')
+            (theirs / 'gone.md').symlink_to('nowhere')
             (root / 'cache' / 'bin').mkdir(parents=True)
             (root / 'cache' / 'bin' / 'rg').write_text('x')
             (root / 'cache' / 'models.json').write_text('x')
@@ -245,16 +311,19 @@ FAKE = textwrap.dedent('''\
     if args[:2] == ['auth', 'import']:
         open(os.path.join(data, 'auth.json'), 'w').write(sys.stdin.read()); sys.exit()
     signed_in = os.path.exists(os.path.join(data, 'auth.json'))
+    given = json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])
+    if args[:2] == ['debug', 'agents']:
+        project = json.load(open('opencode.json')) if os.path.exists('opencode.json') else dict()
+        print(json.dumps([dict(id='build', mode='primary', permissions=mine.get('permissions', []) + project.get('permissions', []) + given['permissions'])])); sys.exit()
     if args[0] == 'models': print('acme/one' if signed_in else 'opencode/free'); sys.exit()
     say = lambda kind, **event: print(json.dumps(dict(type=kind, **event)), flush=True)
-    given = json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])
     prompt = sys.stdin.read()
     task, token = (re.search(p, prompt).group(1) for p in (r'- Task: (T-[0-9a-z]+)', r'- Your claim token: (\\S+)'))
     def tried(path, flags):
         try: os.close(os.open(path, flags)); return True
         except OSError: return False
     seen = dict(auth=json.load(open(os.path.join(data, 'auth.json'))), argv=args, home=tried(os.path.join(home, 'x'), os.O_WRONLY | os.O_CREAT),
-                settings=sorted(os.listdir(settings)), temp=os.environ['TMPDIR'], cwd=os.getcwd(), note='$TMPDIR' in prompt)
+                rules=given['agents']['build']['permissions'], settings=sorted(os.listdir(settings)), temp=os.environ['TMPDIR'], cwd=os.getcwd(), note='$TMPDIR' in prompt)
     json.dump(seen, open('seen.json', 'w'))
     open(os.path.join(data, 'opencode.db'), 'w').write('x')
     async def work():
@@ -315,6 +384,9 @@ class RunTests(DispatchCase):
         return [e for e in tasks.history(self.task) if e['kind'] == 'comment'][-1]['data']['text']
 
     def test_a_ready_task_reaches_review_from_inside_the_sandbox(self):
+        (self.repo / 'opencode.json').write_text(json.dumps({'permissions': [rule('edit', '*', 'ask')]}))
+        _git(self.repo, 'add', '.')
+        _git(self.repo, 'commit', '-qm', 'ask before any edit')
         self.assertTrue(self.detected()['available'], self.detected()['reason'])
         before = {path: path.read_bytes() for path in self.home.rglob('*') if path.is_file() and '.imprint' not in path.parts}
 
@@ -327,6 +399,7 @@ class RunTests(DispatchCase):
         self.assertTrue(seen['note'])
         self.assertEqual(seen['auth'][0]['value'], {'type': 'oauth', 'access': 'acc', 'refresh': '', 'expires': 0})
         self.assertEqual(seen['settings'], ['opencode.json'])
+        self.assertEqual(decided(seen['rules'], 'edit', 'a.py'), 'allow')  # the project's question, which nobody could answer
         self.assertEqual(Path(seen['cwd']).resolve(), Path(run['worktree']).resolve())
         self.assertFalse(Path(seen['temp']).exists())  # the copies go with the run
         self.assertEqual({path: path.read_bytes() for path in before}, before)

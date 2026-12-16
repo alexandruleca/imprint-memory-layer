@@ -24,7 +24,7 @@ or one whose node comes from an empty or relative PATH entry ([ADR 0260](../adr/
 OpenCode has no sandbox, so it runs inside Istaryo's ([ADR 0448](../adr/0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md), [ADR 0451](../adr/0451-dispatched-opencode-works-on-copies-with-a-model-the-person-set.md)): on Linux and in WSL with bubblewrap (`bwrap`) installed, never on native Windows or macOS ([ADR 0449](../adr/0449-istaryo-starts-grok-and-opencode-only-where-its-sandbox-holds.md)).
 It uses the `model` your `opencode.json` sets, and is unavailable, with the reason, while none is set or that model cannot be used.
 Each session gets copies of your settings and sign-in that end with it; your own files are not changed.
-An action your settings ask about for everything, such as any edit, is allowed inside the sandbox; one you singled out, such as `git push *`, is refused.
+An action your settings or the project's ask about for everything, such as any edit, is allowed inside the sandbox; one they single out, such as `git push *`, is refused, and what they refuse stays refused.
 Your other MCP servers, and OpenCode's tools that publish pages or make pictures and videos, are off.
 OpenCode is found on PATH or in a folder its installers use, such as `~/.opencode/bin`; `dispatch.opencode.command` names another place.
 Once Istaryo is connected to it, OpenCode takes its turn among your clients: untick it on the Board's strip when its model is too small for your Tasks.
