@@ -47,7 +47,7 @@ For OpenCode it is the conversation in the server's folder that works, else the 
 Others that are at work or were used in the last 15 minutes get a card each, and one not used for longer gets a row in History, since its server does not end with it.
 A message cannot be addressed to one of those further conversations, so their message box says so and is off.
 
-**An unchanged session costs one `stat`.**
+**An unchanged session costs one `stat`,** and all sessions are looked at at the same time, because across the WSL share each `stat` takes about 3 ms.
 A changed one is read on another thread. A request waits for it 0.15 seconds at most and shows it at the next request otherwise; after a read that took long, the next one waits ten times as long.
 
 **A Dispatched run's conversation is exported when the run ends**, before its temp folder goes ([`dispatched_sessions.py`](../../imprint/dispatched_sessions.py)), and the learner is started on it.
@@ -86,3 +86,10 @@ In WSL on 2026-12-16, with Grok 2.0.21 and OpenCode 2.5.1, a scripted model and 
 
 - `tests/test_grok_sessions.py`, `tests/test_opencode_sessions.py` and `tests/test_live_stores.py` read recordings of real sessions in the states they went through. Their content is made up, and folder names and the machine's details are replaced.
 - A Grok terminal and an OpenCode terminal worked side by side. Each card showed its client, project, running command and time, then "Waiting for you"; a question asked with either client's own tool showed with its options. After `/new` the Grok card went on with the new conversation, and a second OpenCode conversation got a card of its own. History had each of them afterwards.
+- The same two clients were connected in a disposable WSL home to a Windows runtime of the branch. Live on Windows followed both, `/new` in Grok included, and the Stop hook's learner learned the Grok sessions.
+- `istaryo learn` learned 18 sessions in WSL (10 of Grok's, 8 of OpenCode's), and from Windows 22 sessions out of two WSL profiles. Each became one source, and a second run found all of them unchanged.
+- A Grok run and an OpenCode run with their folders laid out as the Dispatcher's were ended by the Dispatcher's own code: both conversations were exported within 60 ms, the temp folder was gone, and the learner learned them. The run was not started by the Dispatcher itself.
+- **Time on Live, ten idle sessions, five of each client.** In WSL the report took 4.6 ms at the median and 2.0 ms without reading them. On Windows, with all ten in WSL, it took 17 to 21 ms and 4.2 ms without. Looking at them one after another had taken 56 to 63 ms there.
+
+On native Windows, the tests of the new modules pass.
+Grok and OpenCode running natively on Windows or macOS were not tried, and neither was OpenCode 1.

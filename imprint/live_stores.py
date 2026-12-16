@@ -267,10 +267,11 @@ def _leased(session: dict, workers: dict[int, list[tuple[float, str]]], until: f
     return max(opened)[1] if opened else None
 
 
-def _hooked(sessions: list[dict], hooks: list[dict], until: Callable[[dict], float]) -> dict[str, str]:
-    """Each session's conversation by the hook record nearest its start in its folder, one to one."""
+def _hooked(sessions: list[dict], hooks: list[dict], until: Callable[[dict], float], taken: set[str]) -> dict[str, str]:
+    """Each session's conversation by the hook record nearest its start in its
+    folder, one to one; ``taken``: those another session is known to have."""
     pairs = sorted((abs(t['recorded_at'] - s['started_at']), s['id'], t['conversation']) for s in sessions for t in hooks
-                   if t.get('client') == 'grok' and _folder(t.get('cwd')) == _folder(s.get('directory'))
+                   if t.get('client') == 'grok' and t['conversation'] not in taken and _folder(t.get('cwd')) == _folder(s.get('directory'))
                    and abs(t['recorded_at'] - s['started_at']) <= MATCH and t['recorded_at'] <= until(s))
     found: dict[str, str] = {}
     for _, session_id, conversation in pairs:
@@ -355,7 +356,10 @@ def find(sessions: list[dict], now: float, *, hooks: Iterable[dict] = (), runs: 
                 groks[session['id']] = _groks.get(folder) or _groks.setdefault(folder, _Grok(Path(folder)))
             else:
                 unmatched.append((session, place))
-        for session_id, conversation in _hooked([s for s, _ in unmatched], list(hooks), _until).items():
+        asking = {session['id'] for session, _ in unmatched}
+        taken = {source.session.folder.name for source in groks.values()}
+        taken |= {name for session_id, (source, name) in _shown.items() if isinstance(source, _Grok) and session_id not in asking}
+        for session_id, conversation in _hooked([s for s, _ in unmatched], list(hooks), _until, taken).items():
             place = next(place for session, place in unmatched if session['id'] == session_id)
             if folder := _named({'id': session_id}, conversation, place):
                 groks[session_id] = _groks.get(folder) or _groks.setdefault(folder, _Grok(Path(folder)))

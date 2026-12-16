@@ -106,6 +106,22 @@ class GrokTests(StoreCase):
         aa._write('UPDATE agent_transcripts SET recorded_at = ?', (BEGAN + 2,))
         self.live(self.now)
         self.assertEqual(live_stores.name_of(sid), conversation.id)
+        probe = self.server(above='')  # started after it in the same folder, and has none
+        aa._write('UPDATE agent_sessions SET started_at = started_at + 40 WHERE id = ?', (probe,))
+        self.live(self.now)
+        self.assertEqual((live_stores.name_of(sid), live_stores.name_of(probe)), (conversation.id, None))
+
+    def test_a_conversation_a_lease_gave_is_not_also_given_by_the_hooks_record(self):
+        from imprint import hook_entry
+        window, probe = self.server('900,800'), self.server('901,801')
+        conversation = GrokSession(self.grok)
+        self.lease(conversation, 800, BEGAN + 1)
+        hook_entry.remember_transcript({'session_id': conversation.id, 'hookEventName': 'session_start', 'workspaceRoot': FOLDER, 'cwd': FOLDER})
+        aa._write('UPDATE agent_transcripts SET recorded_at = ?', (BEGAN + 2,))
+        self.live(self.now)
+        self.end(probe, self.now)
+        self.assertEqual(list(self.page()), [window, probe])
+        self.assertEqual((live_stores.name_of(window), live_stores.name_of(probe)), (conversation.id, None))
 
     def test_a_grok_session_records_the_processes_above_it_and_no_other_client_is_asked(self):
         for client, above in (('grok', '31,20'), ('opencode', None)):
