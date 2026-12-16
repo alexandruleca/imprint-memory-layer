@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from . import artifacts, config
-from .artifacts import comments as C, deck as D, demos, files as F, links as L, origin, search, thumbnails
+from .artifacts import changes, comments as C, deck as D, demos, files as F, links as L, origin, search, thumbnails
 from .artifacts.store import get_file
 from .tasks import USER
 
@@ -444,6 +444,20 @@ async def keep(artifact: str, version: str, request: Request, workspace: str = "
 async def restore(artifact: str, version: str, request: Request, workspace: str = ""):
     return await _act(request, lambda body, ws: artifacts.restore(artifact, version, actor=USER, workspace=ws),
                       workspace)
+
+
+@router.post("/{artifact}/arrange")
+async def arrange(artifact: str, request: Request, workspace: str = ""):
+    try:
+        body = await _body(request)
+        ws = _workspace(workspace)
+        state, skipped, saved = changes.arrange(artifact, base=body.get('base'), changes=body.get('changes'),
+                                                actor=USER, workspace=ws)
+    except (LookupError, ValueError, PermissionError) as error:
+        return _refused(error)
+    if saved:
+        _follow_in_search(ws, state)
+    return {'latest': state['latest'], 'number': state['number'], 'saved': saved, 'skipped': skipped}
 
 
 @router.post("/{artifact}/rename")

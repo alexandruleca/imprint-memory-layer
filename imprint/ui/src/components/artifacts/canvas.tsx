@@ -15,6 +15,7 @@ import { Pill } from "./stage";
 export type CanvasPlace = { page: string; view: View | null; screen: string | null; alone: boolean; list: boolean };
 type Point = { x: number; y: number };
 type StageProps = {
+  onArrange?: (snapshot: import("./canvas-editor").Arrangement) => void;
   artifact: string; version: ArtifactVersion; workspace?: string; sandbox: string; full: boolean; placeRef: RefObject<CanvasPlace | null>;
 };
 /** A screen that stops running has to be this much further away than one that starts, so the edge of the view does not flicker. */
@@ -256,7 +257,7 @@ function placeOn(board: Board, last: CanvasPlace | null): CanvasPlace {
   return { page, view: last?.page === page ? last.view : null, screen: screen?.id ?? null, alone: !!screen && !!last?.alone, list: last?.list ?? true };
 }
 
-function Canvas({ board, start, version, sandbox, full, placeRef }: StageProps & { board: Board; start: CanvasPlace }) {
+function Canvas({ onArrange, board, start, version, sandbox, full, placeRef }: StageProps & { board: Board; start: CanvasPlace }) {
   const pages = pagesOf(board);
   const [at, setAt] = useState(start);
   const { page } = at;
@@ -345,6 +346,10 @@ function Canvas({ board, start, version, sandbox, full, placeRef }: StageProps &
         {list && <ScreenList board={board} page={page} picked={picked} src={src} sandbox={sandbox} onPage={turn} onPick={choose} />}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative min-h-0 flex-1">
+            {onArrange && !alone && (
+              <Button variant="outline" size="sm" className="absolute top-2 left-2 z-20 rounded-full bg-background shadow-sm"
+                onClick={() => onArrange({ board, version, selected: picked?.id ?? onPage[0].id })}>Arrange</Button>
+            )}
             {alone && <Alone screen={alone} src={src(alone)} sandbox={sandbox} />}
             <div ref={box} hidden={!!alone} tabIndex={0} role="group" aria-label={`Board: ${page}`} aria-describedby={help}
               onPointerDown={pointers.onPointerDown} onPointerMove={pointers.onPointerMove} onPointerUp={pointers.onPointerUp} onPointerCancel={pointers.onPointerCancel}

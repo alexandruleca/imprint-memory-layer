@@ -117,3 +117,60 @@ def read(version: dict, workspace: str) -> dict:
     if version['entry'] != ENTRY or ENTRY not in files:
         raise ValueError(f'A canvas needs {ENTRY} as its entry.')
     return parse(get_file(workspace, files[ENTRY]['sha256']), files)
+
+
+def arrange(board: dict, changes: list) -> tuple[str, list[str]]:
+    """Apply the person's field edits to a freshly read board, by stable id.
+
+    The caller validates the whole result against the current files before
+    publishing. No change can name a file, screen title, page or link.
+    """
+    screens = {s['id']: s for s in board['screens']}
+    notes = {n['id']: n for n in board.get('notes', [])}
+    skipped, seen = [], set()
+    counts = dict(moved=0, resized=0, added=0, edited=0, removed=0)
+    if not _array(changes, 'changes'):
+        raise ValueError('Give at least one change.')
+    for change in changes:
+        _fields(change, 'change', {'op', 'id'}, {'x', 'y', 'width', 'height', 'text', 'page'})
+        name, op = change['id'], change['op']
+        if not isinstance(name, str) or not _ID.fullmatch(name) or name in seen:
+            raise ValueError('Give each changed screen or note once, by id.')
+        seen.add(name)
+        fields = {k: v for k, v in change.items() if k not in ('op', 'id')}
+        if op == 'add':
+            _fields(fields, 'new note', {'page', 'x', 'y', 'text'})
+            if name in screens or name in notes:
+                raise ValueError(f'The id {name} is already in use.')
+            if not any(s['page'] == fields['page'] for s in screens.values()):
+                skipped.append(name)
+                continue
+            notes[name] = dict(id=name, **fields)
+            counts['added'] += 1
+            continue
+        if op not in ('screen', 'note', 'remove'):
+            raise ValueError('Unknown layout change.')
+        allowed = {'x', 'y', 'width', 'height'} if op == 'screen' else {'x', 'y', 'text'} if op == 'note' else set()
+        _fields(fields, op, set(), allowed)
+        item = (screens if op == 'screen' else notes).get(name)
+        if item is None:
+            skipped.append(name)
+        elif op == 'remove':
+            del notes[name]
+            counts['removed'] += 1
+        else:
+            changed = {k for k, v in fields.items() if item[k] != v}
+            if op == 'screen':
+                counts['moved'] += bool(changed & {'x', 'y'})
+                counts['resized'] += bool(changed & {'width', 'height'})
+            elif changed:
+                counts['edited'] += 1
+            item.update(fields)
+    if counts['added'] or counts['removed']:
+        board['notes'] = list(notes.values())
+    parts = []
+    for verb, count in counts.items():
+        if count:
+            noun = 'screen' if verb in ('moved', 'resized') else 'note'
+            parts.append(f"{verb} {count} {noun}{'s' if count > 1 else ''}")
+    return ', '.join(parts).capitalize(), skipped

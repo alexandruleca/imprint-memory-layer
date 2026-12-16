@@ -2088,6 +2088,8 @@ export const keepArtifactVersion = (id: string, version: string, kept: boolean, 
   changeArtifact(id, `/versions/${encodeURIComponent(version)}/keep`, { kept }, workspace);
 export const restoreArtifactVersion = (id: string, version: string, workspace?: string) =>
   changeArtifact(id, `/versions/${encodeURIComponent(version)}/restore`, {}, workspace);
+export const arrangeCanvas = (id: string, base: string, changes: import("./canvas-edits").LayoutChange[], workspace?: string) =>
+  changeArtifact<{ latest: string; number: number; saved: boolean; skipped: string[] }>(id, "/arrange", { base, changes }, workspace);
 export const deleteArtifact = (id: string, workspace?: string) =>
   changeArtifact<{ deleted: string }>(id, "/delete", {}, workspace);
 

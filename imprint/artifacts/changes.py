@@ -397,6 +397,33 @@ def keep(artifact: str, version: str, kept: bool = True, *, actor: dict | None =
     return state
 
 
+def arrange(artifact: str, *, base: str, changes: list, actor: dict | None = USER,
+            workspace: str | None = None) -> tuple[dict, list[str], bool]:
+    """Publish one round of canvas edits over the latest Version in the same write."""
+    who, ws = _person(actor), workspace_name(workspace)
+    released: set[str] = set()
+    with writing(ws) as conn:
+        uid = uid_of(conn, artifact)
+        state = state_of(conn, uid)
+        current = version_of(state, None)
+        if not isinstance(base, str) or not base or base == 'latest':
+            raise ValueError('Name the canvas Version you opened.')
+        if version_of(state, base)['kind'] != canvas.KIND or current['kind'] != canvas.KIND:
+            raise Conflict('Open the latest Version. This Artifact has changed Kind.')
+        board = canvas.read(current, ws)
+        note, skipped = canvas.arrange(board, changes)
+        if not note:
+            return state, skipped, False
+        incoming = _incoming({canvas.ENTRY: json.dumps(board, ensure_ascii=False)}, None, [])
+        _refuse_credentials(incoming)
+        fields, added = _build(current, incoming, canvas.ENTRY, canvas.KIND, ws)
+        _version_event(conn, uid, state, fields, added, note=_note(note, state['number'] + 1),
+                       task=None, actor=who, workspace=ws)
+        state = project(conn, uid, released)
+    remove_unneeded(ws, released)
+    return state, skipped, True
+
+
 def restore(artifact: str, version: str, *, actor: dict | None = USER, workspace: str | None = None) -> dict:
     """Publish a copy of an earlier Version as the newest; the person's."""
     who = _person(actor)

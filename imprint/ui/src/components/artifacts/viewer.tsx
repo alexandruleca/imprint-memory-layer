@@ -33,6 +33,7 @@ import { artifactHref, KindChip } from "./artifact-card";
 import { CommentedArtifact, type CommentedParts } from "./comments";
 import { CompareDialog } from "./compare";
 import { CanvasStage, type CanvasPlace } from "./canvas";
+import { CanvasEditor, type Arrangement } from "./canvas-editor";
 import { DeckStage } from "./deck";
 import { FullscreenBar, fullscreenClass, useFullscreen, type FullscreenMode } from "./fullscreen";
 import { AboutPanel, SharePanel, VersionsPanel, type ComparePair, type Editing } from "./panels";
@@ -288,6 +289,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   const lastSlide = useRef<string | null>(null);
   const [deckPanels, setDeckPanels] = useState({ list: true, notes: true });
   const canvasPlace = useRef<CanvasPlace | null>(null);
+  const [arranging, setArranging] = useState<Arrangement | null>(null);
   const [frameWidth, setFrameWidth] = useState<FrameWidth>("full");
   const escapeRef = useRef(false);
   // The page, not the box that shows the Artifact: that box is made again when another Version opens (ADR 0428).
@@ -504,7 +506,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
                 {content}
               </DeckStage>
             ) : shown.kind === "canvas" && shown.view ? (
-              <CanvasStage artifact={artifact.id} version={shown} workspace={workspace} sandbox={FRAME_SANDBOX} full={covered} placeRef={canvasPlace} />
+              <CanvasStage artifact={artifact.id} version={shown} workspace={workspace} sandbox={FRAME_SANDBOX} full={covered} placeRef={canvasPlace}
+                onArrange={latest && !covered ? setArranging : undefined} />
             ) : content}
           </StageBox>
           {layout !== "phone" && sidePanel}
@@ -556,6 +559,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
         <EditDialog key={editing ?? "closed"} editing={editing} artifact={artifact} workspace={workspace} onClose={() => setEditing(null)}
           onSaved={async () => { await detail.refresh(); }} onDeleted={() => { setEditing(null); onBack(); }} />
       )}
+      {arranging && <CanvasEditor {...arranging} artifact={artifact.id} workspace={workspace} sandbox={FRAME_SANDBOX} latest={artifact.latest}
+        close={() => setArranging(null)} saved={() => { setArranging(null); void detail.refresh(); if (version) onOpenVersion(undefined); }} />}
       {comparing && <CompareDialog artifact={artifact} shown={shown} pair={comparing} workspace={workspace} onClose={() => setComparing(null)} />}
       {sharing && (
         <ShareDialog key={sharing.id} artifact={artifact} version={sharing} workspace={workspace} now={now} onAnswer={tookLinks}
