@@ -108,14 +108,14 @@ def _install_kreuzberg() -> None:
         # Setup scopes uv's cache to the install tree; keep using that cache.
         env.setdefault("UV_CACHE_DIR", str(Path(sys.prefix).parent / ".uv-cache"))
     else:
-        command = [sys.executable, "-m", "pip", *args]
+        command = [sys.executable, "-P", "-m", "pip", *args]
     try:
         done = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=_INSTALL_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise InstallFailed(f"installing kreuzberg failed: {error}") from error
     if done.returncode != 0:
         raise InstallFailed("installing kreuzberg failed: " + _tail(done.stderr or done.stdout))
-    check = subprocess.run([sys.executable, "-c", "import kreuzberg"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    check = subprocess.run([sys.executable, "-P", "-c", "import kreuzberg"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check.returncode != 0:
         raise InstallFailed("kreuzberg was installed but does not load: " + _tail(check.stderr))
     importlib.invalidate_caches()  # So this process finds it too.

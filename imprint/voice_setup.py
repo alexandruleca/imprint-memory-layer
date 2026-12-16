@@ -151,7 +151,7 @@ class Setup:
             environment["IMPRINT_DATA_DIR"] = str(config.get_data_dir().resolve())
             try:
                 self.process = subprocess.Popen(
-                    [sys.executable, "-m", "imprint.voice_setup", "--worker", str(root), "--job-id", job_id],
+                    [sys.executable, "-P", "-m", "imprint.voice_setup", "--worker", str(root), "--job-id", job_id],
                     cwd=Path(__file__).resolve().parent.parent, env=environment,
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     **voice_runtime.child_options())

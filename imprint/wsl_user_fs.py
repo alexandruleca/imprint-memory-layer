@@ -120,7 +120,7 @@ def _run_wsl(distribution: str, user: str, request: dict) -> dict:
     args = ['wsl.exe', '--distribution', distribution]
     if user:
         args.extend(['--user', user])
-    args.extend(['--exec', 'python3', '-c', _HELPER])
+    args.extend(['--exec', 'python3', '-I', '-c', _HELPER])
     options = {'env': {**os.environ, 'WSL_UTF8': '1'}, 'creationflags': subprocess.CREATE_NO_WINDOW}
     try:
         done = subprocess.run(args, input=json.dumps(request).encode('utf-8'), capture_output=True,
@@ -137,7 +137,7 @@ def _run_wsl(distribution: str, user: str, request: dict) -> dict:
 
 def run_helper(request: dict) -> dict:
     """Run the real ``_HELPER`` in this process's Python (tests for the WSL path)."""
-    done = subprocess.run([sys.executable, '-c', _HELPER], input=json.dumps(request).encode('utf-8'),
+    done = subprocess.run([sys.executable, '-I', '-c', _HELPER], input=json.dumps(request).encode('utf-8'),
                           capture_output=True, timeout=30, check=False)
     if done.returncode:
         raise _helper_failure('test', '', done)

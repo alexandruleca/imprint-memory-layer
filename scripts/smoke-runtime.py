@@ -42,11 +42,11 @@ def main():
         print(f'Native audio runtime imports passed (PyAV {av.__version__}, faster-whisper {faster_whisper.__version__})')
 
         async def discover(profile):
-            env = os.environ.copy()
+            env = {**os.environ, 'PYTHONPATH': str(Path(imprint.__file__).resolve().parent.parent)}
             env.pop('IMPRINT_MCP_TOOLS', None)
             if profile == 'full':
                 env['IMPRINT_MCP_TOOLS'] = 'full'
-            transport = StdioTransport(command=sys.executable, args=['-m', 'imprint'], env=env,
+            transport = StdioTransport(command=sys.executable, args=['-P', '-m', 'imprint'], env=env,
                                        cwd=str(Path(imprint.__file__).resolve().parent.parent),
                                        log_file=Path(directory) / f'mcp-{profile}.log')
             async with Client(transport) as client:

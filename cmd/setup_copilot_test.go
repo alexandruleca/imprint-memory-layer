@@ -71,7 +71,7 @@ func TestSetupCopilotWritesTheCopilotHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	encoded, _ := json.Marshal(data["mcpServers"].(map[string]any)["imprint"])
-	want, _ := json.Marshal(map[string]any{"type": "stdio", "command": runtimePaths.VenvPython, "args": []any{"-m", "imprint"},
+	want, _ := json.Marshal(map[string]any{"type": "stdio", "command": runtimePaths.VenvPython, "args": mcpServerArgs(),
 		"env": map[string]any{"PYTHONPATH": project, "IMPRINT_DATA_DIR": runtimePaths.DataDir}, "tools": []any{"*"}})
 	if string(encoded) != string(want) || data["keep"] != true || data["mcpServers"].(map[string]any)["other"] == nil {
 		t.Fatalf("mcp-config.json = %v", data)

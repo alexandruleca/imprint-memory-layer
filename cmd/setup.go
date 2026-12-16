@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -151,7 +152,7 @@ func createVenvWithHostPython(venvDir, venvPython, venvPip string) {
 	output.Success(fmt.Sprintf("Found Python %s (%s)", py.Version, py.Cmd))
 
 	if !platform.FileExists(venvPython) {
-		venvArgs := append(append([]string{}, py.ExtraArgs...), "-m", "venv", venvDir)
+		venvArgs := append(append([]string{}, py.ExtraArgs...), "-P", "-m", "venv", venvDir)
 		if err := runner.Run(py.Cmd, venvArgs...); err != nil {
 			output.Fail("venv creation failed: " + err.Error())
 		}
@@ -183,7 +184,7 @@ func lastLine(s string) string {
 // `onnxruntime` package and whether all files in its RECORD exist. It reads
 // metadata only, so it works on a damaged runtime.
 func ortProviders(venvPython, projectDir string) (map[string]bool, error) {
-	out, err := runner.RunCaptureEnv(venvPython, []string{"PYTHONPATH=" + projectDir}, "-m", "imprint.onnx_runtime")
+	out, err := runner.PythonOutput(venvPython, []string{"PYTHONPATH=" + projectDir}, "-m", "imprint.onnx_runtime")
 	if err != nil {
 		return nil, fmt.Errorf("%v: %s", err, strings.TrimSpace(out))
 	}
@@ -250,7 +251,7 @@ func planOrtBuilds(uv, venvPython, projectDir, profile string) []ortBuild {
 	if uv == "" {
 		return []ortBuild{cpuBuild}
 	}
-	out, err := runner.RunCaptureEnv(venvPython, []string{"PYTHONPATH=" + projectDir}, "-m", "imprint.onnx_runtime", "plan", profile)
+	out, err := runner.PythonOutput(venvPython, []string{"PYTHONPATH=" + projectDir}, "-m", "imprint.onnx_runtime", "plan", profile)
 	var builds []ortBuild
 	if err == nil {
 		err = json.Unmarshal([]byte(lastLine(out)), &builds)
@@ -361,7 +362,7 @@ func installOrtBuild(uv, venvPython, venvPip, projectDir string, build ortBuild)
 		}
 	}
 	removeDistributions(uv, venvPython, venvPip, unused, stale)
-	if out, err := runner.RunCapture(venvPython, "-c", "import onnxruntime; onnxruntime.InferenceSession"); err != nil {
+	if out, err := runner.PythonOutput(venvPython, nil, "-c", "import onnxruntime; onnxruntime.InferenceSession"); err != nil {
 		return fail("ONNX Runtime does not load after installing " + build.Distribution + ":\n" + lastNonBlankLines(out, 3))
 	}
 	return true
@@ -370,7 +371,7 @@ func installOrtBuild(uv, venvPython, venvPip, projectDir string, build ortBuild)
 // ortBuildWorks runs imprint.onnx_runtime's check of the installed build:
 // alone, complete, and running a tiny model on its GPU provider.
 func ortBuildWorks(venvPython, projectDir, name string) (bool, string) {
-	out, err := runner.RunCaptureEnv(venvPython, []string{"PYTHONPATH=" + projectDir}, "-m", "imprint.onnx_runtime", "check", name)
+	out, err := runner.PythonOutput(venvPython, []string{"PYTHONPATH=" + projectDir}, "-m", "imprint.onnx_runtime", "check", name)
 	var verdict struct {
 		OK     bool   `json:"ok"`
 		Detail string `json:"detail"`
@@ -393,7 +394,7 @@ const cpuOrt = "onnxruntime"
 // brought in. When it cannot tell, nothing is removed.
 func unusedDistributions(venvPython, projectDir string, query ...string) []string {
 	args := append([]string{"-m", "imprint.onnx_runtime"}, query...)
-	out, err := runner.RunCaptureEnv(venvPython, []string{"PYTHONPATH=" + projectDir}, args...)
+	out, err := runner.PythonOutput(venvPython, []string{"PYTHONPATH=" + projectDir}, args...)
 	var names []string
 	if err == nil {
 		err = json.Unmarshal([]byte(lastLine(out)), &names)
@@ -444,10 +445,10 @@ func installModelRuntime(uv, venvPython, venvPip, projectDir, profile string) {
 	if err := pipInstall(uv, venvPython, venvPip, requirementInstallArgs(lock)...); err != nil {
 		output.Fail("Installing MLX failed: " + err.Error())
 	}
-	if out, err := runner.RunCapture(venvPython, "-c", "import mlx.core as mx; import mlx_lm; from mlx_audio.sts.models.lfm_audio import LFM2AudioModel; mx.eval(mx.ones(1) + 1)"); err != nil {
+	if out, err := runner.PythonOutput(venvPython, nil, "-c", "import mlx.core as mx; import mlx_lm; from mlx_audio.sts.models.lfm_audio import LFM2AudioModel; mx.eval(mx.ones(1) + 1)"); err != nil {
 		output.Fail("MLX does not load after installing:\n" + lastNonBlankLines(out, 3))
 	}
-	_, err := runner.RunCapture(venvPython, "-c", "from importlib.metadata import version; version('llama-cpp-python')")
+	_, err := runner.PythonOutput(venvPython, nil, "-c", "from importlib.metadata import version; version('llama-cpp-python')")
 	if err == nil {
 		// Old model servers may still have the GGUF runtime and collection
 		// profile cached. Stop this installation's processes before it can reindex.
@@ -478,7 +479,7 @@ func installLlama(uv, venvPython, venvPip, projectDir, profile string) {
 		output.Info("llama.cpp found no GPU it can use — installing its CPU build")
 	}
 	installLlamaBuild(uv, venvPython, venvPip, requirementsFile(projectDir, "llm"))
-	if out, err := runner.RunCapture(venvPython, "-c", "import llama_cpp"); err != nil {
+	if out, err := runner.PythonOutput(venvPython, nil, "-c", "import llama_cpp"); err != nil {
 		output.Fail("llama.cpp does not load after installing:\n" + lastNonBlankLines(out, 3))
 	}
 	output.Success("llama.cpp runs on the CPU")
@@ -489,7 +490,7 @@ func installLlama(uv, venvPython, venvPip, projectDir, profile string) {
 // it is false on a GPU build that found no usable GPU. A build whose Vulkan
 // loader is missing fails to import.
 func llamaOffloads(venvPython string) bool {
-	out, err := runner.RunCapture(venvPython, "-c",
+	out, err := runner.PythonOutput(venvPython, nil, "-c",
 		"import llama_cpp.llama_cpp as ll; print(ll.llama_supports_gpu_offload())")
 	return err == nil && strings.HasSuffix(strings.TrimSpace(out), "True")
 }
@@ -641,6 +642,11 @@ type backendPaths struct {
 	DataDir    string
 }
 
+// mcpServerArgs are the arguments of Istaryo's MCP server in a client's entry.
+// Clients start it in the person's project, whose files -P keeps Python from
+// loading as modules (ADR 0448).
+func mcpServerArgs() []any { return []any{"-P", "-m", "imprint"} }
+
 var preparedBackend *backendPaths
 
 // setupBackend installs everything that is independent of the host AI tool:
@@ -712,7 +718,7 @@ func setupBackend() backendPaths {
 	if stillMissing := checkPythonImports(venvPython, coreReq); len(stillMissing) > 0 {
 		output.Fail("Core packages failed to install: " + strings.Join(stillMissing, ", "))
 	}
-	if out, err := runner.RunCapture(venvPython, "-m", "pip", "show", "fastmcp"); err == nil {
+	if out, err := runner.PythonOutput(venvPython, nil, "-m", "pip", "show", "fastmcp"); err == nil {
 		output.Success("Core dependencies installed (fastmcp " + parsePackageVersion(out) + ")")
 	} else {
 		output.Success("Core dependencies installed")
@@ -812,23 +818,35 @@ func SetupClaudeCode(backend func() backendPaths) {
 
 	output.Info("Checking MCP server registration...")
 	former := claudeNamesFormerProject(bp.ProjectDir)
-	if mcpOut, err := runner.RunCapture("claude", "mcp", "list"); err == nil && strings.Contains(mcpOut, "imprint") && !former {
+	env, unprotected := unprotectedClaudeEntry(bp.ProjectDir)
+	if mcpOut, err := runner.RunCapture("claude", "mcp", "list"); err == nil && strings.Contains(mcpOut, "imprint") && !former && !unprotected {
 		output.Skip("MCP server 'imprint' already registered")
 	} else {
 		if former {
 			// A release before the rename registered the runtime in
 			// Imprint.app, whose link goes once nothing names it (ADR 0434).
 			output.Info("Moving the MCP server's registration from Imprint.app to Istaryo.app...")
+		} else if unprotected {
+			output.Info("Registering the MCP server again, so that it loads no code from your project's folder...")
+		}
+		if former || unprotected {
 			runner.RunCapture("claude", "mcp", "remove", "--scope", "user", "imprint")
 		}
 		if mcpOut, err := runner.RunCapture("claude", "mcp", "list"); err == nil && strings.Contains(mcpOut, "mempalace") {
 			runner.RunCapture("claude", "mcp", "remove", "mempalace")
 		}
 		output.Info("Registering MCP server with Claude Code (user scope)...")
-		if err := runner.Run("claude", "mcp", "add", "--scope", "user",
-			"imprint",
-			"-e", "PYTHONPATH="+bp.ProjectDir,
-			"--", bp.VenvPython, "-m", "imprint"); err != nil {
+		args := []string{"mcp", "add", "--scope", "user", "imprint", "-e", "PYTHONPATH=" + bp.ProjectDir}
+		for _, name := range slices.Sorted(maps.Keys(env)) {
+			if value, ok := env[name].(string); ok && name != "PYTHONPATH" {
+				args = append(args, "-e", name+"="+value)
+			}
+		}
+		args = append(args, "--", bp.VenvPython)
+		for _, arg := range mcpServerArgs() {
+			args = append(args, arg.(string))
+		}
+		if err := runner.Run("claude", args...); err != nil {
 			output.Fail("Failed to register MCP server: " + err.Error())
 		}
 		output.Success("MCP server registered globally")
@@ -919,7 +937,7 @@ func findPython() pythonSearchResult {
 func checkPythonImports(venvPython string, pkgs []string) []string {
 	var missing []string
 	for _, pkg := range pkgs {
-		if _, err := runner.RunCapture(venvPython, "-c", "import "+pkg); err != nil {
+		if _, err := runner.PythonOutput(venvPython, nil, "-c", "import "+pkg); err != nil {
 			missing = append(missing, pkg)
 		}
 	}
@@ -936,7 +954,7 @@ func installOptionalTools(uv, venvPython, projectDir, dataDir string) {
 	if uv != "" {
 		env = append(env, "IMPRINT_UV="+uv)
 	}
-	out, err := runner.RunCaptureEnv(venvPython, env, "-m", "imprint.optional_tools")
+	out, err := runner.PythonOutput(venvPython, env, "-m", "imprint.optional_tools")
 	if err != nil {
 		output.Warn("Could not install the optional tools that are turned on: " + lastNonBlankLines(out, 3))
 		return
@@ -1000,7 +1018,7 @@ for line in health_lines():
 
 `
 	output.Info("Checking extractor health...")
-	out, err := runner.RunCaptureEnv(venvPython,
+	out, err := runner.PythonOutput(venvPython,
 		[]string{"PYTHONPATH=" + projectDir, "IMPRINT_DATA_DIR=" + dataDir},
 		"-c", script,
 	)

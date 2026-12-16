@@ -43,7 +43,7 @@ func Upkeep(args []string) {
 	lock := acquireOrEnqueue(dataDir, "upkeep", args)
 	defer lock.Release()
 
-	child := runner.CommandWithEnv(venvPython, append([]string{"-m", "imprint.upkeep"}, args...),
+	child := runner.Python(venvPython, append([]string{"-m", "imprint.upkeep"}, args...),
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+dataDir)
 	child.Stdout, child.Stderr, child.Stdin = os.Stdout, os.Stderr, os.Stdin
 	if err := child.Run(); err != nil {

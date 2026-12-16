@@ -94,7 +94,7 @@ info "Detected platform: ${PLATFORM}/${ARCH}"
 resolve_latest_dev() {
     command -v python3 >/dev/null || fail "--dev requires python3 for GitHub API parse"
     command -v curl >/dev/null || fail "--dev requires curl"
-    curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" | python3 -c '
+    curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" | python3 -I -c '
 import json, re, sys
 def rank(release):
     m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?", release["tag_name"])

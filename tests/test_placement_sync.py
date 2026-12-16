@@ -103,7 +103,7 @@ class PlacementSyncTests(ProjectStoreTests):
             self.assertEqual(placement_sync.main([]), 0)
         self.assertIn(('branding', 'Desktop/a.pdf', 'scanned form'), self.placed('peer'))
         from imprint import queue as job_queue
-        self.assertEqual(job_queue._build_argv('apply-placements', {})[1:], ['-m', 'imprint.placement_sync'])
+        self.assertEqual(job_queue._build_argv('apply-placements', {})[1:], ['-P', '-m', 'imprint.placement_sync'])
 
     def test_rules_and_proposals_go_only_to_a_peer_that_offers_them(self):
         sent = []

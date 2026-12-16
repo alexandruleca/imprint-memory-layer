@@ -27,7 +27,7 @@ import (
 //	args:    ["-d", "<distro>", "--", "env",
 //	         "PYTHONPATH=<linux path>",
 //	         "IMPRINT_DATA_DIR=<linux path>",
-//	         "<linux venv python>", "-m", "imprint"]
+//	         "<linux venv python>", "-P", "-m", "imprint"]
 //
 // which launches the same Linux venv Imprint that the CLI uses. No
 // cross-filesystem Python install required.
@@ -89,7 +89,7 @@ func buildClaudeDesktopSpec(bp backendPaths) map[string]any {
 	if !platform.IsWSL() {
 		return map[string]any{
 			"command": bp.VenvPython,
-			"args":    []any{"-m", "imprint"},
+			"args":    mcpServerArgs(),
 			"env": map[string]any{
 				"PYTHONPATH":        bp.ProjectDir,
 				"IMPRINT_DATA_DIR":  bp.DataDir,
@@ -104,12 +104,12 @@ func buildClaudeDesktopSpec(bp backendPaths) map[string]any {
 		return nil
 	}
 
-	// wsl.exe -d <distro> -- env KEY=VAL <python> -m imprint
+	// wsl.exe -d <distro> -- env KEY=VAL <python> -P -m imprint
 	// `env` sets the WSL-side environment before execing python. Passing
 	// env via `env` keeps us out of the double-quoting swamp a shell wrap
 	// would create. IMPRINT_MCP_TOOLS=full keeps desktop ingestion and graph
 	// tools when coding clients default to core (ADR 0393 / T-y91xj).
-	args := []any{
+	args := append([]any{
 		"-d", distro,
 		"--",
 		"env",
@@ -117,8 +117,7 @@ func buildClaudeDesktopSpec(bp backendPaths) map[string]any {
 		"IMPRINT_DATA_DIR=" + bp.DataDir,
 		"IMPRINT_MCP_TOOLS=full",
 		bp.VenvPython,
-		"-m", "imprint",
-	}
+	}, mcpServerArgs()...)
 	return map[string]any{
 		"command": "wsl.exe",
 		"args":    args,

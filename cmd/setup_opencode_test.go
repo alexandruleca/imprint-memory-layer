@@ -68,7 +68,7 @@ func TestSetupOpenCodeRegistersServerInstructionsAndPlugin(t *testing.T) {
 	servers := data["mcp"].(map[string]any)
 	entry := servers["imprint"].(map[string]any)
 	command, _ := entry["command"].([]any)
-	if entry["type"] != "local" || len(command) != 3 || command[0] != runtime.VenvPython || servers["other"] == nil {
+	if entry["type"] != "local" || !slices.Equal(command, append([]any{runtime.VenvPython}, mcpServerArgs()...)) || servers["other"] == nil {
 		t.Fatalf("config = %v", data)
 	}
 	rule := platform.OpenCodeRulePath()

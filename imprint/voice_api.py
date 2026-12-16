@@ -94,9 +94,7 @@ class Worker:
             if mlx_runtime.enabled():
                 listener.listen()
                 options["pass_fds"] = (listener.fileno(),)
-                command = [sys.executable, "-m", "imprint.voice_mlx", str(binary), str(listener.fileno())]
-                project = str(Path(__file__).resolve().parent.parent)
-                environment["PYTHONPATH"] = project
+                command = [sys.executable, "-P", "-m", "imprint.voice_mlx", str(binary), str(listener.fileno())]
             else:
                 listener.close()
                 command = [str(binary), "-m", str(root / lfm.MODEL), "-mm", str(root / lfm.PROJECTOR),
@@ -1376,7 +1374,7 @@ class WakeWorker:
         if os.name == "nt":
             options["creationflags"] |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
         self.process = subprocess.Popen(
-            [sys.executable, "-m", "imprint.wake_worker"], cwd=Path(__file__).resolve().parent.parent,
+            [sys.executable, "-P", "-m", "imprint.wake_worker"], cwd=Path(__file__).resolve().parent.parent,
             env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **options)
         process, events = self.process, self.events
 

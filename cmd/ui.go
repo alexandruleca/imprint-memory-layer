@@ -126,7 +126,7 @@ func superviseUI(pyArgs []string) {
 		if secret != "" {
 			env = append(env, "IMPRINT_DASHBOARD_SECRET_FILE="+writeDashboardSecretFile(dataDir, secret))
 		}
-		cmd := runner.CommandWithEnv(venvPython, pyArgs, env...)
+		cmd := runner.Python(venvPython, pyArgs, env...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		cmd.Stdin = os.Stdin
@@ -631,7 +631,7 @@ func launchChromeFallback(projectDir, dataDir, url string) {
 		return
 	}
 	snippet := fmt.Sprintf("from imprint.api import _launch_browser; _launch_browser(%q)", url)
-	cmd := runner.CommandWithEnv(venv, []string{"-c", snippet},
+	cmd := runner.Python(venv, []string{"-c", snippet},
 		"PYTHONPATH="+projectDir,
 		"IMPRINT_DATA_DIR="+dataDir,
 	)

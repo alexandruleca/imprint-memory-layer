@@ -23,7 +23,7 @@ func Scrub(args []string) {
 	lock := acquireOrEnqueue(dataDir, "scrub", args)
 	defer lock.Release()
 
-	child := runner.CommandWithEnv(venvPython, append([]string{"-m", "imprint.cli_scrub"}, args...),
+	child := runner.Python(venvPython, append([]string{"-m", "imprint.cli_scrub"}, args...),
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+dataDir)
 	child.Stdout, child.Stderr, child.Stdin = os.Stdout, os.Stderr, os.Stdin
 	if err := child.Run(); err != nil {

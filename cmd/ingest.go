@@ -126,7 +126,7 @@ for p, c in sorted(s['by_project'].items(), key=lambda x: -x[1]):
 }
 
 func runPython(venvPython string, envVars []string, script string) {
-	cmd := runner.CommandWithEnv(venvPython, []string{"-c", script}, envVars...)
+	cmd := runner.Python(venvPython, []string{"-c", script}, envVars...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -149,7 +149,7 @@ projects = find_projects(%q)
 print(json.dumps([{"name": p["name"], "path": p["path"], "type": p["type"]} for p in projects]))
 `, projectDir, targetDir)
 
-	out, err := runner.RunCapture(venvPython, "-c", detectScript)
+	out, err := runner.PythonOutput(venvPython, nil, "-c", detectScript)
 	if err != nil {
 		output.Fail("Project detection failed: " + err.Error())
 		return
@@ -184,7 +184,7 @@ print(json.dumps([{"name": p["name"], "path": p["path"], "type": p["type"]} for 
 		pyArgs = append(pyArgs, p.Path+":"+p.Name)
 	}
 
-	cmd := runner.CommandWithEnv(venvPython, pyArgs, envVars...)
+	cmd := runner.Python(venvPython, pyArgs, envVars...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin
@@ -205,7 +205,7 @@ print(json.dumps([{"name": p["name"], "path": p["path"]} for p in projects]))
 `, projectDir, parentDir)
 
 	projectName := filepath.Base(parentDir) // fallback
-	out, err := runner.RunCapture(venvPython, "-c", detectScript)
+	out, err := runner.PythonOutput(venvPython, nil, "-c", detectScript)
 	if err == nil {
 		var projects []struct {
 			Name string `json:"name"`
@@ -224,7 +224,7 @@ print(json.dumps([{"name": p["name"], "path": p["path"]} for p in projects]))
 		pyArgs = append(pyArgs, "--batch-size", strconv.Itoa(batchSize))
 	}
 
-	cmd := runner.CommandWithEnv(venvPython, pyArgs, envVars...)
+	cmd := runner.Python(venvPython, pyArgs, envVars...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin

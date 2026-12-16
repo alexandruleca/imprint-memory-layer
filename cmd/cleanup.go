@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/hunter/imprint/internal/configfile"
@@ -271,6 +272,22 @@ func claudeNamesFormerProject(project string) bool {
 		}
 	}
 	return false
+}
+
+// unprotectedClaudeEntry reports whether Claude Code starts this runtime as
+// releases before ADR 0448 registered it, loading modules from the folder it
+// starts in, and returns the entry's environment for setup to keep. An entry
+// the person wrote in another way stays theirs.
+func unprotectedClaudeEntry(project string) (map[string]any, bool) {
+	registrations := claudeCodeRegistrations()
+	value, err := registeredEntry(registrations[len(registrations)-1]) // the one Claude Code reads
+	entry, _ := value.(map[string]any)
+	args, _ := entry["args"].([]any)
+	if err != nil || !namesProject(entry["command"], project) || !slices.Equal(args, mcpServerArgs()[1:]) {
+		return nil, false
+	}
+	env, _ := entry["env"].(map[string]any)
+	return env, true
 }
 
 func cleanupClient(c clientCleanup, project string) error {

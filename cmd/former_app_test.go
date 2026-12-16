@@ -12,7 +12,7 @@ import (
 // claudeEntry is Claude Code's user registration of a runtime in project.
 func claudeEntry(project string) map[string]any {
 	return map[string]any{"type": "stdio", "command": "/Users/a/.local/share/imprint/.venv/bin/python",
-		"args": []any{"-m", "imprint"}, "env": map[string]any{"PYTHONPATH": project}}
+		"args": mcpServerArgs(), "env": map[string]any{"PYTHONPATH": project}}
 }
 
 func writeClaudeJSON(t *testing.T, home string, entry map[string]any) {
@@ -131,7 +131,7 @@ func TestSetupClaudeCodeMovesTheRegistrationOutOfImprintApp(t *testing.T) {
 	writeClaudeJSON(t, home, claudeEntry(legacyPackageProject))
 	got := run()
 	remove := strings.Index(got, "mcp remove --scope user imprint\n")
-	add := strings.Index(got, "mcp add --scope user imprint -e PYTHONPATH="+packageProject+" -- /bin/true -m imprint\n")
+	add := strings.Index(got, "mcp add --scope user imprint -e PYTHONPATH="+packageProject+" -- /bin/true -P -m imprint\n")
 	if remove < 0 || add < remove {
 		t.Fatalf("the registration in Imprint.app was not replaced; claude ran:\n%s", got)
 	}

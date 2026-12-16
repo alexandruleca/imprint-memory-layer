@@ -66,11 +66,11 @@ class KreuzbergInstallTests(ToolTestCase):
         for flag in ('--require-hashes', '--only-binary', ':all:'):
             self.assertIn(flag, install)
         self.assertTrue(install[-1].endswith('kreuzberg.lock.txt'))
-        self.assertEqual(check, [sys.executable, '-c', 'import kreuzberg'])
+        self.assertEqual(check, [sys.executable, '-P', '-c', 'import kreuzberg'])
 
     def test_without_uv_the_venvs_pip_installs(self):
         calls, _ = self.install(done(), done(), uv=None)
-        self.assertEqual(calls[0][:4], [sys.executable, '-m', 'pip', 'install'])
+        self.assertEqual(calls[0][:5], [sys.executable, '-P', '-m', 'pip', 'install'])
 
     def test_a_failed_install_says_why_and_how_to_install_by_hand(self):
         calls, error = self.install(done(1, err='No solution found\nno wheel for this platform'))

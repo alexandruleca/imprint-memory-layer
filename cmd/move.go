@@ -21,7 +21,7 @@ func Move(args []string) {
 	}
 	handle := acquireOrFail(dataDir, "move")
 	defer handle.Release()
-	child := runner.CommandWithEnv(python, append([]string{"-m", "imprint.projects"}, args...),
+	child := runner.Python(python, append([]string{"-m", "imprint.projects"}, args...),
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+dataDir)
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	if err := child.Run(); err != nil {

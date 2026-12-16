@@ -28,7 +28,7 @@ func runWorkspacePolicy(args []string, lock bool) {
 		handle := acquireOrFail(dataDir, "purge")
 		defer handle.Release()
 	}
-	child := runner.CommandWithEnv(python, append([]string{"-m", "imprint.cli_workspace"}, args...),
+	child := runner.Python(python, append([]string{"-m", "imprint.cli_workspace"}, args...),
 		"PYTHONPATH="+projectDir, "IMPRINT_DATA_DIR="+dataDir)
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	if err := child.Run(); err != nil {

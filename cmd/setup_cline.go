@@ -28,7 +28,7 @@ func SetupCline(backend func() backendPaths) {
 	bp := backend()
 	settings, rule := platform.ClineMCPSettingsPath(), platform.ClineRulesPath()
 	output.Info("Checking Cline MCP registration...")
-	added, err := jsonutil.EnsureMCPServer(settings, "imprint", clineServer(bp.VenvPython, []any{"-m", "imprint"}, map[string]any{
+	added, err := jsonutil.EnsureMCPServer(settings, "imprint", clineServer(bp.VenvPython, mcpServerArgs(), map[string]any{
 		"PYTHONPATH":       bp.ProjectDir,
 		"IMPRINT_DATA_DIR": bp.DataDir,
 	}))

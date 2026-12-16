@@ -33,7 +33,7 @@ func SetupCopilot(backend func() backendPaths) {
 	home := platform.CopilotHome()
 	registry := filepath.Join(home, "mcp-config.json")
 	output.Info("Checking Copilot MCP registration...")
-	added, err := jsonutil.EnsureMCPServer(registry, "imprint", copilotServer(bp.VenvPython, []any{"-m", "imprint"}, map[string]any{
+	added, err := jsonutil.EnsureMCPServer(registry, "imprint", copilotServer(bp.VenvPython, mcpServerArgs(), map[string]any{
 		"PYTHONPATH":       bp.ProjectDir,
 		"IMPRINT_DATA_DIR": bp.DataDir,
 	}))

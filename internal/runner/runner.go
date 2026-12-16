@@ -41,18 +41,20 @@ func RunCapture(name string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), err
 }
 
-// CommandWithEnv creates an exec.Cmd with extra environment variables.
-// Each env entry should be "KEY=VALUE".
-func CommandWithEnv(name string, args []string, env ...string) *exec.Cmd {
-	cmd := exec.Command(name, args...)
+// Python creates a command of Istaryo's Python with extra environment
+// variables, each "KEY=VALUE". With -m and -c Python looks for modules in the
+// folder it starts in before its own library, so a project's json.py would run
+// in place of the real one; -P leaves that folder out (ADR 0448).
+func Python(python string, args []string, env ...string) *exec.Cmd {
+	cmd := exec.Command(python, append([]string{"-P"}, args...)...)
 	cmd.Env = append(os.Environ(), env...)
 	return cmd
 }
 
-// RunCaptureEnv is like RunCapture but lets caller pass extra env vars.
-func RunCaptureEnv(name string, env []string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
-	cmd.Env = append(os.Environ(), env...)
+// PythonOutput runs Istaryo's Python as Python does and returns its combined
+// stdout+stderr.
+func PythonOutput(python string, env []string, args ...string) (string, error) {
+	cmd := Python(python, args, env...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

@@ -89,7 +89,7 @@ class AppleSiliconMigrationTests(unittest.TestCase):
                 migration.schedule()
             submit.assert_not_called()
         argv = queue._build_argv(migration.COMMAND, {}, job_id="a" * 32)
-        self.assertEqual(argv[1:3], ["-m", "imprint.embedding_migration"])
+        self.assertEqual(argv[1:4], ["-P", "-m", "imprint.embedding_migration"])
 
     def test_read_only_embedding_does_not_download_the_mlx_checkpoint(self):
         from imprint import embeddings

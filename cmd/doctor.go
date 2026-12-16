@@ -24,7 +24,7 @@ func Doctor(args []string) {
 		os.Exit(1)
 	}
 	arguments := append([]string{"-m", "imprint.doctor"}, args...)
-	command := runner.CommandWithEnv(python, arguments, "PYTHONPATH="+project, "IMPRINT_DATA_DIR="+platform.DataDir(project))
+	command := runner.Python(python, arguments, "PYTHONPATH="+project, "IMPRINT_DATA_DIR="+platform.DataDir(project))
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
 	if err := command.Run(); err != nil {
