@@ -24,7 +24,11 @@ class CommandLineTests(unittest.TestCase):
     def test_the_client_and_its_folders_are_arguments_never_shell_text(self):
         argv = sandbox.wrap(['grok', '-p', '$(touch x); "quoted"'], cwd='/w t', tmp='/t', writable=('/a', '/b'), shown=('.grok',),
                             over=(('/t/x.toml', '/home/me/.grok/sandbox.toml'),), server="exec '/bin/imprint-wsl' mcp")
-        self.assertEqual(argv[:4], ['sh', '-c', sandbox.script(), 'istaryo-sandbox'])
+        if sys.platform == 'darwin':
+            from imprint import sandbox_macos
+            self.assertEqual(argv[:4], sandbox_macos.PREFIX)
+        else:
+            self.assertEqual(argv[:4], ['sh', '-c', sandbox.script(), 'istaryo-sandbox'])
         self.assertEqual(argv[4:8] + argv[9:11],
                          ['/w t', '/t', '/a\n/b', '.grok', '/t/x.toml\t/home/me/.grok/sandbox.toml', "exec '/bin/imprint-wsl' mcp"])
         self.assertEqual(argv[11:], ['grok', '-p', '$(touch x); "quoted"'])
@@ -59,11 +63,22 @@ class CommandLineTests(unittest.TestCase):
             sandbox.wrap(['grok'], server=server, cwd='/site', tmp='/work/sit')
 
     def test_places_without_a_sandbox_say_why(self):
-        for platform, where, said in (('linux', None, None), ('win32', 'Ubuntu', None), ('win32', None, 'inside WSL'), ('darwin', None, 'macOS')):
+        for platform, where, said in (('linux', None, None), ('win32', 'Ubuntu', None), ('win32', None, 'inside WSL')):
             with patch.object(sandbox.sys, 'platform', platform):
                 reason = sandbox.unsupported(where)
             self.assertEqual(reason is None, said is None, platform)
             self.assertIn(said or '', reason or '')
+
+    def test_seatbelt_requires_apple_silicon_and_the_os_launcher(self):
+        from imprint import sandbox_macos
+        with patch.object(sandbox.sys, 'platform', 'darwin'), patch.object(sandbox_macos.platform, 'machine') as machine:
+            machine.return_value = 'x86_64'
+            self.assertIn('Apple Silicon', sandbox.unsupported())
+            machine.return_value = 'arm64'
+            with patch.object(sandbox_macos.os, 'access', return_value=False):
+                self.assertIn('sandbox-exec', sandbox.unsupported())
+            with patch.object(sandbox_macos.os, 'access', return_value=True):
+                self.assertIsNone(sandbox.unsupported())
 
 
 class CheckTests(unittest.TestCase):

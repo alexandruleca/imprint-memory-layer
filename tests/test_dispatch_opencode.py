@@ -154,6 +154,9 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(argv[9].split('\n'), [f'/home/me/t/.opencode/{kind}/opencode\t{ME.folders[kind]}' for kind in ME.folders])
         self.assertEqual(argv[10], f'IMPRINT_CLIENT_SESSION=0f0e-12 {ME.server}')
         self.assertEqual(variables['OPENCODE_DB'], 'opencode.db')
+        if sys.platform == 'darwin':
+            for kind, (name, _) in opencode.FOLDERS.items():
+                self.assertEqual(variables[name], f'/home/me/t/.opencode/{kind}')
         self.assertNotIn('OPENCODE_CONFIG_CONTENT', variables)
 
     def test_a_free_model_is_used_only_when_the_person_chose_one(self):

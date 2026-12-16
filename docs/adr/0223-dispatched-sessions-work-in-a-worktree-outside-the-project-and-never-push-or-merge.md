@@ -11,6 +11,7 @@ description: Each Dispatched session works on its Task's branch in a git worktre
   - [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) — Imprint takes in the base and a session may finish that merge
   - [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) — its "The branch": the first dispatch makes the Task's branch from the project's main branch, not from whatever the folder has checked out
   - [ADR 0285](0285-the-dispatcher-passes-over-occupied-task-branches.md) — work, review and Stale takeover pass over a branch checked out in another worktree before claiming
+  - [ADR 0495](0495-a-start-moves-off-an-abandoned-task-branch-and-off-a-base-that-is-gone.md) — which of a Task's branches a worktree made earlier continues
 - Related: [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (Task branches and pushing), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher), [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) (reviews), [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) (lost claims)
 
 ## Context

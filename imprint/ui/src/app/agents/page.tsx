@@ -40,7 +40,7 @@ import { cn } from "@/lib/utils";
 /** What each tab is for. The navigation lists the tabs as pages (lib/pages.ts), so each is headed by its own name. */
 const DESCRIPTIONS: Record<AgentsTab, string> = {
   live: "What each agent on this device is doing right now, its Task and its tokens, read from its own transcript without asking any model.",
-  "needs-you": "Everything your agents and the board wait on you for, one entry per task: comments to you, tasks assigned to you or waiting for your review or move, stale work and agents waiting for an answer.",
+  "needs-you": "Everything your agents and the board wait on you for, one entry per task: comments to you, tasks assigned to you or waiting for your review or move, stale work and agents waiting for an answer. What Mend settled for you is listed there too.",
   board: "The workspace's Tasks, shared by every connected agent: what is ready, who is working on what, and what is stuck or waiting for you.",
   features: "Track each Feature, see what it’s waiting for and open its Tasks in working order.",
   history: "Every session an AI client ran with Istaryo: its agent, Tasks, tokens and the tools it called. Calls are kept for 30 days, with their arguments shortened and secrets redacted.",

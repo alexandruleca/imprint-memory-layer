@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from imprint import cli_tasks, needs_you, server, tasks, tasks_tool
 from imprint.dispatch import decisions, dispatched, guards, mending, status, store
-from imprint.tasks import settlements
+from imprint.tasks import settled, settlements
 from imprint.tasks.actors import SYSTEM
 
 from gone_process import gone_pid
@@ -50,6 +50,7 @@ class DecisionCase(RepairCase):
             'settle_question': {'option': '1'}, 'hand_back': {'instructions': '1. Go on'},
             'correct_task': {'description': 'Corrected'}, 'correct_blockers': {'add_blockers': [self.other()]},
             'clear_block': {}, 'release_follow_up': {}, 'settle_comments': {'comments': ['0' * 32]},
+            'start_work': {'instructions': '1. Go on'},
         }
 
     def other(self):
@@ -271,9 +272,9 @@ class SettleQuestionTests(DecisionCase):
     def test_the_person_still_sees_it_and_their_answer_wins(self):
         self.ask()
         self.decide('settle_question', option='Postgres')
-        row = next(r for r in needs_you.rows("default")["rows"] if r['kind'] == 'question')
-        self.assertIn('Mend settled with "Postgres"', row['reason'])
-        self.assertEqual(row['question']['why'], WHY)
+        self.assertEqual(needs_you.rows('default')['rows'], [])  # in the list of decisions instead (ADR 0497)
+        [entry] = settled.decisions('default')['entries']
+        self.assertEqual((entry['did'], entry['why']), ('"Which store?" → Postgres', WHY))
         worker = tasks.agent('conversation:worker', name='bellows', client='codex')
         tasks.claim(self.task, actor=worker, pid=os.getpid())
         answered = tasks.answer(self.task, 'SQLite')

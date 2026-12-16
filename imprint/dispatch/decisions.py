@@ -67,6 +67,14 @@ def _numbered(instructions: str) -> str:
     return instructions
 
 
+def _start_work(task: str, given: dict, common: dict) -> dict:
+    from . import mend_work
+    settlements.keep_boundary(task, 'start_work', workspace=common['workspace'])  # before anything asks git
+    if why := mend_work.refusal(tasks.get(task, workspace=common['workspace']), common['workspace']):
+        raise ValueError(why)
+    return settlements.start_work(task, _numbered(given['instructions']), **common)
+
+
 _MAKE = {
     'settle_question': lambda task, given, common: settlements.settle_question(
         task, given['option'], question=given['question'], **common),
@@ -79,6 +87,7 @@ _MAKE = {
     'release_follow_up': lambda task, given, common: settlements.release_follow_up(task, **common),
     'settle_comments': lambda task, given, common: settlements.settle_comments(
         task, given['comments'] or [], reply=given['reply'], **common),
+    'start_work': _start_work,
 }
 
 

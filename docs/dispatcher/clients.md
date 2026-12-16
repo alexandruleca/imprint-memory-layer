@@ -15,7 +15,8 @@ A Task assigned to a client still goes there; otherwise the role's pin, then `di
 When Review is pinned to the client that did the work, the next allowed client reviews that Task, and the strip says so.
 When a role's pinned client cannot run here, that role falls back to the clients in turn and the strip says so ([ADR 0261](../adr/0261-the-dispatcher-hands-new-work-to-its-clients-in-turn.md), [ADR 0298](../adr/0298-each-dispatcher-role-may-pin-its-own-client.md)).
 It starts Claude Code, Codex, Cursor CLI, OpenCode and Grok, each only through a one-shot mode with an OS sandbox or a check of each action and never with a bypass flag ([ADR 0222](../adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)).
-OpenCode and Grok start only on Linux and in WSL, inside Istaryo's sandbox, and stay unavailable with the reason on native Windows and, until real Dispatched runs verify the Seatbelt profile, on macOS ([ADR 0449](../adr/0449-istaryo-starts-grok-and-opencode-only-where-its-sandbox-holds.md), [ADR 0448](../adr/0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md)).
+Dispatched OpenCode and Grok use bubblewrap on Linux and in WSL, and Seatbelt on Apple Silicon Macs ([ADR 0499](../adr/0499-seatbelt-confines-dispatched-clients-on-apple-silicon.md)).
+They remain unavailable on native Windows.
 Clients still without a safe mode, such as Cline and OpenClaw, are listed where they are installed and never started.
 Each can write in its run's temp folder, its `$TMPDIR`: Claude Code and Cursor CLI get it with `--add-dir` as a working folder of their own (Cursor CLI's sandbox otherwise refuses it), and Codex as its only entry in `writable_roots` ([ADR 0324](../adr/0324-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md); checked on Linux in WSL with Claude Code 2.1.332, Codex 0.171 and Cursor CLI 2026.12.02).
 Codex gets no write access to the repository's git folder, which holds the settings and hooks git runs outside any sandbox; its commits go through the escalation its note asks for, which Codex's automatic review approves ([ADR 0347](../adr/0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md)).
@@ -23,7 +24,7 @@ Cursor CLI runs only where its sandbox can (on Linux, a kernel with Landlock; on
 On Linux and inside WSL, a Linux build of Codex runs with its network proxy and a permission profile that lets commands bind and connect on a loopback of their own, so tests that start their own local servers (Playwright, API tests) run, while the services running on your computer and every outside address stay out of reach; on Windows Codex's sandbox already allows loopback, so its command line is unchanged there, as it is for a Windows Codex that WSL would start, a Codex started through a wrapper script,
 or one whose node comes from an empty or relative PATH entry ([ADR 0260](../adr/0260-dispatched-codex-sessions-may-reach-loopback-addresses.md)).
 
-OpenCode has no sandbox, so it runs inside Istaryo's ([ADR 0448](../adr/0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md), [ADR 0455](../adr/0455-dispatched-opencode-works-on-copies-with-a-model-the-person-set.md)): on Linux and in WSL with bubblewrap (`bwrap`) installed, never on native Windows or macOS ([ADR 0449](../adr/0449-istaryo-starts-grok-and-opencode-only-where-its-sandbox-holds.md)).
+OpenCode has no sandbox, so it runs inside Istaryo's ([ADR 0448](../adr/0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md), [ADR 0455](../adr/0455-dispatched-opencode-works-on-copies-with-a-model-the-person-set.md)): on Linux and in WSL with bubblewrap (`bwrap`) installed, or on Apple Silicon with Seatbelt ([ADR 0449](../adr/0449-istaryo-starts-grok-and-opencode-only-where-its-sandbox-holds.md)).
 It uses the `model` your `opencode.json` sets, and is unavailable, with the reason, while none is set or that model cannot be used.
 Each session gets copies of your settings and sign-in that end with it; your own files are not changed.
 An action your settings or the project's ask about for everything, such as any edit, is allowed inside the sandbox; one they single out, such as `git push *`, is refused, and what they refuse stays refused.
@@ -56,11 +57,15 @@ Shell hooks and Git Bash need Git for Windows 2.98 or later inside it; native `g
 A session that moves its worktree to a branch in another folder than its own cannot write that branch, and the next start there stops with the reason until you switch the worktree back.
 
 On macOS, the client checks use [process groups](../adr/0488-bound-macos-client-checks-with-process-groups.md) so they can end a timed-out command and its children without installing GNU `timeout`.
-To test the candidate profile in a disposable repository, run `python -m unittest discover -s tests -p test_seatbelt.py -v` on macOS and on a Linux host with bubblewrap.
-The probe compares a Task commit, protected paths, private files and a disposable listener named `docker.sock`.
-It leaves the real Docker daemon and client profiles alone.
-The [profile](../../tests/seatbelt-probe.sb) is for this probe only.
-Both clients remain unavailable on macOS pending verification of real Dispatched runs.
+The [Seatbelt launcher](../../imprint/sandbox_macos.py) needs Apple Silicon, `/usr/bin/sandbox-exec` and a linked worktree with file-based Git refs.
+Before a run, the Dispatcher tries the sandbox and refuses to start the client if the check fails.
+The client has a private home, the worktree, its scratch folder and the parts of Git that a Task commit writes.
+OpenCode uses private XDG folders and Grok reads its existing sign-in through a read-only link.
+Istaryo's server stays outside and connects through named pipes.
+Hosted Grok and OpenCode sessions remain unavailable on macOS.
+
+The production launcher and live client sessions still need native verification.
+The disposable probe in `tests/test_seatbelt.py` compares a Task commit, protected paths, private files and a listener named `docker.sock` without using the real Docker daemon or client profiles.
 
 On Windows, `istaryo tasks dispatch status` waits up to two seconds for client checks, including checks in the WSL distributions where projects live ([ADR 0307](../adr/0307-the-dispatchers-status-answers-from-what-the-device-knows.md)).
 If a location's checks are incomplete, the command names it under `Client checks incomplete` (`client_checks_pending` in JSON).

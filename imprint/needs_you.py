@@ -107,8 +107,6 @@ def _question(asked: dict, hours: float) -> dict:
             'recommendation': asked.get('recommendation'), 'category': asked.get('category'),
             'assumed': answer.get('text') if answer.get('assumed') else None,
             'assumed_at': answer.get('at') if answer.get('assumed') else None,
-            # Why Mend chose it (ADR 0491); None for a recommendation assumed after the wait.
-            'why': answer.get('why') if answer.get('assumed') else None,
             'until': asked['at'] + hours * 3600 if waits else None}
 
 
@@ -129,8 +127,9 @@ def _assumption_hours(workspace: str, asked: dict, memo: dict) -> float:
 
 
 def _question_rows(open_states: list[dict], workspace: str) -> list[dict]:
-    """A Question waiting on each Task, and one Imprint assumed that the
-    person has not answered: each is answered in the list (ADR 0256)."""
+    """A Question waiting on each Task, and one Imprint assumed after the wait
+    that the person has not answered: each is answered in the list (ADR
+    0256). One Mend settled is in the list of its decisions (ADR 0497)."""
     memo: dict = {}
     found = []
     for state in open_states:
@@ -144,10 +143,9 @@ def _question_rows(open_states: list[dict], workspace: str) -> list[dict]:
                        _short(f"{who} {'ask' if who == 'You' else 'asks'}: {asked['text']}"), asked['at'], workspace, state.get('project'))
             row['question'] = _question(asked, hours)
             found.append(row)
-        elif assumed:
+        elif assumed and 'why' not in assumed['answer']:
             row = _row('question', f"assumed:{state['id']}:{assumed['id']}", state['id'], state['title'],
-                       _short((f"Mend settled with \"{assumed['answer']['text']}\": " if 'why' in assumed['answer'] else
-                               f"Nobody answered in time, so Istaryo assumed \"{assumed['answer']['text']}\" for: ")
+                       _short(f"Nobody answered in time, so Istaryo assumed \"{assumed['answer']['text']}\" for: "
                               + assumed['text']), assumed['answer']['at'], workspace, state.get('project'))
             row['question'] = _question(assumed, 0.0)
             found.append(row)
@@ -459,7 +457,7 @@ def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
 def _rows(workspace: str | None, live: dict | None) -> dict:
     active = workspace or config.get_active_workspace()
     workspaces = [active, *(w for w in config.get_known_workspaces() if w != active)]
-    from .dispatch import mend_log, symptoms
+    from .dispatch import mend_log, symptoms, waiting
     from . import board_device
     found = [*_answers(active, live), *_workspace_requests(active)]
     if board_device.enabled():
@@ -468,6 +466,8 @@ def _rows(workspace: str | None, live: dict | None) -> dict:
     # A comment is read and a workspace request declined; nothing marks them dismissed.
     dismissed = set(_dismissed([r for r in found if r['kind'] not in ('comment', 'workspace')], active))
     found = [r for r in found if r['id'] not in dismissed]
+    for name in {row['workspace'] for row in found}:
+        waiting.mark(found, name)
     # Escalated Waiting-to-land first (ADR 0288), then newest.
     found.sort(key=lambda r: (0 if r.get('kind') == 'landing' and r.get('escalated') else 1, -(r['since'] or 0)))
     return {'workspace': active, 'rows': found}
@@ -477,11 +477,13 @@ def beyond(rows_: list[dict], waiting_ids) -> list[dict]:
     """The rows an agents-waiting count does not already hold: an agent
     waiting for the person's answer is one of the waiting agents too, and
     counts once (ADR 0241). Waiting-to-land rows under a day old stay on the
-    list but do not count on the orb or tray (ADR 0288)."""
+    list but do not count on the orb or tray (ADR 0288), nor does what Mend
+    looks at first (ADR 0497)."""
     waiting_ids = set(waiting_ids)
     return [r for r in rows_
             if not (r['kind'] == 'answer' and r['id'].split(':')[1] in waiting_ids)
-            and not (r['kind'] == 'landing' and not r.get('escalated'))]
+            and not (r['kind'] == 'landing' and not r.get('escalated'))
+            and (r.get('mend') or {}).get('state') != 'looking']
 
 
 def entries(rows_: list[dict]) -> int:

@@ -153,7 +153,7 @@ One kind of work a device's Dispatcher takes on for a workspace. Refine prepares
 _Avoid_: mode, job type, capability
 
 **Mend**:
-The Role whose Dispatched sessions diagnose why the flow has stopped moving a Task or a device, and free it where a repair is proven safe. When the person lets it decide for them, it also settles what waits for them but does not need them. It wakes on symptoms, on the person's request and, when it may decide, on what has waited for them a while, never on a schedule. It keeps running when the failure limit switches the other Roles off, and never switches them back on.
+The Role whose Dispatched sessions diagnose why the flow has stopped moving a Task or a device, and free it where a repair is proven safe. When the person lets it decide for them, it also settles what waits for them but does not need them, and sends a Task that needs work to a Work session with what it found. It wakes on symptoms, on the person's request and, when it may decide, on what has waited for them a while, never on a schedule. It keeps running when the failure limit switches the other Roles off, and never switches them back on.
 _Avoid_: medic, doctor, janitor, watchdog
 
 **Symptom**:
@@ -197,7 +197,8 @@ _Avoid_: override, custom copy
 ### Artifacts
 
 **Artifact**:
-Something an agent made for the person to look at rather than to keep in a codebase, such as a page, document, diagram or mockup; it belongs to one Workspace and may belong to a Project.
+Something an agent made for the person to look at rather than to keep in a codebase, such as a page, document, diagram, deck or canvas.
+It belongs to one Workspace and may belong to a Project.
 _Avoid_: output, attachment, page (for the whole thing)
 
 **Version**:
@@ -209,11 +210,15 @@ What an Artifact is and how it is shown: page, document, diagram, svg, image, co
 _Avoid_: type, format, mime type
 
 **Deck**:
-An Artifact of Kind deck: HTML slides shown one at a time in 16:9, each a top-level `<section>` with its own id, and optional speaker notes that stay on the person's devices.
+An Artifact made of HTML slides, each a top-level `<section>` with its own id, shown one at a time in a fixed 16:9 frame.
+Optional speaker notes stay on the person's devices and are absent from Public links, Presentations and Demos.
 _Avoid_: slideshow, presentation (a Presentation is live through a Public link), slides (for the Artifact as a whole)
 
 **Canvas**:
-An Artifact of Kind canvas: a design of several screens, each an HTML file at a place on a board, with notes between them, grouped into pages.
+An Artifact that arranges separate HTML screens and notes on a board, grouped into pages.
+Links between screens let the person or a Visitor play the prototype.
+Board notes are visible to Visitors.
+A canvas Presentation is live only.
 _Avoid_: board (the Board holds Tasks; a canvas's board is only its layout), whiteboard, mockup (for the Artifact as a whole)
 
 **Public link**:

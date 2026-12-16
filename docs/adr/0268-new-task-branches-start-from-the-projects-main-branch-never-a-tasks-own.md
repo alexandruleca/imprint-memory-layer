@@ -10,6 +10,7 @@ description: A Task's first dispatch makes its branch from the project's main br
   - [ADR 0253](0253-a-devices-dispatcher-sets-up-the-projects-it-has-work-for.md) — what a device records as the branch work starts from: the project's main branch by the same rule, never a Task's branch
 - Amended by:
   - [ADR 0453](0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md) — when a Feature is in branch mode, its Tasks start from the Feature branch; a managed Feature branch is excluded from project bases
+  - [ADR 0495](0495-a-start-moves-off-an-abandoned-task-branch-and-off-a-base-that-is-gone.md) — a Task begun on another Task's branch that is gone goes on from the project's main branch
 - Related: [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) (a Task's branch takes in its base; a Blocker counts once its work is in it), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy merges into the base)
 
 ## Context

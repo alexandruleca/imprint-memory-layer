@@ -30,6 +30,8 @@ MAX_PAGE = 100
 DIGEST_DAYS = 7
 # Entries a digest shows itself; the rest are in the Mend log.
 DIGEST_LINES = 8
+# Decisions it lists, beside those: what Mend settled for the person is what they read it for (ADR 0497).
+DIGEST_DECISIONS = 20
 DIGEST_KIND = 'digest'
 DIGEST_PREFIX = 'mend-digest:'
 PERFORMED, REFUSED = 'performed', 'refused'  # a repair's or a decision's outcomes (ADRs 0313, 0491)
@@ -133,6 +135,17 @@ def _decision(row: dict) -> str | None:
     ``repairs._log`` starts the detail with its name."""
     name = (row.get('detail') or '').partition(':')[0]
     return name if row.get('outcome') in (PERFORMED, REFUSED) and name in (*decisions.DECISIONS, decisions.LEAVE) else None
+
+
+def _made(row: dict) -> bool:
+    """Whether the entry is a decision Mend made for the person."""
+    return row.get('outcome') == PERFORMED and _decision(row) in decisions.DECISIONS
+
+
+def _why(row: dict) -> str:
+    """The reason in a decision's entry: ``repairs._log`` puts it after the decision and its Task."""
+    _, found, why = row['diagnosis'].partition(f" on {row.get('task')}: ")
+    return why if found else ''
 
 
 def _entry(row: dict, board: dict[str, dict], filed: dict[str, list[str]]) -> dict:
@@ -281,15 +294,21 @@ def digests(workspace: str, *, now: float | None = None) -> list[dict]:
         made = list({ref['id']: ref for ref in made}.values())
         day_drift = [{key: value for key, value in item.items() if key != 'digest_day'}
                      for item in drift_by_day.get(day, [])]
+        settled = [entry for entry in entries if _made(entry)]
+        others = [entry for entry in entries if not _made(entry)]
         lines = [{**_entry(entry, board, filed), 'diagnosis': _short(entry['diagnosis'], LINE_CHARS)}
-                 for entry in entries[:DIGEST_LINES]]
+                 for entry in others[:DIGEST_LINES]]
+        made_for_you = [{'task': entry.get('task'), 'title': (board.get(entry.get('task')) or {}).get('title'),
+                         'decision': _decision(entry), 'why': _short(_why(entry), LINE_CHARS), 'at': entry['at']}
+                        for entry in settled[:DIGEST_DECISIONS]]
         since = entries[0]['at'] if entries else _midnight(day)
         found.append({
             'kind': DIGEST_KIND, 'id': _digest_id(device, day), 'task': None,
             'title': _day_title(day), 'reason': summary(counts, made, day_drift), 'since': since,
             'workspace': workspace, 'project': None,
             'digest': {'day': day.isoformat(), 'counts': counts, 'entries': lines,
-                       'more': max(0, len(entries) - DIGEST_LINES), 'filed': made,
+                       'more': max(0, len(others) - DIGEST_LINES) + max(0, len(settled) - DIGEST_DECISIONS),
+                       'decisions': made_for_you, 'filed': made,
                        'settings': day_drift},
         })
     return found

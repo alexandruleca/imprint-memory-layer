@@ -37,7 +37,7 @@ const faqs: { q: string; a: string; link?: { href: string; text: string } }[] = 
   },
   {
     q: 'What is Istaryo Forge?',
-    a: 'It is what your agents become once they share Istaryo: one memory and one Board of Tasks across every tool and every device you pair. Agents claim, checkpoint and hand over Tasks, and each device can take a part by itself once you tick its roles: Refine gives Backlog Tasks acceptance criteria, Work builds Ready ones in worktrees of their own, Review has another client check the work and hands Tasks stopped only by the review-round limit back to the agents unless they need your input, Land merges what a review passed and approved GitHub pull requests into dev (never main unless you allow it: there it opens one GitHub pull request per Task for you to merge, or waits for you with a link), and Mend diagnoses Tasks the flow stopped moving. Every role is off until you switch it on, agents run only through their client\'s sandbox or per-action check, and one Needs-you list holds everything waiting for you, where Ready for pickup hands a Task back to the agents in one step. Tick Keep to this device to keep a machine out of it: it takes only its own Tasks, and the others leave them alone. Run `istaryo tasks dispatch roles work,review` on one device and `istaryo tasks dispatch roles review,land` on another to start.',
+    a: 'It is what your agents become once they share Istaryo: one memory and one Board of Tasks across every tool and every device you pair. Agents claim, checkpoint and hand over Tasks, and each device can take a part by itself once you tick its roles: Refine gives Backlog Tasks acceptance criteria, Work builds Ready ones in worktrees of their own, Review has another client check the work and hands Tasks stopped only by the review-round limit back to the agents unless they need your input, Land merges what a review passed and approved GitHub pull requests into dev (never main unless you allow it: there it opens one GitHub pull request per Task for you to merge, or waits for you with a link), and Mend diagnoses Tasks the flow stopped moving and, when you let it decide for you, settles what waits for you but does not need you, with every decision listed so you can change it. Every role is off until you switch it on, agents run only through their client\'s sandbox or per-action check, and one Needs-you list holds everything waiting for you, where Ready for pickup hands a Task back to the agents in one step. Tick Keep to this device to keep a machine out of it: it takes only its own Tasks, and the others leave them alone. Run `istaryo tasks dispatch roles work,review` on one device and `istaryo tasks dispatch roles review,land` on another to start.',
   },
   {
     q: 'Can agents in different tools work on the same tasks?',
@@ -45,7 +45,7 @@ const faqs: { q: string; a: string; link?: { href: string; text: string } }[] = 
   },
   {
     q: 'Can several Tasks land together as one Feature?',
-    a: 'Yes. Turn on `dispatch.feature_branches` for new Features. It is off by default. Each Task starts from a shared branch in its repository and merges back into it after review. Sibling Tasks can use those changes right away. Land checks the complete Feature against the latest project base and queues it after combined review and CI. If another Feature lands first, the checks run again on the updated branch. You can pause landing or opt out before work starts.',
+    a: 'Yes. New Features use `dispatch.feature_branches` by default. Features already in progress keep their workflow. Each Task starts from a shared branch in its repository and merges back into it after review. Sibling Tasks can use those changes right away. Land checks the complete Feature against the latest project base and queues it after combined review and CI. If another Feature lands first, the checks run again on the updated branch. You can pause landing or opt out before work starts.',
   },
   {
     q: 'Can a Task be meant for one operating system?',
@@ -53,8 +53,13 @@ const faqs: { q: string; a: string; link?: { href: string; text: string } }[] = 
   },
   {
     q: 'Where do my agents put the pages, reports and mockups they make for me?',
-    a: 'In Istaryo, as Artifacts. A web page, a report, a Mermaid diagram, an SVG, a picture or a design mockup an agent makes for you to look at lands on the dashboard\'s Artifacts page, with every Version and its note, in a sandbox that cannot read the dashboard or your memory, and on your paired devices. Pin a Comment to any spot and the agent that made it hears of it; share one Version through an end-to-end encrypted Public link for up to 7 days, present it live to everyone who opens the link, and save the Presentation as a Demo that replays.',
+    a: 'Open Artifacts on any paired device. Each card keeps the Versions your agents publish. Pin a Comment to a spot, compare the next Version and share one Version by encrypted Public link for up to seven days.',
     link: { href: '/artifacts-and-presentations/#questions', text: 'More questions about Artifacts and Presentations' },
+  },
+  {
+    q: 'Should I ask for a page, a deck or a canvas?',
+    a: 'Ask for a page for a report or a single mockup. A deck shows one slide at a time and keeps speaker notes out of Public links and replays. A canvas puts several live screens side by side so you can try a prototype. Its design notes are visible to visitors. You can present it live, but saving a canvas as a Demo is unavailable.',
+    link: { href: '/artifacts-and-presentations/#how-it-goes', text: 'See how decks and canvases work' },
   },
   {
     q: 'Can I dictate a note or a chat message?',

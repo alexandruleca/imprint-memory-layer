@@ -15,24 +15,31 @@ later answer, edit or move stands over any settlement.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Callable
 
+from ..sqlite_rows import fetch
 from .actors import MEND, SYSTEM, _actor
 from .changes import _check_blockers, _held
 from .comments import _poke, mark_read
 from .generations import LAST_GENERATION, _compute
 from .questions import _short, pending, recommended
 from .state import _set_changes
-from .store import _append, _events, _project, _uid, _writing
+from .store import _append, _events, _project, _reading, _uid, _writing
 from .validation import ASSIGNEES, CRITERION_CHARS, TEXT_CHARS, _criteria, _redacted, _text, option_index
 from .view import _view
 
 DECIDED = 'mend_decided'
+# The person changed one of those decisions (``settled.change``).
+CHANGED = 'mend_changed'
 DECISIONS = ('settle_question', 'hand_back', 'correct_task', 'correct_blockers', 'clear_block',
-             'release_follow_up', 'settle_comments')
-# How often Mend settles one Task for one reason before it stays with the person.
+             'release_follow_up', 'settle_comments', 'start_work')
+# A Work session started on Mend's word (``start_work``); each counts, on whichever device it ran.
+WORK_STARTED = 'mend_work_started'
+# How often Mend settles one Task for one reason before it stays with the person,
+# and how many Work sessions it may send one Task to.
 LIMIT = 2
 # The Questions Mend may settle; of an ``access`` one only an option that asks nothing of the person.
 CATEGORIES = ('decision', 'access')
@@ -62,10 +69,75 @@ class _Settling:
 
 @dataclass
 class _Settled:
-    """What a decision did: ``said`` for the Task's comment, ``replaced`` for its history."""
+    """What a decision did: ``said`` for the Task's comment, ``changed`` in a
+    few words for the list of decisions, ``replaced`` for its history."""
     said: str
+    changed: str
     replaced: dict
     to: tuple[str, ...] = ('holder',)
+    instructions: str | None = None  # for the session an order starts
+
+
+@dataclass(frozen=True)
+class WorkOrder:
+    """Mend's latest ``start_work`` on a Task: what the session is to do, why,
+    the mending that said so, and the sessions Mend's word has started on the
+    Task so far."""
+    id: str
+    instructions: str
+    why: str
+    run: str
+    sessions: int
+
+    @property
+    def spent(self) -> bool:
+        return self.sessions >= LIMIT
+
+
+def work_order(events: list[dict]) -> WorkOrder | None:
+    """The order the Task of ``events`` stands under, or None. Finished work,
+    a move, block or assignment of the person's and a later decision of
+    Mend's to hand the Task back each end it."""
+    order, sessions = None, 0
+    for event in events:
+        kind, data = event['kind'], event['data']
+        if kind == WORK_STARTED and event['actor'] == 'system':
+            sessions += 1
+        elif kind == DECIDED and event['actor'] == 'system' and data.get('decision') in ('start_work', 'hand_back'):
+            order = event if data['decision'] == 'start_work' and isinstance(data.get('instructions'), str) else None
+        elif (kind == 'moved' and data.get('status') in ENDED
+              or event['actor'] == 'user' and kind in ('moved', 'assigned', 'blocked', 'released')):
+            order = None
+    if order is None:
+        return None
+    data = order['data']
+    return WorkOrder(order['id'], data['instructions'], str(data.get('why') or ''), str(data.get('run') or ''), sessions)
+
+
+def work_orders(workspace: str | None = None) -> dict[str, WorkOrder]:
+    """Every Task that stands under an order, by id."""
+    found = {}
+    with _reading(workspace) as conn:
+        if conn is None:
+            return found
+        rows = fetch(conn, 'SELECT tasks.id AS id, events.task AS uid, events.data AS data FROM events '
+                           'JOIN tasks ON tasks.uid = events.task WHERE events.kind = ?', (DECIDED,))
+        sent = {row['uid']: row['id'] for row in rows if json.loads(row['data']).get('decision') == 'start_work'}
+        for uid, task in sent.items():
+            if order := work_order(_events(conn, uid)):
+                found[task] = order
+    return found
+
+
+def work_started(task: str, order: str, *, run: str, workspace: str | None = None) -> None:
+    """Count a Work session that started under ``order``."""
+    with _writing(workspace) as conn:
+        _append(conn, _uid(conn, task), WORK_STARTED, {'order': order, 'run': run, 'by': MEND}, _actor(SYSTEM))
+
+
+def session_of_order(events: list[dict], run: str) -> bool:
+    """Whether the Dispatched run ``run`` was a session of an order."""
+    return any(event['kind'] == WORK_STARTED and event['data'].get('run') == run for event in events)
 
 
 def _put_by(events: list[dict], value: str, *, created: str, kind: str, add: str, remove: str) -> str | None:
@@ -100,6 +172,17 @@ def settled(events: list[dict], decision: str) -> int:
                and event['data'].get('decision') == decision)
 
 
+def stays(events: list[dict], decision: str) -> str | None:
+    """Why ``decision`` is not Mend's to make on the Task of ``events`` again:
+    ``'taken back'`` by the person or past the ``'limit'``; else None."""
+    if any(event['kind'] == CHANGED and event['actor'] == 'user' and event['data'].get('decision') == decision
+           for event in events):
+        return 'taken back'
+    if settled(events, decision) >= LIMIT:
+        return 'limit'
+    return None
+
+
 def _refuse_persons(at: _Settling, decision: str) -> None:
     """The boundary every decision keeps (ADR 0491)."""
     state, asked = at.state, pending(at.state)
@@ -118,9 +201,19 @@ def _refuse_persons(at: _Settling, decision: str) -> None:
                               'only the person answers it, and Mend leaves the Task alone until then')
     if asked and decision not in ('settle_question', 'settle_comments'):
         raise ValueError(f"{state['id']} waits on a Question: settle that first")
-    if settled(at.events, decision) >= LIMIT:
-        raise PermissionError(f"Mend made the decision {decision} on {state['id']} {LIMIT} times already: "
-                              'it stays with the person now')
+    if why := stays(at.events, decision):
+        raise PermissionError(f"Mend made the decision {decision} on {state['id']} {LIMIT} times already: it stays "
+                              'with the person now' if why == 'limit' else
+                              f"The person took the decision {decision} on {state['id']} back: it stays with them")
+
+
+def keep_boundary(task: str, decision: str, *, workspace: str | None = None) -> None:
+    """Raise what refuses ``decision`` on ``task`` as it stands, for a caller
+    with slower checks of its own to run before the write asks again."""
+    with _reading(workspace) as conn:
+        uid, view = _uid(conn, task), _view(conn)
+        _refuse_persons(_Settling(conn, uid, view.by_uid[uid], view, _events(conn, uid), lambda kind, data: None),
+                        decision)
 
 
 def _settle(task: str, decision: str, change: Callable[[_Settling], _Settled], *, why: str, run: str,
@@ -138,7 +231,8 @@ def _settle(task: str, decision: str, change: Callable[[_Settling], _Settled], *
         if check:
             check(view.public(at.state))
         did = change(at)
-        at.write(DECIDED, {'decision': decision, 'why': why, 'run': run, 'replaced': did.replaced})
+        at.write(DECIDED, {'decision': decision, 'why': why, 'run': run, 'changed': did.changed, 'replaced': did.replaced,
+                           **({'instructions': did.instructions} if did.instructions else {})})
         at.write('comment', {'text': _text(f'{did.said}\n\nWhy: {why}', 'comment', TEXT_CHARS), 'to': list(did.to)})
         _project(conn, uid)
         view = _view(conn)
@@ -169,7 +263,8 @@ def settle_question(task: str, option, *, question: str = '', why: str, run: str
                               'why': _redacted([why])[0]})
         return _Settled(f'Mend settled the Question "{_short(asked["text"])}" with: {choice}. The next session goes '
                         'ahead with it and records it as an Assumption; an answer from the person that differs '
-                        'sends the work back.', {'question': asked['id'], 'recommended': recommended(asked)})
+                        'sends the work back.', f'"{_short(asked["text"])}" → {choice}',
+                        {'question': asked['id'], 'recommended': recommended(asked)})
     return _settle(task, 'settle_question', change, why=why, run=run, workspace=workspace, check=check)
 
 
@@ -184,21 +279,52 @@ def hand_back(task: str, instructions: str, *, why: str, run: str, workspace: st
         state = at.state
         if 'user' not in state['assignees']:
             raise ValueError(f"{state['id']} is not assigned to the person")
-        target = state['status'] if state['status'] in ('backlog', 'review') else 'ready'
-        if target == 'ready' and not state['acceptance']:
-            raise ValueError(f"{state['id']} has no acceptance criteria: correct the Task first")
-        if state['holder']:  # a Stale claim: a live one was refused
-            at.write('released', {'claim': state['holder']['claim']})
-        at.write('assigned', {'add': [], 'remove': ['user']})
-        if target != state['status']:
-            at.write('moved', {'status': target})
-        # Istaryo's own notes that gave the person the Task are settled; agents' comments are not.
-        notes = [event['id'] for event in at.events if event['kind'] == 'comment' and event['actor'] == 'system'
-                 and 'user' in (event['data'].get('to') or [])]
-        mark_read(at.conn, notes)
+        _to_agents(at, state['status'] if state['status'] in ('backlog', 'review') else 'ready')
         return _Settled(f'Mend took the person off this Task and gave it back to agents.\n\n{instructions}',
+                        'Back with agents, with instructions for the next one',
                         {'assignees': list(state['assignees']), 'status': state['status']})
     return _settle(task, 'hand_back', change, why=why, run=run, workspace=workspace, check=check)
+
+
+def _to_agents(at: _Settling, status: str) -> None:
+    """Take the person and a Stale claim off the Task and move it to ``status``."""
+    state = at.state
+    if status == 'ready' and not state['acceptance']:
+        raise ValueError(f"{state['id']} has no acceptance criteria: correct the Task first")
+    if state['holder']:  # a Stale claim: a live one was refused
+        at.write('released', {'claim': state['holder']['claim']})
+    if 'user' in state['assignees']:
+        at.write('assigned', {'add': [], 'remove': ['user']})
+    if status != state['status']:
+        at.write('moved', {'status': status})
+    # Istaryo's own notes that gave the person the Task are settled; agents' comments are not.
+    mark_read(at.conn, [event['id'] for event in at.events if event['kind'] == 'comment' and event['actor'] == 'system'
+                        and 'user' in (event['data'].get('to') or [])])
+
+
+def start_work(task: str, instructions: str, *, why: str, run: str, workspace: str | None = None, check=None) -> dict:
+    """Send a Task that needs work to a Work session, with what the mending
+    found as its instructions (ADR 0496). The Dispatcher starts the session
+    (``dispatch.mend_work``); this only makes the Task Ready for it. What the
+    person has not scheduled, Backlog, stays theirs."""
+    instructions = _redacted([_text(instructions, 'instructions', TEXT_CHARS, required=True)])[0]
+
+    def change(at: _Settling) -> _Settled:
+        state = at.state
+        if state['status'] == 'backlog':
+            raise PermissionError(f"{state['id']} is in Backlog: the person decides when its work starts")
+        if state['blocked']:
+            raise ValueError(f"{state['id']} is marked Blocked: decide clear_block first, if its reason is over")
+        if waits := [at.view.by_uid[uid]['id'] for uid in state['blockers']
+                     if uid in at.view.by_uid and at.view.by_uid[uid]['status'] != 'done']:
+            raise ValueError(f"{state['id']} waits for {', '.join(waits)}: no session takes it before that is done")
+        if sum(1 for event in at.events if event['kind'] == WORK_STARTED) >= LIMIT:
+            raise PermissionError(f"Mend sent {state['id']} to {LIMIT} Work sessions already: it stays with the person now")
+        _to_agents(at, 'ready')
+        return _Settled(f'Mend sent this Task to a Work session.\n\n{instructions}',
+                        'Sent to a Work session, with what it is to do',
+                        {'assignees': list(state['assignees']), 'status': state['status']}, instructions=instructions)
+    return _settle(task, 'start_work', change, why=why, run=run, workspace=workspace, check=check)
 
 
 def _persons_again(events: list[dict], field: str) -> bool:
@@ -243,8 +369,9 @@ def correct_task(task: str, *, description: str | None = None, acceptance: list[
         if 'description' in wanted and state['appended']:
             replaced['appended'] = list(state['appended'])  # a new description takes their place
         at.write('edited', wanted)
-        return _Settled(f"Mend corrected this Task's {' and '.join(_FIELDS[field] for field in wanted)}. What "
-                        "stood there before is in the Task's history.", replaced)
+        what = ' and '.join(_FIELDS[field] for field in wanted)
+        return _Settled(f"Mend corrected this Task's {what}. What stood there before is in the Task's history.",
+                        f'Corrected its {what}', replaced)
     return _settle(task, 'correct_task', change, why=why, run=run, workspace=workspace, check=check)
 
 
@@ -271,6 +398,7 @@ def correct_blockers(task: str, *, add=(), remove=(), why: str, run: str, worksp
         did = [f"{verb} {', '.join(ids[uid] for uid in uids)}"
                for verb, uids in (('added', added), ('removed', removed)) if uids]
         return _Settled(f"Mend corrected this Task's Blockers: {' and '.join(did)}.",
+                        f"Blockers: {' and '.join(did)}",
                         {'blockers': [ids.get(uid, uid) for uid in state['blockers']]})
     return _settle(task, 'correct_blockers', change, why=why, run=run, workspace=workspace, check=check)
 
@@ -284,7 +412,8 @@ def clear_block(task: str, *, why: str, run: str, workspace: str | None = None, 
         if (blocked.get('by') or {}).get('kind') == 'user':
             raise PermissionError(f"The person marked {at.state['id']} Blocked: only they take the mark off")
         at.write('unblocked', {})
-        return _Settled(f'Mend took off the Blocked mark "{_short(blocked["reason"])}".', {'blocked': blocked['reason']})
+        return _Settled(f'Mend took off the Blocked mark "{_short(blocked["reason"])}".',
+                        f'No longer Blocked: "{_short(blocked["reason"])}"', {'blocked': blocked['reason']})
     return _settle(task, 'clear_block', change, why=why, run=run, workspace=workspace, check=check)
 
 
@@ -296,7 +425,8 @@ def release_follow_up(task: str, *, why: str, run: str, workspace: str | None = 
         generation = _compute(at.conn)[0].get(at.uid, 0)
         if generation < LAST_GENERATION:
             raise ValueError(f"{at.state['id']} does not wait for that: it is Generation {generation}")
-        return _Settled('Mend let the Dispatcher take this follow-up of a follow-up.', {'generation': generation})
+        return _Settled('Mend let the Dispatcher take this follow-up of a follow-up.',
+                        'The Dispatcher may take this follow-up', {'generation': generation})
     return _settle(task, 'release_follow_up', change, why=why, run=run, workspace=workspace, check=check)
 
 
@@ -323,6 +453,8 @@ def settle_comments(task: str, comments: list[str], *, reply: str = '', why: str
         quoted = '; '.join(f'"{_short(event["data"].get("text", ""))}"' for event in named.values())
         said = (f'{reply}\n\nMend answered for the person: {quoted}' if reply
                 else f'Mend took this as information only, for nobody to act on: {quoted}')
-        return _Settled(said, {'comments': list(named)},
+        count = 'A comment' if len(named) == 1 else f'{len(named)} comments'
+        return _Settled(said, f"{count} to you {'answered' if reply else 'taken as information only'}",
+                        {'comments': list(named)},
                         tuple(['holder', *authors][:ASSIGNEES]) if reply else ('holder',))
     return _settle(task, 'settle_comments', change, why=why, run=run, workspace=workspace, check=check)

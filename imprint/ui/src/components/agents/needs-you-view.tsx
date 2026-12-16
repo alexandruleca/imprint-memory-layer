@@ -17,6 +17,7 @@ import { KINDS, NeedsYouError, NeedsYouItem, kindCounts, useNeedsYou } from "@/c
 import type { NeedsYouRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { openTask } from "./live";
+import { MendDecisionsList, useMendDecisions } from "./mend-settled";
 
 /** Entries on one page of the tab. */
 export const PAGE_SIZE = 10;
@@ -35,13 +36,100 @@ function rememberKind(kind: Kind | null) {
   window.history.replaceState(null, "", url);
 }
 
+/** What the tab shows: what waits for the person, what Mend looks at before it does, or what Mend settled (ADR 0497). */
+const SHOWS = ["you", "looking", "settled"] as const;
+type Show = (typeof SHOWS)[number];
+
+function linkedShow(): Show {
+  const asked = new URLSearchParams(window.location.search).get("show");
+  return SHOWS.find((show) => show === asked) ?? "you";
+}
+
+function rememberShow(show: Show) {
+  const url = new URL(window.location.href);
+  if (show === "you") url.searchParams.delete("show"); else url.searchParams.set("show", show);
+  window.history.replaceState(null, "", url);
+}
+
 /**
- * The whole Needs-you list on its own tab (ADR 0248): entries grouped by
+ * The Needs-you tab. Once Mend has a part in it, three lists behind one
+ * switch: what needs the person, what Mend looks at first and what Mend
+ * settled for them (ADR 0497); until then the first alone.
+ */
+export function NeedsYouView() {
+  const list = useNeedsYou();
+  const settled = useMendDecisions();
+  const now = useNow(30_000);
+  const [show, setShowState] = useState<Show>("you");
+  useEffect(() => {
+    const read = () => setShowState(linkedShow());
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+  const setShow = (next: Show) => { setShowState(next); rememberShow(next); };
+  const total = settled.data?.total ?? 0;
+  if (!list.ready || (!total && !list.looking.length && show === "you")) return <NeedsYouEntries list={list} />;
+  const counts: Record<Show, number> = { you: list.entries.length, looking: list.looking.length, settled: total };
+  return (
+    <div className="space-y-3">
+      <div className="mx-auto max-w-5xl px-4 sm:px-8">
+        <div role="group" aria-label="What to show" className="inline-flex max-w-full flex-wrap rounded-lg border bg-muted/50 p-0.5">
+          {SHOWS.map((name) => (
+            <button key={name} type="button" aria-pressed={show === name} onClick={() => setShow(name)}
+              className={cn("rounded-md px-2 py-1 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 sm:px-3 sm:text-sm",
+                show === name && "bg-background text-foreground shadow-sm")}>
+              {SHOW_NAMES[name]} <span className="tabular-nums opacity-70">{counts[name]}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {show === "you" ? <NeedsYouEntries list={list} /> : (
+        <div className="mx-auto max-w-5xl space-y-3 px-4 pb-10 sm:px-8">
+          {show === "settled" ? <MendDecisionsList now={now} onOpen={openTask} onChanged={() => { void settled.refresh(); void list.refresh(); }} />
+            : <Looking list={list} now={now} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const SHOW_NAMES: Record<Show, string> = { you: "For you", looking: "Mend looks first", settled: "Settled by Mend" };
+type List = ReturnType<typeof useNeedsYou>;
+
+/** What Mend looks at before it waits for the person: theirs to settle at once all the same. */
+function Looking({ list, now }: { list: List; now: Date }) {
+  if (!list.looking.length) {
+    return (
+      <Empty className="border border-dashed border-border py-8">
+        <EmptyHeader><EmptyTitle>Mend has nothing left to look at.</EmptyTitle></EmptyHeader>
+      </Empty>
+    );
+  }
+  return (
+    <>
+      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-dashed bg-card" aria-label="What Mend looks at first">
+        {list.looking.map((entry) => (
+          <NeedsYouItem key={entry.key} entry={entry} here={list.here} now={now} showProject={false}
+            onOpen={(task) => task && openTask(task)} onDismiss={(rows) => void list.dismiss(rows)} onPickup={(e) => void list.pickup(e)}
+            onAnswered={() => void list.refresh()} />
+        ))}
+      </ul>
+      <p className="text-xs text-muted-foreground">
+        Mend settles what it can and leaves you the rest with its reason. After a day without Mend, an entry counts as yours. You can
+        settle any of them now.
+      </p>
+    </>
+  );
+}
+
+/**
+ * The whole Needs-you list (ADR 0248): entries grouped by
  * Task, filtered by reason, project and text, ten to a page, and a dismissal
  * of everything the filters show after the person confirms it.
  */
-export function NeedsYouView() {
-  const { ready, entries, here, dismiss, pickup, refresh, error, retrying } = useNeedsYou();
+function NeedsYouEntries({ list }: { list: List }) {
+  const { ready, entries, here, dismiss, pickup, refresh, error, retrying } = list;
   const now = useNow(30_000);
   const [kind, setKindState] = useState<Kind | null>(null);
   const [project, setProject] = useState<string | null>(null);
@@ -77,13 +165,13 @@ export function NeedsYouView() {
   const needle = text.trim().toLowerCase();
   const inProject = entries.filter((e) => !project || e.project === project);
   const matching = inProject.filter((e) => !needle
-    || [e.task ?? "", e.title, e.project ?? "", ...e.rows.map((r) => r.reason)].join(" ").toLowerCase().includes(needle));
+    || [e.task ?? "", e.title, e.project ?? "", e.why ?? "", ...e.rows.map((r) => r.reason)].join(" ").toLowerCase().includes(needle));
   const counts = kindCounts(matching);
   // A filter on a reason keeps only that reason's rows of each entry, so "Dismiss all" takes only those.
   const shown = kind
     ? matching.filter((e) => e.kinds.includes(kind)).map((e) => {
       const rows = e.rows.filter((r) => r.kind === kind);
-      return { ...e, rows, since: rows[0]?.since ?? e.since, kinds: [kind] };
+      return { ...e, rows, since: rows[0]?.since ?? e.since, kinds: [kind], why: rows.find((r) => r.mend?.why)?.mend?.why ?? null };
     })
     : matching;
   const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));

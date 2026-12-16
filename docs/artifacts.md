@@ -1,12 +1,12 @@
 ---
 title: Artifacts
-description: How agents publish pages, documents, diagrams, mockups and code as versioned Artifacts, how you browse them and share a Version through a temporary Public link, and how they stay sandboxed and in step across your devices.
+description: How agents publish slide decks, design canvases, pages, documents, diagrams and code as versioned Artifacts, how you browse them and share a Version through a temporary Public link, and how they stay sandboxed and in step across your devices.
 ---
 
 For the walkthrough (publish, comment, share, present, Demo), the trust story and common questions, see [Artifacts and Presentations](https://istaryo.com/artifacts-and-presentations/).
 Start at [How it goes](https://istaryo.com/artifacts-and-presentations/#how-it-goes), [Under your control](https://istaryo.com/artifacts-and-presentations/#under-your-control) or [Questions](https://istaryo.com/artifacts-and-presentations/#questions).
 
-An **Artifact** is something an agent made for you to look at rather than to keep in a codebase: a page, a report, a diagram, a mockup, a picture or a piece of code.
+An **Artifact** is something an agent made for you to look at rather than to keep in a codebase: a slide deck, a design canvas, a report, a diagram, a picture or a piece of code.
 Agents publish Artifacts through Istaryo's MCP tools, and you open them on the dashboard's **Artifacts** page, on every device you pair.
 Every change is a new **Version**, so you can open, compare, keep, restore or link to any Version an Artifact had.
 [ADR 0406](adr/0406-artifacts-are-versioned-records-each-workspace-keeps.md) records how Artifacts and their Versions are kept,
@@ -42,14 +42,31 @@ Each Artifact has one **Kind**, which says how it is shown:
 | `image` | PNG, JPEG, GIF, WebP or AVIF | As an image |
 | `code` | Source code in any language | Highlighted by Istaryo |
 | `demo` | A saved Presentation: `demo.json` and the recorded events | Replayed by Istaryo's player, with a timeline and Chapters ([Demos](#demos)) |
-| `deck` | HTML whose slides are top-level `<section>` elements, each with its own `id`; optional speaker notes in `notes.json` | One 16:9 slide at a time ([Decks](#decks)) |
-| `canvas` | `board.json` and a separate HTML file for each [screen](#canvases) | A board of live screens beside their list ([Canvases](#canvases)) |
+| `deck` | HTML whose slides are top-level `<section>` elements, each with its own `id`; optional speaker notes in `notes.json` | One 16:9 slide at a time, with previews and private speaker notes ([Decks](#decks)) |
+| `canvas` | `board.json` and a separate HTML file for each [screen](#canvases) | A board of live screens and notes, with optional links to play a prototype ([Canvases](#canvases)) |
 
 The Kind follows from the entry file's name unless the agent names one.
 A deck must be published with `kind="deck"`: an HTML entry alone is still a page.
 Only you make a `demo`, by saving a Presentation; agents never publish one.
 Use `kind="canvas"` for a multi-screen design.
 Every Artifact has a title and a description of two to four sentences, and may belong to a Project, carry tags and be pinned.
+
+Ask for a page when the reader should scroll through one report or try one mockup.
+Choose a deck when you want to lead a talk slide by slide.
+Choose a canvas when you want to compare screens or try a path between them.
+The [page](../imprint/builtin_skills/imprint-artifacts/page.md), [deck](../imprint/builtin_skills/imprint-artifacts/deck.md) and [canvas](../imprint/builtin_skills/imprint-artifacts/canvas.md) guides give working examples for agents.
+
+## Not yet
+
+- **Decks** have a fixed 1280 × 720 layout.
+  Longer content gets clipped, so ask the agent to split a crowded slide.
+  To change slide text, pin a Comment for the agent.
+- **Canvases** let you arrange screens and edit board notes, which visitors can read.
+  Ask the agent to change the contents of a screen.
+  Visitors can comment on the whole Version only.
+  You can present a canvas live, but Exact view, shared pins, Annotations and saving a Demo are unavailable.
+
+See [sharing a deck](#sharing-a-deck) and [sharing a canvas](#sharing-a-canvas) for what visitors see on an older relay.
 
 ## Canvases
 
@@ -364,7 +381,7 @@ They see the page itself, as usual at their own window's size, kept at the part 
   Any Kind can be presented, and the Artifacts page opens the link's Version first.
 - The first time, Istaryo asks for the name visitors see beside your pointer, and keeps it in `share.presenter_name`.
 - The page reloads once, and from then on what you do in it streams to everyone following: scrolling, clicks, typing, selections and your pointer.
-  Password fields are masked, also once the page shows one as text, and canvases are sent about twice a second.
+  Password fields are masked, also once the page shows one as text, and the contents of HTML `<canvas>` elements are sent about twice a second.
   Everything else you type is sent as you type it, text in an editable area of the page (contenteditable) included.
 - The bar above the page, which stays in full screen, shows how many visitors follow, and holds the Annotation tools:
   **Callout** pins a short note to a spot, **Highlight** marks an element or a passage you select, and **Arrow** points from one spot to another.
@@ -432,7 +449,7 @@ Past 25 MB the events go on in `events-2.jsonl`, `events-3.jsonl` and onward, cu
   Until you choose, the Presentation waits under the bar; the next one you stop replaces it.
   Saving sends every batch at once with `POST /api/artifacts/<presented>/demos` and `{batches, link, version?, title?, demo?}`: without `demo` that makes a new Demo, with a Demo's id a new Version of it.
   Only you save one: the request needs the dashboard's secret, and agents and their tools cannot.
-  Istaryo keeps the events in the shape the channel defines and leaves out the rest, and redacts what it takes for a credential in their text, as every write does; pictures and canvases are kept as recorded.
+  Istaryo keeps the events in the shape the channel defines and leaves out the rest, and redacts what it takes for a credential in their text, as every write does; pictures and HTML `<canvas>` elements are kept as recorded.
 - **Its size.** A Demo's events and the presented files it carries may hold 49 MB together, so a Version with `demo.json` stays under the 50 MB every Version may hold; the presented files take at most half of it.
   The presenter bar shows how much of the events' room the recording uses (`GET /api/artifacts/demos/usage?bytes=<n>&presented=<bytes of the presented Version>`, or the same measure in the dashboard's `demo-recording.ts`) and warns from 80%. The first batch that would cross the limit is not kept, nor any after it, while the Presentation goes on; the bar says the Demo is full, and saving keeps what came before.
   Each event counts as its line of compact JSON in UTF-8 and the line's end.

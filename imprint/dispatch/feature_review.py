@@ -106,7 +106,8 @@ def _observe(feature: dict, entry: dict, group: list, workspace: str) -> None:
         default = git.default_branch(path, remote, refresh=True)
         if not default or default == branch:
             raise git.GitError('Cannot safely update the Feature branch on this remote')
-        if previous.get('review') == 'passed' and previous.get('members') == _revisions(group):
+        if (previous.get('review') in ('pending', 'passed') and previous.get('members') == _revisions(group)
+                and all(guards.is_oid(previous.get(key)) for key in ('base', 'head'))):
             from . import feature_queue
             if feature_queue.recover(feature, entry, group, workspace, folder, remote, base, default):
                 return

@@ -8,6 +8,7 @@ Switched on, every device whose Dispatcher has Work on takes the Feature's Tasks
 
 ## Landing queue
 
+New Features land together by default in each repository.
 Use **Settings → Agents → Land each Feature as a whole** in Simple mode or `dispatch.feature_branches` in Advanced mode to choose how this device starts new Features.
 See [Feature branches](../dispatcher/worktrees.md#feature-branches) for how this works across devices.
 

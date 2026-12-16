@@ -549,11 +549,11 @@ HELP: dict[str, dict[str, str]] = {
         "example": "/opt/cursor/cursor-agent: when Cursor CLI is installed outside PATH and its installer's folder.",
     },
     "dispatch.opencode.command": {
-        "help": "The OpenCode binary for Dispatched sessions, when opencode is neither on the PATH of the system the project lives on nor in a folder its installers use, such as ~/.opencode/bin. OpenCode runs only inside Istaryo's own sandbox, on Linux and in WSL with bubblewrap, with the model your opencode.json sets. Empty by default.",
+        "help": "The OpenCode binary for Dispatched sessions, when opencode is neither on the PATH of the system the project lives on nor in a folder its installers use, such as ~/.opencode/bin. OpenCode runs inside Istaryo's sandbox using bubblewrap on Linux and in WSL or Seatbelt on Apple Silicon Macs, with the model your opencode.json sets. Empty by default.",
         "example": "/opt/opencode/bin/opencode: when OpenCode is installed outside PATH and its installers' folders.",
     },
     "dispatch.grok.command": {
-        "help": "The Grok binary for Dispatched sessions, when grok is neither on the PATH of the system the project lives on nor in a folder its installer uses, such as ~/.grok/bin. Grok runs only inside Istaryo's own sandbox, on Linux and in WSL with bubblewrap, with the model and sign-in of your own Grok. Empty by default.",
+        "help": "The Grok binary for Dispatched sessions, when grok is neither on the PATH of the system the project lives on nor in a folder its installer uses, such as ~/.grok/bin. Grok runs inside Istaryo's sandbox using bubblewrap on Linux and in WSL or Seatbelt on Apple Silicon Macs, with the model and sign-in of your own Grok. Empty by default.",
         "example": "/opt/grok/bin/grok: when Grok is installed outside PATH and its installer's folders.",
     },
     "dispatch.default_client": {
@@ -573,8 +573,8 @@ HELP: dict[str, dict[str, str]] = {
         "example": "shop, api keeps the per-Task workflow for shop and api while other projects use Feature branches.",
     },
     "dispatch.feature_branches": {
-        "help": "When on, each new Feature gets a Feature branch (feature/<id>-<slug>) that its Tasks merge into; the Feature lands on the project base as a whole once its Tasks are Done. Off by default. Features that already had a started Task when you turn it on keep landing each Task on the base. In Features, pause landing or choose to land each Task separately before the first Task starts.",
-        "example": "Set true to combine the Tasks of each new Feature before landing them.",
+        "help": "When on, each new Feature gets a Feature branch (feature/<id>-<slug>) that its Tasks merge into; the Feature lands on the project base as a whole once its Tasks are Done. On by default. Features that already had a started Task when you turn it on keep landing each Task on the base. In Features, pause landing or choose to land each Task separately before the first Task starts.",
+        "example": "Set false to land the Tasks of new Features individually.",
     },
     "dispatch.excluded_clients": {
         "help": "Clients the Dispatcher never starts on this device, though they are installed and connected; the Board's strip unticks them here. Empty by default: every available client is allowed.",

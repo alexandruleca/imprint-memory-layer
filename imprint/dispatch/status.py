@@ -47,11 +47,17 @@ def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_b
     elif failure is None:
         for role in switched:
             stopgaps.resolve_key(stopgaps.KIND_ROLE, role, workspace=workspace)
-    here = current()
-    tasks.announce_dispatching(here['id'], here['name'], bool(now), workspace=workspace, roles=now,
-                               review_branches=store.review_branches(workspace))
+    _announce(workspace)
     loop.poke()
     return now
+
+
+def _announce(workspace: str) -> None:
+    """Tell paired devices through the Board what is switched on here."""
+    here, roles = current(), store.roles(workspace)
+    tasks.announce_dispatching(here['id'], here['name'], bool(roles), workspace=workspace, roles=roles,
+                               review_branches=store.review_branches(workspace),
+                               decides=store.mend_decides(workspace))
 
 
 def switch_state(workspace: str) -> dict:
@@ -106,6 +112,7 @@ def set_mend_decides(workspace: str, on: bool) -> bool:
     from . import stopgaps
     stopgaps.refuse_dispatched('letting Mend decide')
     store.set_mend_decides(workspace, on)
+    _announce(workspace)  # every device's Needs you marks what Mend looks at first
     loop.poke()
     return on
 

@@ -277,6 +277,32 @@ def mend_log_page(offset: int = 0, limit: int = 20):
         return _refused(error)
 
 
+@router.get("/decisions")
+def decisions(offset: int = 0, limit: int = 20):
+    """What Mend settled for the person in the workspace on show, on any
+    paired device, newest first and one page at a time, each with its reason,
+    what it changed and how the person may change it (ADR 0497)."""
+    from .tasks import settled
+    try:
+        return settled.decisions(config.get_active_workspace(), offset=offset, limit=limit)
+    except (ValueError, LookupError) as error:
+        return _refused(error)
+
+
+@router.post("/{task_id}/decisions/{decision}")
+async def change_decision(task_id: str, decision: str, request: Request):
+    """The person changes one of Mend's decisions: ``how`` is ``answer``
+    (with ``option`` or ``text``), ``undo``, ``take`` or ``follow_up`` (with
+    ``text``). Agents have no tool for it."""
+    from .tasks import settled
+    try:
+        body = await _body(request)
+        return await run_in_threadpool(settled.change, task_id, decision, str(body.get('how') or ''),
+                                       option=body.get('option'), text=str(body.get('text') or ''))
+    except (ValueError, LookupError, PermissionError) as error:
+        return _refused(error)
+
+
 @router.post("/{task_id}/mend")
 def mend(task_id: str):
     """The person's "Mend this Task" (ADR 0314): a mending of the Task on

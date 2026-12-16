@@ -50,16 +50,19 @@ _ROLE = re.compile(r'[a-z]{1,16}')
 
 
 def announce_dispatching(device: str, name: str, on: bool, workspace: str | None = None,
-                         roles=None, *, review_branches: bool = True) -> None:
+                         roles=None, *, review_branches: bool = True, decides: bool = False) -> None:
     """Tell paired devices whether this device's Dispatcher is switched on
     for this workspace (ADR 0220), and with which roles (ADR 0237). The
     switches stay on the device; this copy travels with the Board only so
-    other devices can show it. ``on`` stays for releases that read only it."""
+    other devices can show it. ``on`` stays for releases that read only it.
+    ``decides``: Mend decides for the person there (ADR 0491)."""
     value = {'on': bool(on), 'name': str(name)[:64]}
     if roles is not None:
         value['roles'] = sorted({str(role) for role in roles if _ROLE.fullmatch(str(role))})
     if not review_branches:
         value['review_branches'] = False
+    if decides:
+        value['decides'] = True
     value = json.dumps(value)
     with _writing(workspace) as conn:
         conn.execute('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) '
@@ -70,7 +73,7 @@ def announce_dispatching(device: str, name: str, on: bool, workspace: str | None
 
 def dispatching(workspace: str | None = None) -> list[dict]:
     """Every device that announced its Dispatcher for this workspace:
-    ``{'device', 'name', 'on', 'roles', 'at'}``. A device that announced no
+    ``{'device', 'name', 'on', 'roles', 'at', 'decides'}``. A device that announced no
     roles (an earlier release) has the old switch's, Work and Review, while on."""
     with _reading(workspace) as conn:
         rows = conn.execute('SELECT key, value, updated_at FROM settings WHERE key LIKE ?',
@@ -87,7 +90,8 @@ def dispatching(workspace: str | None = None) -> list[dict]:
                 if isinstance(roles, list) else (list(_SWITCH_ROLES) if on else [])
             found.append({'device': row['key'][len(DISPATCHING):], 'name': str(value['name']), 'on': on,
                           'roles': roles if on else [], 'at': float(row['updated_at']),
-                          'review_branches': value.get('review_branches') is not False})
+                          'review_branches': value.get('review_branches') is not False,
+                          'decides': on and 'mend' in roles and value.get('decides') is True})
         except (ValueError, KeyError, TypeError):
             continue
     return sorted(found, key=lambda d: d['name'].lower())
@@ -177,12 +181,17 @@ _BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
 _REPOINTED_BASE = re.compile(r'^Repointed the Task base to (\S+) at ([0-9a-f]{40,64})\.$')
 
 def checkpoint_base(history: list[dict]) -> tuple[str, str, str | None] | None:
-    """The base both new and older peers derive from the same checkpoint history."""
+    """The base both new and older peers derive from the same checkpoint
+    history: (branch, the commit it was taken at, the Task tip later work must
+    hold). Only the person's re-pointing sets that tip (``guards.repoint_base``);
+    Istaryo's own, for a base branch that is gone (ADR 0495), asks none."""
     for event in reversed(history):
         if event['kind'] == 'checkpoint' and event.get('actor') == 'system':
             text = event['data'].get('text')
             tip = event['data'].get('commit')
             corrected = _REPOINTED_BASE.fullmatch(text) if isinstance(text, str) else None
+            if corrected and event['data'].get('base_gone'):
+                return corrected.group(1), corrected.group(2), None
             if corrected and isinstance(tip, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', tip):
                 return corrected.group(1), corrected.group(2), tip
     for event in history:

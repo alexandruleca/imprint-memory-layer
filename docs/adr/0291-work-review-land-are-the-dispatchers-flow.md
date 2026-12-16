@@ -13,6 +13,7 @@ description: Land owns reviewed work through landing and Review judges hand-back
 - Amended by:
   - [ADR 0295](0295-the-persons-done-means-land-it.md) — Land's candidates: the person's move to Done is an approval
   - [ADR 0292](0292-land-prepares-stacked-and-conflicting-work-in-a-dispatched-session.md) — Dispatched landing sessions
+  - [ADR 0496](0496-mend-sends-a-task-that-needs-work-to-a-work-session.md) — a Task Mend sent to work is worked while the Work role is off
 - Related: [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md), [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md), [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md), [the Board](../tasks.md)
 
 ## Context

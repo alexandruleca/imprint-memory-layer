@@ -10,6 +10,8 @@ Repository-relative documentation links remain readable on GitHub; the site maps
 
 ## Start
 
+[Release notes](release-notes.md) describe what changes on upgrade.
+
 [Installation](installation.md) and the [dashboard](dashboard.md).
 
 ## Istaryo Imprint

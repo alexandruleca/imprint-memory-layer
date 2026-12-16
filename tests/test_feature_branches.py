@@ -132,7 +132,16 @@ class BoardStateTests(FeatureBranchesCase):
 
 
 class SettingAndGrandfatherTests(FeatureBranchesCase):
-    def test_setting_is_off_by_default(self):
+    def test_a_fresh_feature_uses_a_branch_by_default(self):
+        self.assertTrue(tasks.feature_branches.enabled())
+        feature = tasks.create('Fresh', project='shop', kind='feature')['id']
+        child = tasks.create('Part', project='shop', feature=feature)['id']
+        tasks.move(child, 'in_progress', actor=USER)
+        self.assertEqual(tasks.get(feature)['branches']['shop']['mode'], 'branch')
+        self.assertFalse(tasks.get(feature)['dispatch'])
+
+    @patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'false'})
+    def test_explicit_off_keeps_per_task_landing(self):
         self.assertFalse(tasks.feature_branches.enabled())
         feature = tasks.create('Old work', project='shop', kind='feature')['id']
         child = tasks.create('Part', project='shop', status='ready', acceptance=['ok'],
@@ -142,6 +151,7 @@ class SettingAndGrandfatherTests(FeatureBranchesCase):
         self.assertEqual(tasks.feature_branches.inferred_mode(feature, 'shop'), 'per-task')
         self.assertFalse(tasks.feature_branches.blocks_task_landing(tasks.get(child)))
 
+    @patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'false'})
     def test_a_started_feature_keeps_per_task_when_the_setting_turns_on(self):
         feature = tasks.create('Already going', project='shop', kind='feature')['id']
         child = tasks.create('Part', project='shop', status='ready', acceptance=['ok'],
@@ -154,6 +164,7 @@ class SettingAndGrandfatherTests(FeatureBranchesCase):
             self.assertEqual(tasks.get(feature)['branches']['shop']['mode'], 'per-task')
             self.assertFalse(tasks.feature_branches.blocks_task_landing(tasks.get(child)))
 
+    @patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'false'})
     def test_a_manual_start_still_counts_after_a_move_back_to_ready(self):
         feature = tasks.create('Launch', project='shop', kind='feature')['id']
         child = tasks.create('First', project='shop', feature=feature, acceptance=['ok'])['id']
@@ -290,6 +301,7 @@ class LandRefusalTests(FeatureBranchesCase):
                     if e['kind'] == 'comment' and deploy.FEATURE_LANDS in e['data'].get('text', '')]
             self.assertEqual(len(said), 1)
 
+    @patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'false'})
     def test_opt_out_releases_a_project_base_hold_without_touching_the_child(self):
         feature = tasks.create('Ship', project='shop', kind='feature')['id']
         child = tasks.create('Part', project='shop', feature=feature)['id']

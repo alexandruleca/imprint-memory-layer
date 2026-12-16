@@ -53,7 +53,8 @@ const KIND_LABELS: Record<string, string> = {
   assigned: "changed assignees", linked: "changed links", blocked: "marked it blocked", unblocked: "cleared the block",
   claimed: "claimed it", released: "released it", checkpoint: "recorded a checkpoint", comment: "commented", deleted: "deleted it",
   renamed: "gave it a new id, since another device's Task had the same one",
-  answered: "answered its question", mend_decided: "decided for you", mend_claimed: "started a mending", mend_finished: "ended a mending",
+  answered: "answered its question", mend_decided: "decided for you", mend_claimed: "started a mending", mend_finished: "ended a mending", mend_work_started: "started the work Mend asked for",
+  mend_changed: "changed what Mend decided",
 };
 
 /** One Task: everything about it, and every change the user can make. */

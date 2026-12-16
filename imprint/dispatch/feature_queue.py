@@ -50,6 +50,10 @@ def _ready(feature: dict, entry: dict, group: list) -> bool:
             and feature_review._complete(group) and not any(t.get('holder') for t in group))
 
 
+def _message(branch: str, feature: str) -> str:
+    return f'Merge {branch} ({feature})'
+
+
 def _build(folder: dict, feature: str, branch: str, base: str, head: str) -> str:
     """Make the two-parent record of the tested tree without changing a file."""
     vault = merge_repo.ensure(folder)
@@ -58,7 +62,7 @@ def _build(folder: dict, feature: str, branch: str, base: str, head: str) -> str
         if not git.is_ancestor(vault, base, head):
             raise git.GitError('The Feature must be reviewed with the current base')
         commit = git.run(vault, 'commit-tree', git.tree_id(vault, head), '-p', base, '-p', head,
-                         *merge_repo.signing(folder, vault), '-m', f'Merge {branch} ({feature})')
+                         *merge_repo.signing(folder, vault), '-m', _message(branch, feature))
         merge_repo.give(folder, vault, commit)
         return commit
     finally:
@@ -86,6 +90,8 @@ def _record(feature, entry, group, workspace, folder, remote, base, commit, defa
     tasks.feature_branches.landed(feature, project, commit, run_id, workspace)
     run = deploy._record(run_id, dict(feature, project=project), workspace, now, 'deployed',
                          f"Feature {feature['id']} landed at {commit}", entry['branch'], base)
+    if entry['verification']['review'] != 'passed':
+        return run  # Git shows what landed, but the peer has no verdict authorizing cleanup.
     try:
         _cleanup(folder['path'], remote, entry, group, default)
     except git.GitError as error:
@@ -178,7 +184,7 @@ def recover(feature: dict, entry: dict, group: list, workspace: str, folder: dic
     tip = feature_work._fetch(path, remote, base)
     if not tip or tip == proof['base']:
         return False
-    if proof.get('pull'):
+    if proof.get('pull') and proof['review'] == 'passed':
         commit = feature_pr.merged(path, remote, entry, base, tip)
         if commit:
             _record(feature, entry, group, workspace, folder, remote, base, commit, default)
@@ -188,6 +194,11 @@ def recover(feature: dict, entry: dict, group: list, workspace: str, folder: dic
     merge = git.landing_merge(path, proof['head'], tip)
     if (not merge or git.run(path, 'rev-list', '--parents', '-1', merge).split()
             != [merge, proof['base'], proof['head']] or git.tree_id(path, merge) != git.tree_id(path, proof['head'])):
+        return False
+    # A peer can miss both the verdict and the landing. Recognize only the
+    # exact direct publication in that case, without inferring a review.
+    if (proof['review'] != 'passed'
+            and git.run(path, 'show', '-s', '--format=%B', merge) != _message(entry['branch'], feature['id'])):
         return False
     _record(feature, entry, group, workspace, folder, remote, base, merge, default)
     return True

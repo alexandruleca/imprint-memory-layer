@@ -99,7 +99,7 @@ A Feature with a shared branch still waiting to land stays in view.
 The [landing queue and progress cards](agents/features.md#landing-queue) show what each project is waiting for and let you pause or resume landing.
 
 When `dispatch.feature_branches` is on, each new Feature can carry a Feature branch per repository on the Board (`branches`: branch name, base, mode, pause and landing state), synced as events ([ADR 0453](adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
-This setting is off by default.
+This setting is on by default ([ADR 0498](adr/0498-new-features-land-together-by-default.md)).
 Features that already had a started Task when the setting was turned on keep landing each Task on the project base.
 A manual start counts even if you moved the Task back to Ready.
 The first start records the default for all repositories, including ones added later.
@@ -278,6 +278,9 @@ The session asks through `mend_decide` with its reason, and Istaryo checks the r
   It is an Assumption, so your own later answer still counts ([Questions](#questions)).
 - **Hand back** a Task that Istaryo or an agent assigned to you, with numbered instructions for the next agent.
   The Dispatcher counts its failed sessions and returned reviews from there.
+- **Send to work** a Task that needs work, with numbered instructions from what the mending found.
+  Istaryo makes it Ready and starts an ordinary Work session on it with those instructions in its prompt, on this device also while Work is off here ([ADR 0496](adr/0496-mend-sends-a-task-that-needs-work-to-a-work-session.md)).
+  The session keeps every limit of Work and ends in Review; a Task gets at most two, on all paired devices together, and then waits for you.
 - **Correct** a Task's description or acceptance criteria, or its Blockers.
 - **Clear** a Blocked mark whose reason is over.
 - **Release** a follow-up of a follow-up, which otherwise waits for you.
@@ -293,13 +296,27 @@ Before the session starts, each entry is reserved on the Board, so two paired de
 These stay with you:
 
 - a Task that waits on a `security`, `data-loss` or `spending` Question, and an `access` option that names something of yours, such as a sign-in, a grant or an install;
-- a Task you assigned to yourself, and one a live session holds;
+- a Task you assigned to yourself, one in Backlog that needs work, and one a live session holds;
 - a Blocker you linked, a Blocked mark you set, and text you edited after Mend did;
 - a Task on which Mend has made the same kind of decision twice;
 - moves to Done, merges, releases, deletes, roles and settings, which Mend never makes.
 
 Each decision is signed **Mend** on the Task, with its reason, and the Task's history keeps what it replaced.
 The Mend log and the day's digest list them.
+
+**Needs you** shows where Mend stands with each entry ([ADR 0497](adr/0497-needs-you-says-why-an-entry-needs-the-person-and-lists-what-mend-settled.md)).
+**Why you** is Mend's sentence on an entry it left with you, or the rule that keeps the entry yours.
+Under **Mend looks first** are entries a mending has still to look at: the tray and the floating button leave them out of their count until Mend has left one with you or a day has passed, and you can settle one yourself at any time.
+**Settled by Mend** lists every decision in the workspace, whichever paired device made it, with its reason and what it changed.
+**Change** offers what is still possible:
+
+- give a settled Question another answer, as for any Assumption;
+- **Undo it**, which puts back the text, the Blockers, the Blocked mark or the comments, unless someone changed the same thing since;
+- **Give me the task**, which assigns it to you and stops a session at work on it;
+- on a Done Task, say what you want instead, which becomes a Ready Task.
+
+Mend never makes that kind of decision on that Task again.
+
 A paired device on an earlier release still shows an `access` Question Mend settled as waiting.
 See [ADR 0491](adr/0491-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md).
 
