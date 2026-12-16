@@ -50,6 +50,7 @@ class DecisionCase(RepairCase):
             'settle_question': {'option': '1'}, 'hand_back': {'instructions': '1. Go on'},
             'correct_task': {'description': 'Corrected'}, 'correct_blockers': {'add_blockers': [self.other()]},
             'clear_block': {}, 'release_follow_up': {}, 'settle_comments': {'comments': ['0' * 32]},
+            'start_work': {'instructions': '1. Go on'},
         }
 
     def other(self):

@@ -24,8 +24,8 @@ import time
 from .. import config, platform_profile, processes, tasks
 from ..tasks import refinement
 from ..tasks.view import _order as board_order
-from . import (claimcheck, clients, dispatched, feature_review, folders, guards, landing_session, mending, pr_ci, releases, runners, store,
-               symptoms, worktrees)
+from . import (claimcheck, clients, dispatched, feature_review, folders, guards, landing_session, mend_work, mending, pr_ci, releases,
+               runners, store, symptoms, worktrees)
 
 PASS_SECONDS = 30.0
 CLEANUP_SECONDS = 600.0
@@ -526,6 +526,11 @@ class Dispatcher:
                 except Exception as error:
                     print(f'[imprint] dispatcher could not move ready-to-go Tasks in {workspace}: {error}',
                           file=sys.stderr, flush=True)
+            try:  # Tasks Mend sent to work as often as it may wait for the person (ADR 0496)
+                mend_work.leave_spent(workspace)
+            except Exception as error:
+                print(f'[imprint] dispatcher could not leave Tasks from Mend with the person in {workspace}: {error}',
+                      file=sys.stderr, flush=True)
         self.skipped = {}
         self._retain_workspaces(workspaces)
         for workspace in releases.pending_workspaces():
@@ -672,7 +677,7 @@ class Dispatcher:
         if role == 'review':
             states = reviews(workspace) if 'review' in roles and store.review_branches(workspace) else []
         elif role == 'work':
-            states = candidates(workspace) if 'work' in roles else []
+            states = candidates(workspace) if 'work' in roles else mend_work.candidates(workspace)
         elif role == 'handback':
             states = handbacks(workspace) if 'review' in roles and store.review_handbacks(workspace) else []
         else:
@@ -813,7 +818,8 @@ class Dispatcher:
         if state.get('stale') and not state.get('combined'):  # before its work is looked for: its holder may be at work on another device
             try:
                 state = {**dispatched.still_stale(state, workspace, on_wait=self.watch),
-                         **{key: state[key] for key in ('client', 'role', 'handback', 'landing') if key in state}}
+                         **{key: state[key] for key in ('client', 'role', 'handback', 'landing', 'ordered')
+                            if key in state}}
             except dispatched.ClaimUnconfirmed as unconfirmed:
                 print(f"[imprint] dispatcher did not start {state['id']}: {unconfirmed}", file=sys.stderr, flush=True)
                 self._waits(workspace, state['role'])
@@ -832,7 +838,9 @@ class Dispatcher:
                                          **({'combined': state['combined']} if state.get('combined') else {}),
                                          **({'landing': state['landing']} if state.get('landing') else {}),
                                          on_wait=self.watch,  # its sessions are watched while the claim travels
-                                         cancelled=lambda: self._called_off(workspace, state['role'], handback=handback))
+                                         cancelled=lambda: self._called_off(
+                                             workspace, state['role'], handback=handback,
+                                             ordered=state['id'] if state.get('ordered') else None))
         except (dispatched.Cancelled, dispatched.ClaimUnconfirmed) as called_off:
             self._clear_pass_over(key)
             if isinstance(called_off, dispatched.ClaimUnconfirmed) and not handback:
@@ -856,14 +864,18 @@ class Dispatcher:
         return run
 
 
-    def _called_off(self, workspace: str, role: str, *, handback: bool = False) -> str | None:
-        """Why a run waiting for its claim to travel must not start after all (T-2tsmh)."""
+    def _called_off(self, workspace: str, role: str, *, handback: bool = False,
+                    ordered: str | None = None) -> str | None:
+        """Why a run waiting for its claim to travel must not start after all (T-2tsmh).
+        ``ordered`` names the Task Mend sent to work here while Work is off (ADR 0496)."""
         if self._stopping.is_set():
             return 'the dashboard server is stopping'
         roles = store.roles(workspace)
         if ('land' if role == landing_session.ROLE else role) in roles and (
                 role != 'review' or (store.review_handbacks(workspace) if handback else store.review_branches(workspace))):
             return None
+        if ordered and role == 'work':
+            return None if mend_work.still_ordered(ordered, workspace) else 'Mend no longer sends it to work here'
         if role == 'refine':
             return 'Backlog refinement was switched off'
         if role == mending.ROLE:

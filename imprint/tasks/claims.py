@@ -181,13 +181,18 @@ def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str |
 
 
 def system_checkpoint(task: str, text: str, *, branch: str, commit: str,
-                      next_step: str | None = None, workspace: str | None = None, check=None) -> dict:
-    """Record a checkpoint as Imprint without a claim (Mend repoint, ADR 0312)."""
+                      next_step: str | None = None, base_gone: str | None = None,
+                      workspace: str | None = None, check=None) -> dict:
+    """Record a checkpoint as Imprint without a claim (Mend repoint, ADR 0312).
+    ``base_gone`` names the Task-branch base this one replaces because the
+    branch is no more (ADR 0495; ``work.checkpoint_base``)."""
     texts = _redacted([_text(text, 'checkpoint', TEXT_CHARS, required=True), _text(next_step, 'next step', TEXT_CHARS)])
     data = {'text': texts[0], 'branch': _text(branch, 'branch', TITLE_CHARS),
             'commit': _text(commit, 'commit', 64)}
     if texts[1]:
         data['next'] = texts[1]
+    if base_gone:
+        data['base_gone'] = _text(base_gone, 'base', TITLE_CHARS)
     with _writing(workspace) as conn:
         uid = _uid(conn, task)
         if check:

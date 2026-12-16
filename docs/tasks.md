@@ -278,6 +278,9 @@ The session asks through `mend_decide` with its reason, and Istaryo checks the r
   It is an Assumption, so your own later answer still counts ([Questions](#questions)).
 - **Hand back** a Task that Istaryo or an agent assigned to you, with numbered instructions for the next agent.
   The Dispatcher counts its failed sessions and returned reviews from there.
+- **Send to work** a Task that needs work, with numbered instructions from what the mending found.
+  Istaryo makes it Ready and starts an ordinary Work session on it with those instructions in its prompt, on this device also while Work is off here ([ADR 0496](adr/0496-mend-sends-a-task-that-needs-work-to-a-work-session.md)).
+  The session keeps every limit of Work and ends in Review; a Task gets at most two, on all paired devices together, and then waits for you.
 - **Correct** a Task's description or acceptance criteria, or its Blockers.
 - **Clear** a Blocked mark whose reason is over.
 - **Release** a follow-up of a follow-up, which otherwise waits for you.
@@ -293,7 +296,7 @@ Before the session starts, each entry is reserved on the Board, so two paired de
 These stay with you:
 
 - a Task that waits on a `security`, `data-loss` or `spending` Question, and an `access` option that names something of yours, such as a sign-in, a grant or an install;
-- a Task you assigned to yourself, and one a live session holds;
+- a Task you assigned to yourself, one in Backlog that needs work, and one a live session holds;
 - a Blocker you linked, a Blocked mark you set, and text you edited after Mend did;
 - a Task on which Mend has made the same kind of decision twice;
 - moves to Done, merges, releases, deletes, roles and settings, which Mend never makes.

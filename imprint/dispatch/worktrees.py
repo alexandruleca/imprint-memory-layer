@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+import sys
 from pathlib import Path
 
 from ..projects import worktree_folder_name as _folder_name
@@ -98,8 +99,63 @@ def _task_branch(folder: dict, task_id: str) -> str | None:
     return next((line for line in listed.splitlines() if line.startswith(prefix)), None)
 
 
+def _local_tip(folder: dict, branch: str) -> str | None:
+    return git.tip_of(folder['path'], f'refs/heads/{branch}')
+
+
+def _abandoned(folder: dict, branch: str, start: str) -> bool:
+    """Whether every commit of the Task branch ``branch`` is in ``start``, the
+    commit the Task's Handoff names, or on a remote as last fetched here: the
+    work went on elsewhere and left nothing on this branch that only this
+    device has."""
+    code, only_here, _ = git.result(folder['path'], 'rev-list', '--max-count=1', f'refs/heads/{branch}',
+                                    '--not', start, '--remotes')
+    return code == 0 and not only_here
+
+
+def _edited(folder: dict, where: str, *incoming: str | None) -> bool:
+    """Whether the worktree holds changes of its own. The workspace file
+    Istaryo itself writes into a project (ADR 0072) is none, unless one of
+    the ``incoming`` commits tracks it: git would not write over it."""
+    from ..workspace_policy import PROJECT_FILE
+    own = posixpath.join(folder.get('subfolder') or '', PROJECT_FILE.as_posix())
+    listed = git.run(where, 'status', '--porcelain', '-z', '--untracked-files=all')
+    entries = {entry for entry in listed.split('\0') if entry}
+    if entries == {f'?? {own}'}:
+        return any(git.result(where, 'cat-file', '-e', f'{commit}:{own}')[0] == 0 for commit in incoming if commit)
+    return bool(entries)
+
+
+def _move_to(folder: dict, where: str, existing: str, handoff: tuple[str, str]) -> bool:
+    """Move the Task's worktree from an abandoned Task branch to the one its
+    Handoff names (ADR 0495), and say whether it moved. It stays where it is
+    when it holds edits, when the branch it is on has a commit only this
+    device has, and when git will not switch (a merge in progress, the
+    branch checked out elsewhere). The old branch keeps its commits, and
+    files the repository ignores stay in the folder."""
+    branch, start = handoff
+    if _edited(folder, where, start) or not _abandoned(folder, existing, start):
+        return False
+    to = (branch,) if _local_tip(folder, branch) else ('-c', branch, start)
+    code, out, err = git.result(where, 'switch', '--no-guess', '--no-recurse-submodules', *to)
+    if code:
+        print(f'[imprint] dispatcher left {where} on {existing}: {git.diagnostic(out, err, f"git exited with {code}")}',
+              file=sys.stderr, flush=True)
+    return code == 0
+
+
+def _branch_here(folder: dict, task_id: str, handoff: tuple[str, str] | None) -> str | None:
+    """The local Task branch a new worktree continues: the one the Handoff
+    names before an abandoned one, else any earlier dispatch's; None when
+    there is none to continue, and a branch is made."""
+    branch = _task_branch(folder, task_id)
+    if handoff and branch and branch != handoff[0] and _abandoned(folder, branch, handoff[1]):
+        return handoff[0] if _local_tip(folder, handoff[0]) else None
+    return branch
+
+
 def occupied(folder: dict, task_id: str, title: str, *, prior_branch: str | None = None,
-             prune: bool = False, listed: dict | None = None) -> dict | None:
+             handoff: tuple[str, str] | None = None, prune: bool = False, listed: dict | None = None) -> dict | None:
     """Find a checkout that would prevent prepare from using the Task branch."""
     if listed is None:
         listed = listing(folder)
@@ -111,7 +167,8 @@ def occupied(folder: dict, task_id: str, title: str, *, prior_branch: str | None
     path = location(folder, task_id)
     if any(_same(folder, other, path) for other, _ in matching):
         return None  # prepare will reuse the Dispatcher's own worktree, already on a Task branch
-    branch = _task_branch(folder, task_id) or prior_branch or branch_name(task_id, title)
+    branch = (_branch_here(folder, task_id, handoff) or (handoff or (None,))[0] or prior_branch
+              or branch_name(task_id, title))
     for other, fields in matching:
         if fields['branch'] != f'refs/heads/{branch}':
             continue
@@ -205,7 +262,8 @@ def _fresh_base(folder: dict, base: str, target: str | None = None,
 def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
             base: str | None = None, target: str | None = None,
             refresh_error: str | None = None, prior_branch: str | None = None,
-            prior_tip: str | None = None, required_tip: str | None = None) -> dict:
+            prior_tip: str | None = None, required_tip: str | None = None,
+            handoff: tuple[str, str] | None = None) -> dict:
     """Make or reuse the Task's worktree. A continued branch takes in its
     original base before the session starts. ``start`` is the last recorded
     work, and ``target`` may pin a base already fetched for Blocker checks.
@@ -215,14 +273,20 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
     taken in first (fast-forward or merge) on a clean worktree with no merge
     in progress (T-ef2d4). A fresh branch starts from the base's remote tip
     (``_fresh_base``); ``base_source`` and ``base_reason`` say which commit
-    that was and why."""
+    that was and why. ``handoff`` is the Task branch the Handoff names with
+    the commit to start from: a worktree or local branch left on another of
+    the Task's branches, with nothing on it only this device has, gives way
+    to it (``_move_to``, ``_branch_here``)."""
     path = location(folder, task_id)
     base = base or folder.get('branch') or folder['commit']
     existing = next((fields.get('branch', '').removeprefix('refs/heads/')
                      for listed, fields in listing(folder).items() if _same(folder, listed, path)), None)
-    branch = existing if existing is not None else _task_branch(folder, task_id)
     if existing is not None and not existing.startswith(branch_prefix(task_id)):
         raise git.GitError(f'{path} is not on the branch of {task_id}')
+    if existing is not None and handoff and existing != handoff[0] \
+            and _move_to(folder, wsl_native(folder, path), existing, handoff):
+        existing = handoff[0]
+    branch = existing if existing is not None else _branch_here(folder, task_id, handoff)
     if required_tip:
         local_ref = f'refs/heads/{branch}' if branch else None
         for source in filter(None, (local_ref, prior_tip, start)):
@@ -243,9 +307,9 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
         if branch:
             add(folder, path, branch)
         else:
-            branch = prior_branch or branch_name(task_id, title)
+            branch = (handoff or (None,))[0] or prior_branch or branch_name(task_id, title)
             add(folder, path, prior_tip or start or target, '-b', branch)
-    dirty = bool(git.run(where, 'status', '--porcelain', '--untracked-files=normal'))
+    dirty = _edited(folder, where, target, start, prior_tip)
     status, pending, _ = git.result(where, 'rev-parse', '--verify', 'MERGE_HEAD')
     pending = pending if status == 0 else ''
     before = git.run(where, 'rev-parse', 'HEAD')

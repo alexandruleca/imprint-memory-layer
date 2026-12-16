@@ -177,12 +177,17 @@ _BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
 _REPOINTED_BASE = re.compile(r'^Repointed the Task base to (\S+) at ([0-9a-f]{40,64})\.$')
 
 def checkpoint_base(history: list[dict]) -> tuple[str, str, str | None] | None:
-    """The base both new and older peers derive from the same checkpoint history."""
+    """The base both new and older peers derive from the same checkpoint
+    history: (branch, the commit it was taken at, the Task tip later work must
+    hold). Only the person's re-pointing sets that tip (``guards.repoint_base``);
+    Istaryo's own, for a base branch that is gone (ADR 0495), asks none."""
     for event in reversed(history):
         if event['kind'] == 'checkpoint' and event.get('actor') == 'system':
             text = event['data'].get('text')
             tip = event['data'].get('commit')
             corrected = _REPOINTED_BASE.fullmatch(text) if isinstance(text, str) else None
+            if corrected and event['data'].get('base_gone'):
+                return corrected.group(1), corrected.group(2), None
             if corrected and isinstance(tip, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', tip):
                 return corrected.group(1), corrected.group(2), tip
     for event in history:

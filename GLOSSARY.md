@@ -153,7 +153,7 @@ One kind of work a device's Dispatcher takes on for a workspace. Refine prepares
 _Avoid_: mode, job type, capability
 
 **Mend**:
-The Role whose Dispatched sessions diagnose why the flow has stopped moving a Task or a device, and free it where a repair is proven safe. When the person lets it decide for them, it also settles what waits for them but does not need them. It wakes on symptoms, on the person's request and, when it may decide, on what has waited for them a while, never on a schedule. It keeps running when the failure limit switches the other Roles off, and never switches them back on.
+The Role whose Dispatched sessions diagnose why the flow has stopped moving a Task or a device, and free it where a repair is proven safe. When the person lets it decide for them, it also settles what waits for them but does not need them, and sends a Task that needs work to a Work session with what it found. It wakes on symptoms, on the person's request and, when it may decide, on what has waited for them a while, never on a schedule. It keeps running when the failure limit switches the other Roles off, and never switches them back on.
 _Avoid_: medic, doctor, janitor, watchdog
 
 **Symptom**:
