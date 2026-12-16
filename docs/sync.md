@@ -478,6 +478,10 @@ istaryo sync wss://sync.yourdomain.com/7f3a9c21-Ab3xY9Kq --two-way
 # → on both yes: two-way merge of the active workspace, done
 ```
 
+The relay listens on port 8430 when you omit `--port`.
+Both `--port` and `--peer-port` require a number from 1 to 65535.
+An invalid port stops startup before the relay opens a listener.
+
 Prebuilt relay images are on GHCR — see the [Docker deployment guide](./docker.md) for pinned tags, `docker compose`, and TLS termination.
 
 ### What sync guarantees
