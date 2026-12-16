@@ -59,4 +59,6 @@ An entry the person wrote in their own way stays as it is.
 - `cmd/start_folder_test.go` runs setup for each client in a scratch home, then starts the command from the entry it wrote in a folder with a planted `json.py` and `imprint` package. None of the planted files ran, for eight clients on Linux and for Claude Desktop's command through `wsl.exe` from its inner command on. The same start without `-P` ran them.
 - The same file covers Claude Code's renewed entry, the Go runner, and a search for starts that go around it.
 - `tests/test_start_folder.py` searches Istaryo's Python, the desktop app, the container and the installers for a start without `-P` or `-I`, starts each queue job in such a folder, and runs a job with nothing but its own environment to find Istaryo.
-- Not verified: an update of an installed release, and Claude Code's real `claude mcp add` with the kept variables; its command line is compared with a stand-in.
+- By hand on 2026-12-16 in WSL: the real server, started in a folder with a planted `json.py`, ran it and died without `-P`, and answered a client with `-P`. Claude Code's real `claude mcp add` wrote the entry with the kept variables in a scratch profile.
+- Both test files passed on native Windows as well.
+- Not verified: an update of an installed release.
