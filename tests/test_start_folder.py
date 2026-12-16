@@ -1,4 +1,4 @@
-"""Istaryo's Python loads no code from the folder it is started in (ADR 0448).
+"""Istaryo's Python loads no code from the folder it is started in (ADR 0449).
 
 ``python -m`` and ``python -c`` look for modules in the current folder before
 Python's own library. Clients start Istaryo in the person's project, so a

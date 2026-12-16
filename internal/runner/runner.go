@@ -44,7 +44,7 @@ func RunCapture(name string, args ...string) (string, error) {
 // Python creates a command of Istaryo's Python with extra environment
 // variables, each "KEY=VALUE". With -m and -c Python looks for modules in the
 // folder it starts in before its own library, so a project's json.py would run
-// in place of the real one; -P leaves that folder out (ADR 0448).
+// in place of the real one; -P leaves that folder out (ADR 0449).
 func Python(python string, args []string, env ...string) *exec.Cmd {
 	cmd := exec.Command(python, append([]string{"-P"}, args...)...)
 	cmd.Env = append(os.Environ(), env...)

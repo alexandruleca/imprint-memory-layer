@@ -275,7 +275,7 @@ func claudeNamesFormerProject(project string) bool {
 }
 
 // unprotectedClaudeEntry reports whether Claude Code starts this runtime as
-// releases before ADR 0448 registered it, loading modules from the folder it
+// releases before ADR 0449 registered it, loading modules from the folder it
 // starts in, and returns the entry's environment for setup to keep. An entry
 // the person wrote in another way stays theirs.
 func unprotectedClaudeEntry(project string) (map[string]any, bool) {

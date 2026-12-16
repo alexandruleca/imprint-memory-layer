@@ -58,7 +58,7 @@ def child_options() -> dict:
 def child_environment() -> dict[str, str]:
     allowed = {"path", "home", "lang", "lc_all", "tmpdir", "systemroot", "windir", "temp", "tmp", "userprofile"}
     kept = {key: value for key, value in os.environ.items() if key.lower() in allowed}
-    # Where a worker in Istaryo's Python finds Istaryo: -P keeps it from looking in the folder it starts in (ADR 0448).
+    # Where a worker in Istaryo's Python finds Istaryo: -P keeps it from looking in the folder it starts in (ADR 0449).
     return {**kept, "PYTHONPATH": str(Path(__file__).resolve().parent.parent)}
 
 

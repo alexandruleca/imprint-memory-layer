@@ -72,7 +72,7 @@ func TestIstaryosPythonLoadsNoCodeFromTheFolderItStartsIn(t *testing.T) {
 }
 
 // Clients start the server in the person's project. The command setup writes
-// for each of them runs none of that project's files (ADR 0448).
+// for each of them runs none of that project's files (ADR 0449).
 func TestTheCommandSetupWritesForEachClientRunsNoneOfTheProjectsFiles(t *testing.T) {
 	python, project, folder := hostPython(t), installedRuntime(t), trappedFolder(t)
 	home := t.TempDir()
