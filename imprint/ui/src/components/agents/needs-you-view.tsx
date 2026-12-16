@@ -17,6 +17,7 @@ import { KINDS, NeedsYouError, NeedsYouItem, kindCounts, useNeedsYou } from "@/c
 import type { NeedsYouRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { openTask } from "./live";
+import { NeedsYouPrototype } from "./needs-you-prototype";
 
 /** Entries on one page of the tab. */
 export const PAGE_SIZE = 10;
@@ -57,6 +58,10 @@ export function NeedsYouView() {
   }, []);
   const setKind = (next: Kind | null) => { setKindState(next); rememberKind(next); setPage(0); };
 
+  const [variant, setVariant] = useState<string | null>(null); // PROTOTYPE (T-t2tb5)
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { setVariant(new URLSearchParams(window.location.search).get("variant")); }, []);
+  if (variant) return <NeedsYouPrototype variant={variant} />;
   if (!ready && error) {
     return (
       <div className="mx-auto max-w-5xl px-4 sm:px-8">
