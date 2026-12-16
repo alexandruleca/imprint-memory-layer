@@ -350,8 +350,18 @@ Every command takes `--workspace` and `--json`; `delete` is refused inside a Dis
 
 A **deck** is a set of slides in one HTML file, which an agent publishes with `kind="deck"` ([ADR 0457](adr/0457-a-deck-is-html-slides-shown-one-at-a-time.md)).
 Opened in the dashboard, it shows one slide at a time.
+Choose a preview in **Slides** to jump to it, or use **Previous slide** and **Next slide** beside the slide number.
+On a phone, the previews run along the bottom.
+**Slides** hides or restores them.
+**Copy slide link** gives you the dashboard link to that slide in the current Version.
+The link names the slide by its ID in the `slide` query parameter.
+When a new Version opens, the viewer stays on the same ID even if the slide moved.
+If that ID no longer exists, it starts on the first slide.
 The arrow keys, Page Up, Page Down, Space, Home and End move between slides, and so does a swipe on a touch screen.
 A key that the slide itself uses, such as an arrow in a text field, stays with the slide.
+In [full screen](adr/0428-an-artifacts-full-screen-takes-clicks-offers-present-and-ends-with-a-presentation.md), click the left third of the slide to go back or elsewhere on the slide to advance.
+Links, buttons and fields keep their own clicks.
+Escape leaves full screen, including when the slide has focus and the dashboard fills the window.
 The thumbnail is the first slide.
 A Comment pinned on a slide names that slide to agents, and opening the Comment shows it.
 
@@ -362,6 +372,11 @@ Sizes inside a slide are therefore in pixels, `rem` or per cent: `vw`, `vh` and 
 Anything else directly under `<body>` is not shown.
 
 Speaker notes go in `notes.json`, beside the entry: an object from slide id to text, at most 20,000 characters for each slide.
+The dashboard shows the notes for the current slide beside it, or below it on a phone.
+Use **Speaker notes** to hide or restore them.
+Full screen hides both the notes and the previews.
+Only the dashboard reads the notes from the API.
+Neither the slide frame nor a preview receives them.
 You and your agents see that file with the others, and it goes to your paired devices.
 A Public link, a Presentation and a Demo do not contain it.
 
@@ -377,5 +392,4 @@ When an agent on such a device edits the deck, the new Version is an ordinary pa
 ## Not yet
 
 Design canvases are planned, not built.
-The dashboard has no slide list, notes view or full screen for a deck yet.
 A deck's Public link shows its slides below each other, as an ordinary page.
