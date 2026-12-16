@@ -560,10 +560,13 @@ def with_platform_note(state: dict, workspace: str | None = None) -> dict:
     return state
 
 
-def detail(state: dict) -> str:
+def detail(state: dict, *, guide: bool = False, workspace: str | None = None) -> str:
+    from .tasks.branch_guide import instructions
     from .tasks.feature_trials import lines as branch_warnings
     lines = [f"{state['id']} · {one_line(state['title'])}",
              f"Status: {STATUS_LABELS[state['status']]} · Priority: {state['priority']} · Project: {state['project']}"]
+    if guide:
+        lines.extend(instructions(state, workspace))
     if state.get('platform'):
         lines.append(f"Platform: {tasks.platform_label(state['platform'])}")
         if state.get('platform_unserved'):
@@ -757,7 +760,7 @@ def progress_text(report: dict) -> str:
     return '\n'.join(lines)
 
 
-def handoff_text(handoff: dict) -> str:
+def handoff_text(handoff: dict, workspace: str | None = None) -> str:
     state = handoff['task']
     lines = [f"Handoff for {state['id']} · {one_line(state['title'])}"]
     previous = handoff['previous_holder']
@@ -782,7 +785,7 @@ def handoff_text(handoff: dict) -> str:
         lines.append(f'Conversation: read_source(source="{handoff["conversation"]}", project="{state["project"]}"), '
                      'if Istaryo Imprint has learned it')
     lines.append(f'Take it over with task_edit(action="claim", task="{state["id"]}").')
-    lines.extend(['', detail(state)])
+    lines.extend(['', detail(state, guide=True, workspace=workspace)])
     return '\n'.join(lines)
 
 
@@ -830,11 +833,11 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
         state = {**tasks.get(task, workspace=workspace), 'generation': tasks.generation(task, workspace=workspace)}
         from . import landing
         landing.attach([state], workspace)
-        return detail(with_platform_note(state, workspace))
+        return detail(with_platform_note(state, workspace), guide=True, workspace=workspace)
     if action == 'history':
         return history_text(tasks.history(task, workspace=workspace))
     if action == 'handoff':
-        return handoff_text(tasks.handoff(task, workspace=workspace))
+        return handoff_text(tasks.handoff(task, workspace=workspace), workspace)
     raise ValueError(f'Unknown action {action!r}')
 
 
@@ -913,12 +916,13 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
         claimed = tasks.claim(task, actor=actor, token=token or None, workspace=workspace or None)
         state = claimed['task']
         said = persons_comments(state['id'], actor['session'], workspace or None)
+        shown = detail(state, guide=True, workspace=workspace or None)
         if not claimed['token']:
-            return f"{told}You already hold {state['id']}.\n{said}{detail(state)}"
+            return f"{told}You already hold {state['id']}.\n{said}{shown}"
         return (f"{told}Claimed {state['id']}. Your claim token: {claimed['token']}\n"
                 'Keep the token in this conversation, not on the Board; if your session restarts, take the '
                 f'claim back with task_edit(action="claim", task="{state["id"]}", token="…"). Record a '
-                'checkpoint at each step and at least every 30 minutes.\n' + said + detail(state))
+                'checkpoint at each step and at least every 30 minutes.\n' + said + shown)
     if action == 'comment':
         actor, told = _named(actor, workspace)
         state = tasks.comment(task, text, to=to or (), **{**where, 'actor': actor})

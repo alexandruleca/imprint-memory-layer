@@ -85,9 +85,18 @@ def _observe(
             return
         tip = commit
 
-    base = (guards.recorded_base(state['id'], workspace)
-            or guards.project_base(folder, workspace, network=False, listing=listing))
-    base_tip = git.listed_tip(listing, base)
+    base = guards.recorded_base(state['id'], workspace)
+    start = None
+    if not base and state.get('feature') and outcome.get('pushed') and tasks.feature_branches.enabled():
+        from .branch_guide import manual_start
+        current = tasks.get(state['id'], workspace=workspace)
+        start = manual_start(current, branch, commit, listing, folder, workspace)
+    if start:
+        outcome['manual_start'] = start
+        base_tip = start[2]
+    else:
+        base = base or guards.project_base(folder, workspace, network=False, listing=listing)
+        base_tip = git.listed_tip(listing, base)
     if base_tip is None:
         if not _OBJECT_NAME.fullmatch(base):
             return

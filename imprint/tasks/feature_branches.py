@@ -292,6 +292,31 @@ def ensure_mode(feature: str, project: str, *, workspace: str | None = None) -> 
     return get(feature, workspace=workspace)
 
 
+def record_manual_start(conn, task: dict, data: dict, branch: str, base: str, start: str) -> None:
+    """Bind the first manual Git checkpoint to its verified base, also for older peers."""
+    from .work import checkpoint_base
+
+    uid, project = task['feature'], task['project']
+    parent = _view(conn).by_uid[uid]
+    entry = repo_entry(parent, project)
+    if (not enabled() or parent['status'] == 'cancelled' or entry.get('mode') != 'branch'
+            or entry.get('landing') == 'landed' or entry.get('branch', branch) != branch
+            or entry.get('base', base) != base or not branch.startswith(f"feature/{parent['id'][2:]}-")):
+        raise ValueError('The Feature branch changed. Read the Task again before continuing.')
+    history = _events(conn, task['uid'])
+    if checkpoint_base(history) or any(e['kind'] == 'checkpoint' and e['data'].get('commit') for e in history):
+        raise ValueError('The Task already has Git work. Check its recorded base.')
+    actor = _actor(SYSTEM)
+    if not entry.get('branch') or not entry.get('base'):
+        fields = dict(branch=_clean_branch(branch), base=_clean_base(base), landing='open')
+        _append(conn, uid, 'edited', {'branches': {project: fields}}, actor)
+        _project(conn, uid)
+    # The system correction format is also read by devices predating Feature fields.
+    origin = dict(text=f'Repointed the Task base to {branch} at {start}.',
+                  branch=data['branch'], commit=data['commit'])
+    _append(conn, task['uid'], 'checkpoint', origin, actor)
+
+
 def check_checkpoint(conn, state: dict) -> None:
     """Older peers only see the recorded base. Refuse an unsafe git checkpoint atomically."""
     if not state.get('feature') or not enabled():

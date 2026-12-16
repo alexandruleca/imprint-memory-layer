@@ -10,7 +10,7 @@ from ..tasks.actors import SYSTEM
 from . import git, guards, merge_repo, worktrees
 
 
-def _branch(feature: str, workspace: str) -> str:
+def branch_name(feature: str, workspace: str | None) -> str:
     # A rename may have reached only one device. The creation event is common to both.
     title = next(e['data']['title'] for e in tasks.history(feature, workspace=workspace)
                  if e['kind'] == 'created')
@@ -200,7 +200,7 @@ def prepare(folder: dict, state: dict, workspace: str, recorded: str | None) -> 
     if not feature:
         raise git.GitError('The Task no longer belongs to its recorded Feature')
     entry = tasks.feature_branches.repo_entry(feature, project, workspace=workspace)
-    branch = entry.get('branch') or _branch(feature, workspace)
+    branch = entry.get('branch') or branch_name(feature, workspace)
     if (not guards.is_feature_branch(branch) or not branch.startswith(f'feature/{feature[2:]}-')
             or (recorded and recorded != branch)):
         raise git.GitError(f'The recorded Task base does not match the branch of {feature}')

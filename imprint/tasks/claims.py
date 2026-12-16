@@ -163,7 +163,13 @@ def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str |
         if state['holder'].get('landing'):
             data['landing'] = True
         if observations and state['project'] == checked['project']:
+            start = observations.pop('manual_start', None)
             data.update(observations)
+            if start:
+                from .feature_branches import record_manual_start
+                if state['feature'] != checked['feature'] or state['holder']['claim'] != checked['holder']['claim']:
+                    raise ValueError('The Task changed during the Feature branch check. Read the Task again.')
+                record_manual_start(conn, state, data, *start)
         event = _append(conn, uid, 'checkpoint', data, actor)
         if data.get('commit') and state.get('feature'):
             from .feature_branches import check_checkpoint
