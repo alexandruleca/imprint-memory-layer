@@ -29,6 +29,15 @@ class DedupeTests(unittest.TestCase):
         with queue._db_lock, queue._connect() as conn:
             conn.execute('UPDATE jobs SET status=?, started_at=? WHERE id=?', (status, time.time(), job_id))
 
+    def test_queue_rejects_help_before_it_can_become_a_job(self):
+        for flag in ('-h', '--help'):
+            for command in ('ingest', 'refresh', 'learn', 'ingest-url', 'refresh-urls', 'retag', 'scrub', 'upkeep'):
+                with self.subTest(command=command, flag=flag), self.assertRaisesRegex(ValueError, 'help'):
+                    queue.submit(command, {'args': ['--dry-run', flag]}, first_root=True)
+            with self.assertRaisesRegex(ValueError, 'help'):
+                queue.submit('retag', {'project': flag})
+        self.assertFalse(queue.list_queue()['queued'])
+
     def test_an_identical_waiting_job_absorbs_the_submission(self):
         first = queue.submit('refresh-urls', {})
         second = queue.submit('refresh-urls', {})

@@ -233,6 +233,10 @@ def submit(command: str, body: dict | None, workspace: str | None = None, *, fir
     give a workspace without approved roots its first root, as a command in
     a terminal does; without it that root needs approval first (ADR 0386).
     """
+    # Older CLIs can hand off help even when there is no work to run.
+    # Refuse it before approving a folder, merging a request or inserting a job.
+    if any(arg in ('--help', '-h') for arg in build_command_args(command, body or {})):
+        raise ValueError('Run help in a terminal. The queue only accepts jobs.')
     _init_db()
     # Capture the workspace now, rather than when this job eventually runs.
     from .workspace_policy import has_roots, unapproved_root, workspace_name

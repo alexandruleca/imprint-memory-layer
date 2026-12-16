@@ -26,6 +26,10 @@ import (
 //	imprint learn --watch      # poll-loop the desktop scanner (implies --desktop)
 //	imprint learn --path DIR   # add an extra scan root (repeatable)
 func Learn(args []string) {
+	args, run := queueOptions("learn", args)
+	if !run {
+		return
+	}
 	projectDir := platform.FindProjectDir()
 	venvPython := platform.VenvPython(projectDir)
 	dataDir := platform.DataDir(projectDir)

@@ -22,15 +22,9 @@ kept whole. --dry-run says what it would change without changing it.
 // writes memories, so it holds the queue lock, or joins the dashboard's
 // queue when the dashboard holds it.
 func Upkeep(args []string) {
-	for _, arg := range args {
-		if arg == "-h" || arg == "--help" {
-			os.Stdout.WriteString(upkeepUsage)
-			return
-		}
-		if arg != "--dry-run" {
-			os.Stderr.WriteString(upkeepUsage)
-			os.Exit(2)
-		}
+	args, run := queueOptions("upkeep", args)
+	if !run {
+		return
 	}
 	projectDir := platform.FindProjectDir()
 	venvPython := platform.VenvPython(projectDir)
