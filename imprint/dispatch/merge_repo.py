@@ -115,7 +115,7 @@ def take(folder: dict, vault: str, task: str, wanted: dict[str, str]) -> None:
         code, attributes, _ = git.result(vault, 'cat-file', 'blob', f"{wanted['target']}:.gitattributes")
         info = Path(vault, 'info')
         info.mkdir(exist_ok=True)
-        (info / 'attributes').write_text(attributes + '\n' if code == 0 and attributes else '')
+        (info / 'attributes').write_text(attributes + '\n' if code == 0 and attributes else '', encoding='utf-8')
 
 
 def _setting(path: str, key: str, *options: str) -> str:

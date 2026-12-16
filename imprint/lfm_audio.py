@@ -242,7 +242,7 @@ def run_turn(root: Path, output: Path, *, text: str = "", audio: Path | None = N
                     if time.monotonic() - start > timeout:
                         raise memory.VoiceMemoryError("Native audio turn timed out.")
                     try:
-                        status = Path(f"/proc/{process.pid}/status").read_text()
+                        status = Path(f"/proc/{process.pid}/status").read_text(encoding="utf-8")
                         rss = next((int(line.split()[1]) for line in status.splitlines() if line.startswith("VmRSS:")), 0)
                         peak = max(peak, rss)
                     except OSError:

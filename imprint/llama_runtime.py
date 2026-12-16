@@ -99,7 +99,7 @@ def cpu_profile() -> bool:
     profile is cpu (data/profile.json), so no GPU was looked for."""
     from . import config
     try:
-        return json.loads((config.get_data_dir() / "profile.json").read_text()).get("profile") == "cpu"
+        return json.loads((config.get_data_dir() / "profile.json").read_text(encoding="utf-8")).get("profile") == "cpu"
     except (OSError, ValueError, AttributeError):
         return False
 

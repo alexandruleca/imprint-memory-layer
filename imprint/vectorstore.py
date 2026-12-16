@@ -355,7 +355,7 @@ def _wal_log(operation: str, workspace: str | None = None, **kwargs) -> None:
     wal_path = config.wal_path(workspace)
     entry = {"ts": time.time(), "op": operation, **kwargs}
     try:
-        with open(wal_path, "a") as f:
+        with open(wal_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
     except Exception:
         pass

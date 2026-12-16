@@ -535,7 +535,7 @@ async def _receive(channel, workspace: str, keys: dict, cancel: asyncio.Event, r
         seq += 1
         fd, path = _temp_buffer()
         try:
-            with os.fdopen(fd, 'w') as out:
+            with os.fdopen(fd, 'w', encoding='utf-8') as out:
                 async for _ in _receive_stream(channel, out, 'receive', cancel, first=first, datasets=takes):
                     pass
             stored: dict = {}

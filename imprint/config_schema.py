@@ -31,6 +31,7 @@ from . import page_reading
 from . import tool_formats
 from . import model_profiles
 from .model_profiles import EMBEDDING_DIM, EMBEDDING_REPO, HELPER_REPO, HELPER_FILE
+from .text_files import read_text
 
 
 @dataclass(frozen=True)
@@ -815,7 +816,7 @@ class ConfigFileError(ValueError):
 def _load_config() -> dict:
     p = _config_path()
     try:
-        text = p.read_text()
+        text = read_text(p)
     except FileNotFoundError:
         return {}
     except OSError as e:

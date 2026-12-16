@@ -12,7 +12,7 @@ import csv as _csv
 import io
 import os
 
-from . import ExtractedDoc, ExtractorUnavailable, ExtractionError, register_ext, register_mime
+from . import ExtractedDoc, ExtractorUnavailable, ExtractionError, read_text, register_ext, register_mime
 
 
 # ── PPTX ───────────────────────────────────────────────────────
@@ -153,8 +153,7 @@ def _extract_csv_text(text: str, delimiter: str) -> str:
 
 
 def _extract_csv(path: str) -> ExtractedDoc:
-    with open(path, "r", errors="ignore", newline="") as f:
-        raw = f.read()
+    raw = read_text(path, newline="")
     ext = os.path.splitext(path)[1].lower()
     delim = "\t" if ext == ".tsv" else ","
     try:

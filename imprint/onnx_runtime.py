@@ -203,7 +203,7 @@ def installed_version() -> str:
 # ── Choosing a build (ADR 0122) ─────────────────────────────────
 def _run(command: list[str], timeout: float = 20) -> str:
     try:
-        return subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False).stdout
+        return subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout, check=False).stdout
     except (OSError, subprocess.SubprocessError):
         return ''
 
@@ -247,7 +247,7 @@ def amd_gpu(drm: Path = Path('/sys/class/drm')) -> bool:
     for card in drm.glob('card*'):
         if re.fullmatch(r'card\d+', card.name):
             try:
-                if (card / 'device' / 'vendor').read_text().strip() == '0x1002':
+                if (card / 'device' / 'vendor').read_text(encoding='utf-8').strip() == '0x1002':
                     return True
             except OSError:
                 continue

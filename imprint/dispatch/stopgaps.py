@@ -288,7 +288,7 @@ def installed_version() -> str:
     from .. import queue as job_queue
     try:
         out = subprocess.run([job_queue.find_imprint_binary(), 'version'], capture_output=True,
-                             text=True, timeout=5, check=False).stdout.strip()
+                             text=True, encoding='utf-8', errors='replace', timeout=5, check=False).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return ''
     text = out.split(' ', 1)[1].strip() if out.startswith('imprint ') else out
@@ -319,7 +319,7 @@ def installed_tip(*, version: str | None = None, repo: str | None = None) -> str
         try:
             argv, options = git_isolation.native_command(repo, 'rev-parse', '--verify', '--quiet',
                                                          f'refs/tags/{name}^{{commit}}')
-            done = subprocess.run(argv, capture_output=True, text=True, timeout=10, check=False, **options)
+            done = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=10, check=False, **options)
         except (OSError, subprocess.TimeoutExpired):
             return None
         if done.returncode == 0 and done.stdout.strip():

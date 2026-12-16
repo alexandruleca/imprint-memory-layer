@@ -807,7 +807,7 @@ def _cursor_args(environ=None) -> list[str] | None:
         else:
             import subprocess
             try:
-                found = subprocess.run(['ps', '-o', 'ppid=,command=', '-p', str(pid)], capture_output=True, text=True,
+                found = subprocess.run(['ps', '-o', 'ppid=,command=', '-p', str(pid)], capture_output=True, text=True, encoding='utf-8', errors='replace',
                                        timeout=2).stdout.strip()
                 parent_text, _, command = found.partition(' ')
                 parent, argv = int(parent_text), command.split()

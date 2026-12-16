@@ -200,7 +200,7 @@ def _untrust(fingerprint):
     trusted = sync_ws.load_trusted_devices()
     if fingerprint in trusted:
         trusted.pop(fingerprint)
-        (config.get_data_dir() / 'trusted_devices.json').write_text(json.dumps(list(trusted.values()), indent=2))
+        (config.get_data_dir() / 'trusted_devices.json').write_text(json.dumps(list(trusted.values()), indent=2), encoding='utf-8')
 
 
 def forget(pair_id, *, confirmed=False):

@@ -165,7 +165,7 @@ def user_idle_seconds() -> float | None:
             return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
         if sys.platform == "darwin":
             out = subprocess.run(["ioreg", "-c", "IOHIDSystem", "-d", "4", "-r", "-k", "HIDIdleTime"],
-                                 capture_output=True, text=True, timeout=5).stdout
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5).stdout
             match = re.search(r'"HIDIdleTime"\s*=\s*(\d+)', out)
             return int(match.group(1)) / 1e9 if match else None
     except (OSError, ValueError, AttributeError, subprocess.SubprocessError):

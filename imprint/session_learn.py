@@ -71,8 +71,10 @@ def learn(transcript: str, export=None) -> None:
                 try:
                     path = export()
                 except Exception as error:
+                    from . import learning_health
                     print(time.strftime("%Y-%m-%d %H:%M:%S"), transcript,
                           f"could not be exported: {type(error).__name__}: {error}", flush=True)
+                    learning_health.failed(transcript, "conversation", error)
                     return
                 if path is None:
                     print(time.strftime("%Y-%m-%d %H:%M:%S"), transcript, "not found", flush=True)
@@ -86,8 +88,9 @@ def learn(transcript: str, export=None) -> None:
 def _learn(transcript: str) -> None:
     """The Stop hook's three learners in one process, so the embedding model
     (and the privacy filter, when on) loads once. A step that fails does not
-    stop the others. Each step reports in the progress record (ADR 0089)."""
-    from . import cli_conversations, cli_extract, cli_summarize
+    stop the others. Each step reports in the progress record (ADR 0089), and
+    Home tells of one that keeps failing (``learning_health``)."""
+    from . import cli_conversations, cli_extract, cli_summarize, learning_health
     from .progress import clear_progress, write_progress
     print(time.strftime("%Y-%m-%d %H:%M:%S"), transcript, flush=True)
     started = time.time()
@@ -103,9 +106,17 @@ def _learn(transcript: str) -> None:
         for name, phase, step in steps:
             report(phase)
             try:
-                print(f"  {name}: {step()}", flush=True)
+                result = step()
+                status = result.get("status") if isinstance(result, dict) else None
+                if status == "failed":
+                    raise RuntimeError(result["reason"])
+                print(f"  {name}: {result}", flush=True)
             except Exception as error:
                 print(f"  {name} failed: {type(error).__name__}: {error}", flush=True)
+                learning_health.failed(transcript, name, error)
+            else:
+                if status != "skipped":  # a conversation too short to summarize says nothing of the others
+                    learning_health.learned(transcript, name)
     finally:
         clear_progress()
 
