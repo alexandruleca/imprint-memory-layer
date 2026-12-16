@@ -2,6 +2,7 @@
 
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, RotateCcw, X } from "lucide-react";
+import { useScreenPins } from "./canvas-pins";
 import { Button } from "@/components/ui/button";
 import { screenUrl, type Board, type Screen } from "@/lib/canvas-board";
 
@@ -13,6 +14,7 @@ type FrameProps = {
 /** A board preview only checks selectors. Only the current Play frame can request a transition. */
 export function LinkedFrame({ screen, src, sandbox, onCheck, onFollow, onExit }: FrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
+  useScreenPins(frame, screen.id);
   const play = !!onFollow;
   useLayoutEffect(() => {
     function receive(event: MessageEvent) {
@@ -30,19 +32,20 @@ export function LinkedFrame({ screen, src, sandbox, onCheck, onFollow, onExit }:
   }, [screen, onCheck, onFollow, onExit]);
   return (
     <iframe ref={frame} title={screen.title} width={screen.width} height={screen.height} sandbox={sandbox}
-      src={src + "?prototype"} referrerPolicy="no-referrer" tabIndex={play ? undefined : -1}
+      src={src + "?prototype&pin"} referrerPolicy="no-referrer" tabIndex={play ? undefined : -1}
       onLoad={() => frame.current?.contentWindow?.postMessage({ type: "imprint:canvas:configure", links: screen.links ?? [], play }, "*")}
       className={play ? "m-auto block max-w-none shrink-0 bg-white shadow-xl ring-1 ring-border" : "block size-full"} />
   );
 }
 
 type PlayerProps = {
-  board: Board; first: Screen; view: string; sandbox: string; onExit: () => void; onCheck: Check; full: boolean;
+  onScreen: (id: string) => void; board: Board; first: Screen; view: string; sandbox: string; onExit: () => void; onCheck: Check; full: boolean;
 };
 
-export function Prototype({ board, first, view, sandbox, onExit, onCheck, full }: PlayerProps) {
+export function Prototype({ onScreen, board, first, view, sandbox, onExit, onCheck, full }: PlayerProps) {
   const [history, setHistory] = useState([first]);
   const current = history[history.length - 1];
+  useLayoutEffect(() => onScreen(current.id), [onScreen, current.id]);
   const [restart, setRestart] = useState(0);
   const follow = (id: string) => {
     const next = board.screens.find((s) => s.id === id);

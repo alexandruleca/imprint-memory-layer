@@ -436,6 +436,16 @@ func TestShareCommentsWorkAcrossInstances(t *testing.T) {
 	a.st.waitComments()
 }
 
+func TestShareCanvasScriptIsImprintsOwn(t *testing.T) {
+	own, err := os.ReadFile(filepath.Join("..", "imprint", "artifacts", "canvas.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(shareCanvasScript, own) {
+		t.Fatal("Copy imprint/artifacts/canvas.js to cmd/share/canvas.js")
+	}
+}
+
 func TestShareDeckScriptIsImprintsOwn(t *testing.T) {
 	own, err := os.ReadFile(filepath.Join("..", "imprint", "artifacts", "deck.js"))
 	if err != nil {
@@ -462,6 +472,8 @@ func TestSharePinToolIsImprintsOwn(t *testing.T) {
 	}{
 		{id + "-p." + shareTestHost, sharePinPath, sharePinScript},
 		{id + "-p." + shareTestHost, shareDeckPath, shareDeckScript},
+		{id + "-p." + shareTestHost, shareCanvasPath, shareCanvasScript},
+		{id + "." + shareTestHost, "/canvas-view.js", shareCanvasView},
 		{id + "." + shareTestHost, shareCommentScriptPath, shareCommentScript},
 	} {
 		resp := st.request(http.MethodGet, c.host, c.path, nil)

@@ -204,6 +204,14 @@ COMMENT_PAGE = (
     '</head><body><main><h1>Pricing</h1><div class="card"><h2>Team</h2><p id="total">Total 27,500</p></div>'
     '<p>Plans renew every month.</p></main></body></html>')
 COMMENT_FILES = {
+    'canvas': {
+        'board.json': json.dumps({
+            'screens': [dict(id='home', title='Home', file='home.html', x=0, y=0, page='Shop', width=320, height=540,
+                             links=[dict(selector='#next', to='basket')]),
+                        dict(id='basket', title='Basket', file='basket.html', x=380, y=0, page='Shop', width=320, height=540)],
+            'notes': [dict(id='note', page='Shop', x=0, y=600, text='Check prices')]}),
+        'home.html': '<!doctype html><body><button id="next">Buy</button></body>',
+        'basket.html': '<!doctype html><body><h1>Your basket</h1></body>'},
     'deck': {'index.html': '<!doctype html><html><head><meta charset="utf-8"><style>'
                            'section{background:#e8f0fa;color:#172541;font:42px sans-serif;padding:80px}'
                            '#cost{background:#d4ede6}</style></head><body>'
@@ -251,7 +259,7 @@ def comment_links() -> dict[str, dict]:
                                ('comment-ended', COMMENT_FILES['page'], None)]:
         state = artifacts.create(title=f'Comments test: {name}', description='A page for the share browser test.',
                                  files=files, paths=paths, roots=[str(folder)], actor=actor,
-                                 **({'kind': 'deck'} if name == 'comment-deck' else {}))
+                                 **({'kind': name[8:]} if name in ('comment-deck', 'comment-canvas') else {}))
         made[name] = (state, L.create(state['id'], host='share.localhost'))
     items = {item['link']: item for item in L.answerable('default')}
     found = {}
