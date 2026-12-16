@@ -14,6 +14,10 @@ import (
 // stores. Supports --from-file, --project, --force flags (parsed by the
 // Python module — we pass through).
 func IngestURL(args []string) {
+	args, run := queueOptions("ingest-url", args)
+	if !run {
+		return
+	}
 	projectDir := platform.FindProjectDir()
 	venvPython := platform.VenvPython(projectDir)
 	dataDir := platform.DataDir(projectDir)
@@ -74,6 +78,10 @@ func translateFromFileArg(args []string) []string {
 
 // RefreshURLs re-checks stored URLs via HEAD and re-indexes changed ones.
 func RefreshURLs(args []string) {
+	args, run := queueOptions("refresh-urls", args)
+	if !run {
+		return
+	}
 	projectDir := platform.FindProjectDir()
 	venvPython := platform.VenvPython(projectDir)
 	dataDir := platform.DataDir(projectDir)

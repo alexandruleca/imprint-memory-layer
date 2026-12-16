@@ -9,6 +9,10 @@ import (
 )
 
 func Retag(args []string) {
+	args, run := queueOptions("retag", args)
+	if !run {
+		return
+	}
 	projectDir := platform.FindProjectDir()
 	venvPython := platform.VenvPython(projectDir)
 	dataDir := platform.DataDir(projectDir)

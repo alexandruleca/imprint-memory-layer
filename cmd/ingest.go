@@ -61,6 +61,10 @@ func parseForceFlag(args []string) (bool, []string) {
 }
 
 func Ingest(args []string) {
+	args, run := queueOptions("ingest", args)
+	if !run {
+		return
+	}
 	originalArgs := append([]string(nil), args...)
 	batchSize, args := parseBatchSizeFlag(args)
 	force, args := parseForceFlag(args)
