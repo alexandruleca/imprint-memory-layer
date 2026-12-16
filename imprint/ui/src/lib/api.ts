@@ -1382,6 +1382,8 @@ export type LiveAgent = {
   prompts?: AgentPrompt[];
   /** A Cursor session Imprint hosts over ACP: panel reads Imprint's record (ADR 0283). */
   hosted?: boolean; title?: string | null;
+  /** One of several OpenCode conversations at work in a folder: the session whose Imprint server it shares (ADR 0464). */
+  served_by?: string;
 };
 /** One of the person's messages to an agent session, and how far it got (ADR 0245). */
 export type AgentMessage = {
@@ -1411,8 +1413,10 @@ export type ConversationEntry = {
   decision?: "allowed" | "rejected" | "unanswered" | "answered" | "skipped";
 };
 export type ConversationPart = {
-  client: "claude" | "codex" | "cursor" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
+  client: "claude" | "codex" | "cursor" | "grok" | "opencode" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
   messages: AgentMessage[]; transcript: boolean;
+  /** Grok's and OpenCode's own id of the conversation the session has open, which can change while it runs (ADR 0464). */
+  conversation?: string;
   /** Over the live link: how many of the oldest messages were left out to fit a frame (ADR 0251). */
   messages_left_out?: number;
   remote_actions?: ConversationEntry[];
