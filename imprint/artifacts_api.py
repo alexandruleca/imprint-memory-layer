@@ -88,8 +88,8 @@ def _version(state: dict, version: dict, workspace: str, names: dict[str, str]) 
         'entry': version['entry'], 'parent': version['parent'], 'restored_from': version['restored_from'],
         'kept': version['kept'], 'pruned': version['pruned'], 'thumbnail': bool(version['thumbnail']),
         'shared': sum(1 for link in L.live(state) if link['version'] == version['id']),
-        'files': [{'path': f['path'], 'size': f['size'], 'type': f['type']} for f in version['files']],
-        'size': sum(f['size'] for f in version['files']), 'concurrent': twins > 1,
+        'files': [{'path': f['path'], 'size': f['size'], 'type': f['type']} for f in D.every_file(version)],
+        'size': sum(f['size'] for f in D.every_file(version)), 'concurrent': twins > 1,
         'presents': _presents(version, workspace),
         'link': artifacts.link(state, version, workspace),
         'view': None if version['pruned'] else origin.version_url(
@@ -370,7 +370,7 @@ def download(artifact: str, version: str, workspace: str = ""):
     """A Version to keep: its one file, or every file in a zip."""
     try:
         ws, state, found = _version_files(artifact, version, workspace)
-        contents = [(f['path'], get_file(ws, f['sha256'])) for f in found['files']]
+        contents = [(f['path'], get_file(ws, f['sha256'])) for f in D.every_file(found)]
     except (LookupError, ValueError) as error:
         return _refused(error)
     if len(contents) == 1:

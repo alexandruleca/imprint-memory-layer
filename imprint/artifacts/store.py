@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .. import config, event_clock
 from ..sqlite_wal import enable_wal
+from .deck import every_file
 from .state import COMMENT_ACTORS, fold
 
 log = logging.getLogger(__name__)
@@ -94,7 +95,10 @@ def workspace_name(workspace: str | None) -> str:
 _FOLD_READS = {1: frozenset(COMMENT_ACTORS),
                # Demos (ADR 0419): a Demo's Version names what it presents in
                # its ``published`` event, and the presented Artifact keeps it.
-               2: frozenset({'demo_ref', 'published'})}
+               2: frozenset({'demo_ref', 'published'}),
+               # Decks (ADR 0454): a Version names its speaker notes apart
+               # from its files.
+               3: frozenset({'published'})}
 FOLD_VERSION = max(_FOLD_READS)
 
 
@@ -253,7 +257,7 @@ def needed_files(state: dict) -> set[str]:
     for version in state.get('versions', []):
         if version.get('pruned'):
             continue
-        needed.update(item['sha256'] for item in version['files'])
+        needed.update(item['sha256'] for item in every_file(version))
         if version.get('thumbnail'):
             needed.add(version['thumbnail'])
     return needed

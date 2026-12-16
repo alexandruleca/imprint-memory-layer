@@ -18,6 +18,8 @@ import re
 import sys
 from pathlib import Path, PurePosixPath
 
+from . import deck as Deck
+
 
 MAX_FILE = 25 * 1024 * 1024
 MAX_VERSION = 50 * 1024 * 1024
@@ -25,7 +27,7 @@ MAX_FILES = 200
 MAX_PATH = 240
 
 # The Kinds a Version can be today, and the ones reserved for later (ADR 0406,
-# amended by ADR 0448 for deck).
+# amended by ADR 0454 for deck).
 KINDS = ('page', 'document', 'diagram', 'svg', 'image', 'code', 'deck')
 RESERVED_KINDS = ('canvas',)
 # A Demo, a saved Presentation (ADR 0419): Imprint makes its Versions when the
@@ -127,11 +129,10 @@ def check_kind(kind: str, entry: str, data: bytes) -> str:
             raise ValueError(f'{entry} is not an image Istaryo can show (png, jpg, gif, webp, avif)')
     elif as_text(data) is None:
         raise ValueError(f'{entry} is not UTF-8 text, so it cannot be the entry of a {found}')
-    if found == 'deck':
-        from . import deck as D
+    if found == Deck.KIND:
         if suffix not in ('.html', '.htm'):
             raise ValueError(f'{entry} is not HTML, so it cannot be the entry of a deck')
-        D.check_entry(data)
+        Deck.check_entry(data)
     return found
 
 

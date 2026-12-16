@@ -36,10 +36,11 @@ with ``allow-same-origin`` (``DEMO_SANDBOX``): it runs at this origin, and
 its policy still keeps every load and fetch to its own Version's folder. The
 presented Version's files are the Demo Version's own, under ``presented/``.
 
-A deck (ADR 0448) is HTML shown as itself: the origin adds ``deck.js`` before
+A deck (ADR 0454) is HTML shown as itself: the origin adds ``deck.js`` before
 ``</body>`` on a navigation to its entry, which shows one 16:9 slide at a
-time. Speaker notes (``notes.json``) are not served under a Presentation's
-``.present-*`` folder, so they never enter the recorded stream.
+time. Its speaker notes are not among the Version's files, so this origin
+never serves them: neither the deck's own scripts nor a Presentation's
+recording can read them.
 """
 
 from __future__ import annotations
@@ -179,10 +180,6 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None,
     item = next((f for f in found['files'] if f['path'] == file_path), None)
     if item is None:
         return _refusal(404, 'Not found')
-    # Speaker notes stay on the person's devices: a Presentation must not
-    # fetch them into the recorded stream (ADR 0448).
-    if presented and D.is_notes(file_path):
-        return _refusal(404, 'Not found')
     try:
         data = get_file(workspace, item['sha256'])
     except LookupError:
@@ -201,15 +198,11 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None,
                 sandbox = DEMO_SANDBOX
     entry = file_path == found['entry']
     opened = media == 'text/html' and (dest is None or dest in NAVIGATIONS)
+    if opened and entry and found['kind'] == D.KIND:
+        data = with_deck_script(data)  # before the pin tool, which draws the shown slide's pins
     if opened and presented:
         # Every page the person opens while presenting: Annotations take their spots from the pin tool.
         data = with_present_tool(with_pin_tool(data, found['kind'] if entry else 'page'))
-        if entry and found['kind'] == D.KIND:
-            data = with_deck_script(data)
-    elif opened and entry and found['kind'] == D.KIND:
-        data = with_deck_script(data)
-        if 'pin' in asked:
-            data = with_pin_tool(data, found['kind'])
     elif opened and entry and 'pin' in asked:
         data = with_pin_tool(data, found['kind'])
     if media.startswith('text/') or media in ('application/javascript', 'application/json', 'image/svg+xml'):
@@ -229,7 +222,7 @@ def pin_script() -> bytes:
 
 
 def deck_script() -> bytes:
-    """The deck runtime (``deck.js``), read once."""
+    """The deck script's source (``deck.js``), read once."""
     if _pin['deck'] is None:
         _pin['deck'] = (Path(__file__).with_name('deck.js')).read_bytes()
     return _pin['deck']
@@ -281,7 +274,7 @@ def with_pin_tool(page: bytes, kind: str) -> bytes:
 
 
 def with_deck_script(page: bytes) -> bytes:
-    """A deck's entry with the slide runtime as an inline script (ADR 0448)."""
+    """A deck's entry with the deck script as an inline script (ADR 0454)."""
     return _before_body(page, b'<script data-imprint-deck>' + deck_script() + b'</script>')
 
 

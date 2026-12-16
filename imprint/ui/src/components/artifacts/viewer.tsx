@@ -75,6 +75,10 @@ function Frame({ artifact, version, origin, frame, onLoad, marker, overlay, comm
   commenting: boolean; width: number | null;
 }) {
   const demo = version.kind === "demo";
+  /** A deck's keys move its slides (ADR 0454): they reach it from the start, unless the person is already using something else here. */
+  const takeKeys = () => {
+    if (version.kind === "deck" && document.activeElement === document.body) frame.current?.focus({ preventScroll: true });
+  };
   if (!version.view) {
     return (
       <div className="flex size-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
@@ -93,7 +97,7 @@ function Frame({ artifact, version, origin, frame, onLoad, marker, overlay, comm
       <iframe key={version.id} ref={frame}
         src={demo ? version.view : (marker && presentedView(withPinTool(version.view), marker)) || withPinTool(version.view)}
         title={`${artifact.title}, v${version.number}`} sandbox={demo ? DEMO_FRAME_SANDBOX : FRAME_SANDBOX} referrerPolicy="no-referrer"
-        allow={demo ? "fullscreen" : undefined} className="block size-full" onLoad={onLoad} />
+        allow={demo ? "fullscreen" : undefined} className="block size-full" onLoad={() => { takeKeys(); onLoad(); }} />
       {overlay}
       {commenting && <span aria-hidden className="pointer-events-none absolute inset-0 ring-2 ring-sky-500/70 ring-inset" />}
     </div>

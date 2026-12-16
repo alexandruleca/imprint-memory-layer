@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
+from .deck import every_file
 from .state import version_of
 from .store import get_file, reading, state_of, states, uid_of, workspace_name
 
@@ -65,7 +66,7 @@ def read_file(artifact: str, version: str | None = None, path: str = '',
     if found['pruned']:
         raise LookupError(f'v{found["number"]} of {state["id"]} was pruned: only its line in the history is left')
     target = path or found['entry']
-    item = next((f for f in found['files'] if f['path'] == target), None)
+    item = next((f for f in every_file(found) if f['path'] == target), None)
     if item is None:
         raise LookupError(f'v{found["number"]} of {state["id"]} has no file {target}')
     return state, found, item, get_file(ws, item['sha256'])

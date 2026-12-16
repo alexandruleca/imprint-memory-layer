@@ -28,6 +28,7 @@ from pathlib import Path
 
 from . import artifacts, workspace_policy
 from .artifacts import anchors, files as artifact_files, links as artifact_links
+from .artifacts.deck import every_file
 from .tasks.actors import label
 
 
@@ -154,14 +155,15 @@ def _show_text(state: dict, shown: dict, workspace: str) -> str:
         facts.append('Pinned')
     lines = [f"{state['id']} · {state['title']}", ' · '.join(facts), state['description'],
              f"Created {_when(state['created_at'])} by {_who(state['created_by'])}", '']
-    total = sum(item['size'] for item in shown['files'])
+    files = every_file(shown)
+    total = sum(item['size'] for item in files)
     latest = ' (the latest)' if shown['id'] == state['latest'] else ''
-    lines.append(f"v{shown['number']} {shown['id']}{latest}: entry {shown['entry']} · {len(shown['files'])} "
-                 f"file{'s' if len(shown['files']) != 1 else ''}, {_size(total)}"
+    lines.append(f"v{shown['number']} {shown['id']}{latest}: entry {shown['entry']} · {len(files)} "
+                 f"file{'s' if len(files) != 1 else ''}, {_size(total)}"
                  + (' · pruned: only its line in the history is left' if shown['pruned'] else ''))
-    width = max((len(item['path']) for item in shown['files']), default=0)
+    width = max((len(item['path']) for item in files), default=0)
     lines += [f"  {item['path']:<{width}}  {_size(item['size']):>9}  {item.get('type') or ''}"
-              for item in shown['files']]
+              for item in files]
     presents = _presents_line(shown, workspace)
     if presents:
         lines.append(presents)
@@ -218,7 +220,7 @@ def _read_version(state: dict, version: dict, workspace: str) -> list[tuple[str,
     if version['pruned']:
         raise LookupError(f"v{version['number']} of {state['id']} was pruned: only its line in the history is left")
     found = []
-    for item in version['files']:
+    for item in every_file(version):
         path = artifact_files.clean_path(item['path'])  # never a path that leaves the target
         found.append((path, artifacts.read_file(state['id'], version['id'], path, workspace)[3]))
     return found

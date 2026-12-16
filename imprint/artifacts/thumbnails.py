@@ -43,6 +43,7 @@ from .. import browsers, config, event_clock
 from ..tasks.actors import SYSTEM
 from . import files as F, origin
 from .changes import set_thumbnail
+from .deck import shows_itself
 from .store import get_file, has_file, reading, state_of, states, uid_of
 
 log = logging.getLogger(__name__)
@@ -125,9 +126,8 @@ class Job:
         """Where the Artifact origin serves it, through the viewer page when
         it is not a page; None while the origin does not serve. A Demo's
         player shows its first frame without its controls (``still``)."""
-        from . import deck as D
         found = origin.version_url(self.workspace, self.artifact, self.version, self.entry,
-                                   view=not D.shows_itself(self.kind))
+                                   view=not shows_itself(self.kind))
         return found + '&still' if found and self.kind == 'demo' else found
 
 
