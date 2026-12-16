@@ -3,13 +3,18 @@
 import os
 from pathlib import Path
 import re
+import sqlite3
+import subprocess
 import sys
 import threading
 import time
 from unittest.mock import patch
 
-from imprint import sync_pairs, tasks
+from types import SimpleNamespace
+
+from imprint import config, live_link, sync_pairs, tasks
 from imprint.dispatch import claimcheck, dispatched, loop, status, store
+from imprint.tasks import travel
 
 from test_dispatch_run import DispatchCase
 
@@ -239,9 +244,19 @@ class BeforeStartingTests(DispatchCase):
         self.assertEqual(len([event for task in (self.task, other) for event in tasks.history(task)
                               if event['kind'] == 'claimed']), 1)
         self.assertEqual(status.status('default', projects=False)['claim_hold'], reason)
-        after_wait = time.monotonic() + claimcheck.WAIT_SECONDS + 1
-        with patch.object(claimcheck.time, 'monotonic', return_value=after_wait):
+        # `istaryo tasks dispatch status` runs in a process of its own and must show what holds the server.
+        shown = subprocess.run([sys.executable, '-c', 'from imprint.dispatch import claimcheck; '
+                                "print(claimcheck.hold_reason('default'))"],
+                               cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True)
+        self.assertEqual(shown.stdout.strip(), reason)
+        after_wait = time.time() + claimcheck.WAIT_SECONDS + 1
+        with patch.object(claimcheck.time, 'time', return_value=after_wait):
             self.assertIsNone(claimcheck.hold_reason('default'))
+
+    def test_a_clock_set_back_does_not_prolong_a_hold(self):
+        _pair(seen=30)
+        store.hold_claims('default', time.time() + 10 * claimcheck.WAIT_SECONDS, 'timed out')
+        self.assertIsNone(claimcheck.hold_reason('default'))
 
     def test_a_claim_the_person_released_while_waiting_starts_nothing(self):
         pair = _pair(seen=30)
@@ -281,6 +296,142 @@ class BeforeStartingTests(DispatchCase):
     def test_a_pair_of_another_workspace_is_not_waited_for(self):
         _pair(seen=30, workspace='other')
         self.assertEqual(claimcheck.peers('default'), [])
+
+
+class LinkedDeviceTests(DispatchCase):
+    """bedrock has a live link with this device, and its syncs fail (ADR 0451)."""
+
+    def setUp(self):
+        super().setUp()
+        _pair(seen=30)
+        sync_pairs.update('pair-30', last_error='The sync made no progress for 10 minutes')
+
+    def linked(self, answer):
+        """bedrock's answer to a claim: its records of the Task, given those sent."""
+        def call(fingerprint, op, body, timeout, on_wait=None):
+            return {'records': answer(body['task'], body['records'])}
+        for patcher in (patch.object(claimcheck, '_linked', return_value=True), patch.object(live_link, 'call', call)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def held_there(self, renewed_ago=0.0, heard_ago=16 * 60):
+        """A session on bedrock holds the Task; this device last heard of it ``heard_ago`` seconds ago."""
+        uid, now = travel.uid(self.task), time.time()
+        claim = {'type': 'event', 'id': 'e' * 32, 'task': uid, 'kind': 'claimed', 'hlc': f'{int(now * 1000):013d}.0000',
+                 'device': 'device-b', 'actor': 'agent', 'session': 'conversation:b1', 'agent': 'runeforge',
+                 'client': 'codex', 'recorded_at': now - heard_ago, 'data': {'token_hash': 'x' * 64}}
+        lease = {'type': 'lease', 'claim': 'e' * 32, 'renewed_at': now - heard_ago, 'active_at': now - heard_ago,
+                 'device': 'device-b'}
+        tasks.sync_import([claim, lease])
+        with sqlite3.connect(config.tasks_db_path('default')) as conn:
+            conn.execute('UPDATE leases SET received_at = ?', (now - heard_ago,))
+        conn.close()
+        self.assertTrue(tasks.get(self.task)['stale'])
+        return [claim, {**lease, 'renewed_at': now - renewed_ago, 'active_at': now - renewed_ago}]
+
+    def claims(self):
+        return [event['session'] for event in tasks.history(self.task) if event['kind'] == 'claimed']
+
+    def test_a_session_at_work_on_a_linked_device_is_not_taken_over_because_sync_fails(self):
+        """Its renewals travel by sync alone, so here its claim looks Stale."""
+        theirs = self.held_there()
+        self.linked(lambda task, sent: theirs)
+        with self.assertRaisesRegex(PermissionError, 'still at work'):
+            dispatched.run(self.task)
+        self.assertEqual(self.claims(), ['conversation:b1'])
+        self.assertFalse(tasks.get(self.task)['stale'])
+        self.assertEqual(store.recent(1), [])  # nothing was claimed, so nothing ran or failed
+
+    def test_a_pass_passes_over_a_stale_task_whose_holder_is_at_work_and_takes_another(self):
+        theirs = self.held_there()
+        self.linked(lambda task, sent: theirs if task == theirs[0]['task'] else sent)
+        store.set_roles('default', {'work'})
+        other = tasks.create('Another', project='shop', status='ready', acceptance=['ok'])['id']
+        with patch.object(loop.folders, 'resolve', return_value=self.folder_here()):
+            dispatcher = loop.Dispatcher(interval=0, poll=0.05)
+            run = dispatcher.dispatch()
+        self.assertEqual(run['task'], other)
+        self.assertEqual(self.claims(), ['conversation:b1'])
+        end = time.monotonic() + 30
+        while dispatcher.sessions and time.monotonic() < end:
+            dispatcher.watch()
+            time.sleep(0.05)
+
+    def folder_here(self):
+        from imprint.dispatch import folders
+        return folders.resolve('shop', 'default')
+
+    def test_a_stale_task_is_taken_over_once_the_linked_device_says_the_same(self):
+        self.held_there()
+        self.linked(lambda task, sent: sent)
+        run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'review', _story(self.task, run))
+        self.assertEqual(self.claims()[0], 'conversation:b1')
+
+    def test_nothing_is_taken_over_while_a_device_neither_answers_nor_syncs(self):
+        self.held_there()
+
+        def silent(*_, **__):
+            raise live_link.LinkError('bedrock did not answer in time')
+        with patch.object(claimcheck, '_linked', return_value=True), patch.object(live_link, 'call', silent), \
+                self.assertRaisesRegex(dispatched.ClaimUnconfirmed, 'bedrock keeps failing'):
+            dispatched.run(self.task)
+        self.assertEqual(self.claims(), ['conversation:b1'])
+        self.assertIn('keeps failing', store.claim_hold('default')['reason'])
+
+    def test_a_blocker_made_on_the_linked_device_keeps_the_client_from_starting(self):
+        now, blocker = time.time(), 'b' * 32
+
+        def answer(task, sent):
+            made = {'type': 'event', 'id': 'c' * 32, 'task': blocker, 'kind': 'created', 'hlc': f'{int(now * 1000):013d}.0000',
+                    'device': 'device-b', 'actor': 'user', 'session': None, 'agent': None, 'client': None, 'recorded_at': now,
+                    'data': {'id': 'T-b0003', 'title': 'Do this first', 'project': 'shop', 'status': 'ready',
+                             'acceptance': ['ok']}}
+            return [*sent, {**made, 'id': 'd' * 32, 'task': task, 'kind': 'linked', 'data': {'add_blockers': [blocker]}}, made]
+        self.linked(answer)
+        with self.assertRaisesRegex(dispatched.Cancelled, 'Blockers changed'):
+            dispatched.run(self.task)
+        self.assertEqual(tasks.get(self.task)['open_blockers'], ['T-b0003'])
+        self.assertFalse(self.record.exists())
+
+    def test_an_answer_that_cannot_be_stored_leaves_the_claim_to_the_sync(self):
+        def synced(ids):
+            sync_pairs.update('pair-30', last_error='', last_board_exchange_began=time.time() + 1)
+        for problem in (sqlite3.OperationalError('database is locked'), RuntimeError('the Privacy Filter could not run'),
+                        TypeError('unhashable')):
+            with self.subTest(problem=str(problem)), patch.object(sync_pairs, 'request_exchange', synced), \
+                    patch.object(claimcheck, '_linked', return_value=True), \
+                    patch.object(live_link, 'call', return_value={'records': []}), \
+                    patch.object(travel, 'store', side_effect=problem):
+                self.assertIsNone(claimcheck.exchange('default', time.time(), task=self.task, wait=5))
+
+    def test_events_held_already_are_not_stored_again(self):
+        """With the Privacy Filter on, each event stored is seconds with the Board held."""
+        from imprint.tasks import merge
+        for n in range(5):
+            tasks.comment(self.task, f'note {n}')
+        uid = travel.uid(self.task)
+        sent = travel.records(uid)
+        new = {**sent[-1], 'id': 'a' * 32, 'data': {'text': 'new'}}
+        with patch.object(merge, '_redacted_data', wraps=merge._redacted_data) as redacted:
+            travel.store(uid, [*sent, new])
+        self.assertEqual([call.args[0] for call in redacted.call_args_list], [{'text': 'new'}])
+
+    def test_a_device_whose_link_just_dropped_is_still_waited_for(self):
+        sync_pairs.update('pair-30', last_seen=time.time() - 3600)
+        self.assertEqual(claimcheck.peers('default'), [])
+        dropped = SimpleNamespace(online=False, claims=True, seen_at=time.time() - 60)
+        with patch.dict(live_link._links, {'device-b': dropped}):
+            self.assertEqual([pair['id'] for pair in claimcheck.peers('default')], ['pair-30'])
+
+    def test_the_status_of_another_process_knows_what_the_server_is_linked_with(self):
+        store.set_roles('default', {'work'})
+        with patch.object(claimcheck, '_linked', return_value=True):
+            claimcheck.report_links()  # as each of the server's passes begins
+        self.assertIn('keeps failing', claimcheck.hold_reason('default'))  # this process has no link to start with
+        for running, held in ((True, False), (False, True)):
+            with self.subTest(server=running), patch.object(loop, 'server_running', return_value=running):
+                self.assertEqual(status.status('default', projects=False)['claim_hold'] is not None, held)
 
 
 class WhileRunningTests(DispatchCase):

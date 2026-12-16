@@ -385,6 +385,10 @@ class Dispatcher:
             (row['workspace'], row['task']): (row['role'], row['reason'], float(row['since']), row['check'])
             for row in store.list_pass_overs()
         }
+        # workspace -> the kinds of start whose claim last did not reach a paired device, and those
+        # this pass leaves out because of it: the others go first, once (ADR 0452).
+        self._waited: dict[str, set[str]] = {}
+        self._skip: dict[str, set[str]] = {}
         self._stopping, self._wake = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
         self._next_pass = self._next_cleanup = self._next_setup = 0.0
@@ -497,7 +501,12 @@ class Dispatcher:
         mending first when Mend is on (ADR 0311), then landing (not held by the
         session concurrency gate, ADR 0239), then Reviews where the Review role
         is on, then Stale and Ready Tasks where Work is on; only when none of
-        them started, a Backlog refinement where Refine is on (ADRs 0230, 0237)."""
+        them started, a Backlog refinement where Refine is on (ADRs 0230, 0237).
+        A start whose claim did not reach a paired device holds its workspace
+        for a while (``claimcheck.defer``); after that the kinds that come later
+        in this order go before it there, or one slow device would keep them
+        from ever being tried."""
+        claimcheck.report_links()
         workspaces = store.switched_on_workspaces()
         for workspace in workspaces:
             if store.roles(workspace) & {'work', 'refine'}:
@@ -522,6 +531,9 @@ class Dispatcher:
                       file=sys.stderr, flush=True)
         room = (len(running_runs()) < max(0, guards.limit('dispatch.concurrency'))
                 and not guards.held())
+        # Counted as a turn only in a pass that can start something; what it brings is forgotten after it.
+        self._skip = {workspace: self._waited.pop(workspace) for workspace in list(self._waited)
+                      if room and not claimcheck.hold_reason(workspace)}
         # Mend first among session starts when there is room (Mend 2 / ADR 0311).
         if room:
             mended = self.mend()
@@ -545,6 +557,8 @@ class Dispatcher:
             eligible.append(workspace)
             # Reviews first among the flow roles (ADR 0221). Build both lists before attempting a start.
             review_tasks, work_tasks = self._listed(workspace, 'review'), self._listed(workspace, 'work')
+            if self._skips(workspace, 'review'):
+                review_tasks = []
             for state in review_tasks + work_tasks:
                 started = self._start(state, workspace)
                 if started is not _PASSED:
@@ -558,6 +572,15 @@ class Dispatcher:
                         return started
         return None
 
+    def _skips(self, workspace: str, kind: str) -> bool:
+        return kind in self._skip.get(workspace, ())
+
+    def _waits(self, workspace: str, kind: str) -> None:
+        """``kind``'s claim did not reach a paired device: it and what this pass left out go
+        after the others. Work comes last, so its turn ends the round."""
+        if kind in (mending.ROLE, landing_session.ROLE, 'review'):
+            self._waited.setdefault(workspace, set()).update(self._skip.get(workspace, ()), {kind})
+
     def mend(self) -> dict | None:
         """Start one mending for a due symptom when Mend is on, or None."""
         if mending.one_at_a_time() or mending.held() or guards.held():
@@ -568,7 +591,7 @@ class Dispatcher:
                       for state in mending.due(workspace)]
         candidates.sort(key=lambda entry: entry[1]['symptom']['kind'] != symptoms.SWITCH_OFF)
         for workspace, state in candidates:
-            if state.get('id') and claimcheck.hold_reason(workspace):
+            if state.get('id') and (self._skips(workspace, mending.ROLE) or claimcheck.hold_reason(workspace)):
                 continue
             started = self._start_mend(state, workspace)
             if started is not _PASSED:
@@ -604,6 +627,8 @@ class Dispatcher:
                 cancelled=lambda: self._called_off(workspace, mending.ROLE))
         except (dispatched.Cancelled, dispatched.ClaimUnconfirmed) as called_off:
             self._clear_pass_over(key)
+            if isinstance(called_off, dispatched.ClaimUnconfirmed):
+                self._waits(workspace, mending.ROLE)
             print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {called_off}",
                   file=sys.stderr, flush=True)
             return None
@@ -733,7 +758,7 @@ class Dispatcher:
     def _start_landing(self, state: dict, workspace: str, plan: dict) -> dict | None:
         if ('user' in state['assignees'] or state['id'] in _under_way(workspace)
                 or len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held()
-                or claimcheck.hold_reason(workspace)):
+                or self._skips(workspace, landing_session.ROLE) or claimcheck.hold_reason(workspace)):
             return None
         started = self._start({**state, 'role': landing_session.ROLE, 'client': None, 'landing': plan}, workspace)
         return None if started is _PASSED else started
@@ -763,6 +788,17 @@ class Dispatcher:
         """Start a session for ``state``: its run; None when the pass must
         end (a failed start, ADR 0228); ``_PASSED`` when it was passed over."""
         handback = state.get('handback', False)
+        if state.get('stale'):  # before its work is looked for: its holder may be at work on another device
+            try:
+                state = {**dispatched.still_stale(state, workspace, on_wait=self.watch),
+                         **{key: state[key] for key in ('client', 'role', 'handback', 'landing') if key in state}}
+            except dispatched.ClaimUnconfirmed as unconfirmed:
+                print(f"[imprint] dispatcher did not start {state['id']}: {unconfirmed}", file=sys.stderr, flush=True)
+                self._waits(workspace, state['role'])
+                return None
+            except (LookupError, PermissionError) as error:
+                self._remember_pass_over(workspace, state, str(error), handback=handback)
+                return _PASSED
         reason, _ = self._preflight(state, workspace)
         if reason is not None:
             self._remember_pass_over(workspace, state, reason, handback=handback, check=GUARD_CHECK)
@@ -776,6 +812,8 @@ class Dispatcher:
                                          cancelled=lambda: self._called_off(workspace, state['role'], handback=handback))
         except (dispatched.Cancelled, dispatched.ClaimUnconfirmed) as called_off:
             self._clear_pass_over(key)
+            if isinstance(called_off, dispatched.ClaimUnconfirmed) and not handback:
+                self._waits(workspace, state['role'])
             print(f"[imprint] dispatcher did not start {state['id']}: {called_off}", file=sys.stderr, flush=True)
             return None  # a device or workspace hold ends the pass before any other claim
         except dispatched.StartFailed as failed:
