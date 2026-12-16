@@ -1080,10 +1080,10 @@ class RunnerTests(unittest.TestCase):
 
     def test_approving_every_mcp_server_or_switching_a_sandbox_off_is_refused_for_every_runner(self):
         for runner in runners.RUNNERS.values():
-            argv = runner.argv(runner.binary, self.CONTEXT)
+            argv = runner.argv(runner.binary, {**self.CONTEXT, 'tmp_dir': '/tmp/r1'})
             for extra in (['--approve-mcps'], ['--sandbox', 'disabled'], ['--sandbox=disabled']):
                 with self.subTest(runner=runner.client, extra=extra), self.assertRaises(ValueError) as refused:
-                    runners.check([*argv, *extra])
+                    runners.check([*argv, *extra], runner=runner)
                 self.assertIn('--approve-mcps' if extra == ['--approve-mcps'] else '--sandbox disabled',
                               str(refused.exception))
         # The safe value and a value-less option at the end still pass.
@@ -1106,7 +1106,7 @@ class RunnerTests(unittest.TestCase):
     def test_every_runner_builds_a_command_line_that_passes_the_check(self):
         for runner in runners.RUNNERS.values():
             with self.subTest(runner=runner.client):
-                runners.check(runner.argv(runner.binary, self.CONTEXT))
+                runners.check(runner.argv(runner.binary, {**self.CONTEXT, 'tmp_dir': '/tmp/r1'}), runner=runner)
 
 
 class WorktreeNameTests(unittest.TestCase):
