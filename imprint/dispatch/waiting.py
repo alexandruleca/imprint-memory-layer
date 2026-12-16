@@ -86,7 +86,8 @@ def _for_mend(row: dict, state: dict, workspace: str) -> bool:
     decision = ROWS[row['kind']]
     if decision and settlements.settled(events, decision) >= settlements.LIMIT:
         return False
-    return board_mend.available_in(events, _key(row), kept=None)
+    # One mending at a time on a Task, on any device: not its other rows while one is being looked at.
+    return not board_mend.under_way(events) and board_mend.available_in(events, _key(row), kept=None)
 
 
 def _held_up(states: dict[str, dict]) -> dict[str, int]:
@@ -202,7 +203,7 @@ def _still(row: dict, workspace: str) -> bool:
         state = tasks.get(row['task'], workspace=workspace)
     except LookupError:
         return False
-    mark = row['id'] if row['kind'] == 'comment' else f"{needs_you.DISMISSED}{row['id']}"
+    mark = f"{'read:' if row['kind'] == 'comment' else needs_you.DISMISSED}{row['id']}"
     if not tasks.unseen('user', [mark], workspace=workspace):
         return False
     if row['kind'] == 'assigned' and 'user' not in state['assignees']:
@@ -218,6 +219,10 @@ def still(symptom: dict) -> dict | None:
     from . import decisions
     workspace = symptom['workspace']
     rows = [row for row in symptom['rows'] if _still(row, workspace)] if decisions.allowed(workspace) else []
+    if ended := {row['id'] for row in symptom['rows']} - {row['id'] for row in rows}:
+        with _lock:  # not offered again before the next look
+            looked, found = _found.get(workspace, (0.0, []))
+            _found[workspace] = (looked, [row for row in found if row['id'] not in ended])
     return _symptom(workspace, symptom['project'], rows) if rows else None
 
 

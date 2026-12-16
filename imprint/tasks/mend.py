@@ -58,6 +58,13 @@ def available_in(events: list[dict], key: str, *, kept: float | None = RESULT_AG
     return _available(_attempts(events, key, time.time(), kept))
 
 
+def under_way(events: list[dict]) -> bool:
+    """Whether a mending holds a reservation on the Task of ``events`` now, whatever it is for."""
+    now = time.time()
+    keys = {event['data'].get('key') for event in events if event['kind'] == 'mend_claimed'}
+    return any((found := _attempts(events, key, now)) and found[-1]['outcome'] is None for key in keys)
+
+
 def claim(task: str, key: str, workspace: str, *, duration: float, kept: float | None = RESULT_AGE) -> dict | None:
     with _writing(workspace) as conn:
         uid = _uid(conn, task)

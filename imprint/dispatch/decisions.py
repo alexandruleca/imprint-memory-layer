@@ -117,5 +117,6 @@ def request(decision: str, *, task: str = '', reason: str = '', option: str = ''
     except (ValueError, LookupError, PermissionError) as error:
         performed, said = False, str(error)
     entry = repairs._log(run, name, performed=performed, reason=said, evidence=reason,
+                         words='Left with you' if name == LEAVE and performed else '',
                          task=(tasks.task_ref(task) if task.strip() else run.get('task') or None))
     return {'performed': performed, 'decision': name, 'reason': said, 'log': entry}

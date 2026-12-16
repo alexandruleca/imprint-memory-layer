@@ -26,6 +26,7 @@ Both Home and the Needs-you tab offer **Retry** after a failed request or a 30-s
   It names the folder, the workspace and the client that asked; **Approve** does what `istaryo workspace use` does in the folder, **Approve and share** when other workspaces' roots cover it.
   **Decline**, or **×**, forgets the request and changes nothing; running `istaryo workspace use` in the folder clears it too.
   Requests are this device's own and are listed whatever workspace is on show.
+- With Mend and **Decides for you** on, an entry that has waited 30 minutes is offered to Mend, which settles it or leaves it with you ([Deciding for you](../tasks.md#deciding-for-you)).
 - A **Mend digest** sums up one ended day of this device's Mend log: its mendings, its repairs and decisions, done or refused, its first entries and the Tasks Mend filed ([ADR 0315](../adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md)).
   Its title and **Open the Mend log** open the [Mend](mend.md) tab in the advanced dashboard; dismissing it reads it, and it does not come back.
 - The simple dashboard has the tab too.

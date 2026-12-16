@@ -3,7 +3,7 @@ title: ADR 0491 — Mend decides for the person, within a boundary Istaryo check
 description: With the person's switch on, a running mending asks for one of seven decisions on a Task that waits for the person; Istaryo makes it as Mend with its reason, or refuses what needs the person.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-16
 - Amends: [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md) — Mend may settle a `decision` Question before its wait is over, and an `access` Question with an option that needs nothing from the person
   - [ADR 0259](0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md) — Mend may release a Generation 2 Task, which becomes Generation 1
@@ -12,6 +12,7 @@ description: With the person's switch on, a running mending asks for one of seve
   - [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) — a mending's writes on a Task are no longer comments alone
   - [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) — decisions are a second tool beside the five repairs, logged with them
   - [ADR 0343](0343-only-the-person-clears-a-question-that-waits-for-them-or-takes-user-off-a-task.md) — Mend's decisions may answer an `access` Question and take `user` off a Task the person did not assign to themselves
+- Amended by: [ADR 0493](0493-what-waits-for-the-person-wakes-mend-in-batches.md) — what waits starts a mending, which decides only on the Tasks it was given and may leave one with the person
 - Related: [ADR 0266](0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md), [ADR 0314](0314-the-person-asks-for-a-mending-of-a-task-on-this-device.md), [ADR 0315](0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md), [the Board](../tasks.md#deciding-for-you)
 
 ## Context

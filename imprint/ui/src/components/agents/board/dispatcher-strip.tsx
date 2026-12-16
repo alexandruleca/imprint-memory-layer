@@ -546,7 +546,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                       {r.client && <RoleClient data={data} role={r.role} label={r.label} saving={saving} onPin={pinRoleClient} />}
                       {r.role === "mend" && on && data.mend_decides !== undefined && (
                         <label className="flex basis-full items-start gap-2 pl-11 text-xs"
-                          title="Mend may answer a plain decision or an access question that has an option needing nothing from you, hand back tasks agents gave you, correct a task's text and blockers, clear a blocked mark, release follow-ups and settle comments. Security, data loss and spending, tasks you took yourself and tasks in a live session's hands stay with you. Each decision shows its reason, and your later answer or edit wins.">
+                          title="Mend may answer a plain decision or an access question that has an option needing nothing from you, hand back tasks agents gave you, correct a task's text and blockers, clear a blocked mark, release follow-ups and settle comments. It looks at each thing once it has waited 30 minutes, or as long as Settings says, and tells you why it leaves the rest. Security, data loss and spending, tasks you took yourself and tasks in a live session's hands stay with you. Each decision shows its reason, and your later answer or edit wins.">
                           <Checkbox className="mt-0.5" checked={data.mend_decides} disabled={saving} aria-describedby={`${panelId}-decides`}
                             onCheckedChange={(value) => toggleDecides(value === true)} />
                           <span>
