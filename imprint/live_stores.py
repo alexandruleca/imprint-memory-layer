@@ -377,7 +377,8 @@ def find(sessions: list[dict], now: float, *, hooks: Iterable[dict] = (), runs: 
     if not sessions:
         return Found({}, [], False)
     named = {s['id']: conversation_id(s.get('board_session')) for s in sessions}
-    by_run = {r.get('conversation'): r for r in runs()} if any(named.values()) else {}
+    # A run is never named by an id of OpenCode's own, so those ask nothing of the Dispatcher.
+    by_run = {r.get('conversation'): r for r in runs()} if any(c and not opencode_sessions.SESSION_ID.match(c) for c in named.values()) else {}
     recorded = {t['conversation']: t['path'] for t in agent_activity.transcripts([c for c in named.values() if c])}
     with _lock:
         _drop_old()
