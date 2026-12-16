@@ -74,7 +74,7 @@ The dashboard's **Features** tab shows each Feature's status, progress and Tasks
 Board columns contain Tasks, while the terminal Board lists Features beside the columns.
 Finished Features are folded separately and, like finished Tasks, are archived after 14 days.
 
-When `dispatch.feature_branches` is on, each new Feature can carry a Feature branch per repository on the Board (`branches`: branch name, base, mode, pause and landing state), synced as events ([ADR 0451](adr/0451-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
+When `dispatch.feature_branches` is on, each new Feature can carry a Feature branch per repository on the Board (`branches`: branch name, base, mode, pause and landing state), synced as events ([ADR 0453](adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
 This setting is off by default.
 Features that already had a started Task when the setting was turned on keep landing each Task on the project base.
 The first start records the default for all repositories, including ones added later.
@@ -341,7 +341,7 @@ istaryo tasks dispatch roles work,review --until-tasks T-99bj7  # a temporary sw
 istaryo tasks dispatch on                      # shortcut: the Work and Review roles on; `off` switches every role off (ADR 0220)
 istaryo tasks dispatch refine on               # shortcut: the Refine role, Backlog refinement, on or off (ADR 0230)
 istaryo tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher work this Feature's Tasks; off stops it (ADR 0258)
-istaryo tasks branches T-2b9h0 opt-out         # each Task of this Feature lands on the base (ADR 0451)
+istaryo tasks branches T-2b9h0 opt-out         # each Task of this Feature lands on the base (ADR 0453)
 istaryo tasks branches T-2b9h0 pause           # hold the Feature's landing; resume continues it
 istaryo tasks dispatch status                  # its roles, running sessions, what it would take next
 istaryo tasks dispatch run T-7f3kq             # start a Dispatched session on it now and wait, within the daily and concurrency limits; --client codex or cursor, --review (ADRs 0220, 0229)

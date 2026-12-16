@@ -157,7 +157,7 @@ def _prepare(conn: sqlite3.Connection, path: Path) -> None:
 # projected again, once.
 _FOLD_READS = {
     1: ('platform',),  # ADR 0438
-    2: ('branches', 'branch_default'),  # ADR 0451
+    2: ('branches', 'branch_default'),  # ADR 0453
 }
 FOLD_VERSION = max(_FOLD_READS)
 
