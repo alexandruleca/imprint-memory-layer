@@ -107,7 +107,7 @@ def _question(asked: dict, hours: float) -> dict:
             'recommendation': asked.get('recommendation'), 'category': asked.get('category'),
             'assumed': answer.get('text') if answer.get('assumed') else None,
             'assumed_at': answer.get('at') if answer.get('assumed') else None,
-            # Why Mend chose it (ADR 0488); None for a recommendation assumed after the wait.
+            # Why Mend chose it (ADR 0490); None for a recommendation assumed after the wait.
             'why': answer.get('why') if answer.get('assumed') else None,
             'until': asked['at'] + hours * 3600 if waits else None}
 

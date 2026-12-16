@@ -30,14 +30,19 @@ const entry = (n: number, over: Partial<Entry> = {}): Entry => ({
   run: `r${n}`, live_holder: false, filed: [], ...over,
 });
 
-/** The Mend log: 25 entries, two pages of 20 and 5, the newest a refused repair and an asked mending that filed a Task. */
+/** The Mend log: 25 entries, two pages of 20 and 5, the newest a refused repair, an asked mending that filed a Task, and
+ * a decision made for the person and one refused. */
 function log(): Entry[] {
   return [
     entry(0, { outcome: 'refused', diagnosis: 'Refused remove_blocker on T-stuck: T-byg45 has not reached dev',
       detail: 'remove_blocker: not landed' }),
     entry(1, { kind: 'asked', outcome: 'mended', diagnosis: 'Nothing stops it: it waits for review.',
       filed: [{ id: 'T-filed', title: 'Blocker links outlive squash merges', status: 'backlog' }] }),
-    ...Array.from({ length: 23 }, (_, i) => entry(i + 2)),
+    entry(2, { outcome: 'performed', decision: 'hand_back', diagnosis: 'Performed hand_back on T-stuck: its last step is clear',
+      detail: 'hand_back: handed back' }),
+    entry(3, { outcome: 'refused', decision: 'settle_question', diagnosis: 'Refused settle_question on T-stuck',
+      detail: 'settle_question: a security Question waits for the person' }),
+    ...Array.from({ length: 21 }, (_, i) => entry(i + 4)),
   ];
 }
 
@@ -155,6 +160,9 @@ for (const width of [1280, 390]) {
     await expect(items.nth(1)).toContainText('Asked by you');
     await expect(items.nth(1)).toContainText('Filed');
     await expect(items.nth(1)).toContainText('Blocker links outlive squash merges · Backlog');
+    await expect(items.nth(2)).toContainText('Decided for you');
+    await expect(items.nth(3)).toContainText('Decision refused');
+    await expect(items.nth(3)).toContainText('a security Question waits for the person');
     // The next page loads as the end of the list scrolls into view, or with the button.
     const more = page.getByText('Showing 20 of 25');
     await expect(more).toBeVisible();

@@ -2,10 +2,11 @@
 
 ``mending.add_log`` writes one entry per mending on this device (ADR 0311),
 and a repair Imprint performs or refuses is an entry too, with the outcome
-``performed`` or ``refused`` (Mend 4, ADR 0313). This module reads the log for the Agents page,
+``performed`` or ``refused`` (Mend 4, ADR 0313), as is a decision Mend made
+for the person or was refused (ADR 0490). This module reads the log for the Agents page,
 newest first and a page at a time, records the Tasks each mending filed, and
 makes one Needs-you digest per local day that has ended: that day's
-mendings, repairs performed or refused, and the Tasks filed. The digest
+mendings, repairs and decisions, done or refused, and the Tasks filed. The digest
 ends when the person reads it (dismisses it in Needs you).
 
 The log, the Tasks filed and the digest are this device's: ``dispatch.sqlite3``
@@ -21,6 +22,7 @@ from contextlib import closing
 
 from .. import tasks
 from ..device import current
+from ..tasks.settlements import DECISIONS
 from . import mending, store
 
 PAGE = 20
@@ -31,7 +33,7 @@ DIGEST_DAYS = 7
 DIGEST_LINES = 8
 DIGEST_KIND = 'digest'
 DIGEST_PREFIX = 'mend-digest:'
-PERFORMED, REFUSED = 'performed', 'refused'  # a repair's outcomes (Mend 4, ADR 0313)
+PERFORMED, REFUSED = 'performed', 'refused'  # a repair's or a decision's outcomes (ADRs 0313, 0490)
 MENDED = 'mended'
 REASON_CHARS = 240
 LINE_CHARS = 200
@@ -126,6 +128,13 @@ def _task_ref(task: str, board: dict[str, dict]) -> dict:
     return {'id': task, 'title': known.get('title'), 'status': known.get('status')}
 
 
+def _decision(row: dict) -> str | None:
+    """The decision a ``performed`` or ``refused`` entry is about, or None for a
+    repair: ``repairs._log`` starts the detail with its name."""
+    name = (row.get('detail') or '').partition(':')[0]
+    return name if row.get('outcome') in (PERFORMED, REFUSED) and name in DECISIONS else None
+
+
 def _entry(row: dict, board: dict[str, dict], filed: dict[str, list[str]]) -> dict:
     task = row.get('task')
     known = (board.get(task) or {}) if task else {}
@@ -133,7 +142,7 @@ def _entry(row: dict, board: dict[str, dict], filed: dict[str, list[str]]) -> di
         'id': row['id'], 'at': row['at'], 'kind': row['kind'], 'task': task, 'title': known.get('title'),
         'project': row.get('project') or known.get('project'), 'diagnosis': row['diagnosis'],
         'outcome': row.get('outcome'), 'detail': row.get('detail'), 'run': row.get('run_id'),
-        'live_holder': bool(row.get('live_holder')),
+        'live_holder': bool(row.get('live_holder')), 'decision': _decision(row),
         'filed': [_task_ref(made, board) for made in filed.get(row.get('run_id') or '', [])],
     }
 
@@ -166,9 +175,11 @@ def _midnight(day: datetime.date) -> float:
 def _counts(entries: list[dict]) -> dict:
     mendings = [entry for entry in entries if entry.get('outcome') not in (PERFORMED, REFUSED)]
     diagnosed = sum(1 for entry in mendings if entry.get('outcome') == MENDED)
+    decided = [entry.get('outcome') for entry in entries if _decision(entry)]
+    asked = [entry.get('outcome') for entry in entries if not _decision(entry)]
     return {'mendings': len(mendings), 'diagnosed': diagnosed, 'undiagnosed': len(mendings) - diagnosed,
-            'performed': sum(1 for entry in entries if entry.get('outcome') == PERFORMED),
-            'refused': sum(1 for entry in entries if entry.get('outcome') == REFUSED)}
+            'performed': asked.count(PERFORMED), 'refused': asked.count(REFUSED),
+            'decided': decided.count(PERFORMED), 'decisions_refused': decided.count(REFUSED)}
 
 
 def _times(count: int, one: str, many: str | None = None) -> str:
@@ -187,6 +198,10 @@ def summary(counts: dict, filed: list[dict], drift: list[dict] | None = None) ->
         parts.append(_times(counts['performed'], 'repair') + ' performed')
     if counts['refused']:
         parts.append(_times(counts['refused'], 'repair') + ' refused')
+    if counts['decided']:
+        parts.append(_times(counts['decided'], 'decision') + ' made for you')
+    if counts['decisions_refused']:
+        parts.append(_times(counts['decisions_refused'], 'decision') + ' refused')
     text = ('; '.join(parts) + '.') if parts else 'No mendings.'
     if filed:
         text += f" Filed {', '.join(ref['id'] for ref in filed)}."
@@ -257,8 +272,7 @@ def digests(workspace: str, *, now: float | None = None) -> list[dict]:
     found = []
     for day in days:
         entries = by_day.get(day) or []
-        counts = _counts(entries) if entries else {'mendings': 0, 'diagnosed': 0, 'undiagnosed': 0,
-                                                   'performed': 0, 'refused': 0}
+        counts = _counts(entries)
         made = [_task_ref(task, board) for entry in reversed(entries)
                 for task in filed.get(entry.get('run_id') or '', [])]
         made = list({ref['id']: ref for ref in made}.values())

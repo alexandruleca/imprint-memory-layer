@@ -1,4 +1,4 @@
-"""What Mend decides for the person: mend_decide, its switch and its boundary (ADR 0488 / T-pvt2w)."""
+"""What Mend decides for the person: mend_decide, its switch and its boundary (ADR 0490 / T-pvt2w)."""
 
 from __future__ import annotations
 
@@ -83,6 +83,13 @@ class WhoMayDecideTests(DecisionCase):
         store.set_mend_decides('default', True)
         store.set_roles('default', {'work'})
         self.assertRefused(self.decide('clear_block'), 'has not let Mend decide')
+        self.assertTrue(tasks.get(self.task)['blocked'])
+
+    def test_the_switch_turned_off_during_the_request_still_stops_it(self):
+        tasks.block(self.task, 'Waiting', actor=AGENT)
+        with patch.object(decisions, 'allowed', side_effect=[True, False]) as asked:
+            self.assertRefused(self.decide('clear_block'), 'has not let Mend decide')
+        self.assertEqual(asked.call_count, 2)
         self.assertTrue(tasks.get(self.task)['blocked'])
 
     def test_a_task_left_to_another_device_is_refused(self):

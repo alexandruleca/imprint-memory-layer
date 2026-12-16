@@ -1668,7 +1668,7 @@ export type TaskQuestion = {
   id: string; text: string; options: string[]; recommendation: number | null;
   category: "decision" | "security" | "data-loss" | "spending" | "access";
   assumed: string | null; assumed_at: number | null; until: number | null;
-  /** Why Mend chose `assumed` (ADR 0488); null for a recommendation taken after the wait. An older API omits it. */
+  /** Why Mend chose `assumed` (ADR 0490); null for a recommendation taken after the wait. An older API omits it. */
   why?: string | null;
 };
 export type NeedsYouRow = {
@@ -1698,7 +1698,11 @@ export type WorkspaceRequest = {
 };
 export type MendDigest = {
   day: string;
-  counts: { mendings: number; diagnosed: number; undiagnosed: number; performed: number; refused: number };
+  counts: {
+    mendings: number; diagnosed: number; undiagnosed: number; performed: number; refused: number;
+    /** Decisions made for the person, and those refused (ADR 0490). */
+    decided?: number; decisions_refused?: number;
+  };
   entries: MendLogEntry[]; more: number; filed: MendFiled[];
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
@@ -1843,7 +1847,7 @@ export type DispatchStatus = {
   /** Other paired devices whose Dispatcher is on for this workspace, with the roles each announced. */
   board_off?: string[];
   devices: { device: string; name: string; on: boolean; roles?: string[]; at: number; keep?: boolean }[];
-  /** Whether Mend may decide for the person here, the switch beside Mend (ADR 0488); an older API omits it. */
+  /** Whether Mend may decide for the person here, the switch beside Mend (ADR 0490); an older API omits it. */
   mend_decides?: boolean;
   /** Whether this device keeps to itself (ADR 0272); an older API omits it. */
   keep?: boolean;
@@ -1901,6 +1905,8 @@ export type MendFiled = { id: string; title: string | null; status: TaskStatus |
 export type MendLogEntry = {
   id: string; at: number; kind: string; task: string | null; title: string | null; project: string | null;
   diagnosis: string; outcome: string | null; detail: string | null; run: string | null; live_holder: boolean;
+  /** The decision a performed or refused entry is about (ADR 0490); null or absent for a repair. */
+  decision?: string | null;
   filed: MendFiled[];
 };
 export type MendLogPage = {

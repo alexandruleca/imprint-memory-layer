@@ -3,9 +3,10 @@ title: ADR 0343 — Only the person clears a Question that waits for them or tak
 description: An agent's unblock or new Blocked mark is refused while the Task asks a security, data-loss, spending or access Question, and an agent cannot remove user from a Task's assignees, so neither path hands the person's decision to next or the Dispatcher.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md) — a Question in a category that always waits is cleared only by the person, not by any agent's unblock or new Blocked mark
+- Amended by: [ADR 0490](0490-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md) — Mend may answer an `access` Question and take `user` off a Task the person did not assign to themselves
 - Related: [ADR 0266](0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md) (Ready for pickup unassigns the person), [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (events and their actors), [docs/tasks.md](../tasks.md)
 
 ## Context

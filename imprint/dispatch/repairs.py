@@ -398,7 +398,7 @@ def request(repair: str, *, task: str = '', blocker: str = '', evidence: str = '
 
 def refusals_for(run_id: str) -> list[dict]:
     """Mend log entries for what ``run_id`` was refused, repairs and decisions
-    (ADR 0488), oldest first."""
+    (ADR 0490), oldest first."""
     with closing(store._connect()) as conn:
         mending._ensure_tables(conn)
         rows = conn.execute(

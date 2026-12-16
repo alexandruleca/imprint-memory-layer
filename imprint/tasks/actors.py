@@ -27,7 +27,7 @@ def agent(session: str, name: str | None = None, client: str | None = None, devi
 # Imprint itself, for what it records on its own, such as renaming a Task
 # whose id another device also gave out (ADR 0209).
 SYSTEM = {'kind': 'system'}
-# What Istaryo decided on a running mending's word says so in its events' ``by`` (ADR 0488).
+# What Istaryo decided on a running mending's word says so in its events' ``by`` (ADR 0490).
 MEND = 'mend'
 ACTORS = ('user', 'agent', 'system')
 

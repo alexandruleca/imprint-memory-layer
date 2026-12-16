@@ -9,6 +9,7 @@ description: With the Shepherd role on, a Dispatched session reads each Ready Ta
   - [ADR 0266](0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md) — who marks a Task ready for pickup: also Imprint, on a Shepherd session's verdict, and its unassignment restarts the counts too
   - [ADR 0255](0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md) — what the review-round limit's hand-off means: with the Shepherd on, it is judged before it waits for the person
 - Amended by: [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md) — the hand-back judgment moves into Review
+  - [ADR 0490](0490-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md) — Mend also hands Tasks back, and its hand-back restarts the counts
 - Related: [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md) (Questions to the person, which a hand-back never clears), [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) (the Shepherd role and its merge pass), [ADR 0230](0230-the-dispatcher-refines-backlog-tasks-when-the-person-switches-refinement-on.md) (a read-only Dispatched session)
 
 ## Context

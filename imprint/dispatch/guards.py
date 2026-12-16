@@ -92,7 +92,7 @@ def failures_in_a_row() -> int:
 
 
 def _handed_back(event: dict) -> bool:
-    """The person taken off a Task by themselves, or by Imprint on a Shepherd's verdict (ADR 0271) or Mend's (ADR 0488)."""
+    """The person taken off a Task by themselves, or by Imprint on a Shepherd's verdict (ADR 0271) or Mend's (ADR 0490)."""
     return event['kind'] == 'assigned' and 'user' in (event['data'].get('remove') or []) and (
         event['actor'] == 'user' or (event.get('actor') == 'system' and event['data'].get('by') in ('shepherd', 'mend')))
 
@@ -101,7 +101,7 @@ def handed_back_at(history: list[dict]) -> float:
     """When the person last took themselves off the Task, by Ready for
     pickup or by hand, or the Shepherd or Mend handed it back: what the
     Dispatcher counted before that handed the Task to them, and is settled
-    (ADRs 0266, 0271, 0488). 0 when it never was."""
+    (ADRs 0266, 0271, 0490). 0 when it never was."""
     return max((event['recorded_at'] for event in history if _handed_back(event)), default=0.0)
 
 

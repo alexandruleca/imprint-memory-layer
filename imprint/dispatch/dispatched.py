@@ -294,7 +294,7 @@ def assumption_lines(state: dict, *, landing_only: bool = False) -> list[str]:
 
 
 def decision_lines(state: dict, workspace: str) -> list[str]:
-    """Whether a mending may decide for the person here (ADR 0488), with the
+    """Whether a mending may decide for the person here (ADR 0490), with the
     comments to them on its Task that they have not read, by id."""
     from . import decisions
     if not decisions.allowed(workspace):

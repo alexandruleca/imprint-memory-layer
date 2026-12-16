@@ -160,7 +160,7 @@ _FOLD_READS = {
     2: ('branches', 'branch_default'),  # ADR 0453
     3: ('feature_trial',),  # ADR 0464
     4: ('branches',),  # ADR 0469: retain earlier Feature publications
-    5: ('by',),  # ADR 0488: Mend's answer to an access Question, and its name on what it writes
+    5: ('by',),  # ADR 0490: Mend's answer to an access Question, and its name on what it writes
 }
 FOLD_VERSION = max(_FOLD_READS)
 
