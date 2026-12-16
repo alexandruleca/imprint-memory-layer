@@ -49,6 +49,13 @@ If the name is already in use, the check stops and leaves the existing file alon
 Before and after a session, the sandbox removes the symbolic links that session left in its worktree's folder and beside its branch in the repository, because git run outside would write through them ([ADR 0476](../adr/0476-istaryos-sandbox-trusts-nothing-a-client-left-behind.md)).
 A session that moves its worktree to a branch in another folder than its own cannot write that branch, and the next start there stops with the reason until you switch the worktree back.
 
+On macOS, the client checks use [process groups](../adr/0486-bound-macos-client-checks-with-process-groups.md) so they can end a timed-out command and its children without installing GNU `timeout`.
+To test the candidate profile in a disposable repository, run `python -m unittest discover -s tests -p test_seatbelt.py -v` on macOS and on a Linux host with bubblewrap.
+The probe compares a Task commit, protected paths, private files and a disposable listener named `docker.sock`.
+It leaves the real Docker daemon and client profiles alone.
+The [profile](../../tests/seatbelt-probe.sb) is for this probe only.
+Both clients remain unavailable on macOS pending verification of real Dispatched runs.
+
 On Windows, `istaryo tasks dispatch status` waits up to two seconds for client checks, including checks in the WSL distributions where projects live ([ADR 0307](../adr/0307-the-dispatchers-status-answers-from-what-the-device-knows.md)).
 If a location's checks are incomplete, the command names it under `Client checks incomplete` (`client_checks_pending` in JSON).
 The client list and predicted session starts use the locations whose checks finished, and role pin notices wait for a complete client list.
