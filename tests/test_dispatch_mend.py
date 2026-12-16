@@ -10,8 +10,8 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import landing, tasks
-from imprint.dispatch import claimcheck, dispatched, guards, loop, mending, status, store, symptoms
+from imprint import config, landing, tasks
+from imprint.dispatch import claimcheck, deploy, dispatched, guards, loop, mending, status, store, symptoms
 
 from gone_process import gone_pid as _gone_pid
 from test_dispatch_claims import _pair
@@ -353,6 +353,48 @@ class RunTests(LoopCase):
         self.assertEqual(tried[0], self.task)
         self.assertIn(tried[1], (self.task, ready))
         self.assertEqual(len(tried), 3)
+
+    def _tried(self, passes, *, slow, landed=None):
+        """What each pass tries first while ``slow`` workspaces' claims never reach a paired device."""
+        tried, reason = [], 'timed out confirming Board delivery to bedrock'
+
+        def start(task, *, workspace=None, role='work', **_):
+            tried.append((workspace, role))
+            if workspace in slow:
+                claimcheck.defer(workspace, reason)
+                raise dispatched.ClaimUnconfirmed(reason)
+            raise dispatched.Cancelled('started and ended at once')
+
+        def deploys(state, workspace, *, start_landing=None, **_):
+            return start_landing({'plan': 'a conflict to resolve'})
+        with redirect_stderr(io.StringIO()), patch.object(dispatched, 'start', start), \
+                patch.object(deploy, 'deploy', deploys), \
+                patch.object(deploy, 'candidates', lambda workspace, **_: [tasks.get(landed)] if landed else []), \
+                patch.object(mending.folders, 'resolve', return_value=self.folder), \
+                patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+                patch.object(loop.folders, 'resolve', return_value=self.folder):
+            for _ in range(passes):
+                self._symptom()
+                self.dispatcher.dispatch()
+                store.hold_claims('default', 0, reason)  # the hold ends
+        return tried
+
+    def test_landings_and_mendings_a_slow_device_holds_both_leave_work_its_turn(self):
+        tasks.create('Ready work', project='shop', status='ready', acceptance=['ok'])
+        done = tasks.create('Reviewed', project='shop', status='ready', acceptance=['ok'])['id']
+        tasks.move(done, 'done')
+        store.set_roles('default', {'mend', 'land', 'work'})
+        _pair(seen=30)
+        self.assertEqual([role for _, role in self._tried(6, slow={'default'}, landed=done)],
+                         ['mend', 'landing', 'work'] * 2)
+
+    def test_a_mending_gets_its_turn_back_although_another_workspace_has_steady_work(self):
+        config.register_workspace('alpha')
+        tasks.create('Elsewhere', project='shop', status='ready', acceptance=['ok'], workspace='alpha')
+        store.set_roles('alpha', {'work'})
+        _pair(seen=30)
+        elsewhere = ('alpha', 'work')  # on every pass; the mending on every other one, whoever starts first
+        self.assertEqual(self._tried(4, slow={'default'}), [('default', 'mend'), elsewhere, elsewhere] * 2)
 
     def test_mending_shares_concurrency_and_daily_limit(self):
         self._symptom()

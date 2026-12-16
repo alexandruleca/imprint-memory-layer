@@ -192,6 +192,7 @@ def _prepare(conn: sqlite3.Connection) -> None:
     # is tried there (ADR 0352): kept here so the CLI's status shows what holds the dashboard server's.
     conn.execute('CREATE TABLE IF NOT EXISTS claim_holds (workspace TEXT PRIMARY KEY, until REAL NOT NULL,'
                  ' reason TEXT NOT NULL)')
+    conn.execute('CREATE TABLE IF NOT EXISTS claim_links (pair TEXT PRIMARY KEY)')  # what the server is linked with
     if 'check' not in {row[1] for row in conn.execute('PRAGMA table_info(pass_overs)')}:
         with _write_locked(conn):  # a table made by this Task's first version (ADR 0299)
             if 'check' not in {row[1] for row in conn.execute('PRAGMA table_info(pass_overs)')}:
@@ -662,6 +663,21 @@ def claim_hold(workspace: str) -> dict | None:
     with closing(_connect()) as conn:
         row = conn.execute('SELECT until, reason FROM claim_holds WHERE workspace = ?', (workspace,)).fetchone()
     return dict(row) if row else None
+
+
+def claims_linked(pairs: list[str]) -> None:
+    """The pairs the dashboard server has a live link with for claims now."""
+    if linked_claims() == sorted(pairs):
+        return
+    with closing(_connect()) as conn, conn:
+        conn.execute('DELETE FROM claim_links')
+        conn.executemany('INSERT INTO claim_links VALUES (?)', [(pair,) for pair in pairs])
+
+
+def linked_claims() -> list[str]:
+    """``claims_linked``' last report, the server running or not."""
+    with closing(_connect()) as conn:
+        return [row['pair'] for row in conn.execute('SELECT pair FROM claim_links ORDER BY pair')]
 
 
 def switch_off(workspace: str) -> dict | None:

@@ -2,7 +2,7 @@
 title: Dispatcher claims, stopping, failures and limits
 ---
 
-Before it starts one, its claim must reach the paired devices. A device with a [live link](../sync.md#live-link-between-paired-devices) stores the claim and answers with its own record of the Task ([ADR 0446](../adr/0446-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md)).
+Before it starts one, its claim must reach the paired devices. A device with a [live link](../sync.md#live-link-between-paired-devices) stores the claim and answers with its own record of the Task and its Blockers, and is asked the same before a Stale Task is taken over ([ADR 0446](../adr/0446-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md)).
 For every other enabled peer seen in the last ten minutes, or when the link fails, the Dispatcher requests an exchange and waits up to two minutes for it to confirm outbound Board reconciliation. A local receive-only pairing or a peer's confirmed pause holds claims before a Task is taken.
 If delivery fails during a claim, the Dispatcher releases the Task and waits two minutes before retrying. The CLI status and Board strip show which peer holds claims in the workspace ([ADR 0352](../adr/0352-dispatch-waits-for-outbound-board-delivery.md)).
 The Dispatcher also leaves the client unstarted when another device's earlier claim won, you switch the Dispatcher off, or the dashboard server stops while the claim travels.

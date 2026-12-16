@@ -15,6 +15,7 @@ to another session's claim, released, or ended by the person (ADR 0225).
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 import time
 
@@ -35,12 +36,16 @@ def _linked(pair: dict) -> bool:
 
 def peers(workspace: str, now: float | None = None) -> list[dict]:
     """The paired devices that sync ``workspace`` and are there to wait for:
-    linked with this one now, or seen recently enough."""
-    from .. import sync_pairs
+    linked with this one now, or seen recently enough by a sync or the link."""
+    from .. import live_link, sync_pairs
     now = time.time() if now is None else now
+
+    def there(pair):
+        seen = max(float(pair.get('last_seen') or 0), live_link.seen_at(pair['peer']['fingerprint']) or 0)
+        return now - seen < SEEN_WITHIN or _linked(pair)
     return [pair for pair in sync_pairs.pairs()
             if pair.get('enabled') and pair.get('state') == 'active' and pair.get('workspace') == workspace
-            and (pair.get('last_seen') and now - float(pair['last_seen']) < SEEN_WITHIN or _linked(pair))]
+            and there(pair)]
 
 
 def _peer_hold(pair: dict) -> str | None:
@@ -58,12 +63,21 @@ def _peer_hold(pair: dict) -> str | None:
     return None
 
 
-def hold_reason(workspace: str) -> str | None:
-    """One workspace-level hold before claiming, if paired delivery is unavailable."""
+def report_links() -> None:
+    """Say which pairs this process, the dashboard server, has a link with
+    for claims, so that the status in another process can tell."""
+    from .. import sync_pairs
+    store.claims_linked(sorted(pair['id'] for pair in sync_pairs.pairs() if _linked(pair)))
+
+
+def hold_reason(workspace: str, *, server: bool = False) -> str | None:
+    """One workspace-level hold before claiming, if paired delivery is unavailable.
+    ``server``: as the dashboard server last saw its links, for a process with none."""
     waiting = peers(workspace)
+    linked = set(store.linked_claims()) if server else set()
     for pair in waiting:
         # A sync that fails says nothing about a linked device: the link carries the claim.
-        if not _linked(pair) and (reason := _peer_hold(pair)):
+        if not (_linked(pair) or pair['id'] in linked) and (reason := _peer_hold(pair)):
             return reason
     held = store.claim_hold(workspace)
     # Never longer than one window: the clock may have been set back since.
@@ -165,7 +179,19 @@ def confirm(task: str, workspace: str, session: str, claimed_at: float, *, on_wa
     return (UNCONFIRMED, reason) if reason and verdict[0] == HELD else verdict
 
 
-def _carry(task: str, workspace: str, pair: dict) -> bool:
+def refresh(task: str, workspace: str, on_wait=None) -> str | None:
+    """Before this device takes a Stale claim over: bring each linked
+    device's record of ``task`` here, its holder's last renewal included.
+    Renewals travel only by sync, so while that fails a session at work
+    looks Stale here, and the link would confirm the takeover. Returns why
+    the Task must not be taken over yet: a device neither answered nor syncs."""
+    for pair in peers(workspace):
+        if not (_linked(pair) and _carry(task, workspace, pair, on_wait)) and (reason := _peer_hold(pair)):
+            return reason
+    return None
+
+
+def _carry(task: str, workspace: str, pair: dict, on_wait=None) -> bool:
     """Bring this device's record of ``task`` to a linked device and its
     record back, over the live link. False when either did not happen."""
     from .. import live_link
@@ -173,10 +199,11 @@ def _carry(task: str, workspace: str, pair: dict) -> bool:
         uid = travel.uid(task, workspace)
         answer = live_link.call(pair['peer']['fingerprint'], 'claim',
                                 {'pair': pair['id'], 'task': uid, 'records': travel.records(uid, workspace)},
-                                timeout=LINK_SECONDS)
-        travel.store(uid, answer.get('records') if isinstance(answer, dict) else None, workspace)
+                                timeout=LINK_SECONDS, on_wait=on_wait)
+        travel.store(uid, answer.get('records') if isinstance(answer, dict) else None, workspace, blockers=True)
         return True
-    except (live_link.LinkError, LookupError, ValueError, TimeoutError) as error:  # the sync carries it instead
+    except (live_link.LinkError, LookupError, ValueError, TypeError, OSError, RuntimeError,
+            sqlite3.Error) as error:  # nothing sent, answered or stored: the sync carries it instead
         name = pair['peer'].get('hostname') or pair['id']
         print(f'[imprint] dispatcher could not take the claim on {task} to {name} over the live link: {error}',
               file=sys.stderr, flush=True)
@@ -188,7 +215,7 @@ def exchange(workspace: str, claimed_at: float, *, task: str, on_wait=None, wait
     and theirs here, over the live link or else by a sync. Returns why it
     could not be confirmed, or None when it was."""
     from .. import sync_pairs
-    ids = {pair['id'] for pair in peers(workspace) if not (_linked(pair) and _carry(task, workspace, pair))}
+    ids = {pair['id'] for pair in peers(workspace) if not (_linked(pair) and _carry(task, workspace, pair, on_wait))}
     if not ids:
         return None
     sync_pairs.request_exchange(ids)

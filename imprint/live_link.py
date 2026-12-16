@@ -42,6 +42,7 @@ that fails to open (altered, dropped or replayed) ends the link.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import hashlib
 import hmac
@@ -249,7 +250,7 @@ async def _claim(link: 'Link', body: dict):
     """``{pair, task, records}``: the other device claimed a Task for a
     Dispatched session. Store its records of that Task, then answer with this
     device's: a claim made here before is among them, and one made here
-    afterwards finds the other device's."""
+    afterwards finds the other device's. With them come those of its Blockers."""
     return await asyncio.to_thread(_take_claim, link, body)
 
 
@@ -266,7 +267,10 @@ def _take_claim(link: 'Link', body: dict) -> dict:
         travel.store(task, body.get('records'), workspace)
     except ValueError as error:
         raise LinkError(str(error)) from error
-    return {'records': travel.records(task, workspace)}
+    records = travel.records(task, workspace, blockers=True)
+    if _claim_pair(link, body.get('pair')) is None:  # paused while this was stored and read
+        raise LinkError('That pairing is no longer active')
+    return {'records': records}
 
 
 def _claim_pair(link: 'Link', pair_id) -> dict | None:
@@ -1011,6 +1015,12 @@ def peers() -> list[dict]:
     return [link.state() for link in list(_links.values())]
 
 
+def seen_at(fingerprint: str) -> float | None:
+    """When that device was last heard on its live link, up or not."""
+    link = _links.get(fingerprint)
+    return link.seen_at if link is not None else None
+
+
 def takes_claims(fingerprint: str, pair_id: str) -> bool:
     """Whether a claim can go to that device over its live link now, for the
     workspace of that pair; from any thread."""
@@ -1033,12 +1043,28 @@ async def request(fingerprint: str, op: str, body: dict | None = None, timeout: 
     return await link.request(op, body, timeout)
 
 
-def call(fingerprint: str, op: str, body: dict | None = None, timeout: float = REQUEST_TIMEOUT):
-    """``request`` for code outside the event loop (a worker thread)."""
+def call(fingerprint: str, op: str, body: dict | None = None, timeout: float = REQUEST_TIMEOUT, *,
+         on_wait: Callable[[], None] | None = None):
+    """``request`` for code outside the event loop (a worker thread).
+    ``on_wait`` runs every second until the answer is there; what it raises
+    ends the wait."""
     loop = _loop
     if loop is None:
         raise LinkError('No live links run in this process')
-    return asyncio.run_coroutine_threadsafe(request(fingerprint, op, body, timeout), loop).result(timeout + 5)
+    asked = asyncio.run_coroutine_threadsafe(request(fingerprint, op, body, timeout), loop)
+    end = time.monotonic() + timeout + 5
+    try:
+        while True:
+            try:
+                return asked.result(min(1.0, max(0.0, end - time.monotonic())) if on_wait else timeout + 5)
+            except TimeoutError:
+                if asked.done() or time.monotonic() >= end or not on_wait:
+                    raise
+            on_wait()
+    except concurrent.futures.CancelledError:
+        raise LinkError('The live links of this process are closing') from None
+    finally:
+        asked.cancel()  # nothing once it has answered
 
 
 async def manage(*, tick: float = TICK, report: Callable[[], dict] = _report) -> None:
