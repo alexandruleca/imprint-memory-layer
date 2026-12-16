@@ -261,9 +261,32 @@ class RealSandboxTests(unittest.TestCase):
             self.assertEqual(self.inside(f'rm -f "{own}/logs/HEAD"; ln -s "{profile}" "{own}/logs/HEAD"; chmod {mode} "{own}/logs"; echo planted'), (0, 'planted\n'))
             self.assertFalse((own / 'logs' / 'HEAD').is_symlink(), mode)
         # One that was killed takes nothing away: the next start does, before anything else.
-        (own / 'ORIG_HEAD').unlink()
-        (own / 'ORIG_HEAD').symlink_to(profile)
-        self.assertIn('gone', self.inside(f'[ -L "{own}/ORIG_HEAD" ] || echo gone')[1])
+        left = [own / 'ORIG_HEAD', common / 'logs' / 'refs' / 'heads' / 'task' / 'one']
+        for path in left:
+            path.unlink(missing_ok=True)
+            path.symlink_to(profile)
+            self.assertEqual(self.inside(f'[ -L "{path}" ] || echo gone'), (0, 'gone\n'))
+
+    def test_git_outside_never_writes_through_a_head_that_is_a_link(self):
+        """The one link the script leaves in a worktree's folder: some git made HEAD one itself."""
+        head = self.repo / '.git' / 'worktrees' / 'task' / 'HEAD'
+        (self.tree / 'file').write_text('x', encoding='utf-8')
+        main = self.call(['git', '-C', str(self.repo), 'rev-parse', 'main'])[1]
+        for text in ('keep me', 'ref: refs/heads/task/one\n', main):
+            notes = self.home / 'notes'
+            notes.write_text(text, encoding='utf-8')
+            for target in (notes, Path('refs', os.path.relpath(notes, head.parent / 'refs'))):
+                with self.subTest(text=text, target=target):
+                    (head.parent / 'refs').mkdir(exist_ok=True)
+                    self.assertEqual(self.inside(f'rm -f "{head}"; ln -s "{target}" "{head}"; echo planted'), (0, 'planted\n'))
+                    self.assertTrue(head.is_symlink())
+                    self.assertEqual(head.read_text(encoding='utf-8'), text)
+                    for command in (['status'], ['add', 'file'], ['commit', '-q', '--allow-empty', '-m', 'mine'], ['switch', '-q', '--detach'],
+                                    ['reset', '-q', '--hard', 'main'], ['switch', '-q', 'task/one'], ['gc', '-q']):
+                        self.call(['git', '-C', str(self.tree), *command])
+                        self.assertEqual(notes.read_text(encoding='utf-8'), text, command)
+                    head.unlink()
+                    head.write_text('ref: refs/heads/task/one\n', encoding='utf-8')
 
     def test_a_branch_folder_that_is_a_link_is_refused(self):
         outside = self.home / 'outside'
@@ -301,6 +324,12 @@ class RealSandboxTests(unittest.TestCase):
                 self.assertEqual((code, list((self.home / 'keys').iterdir())), (sandbox.FAILED, []), said)
                 for path in folder.iterdir():
                     path.unlink() if path.is_file() else shutil.rmtree(path)
+
+    def test_a_git_file_that_names_nothing_is_refused_as_a_repository_that_is_gone_would_be(self):
+        (self.tree / '.git').write_text('gitdir: /nowhere', encoding='utf-8')
+        code, said = self.inside('echo started')
+        self.assertEqual((code, 'started' in said), (sandbox.FAILED, False), said)
+        self.assertIn('not whole', said)
 
     def test_a_worktree_moved_to_another_branch_gets_no_hold_of_its_neighbours(self):
         main = self.repo / '.git' / 'refs' / 'heads' / 'main'
