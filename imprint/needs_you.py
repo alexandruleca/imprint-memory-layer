@@ -37,6 +37,10 @@ DISMISSED = 'read:dismissed:'
 REASON_CHARS = 240
 
 
+# The clients whose prompts and hosted sessions name themselves; a prompt without one is Claude Code's.
+CLIENTS = {'cursor': 'Cursor', 'grok': 'Grok', 'opencode': 'OpenCode'}
+
+
 def _row(kind: str, key: str, task: str | None, title: str, reason: str, since: float | None,
          workspace: str, project: str | None = None) -> dict:
     return {'kind': kind, 'id': key, 'task': task, 'title': title, 'reason': reason, 'since': since,
@@ -381,8 +385,8 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
         name = agent.get('name') or agent.get('client') or 'An agent'
         title = task.get('title') or name
         if agent.get('hosted'):
-            name = 'Cursor'
-            title = f"Cursor (hosted) in {agent.get('project') or agent.get('directory') or 'a session'}"
+            name = CLIENTS.get(str(agent.get('client') or '').removesuffix('-hosted'), 'An agent')
+            title = f"{name} (hosted) in {agent.get('project') or agent.get('directory') or 'a session'}"
         row = _row('answer', f"answer:{agent['id']}:{since or 0}", task.get('id'),
                    title, _short(f"{name} asks: {question}"),
                    since, agent.get('workspace') or workspace, agent.get('project') or task.get('project'))
@@ -393,7 +397,7 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
         # A Claude Code or Cursor session without a running Imprint server of its own: the prompt alone.
         said = (prompt['questions'][0]['question'] if prompt.get('questions')
                 else f"{prompt['tool']}: {prompt.get('description') or prompt.get('preview') or ''}")
-        client = 'Cursor' if prompt.get('client') == 'cursor' else 'Claude Code'
+        client = CLIENTS.get(prompt.get('client'), 'Claude Code')
         if prompt.get('hosted'):  # a session this device hosts, named by its project (ADR 0281)
             title = f"{client} (hosted) in {prompt.get('project') or prompt.get('cwd') or 'a session'}"
         else:

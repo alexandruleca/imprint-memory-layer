@@ -12,7 +12,7 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/split-page";
 import { Timestamp, useNow } from "@/components/timestamp";
-import { clientName, folderName, plural, sessionLength, whenInGroup } from "@/components/agents/format";
+import { clientName, folderName, isHosted, plural, sessionLength, whenInGroup } from "@/components/agents/format";
 import { HostedPanel } from "@/components/agents/hosted";
 import { LoadMore } from "@/components/agents/load-more";
 import { BoardView } from "@/components/agents/board/board";
@@ -215,7 +215,7 @@ function SessionsView() {
   const groups = groupByTime(data.sessions, (s) => s.last_seen * 1000, { now });
   const clearFilters = () => { setClient(null); setText(""); setQ(""); setProject(null); setAgent(null); };
   const read = (s: AgentSession) => {
-    if (s.hosted || s.client === "cursor-hosted") {
+    if (isHosted(s)) {
       setHostedId(s.id);
       return;
     }
@@ -396,7 +396,7 @@ function SessionRow({ session: s, group, now, onOpen, onRead, onReopened }: {
   const folder = folderName(s.directory) || s.project || "Hosted session";
   const errors = s.errors > 0 ? `, ${plural(s.errors, "error")}` : "";
   const tasks = s.tasks ?? [];
-  const hosted = !!(s.hosted || s.client === "cursor-hosted");
+  const hosted = isHosted(s);
   // The row opens the session; its Task links and conversation sit above that button (as on the Board's cards).
   return (
     <li className="group relative flex min-w-0 items-center gap-3 px-4 py-2.5 text-sm hover:bg-muted/50 has-[[data-row]:focus-visible]:bg-muted/50">

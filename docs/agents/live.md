@@ -83,4 +83,4 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   Each line has the agent's name, client, device (by name when linked), Task and next step, and linked devices that are offline are named with when they were last heard.
   It shows with the active projects.
 - In the simple dashboard, Live has token figures behind **Details**.
-  It has **Cursor sessions you started here** and **New Cursor session** too, with the same form and panel ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)).
+  It has **Sessions you start here** and **New session** too, with the same form and panel ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)).

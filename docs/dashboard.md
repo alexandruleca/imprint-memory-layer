@@ -93,7 +93,7 @@ Nothing is turned off in either, and every address works in both.
   including a recorded automatic switch-off until you turn a role on again ([ADR 0309](adr/0309-needs-you-shows-a-dispatcher-switch-off-once.md)),
   each ended day's **Mend digest** of what Mend did on this device, read in the entry and gone once dismissed ([ADR 0315](adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md)),
   agents' requests to use a workspace for a project folder this device has not approved for it, which you **Approve** or **Decline** in the entry ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)), and agents waiting for your answer,
-  whose Claude Code prompts and hosted Cursor sessions' requests and questions you answer in the entry ([ADR 0281](adr/0281-a-hosted-sessions-requests-and-questions-wait-in-the-prompt-store-with-cursors-own-choices.md)), and whose Cursor CLI calls you can deny there before Cursor asks in its terminal ([ADR 0277](adr/0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md), [ADR 0249](adr/0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md), [ADR 0241](adr/0241-a-needs-you-list-shows-what-waits-for-the-person.md)).
+  whose Claude Code prompts and hosted sessions' requests and questions you answer in the entry ([ADR 0281](adr/0281-a-hosted-sessions-requests-and-questions-wait-in-the-prompt-store-with-cursors-own-choices.md)), and whose Cursor CLI calls you can deny there before Cursor asks in its terminal ([ADR 0277](adr/0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md), [ADR 0249](adr/0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md), [ADR 0241](adr/0241-a-needs-you-list-shows-what-waits-for-the-person.md)).
   A Task's reasons are one entry: its newest reason shows, the others under **N more**, and agents waiting for an answer come first ([ADR 0248](adr/0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md)).
   Home shows the first five, one line each, with a count per reason that opens the Agents page's **Needs you** tab filtered to it, and **See all**.
   An entry opens its Task; **×** dismisses all its reasons (a comment is read, a workspace request declined; any other reason hides until it starts again, such as being assigned to you again), and the dismissal reaches your paired devices.
@@ -357,7 +357,7 @@ Istaryo runs one job at a time ([ADR 0064](adr/0064-single-slot-command-queue-an
 - [Features](agents/features.md)
 - [History](agents/history.md)
 - [Mend](agents/mend.md)
-- [Hosted Cursor sessions](agents/hosted-cursor.md)
+- [Hosted sessions](agents/hosted-cursor.md)
 
 ### Commands
 

@@ -128,8 +128,8 @@ Store cross-project findings with `type: "pattern"`.
 - **Agents page and window** display sessions and Tasks through [`agents_live.py`](imprint/agents_live.py) and [`main.js`](ui-electron/main.js).
   See [Agents](docs/dashboard.md#agents), [Live](docs/agents/live.md), [the Board](docs/agents/board.md) and the [desktop app](docs/dashboard.md#desktop-app).
 
-- **Hosted Cursor sessions** use ACP through [`imprint/hosted/`](imprint/hosted/__init__.py).
-  See [Hosted Cursor sessions](docs/agents/hosted-cursor.md) for starting and managing those sessions.
+- **Hosted sessions** (Cursor, Grok, OpenCode) use ACP through [`imprint/hosted/`](imprint/hosted/__init__.py).
+  See [Hosted sessions](docs/agents/hosted-cursor.md) for starting and managing those sessions.
   An ordinary session runs inside Cursor's own sandbox helper where it can; a session from a Task, or where the helper cannot confine, runs without it and says why ([ADR 0322](docs/adr/0322-a-hosted-cursor-session-runs-inside-cursors-own-sandbox-helper.md)).
 
 - **Requests run to completion** in [`chat_replies.py`](imprint/chat_replies.py) and [`voice_api.py`](imprint/voice_api.py) across window and connection changes.

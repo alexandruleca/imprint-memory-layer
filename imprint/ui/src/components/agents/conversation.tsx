@@ -15,7 +15,7 @@ import {
   type AgentMessage, type ConversationEntry, type LiveAgent,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { clientName, messageState } from "./format";
+import { clientName, isHosted, messageState } from "./format";
 import { PromptAnswer } from "./prompt-answer";
 import { StopDialog } from "./stop-dialog";
 
@@ -167,7 +167,7 @@ export function ConversationPanel({ agent, now, remote, onChanged }: {
         <SheetDescription className="text-xs">
           {clientName(agent.client)}{agent.task ? ` · ${agent.task.id} ${agent.task.title}` : ""}.
           {remote
-            ? ` Read from ${agent.hosted || agent.client === "cursor-hosted" ? "Istaryo's session record" : "its transcript"} on ${remote.name} while this is open; thinking is left out and secrets are redacted there.`
+            ? ` Read from ${isHosted(agent) ? "Istaryo's session record" : "its transcript"} on ${remote.name} while this is open; thinking is left out and secrets are redacted there.`
             : " Read from its transcript on this device while this is open; thinking is left out and secrets are redacted."}
         </SheetDescription>
         {remote && agent.dispatched && (

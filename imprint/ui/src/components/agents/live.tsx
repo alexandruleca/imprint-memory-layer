@@ -35,7 +35,7 @@ import { ConversationPanel, type RemoteDevice } from "./conversation";
 import { HostedPanel, HostedSessions } from "./hosted";
 import { PromptAnswer } from "./prompt-answer";
 import { StopDialog } from "./stop-dialog";
-import { clientName, folderName, messageState } from "./format";
+import { clientName, folderName, isHosted, messageState } from "./format";
 import { ago } from "./board/format";
 import { TaskLink } from "./board/links";
 
@@ -224,7 +224,7 @@ export function LiveView() {
     <div className="space-y-5 px-4 pb-10 sm:px-8">
       <Summary data={data} counts={counts} shown={everyone} simple={simple} filter={shownFilter} onFilter={setFilter} layout={layout}
         onLayout={setLayout} />
-      {/* Cursor sessions Imprint hosts: started, talked to and stopped here (ADR 0278), in the simple dashboard's Tasks too (ADR 0297). */}
+      {/* Sessions Istaryo hosts: started, talked to and stopped here (ADR 0278), in the simple dashboard's Tasks too (ADR 0297). */}
       <HostedSessions now={now} />
       <AgentAccess />
       <Tabs value={tab} onValueChange={(next) => setProjects(next as LiveProjects)} className="gap-5">
@@ -279,7 +279,7 @@ export function LiveView() {
       </Tabs>
       <Sheet open={!!open} onOpenChange={(o) => { if (!o) setTalking(null); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
-          {open && ((open.hosted || open.client === "cursor-hosted") && !talking?.remote
+          {open && (isHosted(open) && !talking?.remote
             ? <HostedPanel key={open.id} id={open.id} now={now} onChanged={() => void live.refresh()} />
             : <ConversationPanel key={`${talking?.remote?.fingerprint ?? "local"}:${open.id}`}
               agent={open} now={now} remote={remoteFor(conversationDevice, open)} onChanged={groups.onChanged} />)}

@@ -1038,6 +1038,18 @@ def _diffs(call: dict) -> list[str]:
             if isinstance(b, dict) and b.get('type') == 'diff']
 
 
+def _raw(call: dict) -> dict:
+    return call['rawInput'] if isinstance(call.get('rawInput'), dict) else {}
+
+
+def _change(call: dict) -> str:
+    """What a write or edit that shows no diff would do, from its input."""
+    raw = {key: value for key, value in _raw(call).items() if key != 'variant'}
+    path = next((raw.pop(key) for key in ('file_path', 'path', 'filePath') if isinstance(raw.get(key), str)), '')
+    text = raw.pop('content') if isinstance(raw.get('content'), str) else ''
+    return '\n'.join(part for part in (path, text, json.dumps(raw, ensure_ascii=False, default=str) if raw else '') if part)
+
+
 def _subject(title: str) -> str:
     """What a call's title names: the command or path between Cursor's
     backticks (unescaped), else the title after its verb."""
@@ -1096,44 +1108,66 @@ def _hosted_base(where: dict, now: float | None, pid: int | None) -> dict:
     now = time.time() if now is None else now
     return {'id': secrets.token_hex(8), 'session': where['session'], 'hosted': where['session'], 'client': where['client'],
             'project': where.get('project'), 'cwd': where.get('cwd'), 'transcript': None, 'questions': [], 'suggestions': [],
-            'allowlist': [], 'options': [], 'terminal_allow': None, 'pid': os.getpid() if pid is None else pid,
+            'allowlist': [], 'always': None, 'options': [], 'terminal_allow': None, 'pid': os.getpid() if pid is None else pid,
             'created_at': now, 'expires_at': None}
 
 
+def session_always(options: list[dict]) -> str:
+    """An "always" that ends with the session, as its client words it.
+    Which other requests it covers is the client's to say; a bare "Always
+    allow" does not (ADR 0477)."""
+    named = next((str(o.get('name') or '') for o in options if o.get('kind') == 'allow_always'), '').strip()
+    if named.lower() in ('', 'always allow', 'allow always'):
+        named = 'Always allow requests like this'
+    return named if 'session' in named.lower() else f'{named} (in this session only)'
+
+
 def hosted_permission(where: dict, call: dict, options: list[dict], now: float | None = None,
-                      pid: int | None = None) -> dict:
+                      pid: int | None = None, *, ends: bool = False) -> dict:
     """The record of a hosted session's ``session/request_permission``:
     ``where`` names the session (``session``, ``client``, ``project``,
     ``cwd``); the call as its title, reason and change name it, redacted and
-    shortened, and the client's own choices, with what Allow always adds."""
+    shortened, and the client's own choices, with what Allow always adds.
+    ``ends``: an "always" ends with the session (Grok, OpenCode), where
+    Cursor's goes into an allowlist that every session reads."""
     title = str(call.get('title') or '').strip()
     kind = str(call.get('kind') or 'other')
     texts, diffs = _texts(call), _diffs(call)
     verb = title.split(' ', 1)[0]
+    command = _raw(call).get('command')
+    # OpenCode's titles are the bare command, file or address, without a verb.
+    named = command if isinstance(command, str) and command.strip() else title if ends and not _QUOTED.search(title) else _subject(title)
     if kind == 'edit':
-        tool, subject = (verb if verb in ('Write', 'Edit', 'Delete') else 'Edit'), _subject(title)
+        tool, subject = (verb if verb in ('Write', 'Edit', 'Delete') else 'Edit'), named
+        if not diffs and ends:
+            subject = _change(call) or subject
     elif kind in _HOSTED_TOOLS:
-        tool, subject = _HOSTED_TOOLS[kind], _subject(title)
+        tool, subject = _HOSTED_TOOLS[kind], named
     else:  # an MCP tool ("server: tool") or anything else: its title, with its input as the preview
         tool, subject = (f'MCP {title}' if ': ' in title else title or 'A tool call'), ''
     if kind in _HOSTED_TOOLS or kind == 'edit':
         preview = '\n\n'.join(diffs) if diffs else subject   # a change names its file first
-        description = ' '.join(texts) or None
+        said = _raw(call).get('description')   # Grok and OpenCode have the agent say what a command is for
+        description = ' '.join(texts) or (said if isinstance(said, str) and said.strip() else None)
     else:
-        preview, description = '\n'.join(texts + diffs), None
+        raw = _raw(call)
+        given = raw.get('tool_input', raw) if ends else None
+        preview = '\n'.join(texts + diffs) or (json.dumps(given, ensure_ascii=False, default=str) if given else '')
+        description = None
     chosen = [o for o in options if isinstance(o, dict) and isinstance(o.get('optionId'), str)]
     kinds = {o.get('kind') for o in chosen}
     always_offered = 'allow_always' in kinds
-    entries = allowlist_entries(call, chosen) if always_offered else []
+    entries = allowlist_entries(call, chosen) if always_offered and not ends else []
     label = always_label(entries) if entries else ''
     if _short(label, 400) != label or any(_short(entry, 300) != entry for entry in entries):
         entries = []  # A redacted or shortened rule cannot identify what Cursor will persist.
+    always = _short(session_always(chosen), 200) if always_offered and ends else None
     record = _hosted_base(where, now, pid)
     record.update({
         'tool': _short(tool, 120), 'kind': 'permission', 'description': _short(description) if description else None,
         'preview': _short(preview, PREVIEW_CHARS),
-        'suggestions': [label if entries else ALWAYS_UNAVAILABLE] if always_offered else [],
-        'allowlist': entries,
+        'suggestions': [always or (label if entries else ALWAYS_UNAVAILABLE)] if always_offered else [],
+        'allowlist': entries, 'always': always,
         'options': [{'name': _short(o.get('name') or o['optionId'], 120), 'kind': str(o.get('kind') or '')} for o in chosen],
         'digest': _digest({'title': title, 'kind': kind, 'content': texts + diffs}),
     })
@@ -1141,7 +1175,7 @@ def hosted_permission(where: dict, call: dict, options: list[dict], now: float |
 
 
 def hosted_question(where: dict, params: dict, now: float | None = None, pid: int | None = None) -> dict:
-    """The record of a hosted session's question (Cursor's
+    """The record of a hosted session's question (such as Cursor's
     ``cursor/ask_question``): each question's prompt, whether several
     options may be chosen, and its options, shown as Claude Code's are."""
     questions = []
@@ -1150,7 +1184,8 @@ def hosted_question(where: dict, params: dict, now: float | None = None, pid: in
             continue
         options = [o for o in item.get('options') or [] if isinstance(o, dict) and isinstance(o.get('label'), str)]
         questions.append({'question': _short(item['prompt']), 'header': '', 'multi': bool(item.get('allowMultiple')),
-                          'options': [{'label': _short(o['label'], 120), 'description': ''} for o in options]})
+                          'options': [{'label': _short(o['label'], 120), 'description': _short(o.get('description') or '', 300)}
+                                      for o in options]})
     title = params.get('title') if isinstance(params.get('title'), str) else ''
     record = _hosted_base(where, now, pid)
     record.update({'tool': 'Question', 'kind': 'question', 'description': _short(title) if title.strip() else None,
@@ -1162,7 +1197,7 @@ def hosted_question(where: dict, params: dict, now: float | None = None, pid: in
 def _check_hosted(record: dict, decision, answers) -> dict:
     """A hosted session's answer: one of its client's choices for a
     permission request; for a question, its options or Skip, never typed
-    text, which the answer to ``cursor/ask_question`` cannot carry."""
+    text, which the answer to such a question cannot carry."""
     if record.get('kind') == 'question':
         if decision == 'skip':
             return {'decision': 'skip'}
@@ -1176,7 +1211,7 @@ def _check_hosted(record: dict, decision, answers) -> dict:
             given = given if isinstance(given, dict) else {}
             options = given.get('options') or []
             if given.get('text'):
-                raise ValueError(f'Question {number}: Cursor takes only its options, not a typed answer')
+                raise ValueError(f'Question {number} takes only its options, not a typed answer')
             if not isinstance(options, list) or not all(isinstance(o, int) and not isinstance(o, bool) for o in options):
                 raise ValueError(f'Question {number}: options are their places')
             options = sorted(set(options))
@@ -1189,7 +1224,7 @@ def _check_hosted(record: dict, decision, answers) -> dict:
             kept.append({'options': options, 'text': ''})
         return {'decision': 'answer', 'answers': kept}
     offered = {o.get('kind') for o in record.get('options') or []}
-    if decision == 'allow_always' and 'allow_always' in offered and not record.get('allowlist'):
+    if decision == 'allow_always' and 'allow_always' in offered and not (record.get('allowlist') or record.get('always')):
         raise ValueError(ALWAYS_UNAVAILABLE)
     if decision in CURSOR_CHOICES and offered & set(CURSOR_CHOICES[decision]):
         return {'decision': decision}

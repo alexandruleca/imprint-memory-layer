@@ -310,9 +310,9 @@ _TRAIL_WORKSPACE = '_workspace'
 async def _trail(link: 'Link', body: dict):
     """``{agent, after?, before?}``: one page of an agent's conversation on this
     device, as its own panel reads it (ADR 0244), only when the agent is shared
-    with the other device (ADR 0251). A hosted Cursor session uses this device's
+    with the other device (ADR 0251). A hosted session uses this device's
     hosted record reader (ADR 0278), not a terminal transcript."""
-    from . import agents_live
+    from . import agent_activity, agents_live
     agent_id = body.get('agent')
     if not isinstance(agent_id, str) or not agent_id or len(agent_id) > 200:
         raise LinkError('malformed trail request')
@@ -323,7 +323,7 @@ async def _trail(link: 'Link', body: dict):
     if agent is None or not link.shares(agent):
         raise LinkError('That agent is not shared with this device')
     try:
-        if agent.get('hosted') or agent.get('client') == 'cursor-hosted':
+        if agent_activity.is_hosted(agent):
             page = await asyncio.to_thread(_hosted_trail, agent_id, after, before)
         else:
             page = await asyncio.to_thread(agents_live.conversation, agent_id, after=after, before=before)

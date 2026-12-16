@@ -152,7 +152,7 @@ def use(n):
         i += 1
         sid = f'{n}-{i % 4}'
         try:
-            aa.upsert_hosted(sid, pid=os.getpid(), directory='/code/shop', workspace='default', model=None,
+            aa.upsert_hosted(sid, client='cursor-hosted', pid=os.getpid(), directory='/code/shop', workspace='default', model=None,
                              started_at=time.time(), run_id=f'run-{n}')
             aa.bridge_of(f'run-{n}')
             aa.end_hosted(sid)

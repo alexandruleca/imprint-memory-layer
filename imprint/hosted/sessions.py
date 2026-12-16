@@ -1,10 +1,11 @@
 """Hosted agent sessions: started by the person from the dashboard, talked to
-there, stopped there (ADRs 0278, 0281, 0283).
+there, stopped there (ADRs 0278, 0281, 0283, 0477).
 
 Each session is one ACP server process of its client (``cursor-agent acp``),
 started in the project's folder, inside the project's WSL distribution on a
-Windows runtime, with ``--model`` when the person chose one, inside Cursor's
-own sandbox helper where it can confine it (:mod:`.confine`, ADR 0322), and as the
+Windows runtime, as its client's entry says (:mod:`.clients`): confined by
+Cursor's own helper where that runs (ADR 0322), or by Istaryo's sandbox for
+Grok and OpenCode (:mod:`.inside`). It is the
 leader of a process group of its own, so Stop ends everything it started
 (Cursor's worker-server and its language server included). Imprint is its
 ACP client: it opens one ACP session in it, sends the person's messages as
@@ -50,12 +51,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import permission_prompts, processes
-from . import acp, clients, confine
+from . import acp, clients, inside
 from .record import Record, clean, load
 
 MARKER = 'IMPRINT_HOSTED_SESSION'   # carried by the session's processes, whatever group they end up in
 NO_SANDBOX = 'No sandbox: commands outside your allowlist ask you'   # sessions from before ADR 0322
-CLIENT = 'cursor-hosted'          # Live and History: Cursor (hosted), not a terminal session
 START_TIMEOUT = 180.0     # initialize and session/new: Cursor took 19 s with two MCP servers started through WSL
 MODE_TIMEOUT = 30.0
 STOP_GRACE = 3.0
@@ -67,12 +67,11 @@ IDLE_SECONDS = 2 * 3600   # no turn for this long: the session is closed (decisi
 WAITING_SECONDS = 15 * 60  # after a turn ends, Waiting for you this long, then Idle (as Live)
 IDLE_CHECK = 30.0         # how often the idle watcher looks
 ANSWER_POLL = 0.2         # seconds between looks for the answers its waiting requests got
-QUESTION = 'cursor/ask_question'
-# Requests from the agent that carry nothing to answer; the rest Imprint does not implement.
-QUIET = ('cursor/update_todos', 'cursor/task', 'cursor/generate_image')
+SIGN_IN_SPARE = 120.0     # seconds before its sign-in ends in which a session is ended
+TIDY_CHECK = 3600.0       # how often the folders of ended sessions are looked after
 # The prompt record's fields the dashboard reads, as Live shows them (agents_live.PROMPT_FIELDS).
 SHOWN = ('id', 'tool', 'kind', 'description', 'preview', 'questions', 'suggestions', 'created_at', 'expires_at',
-         'client', 'terminal_allow', 'hosted', 'project', 'allowlist', 'options', 'session', 'cwd')
+         'client', 'terminal_allow', 'hosted', 'project', 'allowlist', 'always', 'options', 'session', 'cwd')
 
 _sessions: dict[str, 'Session'] = {}
 _lock = threading.Lock()
@@ -164,15 +163,23 @@ class Session:
         self.detail: str | None = None
         self.place: dict = {}
         self.proc: subprocess.Popen | None = None
-        self.confinement: confine.Confinement | None = None   # set by launch (ADR 0322)
+        self.started: clients.Start | None = None   # how it runs: set by launch
+        # Its own folder (ADR 0477): "open" while it may hold copies of the person's settings and sign-ins, "kept"
+        # with what reopening needs, "gone". None for a client without one.
+        self.own_folder: str | None = None
         self.identity: str | None = None
         self.conn: acp.Connection | None = None
+        self._launching = True          # its process may still be started: an end that comes meanwhile waits for that
+        self._end_as: tuple | None = None   # how such an end wants it
+        self._ending = False            # one end only, whoever asks for it
+        self._putting_away = threading.Lock()
         # Keep Cursor's id across a reopen that fails before session/load returns (ADR 0283).
         self.acp_session: str | None = load_id
-        self.load_id = load_id          # Cursor's ACP session id to reopen with session/load
+        self.load_id = load_id          # the client's ACP session id to reopen with session/load
         self._loading = False           # True while session/load runs: drop its replayed content
         path = folder() / f'{self.id}.jsonl'
         self.record = Record.reopened(path) if load_id and path.is_file() else Record(path)
+        self.record.raw_repeats = client.raw_repeats
         self._lock = threading.RLock()
         self._learned = False
         # Set once its end is recorded: the notice, History's rows and its learning.
@@ -182,25 +189,37 @@ class Session:
     # ── Starting ──────────────────────────────────────────────────────
 
     def launch(self) -> None:
-        """Start the client's ACP server; LookupError or ValueError with why it cannot."""
+        """Start the client's ACP server; LookupError or ValueError with why
+        it cannot. A session that was stopped meanwhile has ended on return."""
+        self._launch()
+        with self._lock:
+            self._launching = False
+            asked = self._end_as
+        if asked:
+            self.end(*asked)
+
+    def _launch(self) -> None:
         place = clients.place(self.project, self.workspace)
         distro = place['distro']
         reason = self.client.unsupported(distro)
         if reason:
             raise LookupError(reason)
         found = clients.binary(self.client, distro)
-        argv = self.client.argv(found, self.model)
-        # Confined under Cursor's own helper where it runs, checked at each start;
-        # a session for a Task needs Imprint's tools, which do not run inside (ADR 0322).
-        self.confinement = (confine.unconfined(confine.TASK_REASON) if self.task
-                            else confine.check(found, place['cwd'], distro))
-        argv = self.confinement.wrap(argv)
+        self.place = place
+        if self.client.confined:   # recorded first: whatever ends this, the folder is found and put away
+            self.own_folder = 'open'
+            _write(folder() / f'{self.id}.json', self.meta())
+        if self._end_as:
+            return
+        self.started = self.client.start(found, place, session_id=self.id, model=self.model, task=bool(self.task), again=self.load_id)
+        if self._end_as:
+            return
+        argv = self.started.argv
         env = _env(self.workspace, self.run_id)
         from ..dispatch import dispatched, wsl
         if distro:
             argv = wsl.launch(distro, place['cwd'], argv, self.run_id)   # its group inside the distribution
             env = wsl.launch_env(env, carry=(MARKER,))
-        self.place = place
         folder().mkdir(parents=True, exist_ok=True)
         with open(folder() / f'{self.id}.log', 'wb') as log:
             self.proc = subprocess.Popen(argv, cwd=None if distro else place['path'], stdin=subprocess.PIPE,
@@ -232,12 +251,14 @@ class Session:
             else:
                 opened = self.conn.request('session/new', {'cwd': self.place['cwd'], 'mcpServers': []},
                                            timeout=START_TIMEOUT)
-            if not isinstance(opened, dict) or not isinstance(opened.get('sessionId'), str):
+            opened = opened if isinstance(opened, dict) else {}
+            # ACP asks no id of an answer to session/load, and Grok and OpenCode give none.
+            acp_session = opened.get('sessionId') or self.load_id
+            if not isinstance(acp_session, str):
                 raise acp.AcpError('it opened no session')
-            self.acp_session = opened['sessionId']
-            if self.mode != 'agent' and not self.load_id:
-                self.conn.request('session/set_mode', {'sessionId': self.acp_session, 'modeId': self.mode},
-                                  timeout=MODE_TIMEOUT)
+            self.acp_session = acp_session
+            for method, params in self.client.settle(opened, acp_session, self.model, self.mode, bool(self.load_id)):
+                self.conn.request(method, params, timeout=MODE_TIMEOUT)
         except Exception as error:  # noqa: BLE001 - whatever it was, the session did not start
             self._loading = False
             if self.state == 'starting':
@@ -334,15 +355,12 @@ class Session:
         """A request from the agent, on the reader thread."""
         if method == 'session/request_permission':
             self._permission(request_id, params)
-        elif method == QUESTION:
-            self._question(request_id, params)
-        elif method == 'cursor/create_plan':
-            # Shown as a reply; Cursor then writes the plan to a file and goes on (its fallback).
-            parts = [f"**Plan: {params.get('name')}**" if params.get('name') else '', params.get('overview') or '',
-                     params.get('plan') or '']
-            self.record.plan('\n\n'.join(str(p) for p in parts if p))
-            self.conn.respond(request_id, error=(acp.METHOD_NOT_FOUND, f'{method} is not implemented by Istaryo'))
-        elif method in QUIET:
+            return
+        if plan := self.client.plan(method, params):
+            self.record.plan(plan)
+        if asked := self.client.asks(method, params):
+            self._question(request_id, params, asked)
+        elif method in self.client.quiet:
             self.conn.respond(request_id, {})
         else:
             self.conn.respond(request_id, error=(acp.METHOD_NOT_FOUND, f'{method} is not implemented by Istaryo'))
@@ -355,20 +373,19 @@ class Session:
         with the client's own choices, Allow always among them (ADR 0281)."""
         call = params.get('toolCall') if isinstance(params.get('toolCall'), dict) else {}
         options = [o for o in params.get('options') or [] if isinstance(o, dict) and isinstance(o.get('optionId'), str)]
-        record = permission_prompts.hosted_permission(self._where(), call, options)
+        record = permission_prompts.hosted_permission(self._where(), call, options, ends=self.client.always_ends)
         self._hold({'record': record, 'request': request_id, 'call': call.get('toolCallId'),
-                    'title': str(call.get('title') or 'A tool call'), 'options': options})
+                    'title': str(call.get('title') or 'A tool call'), 'options': options, 'unanswered': clients.CANCELLED})
 
-    def _question(self, request_id, params: dict) -> None:
-        """``cursor/ask_question``: its questions, single or multiple choice,
-        in the prompt store; the answer goes back as the options' ids."""
-        questions = [q for q in params.get('questions') or [] if isinstance(q, dict) and isinstance(q.get('prompt'), str)]
-        if not questions:
-            self.conn.respond(request_id, {'outcome': {'outcome': 'skipped', 'reason': 'It asked nothing Istaryo could show'}})
+    def _question(self, request_id, params: dict, asked: clients.Asked) -> None:
+        """A question of the client's own: single or multiple choice, in the
+        prompt store; the answer goes back as the client takes it."""
+        if not asked.questions:  # nothing Istaryo could show
+            self.conn.respond(request_id, asked.skipped)
             return
-        record = permission_prompts.hosted_question(self._where(), {**params, 'questions': questions})
+        record = permission_prompts.hosted_question(self._where(), {'title': asked.title, 'questions': asked.questions})
         self._hold({'record': record, 'request': request_id, 'call': params.get('toolCallId'),
-                    'title': str(params.get('title') or questions[0]['prompt']), 'questions': questions})
+                    'title': asked.title or asked.questions[0]['prompt'], 'asked': asked, 'unanswered': asked.unanswered})
 
     def _hold(self, prompt: dict) -> None:
         """Keep a request for the person: its record where every reader finds
@@ -376,12 +393,12 @@ class Session:
         record = prompt['record']
         with self._lock:
             if self.state in ('stopping', 'ended'):
-                self.conn.respond(prompt['request'], {'outcome': {'outcome': 'cancelled'}})
+                self.conn.respond(prompt['request'], prompt['unanswered'])
                 return
             try:
                 permission_prompts.hold(_data(), record)
-            except OSError as error:  # nowhere to show it: Cursor goes on without it
-                self.conn.respond(prompt['request'], {'outcome': {'outcome': 'cancelled'}})
+            except OSError as error:  # nowhere to show it: the agent goes on without it
+                self.conn.respond(prompt['request'], prompt['unanswered'])
                 self.record.notice(f'A request could not be shown, so it was cancelled: {error}', error=True)
                 return
             self.prompts[record['id']] = prompt
@@ -416,26 +433,24 @@ class Session:
         record = prompt['record']
         source = f" from {kept['remote_device']}" if kept.get('remote_device') else ''
         if record['kind'] == 'question':
+            asked = prompt['asked']
             if kept['decision'] == 'skip':
-                result, said, decision = {'outcome': {'outcome': 'skipped'}}, 'You skipped its questions', 'skipped'
+                result, said, decision = asked.skipped, 'You skipped its questions', 'skipped'
             else:
-                answers, labels = [], []
-                for question, given in zip(prompt['questions'], kept['answers']):
-                    options = [o for o in question.get('options') or [] if isinstance(o, dict) and isinstance(o.get('label'), str)]
-                    chosen = [options[i] for i in given['options'] if i < len(options)]
-                    if chosen:
-                        answers.append({'questionId': question['id'], 'selectedOptionIds': [str(o.get('id')) for o in chosen]})
-                        labels.append(', '.join(o['label'] for o in chosen))
-                result = {'outcome': {'outcome': 'answered', 'answers': answers}}
-                said, decision = f"You answered: {'; '.join(labels)}", 'answered'
+                chosen = [given['options'] for given in kept['answers']]
+                labels = [', '.join(question['options'][place]['label'] for place in places)
+                          for question, places in zip(record['questions'], chosen) if places]
+                result, said, decision = asked.answer(chosen), f"You answered: {'; '.join(labels)}", 'answered'
             # Recorded first: the agent's next update may follow its answer at once.
             self.record.decided(prompt['call'], prompt['title'], said + source, True, decision=decision)
             self.conn.respond(prompt['request'], result)
             return
-        option = next(o for o in prompt['options'] if o.get('kind') in permission_prompts.CURSOR_CHOICES[kept['decision']])
-        if kept['decision'] == 'allow_always':
-            entries = ', '.join(record.get('allowlist') or [])
-            said = f"You chose Always allow {entries}, added to Cursor's allowlist" if entries else "You chose Always allow"
+        # As the buttons choose it: to reject once comes before to reject always.
+        option = next(o for kind in permission_prompts.CURSOR_CHOICES[kept['decision']] for o in prompt['options'] if o.get('kind') == kind)
+        if kept['decision'] == 'allow_always' and record.get('allowlist'):
+            said = f"You chose Always allow {', '.join(record['allowlist'])}, added to Cursor's allowlist"
+        elif kept['decision'] == 'allow_always':
+            said = f"You chose {record['always'] or 'Always allow'}"
         else:
             said = f"You chose {option.get('name') or option['optionId']}"
         self.record.decided(prompt['call'], prompt['title'], said + source, kept['decision'] != 'deny')
@@ -447,7 +462,7 @@ class Session:
         data = _data()
         for prompt in list(self.prompts.values()):
             if self.conn:
-                self.conn.respond(prompt['request'], {'outcome': {'outcome': 'cancelled'}})
+                self.conn.respond(prompt['request'], prompt['unanswered'])
             self.record.decided(prompt['call'], prompt['title'], f'Not answered: {why}', None)
             permission_prompts.release(data, prompt['record'])
         self.prompts.clear()
@@ -459,8 +474,10 @@ class Session:
             return
         update = params.get('update') if isinstance(params.get('update'), dict) else {}
         kind = update.get('sessionUpdate')
+        if mode := self.client.mode_of(update):
+            self.mode = mode
         # Title and mode still apply during session/load; content is already in our record.
-        if self._loading and kind not in ('session_info_update', 'current_mode_update'):
+        if self._loading and kind != 'session_info_update':
             return
         if kind == 'agent_message_chunk':
             content = update.get('content') if isinstance(update.get('content'), dict) else {}
@@ -472,8 +489,6 @@ class Session:
             self.record.tool_update(update)
         elif kind == 'session_info_update' and isinstance(update.get('title'), str):
             self.title = clean(update['title'], 200)
-        elif kind == 'current_mode_update' and update.get('currentModeId') in clients.MODES:
-            self.mode = update['currentModeId']
         # Thinking (agent_thought_chunk) is left out, as on every conversation panel (ADR 0244).
 
     # ── Ending ────────────────────────────────────────────────────────
@@ -487,16 +502,21 @@ class Session:
         self.end('stopped', why)
 
     def end(self, outcome: str, detail: str | None = None) -> None:
-        """End its process group and record how it ended; learn its conversation."""
+        """End its process group and record how it ended; learn its
+        conversation. The first call does it, and while its process may still
+        be started ``launch`` does, with what the first one said."""
         with self._lock:
-            if self.state == 'ended':
+            if self._ending:
                 return
             self.state = 'stopping'
             self._unanswered('the session ended')
-        self._kill()
-        with self._lock:
-            if self.state == 'ended':
+            if self._launching:
+                self._end_as = self._end_as or (outcome, detail)
                 return
+            self._ending = True
+        self._kill()
+        self._put_away()
+        with self._lock:
             self.state, self.turn, self.ended_at = 'ended', False, time.time()
             self.outcome, self.detail = outcome, detail
             dropped = len(self.queue)
@@ -513,6 +533,16 @@ class Session:
             self._learn()
         finally:
             self.finished.set()
+
+    def _put_away(self) -> None:
+        """Its own folder, once nothing of it runs: only what reopening needs.
+        One that could not be put away stays "open", and ``tidy`` tries again."""
+        with self._putting_away:
+            if self.own_folder == 'open':
+                try:
+                    self.own_folder = self.client.put_away(self.place, self.id, self.acp_session)
+                except Exception as error:  # noqa: BLE001 - its end is recorded either way
+                    print(f'[imprint] the folder of hosted session {self.id} was not put away: {error}', file=sys.stderr, flush=True)
 
     def _kill(self) -> None:
         if self.proc is None:
@@ -566,7 +596,7 @@ class Session:
                 return
             bridge = agent_activity.bridge_of(self.run_id) or {}
             agent_activity.upsert_hosted(
-                self.id, pid=self.proc.pid if self.proc else 0, directory=self.place.get('path'),
+                self.id, client=self.client.hosted, pid=self.proc.pid if self.proc else 0, directory=self.place.get('path'),
                 workspace=self.workspace, model=self.model, started_at=self.started_at, run_id=self.run_id,
                 agent_name=bridge.get('agent_name'), board_session=bridge.get('board_session') or f'hosted:{self.id}')
         except Exception:  # noqa: BLE001 - History can miss one refresh; the files still hold it
@@ -586,17 +616,16 @@ class Session:
         return {'id': self.id, 'client': self.client.client, 'project': self.project, 'workspace': self.workspace,
                 'path': self.place.get('path'), 'distro': self.place.get('distro'), 'cwd': self.place.get('cwd'),
                 'model': self.model, 'mode': self.mode, 'title': self.title, 'task': self.task,
-                'acp_session': self.acp_session or self.load_id,
+                'acp_session': self.acp_session or self.load_id, 'own_folder': self.own_folder,
                 'run_id': self.run_id, 'pid': self.proc.pid if self.proc else None, 'pid_started': self.identity,
                 'started_at': self.started_at, 'ended_at': self.ended_at, 'outcome': self.outcome, 'detail': self.detail,
                 'active_at': self.active_at, 'hosted': True, **self._sandbox()}
 
     def _sandbox(self) -> dict:
         """Whether it runs confined, and the notice that says so (ADR 0322)."""
-        if self.confinement is None:
+        if self.started is None:
             return {'sandbox': False, 'notice': NO_SANDBOX, 'sandbox_reason': None}
-        return {'sandbox': self.confinement.confined, 'notice': self.confinement.notice(),
-                'sandbox_reason': self.confinement.reason}
+        return {'sandbox': self.started.sandbox, 'notice': self.started.notice, 'sandbox_reason': self.started.reason}
 
     def _stream_state(self, now: float | None = None) -> str:
         """Working / Waiting for you / Idle from the stream (ADR 0283)."""
@@ -616,13 +645,13 @@ class Session:
         with self._lock:
             state = self._stream_state()
             return {
-                'id': self.id, 'client': CLIENT, 'label': f'{self.client.label} (hosted)', 'project': self.project,
+                'id': self.id, 'client': self.client.hosted, 'label': f'{self.client.label} (hosted)', 'project': self.project,
                 'workspace': self.workspace, 'folder': self.place.get('cwd'), 'distro': self.place.get('distro'),
                 'model': self.model, 'mode': self.mode, 'title': self.title, 'task': self.task, 'state': state,
                 'turn_at': self.turn_at,
                 'started_at': self.started_at, 'ended_at': self.ended_at, 'outcome': self.outcome, 'detail': self.detail,
                 'last_at': self.record.last_at(), 'active_at': self.active_at, **self._sandbox(),
-                'hosted': True, 'reopenable': bool(self.acp_session or self.load_id),
+                'hosted': True, 'reopenable': reopenable(self.meta()),
                 'queue': [{'id': m['id'], 'text': clean(m['text'], MESSAGE_CHARS), 'sent_at': m['sent_at']} for m in self.queue],
                 # As Live and Needs you show them, answered through /api/agents/prompts (ADR 0281).
                 'prompts': [{key: p['record'].get(key) for key in SHOWN}
@@ -652,7 +681,7 @@ class Session:
         boards = agents_live._boards({self.workspace})
         held = {t['holder'].get('session'): t for tasks_ in boards.values() for t in tasks_}
         return {
-            'id': self.id, 'board_session': board, 'name': name, 'client': CLIENT, 'client_version': None,
+            'id': self.id, 'board_session': board, 'name': name, 'client': self.client.hosted, 'client_version': None,
             'model': self.model, 'directory': self.place.get('path'), 'project': self.project,
             'workspace': self.workspace, 'pid': self.proc.pid if self.proc else 0,
             'started_at': self.started_at, 'last_seen': self.active_at or self.started_at,
@@ -669,6 +698,19 @@ class Session:
             if self.state in ('stopping', 'ended') or self.turn:
                 return False
             return now - (self.active_at or self.started_at) >= IDLE_SECONDS
+
+    def signed_out(self, now: float | None = None) -> bool:
+        """Whether its sign-in is about to end, and with it the session: one
+        that Grok renewed in here would be lost to the person (ADR 0463), and
+        OpenCode has none of what renews it."""
+        now = now if now is not None else time.time()
+        ends = self.started.ends if self.started else None
+        return self.state not in ('stopping', 'ended') and ends is not None and now >= ends - SIGN_IN_SPARE
+
+
+def reopenable(meta: dict) -> bool:
+    """Whether a session's record still has what reopening it needs."""
+    return isinstance(meta.get('acp_session'), str) and bool(meta['acp_session']) and meta.get('own_folder') in (None, 'kept')
 
 
 # ── The sessions of this server ───────────────────────────────────────
@@ -699,12 +741,19 @@ def _ensure_idle_watcher() -> None:
 
 
 def _idle_loop() -> None:
+    tidied = time.monotonic()
     while True:
         time.sleep(IDLE_CHECK)
         try:
             for session in running():
                 if session.idle_due():
                     session.end('idle', 'Closed after 2 hours with no turn.')
+                elif session.signed_out():
+                    session.end('signed_out', f"Closed because {session.client.label}'s sign-in ends now, and it cannot be renewed "
+                                f'in here. Open {session.client.label} once and send a message, then reopen this session.')
+            if time.monotonic() - tidied >= TIDY_CHECK:
+                tidied = time.monotonic()
+                tidy()
         except Exception as error:  # noqa: BLE001 - the next pass tries again
             print(f'[imprint] hosted idle watcher: {error}', file=sys.stderr, flush=True)
 
@@ -721,7 +770,7 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
     if not isinstance(project, str) or not project.strip():
         raise ValueError('Choose a project')
     text = _message(text)
-    model, mode = clients.check_model(model), clients.check_mode(mode)
+    model, mode = clients.check_model(model), clients.check_mode(mode, hosted)
     if workspace is None:
         from .. import config
         workspace = config.get_active_workspace()
@@ -746,16 +795,23 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
     except BaseException:
         with _lock:
             _sessions.pop(session.id, None)
-        if session.proc is not None:
-            session._kill()
+        session._kill()
+        if session.own_folder:   # it never was a session: its record and its folder go
+            record = folder() / f'{session.id}.json'
+            if session.client.forget(session.place.get('distro'), session.id):
+                record.unlink(missing_ok=True)
+            else:   # what it copied of the person's is still there: ``tidy`` finds it by this
+                _write(record, {**session.meta(), 'acp_session': None, 'ended_at': time.time(), 'outcome': 'failed'})
+        session.finished.set()
         raise
-    threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
+    if session.state == 'starting':
+        threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
     return session.view()
 
 
 def reopen(session_id: str) -> dict:
     """Start a new process for an ended hosted session and ``session/load``
-    Cursor's ACP session so the conversation continues (ADR 0283)."""
+    the client's ACP session so the conversation continues (ADR 0283)."""
     if not session_id.isalnum():
         raise LookupError('No such hosted session on this device')
     with _lock:
@@ -767,8 +823,10 @@ def reopen(session_id: str) -> dict:
         raise LookupError('No such hosted session on this device')
     acp_id = meta.get('acp_session')
     if not isinstance(acp_id, str) or not acp_id:
-        raise ValueError('This session cannot be reopened: Cursor kept no ACP session id')
+        raise ValueError('This session cannot be reopened: its client kept no id of it')
     hosted = clients.get(meta.get('client') or 'cursor')
+    if not reopenable(meta):
+        raise ValueError('This session cannot be reopened: what that needs is no longer kept')
     project = meta.get('project')
     if not isinstance(project, str) or not project.strip():
         raise ValueError('This session has no project to reopen in')
@@ -777,7 +835,7 @@ def reopen(session_id: str) -> dict:
         from .. import config
         workspace = config.get_active_workspace()
     model = meta.get('model') if isinstance(meta.get('model'), str) else None
-    mode = meta.get('mode') if meta.get('mode') in clients.MODES else 'agent'
+    mode = meta.get('mode') if meta.get('mode') in hosted.modes else 'agent'
     task = meta.get('task') if isinstance(meta.get('task'), dict) else None
     session = Session(hosted, project.strip(), workspace, model, mode, task=task, session_id=session_id, load_id=acp_id,
                       started_at=meta.get('started_at') if isinstance(meta.get('started_at'), (int, float)) else None,
@@ -798,11 +856,16 @@ def reopen(session_id: str) -> dict:
     except BaseException:
         with _lock:
             _sessions.pop(session.id, None)
-        if session.proc is not None:
-            session._kill()
+        session._kill()
+        if session.own_folder:
+            session.acp_session = acp_id
+            session._put_away()
+            _write(folder() / f'{session_id}.json', {**meta, 'own_folder': session.own_folder})
+        session.finished.set()
         raise
-    session.record.notice('Reopened from History.')
-    threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
+    if session.state == 'starting':
+        session.record.notice('Reopened from History.')
+        threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
     return session.view()
 
 
@@ -820,7 +883,7 @@ def listing() -> dict:
         sessions = list(_sessions.values())
     views = sorted((s.view() for s in sessions), key=lambda v: (v['state'] == 'ended', -v['started_at']))
     return {'sessions': views, 'max': limit(), 'running': sum(1 for v in views if v['state'] != 'ended'),
-            'notice': confine.FORM_NOTICE}
+            'notice': clients.CURSOR.form_notice()}
 
 
 def conversation(session_id: str, after: int = 0) -> dict:
@@ -837,8 +900,8 @@ def conversation(session_id: str, after: int = 0) -> dict:
     if meta is None:
         raise LookupError('No such hosted session on this device')
     entries = load(folder() / f'{session_id}.jsonl') if not after else []
-    hosted = clients.CLIENTS.get(meta.get('client') or '')
-    shown = {'id': meta['id'], 'client': CLIENT, 'label': f'{hosted.label} (hosted)' if hosted else 'Cursor (hosted)',
+    hosted = clients.every().get(meta.get('client') or '') or clients.CURSOR
+    shown = {'id': meta['id'], 'client': hosted.hosted, 'label': f'{hosted.label} (hosted)',
              'project': meta.get('project'), 'workspace': meta.get('workspace'), 'folder': meta.get('cwd'),
              'distro': meta.get('distro'), 'model': meta.get('model'), 'mode': meta.get('mode'), 'title': meta.get('title'),
              'task': meta.get('task'), 'state': 'ended', 'turn_at': None, 'started_at': meta.get('started_at'),
@@ -846,7 +909,7 @@ def conversation(session_id: str, after: int = 0) -> dict:
              'outcome': meta.get('outcome'), 'detail': meta.get('detail'), 'last_at': None, 'active_at': meta.get('active_at'),
              'sandbox': meta.get('sandbox') is True, 'notice': meta.get('notice') or NO_SANDBOX,
              'sandbox_reason': meta.get('sandbox_reason'), 'hosted': True,
-             'reopenable': isinstance(meta.get('acp_session'), str) and bool(meta.get('acp_session')),
+             'reopenable': reopenable(meta),
              'queue': [], 'prompts': []}
     return {'session': shown, 'entries': entries, 'version': max((e.get('n') or 0 for e in entries), default=0) or 1}
 
@@ -918,4 +981,43 @@ def sweep() -> list[str]:
         Record.reopened(folder() / f"{meta['id']}.jsonl").notice(meta['detail'])
         _write(path, meta)
         ended.append(meta['id'])
+    tidy()
     return ended
+
+
+def tidy(now: float | None = None) -> None:
+    """Look after the own folders of ended sessions (ADR 0477): put away what
+    a server that ended early left open, and remove what was kept for
+    ``inside.KEPT_DAYS``. A distribution that is not running is left for later."""
+    now = now if now is not None else time.time()
+    running_distros = None
+    for path in list(folder().glob('*.json')):
+        meta = _read(path)
+        if meta is None or not meta.get('ended_at') or meta.get('own_folder') not in ('open', 'kept'):
+            continue
+        if meta['own_folder'] == 'kept' and now - meta['ended_at'] < inside.KEPT_DAYS * 86400:
+            continue
+        distro = meta.get('distro')
+        if distro:
+            if running_distros is None:
+                from ..wsl_paths import running_distributions
+                running_distros = set(running_distributions() or [])
+            if distro not in running_distros:
+                continue
+        with _lock:
+            current = _sessions.get(meta['id'])
+            if current is not None and current.state != 'ended':   # reopened meanwhile
+                continue
+        try:
+            client = clients.get(meta.get('client'))
+            if meta['own_folder'] == 'kept':
+                if not client.forget(distro, meta['id']):
+                    continue
+                meta['own_folder'] = 'gone'
+            else:
+                meta['own_folder'] = client.put_away(meta, meta['id'], meta.get('acp_session'))
+            _write(path, meta)
+            if current is not None:
+                current.own_folder = meta['own_folder']
+        except Exception as error:  # noqa: BLE001 - the next pass tries again
+            print(f"[imprint] the folder of hosted session {meta['id']} was not put away: {error}", file=sys.stderr, flush=True)
