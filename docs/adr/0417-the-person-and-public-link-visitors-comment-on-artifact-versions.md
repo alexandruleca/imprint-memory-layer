@@ -3,10 +3,12 @@ title: ADR 0417 — The person and Public link visitors comment on Artifact Vers
 description: A Comment is pinned to a spot in a Version, or to the whole Artifact, by the person on the dashboard or by a visitor through a Public link; Comments are synced Artifact events that agents read as data and mark addressed, and only the person resolves, reopens or deletes them.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-13
 - Scope: the live pins every visitor sees during a Presentation are [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md)'s, built and validated with it
 - Amends: [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) — the bundle's header also names the shared Version's id as `version`
+- Amended by:
+  - [ADR 0448](0448-a-deck-is-html-slides-shown-one-at-a-time.md) — a Comment pinned on a deck slide names that slide
 - Related: [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md) (Artifacts are events), [ADR 0408](0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md) (Artifact sync), [ADR 0410](0410-agents-publish-artifacts-through-two-core-mcp-tools.md) (the MCP tools), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (Public links), [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) (Presentations)
 
 ## Context

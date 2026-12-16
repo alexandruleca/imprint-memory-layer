@@ -125,7 +125,9 @@ class Job:
         """Where the Artifact origin serves it, through the viewer page when
         it is not a page; None while the origin does not serve. A Demo's
         player shows its first frame without its controls (``still``)."""
-        found = origin.version_url(self.workspace, self.artifact, self.version, self.entry, view=self.kind != 'page')
+        from . import deck as D
+        found = origin.version_url(self.workspace, self.artifact, self.version, self.entry,
+                                   view=not D.shows_itself(self.kind))
         return found + '&still' if found and self.kind == 'demo' else found
 
 

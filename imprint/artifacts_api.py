@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from . import artifacts, config
-from .artifacts import comments as C, demos, files as F, links as L, origin, search, thumbnails
+from .artifacts import comments as C, deck as D, demos, files as F, links as L, origin, search, thumbnails
 from .artifacts.store import get_file
 from .tasks import USER
 
@@ -92,8 +92,9 @@ def _version(state: dict, version: dict, workspace: str, names: dict[str, str]) 
         'size': sum(f['size'] for f in version['files']), 'concurrent': twins > 1,
         'presents': _presents(version, workspace),
         'link': artifacts.link(state, version, workspace),
-        'view': None if version['pruned'] else origin.version_url(workspace, state['id'], version['id'],
-                                                                  version['entry'], view=version['kind'] != 'page'),
+        'view': None if version['pruned'] else origin.version_url(
+            workspace, state['id'], version['id'], version['entry'],
+            view=not D.shows_itself(version['kind'])),
     }
 
 

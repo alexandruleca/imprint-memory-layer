@@ -1934,7 +1934,7 @@ export function getDashboard({ fresh = false }: { fresh?: boolean } = {}) {
 // ── Artifacts (ADRs 0406, 0407) ────────────────────────────────
 
 /** A Demo (ADR 0419) is saved from a Presentation by the person; agents never publish one. */
-export type ArtifactKind = "page" | "document" | "diagram" | "svg" | "image" | "code" | "demo";
+export type ArtifactKind = "page" | "document" | "diagram" | "svg" | "image" | "code" | "demo" | "deck";
 /** Who made an Artifact or a Version: an agent (its name and client) or the person. */
 export type ArtifactAuthor = {
   kind: "agent" | "user" | "system"; device?: string; device_name?: string;

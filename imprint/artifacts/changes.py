@@ -139,6 +139,11 @@ def _build(base_files: list[dict] | None, incoming: dict[str, bytes | None], ent
         except ValueError:
             kind = ''
     found_kind = F.check_kind(kind, chosen, entry_bytes)
+    if found_kind == 'deck':
+        from . import deck as D
+        notes_item = manifest.get(D.NOTES)
+        D.check_version(entry_bytes, incoming, notes_sha=(notes_item or {}).get('sha256'),
+                        load=(lambda sha: _stored(workspace, sha)))
     fields = {'entry': chosen, 'kind': found_kind,
               'files': [manifest[path] for path in sorted(manifest)]}
     return fields, added

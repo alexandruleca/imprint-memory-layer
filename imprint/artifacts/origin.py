@@ -35,6 +35,11 @@ must be of the player's own origin, so the player's page alone is sandboxed
 with ``allow-same-origin`` (``DEMO_SANDBOX``): it runs at this origin, and
 its policy still keeps every load and fetch to its own Version's folder. The
 presented Version's files are the Demo Version's own, under ``presented/``.
+
+A deck (ADR 0448) is HTML shown as itself: the origin adds ``deck.js`` before
+``</body>`` on a navigation to its entry, which shows one 16:9 slide at a
+time. Speaker notes (``notes.json``) are not served under a Presentation's
+``.present-*`` folder, so they never enter the recorded stream.
 """
 
 from __future__ import annotations
@@ -52,7 +57,7 @@ from urllib.parse import parse_qs, unquote
 
 from .. import config
 from ..http_security import local_host, loopback_address
-from . import demos, files as F, render
+from . import deck as D, demos, files as F, render
 from .state import version_of
 from .store import ARTIFACT_ID, VERSION_ID, get_file, reading, state_of, uid_of
 
@@ -174,6 +179,10 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None,
     item = next((f for f in found['files'] if f['path'] == file_path), None)
     if item is None:
         return _refusal(404, 'Not found')
+    # Speaker notes stay on the person's devices: a Presentation must not
+    # fetch them into the recorded stream (ADR 0448).
+    if presented and D.is_notes(file_path):
+        return _refusal(404, 'Not found')
     try:
         data = get_file(workspace, item['sha256'])
     except LookupError:
@@ -195,6 +204,12 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None,
     if opened and presented:
         # Every page the person opens while presenting: Annotations take their spots from the pin tool.
         data = with_present_tool(with_pin_tool(data, found['kind'] if entry else 'page'))
+        if entry and found['kind'] == D.KIND:
+            data = with_deck_script(data)
+    elif opened and entry and found['kind'] == D.KIND:
+        data = with_deck_script(data)
+        if 'pin' in asked:
+            data = with_pin_tool(data, found['kind'])
     elif opened and entry and 'pin' in asked:
         data = with_pin_tool(data, found['kind'])
     if media.startswith('text/') or media in ('application/javascript', 'application/json', 'image/svg+xml'):
@@ -213,7 +228,14 @@ def pin_script() -> bytes:
     return _pin['script']
 
 
-_pin: dict = {'script': None, 'present': None}
+def deck_script() -> bytes:
+    """The deck runtime (``deck.js``), read once."""
+    if _pin['deck'] is None:
+        _pin['deck'] = (Path(__file__).with_name('deck.js')).read_bytes()
+    return _pin['deck']
+
+
+_pin: dict = {'script': None, 'present': None, 'deck': None}
 
 # rrweb's recorder, pinned (ADR 0418): @rrweb/record 2.4.0's
 # dist/record.umd.min.cjs, unchanged, from the npm tarball whose integrity is
@@ -256,6 +278,11 @@ def with_pin_tool(page: bytes, kind: str) -> bytes:
     ``'unsafe-inline'`` already lets run."""
     return _before_body(page, f'<script data-kind="{kind if kind in F.KINDS else "page"}">'.encode('ascii')
                         + pin_script() + b'</script>')
+
+
+def with_deck_script(page: bytes) -> bytes:
+    """A deck's entry with the slide runtime as an inline script (ADR 0448)."""
+    return _before_body(page, b'<script data-imprint-deck>' + deck_script() + b'</script>')
 
 
 def with_present_tool(page: bytes) -> bytes:

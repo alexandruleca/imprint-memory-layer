@@ -8,6 +8,7 @@ description: An Artifact is a log of immutable events in its Workspace's store, 
 - Scope: the store, Versions and the agents' changes through MCP; the person's actions in the dashboard and CLI and the `artifact/<id>` search source arrive with their Tasks of Feature T-grphc
 - Amended by:
   - [ADR 0408](0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md) — an Artifact whose id another device also drew takes one derived from its identity, by a `reidentified` event
+  - [ADR 0448](0448-a-deck-is-html-slides-shown-one-at-a-time.md) — Kind `deck` is available: HTML slides with speaker notes that stay on the person's devices
 - Related: [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md), [ADR 0168](0168-skills-and-personas-are-kept-once-and-synced-to-paired-devices.md), [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md), [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)
 
 ## Context
@@ -22,7 +23,7 @@ Two agents on two devices can change the same work while the devices cannot reac
 
 An **Artifact** belongs to one Workspace and may belong to a Project.
 Its id is `A-` and five characters of Crockford's base32, drawn like a Task's.
-Its **Kind** is one of page (HTML, one or more files), document (Markdown), diagram (Mermaid), svg, image or code; canvas and deck are reserved for design mockups and slides.
+Its **Kind** is one of page (HTML, one or more files), document (Markdown), diagram (Mermaid), svg, image, code or deck (HTML slides shown one at a time, [ADR 0448](0448-a-deck-is-html-slides-shown-one-at-a-time.md)); canvas is reserved for design mockups.
 Every Artifact has a title and a description of two to four sentences.
 
 Each Workspace keeps its Artifacts in `data/artifacts[_<ws>].sqlite3` as a log of immutable events stamped with the Board's hybrid logical clock: created, published, renamed, described, moved to a Project, tagged, pinned, kept, thumbnail and deleted.

@@ -34,10 +34,12 @@ Each Artifact has one **Kind**, which says how it is shown:
 | `image` | PNG, JPEG, GIF, WebP or AVIF | As an image |
 | `code` | Source code in any language | Highlighted by Istaryo |
 | `demo` | A saved Presentation: `demo.json` and the recorded events | Replayed by Istaryo's player, with a timeline and Chapters ([Demos](#demos)) |
+| `deck` | HTML whose slides are top-level `<section>` elements, each with its own `id`; optional `notes.json` for speaker notes | One 16:9 slide at a time, with keyboard and touch; Istaryo adds the deck script ([Decks](#decks)) |
 
 The Kind follows from the entry file's name unless the agent names one.
+A deck must be published with `kind="deck"`: an HTML entry alone is still a page.
 Only you make a `demo`, by saving a Presentation; agents never publish one.
-`canvas` and `deck` are reserved for design canvases and slide decks.
+`canvas` is reserved for design canvases.
 Every Artifact has a title and a description of two to four sentences, and may belong to a Project, carry tags and be pinned.
 
 ## Versions
@@ -341,6 +343,20 @@ Every command takes `--workspace` and `--json`; `delete` is refused inside a Dis
 | `artifacts.thumbnail_browser` | `auto` | Browser that renders thumbnails: `auto` (Chrome or Edge), `off` (the desktop app while it runs), or a Chromium browser's path |
 | `artifacts.sync` | `true` | Exchange Artifacts with paired devices that offer them |
 
+## Decks
+
+A **deck** is HTML an agent publishes with `kind="deck"`.
+Each slide is a `<section>` that is a direct child of `<body>`, with its own `id` (a letter, then letters, digits, `_` or `-`).
+Istaryo refuses a deck with no slides, or with missing or duplicate ids, and says what to change.
+Optional speaker notes live in `notes.json` beside the entry: an object from slide id to text.
+That file stays on your devices: a Public link's bundle, a Presentation's stream and a Demo leave it out ([ADR 0448](adr/0448-a-deck-is-html-slides-shown-one-at-a-time.md)).
+
+When you open a deck, the Artifact origin adds Istaryo's deck script, which shows one 16:9 slide scaled to the frame.
+Arrow keys, Space, Home and End move between slides; a swipe works at phone width.
+The thumbnail is the first slide.
+A Comment pinned on a slide names that slide, and opening the Comment shows it.
+
 ## Not yet
 
-Design canvases and slide decks are planned, not built.
+Design canvases are planned, not built.
+Dashboard controls around a deck (slide list, notes beside the slide, full screen chrome) come with a later Task of the same Feature.

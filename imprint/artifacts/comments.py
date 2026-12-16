@@ -371,14 +371,30 @@ def placed(state: dict, shown: dict, load: Callable[[dict], anchors.Surface]) ->
 
 def hint(workspace: str, state: dict, comment: dict) -> str:
     """What the element a Comment is pinned to holds on its own Version,
-    for agents to tell which one it is; empty when unknown."""
+    for agents to tell which one it is; empty when unknown. On a deck, the
+    slide the pin sits on is named first (ADR 0448)."""
     pin = comment.get('pin')
     if not pin or pin['type'] != 'element':
         return ''
     version = next((v for v in state['versions'] if v['id'] == comment['version']), None)
     if version is None or version['pruned']:
         return ''
-    return surface_of(workspace, version, state['title']).elements.get(pin['path'].lower(), '')
+    text = surface_of(workspace, version, state['title']).elements.get(pin['path'].lower(), '')
+    if version.get('kind') != 'deck':
+        return text
+    from . import deck as D
+    from .store import get_file
+    item = next((f for f in version['files'] if f['path'] == version['entry']), None)
+    if item is None:
+        return text
+    try:
+        html = get_file(workspace, item['sha256']).decode('utf-8')
+    except (LookupError, UnicodeDecodeError):
+        return text
+    label = D.slide_label(D.slide_of(pin, html))
+    if not label:
+        return text
+    return f'{label}: {text}' if text else label
 
 
 __all__ = ['COMMENT_ID', 'TEXT_CHARS', 'EVENTS', 'comment_ref', 'add', 'resolve', 'reopen', 'delete', 'addressed',

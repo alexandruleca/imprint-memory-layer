@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import {
-  FileCode, FileText, Globe, Image as ImageIcon, LayoutTemplate, MessageSquareText, MonitorPlay, Pin, Shapes, Workflow, type LucideIcon,
+  FileCode, FileText, Globe, Image as ImageIcon, LayoutTemplate, MessageSquareText, MonitorPlay, Pin, Presentation, Shapes, Workflow, type LucideIcon,
 } from "lucide-react";
 import { Timestamp } from "@/components/timestamp";
 import { artifactThumbnailUrl, type ArtifactAuthor, type ArtifactCard as Card, type ArtifactKind } from "@/lib/api";
@@ -17,6 +17,7 @@ export const KINDS: Record<ArtifactKind, { label: string; icon: LucideIcon }> = 
   image: { label: "Image", icon: ImageIcon },
   code: { label: "Code", icon: FileCode },
   demo: { label: "Demo", icon: MonitorPlay },
+  deck: { label: "Deck", icon: Presentation },
 };
 
 export const kindOf = (kind: string) => KINDS[kind as ArtifactKind] ?? { label: kind, icon: Shapes };

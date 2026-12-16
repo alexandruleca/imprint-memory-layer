@@ -24,10 +24,10 @@ MAX_VERSION = 50 * 1024 * 1024
 MAX_FILES = 200
 MAX_PATH = 240
 
-# The Kinds a Version can be today, and the ones reserved for design
-# mockups and slides (ADR 0406).
-KINDS = ('page', 'document', 'diagram', 'svg', 'image', 'code')
-RESERVED_KINDS = ('canvas', 'deck')
+# The Kinds a Version can be today, and the ones reserved for later (ADR 0406,
+# amended by ADR 0448 for deck).
+KINDS = ('page', 'document', 'diagram', 'svg', 'image', 'code', 'deck')
+RESERVED_KINDS = ('canvas',)
 # A Demo, a saved Presentation (ADR 0419): Imprint makes its Versions when the
 # person saves one, so agents never publish it. Every Kind an Artifact shows as.
 DEMO = 'demo'
@@ -115,7 +115,7 @@ def check_kind(kind: str, entry: str, data: bytes) -> str:
     the entry cannot be shown as that Kind."""
     given = (kind or '').strip().lower()
     if given in RESERVED_KINDS:
-        raise ValueError(f'{given} is not available yet: it comes with design mockups and decks')
+        raise ValueError(f'{given} is not available yet: it comes with design mockups')
     if given == DEMO:
         raise ValueError('A Demo is saved from a Presentation on the dashboard; it cannot be published')
     if given and given not in KINDS:
@@ -127,6 +127,11 @@ def check_kind(kind: str, entry: str, data: bytes) -> str:
             raise ValueError(f'{entry} is not an image Istaryo can show (png, jpg, gif, webp, avif)')
     elif as_text(data) is None:
         raise ValueError(f'{entry} is not UTF-8 text, so it cannot be the entry of a {found}')
+    if found == 'deck':
+        from . import deck as D
+        if suffix not in ('.html', '.htm'):
+            raise ValueError(f'{entry} is not HTML, so it cannot be the entry of a deck')
+        D.check_entry(data)
     return found
 
 

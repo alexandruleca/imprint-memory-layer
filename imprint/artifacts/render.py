@@ -185,9 +185,10 @@ def demo(title: str) -> str:
 
 
 def view(kind: str, entry: str, data: bytes, title: str) -> str | None:
-    """The viewer page of a Version's entry, or None for a page, which shows
-    itself."""
-    if kind == 'page':
+    """The viewer page of a Version's entry, or None for a page or deck, which
+    shows itself."""
+    from . import deck as D
+    if D.shows_itself(kind):
         return None
     if kind == 'demo':
         return demo(title)
