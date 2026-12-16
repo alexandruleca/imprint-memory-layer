@@ -1,4 +1,4 @@
-# Istaryo's own sandbox for a client that has none, or one that leaves ways out (ADR 0445).
+# Istaryo's own sandbox for a client that has none, or one that leaves ways out (ADR 0448).
 # imprint/sandbox.py passes this text to `sh -c`, where the client runs: natively on Linux, or inside a WSL
 # distribution. Its comments are taken out first.
 #

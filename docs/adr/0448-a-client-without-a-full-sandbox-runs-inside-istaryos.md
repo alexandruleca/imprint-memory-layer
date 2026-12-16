@@ -1,5 +1,5 @@
 ---
-title: ADR 0445 — A client without a full sandbox runs inside Istaryo's
+title: ADR 0448 — A client without a full sandbox runs inside Istaryo's
 description: On Linux and in WSL, Istaryo can confine a client's whole process with bubblewrap, check before each run that nothing leads out, and pass its own tools in over two named pipes.
 ---
 

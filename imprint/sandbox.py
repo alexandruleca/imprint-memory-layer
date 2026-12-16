@@ -1,4 +1,4 @@
-"""Istaryo's own sandbox for a client that has none, or whose own leaves ways out (ADR 0445).
+"""Istaryo's own sandbox for a client that has none, or whose own leaves ways out (ADR 0448).
 
 A confined client reads the system and writes only in its worktree, its temp
 folder and what a commit writes in the repository's git folder. Keys,
