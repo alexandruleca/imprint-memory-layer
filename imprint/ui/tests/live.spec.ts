@@ -712,7 +712,7 @@ test("a card shows the person's last messages and how far each got (ADR 0245)", 
   await expect(sent.getByRole('listitem')).toHaveCount(2);
   await expect(sent.getByRole('listitem').first()).toContainText('Told after its next tool call');
   await expect(sent.getByRole('listitem').first()).toContainText('also on T-aaaa1');
-  await expect(sent.getByRole('listitem').last()).toContainText('Waiting for its next Istaryo call');
+  await expect(sent.getByRole('listitem').last()).toContainText('Waiting for its next tool call');
 });
 
 test('an agent that needs your answer comes first and says what it asks (ADR 0246)', async ({ page }) => {

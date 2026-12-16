@@ -48,8 +48,8 @@ export function messageState(message: AgentMessage): string {
       : message.via === "tool" ? "Told after its next tool call"
       : message.via === "prompt" ? "Told with its next prompt" : "Told on its next Istaryo reply";
   }
-  if (message.state === "held") return "Held by Claude Code: approve it in the session. Also waiting for its next Istaryo call";
-  if (message.state === "refused") return "Refused by Claude Code's inbox. Waiting for its next Istaryo call";
-  if (message.state === "failed") return "Its inbox could not be reached. Waiting for its next Istaryo call";
-  return "Waiting for its next Istaryo call";
+  if (message.state === "held") return "Held by Claude Code: approve it in the session. Also waiting for its next tool call";
+  if (message.state === "refused") return "Refused by Claude Code's inbox. Waiting for its next tool call";
+  if (message.state === "failed") return "Its inbox could not be reached. Waiting for its next tool call";
+  return "Waiting for its next tool call";
 }

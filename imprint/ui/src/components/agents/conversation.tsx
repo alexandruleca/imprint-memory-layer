@@ -379,7 +379,7 @@ function Composer({ agent, name, fingerprint, refusal, onSent }: {
       <div className="flex items-center gap-2">
         <p className="text-[11px] text-muted-foreground">
           {refusal ?? (agent.hosted ? "It receives the message after its current turn. Ctrl+Enter sends."
-            : "It hears it on its next Istaryo call. Ctrl+Enter sends.")}
+            : "It hears it after its next tool call. Ctrl+Enter sends.")}
         </p>
         <Button type="submit" size="sm" className="ml-auto" disabled={!!refusal || busy || !text.trim()}>
           <Send aria-hidden /> Send
