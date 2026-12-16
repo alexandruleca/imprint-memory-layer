@@ -169,7 +169,7 @@ function Notes({ workspace }: { workspace: string }) {
       </div>
       <div className={cn("min-w-0 flex-1 lg:flex", onNote ? "flex" : "hidden")}>
         {draft ? (
-          <NoteEditor key={draft.key} draft={draft} model={!!current?.model} firstUse={firstUse} now={now}
+          <NoteEditor key={draft.key} draft={draft} model={!!current?.model} firstUse={firstUse} now={now} backToTrash={view === "trash"}
             onBack={() => { setOnNote(false); focusOn(OPEN_ROW, "#notes-all", "#notes-trash"); }}
             onTrash={() => void trash(draft)} onRestored={() => { setView("active"); void refresh(); }} onRemoved={() => void next(draft)} />
         ) : current && <p className="m-auto p-6 text-sm text-muted-foreground">{view === "trash" ? "Choose a note to read or restore it." : "Choose a note, or start a new one."}</p>}

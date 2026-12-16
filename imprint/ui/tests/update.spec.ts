@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
+import { NotesApi } from './notes-fixtures';
 import { slack } from './slack';
+import { base } from './ui-fixtures';
 
 const REPORT = {
   current: 'v0.13.1', latest: 'v0.14.0', name: 'v0.14.0', url: 'https://example.invalid/releases/v0.14.0',
@@ -71,6 +73,41 @@ test('an update waits through the installer handover and reloads into the new ve
   await expect(page.getByRole('button', { name: 'Workspace: default' })).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Update Istaryo' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Update to/ })).toHaveCount(0);
+});
+
+test('declining to leave unsaved words stops the update from asking again', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const state = await mockApi(page, REPORT);
+  const notes = new NotesApi();
+  notes.fail = { method: 'PATCH', path: /tour/, with: 400, error: 'Too long' };
+  await page.route('**/api/notes**', route => notes.answer(route));
+  await page.goto('/notes/');
+  const text = page.getByRole('textbox', { name: 'Note', exact: true });
+  await text.fill('Still writing.');
+  await expect(page.getByText('Not saved. Too long')).toBeVisible();
+  const questions: string[] = [];
+  page.on('dialog', async dialog => {
+    questions.push(dialog.type());
+    await dialog.dismiss();
+  });
+  await page.getByRole('button', { name: 'Update to v0.14.0' }).click();
+  await page.getByRole('button', { name: 'Update now' }).click();
+  await expect.poll(() => state.posts).toBe(1);
+  state.version = REPORT.latest;
+  await expect.poll(() => questions.length).toBe(1);
+  await page.waitForTimeout(4500); // Two more version checks.
+  expect(questions).toEqual(['beforeunload']);
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(text).toHaveValue('Still writing.');
+  notes.fail = null;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByTestId('note-saved')).toBeVisible();
+  await page.getByRole('button', { name: 'Reload to v0.14.0' }).click();
+  const reloaded = page.waitForEvent('load');
+  await page.getByRole('button', { name: 'Reload dashboard' }).click();
+  await reloaded;
+  expect(questions).toEqual(['beforeunload']);
+  expect(state.posts).toBe(1);
 });
 
 test('a failed updater shows its log and can be retried', async ({ page }) => {

@@ -235,9 +235,9 @@ A refusal is `{error, code?}`:
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/notes` | Notes, last edited first: `?view=active` (the default) or `trash`, `query`, `project`, `limit` and `offset`. Also returns `model`, whether the local model is installed, and `trash_days`. |
-| POST | `/api/notes` | Write one: `{title?, body?, project?}`. Without a title the local model writes one; without a project it starts in `notes`. |
+| POST | `/api/notes` | Create a Note with `{id?, title?, body?, project?}`, filed in `notes` by default and titled by the local model if no title was given. |
 | GET | `/api/notes/{id}` | One Note, with its `revision`, where it is filed, and any suggested or automatic move. |
-| PATCH | `/api/notes/{id}` | Save `{revision, title?, body?, done?, keep?}`, where `done: true` says the person has left the Note and `keep: true` keeps the text it replaces as a version, because it was written in another window; or, on its own, `{project}` to pick its project. |
+| PATCH | `/api/notes/{id}` | Save `{revision, title?, body?, done?, keep?}` or send `{project}` alone to pick a project. |
 | DELETE | `/api/notes/{id}` | Move it to the Trash; `?forever=true` deletes one that is there. |
 | POST | `/api/notes/{id}/restore` | Take it out of the Trash. |
 | POST | `/api/notes/{id}/move` | `{accept, project?}`: take or decline the suggested project, or undo a move made by itself. `project` is the one that was shown; 409 when it is another by now. |
@@ -245,6 +245,16 @@ A refusal is `{error, code?}`:
 | POST | `/api/notes/{id}/tidy/stop` | Stop cleaning it up: `{stopping}`, false when it was not running. The request that cleans up then answers `stopped`, and the Note is as it was. |
 | GET | `/api/notes/{id}/versions` | Its earlier versions. |
 | POST | `/api/notes/{id}/versions/{n}/restore` | Bring one back (`{revision}`); the text it replaces is kept. |
+
+For the first save the dashboard supplies a random `id` of 32 lowercase hexadecimal digits.
+A retry with that id returns the existing Note, leaving later edits and project choices intact.
+While a marker for a permanent deletion remains, that id returns 404.
+If the caller omits `id`, each request creates a new Note.
+
+On later saves `keep: true` keeps the replaced words as a version.
+The dashboard sends `done: true` when the person leaves the Note.
+If that final save names an older revision, the server keeps differing words as an `elsewhere` version and still returns 409.
+Fields omitted from the save come from the current Note.
 
 ### The Board
 
