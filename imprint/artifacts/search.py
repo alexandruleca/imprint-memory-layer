@@ -38,7 +38,7 @@ import time
 from contextlib import contextmanager
 from pathlib import PurePosixPath
 
-from . import demos, files as F
+from . import canvas, demos, files as F
 from .state import version_of
 from .store import artifact_ref, get_file, has_file, reading, states, workspace_name, writing
 from .view import get, link, listing
@@ -93,6 +93,8 @@ def _key(state: dict) -> str:
     new latest Version, title, description or Project, and with its id, which
     sync gives anew to one of two Artifacts that drew the same id."""
     parts = [FORMAT, state.get('latest'), state['title'], state['description'], project_of(state), state['id']]
+    if state.get('kind') == canvas.KIND:
+        parts.append('board.json')  # older devices only indexed markup
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode('utf-8')).hexdigest()[:24]
 
 
@@ -132,7 +134,28 @@ def _indexed_files(version: dict) -> list[dict]:
     if version['kind'] == demos.KIND:
         return demos.own_files(version)
     ordered = sorted(version['files'], key=lambda item: (item['path'] != version['entry'], item['path']))
+    if version['kind'] == canvas.KIND:
+        return [item for item in ordered if item['path'] == canvas.ENTRY or PurePosixPath(item['path']).suffix.lower() in ('.html', '.htm')]
     return [item for item in ordered if _contributes(item['path'], version['kind'])]
+
+
+def _canvas_text(version: dict, workspace: str) -> str:
+    """Reserve room for every screen, even when the first is a long page."""
+    from ..redaction import redact_all
+
+    board = canvas.read(version, workspace)
+    files = {f['path']: f for f in version['files']}
+    parts = [f"{n['page']} · {n['text']}" for n in board.get('notes', [])]
+    for screen in board['screens']:
+        path = screen['file']
+        text = readable(path, get_file(workspace, files[path]['sha256']), canvas.KIND)
+        parts.append(f"{screen['page']} · {screen['title']}\n{text}")
+    room = TEXT_CHARS
+    # Short entries give unused space back to long ones. Keep board order in the result.
+    for i, index in enumerate(sorted(range(len(parts)), key=lambda j: len(parts[j]))):
+        parts[index] = parts[index][:room // (len(parts) - i)]
+        room -= len(parts[index])
+    return '\n\n'.join(redact_all(parts))
 
 
 def text(state: dict, workspace: str | None = None) -> str:
@@ -143,6 +166,9 @@ def text(state: dict, workspace: str | None = None) -> str:
     lines = [f'# {state["title"]}', '', f'Artifact {state["id"]} · {version["kind"]}', '', state['description']]
     if version.get('note'):
         lines += ['', f'Latest change: {version["note"]}']
+    if version['kind'] == canvas.KIND:
+        lines += ['', _canvas_text(version, ws)]
+        return '\n'.join(lines) + '\n'
     chosen = _indexed_files(version)
     if version['kind'] == demos.KIND:
         lines += ['', demos.search_text(ws, version)[:TEXT_CHARS]]

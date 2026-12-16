@@ -1,0 +1,117 @@
+"""The canvas entry is data. Each screen is a separate HTML file in the same Version."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import PurePosixPath
+
+KIND = 'canvas'
+ENTRY = 'board.json'
+_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+_PLACED = {'id', 'page', 'x', 'y'}
+_SCREEN = _PLACED | {'title', 'file', 'width', 'height'}
+
+
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f'{ENTRY} repeats {key!r}. Keep that field once per object.')
+        result[key] = value
+    return result
+
+
+def _fields(item, where: str, required: set, optional=()) -> None:
+    if not isinstance(item, dict):
+        raise ValueError(f'{where} must be a JSON object.')
+    extra = item.keys() - required - set(optional)
+    if extra:
+        raise ValueError(f'{where} has an unknown field. Remove {min(extra)!r}.')
+    missing = required - item.keys()
+    if missing:
+        raise ValueError(f'{where} needs {min(missing)!r}. Add that field.')
+
+
+def _text(value, where: str, limit: int = 240) -> str:
+    if (not isinstance(value, str) or not value.strip() or len(value) > limit or '\0' in value
+            or any(0xD800 <= ord(c) <= 0xDFFF for c in value)):
+        raise ValueError(f'{where} needs nonempty text of at most {limit} characters.')
+    return value
+
+
+def _array(value, where: str) -> list:
+    if not isinstance(value, list):
+        raise ValueError(f'{where} must be a JSON array.')
+    return value
+
+
+def _placed(item: dict, where: str, seen: set) -> str:
+    name = item['id']
+    if not isinstance(name, str) or not _ID.fullmatch(name):
+        raise ValueError(f'{where}.id needs 1–64 letters, digits, underscores or hyphens, starting with a letter or digit.')
+    if name in seen:
+        raise ValueError(f'{where} repeats id {name!r}. Give each screen and note a different id.')
+    seen.add(name)
+    _text(item['page'], f'{where}.page')
+    for axis in ('x', 'y'):
+        value = item[axis]
+        if type(value) not in (int, float) or not -10_000_000 <= value <= 10_000_000:
+            raise ValueError(f'{where}.{axis} must be a number between -10000000 and 10000000.')
+    return name
+
+
+def _target(value, where: str, screens: set) -> None:
+    if not isinstance(value, str) or value not in screens:
+        raise ValueError(f'{where} names an unknown screen {value!r}. Use an id from {ENTRY} screens.')
+
+
+def parse(data: bytes, paths) -> dict:
+    """Check all references against the complete resulting manifest, including carried files."""
+    try:
+        board = json.loads(data.decode('utf-8'), object_pairs_hook=_unique)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError(f'Use one UTF-8 JSON object in {ENTRY}. {error}') from error
+    _fields(board, ENTRY, {'screens'}, {'start', 'notes'})
+    screens = _array(board['screens'], f'{ENTRY}.screens')
+    if not screens:
+        raise ValueError(f'{ENTRY} needs at least one screen. Add it to screens.')
+    seen, files = set(), set()
+    for i, screen in enumerate(screens):
+        where = f'{ENTRY}.screens[{i}]'
+        _fields(screen, where, _SCREEN, {'links'})
+        name = _placed(screen, where, seen)
+        _text(screen['title'], f'{where}.title')
+        for field in ('width', 'height'):
+            if type(screen[field]) is not int or not 1 <= screen[field] <= 32768:
+                raise ValueError(f'{where}.{field} must be an integer from 1 to 32768 pixels.')
+        path = _text(screen['file'], f'{where}.file')
+        if path not in paths or PurePosixPath(path).suffix.lower() not in ('.html', '.htm'):
+            raise ValueError(f'{where} ({name}) needs {path!r}. Add that HTML file or change its file field.')
+        if path in files:
+            raise ValueError(f'{where} repeats {path!r}. Give each screen its own HTML file.')
+        files.add(path)
+    if 'start' in board:
+        _target(board['start'], f'{ENTRY}.start', seen)
+    for i, screen in enumerate(screens):
+        where = f'{ENTRY}.screens[{i}].links'
+        for j, link in enumerate(_array(screen.get('links', []), where)):
+            key = f'{where}[{j}]'
+            _fields(link, key, {'selector', 'to'})
+            _text(link['selector'], f'{key}.selector', 1024)
+            _target(link['to'], f'{key}.to', seen)
+    for i, note in enumerate(_array(board.get('notes', []), f'{ENTRY}.notes')):
+        where = f'{ENTRY}.notes[{i}]'
+        _fields(note, where, _PLACED | {'text'})
+        _placed(note, where, seen)
+        _text(note['text'], f'{where}.text', 20_000)
+    return board
+
+
+def read(version: dict, workspace: str) -> dict:
+    """Validate a synced board as carefully as a local one before using its data."""
+    from .store import get_file
+
+    files = {f['path']: f for f in version['files']}
+    if version['entry'] != ENTRY or ENTRY not in files:
+        raise ValueError(f'A canvas needs {ENTRY} as its entry.')
+    return parse(get_file(workspace, files[ENTRY]['sha256']), files)

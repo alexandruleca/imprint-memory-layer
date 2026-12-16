@@ -120,7 +120,7 @@ class DeckTests(ArtifactsTestCase):
             make_deck(files={'slides.md': '# One'})
         with self.assertRaisesRegex(ValueError, 'no slide of this deck'):
             make_deck(files={'index.html': SLIDES, 'notes.json': '{"outro": "x"}'})
-        with self.assertRaisesRegex(ValueError, 'not available yet'):
+        with self.assertRaisesRegex(ValueError, 'board.json'):
             self.make(kind='canvas')
 
     def test_a_change_never_turns_a_deck_into_a_page_by_itself(self):

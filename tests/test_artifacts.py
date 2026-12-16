@@ -109,7 +109,7 @@ class CreateAndPublishTests(ArtifactsTestCase):
         self.assertEqual(self.make(files={'main.py': 'print(1)'})['kind'], 'code')
         with self.assertRaisesRegex(ValueError, 'Name the entry file'):
             self.make(files={'a.css': 'x', 'b.css': 'y'})
-        with self.assertRaisesRegex(ValueError, 'not available yet'):
+        with self.assertRaisesRegex(ValueError, 'board.json'):
             self.make(kind='canvas')
         with self.assertRaisesRegex(ValueError, 'not an image'):
             self.make(files={'notes.md': '# Notes'}, kind='image')

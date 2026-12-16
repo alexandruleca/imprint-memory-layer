@@ -4,11 +4,12 @@ delete), ADR 0406."""
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 
 from ..tasks.actors import USER, _actor
-from . import comments as C, deck as Deck, files as F
+from . import canvas, comments as C, deck as Deck, files as F
 from .state import version_of
 from .store import append, artifact_ref, draw_id, draw_version_id, put_file, project, remove_unneeded, state_of, \
     reading, uid_of, workspace_name, writing
@@ -100,6 +101,13 @@ def _refuse_credentials(incoming: dict[str, bytes | None]) -> None:
         text = None if data is None else F.as_text(data)
         if text is not None:
             texts[path] = text
+            if path == canvas.ENTRY and '\\u' in text:
+                # Credentials in JSON strings may use Unicode escapes.
+                try:
+                    decoded = json.loads(text)
+                except (ValueError, RecursionError):
+                    continue  # the canvas parser reports malformed JSON at publication
+                texts[path] += '\n' + json.dumps(decoded, ensure_ascii=False)
     F.refuse_credentials(texts)
 
 
@@ -108,7 +116,7 @@ def _build(base: dict | None, incoming: dict[str, bytes | None], entry: str, kin
     """The new Version's fields (entry, kind, files, a deck's notes) and the
     bytes it adds, made from the Version ``base`` and checked against every
     limit. The Kind is the one given, else the base Version's while its entry
-    stays, else the entry's; a deck stays a deck until another Kind is named.
+    stays, else the entry's; a deck or canvas keeps its Kind until another is named.
     Nothing is stored yet; ``_refuse_credentials`` has already seen the
     incoming files."""
     base_entry = (base or {}).get('entry')
@@ -125,6 +133,8 @@ def _build(base: dict | None, incoming: dict[str, bytes | None], entry: str, kin
         added[path] = data
     F.check_limits({path: item['size'] for path, item in manifest.items()})
     chosen = F.clean_path(entry) if entry else ''
+    if not chosen and (kind or (base or {}).get('kind') or '').strip().lower() == canvas.KIND:
+        chosen = canvas.ENTRY
     if not chosen:
         if base_entry and base_entry in manifest:
             chosen = base_entry
@@ -137,8 +147,8 @@ def _build(base: dict | None, incoming: dict[str, bytes | None], entry: str, kin
     if chosen not in manifest:
         raise ValueError(f'The entry {chosen} is not among the Version\'s files')
     entry_bytes = added[chosen] if chosen in added else _stored(workspace, manifest[chosen]['sha256'])
-    if not kind and base and base['kind'] == Deck.KIND:
-        kind = Deck.KIND  # an edit that breaks its slides is refused, not published as a page
+    if not kind and base and base['kind'] in (Deck.KIND, canvas.KIND):
+        kind = base['kind']  # A broken board or deck must not silently become a page.
     elif not kind and base and chosen == base_entry:
         kind = base['kind']
         try:
@@ -160,6 +170,13 @@ def _build(base: dict | None, incoming: dict[str, bytes | None], entry: str, kin
         raise ValueError(f'Only a deck keeps speaker notes to the person: as a {found_kind}, {Deck.NOTES} would be an '
                          f'ordinary file, which a Public link shows. Remove it in the same publish, with '
                          f'files={{"{Deck.NOTES}": null}}, or keep kind="deck"')
+    if found_kind == canvas.KIND:
+        board = canvas.parse(entry_bytes, manifest)
+        for screen in board['screens']:
+            path = screen['file']
+            data = added[path] if path in added else _stored(workspace, manifest[path]['sha256'])
+            if F.as_text(data) is None:
+                raise ValueError(f"Screen {screen['id']} needs UTF-8 HTML in {path}.")
     fields = {'entry': chosen, 'kind': found_kind, 'files': [manifest[path] for path in sorted(manifest)]}
     if notes:
         fields['notes'] = {'sha256': notes['sha256'], 'size': notes['size']}
