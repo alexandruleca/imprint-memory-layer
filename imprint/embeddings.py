@@ -6,6 +6,10 @@ including the special tokens the model's tokenizer adds: Qwen3-Embedding
 reads its vector at the end-of-text token it appends, so a long input loses
 words from its end, never that token. Vectors are cut to ``model.dim``
 (Matryoshka) and L2-normalized.
+
+A process frees the model once it has embedded nothing for
+``model.idle_seconds`` and loads it again when it next embeds: an agent's MCP
+server lives for hours and embeds for seconds (ADR 0464).
 """
 
 from __future__ import annotations
@@ -13,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import sys
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 
@@ -25,6 +30,7 @@ _model = None
 _on_gpu = False
 _specials = 0  # Tokens the tokenizer adds around every input.
 _lock = threading.RLock()  # A llama.cpp context serves one call at a time.
+_last_used = 0.0  # time.monotonic() when the model last loaded or embedded.
 
 _PRETRIM_CHARS = max(2048, config.MAX_SEQ_LENGTH * 8)
 
@@ -81,40 +87,75 @@ def _model_file(download: bool) -> Path:
 
 
 def _load(download: bool = True):
-    """The embedding model, loaded once per process. Writers download a
-    missing GGUF; readers (``download=False``) raise ModelNotDownloaded."""
-    global _model, _on_gpu, _specials
+    """The embedding model, loaded when this process does not hold it.
+    Writers download a missing GGUF; readers (``download=False``) raise
+    ModelNotDownloaded."""
+    global _last_used
     with _lock:
-        if _model is not None:
-            return _model
+        if _model is None:
+            _load_model(download)
+            if config.MODEL_IDLE_SECONDS:
+                _free_later(_model, config.MODEL_IDLE_SECONDS)
+        _last_used = time.monotonic()
+        return _model
+
+
+def _free_later(model, seconds: float) -> None:
+    timer = threading.Timer(seconds, _free_if_idle, (model,))
+    timer.name = "embedding-model-idle"
+    timer.daemon = True  # It never keeps a finished command running.
+    timer.start()
+
+
+def _free_if_idle(model) -> None:
+    """Free ``model`` when nothing embedded for ``model.idle_seconds``, else
+    look again when that time is up. A call in progress holds the lock."""
+    global _model
+    with _lock:
+        if _model is not model:
+            return
+        left = _last_used + config.MODEL_IDLE_SECONDS - time.monotonic()
+        if left > 0:
+            _free_later(model, left)
+            return
+        _model = None
         if mlx_runtime.enabled():
-            _model = mlx_runtime.EmbeddingModel(download=download)
-            _on_gpu = _model.on_gpu
-            if config.DEVICE == "gpu" and not _on_gpu:
-                print("istaryo: MLX Metal is unavailable; embedding on the CPU", file=sys.stderr)
-            _record_accelerator("MLX GPU (Apple Silicon)" if _on_gpu else "MLX CPU")
-            return _model
-        path = _model_file(download)
-        from . import model_profiles as profiles
-        if (config.MODEL_NAME, config.MODEL_REVISION, config.MODEL_FILE) == (profiles.EMBEDDING_REPO, profiles.EMBEDDING_REVISION, profiles.EMBEDDING_FILE):
-            from .downloads import verify_once
-            verify_once(path, profiles.EMBEDDING_SHA256)
-        from . import llama_runtime
-        length = config.MAX_SEQ_LENGTH
-        # On the CPU a smaller micro-batch gives Qwen3 the same vectors with
-        # about 1 GB less peak memory for a long input; on a GPU it shifts them
-        # a little, so stored vectors keep the full one there (docs/evaluation/log.md).
-        model, on_gpu = llama_runtime.load(
-            str(path), 0 if config.DEVICE == "cpu" else -1, embedding=True, pooling_type=_pooling(),
-            n_ctx=length, n_batch=length, n_ubatch=length, cpu_options=_cpu_options(length),
-            n_threads=config.CPU_THREADS, n_threads_batch=config.CPU_THREADS)
-        if config.DEVICE == "gpu" and not on_gpu:
-            print("istaryo: model.device is gpu, but llama.cpp has no GPU here; embedding on the CPU", file=sys.stderr)
-        _specials = len(model.tokenize(b"a")) - len(model.tokenize(b"a", add_bos=False))
-        _on_gpu = on_gpu
-        _model = model
-        _record_accelerator(_llama_label(on_gpu))
-        return model
+            model.close()
+        else:
+            from . import llama_runtime
+            llama_runtime.free(model)
+
+
+def _load_model(download: bool) -> None:
+    """Load the model into this process. The caller holds ``_lock``."""
+    global _model, _on_gpu, _specials
+    if mlx_runtime.enabled():
+        _model = mlx_runtime.EmbeddingModel(download=download)
+        _on_gpu = _model.on_gpu
+        if config.DEVICE == "gpu" and not _on_gpu:
+            print("istaryo: MLX Metal is unavailable; embedding on the CPU", file=sys.stderr)
+        _record_accelerator("MLX GPU (Apple Silicon)" if _on_gpu else "MLX CPU")
+        return
+    path = _model_file(download)
+    from . import model_profiles as profiles
+    if (config.MODEL_NAME, config.MODEL_REVISION, config.MODEL_FILE) == (profiles.EMBEDDING_REPO, profiles.EMBEDDING_REVISION, profiles.EMBEDDING_FILE):
+        from .downloads import verify_once
+        verify_once(path, profiles.EMBEDDING_SHA256)
+    from . import llama_runtime
+    length = config.MAX_SEQ_LENGTH
+    # On the CPU a smaller micro-batch gives Qwen3 the same vectors with
+    # about 1 GB less peak memory for a long input; on a GPU it shifts them
+    # a little, so stored vectors keep the full one there (docs/evaluation/log.md).
+    model, on_gpu = llama_runtime.load(
+        str(path), 0 if config.DEVICE == "cpu" else -1, embedding=True, pooling_type=_pooling(),
+        n_ctx=length, n_batch=length, n_ubatch=length, cpu_options=_cpu_options(length),
+        n_threads=config.CPU_THREADS, n_threads_batch=config.CPU_THREADS)
+    if config.DEVICE == "gpu" and not on_gpu:
+        print("istaryo: model.device is gpu, but llama.cpp has no GPU here; embedding on the CPU", file=sys.stderr)
+    _specials = len(model.tokenize(b"a")) - len(model.tokenize(b"a", add_bos=False))
+    _on_gpu = on_gpu
+    _model = model
+    _record_accelerator(_llama_label(on_gpu))
 
 
 def _llama_label(on_gpu: bool) -> str:
@@ -161,6 +202,7 @@ def _fit(model, text: str) -> str:
 
 def _embed_raw(texts: list[str], *, download: bool = True) -> np.ndarray:
     """Embed texts into L2-normalized vectors (dimension per config.EMBEDDING_DIM)."""
+    global _last_used
     with _lock:
         model = _load(download)
         if mlx_runtime.enabled():
@@ -168,6 +210,7 @@ def _embed_raw(texts: list[str], *, download: bool = True) -> np.ndarray:
         else:
             raw = np.array(model.embed([_fit(model, text) for text in texts], normalize=False, truncate=False),
                            dtype=np.float32)
+        _last_used = time.monotonic()
     if raw.ndim != 2 or len(raw) != len(texts):
         raise ValueError(f"Invalid embedding output {raw.shape} for {len(texts)} inputs")
     if config.MODEL_FAMILY == "qwen3" and 32 <= config.EMBEDDING_DIM <= raw.shape[-1]:

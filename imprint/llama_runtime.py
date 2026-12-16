@@ -57,6 +57,7 @@ _log_callback = None  # Referenced for as long as llama.cpp may call it.
 # Loads redirect sys.stderr, which is process-wide: one at a time.
 _construct_lock = threading.Lock()
 _loaded = weakref.WeakSet()  # Models still alive, freed at exit.
+_free_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -216,10 +217,19 @@ def _offload_to(device: int):
         binding.llama_model_default_params = defaults
 
 
+def free(model) -> None:
+    """Close a model ``load`` returned, so its memory goes back now. Once:
+    exit can meet a thread that is freeing the same model."""
+    with _free_lock:
+        if model in _loaded:
+            _loaded.discard(model)
+            model.close()
+
+
 @atexit.register
 def _free_loaded() -> None:
     for model in list(_loaded):
-        model.close()
+        free(model)
 
 
 def _quiet_logs() -> None:

@@ -47,6 +47,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How many texts go into one embedding call. 0 means automatic: 8 on a GPU, which processes them together, and 1 on the CPU, so progress updates after every text. Larger batches can speed up GPU indexing but use more GPU memory. The vectors do not change, so no reindex is needed.",
         "example": "16: on a GPU with plenty of free memory, to index a large codebase faster.",
     },
+    "model.idle_seconds": {
+        "help": "How long a running Istaryo process (an agent's MCP server, the dashboard) keeps the embedding model in memory after it last searched or stored something. Every open agent chat has a process of its own, and the model takes 1 to 2 GB in each. The next search after that loads it again, which takes one to three seconds. 0 keeps it loaded for as long as the process runs. Running processes use a new value once they restart.",
+        "example": "0: on a machine with plenty of memory, when every search should answer at once.",
+    },
     "model.pooling": {
         "help": "How the model's per-token outputs are combined into one vector. \"auto\" uses the last token for Qwen3, the CLS (first, summary) token for BGE-M3, and the model file's own setting for other models; \"cls\", \"mean\" and \"last\" force a method. The wrong choice gives poor search results. It is part of the embedding profile, so changing it means a new workspace and a reindex. Leave it on auto unless a custom model's documentation says otherwise.",
         "example": "\"mean\": for a custom embedding model whose model card says to use mean pooling and whose GGUF lacks that metadata.",
