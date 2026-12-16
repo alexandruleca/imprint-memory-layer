@@ -216,6 +216,8 @@ function apiJSON(pathname, timeout = 800) {
       res.on('end', () => {
         try { resolve(res.statusCode === 200 ? JSON.parse(body) : undefined); } catch { resolve(undefined); }
       });
+      // A server that dies while it answers ends the connection without an end or an error.
+      res.on('close', () => resolve(undefined));
     });
     req.on('error', () => resolve(undefined));
     req.on('timeout', () => { req.destroy(); resolve(undefined); });

@@ -302,6 +302,26 @@ class PageTests(DispatchApiCase):
         status.set_roles('default', set(dispatch_store.SWITCH_ROLES) - {'land'})
         self.assertLessEqual(self.reads(lambda: self.api.get('/api/tasks/dispatch').raise_for_status()), 2)
 
+    def test_a_write_through_the_api_keeps_a_later_request_from_joining_an_earlier_one(self):
+        runs, started, go = [], threading.Event(), threading.Event()
+
+        def compute():
+            runs.append(1)
+            started.set()
+            go.wait(5)
+            return len(runs)
+        earlier = threading.Thread(target=shared_reads.shared, args=('page', compute))
+        earlier.start()
+        self.assertTrue(started.wait(5))
+        try:
+            self.api.post('/api/tasks', json={'title': 'Added meanwhile', 'project': 'shop'}).raise_for_status()
+            go.set()  # a request that joins the earlier report waits for it, so let both end
+            shared_reads.shared('page', compute)
+        finally:
+            go.set()
+            earlier.join(5)
+        self.assertEqual(len(runs), 2)
+
 
 class SharedReadTests(BoardCase):
     def ask(self, compute, count, *, between=None):

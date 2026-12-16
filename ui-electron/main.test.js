@@ -142,8 +142,11 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
         void Promise.resolve(json).then(value => {
           const res = Object.assign(new EventEmitter(), { statusCode: 200, setEncoding() {}, resume() {} });
           callback(res);
-          res.emit('data', JSON.stringify(value));
+          const body = JSON.stringify(value);
+          if (value.cutOff) { res.emit('data', body.slice(0, 5)); res.emit('close'); return; }  // the server died midway
+          res.emit('data', body);
           res.emit('end');
+          res.emit('close');
         });
         return req;
       }
@@ -1491,6 +1494,16 @@ test('a slow count of who waits is asked for once at a time, keeps the last coun
   answer = { count: 1, agents: [agent] };
   h.tick(); await settle();
   assert.equal(asked(), before + 2);
+  assert.equal(h.calls.tooltip, 'Istaryo · 1 agent waiting for you');
+});
+
+test('a count of who waits that the server never finished is asked for again', async () => {
+  const agent = { id: 'a1', name: 'quill', client: 'claude-code', project: 'shop', task: null, since: 100 };
+  let answer = { cutOff: true };
+  const h = harness({ alreadyUp: true, waiting: () => answer }); await settle();
+  assert.equal(h.calls.tooltip, 'Istaryo');
+  answer = { count: 1, agents: [agent] };
+  h.tick(); await settle();
   assert.equal(h.calls.tooltip, 'Istaryo · 1 agent waiting for you');
 });
 
