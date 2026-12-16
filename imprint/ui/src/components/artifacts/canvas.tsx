@@ -16,6 +16,7 @@ import { Pill } from "./stage";
 export type CanvasPlace = { page: string; view: View | null; screen: string | null; alone: boolean; list: boolean };
 type Point = { x: number; y: number };
 type StageProps = {
+  onArrange?: (snapshot: import("./canvas-editor").Arrangement) => void;
   artifact: string; version: ArtifactVersion; workspace?: string; sandbox: string; full: boolean; onPlaying: (active: boolean) => void; placeRef: RefObject<CanvasPlace | null>;
 };
 /** A screen that stops running has to be this much further away than one that starts, so the edge of the view does not flicker. */
@@ -257,7 +258,7 @@ function placeOn(board: Board, last: CanvasPlace | null): CanvasPlace {
   return { page, view: last?.page === page ? last.view : null, screen: screen?.id ?? null, alone: !!screen && !!last?.alone, list: last?.list ?? true };
 }
 
-function Canvas({ board, start, version, sandbox, full, placeRef, onPlaying }: StageProps & { board: Board; start: CanvasPlace }) {
+function Canvas({ onArrange, board, start, version, sandbox, full, placeRef, onPlaying }: StageProps & { board: Board; start: CanvasPlace }) {
   const pages = pagesOf(board);
   const [at, setAt] = useState(start);
   const { page } = at;
@@ -387,6 +388,10 @@ function Canvas({ board, start, version, sandbox, full, placeRef, onPlaying }: S
                   </details>
                 )}
                 <Pill>
+                  {onArrange && (
+                    <Button variant="ghost" size="sm" className="rounded-full"
+                      onClick={() => onArrange({ board, version, selected: picked?.id ?? onPage[0].id })}>Arrange</Button>
+                  )}
                   {board.screens.some((s) => s.links?.length) && (
                     <Button size="icon-sm" variant={arrows ? "secondary" : "ghost"} aria-label="Link arrows" title="Link arrows" aria-pressed={arrows}
                       className="rounded-full" onClick={() => setArrows(!arrows)}><Waypoints /></Button>

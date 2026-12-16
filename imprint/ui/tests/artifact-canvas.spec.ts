@@ -336,6 +336,96 @@ for (const mode of ['native', 'overlay'] as const) {
   });
 }
 
+for (const [size, viewport] of Object.entries(SIZES)) {
+  test.describe('Arrange on ' + size, () => {
+    const phone = size === 'phone';
+    test.use({ viewport, hasTouch: phone, isMobile: phone });
+    test('drag, resize, use keys and change notes in one Save, reporting a removed screen', async ({ page }) => {
+      const writes: { body: { base: string; changes: Record<string, unknown>[] }; secret: string }[] = [];
+      await page.route(/\/A-canvs\/arrange/, (route) => {
+        const request = route.request();
+        writes.push({ body: request.postDataJSON(), secret: request.headers()['x-imprint-dashboard'] });
+        return route.fulfill({ json: { saved: true, latest: 'c3', number: 3, skipped: ['time'] } });
+      });
+      await open(page);
+      await page.getByRole('button', { name: 'Arrange' }).click();
+      const editor = page.getByRole('dialog', { name: 'Arrange canvas' });
+      const home = editor.locator('[data-item="home"]');
+      const choose = editor.getByLabel('Selected item');
+      const drag = async (target: typeof home) => {
+        const b = (await target.boundingBox())!, x = b.x + b.width / 2, y = b.y + b.height / 2;
+        if (phone) {
+          const cdp = await page.context().newCDPSession(page);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 23, y: y + 20 }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await cdp.detach();
+        } else {
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + 23, y + 20, { steps: 4 });
+          await page.mouse.up();
+        }
+      };
+      await expect(home).toBeVisible();
+      await drag(home);
+      const x = editor.getByLabel('x', { exact: true });
+      await expect(x).not.toHaveValue('0');
+      await editor.getByRole('button', { name: 'Undo' }).click();
+      await expect(x).toHaveValue('0');
+      await editor.getByRole('button', { name: 'Redo' }).click();
+      await expect(x).not.toHaveValue('0');
+      await drag(home.locator('[data-resize]'));
+      const width = editor.getByLabel('width');
+      await expect(width).not.toHaveValue('390');
+      const resized = Number(await width.inputValue());
+      await home.press('Alt+Shift+ArrowRight');
+      await expect(width).toHaveValue(String(resized + 10));
+      await editor.locator('[data-item="time"]').press('ArrowDown');
+      await expect(editor.getByLabel('y', { exact: true })).toHaveValue('1');
+      await choose.selectOption('memo');
+      await editor.getByLabel('Note text').fill('Revised');
+      await editor.getByRole('button', { name: 'Delete note' }).click();
+      await expect(editor.locator('[data-item="memo"]')).toHaveCount(0);
+      await page.keyboard.press('Control+z');
+      await expect(editor.locator('[data-item="memo"]')).toHaveText('Revised');
+      await page.keyboard.press('Control+Shift+z');
+      await editor.getByRole('button', { name: 'Add note' }).click();
+      await editor.getByLabel('Note text').fill('Check availability');
+      expect(writes).toEqual([]);
+      await editor.getByRole('button', { name: 'Save' }).click();
+      await expect(editor).toHaveCount(0);
+      await expect(page.getByText(/Skipped Pick a time/)).toBeVisible();
+      expect(writes).toHaveLength(1);
+      expect(writes[0].secret).toBe('test-dashboard-secret');
+      expect(writes[0].body.base).toBe('c1');
+      expect(writes[0].body.changes).toEqual([
+        { op: 'screen', id: 'home', x: expect.any(Number), y: expect.any(Number), width: resized + 10, height: expect.any(Number) },
+        { op: 'screen', id: 'time', y: 1 },
+        expect.objectContaining({ op: 'add', page: 'Booking', text: 'Check availability' }),
+        { op: 'remove', id: 'memo' },
+      ]);
+    });
+
+    test('a failed save keeps the edits and asks before leaving', async ({ page }) => {
+      await page.route(/\/A-canvs\/arrange/, (route) => route.fulfill({ status: 409, json: { error: 'Could not save' } }));
+      await open(page);
+      await page.getByRole('button', { name: 'Arrange' }).click();
+      const editor = page.getByRole('dialog', { name: 'Arrange canvas' });
+      await editor.locator('[data-item="home"]').press('Shift+ArrowRight');
+      await editor.getByRole('button', { name: 'Save' }).click();
+      await expect(editor.getByRole('alert')).toBeVisible();
+      page.once('dialog', d => d.dismiss());
+      await page.keyboard.press('Escape');
+      await expect(editor.getByLabel('x', { exact: true })).toHaveValue('10');
+      expect(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
+      page.once('dialog', d => d.accept());
+      await editor.getByRole('button', { name: 'Cancel' }).click();
+      await expect(editor).toHaveCount(0);
+    });
+  });
+}
+
 test.describe('by touch', () => {
   test.use({ viewport: SIZES.phone, hasTouch: true, isMobile: true });
 
