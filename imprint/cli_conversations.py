@@ -443,6 +443,7 @@ def learn(stores: list[tuple[str, str]]) -> int:
     total_skipped = 0
     reindexed = 0
 
+    from . import learning_health
     from .progress import Task
     errors = 0
     cancelled = False
@@ -461,6 +462,7 @@ def learn(stores: list[tuple[str, str]]) -> int:
                 # A modified transcript's chunks are replaced by index_transcript.
                 reindexed += stale
                 stored, skipped = index_transcript(path, source_mtime=fmtime, progress=batch_progress)
+                learning_health.learned(path, "conversation")
                 total_stored += stored
                 total_skipped += skipped
                 completed += 1

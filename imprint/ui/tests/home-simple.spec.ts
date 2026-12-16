@@ -218,6 +218,25 @@ test('a job that did not finish can be tried again from Home', async ({ page }) 
   await expect.poll(() => retried).toBe('POST');
 });
 
+test('conversations that keep failing to be learned can be tried again from Home', async ({ page }) => {
+  const learning = [
+    { client: 'codex', name: 'Codex', step: 'conversation', conversations: 1, runs: 4, since: now() - 7200, last: now() - 60, error: 'OSError: Source changed while reading' },
+    { client: 'codex', name: 'Codex', step: 'summary', conversations: 1, runs: 4, since: now() - 7200, last: now() - 60, error: 'ConnectError: no model' },
+  ];
+  await home(page, { queue: { active: null, queued: [], recent: [], learning } });
+  let asked = '';
+  await page.route('**/api/commands/learn', route => { asked = route.request().method(); return route.fulfill({ json: { job_id: 'l1', position: 0 } }); });
+  await page.goto('/');
+  const row = page.getByRole('listitem').filter({ hasText: 'Codex conversations are not being learned' });
+  await expect(row).toContainText('1 conversation, 4 failed runs: the first 2 h ago, the last 1 min ago. OSError: Source changed while reading');
+  // Learning again writes no summary, so that notice offers no button that would change nothing.
+  const summaries = page.getByRole('listitem').filter({ hasText: 'Codex conversations are not being summarized' });
+  await expect(summaries).toContainText('ConnectError: no model');
+  await expect(summaries.getByRole('button')).toHaveCount(0);
+  await row.getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(() => asked).toBe('POST');
+});
+
 test('a job that ends is announced in plain words', async ({ page }) => {
   const job = { id: 'r1', command: 'ingest', label: 'Ingest directory', body: { dir: '/home/me/trip' }, params: [{ label: 'Folder', value: '/home/me/trip' }],
     status: 'running', pid: 1, pgid: 1, exit_code: null, error: null, created_at: now() - 60, started_at: now() - 50, ended_at: null };

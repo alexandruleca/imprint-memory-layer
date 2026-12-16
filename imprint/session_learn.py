@@ -86,8 +86,9 @@ def learn(transcript: str, export=None) -> None:
 def _learn(transcript: str) -> None:
     """The Stop hook's three learners in one process, so the embedding model
     (and the privacy filter, when on) loads once. A step that fails does not
-    stop the others. Each step reports in the progress record (ADR 0089)."""
-    from . import cli_conversations, cli_extract, cli_summarize
+    stop the others. Each step reports in the progress record (ADR 0089), and
+    Home tells of one that keeps failing (``learning_health``)."""
+    from . import cli_conversations, cli_extract, cli_summarize, learning_health
     from .progress import clear_progress, write_progress
     print(time.strftime("%Y-%m-%d %H:%M:%S"), transcript, flush=True)
     started = time.time()
@@ -106,6 +107,9 @@ def _learn(transcript: str) -> None:
                 print(f"  {name}: {step()}", flush=True)
             except Exception as error:
                 print(f"  {name} failed: {type(error).__name__}: {error}", flush=True)
+                learning_health.failed(transcript, name, error)
+            else:
+                learning_health.learned(transcript, name)
     finally:
         clear_progress()
 

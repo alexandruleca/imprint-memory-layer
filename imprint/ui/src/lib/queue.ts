@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { getQueue } from "@/lib/api";
-import type { QueueResponse } from "@/lib/types";
+import type { LearningProblem, QueueResponse } from "@/lib/types";
 
 // One poll of /api/queue for every component that shows the queue. The
 // running job's progress record is what every surface shows (ADR 0089).
@@ -88,6 +88,18 @@ export function formatDuration(seconds: number): string {
 export function runTime(job: { status: string; started_at: number | null; ended_at: number | null; elapsed?: number }): number | null {
   if (job.status === "running") return job.elapsed ?? (job.started_at ? Date.now() / 1000 - job.started_at : null);
   return job.started_at && job.ended_at ? job.ended_at - job.started_at : null;
+}
+
+/** A client whose conversations keep failing to be learned, as Home says it. */
+export function describeLearning(problem: LearningProblem): { id: string; title: string; detail: string } {
+  const whose = problem.name ? `${problem.name} conversations` : "Some AI conversations";
+  const what = { conversation: "learned", extraction: "searched for decisions", summary: "summarized" }[problem.step];
+  const many = problem.conversations === 1 ? "1 conversation" : `${problem.conversations.toLocaleString()} conversations`;
+  return {
+    id: `learning:${problem.client}:${problem.step}`,
+    title: `${whose} are not being ${what}`,
+    detail: `${many}, ${problem.runs.toLocaleString()} failed runs: the first ${ago(problem.since)}, the last ${ago(problem.last)}. ${problem.error}`,
+  };
 }
 
 /** "just now", "5 min ago", "3 h ago", then the date. */
