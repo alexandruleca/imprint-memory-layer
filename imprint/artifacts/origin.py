@@ -36,7 +36,7 @@ with ``allow-same-origin`` (``DEMO_SANDBOX``): it runs at this origin, and
 its policy still keeps every load and fetch to its own Version's folder. The
 presented Version's files are the Demo Version's own, under ``presented/``.
 
-A deck (ADR 0454) is HTML shown as itself: the origin adds ``deck.js`` before
+A deck (ADR 0457) is HTML shown as itself: the origin adds ``deck.js`` before
 ``</body>`` on a navigation to its entry, which shows one 16:9 slide at a
 time. Its speaker notes are not among the Version's files, so this origin
 never serves them: neither the deck's own scripts nor a Presentation's
@@ -274,7 +274,7 @@ def with_pin_tool(page: bytes, kind: str) -> bytes:
 
 
 def with_deck_script(page: bytes) -> bytes:
-    """A deck's entry with the deck script as an inline script (ADR 0454)."""
+    """A deck's entry with the deck script as an inline script (ADR 0457)."""
     return _before_body(page, b'<script data-imprint-deck>' + deck_script() + b'</script>')
 
 

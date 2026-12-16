@@ -1,4 +1,4 @@
-"""The deck Kind: HTML slides shown one at a time (ADR 0454).
+"""The deck Kind: HTML slides shown one at a time (ADR 0457).
 
 A deck's entry is HTML whose slides are the ``<section>`` elements directly
 under ``<body>``, each with an ``id`` of its own, so a Comment, a speaker

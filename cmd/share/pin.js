@@ -482,7 +482,7 @@
     return pin.type === 'element' ? elementAt(pin.path) : pin.type === 'point' ? picture() : spot.range.startContainer.parentElement;
   }
 
-  // A deck (ADR 0454) lays its slides over each other and shows one: the pins of the others are placed, not drawn.
+  // A deck (ADR 0457) lays its slides over each other and shows one: the pins of the others are placed, not drawn.
   var UNSEEN_SLIDE = 'body > section[data-imprint-slide="off"]';
 
   var focused = null;

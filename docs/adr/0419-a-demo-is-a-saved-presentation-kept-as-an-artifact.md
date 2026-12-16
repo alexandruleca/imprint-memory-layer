@@ -6,7 +6,7 @@ description: Stopping a Presentation can save it as a Demo, an Artifact of the n
 - Status: Amended
 - Date: 2026-12-13
 - Amended by:
-  - [ADR 0454](0454-a-deck-is-html-slides-shown-one-at-a-time.md) — a Demo of a deck carries its files, which do not include the speaker notes
+  - [ADR 0457](0457-a-deck-is-html-slides-shown-one-at-a-time.md) — a Demo of a deck carries its files, which do not include the speaker notes
 - Related: [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md) (Artifacts, Versions and their limits), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (Public links), [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) (Comments), [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) (Presentations)
 
 ## Context

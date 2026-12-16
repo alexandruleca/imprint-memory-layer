@@ -96,7 +96,7 @@ _FOLD_READS = {1: frozenset(COMMENT_ACTORS),
                # Demos (ADR 0419): a Demo's Version names what it presents in
                # its ``published`` event, and the presented Artifact keeps it.
                2: frozenset({'demo_ref', 'published'}),
-               # Decks (ADR 0454): a Version names its speaker notes apart
+               # Decks (ADR 0457): a Version names its speaker notes apart
                # from its files.
                3: frozenset({'published'})}
 FOLD_VERSION = max(_FOLD_READS)

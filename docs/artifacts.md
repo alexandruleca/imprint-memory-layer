@@ -345,7 +345,7 @@ Every command takes `--workspace` and `--json`; `delete` is refused inside a Dis
 
 ## Decks
 
-A **deck** is a set of slides in one HTML file, which an agent publishes with `kind="deck"` ([ADR 0454](adr/0454-a-deck-is-html-slides-shown-one-at-a-time.md)).
+A **deck** is a set of slides in one HTML file, which an agent publishes with `kind="deck"` ([ADR 0457](adr/0457-a-deck-is-html-slides-shown-one-at-a-time.md)).
 Opened in the dashboard, it shows one slide at a time.
 The arrow keys, Page Up, Page Down, Space, Home and End move between slides, and so does a swipe on a touch screen.
 A key that the slide itself uses, such as an arrow in a text field, stays with the slide.

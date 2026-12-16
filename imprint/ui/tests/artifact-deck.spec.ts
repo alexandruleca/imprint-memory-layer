@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { test, expect, type Frame, type Page } from '@playwright/test';
 import { base, mockUi } from './ui-fixtures';
 
-// A deck (ADR 0454) in the dashboard's frame, with the real deck script and
+// A deck (ADR 0457) in the dashboard's frame, with the real deck script and
 // pin tool added as imprint/artifacts/origin.py adds them: one slide at a
 // time, scaled, moved by keys and by touch, and opened by a Comment's pin.
 

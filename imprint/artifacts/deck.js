@@ -1,5 +1,5 @@
 /*
- * Istaryo's deck script (ADR 0454): shows a deck one slide at a time. Plain
+ * Istaryo's deck script (ADR 0457): shows a deck one slide at a time. Plain
  * JavaScript without dependencies, which the Artifact origin adds to a deck's
  * entry page as an inline script, as it adds the pin tool with `?pin`.
  *

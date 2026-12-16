@@ -372,7 +372,7 @@ def placed(state: dict, shown: dict, load: Callable[[dict], anchors.Surface]) ->
 def hint(workspace: str, state: dict, comment: dict) -> str:
     """What the element a Comment is pinned to holds on its own Version,
     for agents to tell which one it is; empty when unknown. On a deck, the
-    slide the pin sits on is named first (ADR 0454)."""
+    slide the pin sits on is named first (ADR 0457)."""
     pin = comment.get('pin')
     if not pin or pin['type'] != 'element':
         return ''

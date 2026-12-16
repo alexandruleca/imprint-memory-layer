@@ -492,7 +492,7 @@ def _version_files(files) -> bool:
 
 
 def _notes(value) -> bool:
-    """A deck's speaker notes, which its Version names apart from its files (ADR 0454)."""
+    """A deck's speaker notes, which its Version names apart from its files (ADR 0457)."""
     return value is None or (isinstance(value, dict) and isinstance(value.get('sha256'), str)
                              and bool(_SHA.fullmatch(value['sha256'])) and type(value.get('size')) is int
                              and 0 <= value['size'] <= F.MAX_FILE)

@@ -1,4 +1,4 @@
-"""Decks (ADR 0454): what makes a slide, speaker notes kept apart from a
+"""Decks (ADR 0457): what makes a slide, speaker notes kept apart from a
 Version's files, the deck script on the entry, the slide a Comment names, and
 what a paired device on v0.78.0 does with one. The script itself runs in the
 dashboard's Playwright suite (artifact-deck.spec.ts)."""

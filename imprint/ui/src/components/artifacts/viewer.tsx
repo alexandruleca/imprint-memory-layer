@@ -75,7 +75,7 @@ function Frame({ artifact, version, origin, frame, onLoad, marker, overlay, comm
   commenting: boolean; width: number | null;
 }) {
   const demo = version.kind === "demo";
-  /** A deck's keys move its slides (ADR 0454): they reach it from the start, unless the person is already using something else here. */
+  /** A deck's keys move its slides (ADR 0457): they reach it from the start, unless the person is already using something else here. */
   const takeKeys = () => {
     if (version.kind === "deck" && document.activeElement === document.body) frame.current?.focus({ preventScroll: true });
   };
