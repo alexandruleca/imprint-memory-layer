@@ -925,7 +925,7 @@ test('Needs a look groups open Land pull requests before unknown landing answers
     symptoms: [
       ...['T-aaaa1', 'T-bbbb2', 'T-cccc3'].map(task => ({ kind: 'not_landed', id: `symptom:${task}`,
         task, title: task, workspace: 'default', cause: 'unknown here' })),
-      ...urls.map((url, i) => ({ kind: 'not_landed', id: `symptom:pr${i}`, task: `T-pr${i}xx`, title: 'Reviewed change',
+      ...urls.map((url, i) => ({ kind: 'waiting_for_your_merge', id: `symptom:pr${i}`, task: `T-pr${i}xx`, title: 'Reviewed change',
         workspace: 'default', cause: 'waiting for your merge', action: 'Merge it yourself into its base.',
         links: [{ label: 'Pull request', url }] })),
     ],
@@ -935,7 +935,7 @@ test('Needs a look groups open Land pull requests before unknown landing answers
   await strip.getByRole('button', { name: '5 need a look' }).click();
   const groups = strip.getByRole('list', { name: 'Dispatcher symptoms' }).locator(':scope > li');
   await expect(groups).toHaveCount(2);
-  await expect(groups.first()).toContainText('Not landed: waiting for your merge');
+  await expect(groups.first()).toContainText('Waiting for your merge');
   await expect(groups.last()).toContainText('Unknown here');
   for (const [i, url] of urls.entries()) {
     await expect(groups.first().getByRole('link', { name: 'Pull request' }).nth(i)).toHaveAttribute('href', url);

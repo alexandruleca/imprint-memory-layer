@@ -690,7 +690,7 @@ SETTINGS: list[Setting] = [
             "Whether a failure-limit switch-off is shown as a symptom"),
     Setting("dispatch.mend.not_landed_hours", "IMPRINT_DISPATCH_MEND_NOT_LANDED_HOURS", 2.0,
             dispatch_mend_not_landed_hours,
-            "Hours a Done Task may wait to land before it is a symptom; 0 off"),
+            "Hours before a Done Task waiting to land becomes a symptom. Excludes waits for your merge. 0 turns this off"),
     Setting("dispatch.mend.deploy_conflicts", "IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICTS", 2,
             dispatch_mend_deploy_conflicts,
             "Landing sessions that began with conflicts on one Task within deploy_conflict_hours that make a symptom; 0 off"),

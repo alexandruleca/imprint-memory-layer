@@ -477,7 +477,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "false: hide the switch-off symptom. The comment on the last failed Task still appears.",
     },
     "dispatch.mend.not_landed_hours": {
-        "help": "How many hours a Done Task may wait to land on its base before that wait is a symptom. Waiting to land still lists every not-landed Done Task. 2 hours by default; 0 turns the check off.",
+        "help": "How many hours a Done Task may wait to land on its base before that wait is a symptom. Tasks waiting for your merge stay in Waiting to land without triggering this symptom. The default is 2 hours. Set 0 to turn the check off.",
         "example": "6: to treat a shorter wait as ordinary Landing work.",
     },
     "dispatch.mend.deploy_conflicts": {
