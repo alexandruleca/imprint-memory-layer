@@ -62,7 +62,8 @@ A hook tells Grok from its payload, whose `workspaceRoot` and `hookEventName` no
 **The rules once.** Claude Code's block reaches Grok through `~/.claude/CLAUDE.md`.
 After every connect and disconnect, here and for each WSL profile, Istaryo looks whether that file holds its block and whether Grok's `[compat.claude]` setting still lets Grok read it, and writes or removes Grok's own block to match.
 Cursor's rule moves from `~/.cursor/rules/imprint.mdc` to `~/.cursor/rules/imprint/imprint.mdc`: Cursor reads the folder's subfolders and Grok does not.
-Setup removes the file an earlier release wrote.
+Setup deletes the file an earlier release wrote only when it holds the text this release writes, the full rule or the short one.
+Any other text there becomes a backup beside it, `imprint.mdc.imprint-<timestamp>.bak`, and setup says so: both clients read only `*.mdc` and `*.md` files, and the person may have changed the rule.
 
 ## Rejected alternatives
 
@@ -82,6 +83,7 @@ Setup removes the file an earlier release wrote.
 - SessionStart's context reaches no Grok model. The handshake's instructions and the rules carry the same guidance.
 - Signed-in Grok started the server twice in succession in both signed-in runs, the first for under a second and without a call, so the activity log holds two rows for such a session. The scripted runs started it once. The cause was not found.
 - The Cursor app and Cursor CLI read Istaryo's rule from its new folder. A person who linked to the old path has to follow it.
+- A former rule whose text differs from this release's, an earlier release's included, leaves one backup in `~/.cursor/rules`.
 - `istaryo learn` does not read Grok's stored sessions, and its Live card shows no steps; both are the Board's Task T-9mb7s. The Stop hook already hands the learner each transcript.
 
 ## Invalidation conditions
@@ -100,6 +102,7 @@ On the owner's Windows device and its WSL Ubuntu-26.04, 2026-12-16, in scratch h
 - **Beside Claude Code and Cursor, scripted.** One server ran; Istaryo's block, the person's Claude Code text, Cursor rule and Grok rule were each in the prompt once; the read reminder arrived once.
 - **Inside WSL, through a Windows runtime.** `istaryo wsl setup` registered Claude Code, Grok and OpenCode, and `istaryo clients` showed Grok and OpenCode as connected there. Both launchers ran for each Stop; one acted and the other was silent. A signed-in session listed Istaryo's 12 tools.
 - **Disconnect.** Disconnecting Claude Code gave Grok its own block. Disconnecting Grok left `config.toml`, the person's rules and the other files as they were before, here and in WSL.
-- `cmd/setup_grok_test.go` covers connect, reconnect and disconnect, the rules in each order of connecting, and the WSL profile. `tests/test_hooks.py`, `tests/test_session_env.py` and `tests/test_agent_activity.py` cover the claims and the client's name.
+- **A configuration kept as links.** With `config.toml` and the `rules` folder of a scratch WSL home linked into a dotfiles folder, setup, a second setup and removal changed the linked files, kept their permissions and left the links ([platform validation](../platform-validation.md#linked-configuration-in-wsl-2026-12-16)).
+- `cmd/setup_cursor_test.go` covers which former rules are deleted and which are kept. `cmd/setup_grok_test.go` covers connect, reconnect and disconnect, the rules in each order of connecting, and the WSL profile. `tests/test_hooks.py`, `tests/test_session_env.py` and `tests/test_agent_activity.py` cover the claims and the client's name.
 
 Not verified: Cursor loading its rule from the subfolder in a live session (its manual and the bundle of Cursor CLI 2026.12.14 say it reads `.cursor/rules` recursively), Grok on native Windows and on macOS, and `GROK_HOME` in another place than the home.

@@ -344,6 +344,22 @@ The [corrected release run 39972914308](https://github.com/alexandruleca/istaryo
 The interop smoke is opt-in at `scripts/test-wsl-interop.py`; hosted CI does not assert that a WSL distribution is installed. Native GUI selection/progress, client reload/trust and full conversation ingestion against live Claude Code/Codex versions still need manual checks. Codex transcript coverage remains the current adapter's limitation. Custom users/profiles require explicit flags and must be accessible through the Windows account's WSL filesystem provider; registration does not change their permissions or elevate privileges. WSL interoperability disabled, inaccessible distributions or unreadable profiles fail selected registration rather than report success.
 
 
+## Linked configuration in WSL, 2026-12-16
+
+[ADR 0026](adr/0026-windows-installer-wsl-client-bridge.md) says a profile keeps what the person has in it.
+On `\\wsl.localhost`, Windows reads a Linux symbolic link as missing, and everything below a linked folder too, so registering a client wrote a new file in the link's place.
+These checks ran a Windows build of the CLI against scratch homes in WSL Ubuntu-26.04, with a scratch data folder.
+
+| Check | Result | What was seen |
+| --- | --- | --- |
+| Claude Code, Codex, OpenCode and Grok with their configuration and rules as links | Passed | Absolute and relative links, a linked `rules` folder, a folder name with a space, and a `CLAUDE.md` linked to a file on `C:`. The linked files held the person's content and Istaryo's entries, with their permissions, and every link was still there. |
+| The same setup again | Passed | No file changed. |
+| `wsl remove` for each | Passed | The linked files held the person's content alone, and the links stayed. Removing Claude Code gave Grok its own rule, through the linked folder. |
+| A linked OpenCode folder, and a link to a file that did not exist yet | Passed | Setup wrote at the end of the link. |
+| A link into a read-only folder, to a folder, to itself, and into a missing folder | Refused | The message named the file, exit status 1; the home was unchanged and no registration was recorded. |
+
+Not checked: a distribution whose default shell tools are not GNU's, such as Alpine, and links below a home on a Windows drive.
+
 ## Symmetric uninstall milestone (2026-10-23)
 
 [ADR 0027](adr/0027-symmetric-uninstall-and-branch-sync.md) connects native uninstall to shared disable cleanup and preserves memories by default. Tests used private profiles/data and a copied CLI in a private Windows install tree. Existing installed Windows Python was reused read-only for WSL bridge probes; real client configurations and memory stores were not used as fixtures.

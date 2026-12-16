@@ -40,7 +40,9 @@ Opened over `\\wsl.localhost` with Python's `sqlite3` on Windows:
 The plugin runs the launcher's `hook opencode-idle`.
 
 **Reading the database.** A database on a Windows share is copied with its `-wal` file to a temporary folder and read there.
-It is taken again when the database file or its log's header changed meanwhile, which is what a checkpoint does, and given up after five tries. Commits in between only append to the log and do no harm.
+It is taken again when the database file or its log's header changed meanwhile, which is what a checkpoint does, or when the log went away, which is what quitting OpenCode does.
+After five tries it is given up, and the learner's log says that the database "kept changing while it was copied".
+Commits in between only append to the log and do no harm.
 A database on a local disk is opened read-only in place, as before.
 
 ## Rejected alternatives
@@ -72,6 +74,6 @@ On the owner's Windows device and its WSL Ubuntu-26.04, 2026-12-16, with OpenCod
 - The former plugin failed to load. The new one loaded, and two sessions in two folders were each exported once by the Windows runtime, with their own folder, messages and tool calls. `istaryo learn`'s export read all 11 sessions of that store from Windows; the learning after it, which is the same for every store, was not run there.
 - `opencode mcp list` showed `imprint` connected, and a session's own catalog listed Istaryo's 12 tools and called `device_context`.
 - `istaryo wsl remove` and `istaryo disconnect opencode` left `opencode.json` with the person's provider alone.
-- `cmd/setup_opencode_test.go` runs the plugin in Node as each version would. `tests/test_opencode_sessions.py` covers the copy, a checkpoint during the copy, and a database on a local disk.
+- `cmd/setup_opencode_test.go` runs the plugin in Node as each version would. `tests/test_opencode_sessions.py` covers the copy, a checkpoint and OpenCode quitting during the copy, what the learner's log says when it is given up, and a database on a local disk.
 
 Not verified: OpenCode 1 with the new plugin in a live run, a session on OpenCode's own models, and an OpenCode on native Windows or macOS.
