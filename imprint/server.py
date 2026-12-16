@@ -1230,7 +1230,7 @@ def artifacts(
         version: For read, a Version id or "v3"; default the latest
         path: For read, the file; default the entry file
         project: Only this project's Artifacts
-        kind: Only this Kind: page, document, diagram, svg, image, code or demo
+        kind: Only this Kind: page, document, diagram, svg, image, code, demo or deck
         tag: Only Artifacts with this tag
         text: Only Artifacts whose id, title, description, project or tags contain this
         start: For read, the character to start from
@@ -1285,7 +1285,7 @@ def artifact_edit(
         paths: Images and other files by their path in the Artifact, each read from a file on this
                device inside the project folder or the temp folder: {"img/shot.png": "/tmp/shot.png"}
         entry: The file the viewer opens first (default index.html, or the only file)
-        kind: page, document, diagram, svg, image or code (default: from the entry's name)
+        kind: page, document, diagram, svg, image, code or deck (default: from the entry's name)
         path: For edit, the file to change (default the entry)
         edits: For edit, [{"old": "text that occurs once", "new": "its replacement"}], applied in order
         note: For publish and edit, one line on what changed

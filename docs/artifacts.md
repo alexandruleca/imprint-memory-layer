@@ -34,10 +34,12 @@ Each Artifact has one **Kind**, which says how it is shown:
 | `image` | PNG, JPEG, GIF, WebP or AVIF | As an image |
 | `code` | Source code in any language | Highlighted by Istaryo |
 | `demo` | A saved Presentation: `demo.json` and the recorded events | Replayed by Istaryo's player, with a timeline and Chapters ([Demos](#demos)) |
+| `deck` | HTML whose slides are top-level `<section>` elements, each with its own `id`; optional speaker notes in `notes.json` | One 16:9 slide at a time ([Decks](#decks)) |
 
 The Kind follows from the entry file's name unless the agent names one.
+A deck must be published with `kind="deck"`: an HTML entry alone is still a page.
 Only you make a `demo`, by saving a Presentation; agents never publish one.
-`canvas` and `deck` are reserved for design canvases and slide decks.
+`canvas` is reserved for design canvases.
 Every Artifact has a title and a description of two to four sentences, and may belong to a Project, carry tags and be pinned.
 
 ## Versions
@@ -344,6 +346,36 @@ Every command takes `--workspace` and `--json`; `delete` is refused inside a Dis
 | `artifacts.thumbnail_browser` | `auto` | Browser that renders thumbnails: `auto` (Chrome or Edge), `off` (the desktop app while it runs), or a Chromium browser's path |
 | `artifacts.sync` | `true` | Exchange Artifacts with paired devices that offer them |
 
+## Decks
+
+A **deck** is a set of slides in one HTML file, which an agent publishes with `kind="deck"` ([ADR 0457](adr/0457-a-deck-is-html-slides-shown-one-at-a-time.md)).
+Opened in the dashboard, it shows one slide at a time.
+The arrow keys, Page Up, Page Down, Space, Home and End move between slides, and so does a swipe on a touch screen.
+A key that the slide itself uses, such as an arrow in a text field, stays with the slide.
+The thumbnail is the first slide.
+A Comment pinned on a slide names that slide to agents, and opening the Comment shows it.
+
+Each slide is a `<section>` directly under `<body>`, with an `id` of its own: a letter, then letters, digits, `_` or `-`, at most 64 characters.
+Its name is its `data-title`, else its `aria-label`, else its first heading, else its `id`.
+Every slide is laid out at 1280 x 720 pixels and scaled to the frame, so it looks the same on a phone and on a projector.
+Sizes inside a slide are therefore in pixels, `rem` or per cent: `vw`, `vh` and media queries follow the frame, not the slide.
+Anything else directly under `<body>` is not shown.
+
+Speaker notes go in `notes.json`, beside the entry: an object from slide id to text, at most 20,000 characters for each slide.
+You and your agents see that file with the others, and it goes to your paired devices.
+A Public link, a Presentation and a Demo do not contain it.
+
+Istaryo refuses a publish or an edit, and says what to change, when:
+
+- the deck has no slide, a slide has no valid `id`, two slides share one, or a `<section>` is not closed;
+- `notes.json` is not an object of text, or names a slide that the deck does not have;
+- the notes have another name, such as `slides/notes.json`, or the deck becomes another Kind while it has them: they would then be an ordinary file, which a Public link shows.
+
+A paired device on v0.78.0 or older keeps every Version of a deck and shows its HTML as code.
+When an agent on such a device edits the deck, the new Version is an ordinary page without the notes.
+
 ## Not yet
 
-Design canvases and slide decks are planned, not built.
+Design canvases are planned, not built.
+The dashboard has no slide list, notes view or full screen for a deck yet.
+A deck's Public link shows its slides below each other, as an ordinary page.

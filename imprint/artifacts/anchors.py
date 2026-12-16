@@ -136,12 +136,28 @@ _CLOSES = {'li': ({'li'}, {'ul', 'ol'}), 'dt': ({'dt', 'dd'}, {'dl'}), 'dd': ({'
 _FOREIGN = frozenset({'svg', 'math'})
 
 
-class _Node:
-    __slots__ = ('tag', 'items')
+class Node:
+    """An element of a page's body."""
+    __slots__ = ('tag', 'attrs', 'items')
 
-    def __init__(self, tag: str):
+    def __init__(self, tag: str, attrs: dict | None = None):
         self.tag = tag
+        self.attrs: dict[str, str | None] = attrs or {}
         self.items: list = []  # child elements and text, in document order
+
+    def walk(self):
+        """The elements inside this one, in document order."""
+        waiting = self.items[::-1]
+        while waiting:
+            item = waiting.pop()
+            if isinstance(item, Node):
+                yield item
+                waiting.extend(item.items[::-1])
+
+    def text(self) -> str:
+        """The text it shows, without scripts, styles, templates and noscript."""
+        return ''.join(item if isinstance(item, str) else '' if item.tag in _UNREAD else item.text()
+                       for item in self.items)
 
 
 class _Reader(HTMLParser):
@@ -152,15 +168,15 @@ class _Reader(HTMLParser):
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.body: _Node | None = None
-        self.stack: list[_Node] = []
+        self.body: Node | None = None
+        self.stack: list[Node] = []
 
     def _in_head(self) -> bool:
         return bool(self.stack) and self.stack[0].tag == '#head'
 
     def _open_body(self) -> None:
         if self.body is None:
-            self.body = _Node('body')
+            self.body = Node('body')
         self.stack = [self.body]
 
     def _foreign(self) -> bool:
@@ -175,7 +191,7 @@ class _Reader(HTMLParser):
                 del self.stack[index:]
                 return
 
-    def _start(self, tag: str, empty: bool) -> None:
+    def _start(self, tag: str, attrs: list, empty: bool) -> None:
         if tag in ('html', 'head'):
             return
         if tag == 'body':
@@ -183,8 +199,8 @@ class _Reader(HTMLParser):
                 self._open_body()
             return
         if self.body is None and tag in _HEAD:
-            head = _Node('#head')
-            self.stack = [head] if tag in _VOID or empty else [head, _Node(tag)]
+            head = Node('#head')
+            self.stack = [head] if tag in _VOID or empty else [head, Node(tag)]
             return
         if self.body is None or self._in_head():
             self._open_body()
@@ -194,20 +210,20 @@ class _Reader(HTMLParser):
             if tag in _CLOSES:
                 self._close(*_CLOSES[tag])
             if tag == 'tr' and self.stack[-1].tag == 'table':
-                tbody = _Node('tbody')
+                tbody = Node('tbody')
                 self.stack[-1].items.append(tbody)
                 self.stack.append(tbody)
         foreign = self._foreign() or tag in _FOREIGN
-        node = _Node(tag)
+        node = Node(tag, dict(reversed(attrs)))  # of an attribute given twice, the first counts
         self.stack[-1].items.append(node)
         if not (tag in _VOID or (empty and foreign)):
             self.stack.append(node)
 
     def handle_starttag(self, tag, attrs):
-        self._start(tag, False)
+        self._start(tag, attrs, False)
 
     def handle_startendtag(self, tag, attrs):
-        self._start(tag, True)
+        self._start(tag, attrs, True)
 
     def handle_endtag(self, tag):
         if self._in_head():
@@ -229,18 +245,26 @@ class _Reader(HTMLParser):
         self.stack[-1].items.append(data)
 
 
+def read_tree(html: str) -> tuple[Node, list[str]]:
+    """The body of an HTML document, and the tags of the elements it opens
+    and never closes."""
+    reader = _Reader()
+    reader.feed(html)
+    reader.close()
+    if reader.body is None:
+        return Node('body'), []
+    return reader.body, [node.tag for node in reader.stack[1:]]
+
+
 def read_html(html: str) -> tuple[dict[str, str], str]:
     """The element paths of an HTML document's body (lower case), each with
     the start of its text, and the body's readable text, whitespace
     collapsed, as the pin script reads them: without what scripts, styles,
     templates and noscript hold."""
-    reader = _Reader()
-    reader.feed(html)
-    reader.close()
-    body = reader.body or _Node('body')
+    body, _ = read_tree(html)
     elements: dict[str, str] = {}
 
-    def walk(node: _Node, path: str) -> str:
+    def walk(node: Node, path: str) -> str:
         counts: dict[str, int] = {}
         text = []
         for item in node.items:

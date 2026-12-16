@@ -35,6 +35,12 @@ must be of the player's own origin, so the player's page alone is sandboxed
 with ``allow-same-origin`` (``DEMO_SANDBOX``): it runs at this origin, and
 its policy still keeps every load and fetch to its own Version's folder. The
 presented Version's files are the Demo Version's own, under ``presented/``.
+
+A deck (ADR 0457) is HTML shown as itself: the origin adds ``deck.js`` before
+``</body>`` on a navigation to its entry, which shows one 16:9 slide at a
+time. Its speaker notes are not among the Version's files, so this origin
+never serves them: neither the deck's own scripts nor a Presentation's
+recording can read them.
 """
 
 from __future__ import annotations
@@ -52,7 +58,7 @@ from urllib.parse import parse_qs, unquote
 
 from .. import config
 from ..http_security import local_host, loopback_address
-from . import demos, files as F, render
+from . import deck as D, demos, files as F, render
 from .state import version_of
 from .store import ARTIFACT_ID, VERSION_ID, get_file, reading, state_of, uid_of
 
@@ -192,6 +198,8 @@ def respond(method: str, path: str, query: str, host: str, peer: str | None,
                 sandbox = DEMO_SANDBOX
     entry = file_path == found['entry']
     opened = media == 'text/html' and (dest is None or dest in NAVIGATIONS)
+    if opened and entry and found['kind'] == D.KIND:
+        data = with_deck_script(data)  # before the pin tool, which draws the shown slide's pins
     if opened and presented:
         # Every page the person opens while presenting: Annotations take their spots from the pin tool.
         data = with_present_tool(with_pin_tool(data, found['kind'] if entry else 'page'))
@@ -213,7 +221,14 @@ def pin_script() -> bytes:
     return _pin['script']
 
 
-_pin: dict = {'script': None, 'present': None}
+def deck_script() -> bytes:
+    """The deck script's source (``deck.js``), read once."""
+    if _pin['deck'] is None:
+        _pin['deck'] = (Path(__file__).with_name('deck.js')).read_bytes()
+    return _pin['deck']
+
+
+_pin: dict = {'script': None, 'present': None, 'deck': None}
 
 # rrweb's recorder, pinned (ADR 0418): @rrweb/record 2.4.0's
 # dist/record.umd.min.cjs, unchanged, from the npm tarball whose integrity is
@@ -256,6 +271,11 @@ def with_pin_tool(page: bytes, kind: str) -> bytes:
     ``'unsafe-inline'`` already lets run."""
     return _before_body(page, f'<script data-kind="{kind if kind in F.KINDS else "page"}">'.encode('ascii')
                         + pin_script() + b'</script>')
+
+
+def with_deck_script(page: bytes) -> bytes:
+    """A deck's entry with the deck script as an inline script (ADR 0457)."""
+    return _before_body(page, b'<script data-imprint-deck>' + deck_script() + b'</script>')
 
 
 def with_present_tool(page: bytes) -> bytes:

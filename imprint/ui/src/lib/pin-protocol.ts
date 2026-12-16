@@ -29,7 +29,7 @@ export const CONTEXT_CHARS = 64;
 const MAX_STEPS = 64;
 const MAX_PINS = 500;
 const STEP = /^[A-Za-z][A-Za-z0-9-]{0,63}:nth-of-type\([1-9][0-9]{0,4}\)$/;
-const KINDS = new Set(["page", "document", "diagram", "svg", "image", "code"]);
+const KINDS = new Set(["page", "document", "diagram", "svg", "image", "code", "deck"]);
 
 const fraction = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 const shortId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 16;

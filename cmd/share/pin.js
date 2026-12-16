@@ -478,6 +478,13 @@
     };
   }
 
+  function elementOf(pin, spot) {
+    return pin.type === 'element' ? elementAt(pin.path) : pin.type === 'point' ? picture() : spot.range.startContainer.parentElement;
+  }
+
+  // A deck (ADR 0457) lays its slides over each other and shows one: the pins of the others are placed, not drawn.
+  var UNSEEN_SLIDE = 'body > section[data-imprint-slide="off"]';
+
   var focused = null;
 
   function draw() {
@@ -491,6 +498,7 @@
       var spot = where(item, map);
       if (!spot) { missing.push(item.id); return; }
       placed.push(item.id);
+      if (KIND === 'deck' && elementOf(item.pin, spot).closest(UNSEEN_SLIDE)) return;
       var state = item.state === 'new' ? 'new' : item.state === 'resolved' ? 'resolved' : '';
       spot.marks.forEach(function (box) {
         var mark = document.createElement('div');
@@ -532,8 +540,8 @@
     var find = function () { return item && where(item, item.pin.type === 'passage' ? textMap() : null); };
     var spot = find();
     if (spot) {
-      var element = item.pin.type === 'element' ? elementAt(item.pin.path) : item.pin.type === 'point' ? picture()
-        : spot.range.startContainer.parentElement;
+      var element = elementOf(item.pin, spot);
+      if (element && KIND === 'deck') element.dispatchEvent(new CustomEvent('imprint-reveal', { bubbles: true }));
       if (element) scrollAround(element, find, 0.5, false);
       var across = find();
       if (across && !bodyScroller()) window.scrollTo({ left: Math.max(0, across.x - window.innerWidth / 2), top: window.scrollY });
@@ -864,6 +872,7 @@
 
   window.addEventListener('resize', function () { redraw(); keepSoon(); });
   document.addEventListener('scroll', redraw, true);
+  if (KIND === 'deck') document.addEventListener('imprint-slide', draw);
   window.addEventListener('load', function () { redraw(); keepSoon(); });
   if (window.ResizeObserver) new ResizeObserver(function () { redraw(); keepSoon(); }).observe(document.documentElement);
   // Scripts that draw the page late (a Mermaid diagram, a chart) move the spots.
