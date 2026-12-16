@@ -318,6 +318,64 @@
     return frame;
   }
 
+  // The deck script runs on the page origin. Only slide identifiers and
+  // positions cross the frame boundary. The viewer owns its controls.
+  function slideControls(origin, page) {
+    const nav = document.getElementById('slides');
+    const prev = document.getElementById('slide-prev');
+    const next = document.getElementById('slide-next');
+    const count = document.getElementById('slide-count');
+    let ids = [];
+    let index = 0;
+    let following = null;
+    let covered = false;
+    const send = (message) => page.contentWindow?.postMessage({imprint: 'deck', v: 1, ...message}, origin);
+
+    function show() {
+      nav.hidden = covered || !ids.length;
+      if (nav.hidden) return;
+      const target = following && ids.includes(following);
+      if (target && ids[index] !== following) send({type: 'go', id: following});
+      prev.disabled = !!target || index === 0;
+      next.disabled = !!target || index === ids.length - 1;
+      const text = (index + 1) + ' / ' + ids.length;
+      if (count.textContent !== text) count.textContent = text;
+    }
+
+    function step(delta) {
+      if (!(delta < 0 ? prev : next).disabled) send({type: 'go', index: index + delta});
+    }
+    prev.addEventListener('click', () => step(-1));
+    next.addEventListener('click', () => step(1));
+    window.addEventListener('message', (event) => {
+      if (event.source !== page.contentWindow || event.origin !== origin) return;
+      const data = event.data;
+      if (!data || data.imprint !== 'deck' || data.v !== 1) return;
+      if (data.type === 'step' && (data.delta === -1 || data.delta === 1)) return step(data.delta);
+      if (!Number.isInteger(data.index) || data.index < 0) return;
+      if (data.type === 'ready') {
+        if (!Array.isArray(data.slides) || !data.slides[data.index]) return;
+        const list = data.slides.map((s) => s?.id);
+        if (!list.every((id) => typeof id === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(id))) return;
+        ids = list;
+      } else if (data.type !== 'slide' || !data.id || ids[data.index] !== data.id) return;
+      index = data.index;
+      show();
+    });
+    page.addEventListener('load', () => {
+      ids = [];
+      show();
+      send({type: 'hello', seq: 1});
+    });
+    send({type: 'hello', seq: 1});
+    return (slide, replica) => {
+      if (following === slide && covered === replica) return;
+      following = slide;
+      covered = replica;
+      show();
+    };
+  }
+
   // ── Presentations (ADR 0418, docs/public-link-channels.md) ──
   //
   // While the person presents the link, the relay fans their sealed view out
@@ -423,6 +481,7 @@
   // entry, its Version's id, its HTML pages and every path; null for a Demo,
   // whose pages carry no pin tool.
   function present(origin, linkId, linkKey, page, kind, copy) {
+    const deck = kind === 'deck' ? slideControls(origin, page) : null;
     const P = window.ImprintPresent;
     if (!P || typeof WebSocket !== 'function' || typeof DecompressionStream !== 'function' || !inflates()) return;
     const bar = document.getElementById('present');
@@ -464,6 +523,7 @@
     let name = '';
     let known = false;
     let chapter = '';
+    let personSlide = null;
     let where = '';
     const comments = new Map();
     let replica = null;
@@ -621,6 +681,7 @@
 
     function render() {
       const showReplica = view() === 'replica';
+      if (deck) deck(presenting && following && target() === copy.entry ? personSlide : null, showReplica);
       if (replica) {
         replica.classList.toggle('behind', !showReplica);
         replica.inert = !showReplica;
@@ -1410,6 +1471,7 @@
             personVersion = event.version;
             if (event.page !== undefined && event.page !== personPage) {
               personPage = event.page;
+              personSlide = null;
               // Their place and pointer were on the page before.
               personPlace = null;
               personPointer = null;
@@ -1430,6 +1492,7 @@
             break;
           case 'chapter':
             chapter = event.title;
+            personSlide = event.slide || null;
             break;
           case 'comment':
             if (event.op === 'add') comments.set(event.id, event);
@@ -1490,6 +1553,7 @@
       name = '';
       known = false;
       chapter = '';
+      personSlide = null;
       where = '';
       personPage = null;
       personVersion = null;

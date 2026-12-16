@@ -65,7 +65,16 @@ iframe.behind { visibility: hidden; }
 .present .who { font-weight: 600; }
 .present .chapter { color: var(--muted); }
 .chip { padding: 0.125rem 0.625rem; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
-.present button, .notice button, .comment button {
+.slides {
+  display: flex; flex: none; align-items: center; justify-content: center; gap: .75rem;
+  padding: .5rem; border-top: 1px solid var(--border); background: var(--surface);
+}
+.slides[hidden] { display: none; }
+.slides output { min-width: 5rem; text-align: center; font-variant-numeric: tabular-nums; }
+.slides button { min-height: 2.75rem; }
+.slides button:disabled { opacity: .5; cursor: default; }
+.slides button:not(:disabled):hover { border-color: var(--muted); }
+.present button, .notice button, .comment button, .slides button {
   font: inherit; color: inherit; cursor: pointer; padding: 0.125rem 0.75rem;
   border: 1px solid var(--border); border-radius: 999px; background: var(--bg);
 }
@@ -212,6 +221,11 @@ progress { width: 100%; margin-top: 1rem; }
     <p>It is decrypted here, in your browser.</p>
   </div>
 </main>
+<nav class="slides" aria-label="Slides" id="slides" hidden>
+  <button type="button" aria-label="Previous slide" id="slide-prev">← Previous</button>
+  <output id="slide-count" aria-live="polite"></output>
+  <button type="button" aria-label="Next slide" id="slide-next">Next →</button>
+</nav>
 <script src="/present.js"></script>
 <script src="/comment.js"></script>
 <script src="/viewer.js"></script>

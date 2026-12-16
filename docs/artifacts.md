@@ -446,7 +446,17 @@ Istaryo refuses a publish or an edit, and says what to change, when:
 A paired device on v0.78.0 or older keeps every Version of a deck and shows its HTML as code.
 When an agent on such a device edits the deck, the new Version is an ordinary page without the notes.
 
-## Not yet
+### Sharing a deck
 
-Design canvases are planned, not built.
-A deck's Public link shows its slides below each other, as an ordinary page.
+Visitors open a [Public link](#public-links) without installing Istaryo.
+They can use **Previous**, **Next**, the arrow keys or a swipe to turn slides.
+A Comment pinned to an element names the slide it belongs to.
+
+During a [Presentation](#presentations), visitors start on the slide you show.
+Turn **Follow** off to move independently and back on to return to the presenter's current slide.
+When you save a [Demo](#demos), each slide you showed starts a Chapter named after its title.
+Speaker notes stay out of all three ([ADR 0471](adr/0471-a-deck-presentation-names-the-slide-in-each-chapter.md)).
+
+On a relay running v0.78.0 the link opens as an ordinary page with the slides below each other.
+Upgrade the relay for slide controls and live slide following.
+The presenting device also needs the updated dashboard to send slide changes and save them as Chapters.

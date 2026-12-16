@@ -20,6 +20,7 @@ const MEDIA = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,12
 // (ADR 0418), which reads the files from the cache itself.
 const RELAY_PATHS = new Set(['/', '/.imprint/bootstrap.js', '/.imprint/replica', '/.imprint/replica.js',
   '/.imprint/present.js', '/.imprint/rrweb-replay.js', '/.imprint/rrweb-replay.css']);
+RELAY_PATHS.add('/.imprint/deck.js');
 RELAY_PATHS.add('/.imprint/pin.js'); // the pin tool the bootstrap adds to the pages (ADRs 0417, 0425)
 
 const LABEL = self.location.hostname.split('.')[0];

@@ -10,6 +10,7 @@ type Slide = { id: string; title: string };
 type Deck = { slides: Slide[]; index: number };
 type Panels = { list: boolean; notes: boolean };
 type StageProps = {
+  presentSlide?: (id: string, title: string) => void;
   panels: Panels; onPanels: (panels: Panels) => void;
   artifact: string; version: ArtifactVersion; workspace?: string;
   frame: RefObject<HTMLIFrameElement | null>; lastSlide: RefObject<string | null>;
@@ -194,6 +195,11 @@ export function DeckStage(props: StageProps) {
   const { panels: { list, notes }, onPanels } = props;
   const notesButton = useRef<HTMLButtonElement>(null);
   const slide = slides[index];
+  const present = useEffectEvent(() => {
+    if (slide) props.presentSlide?.(slide.id, slide.title);
+  });
+  const presenting = !!props.presentSlide;
+  useEffect(() => { if (presenting && slide) present(); }, [presenting, slide]);
   const hasNotes = version.files.some((f) => f.path === "notes.json");
   const showNotes = hasNotes && notes && !full && !!slide;
   const copy = () => {

@@ -42,11 +42,11 @@ export function linkIdOf(proof) {
 
 // sealBundle packs and seals files ({path: {type, text}}) as ADR 0412's
 // bundle; a version turns the viewer's Comment tool on.
-export async function sealBundle(key, title, files, expiresAt, version) {
+export async function sealBundle(key, title, files, expiresAt, version, kind = 'page') {
   const paths = Object.keys(files);
   const bodies = paths.map((path) => Buffer.from(files[path].text));
   const header = Buffer.from(JSON.stringify({
-    format: 1, title, kind: 'page', number: 1, entry: 'index.html', expires_at: expiresAt, ...(version ? {version} : {}),
+    format: 1, title, kind, number: 1, entry: 'index.html', expires_at: expiresAt, ...(version ? {version} : {}),
     files: paths.map((path, i) => ({path, type: files[path].type, size: bodies[i].length,
       sha256: createHash('sha256').update(bodies[i]).digest('hex')})),
   }));
@@ -111,7 +111,8 @@ export const deflate = (batch) => deflateRawSync(Buffer.from(JSON.stringify(batc
 // A Device holds one presentation link. sink sends a frame object as the
 // device's /_share connection does; announce() connects it to a relay.
 export class Device {
-  constructor({linkKey, proof, files, title, expiresAt, version}) {
+  constructor({linkKey, proof, files, title, expiresAt, version, kind}) {
+    this.kind = kind;
     this.linkKey = linkKey;
     this.version = version;
     this.proof = proof;
@@ -140,7 +141,7 @@ export class Device {
   }
 
   async announce(url) {
-    this.bundle = await sealBundle(this.linkKey, this.title, this.files, this.expiresAt, this.version);
+    this.bundle = await sealBundle(this.linkKey, this.title, this.files, this.expiresAt, this.version, this.kind);
     this.key = await presentKey(this.linkKey);
     const socket = new WebSocket(url);
     socket.binaryType = 'arraybuffer';

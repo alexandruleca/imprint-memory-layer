@@ -63,6 +63,7 @@ const (
 	// The bootstrap page's script, at a path no file of a Version can take:
 	// the service worker leaves it, and the page itself, to the relay.
 	shareBootstrapPath = "/.imprint/bootstrap.js"
+	shareDeckPath      = "/.imprint/deck.js"
 
 	shareLinksPerConnection = 1000
 	shareGetsPerProvider    = 16
@@ -93,6 +94,8 @@ var (
 	shareViewerScript []byte
 	//go:embed share/bootstrap.html
 	shareBootstrapPage []byte
+	//go:embed share/deck.js
+	shareDeckScript []byte
 	//go:embed share/bootstrap.js
 	shareBootstrapScript []byte
 	//go:embed share/sw.js
@@ -483,6 +486,8 @@ func (s *shareRelay) serveName(w http.ResponseWriter, r *http.Request, name shar
 			serveShareFile(w, "text/html; charset=utf-8", shareBootstrapPage)
 		case read && r.URL.Path == "/sw.js":
 			serveShareFile(w, "text/javascript; charset=utf-8", shareServiceWorker)
+		case read && r.URL.Path == shareDeckPath:
+			serveShareFile(w, "text/javascript; charset=utf-8", shareDeckScript)
 		case read && r.URL.Path == shareBootstrapPath:
 			serveShareFile(w, "text/javascript; charset=utf-8", shareBootstrapScript)
 		case read && r.URL.Path == sharePinPath: // the pin tool the bootstrap adds (relay_comment.go)
