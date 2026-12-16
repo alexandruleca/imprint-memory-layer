@@ -1215,7 +1215,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             mend_refs['mend_claim'] = reservation['id']
             run['refs'] = json.dumps(mend_refs)
             store.update(run_id, refs=run['refs'])
-            delivery_problem = claimcheck.exchange(workspace, time.time(), on_wait=waiting)
+            delivery_problem = claimcheck.exchange(workspace, time.time(), task=task, on_wait=waiting)
             if delivery_problem:
                 raise ClaimUnconfirmed(delivery_problem)
             if not mending.holds_claim(run):

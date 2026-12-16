@@ -3,16 +3,18 @@
 The dashboard server keeps one encrypted relay room open with each paired
 device it both sends to and receives from. Over it a device pushes its Live
 report every 3 seconds while the other one watches, and answers requests
-(``live``, ``watch``, ``trail`` for an agent's conversation). Nothing is
-stored: links, reports and their state live in this process.
+(``live``, ``watch``, ``trail`` for an agent's conversation, ``claim`` for a
+Dispatched session's claim). Nothing of a report is stored: links, reports
+and their state live in this process. Only ``claim`` stores anything: one
+Task's records, on the Board.
 
 The room and the key come from the pair: the room id is an HMAC of the
 pair's room keyed by its secret, and the sync handshake (``sync_ws._accept``
 and ``_join``) runs on the secret as its PIN, the lower fingerprint
 providing. After it, sealed JSON frames::
 
-    provider → {"live": V, "min": M, "name": …, "pairs": P, "device": {fingerprint, …}}
-    consumer → {"live": V, "min": M, "name": …, "pairs": P}
+    provider → {"live": V, "min": M, "name": …, "pairs": P, "claims": true, "device": {fingerprint, …}}
+    consumer → {"live": V, "min": M, "name": …, "pairs": P, "claims": true}
                or  {"refused": "version", "live": V, "min": M}
     either   → {"id": …, "op": …, "body": {…}}                  a request
              → {"id": …, "ok": true, "body": …}                 its answer
@@ -20,6 +22,8 @@ providing. After it, sealed JSON frames::
              → {"push": "live", "body": report, "at": t}        while watched
              → {"pairs": P}                                     its pairs changed
              → {"refused": "…"}                                 a frame it would not read
+
+``claims`` says the device answers ``claim``; an older release leaves it out.
 
 ``P`` is ``{"sends": [pair id, …], "receives": [pair id, …]}``: the active,
 enabled pairs with the other device that send from this one and that bring
@@ -238,6 +242,50 @@ async def _watch(link: 'Link', body: dict):
 async def _live(link: 'Link', body: dict):
     """This device's report now, as a push would carry it."""
     return await link._read_report()
+
+
+@handler('claim')
+async def _claim(link: 'Link', body: dict):
+    """``{pair, task, records}``: the other device claimed a Task for a
+    Dispatched session. Store its records of that Task, then answer with this
+    device's: a claim made here before is among them, and one made here
+    afterwards finds the other device's."""
+    return await asyncio.to_thread(_take_claim, link, body)
+
+
+def _take_claim(link: 'Link', body: dict) -> dict:
+    from . import config
+    from .tasks import travel
+    record = _claim_pair(link, body.get('pair'))
+    if record is None:
+        raise LinkError('That pairing is no longer active')
+    workspace, task = record['workspace'], body.get('task')
+    if workspace not in config.get_known_workspaces():
+        raise LinkError('That workspace no longer exists')
+    try:
+        travel.store(task, body.get('records'), workspace)
+    except ValueError as error:
+        raise LinkError(str(error)) from error
+    return {'records': travel.records(task, workspace)}
+
+
+def _claim_pair(link: 'Link', pair_id) -> dict | None:
+    """This device's record of a pair that carries claims on ``link`` now:
+    active, enabled and both ways on both devices. Read again at the point of
+    use: a pause here counts before the link has told the other device."""
+    from . import sync_pairs
+    theirs = link.theirs
+    if theirs is None or not isinstance(pair_id, str) or pair_id not in theirs['sends'] & theirs['receives']:
+        return None
+    try:
+        record = sync_pairs.get(pair_id)
+    except ValueError:
+        return None
+    policy = sync_ws.SyncPolicy.parse(record['direction'])
+    if (record['state'] == 'active' and record.get('enabled') is True and policy.send and policy.receive
+            and record['peer']['fingerprint'] == link.plan.fingerprint):
+        return record
+    return None
 
 
 def _trail_page(value) -> int | None:
@@ -518,6 +566,7 @@ class Link:
         self.since = self.seen_at = self.report_at = None
         self.report: dict | None = None
         self.version: int | None = None
+        self.claims = False      # the other device answers ``claim``
         self.error = ''
         self.refusals = 0        # frames the other device would not read
         self.watched = False     # the other device watches this one
@@ -626,7 +675,8 @@ class Link:
         async with ws_connect(relay.url(plan.room, role), max_size=SOCKET_LIMIT, max_queue=4, close_timeout=2) as ws:
             self._socket = ws
             told = self.scope.told()
-            hello = {'live': self.speaks[0], 'min': self.speaks[1], 'name': socket.gethostname(), 'pairs': told}
+            hello = {'live': self.speaks[0], 'min': self.speaks[1], 'name': socket.gethostname(), 'pairs': told,
+                     'claims': True}
             if plan.provider:
                 channel, peer = await sync_ws._accept(ws, plan.room, plan.secret)
                 self._check_identity(peer)
@@ -649,6 +699,7 @@ class Link:
             if not plan.provider:
                 await channel.send(hello)
             self._channel, self.version, self.theirs, self._told = channel, version, pairs, told
+            self.claims = theirs.get('claims') is True
             self.name = sync_ws._printable(theirs.get('name') or self.name, 128)
             self.online, self.since, self.seen_at, self.error = True, time.time(), time.time(), ''
             self._sync_watch()
@@ -817,6 +868,7 @@ class Link:
         self._channel, self.online, self.report, self.report_at = None, False, None, None
         self.watched = self.watching = False
         self.theirs = self._told = None
+        self.claims = False
         for task in list(self._tasks):
             task.cancel()
         self._pusher = self._watch_change = self._telling = None
@@ -957,6 +1009,13 @@ def want(seconds: float = WATCH_LEASE) -> None:
 def peers() -> list[dict]:
     """Each linked device: online, name, last report and when, from any thread."""
     return [link.state() for link in list(_links.values())]
+
+
+def takes_claims(fingerprint: str, pair_id: str) -> bool:
+    """Whether a claim can go to that device over its live link now, for the
+    workspace of that pair; from any thread."""
+    link = _links.get(fingerprint)
+    return link is not None and link.online and link.claims and _claim_pair(link, pair_id) is not None
 
 
 async def request(fingerprint: str, op: str, body: dict | None = None, timeout: float = REQUEST_TIMEOUT):

@@ -182,6 +182,10 @@ def _prepare(conn: sqlite3.Connection) -> None:
     # forgotten when a role is switched on there again, so a person's own off is never taken for it.
     conn.execute('CREATE TABLE IF NOT EXISTS switch_offs (workspace TEXT PRIMARY KEY, at REAL NOT NULL,'
                  ' failure_limit INTEGER NOT NULL, failures INTEGER NOT NULL, task TEXT)')
+    # Workspaces whose last claim did not reach a paired device in time, and until when no other claim
+    # is tried there (ADR 0352): kept here so the CLI's status shows what holds the dashboard server's.
+    conn.execute('CREATE TABLE IF NOT EXISTS claim_holds (workspace TEXT PRIMARY KEY, until REAL NOT NULL,'
+                 ' reason TEXT NOT NULL)')
     if 'check' not in {row[1] for row in conn.execute('PRAGMA table_info(pass_overs)')}:
         with _write_locked(conn):  # a table made by this Task's first version (ADR 0299)
             if 'check' not in {row[1] for row in conn.execute('PRAGMA table_info(pass_overs)')}:
@@ -639,6 +643,19 @@ def list_pass_overs(workspace: str | None = None) -> list[dict]:
                 'SELECT workspace, task, role, reason, since, "check" FROM pass_overs WHERE workspace = ? ORDER BY since',
                 (workspace,)).fetchall()
     return [dict(row) for row in rows]
+
+
+def hold_claims(workspace: str, until: float, reason: str) -> None:
+    """Try no other claim in ``workspace`` before ``until``, for ``reason``."""
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT OR REPLACE INTO claim_holds VALUES (?, ?, ?)', (workspace, until, reason))
+
+
+def claim_hold(workspace: str) -> dict | None:
+    """``hold_claims``' last hold on ``workspace``, over or not."""
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT until, reason FROM claim_holds WHERE workspace = ?', (workspace,)).fetchone()
+    return dict(row) if row else None
 
 
 def switch_off(workspace: str) -> dict | None:

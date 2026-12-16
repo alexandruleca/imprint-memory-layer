@@ -385,6 +385,8 @@ class Dispatcher:
             (row['workspace'], row['task']): (row['role'], row['reason'], float(row['since']), row['check'])
             for row in store.list_pass_overs()
         }
+        # Workspaces where a mending's claim last held every start: their Reviews and Work are next.
+        self._mend_waited: set[str] = set()
         self._stopping, self._wake = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
         self._next_pass = self._next_cleanup = self._next_setup = 0.0
@@ -497,7 +499,10 @@ class Dispatcher:
         mending first when Mend is on (ADR 0311), then landing (not held by the
         session concurrency gate, ADR 0239), then Reviews where the Review role
         is on, then Stale and Ready Tasks where Work is on; only when none of
-        them started, a Backlog refinement where Refine is on (ADRs 0230, 0237)."""
+        them started, a Backlog refinement where Refine is on (ADRs 0230, 0237).
+        A mending whose claim did not reach a paired device holds its workspace
+        for a while (``claimcheck.defer``); after that the others go before the
+        next mending there, or one slow device would keep them from ever starting."""
         workspaces = store.switched_on_workspaces()
         for workspace in workspaces:
             if store.roles(workspace) & {'work', 'refine'}:
@@ -542,6 +547,7 @@ class Dispatcher:
                 assume_due(workspace, landing_only='work' not in roles)
             if claimcheck.hold_reason(workspace):
                 continue
+            self._mend_waited.discard(workspace)  # this pass is theirs, whatever comes of it
             eligible.append(workspace)
             # Reviews first among the flow roles (ADR 0221). Build both lists before attempting a start.
             review_tasks, work_tasks = self._listed(workspace, 'review'), self._listed(workspace, 'work')
@@ -568,7 +574,7 @@ class Dispatcher:
                       for state in mending.due(workspace)]
         candidates.sort(key=lambda entry: entry[1]['symptom']['kind'] != symptoms.SWITCH_OFF)
         for workspace, state in candidates:
-            if state.get('id') and claimcheck.hold_reason(workspace):
+            if state.get('id') and (workspace in self._mend_waited or claimcheck.hold_reason(workspace)):
                 continue
             started = self._start_mend(state, workspace)
             if started is not _PASSED:
@@ -604,6 +610,8 @@ class Dispatcher:
                 cancelled=lambda: self._called_off(workspace, mending.ROLE))
         except (dispatched.Cancelled, dispatched.ClaimUnconfirmed) as called_off:
             self._clear_pass_over(key)
+            if isinstance(called_off, dispatched.ClaimUnconfirmed):
+                self._mend_waited.add(workspace)
             print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {called_off}",
                   file=sys.stderr, flush=True)
             return None

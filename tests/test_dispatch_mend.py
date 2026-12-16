@@ -11,9 +11,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import landing, tasks
-from imprint.dispatch import dispatched, guards, loop, mending, status, store, symptoms
+from imprint.dispatch import claimcheck, dispatched, guards, loop, mending, status, store, symptoms
 
 from gone_process import gone_pid as _gone_pid
+from test_dispatch_claims import _pair
 from test_dispatch_loop import LoopCase, _until
 from test_dispatch_run import _git
 from test_dispatch_symptoms import BoardCase
@@ -324,6 +325,34 @@ class RunTests(LoopCase):
              patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
              patch.object(loop.folders, 'resolve', return_value=self.folder):
             self.assertIsNone(self.dispatcher.mend())
+
+    def test_a_mending_a_slow_device_keeps_from_starting_leaves_work_its_turn(self):
+        """T-csza1: one mending went first on every pass, waited for a device
+        whose sync was slow, and held the workspace: Work never tried a Task."""
+        self._symptom()
+        ready = tasks.create('Ready work', project='shop', status='ready', acceptance=['ok'])['id']
+        store.set_roles('default', {'mend', 'work'})
+        _pair(seen=30)
+        tried, reason = [], 'timed out confirming Board delivery to bedrock'
+
+        def never_confirmed(workspace, claimed_at, *, task, **_):
+            tried.append(task)
+            return reason
+        with redirect_stderr(io.StringIO()), \
+             patch.object(claimcheck, 'exchange', never_confirmed), \
+             patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(loop.folders, 'resolve', return_value=self.folder):
+            for _ in range(3):
+                self._symptom()  # still due: trying the Task forgets why it was passed over
+                self.assertIsNone(self.dispatcher.dispatch())
+                self.assertEqual(claimcheck.hold_reason('default'), reason)
+                self.assertIsNone(self.dispatcher.dispatch())  # held: nothing is tried
+                store.hold_claims('default', 0, reason)  # the hold ends
+        self.assertEqual([run['role'] for run in reversed(store.recent(5))], ['mend', 'work', 'mend'])
+        self.assertEqual(tried[0], self.task)
+        self.assertIn(tried[1], (self.task, ready))
+        self.assertEqual(len(tried), 3)
 
     def test_mending_shares_concurrency_and_daily_limit(self):
         self._symptom()

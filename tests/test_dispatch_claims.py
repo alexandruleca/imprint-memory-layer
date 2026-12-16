@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -239,9 +240,19 @@ class BeforeStartingTests(DispatchCase):
         self.assertEqual(len([event for task in (self.task, other) for event in tasks.history(task)
                               if event['kind'] == 'claimed']), 1)
         self.assertEqual(status.status('default', projects=False)['claim_hold'], reason)
-        after_wait = time.monotonic() + claimcheck.WAIT_SECONDS + 1
-        with patch.object(claimcheck.time, 'monotonic', return_value=after_wait):
+        # `istaryo tasks dispatch status` runs in a process of its own and must show what holds the server.
+        shown = subprocess.run([sys.executable, '-c', 'from imprint.dispatch import claimcheck; '
+                                "print(claimcheck.hold_reason('default'))"],
+                               cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True)
+        self.assertEqual(shown.stdout.strip(), reason)
+        after_wait = time.time() + claimcheck.WAIT_SECONDS + 1
+        with patch.object(claimcheck.time, 'time', return_value=after_wait):
             self.assertIsNone(claimcheck.hold_reason('default'))
+
+    def test_a_clock_set_back_does_not_prolong_a_hold(self):
+        _pair(seen=30)
+        store.hold_claims('default', time.time() + 10 * claimcheck.WAIT_SECONDS, 'timed out')
+        self.assertIsNone(claimcheck.hold_reason('default'))
 
     def test_a_claim_the_person_released_while_waiting_starts_nothing(self):
         pair = _pair(seen=30)
