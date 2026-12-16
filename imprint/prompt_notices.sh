@@ -10,22 +10,21 @@
 # (IMPRINT_PROMPT_DATA=DATA_DIR IMPRINT_NOTICE_EVENT=EVENT . prompt_notices.sh);
 # Codex setup and the WSL bridge run it (sh prompt_notices.sh DATA_DIR EVENT
 # [DISTRIBUTION]). The event defaults to UserPromptSubmit, as the hook of
-# earlier releases registered it. Only the start of the input is read, and in
-# bash (Git Bash on Windows, where each process costs tens of milliseconds)
-# nothing else starts unless a notice waits.
+# earlier releases registered it. Of a call that succeeded only the start is
+# read, and in bash 5 (Git Bash on Windows, where each process costs tens of
+# milliseconds) nothing else starts unless a notice waits.
 data=${IMPRINT_PROMPT_DATA:-$1}
 event=${IMPRINT_NOTICE_EVENT:-${2:-UserPromptSubmit}}
 distribution=$3
 case "$event" in UserPromptSubmit | PostToolUse | PostToolUseFailure | PreToolUse) ;; *) exit 0 ;; esac
 folder="$data/prompt-notices"
 [ -d "$folder" ] || exit 0
-if [ "$event" = PostToolUseFailure ]; then
-	input=$(cat) # a failed call says last whether the person stopped it
-elif [ -n "${BASH_VERSION:-}" ]; then
-	IFS= read -r -n 2048 input
-else
-	input=$(head -c 2048)
-fi
+most=2048
+[ "$event" != PostToolUseFailure ] || most=1000000 # whether the person stopped it comes last
+case "${BASH_VERSION:-}" in
+[5-9].* | [1-9][0-9].*) IFS= read -r -N "$most" input ;; # -N reads in blocks
+*) input=$(head -c "$most") ;;
+esac
 # The first key tells the client: each puts its conversation first, under a
 # name of its own, and a tool's input further on may hold any of these names.
 first=${input#*\"}
