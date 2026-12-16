@@ -33,6 +33,7 @@ SCRIPT = Path(__file__).with_name('sandbox.sh')
 NAME = 'istaryo-sandbox'
 FAILED = 78   # sandbox.sh could not build the sandbox; its reason is on stderr
 CANARY = '.istaryo-canary-'
+STARTING = 60   # seconds in which sandbox.sh waits for Istaryo's tools
 
 # Run inside, as ``sh -c INSIDE <canary> <main checkout's git folder or ''> <Istaryo's data folder or ''>``: each
 # line is one way out that is open. Nothing printed but "held" means the sandbox holds.

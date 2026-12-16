@@ -327,11 +327,29 @@ class RealSandboxTests(unittest.TestCase):
         server.write_text(f'import os, sys\nopen({str(self.home / "pid")!r}, "a").write(f"{{os.getpid()}}\\n")\n'
                           'for line in sys.stdin: print(line.strip(), flush=True)\n', encoding='utf-8')
         self.assertEqual(self.inside('echo done', server=f'exec {sys.executable} {server}'), (0, 'done\n'))
+        self.assertEqual(self.left([int(pid) for pid in (self.home / 'pid').read_text(encoding='utf-8').split()]), [])
+
+    def left(self, pids):
+        """Those of ``pids`` that still run after a while."""
         deadline = time.monotonic() + 10
-        started = [int(pid) for pid in (self.home / 'pid').read_text(encoding='utf-8').split()]
-        while any(Path(f'/proc/{pid}').exists() for pid in started) and time.monotonic() < deadline:
+        while (found := [pid for pid in pids if Path(f'/proc/{pid}').exists()]) and time.monotonic() < deadline:
             time.sleep(.05)
-        self.assertEqual([pid for pid in started if Path(f'/proc/{pid}').exists()], [])
+        return found
+
+    def test_a_server_that_answers_after_the_end_leaves_no_shell_waiting_for_a_client(self):
+        server = self.home / 'late.py'
+        server.write_text(f'import sys, time\nopen({str(self.home / "up")!r}, "w").close()\ntime.sleep(1.5)\n'
+                          'for line in sys.stdin: print(line.strip(), flush=True)\n', encoding='utf-8')
+        started = subprocess.Popen(sandbox.wrap(['sh', '-c', 'echo started'], cwd=str(self.tree), tmp=str(self.tmp), server=f'exec {sys.executable} {server}'),
+                                   env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+        while not (self.home / 'up').exists():
+            time.sleep(.05)
+        started.terminate()
+        # Whatever is left would hold the output open.
+        self.assertEqual((started.communicate(timeout=20)[0], started.returncode), (b'', 143))
+
+    def test_whoever_waits_for_the_tools_knows_how_long_the_script_does(self):
+        self.assertIn(f'-ge {sandbox.STARTING * 10} ]', sandbox.script())
 
     def test_the_clients_exit_code_comes_back(self):
         self.assertEqual(self.inside('exit 7')[0], 7)

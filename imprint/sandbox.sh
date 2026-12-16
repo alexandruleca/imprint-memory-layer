@@ -34,9 +34,14 @@ lines='
 keeper='' held=''
 ended() {
 	if [ -n "$keeper" ]; then
+		# A server that answers after this opens no pipe. What waits at one already goes on, finds nobody there, and
+		# ends with its server; what was about to wait does after a moment.
+		true >"$tools/over"
 		kill "$keeper"
-		# What still waits for a client at a pipe goes on, finds nobody there, and ends with its server.
-		true <>"$tools/in" 3<>"$tools/out"
+		for pause in .1 0; do
+			true <>"$tools/in" 3<>"$tools/out"
+			sleep $pause
+		done
 	fi 2>/dev/null
 	IFS=$lines
 	for file in $held; do rm -f -- "$file"; done
@@ -282,9 +287,10 @@ if [ -n "$server" ]; then
 	(while :; do
 		{
 			printf '%s\n' '{"jsonrpc":"2.0","id":"istaryo-ready","method":"ping"}'
-			exec cat <"$tools/in"
+			[ -e "$tools/over" ] || exec cat <"$tools/in"
 		} | sh -c "$server" 2>>"$tools/server.log" | {
 			read -r first
+			[ ! -e "$tools/over" ] || exit 0
 			case $first in
 			*istaryo-ready*) true >"$tools/up" && exec cat >"$tools/out" ;;
 			*) true >"$tools/down" && true >"$tools/out" ;;
