@@ -473,6 +473,22 @@ class ImportGuardTests(StoreCase):
         self.assertEqual(self.sources(), {'project/later.md'})
         self.assertEqual(self.arrive(('project/plan.md', 'changed once more', '')), {'inserted': 0, 'updated': 0, 'skipped': 1})
 
+    def test_a_fact_from_a_source_purged_here_stays_out_and_the_rest_still_arrives(self):
+        from imprint import imprint_graph as kg, purge, sync_ws
+        kg.add('gate', 'opens with', 'a key', source='project/plan.md')
+        purge.purge('project/plan.md', kind='source', apply=True)
+        self.assertEqual(kg.query('gate'), [])
+        stream = Path(tempfile.mkdtemp()) / 'stream.jsonl'
+        self.addCleanup(lambda: stream.unlink(missing_ok=True))
+        stream.write_text('\n'.join(json.dumps(frame) for frame in [
+            {'kind': 'batch', 'dataset': 'facts', 'records': [
+                {'subject': subject, 'predicate': 'opens with', 'object': 'a key', 'valid_from': 1000.0 + n, 'source': source}
+                for n, (subject, source) in enumerate((('gate', 'project/plan.md'), ('shed', 'project/later.md'), ('barn', '')))]},
+            {'kind': 'done'}]))
+        stats = sync_ws.process_import_buffer(str(stream), self.workspace)
+        self.assertEqual(stats['facts'], {'inserted': 2, 'updated': 0, 'skipped': 1})
+        self.assertEqual([len(kg.query(subject)) for subject in ('gate', 'shed', 'barn')], [0, 1, 1])
+
     def test_a_folder_purged_here_is_not_the_other_devices_folder_of_the_same_name(self):
         from imprint import purge
         with tempfile.TemporaryDirectory() as folder:
