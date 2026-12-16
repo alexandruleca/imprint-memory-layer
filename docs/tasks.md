@@ -19,7 +19,7 @@ A one-shot `istaryo sync` session and snapshot files do not carry it.
 In **Settings → Forge**, switch **Board work on this device** off or on in either dashboard mode.
 The same choice from a terminal is `istaryo config set tasks.enabled false` or `istaryo config set tasks.enabled true`.
 It defaults to on and covers all workspaces and the WSL clients served by a Windows installation.
-Each paired device makes its own choice ([ADR 0485](adr/0485-board-work-is-a-device-choice.md)).
+Each paired device makes its own choice ([ADR 0486](adr/0486-board-work-is-a-device-choice.md)).
 
 Turning it off stops the Dispatcher on this device.
 The usual Stop path pushes committed work and releases Dispatched claims.
