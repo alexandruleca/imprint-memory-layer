@@ -10,10 +10,13 @@ from pathlib import Path
 from .. import sandbox
 
 TIMEOUT = 60
+# ``sh -c CLEAR sh <folder>...``: away with folders whose copies of the person's may be read-only.
+CLEAR = 'chmod -R u+rwx -- "$@" 2>/dev/null; rm -rf -- "$@"'
 # A folder for trying the sandbox, beside the runs' own temp folders; prints the home folder and the new one. It gets a
 # copy of what a run gets, so one that a crash left goes first.
 SCRATCH = ('umask 077; mkdir -p -- "$HOME/.imprint/tmp" && '
-           'find "$HOME/.imprint/tmp" -maxdepth 1 -name "check-*" -mmin +15 -exec rm -rf -- {} + ; made=$(mktemp -d -- "$HOME/.imprint/tmp/check-XXXXXX") && '
+           f"find \"$HOME/.imprint/tmp\" -maxdepth 1 -name 'check-*' -mmin +15 -exec sh -c '{CLEAR}' sh {{}} + ; "
+           'made=$(mktemp -d -- "$HOME/.imprint/tmp/check-XXXXXX") && '
            'mkdir -- "$made/work" "$made/tmp" && printf "%s\\n" "@scratch" "$HOME" "$made"')
 # ``sh -c STORE sh <file>``, with what goes into it on standard input.
 STORE = 'umask 077; cat >"$1"'
@@ -44,6 +47,18 @@ def run(where: str | None, argv: list[str], given: str = '', limit: int = TIMEOU
     return out
 
 
+def text(path: str, where: str | None) -> str:
+    """What is in the person's file ``path``, '' without one; an error when
+    it is there and cannot be read. Read inside the distribution, since its
+    share follows no link to an absolute path."""
+    if where:
+        return run(where, ['sh', '-c', '[ ! -e "$1" ] || cat -- "$1"', 'sh', path])
+    try:
+        return Path(path).read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return ''
+
+
 def home(where: str | None) -> str:
     if where:
         from . import wsl
@@ -69,6 +84,6 @@ def tried(call, shown: tuple[str, ...], attempt) -> str | None:
         return str(error)
     finally:
         try:
-            call(['rm', '-rf', '--', scratch])
+            call(['sh', '-c', CLEAR, 'sh', scratch])
         except (OSError, RuntimeError):
             pass  # the next try removes it

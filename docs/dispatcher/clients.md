@@ -31,12 +31,13 @@ Your other MCP servers, and OpenCode's tools that publish pages or make pictures
 OpenCode is found on PATH or in a folder its installers use, such as `~/.opencode/bin`; `dispatch.opencode.command` names another place.
 Once Istaryo is connected to it, OpenCode takes its turn among your clients: untick it on the Board's strip when its model is too small for your Tasks.
 
-Grok has a sandbox and has its model review each action, but its sandbox leaves your keys, Docker and Windows programs in reach, so it runs inside Istaryo's too, in the same places as OpenCode ([ADR 0460](../adr/0460-dispatched-grok-has-a-home-of-its-own-and-borrows-the-sign-in.md)).
+Grok has a sandbox and a check of each action, in which its model reviews what reaches beyond the project, but its sandbox leaves your keys, Docker and Windows programs in reach, so it runs inside Istaryo's too, in the same places as OpenCode ([ADR 0460](../adr/0460-dispatched-grok-has-a-home-of-its-own-and-borrows-the-sign-in.md)).
 Each session gets a Grok folder of its own that ends with it; your `~/.grok` is not changed.
 From your settings it takes the model, the sign-in, what leaves your computer, which tools there are, and what you refuse or want to be asked about, in Claude Code's settings too.
 Everything else stays behind: what you always approve, hooks, plugins, your other MCP servers, and pictures and videos.
+An answer you gave in one of Grok's prompts stays behind too, so put a command no session may run under `[permission] deny` in `~/.grok/config.toml`.
 When an action needs an approval, Grok is told that nobody can give one and goes another way.
-Your sign-in is shown to the session and never copied, so a session starts only when the sign-in outlasts it by half an hour; otherwise the client list says to run `grok login`, or to open Grok once.
+Your sign-in is shown to the session and never copied, so a session starts only when the sign-in outlasts it; otherwise the client list says to run `grok login`, or to open Grok once.
 `dispatch.grok.command` names Grok's binary when it is neither on PATH nor in `~/.grok/bin`.
 Once Istaryo is connected to it, Grok takes its turn among your clients; untick it on the Board's strip to leave it out.
 

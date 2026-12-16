@@ -1000,13 +1000,14 @@ def _published_task_tip(task: str, folder: dict, workspace: str, *,
 def start(task: str, *, workspace: str | None = None, client: str | None = None,
           role: str = 'work', handback: bool = False, landing: dict | None = None,
           symptom: dict | None = None, live_holder: dict | None = None, folder: dict | None = None,
-          on_wait=None, cancelled=None) -> tuple[dict, subprocess.Popen]:
+          on_wait=None, cancelled=None, minutes: float | None = None) -> tuple[dict, subprocess.Popen]:
     """Claim ``task`` and start a Dispatched session of ``client`` on it
     (by default, choose by assignment, role pin, device default and
     Rotation, ADRs 0261 and 0298): (the run's record, the client's process).
     ``cancelled`` says why the run must not start after all, or None; it
     is asked while the claim travels and once more before the client
-    starts, and an answer raises ``Cancelled``.     A mending (``role='mend'``)
+    starts, and an answer raises ``Cancelled``. ``minutes`` is its time
+    limit, by default ``dispatch.session_minutes``. A mending (``role='mend'``)
     may omit a Board Task (device symptom) and never claims: a claim
     checkpoint with no branch would empty the Handoff, and claiming a
     Stale Task would release it to Ready (ADR 0311)."""
@@ -1284,7 +1285,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         # The client's own folder beside the .last file, as the client sees it.
         context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
                    'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client',
-                   'tmp_dir': tmp_dir}
+                   'tmp_dir': tmp_dir, 'minutes': minutes}
         runners.check(runner.argv(binary, context), runner=runner)  # a refused command line goes no further
         fields = {'worktree': worktree['path'], 'branch': worktree['branch'], 'base': worktree['base']}
         if landing:
@@ -2092,7 +2093,7 @@ def run(task: str, *, workspace: str | None = None, client: str | None = None, m
     """Dispatch ``task`` now, to work on it or (``role='review'``) to review
     it, and wait for its session to end: the run's record."""
     started, proc = start(task, workspace=workspace, client=client, role=role, handback=handback,
-                          symptom=symptom, live_holder=live_holder, folder=folder)
+                          symptom=symptom, live_holder=live_holder, folder=folder, minutes=minutes)
     if on_start:
         on_start(started)
     return watch(started, proc, minutes=minutes)

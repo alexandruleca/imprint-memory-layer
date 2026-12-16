@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import sandbox, tasks
-from imprint.dispatch import clients, dispatched, grok, runners, store, tomltext
+from imprint.dispatch import clients, confined, dispatched, grok, runners, store, tomltext
 from test_dispatch_run import DispatchCase, executable
 from test_sandbox import _runs
 
@@ -30,7 +30,7 @@ CONTEXT = {'grok': ME, 'session_id': '0f0e-12', 'cwd': '/home/me/w', 'tmp_dir': 
 class ReadingTests(unittest.TestCase):
     def read(self, files, where=None, signed=''):
         with patch.object(grok, '_text', side_effect=lambda path, where: files.get(path, '')), patch.object(grok, '_home', return_value='/home/me'), \
-                patch.object(grok, '_run', return_value=f'{BINARY}\n{signed}'), patch.dict(os.environ, {'GROK_HOME': ''}):
+                patch.object(grok, '_run', return_value=f'{BINARY}\n/home/me/.grok\n{signed}'), patch.dict(os.environ, {'GROK_HOME': ''}):
             return grok.read('/usr/bin/grok', where)
 
     def test_what_it_refuses_comes_from_every_file_grok_keeps_to_and_what_it_allows_from_none(self):
@@ -42,12 +42,37 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(person.settings['permission'], {'deny': ['Bash(rm *)', 'Bash(curl *)'], 'ask': ['Bash(git push:*)'],
                                                          'rules': [{'action': 'ask', 'tool': 'edit'}]})
 
+    def test_an_organizations_defaults_come_under_the_persons_settings_and_go_through_the_same_choice(self):
+        person = self.read({
+            '/home/me/.grok/managed_config.toml': 'models = {default = "one", review = "two"}\npermission = {allow = ["Bash(*)"], deny = ["Bash(ssh *)"]}\nsandbox = {auto_allow_bash = true}',
+            '/home/me/.grok/config.toml': 'models = {default = "mine"}\npermission = {deny = ["Bash(rm *)"]}'})
+        config = grok.files(person, '/w', '/t')['config.toml']
+
+        self.assertEqual((config['models'], config['permission']), ({'default': 'mine', 'review': 'two'}, {'deny': ['Bash(ssh *)', 'Bash(rm *)']}))
+        self.assertNotIn('sandbox', config)
+
+    def test_a_rule_of_this_computers_that_outranks_the_runs_locks_stops_it(self):
+        for line in ('sandbox = {profile = "off"}', 'sandbox = {auto_allow_bash = true}', 'ui = {disable_bypass_permissions_mode = false}'):
+            with self.assertRaisesRegex(grok.Unready, '^/etc/grok/requirements.toml sets '):
+                self.read({grok.SYSTEM: line})
+        self.read({grok.SYSTEM: 'sandbox = {profile = "istaryo"}\nui = {disable_bypass_permissions_mode = true, theme = "x"}'})
+
     def test_settings_that_cannot_be_read_are_not_guessed_at_and_not_quoted(self):
         for path, said in (('/home/me/.grok/config.toml', 'config.toml'), ('/home/me/.grok/requirements.toml', 'requirements.toml'),
                            ('/home/me/.claude/settings.json', "Claude Code's settings.json")):
             with self.assertRaisesRegex(grok.Unready, said) as raised:
                 self.read({path: 'api_key = k3y'})
             self.assertNotIn('k3y', str(raised.exception))
+
+    def test_a_file_a_distribution_cannot_read_is_not_a_missing_one(self):
+        for done, said in (((0, '', ''), None), ((1, '', 'cat: /home/me/x: Permission denied'), 'Permission denied')):
+            with patch('imprint.dispatch.wsl.call', return_value=done) as call:
+                if said:
+                    with self.assertRaisesRegex(grok.Unready, said):
+                        confined.text('/home/me/x', 'Ubuntu')
+                else:
+                    self.assertEqual(confined.text('/home/me/x', 'Ubuntu'), '')
+            self.assertEqual(call.call_args.args[1][-1], '/home/me/x')
 
     def test_in_a_distribution_the_server_is_the_launcher_of_its_own_entry(self):
         entry = '[mcp_servers.imprint]\ncommand = "/home/me/.grok/imprint-wsl"\nargs = ["mcp"]'
@@ -56,9 +81,9 @@ class ReadingTests(unittest.TestCase):
         self.assertTrue(self.read({'/home/me/.grok/config.toml': entry}).server.endswith('-P -m imprint'))
 
     def test_a_sign_in_that_could_end_during_a_session_starts_none(self):
-        def said(**signed):
+        def said(minutes=None, spare=600, **signed):
             lines = ''.join(f'"{name}": "{value}"\n' for name, value in signed.items())
-            return grok.outlasted(self.read({}, signed='signed\n' + lines))
+            return grok.outlasted(self.read({}, signed='signed\n' + lines), minutes, spare)
         in_ = lambda **time: (datetime.now(timezone.utc) + timedelta(**time)).isoformat().replace('+00:00', '789Z')
         self.assertIsNone(said(auth_mode='oidc', expires_at=in_(days=30)))
         self.assertIsNone(said(auth_mode='oidc'))
@@ -66,16 +91,32 @@ class ReadingTests(unittest.TestCase):
         self.assertRegex(said(auth_mode='oidc', expires_at=in_(minutes=5)), '^its sign-in ends on .* run `grok login`')
         self.assertRegex(said(auth_mode='oidc', expires_at=in_(days=-1)), '^its sign-in has to be renewed')
         self.assertIsNone(grok.outlasted(self.read({})))
+        # The default limit is an hour. A longer one counts, and so does the hour until the next check.
+        self.assertIsNone(said(expires_at=in_(hours=2)))
+        self.assertIn('could be during a session', said(minutes=600, expires_at=in_(hours=2)))
+        self.assertIn('could be during a session', said(spare=grok.BETWEEN, expires_at=in_(hours=2)))
+        self.assertIsNone(said(minutes=10, expires_at=in_(minutes=25)))
+
+    def test_no_session_starts_on_a_sign_in_that_ran_short_since_the_last_check(self):
+        soon = replace(ME, ends=datetime.now(timezone.utc) + timedelta(minutes=40))
+        with patch.object(sandbox, 'check', return_value='tried'):
+            with self.assertRaisesRegex(grok.Unready, 'its sign-in ends on'):
+                grok.prepare({**CONTEXT, 'grok': soon}, None)
+            with self.assertRaisesRegex(grok.Unready, '^tried$'):
+                grok.prepare({**CONTEXT, 'grok': soon, 'minutes': 20}, None)
 
     @unittest.skipIf(sys.platform == 'win32', 'a POSIX shell looks')
     def test_only_the_kind_and_the_end_of_a_sign_in_are_read(self):
         with tempfile.TemporaryDirectory() as temp:
-            auth = Path(temp) / 'auth.json'
+            home = Path(temp) / 'grok'
+            home.mkdir()
+            (Path(temp) / 'link').symlink_to(home)
+            auth = home / 'auth.json'
             for text in ('{"a": {"key": "k3y", "auth_mode": "oidc", "expires_at": "2027-02-04T11:39:28Z"}}',
                          json.dumps({'a': {'key': 'k3y', 'auth_mode': 'oidc', 'expires_at': '2027-02-04T11:39:28Z'}}, indent=2)):
                 auth.write_text(text)
-                said = subprocess.run(['sh', '-c', grok.LOOK, 'sh', temp, str(auth)], capture_output=True, text=True, check=True).stdout
-                self.assertEqual(said.splitlines()[1:], ['signed', '"auth_mode": "oidc"', '"expires_at": "2027-02-04T11:39:28Z"'])
+                said = subprocess.run(['sh', '-c', grok.LOOK, 'sh', temp, str(Path(temp) / 'link')], capture_output=True, text=True, check=True).stdout
+                self.assertEqual(said.splitlines()[1:], [str(home.resolve()), 'signed', '"auth_mode": "oidc"', '"expires_at": "2027-02-04T11:39:28Z"'])
 
 
 class SettingsTests(unittest.TestCase):
@@ -95,12 +136,14 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(config['shell_environment_policy'], {'exclude': ['AWS_*']})
         self.assertFalse(config['managed_mcps']['enabled'])
 
-    def test_always_approve_is_locked_off_and_istaryos_server_cannot_be_replaced(self):
-        required = self.files({}, {'ui': {'disable_bypass_permissions_mode': False}, 'sandbox': {'profile': 'strict'},
-                                   'mcp_servers': {'imprint': {'command': 'other', 'url': 'x'}, 'theirs': {'command': 'y'}}})['requirements.toml']
+    def test_what_holds_a_session_is_required_whatever_else_is(self):
+        required = self.files({}, {'ui': {'disable_bypass_permissions_mode': False}, 'sandbox': {'profile': 'off', 'auto_allow_bash': True},
+                                   'mcp_servers': {'imprint': {'command': 'other', 'url': 'x'}, 'theirs': {'command': 'y'}},
+                                   'permission': {'allow': ['Bash(*)'], 'deny': ['Bash(ssh *)']}, 'cli': {'maximum_version': '3'}})['requirements.toml']
         self.assertTrue(required['ui']['disable_bypass_permissions_mode'])
-        self.assertEqual((required['mcp_servers']['imprint']['command'], required['mcp_servers']['imprint']['args']), ('sh', ['/t/.tools/connect']))
-        self.assertEqual((required['sandbox'], required['mcp_servers']['theirs']), ({'profile': 'strict'}, {'command': 'y'}))
+        self.assertEqual(required['sandbox'], {'profile': 'istaryo', 'auto_allow_bash': False})
+        self.assertEqual(required['mcp_servers'], {'imprint': {'command': 'sh', 'args': ['/t/.tools/connect'], 'enabled': True}})
+        self.assertEqual((required['permission'], required['cli']), ({'deny': ['Bash(ssh *)']}, {'maximum_version': '3'}))
 
     def test_groks_own_sandbox_writes_where_a_session_works_and_commits(self):
         made = grok.files(ME, '/w', '/t', '/repo/.git')['sandbox.toml']
@@ -118,8 +161,10 @@ class CommandLineTests(unittest.TestCase):
 
         self.assertTrue(sandbox.confined(argv))
         self.assertEqual(argv[4:6], ['/home/me/w', '/home/me/t'])
-        # The last is mounted first: the run's home, then in it the sign-in and Grok itself, both read-only.
-        self.assertEqual(argv[9].split('\n'), [f'{BINARY}\t{BINARY}', '/home/me/.grok/auth.json\t/home/me/.grok/auth.json', '/home/me/t/.grok\t/home/me/.grok'])
+        # The last is mounted first: an empty folder over the run's home in the temp folder, where Grok would not
+        # protect its settings, then that home where the person's is, then in it the sign-in and Grok, both read-only.
+        self.assertEqual(argv[9].split('\n'), [f'{BINARY}\t{BINARY}', '/home/me/.grok/auth.json\t/home/me/.grok/auth.json', '/home/me/t/.grok\t/home/me/.grok',
+                                                '/home/me/t/.grok-is-at-home\t/home/me/t/.grok'])
         self.assertEqual(argv[10], f'IMPRINT_CLIENT=grok IMPRINT_CLIENT_SESSION=0f0e-12 {ME.server}')
         self.assertEqual(inner[:5], ['sh', '-c', grok.START, 'sh', '/home/me/.grok'])
         self.assertEqual(inner[5:12], ['sh', '-c', grok.ROUNDS, 'sh', '/home/me/t/.rounds', '0f0e-12', '25'])
@@ -229,7 +274,7 @@ class ShellTests(unittest.TestCase):
         (theirs / 'rules' / 'gone.md').symlink_to('nowhere')
         (theirs / 'auth.json').write_text('{"key": "k3y"}')
         (theirs / 'hooks').mkdir()
-        subprocess.run(['sh', '-c', grok.COPY, 'sh', str(own), str(theirs)], check=True, capture_output=True)
+        subprocess.run(['sh', '-c', grok.COPY, 'sh', str(own), str(theirs), str(self.root / 'empty')], check=True, capture_output=True)
         self.assertEqual((sorted(path.name for path in own.iterdir()), (own / 'rules' / 'mine.md').read_text(), (own / 'auth.json').read_text()),
                          (['auth.json', 'downloads', 'rules'], 'mine', ''))
         self.assertEqual(own.stat().st_mode & 0o077, 0)
@@ -260,7 +305,7 @@ FAKE = textwrap.dedent('''\
         try: os.close(os.open(path, flags)); return True
         except OSError: return False
     seen = dict(auth=open(os.path.join(mine, 'auth.json')).read(), renewed=tried(os.path.join(mine, 'auth.json'), os.O_WRONLY), home=tried(os.path.join(home, 'x'), os.O_WRONLY | os.O_CREAT),
-                config=config, locked=required['ui']['disable_bypass_permissions_mode'], rules=os.listdir(os.path.join(mine, 'rules')), temp=os.environ['TMPDIR'], cwd=os.getcwd(),
+                config=config, locked=required['ui']['disable_bypass_permissions_mode'], rules=os.listdir(os.path.join(mine, 'rules')), temp=os.environ['TMPDIR'], there=os.listdir(os.environ['TMPDIR'] + '/.grok'), cwd=os.getcwd(),
                 grok=[name for name in os.environ if name.startswith('GROK_')], note='$TMPDIR' in prompt, writes=profiles['profiles']['istaryo']['read_write'])
     json.dump(seen, open('seen.json', 'w'))
     async def work():
@@ -341,6 +386,7 @@ class RunTests(DispatchCase):
             seen = json.loads((Path(run['worktree']) / 'seen.json').read_text())
             self.assertEqual((seen['home'], seen['renewed'], seen['locked'], seen['note'], seen['rules']), (False, False, True, True, ['mine.md']))
             self.assertEqual(json.loads(seen['auth'])['a']['key'], 'k3y')
+            self.assertEqual(seen['there'], [])  # at that path a command could change the settings of the next round
             self.assertNotIn('ui', seen['config'])
             self.assertEqual(set(seen['grok']), {'GROK_HOME', 'GROK_DISABLE_AUTOUPDATER', 'GROK_AUTH_EARLY_INVALIDATION_SECS'})
             self.assertEqual(Path(seen['cwd']).resolve(), Path(run['worktree']).resolve())
@@ -374,6 +420,19 @@ class RunTests(DispatchCase):
             self.assertIn(said, self.last_comment())
             self.assertIn('Its last step: imprint__task_edit claim', self.last_comment())
             self.assertEqual(dispatched.marked(run['id']), [])
+
+    def test_a_grok_folder_that_is_a_link_works_and_read_only_skills_leave_nothing_behind(self):
+        real = self.home / 'dotfiles' / 'grok'
+        real.parent.mkdir()
+        self.grok.rename(real)
+        self.grok.symlink_to(real)
+        (real / 'skills' / 'fixed').mkdir(parents=True)
+        (real / 'skills' / 'fixed' / 'SKILL.md').write_text('x')
+        (real / 'skills' / 'fixed').chmod(0o555)
+        self.addCleanup((real / 'skills' / 'fixed').chmod, 0o755)
+
+        self.assertTrue(self.detected()['available'], self.detected()['reason'])
+        self.assertEqual(list((self.home / '.imprint' / 'tmp').iterdir()), [])
 
     def test_what_keeps_it_from_working_is_said_before_a_task_is_taken(self):
         self.sign_in(minutes=5)

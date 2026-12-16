@@ -85,18 +85,19 @@ def cover(symptom: dict, run_id: str) -> None:
 
 
 def start(task: str, workspace: str | None = None, *, client: str | None = None, on_wait=None,
-          cancelled=None):
+          cancelled=None, minutes: float | None = None):
     """Start the person's mending of ``task``: (the run's record, the client's process)."""
     state, symptom = ask(task, workspace)
     return dispatched.start(state['id'], workspace=symptom['workspace'], client=client,
-                            role=mending.ROLE, symptom=symptom, on_wait=on_wait, cancelled=cancelled)
+                            role=mending.ROLE, symptom=symptom, on_wait=on_wait, cancelled=cancelled,
+                            minutes=minutes)
 
 
 def run(task: str, workspace: str | None = None, *, client: str | None = None, minutes: float | None = None,
         on_start=None) -> dict:
     """Start the person's mending of ``task`` and wait for it to end, as
     ``imprint tasks dispatch run`` does: the run's record."""
-    started, proc = start(task, workspace, client=client)
+    started, proc = start(task, workspace, client=client, minutes=minutes)
     if on_start:
         on_start(started)
     return dispatched.watch(started, proc, minutes=minutes)
