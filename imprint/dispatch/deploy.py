@@ -835,8 +835,11 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 return None
             if shared:
                 latest = tasks.handoff(task, workspace=workspace)
-                if (latest.get('commit') != commit or latest['task']['status'] != 'done'
-                        or latest['task'].get('holder') or _feature_hold(latest['task'], into, workspace)):
+                fresh = latest['task']
+                if (latest.get('commit') != commit or latest.get('branch') != branch
+                        or fresh['status'] != 'done' or fresh.get('holder') or fresh.get('blocked')
+                        or fresh['project'] != state['project'] or _feature_hold(fresh, into, workspace)
+                        or guards.recorded_base(task, workspace) != into):
                     return None
             outcome = _merge_and_push(folder, task, pr_head if pr_work else branch or work[:12],
                                       pr_work or (prepared or {}).get('tip') or work, remote, into, target)
@@ -867,7 +870,18 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
     spent = (branch if branch and branch.startswith('task/') else None,
              spent_pr if spent_pr and spent_pr.startswith(pr_landing.LAND) else None)
     for name in dict.fromkeys(b for b in spent if b and b != into):
-        git.result(path, 'push', '--quiet', remote, '--delete', name, timeout=git.NETWORK_TIMEOUT, network=True)
+        if shared:
+            # Delete only this Task's reviewed revision. A sibling device may
+            # already have published another commit while Land was running.
+            if not name.startswith(worktrees.branch_prefix(task)) or not work.startswith(commit):
+                continue
+            ref = f'refs/heads/{name}'
+            code, out, err = git.result(path, 'push', '--quiet', f'--force-with-lease={ref}:{work}',
+                                        '--delete', '--', remote, ref, timeout=git.NETWORK_TIMEOUT, network=True)
+            if code:
+                how += f'. Kept {name}: ' + git.diagnostic(out, err, 'could not remove the reviewed branch')
+        else:
+            git.result(path, 'push', '--quiet', remote, '--delete', name, timeout=git.NETWORK_TIMEOUT, network=True)
     if state['status'] == 'review':  # an approved pull request the Shepherd merged (ADR 0270)
         tasks.move(task, 'done', actor=SYSTEM, workspace=workspace)
     shown = commit if commit and git.has_commit(path, commit) else work

@@ -1,4 +1,4 @@
-"""Prepare a shared Feature branch for Work and Review (ADR 0453).
+"""Shared Feature branches for Work, Review and Land (ADR 0453).
 
 Only the remote owns this branch. No local branch, checkout or tracking
 configuration is needed. A Task's first checkpoint names the shared ref.
@@ -130,27 +130,30 @@ def missing(state: dict, commits: dict[str, str], workspace: str | None, *, memo
         if not remote:
             return list(commits)
         groups: dict[str, dict[str, str]] = {}
+        known = {}
         for task, commit in commits.items():
-            prerequisite = guards._once(memo, ('prerequisite', workspace, task),
-                                        lambda: tasks.get(task, workspace=workspace))
-            if prerequisite.get('feature') == state['feature']:
+            known[task] = guards._once(memo, ('prerequisite', workspace, task),
+                                       lambda: tasks.get(task, workspace=workspace))
+            if known[task].get('feature') == state['feature']:
                 branch = entry['branch']
             else:
                 branch = guards._once(memo, ('upstream_branch', path, base), lambda: project_upstream(path, base))
             groups.setdefault(branch, {})[task] = commit
+        def check(target, group):
+            if not target:
+                return list(group)
+            return guards.missing_from_base(path, target, group, workspace=workspace, known=known, remote=remote,
+                                            fetch=refresh or bool(probe))
+
         missing_ids = []
         for branch, group in groups.items():
             ref = f'refs/remotes/{remote}/{branch}'
             tip = (_fetch(path, remote, branch) if refresh else
                    guards._once(memo, ('ref', path, ref), lambda: git.tip_of(path, ref)))
 
-            def check(target):
-                return guards.missing_from_base(path, target, group, workspace=workspace, remote=remote,
-                                                fetch=refresh or bool(probe)) if target else list(group)
-
-            absent = check(tip)
+            absent = check(tip, group)
             if absent and probe and probe(path, remote, branch):
-                absent = check(git.tip_of(path, ref))
+                absent = check(git.tip_of(path, ref), group)
             missing_ids.extend(absent)
         return missing_ids
     except (git.GitError, LookupError):

@@ -24,6 +24,7 @@ class FeatureLandingTests(DeployCase):
     def test_passed_review_lands_on_feature_even_when_base_takes_pull_requests(self):
         work = self.passed()
         base = self.remote('dev')
+        _git(self.repo, '--git-dir', str(self.bare), 'symbolic-ref', 'HEAD', 'refs/heads/dev')
         self.decline_pushes_to_dev()
         with patch.object(pr_landing, 'land') as opened:
             run = self.dispatcher.land()
@@ -87,6 +88,46 @@ class FeatureLandingTests(DeployCase):
         tasks.feature_branches.record(self.feature, 'shop', landing='landed')
         self.assertTrue(landing.of(tasks.get(first))['landed'])
         self.assertEqual(landing.unlanded_counts(), {})
+
+    def test_a_later_commit_on_the_task_branch_is_neither_merged_nor_deleted(self):
+        work = self.person_done()
+        _git(self.other, 'fetch', 'origin', work['branch'])
+        _git(self.other, 'checkout', '-qb', 'late', 'FETCH_HEAD')
+        _git(self.other, 'commit', '--allow-empty', '-qm', 'After review')
+        _git(self.other, 'push', 'origin', f"HEAD:refs/heads/{work['branch']}")
+        later = self.remote(work['branch'])
+        self.assertNotEqual(later, work['commit'])
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        self.assertEqual(self.remote(self.branch), work['commit'])
+        self.assertEqual(self.remote(work['branch']), later)
+
+    def test_a_different_feature_cannot_use_its_own_copy_of_the_blocker(self):
+        reviewed = self.person_done()['commit']
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        other = tasks.create('Other', project='shop', kind='feature')['id']
+        branch = f'feature/{other[2:]}-other'
+        tasks.feature_branches.set_mode(other, 'shop', 'branch')
+        tasks.feature_branches.record(other, 'shop', branch=branch, base='dev')
+        _git(self.repo, 'push', 'origin', f'{reviewed}:refs/heads/{branch}')
+        child = tasks.create('Another Task', project='shop', status='ready', feature=other,
+                             blockers=[self.task], acceptance=['ok'])['id']
+        self.assertEqual(tasks.frontier(other), [])
+        self.assertEqual(deploy.unlanded(tasks.get(child), 'default', probe=True), [self.task])
+        _git(self.repo, 'push', 'origin', f'{reviewed}:refs/heads/dev')
+        self.assertEqual([s['id'] for s in tasks.frontier(other)], [child])
+
+    def test_disabled_then_enabled_rechecks_the_hold_and_never_opens_a_task_pr(self):
+        work = self.person_done()
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'false'}):
+            self.assertIsNone(self.dispatcher.land())
+            self.assertEqual(self.ids(), [])
+        self.assertEqual(self.ids(), [self.task])
+        with patch.object(pr_landing, 'possible', return_value=True), patch.object(pr_landing, 'land') as opened:
+            self.assertIsNone(deploy.deploy(tasks.get(self.task), 'default', pr_only=True))
+            opened.assert_not_called()
+        self.assertEqual(self.remote(self.branch), self.remote('dev'))
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        self.assertEqual(self.remote(self.branch), work['commit'])
 
     def test_conflict_returns_a_pushed_task_branch_to_review_before_merging(self):
         work = self.passed()

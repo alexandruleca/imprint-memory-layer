@@ -202,7 +202,7 @@ def review_resolution(task: str, session: str, *, branch: str, reviewed: str, ti
         holder, last = state.get('holder') or {}, state.get('last_checkpoint') or {}
         if (state['status'] != 'done' or state.get('blocked') or not holder.get('landing')
                 or holder.get('session') != session or last.get('branch') != branch
-                or not reviewed.startswith(last.get('commit') or 'missing')):
+                or not last.get('commit') or not reviewed.startswith(last['commit'])):
             raise ValueError('The Task or landing claim changed during publication')
         actor = _actor(actors.SYSTEM)
         _append(conn, uid, 'checkpoint', {'text': 'Resolved the conflict with the Feature branch.',

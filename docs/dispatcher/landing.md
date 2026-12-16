@@ -51,10 +51,12 @@ The shared branch must match the Task’s recorded base and the Feature’s Boar
 Land uses the remote tracked by the Feature’s project base, even after you switch branches locally.
 It opens no pull request for an individual Task, including where the project base requires a pull request.
 A device restricted to approved pull requests cannot make this direct push.
+After a merge, Land removes the Task branch only if it still points at the reviewed commit.
+A newer push stays on that branch.
 
 If a Task conflicts with the Feature branch, a [landing session](#landing-sessions) resolves it in isolation.
 Istaryo checks the merge parents, publishes the resolution as a fast-forward of the Task branch, records the new checkpoint and returns the Task to Review.
-The Feature branch stays unchanged until the new review passes or you move the Task to Done.
+The Feature branch stays unchanged until the new review passes or you move the Task to Done ([ADR 0460](../adr/0460-a-feature-branch-conflict-returns-the-task-to-review.md)).
 
 A merged Task shows **on the Feature branch** until its Feature lands on the project base.
 It stays out of **Waiting to land**.
