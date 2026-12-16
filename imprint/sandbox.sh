@@ -1,0 +1,161 @@
+# Istaryo's own sandbox for a client that has none, or one that leaves ways out (ADR 0445).
+# imprint/sandbox.py passes this text to `sh -c`, where the client runs: natively on Linux, or inside a WSL
+# distribution. Its comments are taken out first.
+#
+#   sh -c SANDBOX istaryo-sandbox CWD TMP WRITABLE SHOWN OVER SERVER COMMAND...
+#
+# CWD       the folder the command starts in and may write: a git worktree, or a plain folder
+# TMP       the run's temp folder, writable, its TMPDIR
+# WRITABLE  more folders it may write, one per line
+# SHOWN     names under the home folder that stay visible although HIDDEN lists them, one per line
+# OVER      files shown in place of others, each line FILE<tab>THE PATH IT REPLACES
+# SERVER    the shell command of Istaryo's MCP server; empty for none. It runs outside, and TMP/.tools/connect
+#           joins the client's own MCP entry to it through two named pipes
+#
+# bubblewrap applies its mounts in order, so a later one covers an earlier one. Each `set --` below puts its
+# arguments in front of what is already there: read them from the last to the first.
+set -f
+umask 077
+fail() { printf 'istaryo-sandbox: %s\n' "$1" >&2; exit 78; }
+cwd=$1 tmp=$2 writable=$3 shown=$4 over=$5 server=$6
+shift 6
+[ $# -gt 0 ] || fail 'no command was given'
+command -v bwrap >/dev/null 2>&1 || fail 'bubblewrap (bwrap) is not installed'
+home=$(readlink -f -- "$HOME") && [ -d "$home" ] || fail 'the home folder was not found'
+cwd=$(readlink -f -- "$cwd") && [ -d "$cwd" ] || fail 'the folder to start in was not found'
+tmp=$(readlink -f -- "$tmp") && [ -d "$tmp" ] || fail 'the temp folder was not found'
+tab=$(printf '\t')
+lines='
+'
+
+# Istaryo's server outside, the client inside. The pipes' folder is read-only inside, where a pipe can still be
+# written to: a session that could replace `out` with a link would choose what the server outside writes to.
+tools=$tmp/.tools
+keeper=
+if [ -n "$server" ]; then
+	rm -rf -- "$tools" && mkdir -- "$tools" && mkfifo -- "$tools/in" "$tools/out" || fail 'the pipes to its tools could not be made'
+	printf '%s\n' '#!/bin/sh' 'dir=${0%/*}; exec 3<&0; cat <&3 >"$dir/in" & exec 3<&-; exec cat <"$dir/out"' >"$tools/connect"
+	chmod 700 "$tools/connect"
+fi
+
+set -- --chdir "$cwd" -- "$@"
+[ -z "$server" ] || set -- --ro-bind "$tools" "$tools" "$@"
+
+# Files shown in place of others.
+IFS=$lines
+for pair in $over; do
+	set -- --ro-bind "${pair%%"$tab"*}" "${pair#*"$tab"}" "$@"
+done
+
+# A worktree's commits write the repository's objects, refs and logs and the worktree's own folder. Nothing else
+# of the repository's git folder is writable: its config and hooks are what git runs outside the sandbox. They are
+# not held read-only inside a writable folder, because a read-only mount over one file ends when someone outside
+# replaces that file, as `git config` does. The links that say where the repository is are never replaced from
+# outside, so they are held that way.
+if own=$(git -C "$cwd" rev-parse --path-format=absolute --git-dir 2>/dev/null) && own=$(readlink -f -- "$own"); then
+	common=$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir) && common=$(readlink -f -- "$common") ||
+		fail "the repository's git folder was not found"
+	if [ "$own" = "$common" ]; then
+		case $common/ in "$cwd"/*) set -- --ro-bind "$common" "$common" "$@" ;; esac
+	else
+		[ -f "$own/commondir" ] && [ -f "$own/gitdir" ] && [ -f "$cwd/.git" ] || fail 'the git worktree is not whole'
+		# Read by git only where the repository turned on per-worktree settings; there it must not come from inside.
+		[ -e "$own/config.worktree" ] || : >"$own/config.worktree" || fail 'the git worktree could not be prepared'
+		for link in "$own/commondir" "$own/gitdir" "$own/config.worktree" "$cwd/.git"; do
+			set -- --ro-bind "$link" "$link" "$@"
+		done
+		set -- --bind "$own" "$own" "$@"
+		mkdir -p -- "$common/logs"
+		for part in objects refs logs reftable lfs; do
+			[ ! -d "$common/$part" ] || set -- --bind "$common/$part" "$common/$part" "$@"
+		done
+	fi
+fi
+
+for folder in $writable "$tmp" "$cwd"; do
+	set -- --bind "$folder" "$folder" "$@"
+done
+
+# Keys, sign-ins and other clients' folders under the home folder.
+hidden='.ssh
+.gnupg
+.aws
+.azure
+.kube
+.docker
+.config/gh
+.config/gcloud
+.config/cursor
+.config/op
+.netrc
+.git-credentials
+.npmrc
+.pypirc
+.cargo/credentials.toml
+.profile
+.bash_history
+.zsh_history
+.claude
+.claude.json
+.codex
+.copilot
+.cline
+.cursor
+.grok
+.vscode-server
+.local/share/opencode
+.local/share/keyrings
+.password-store'
+for name in $hidden; do
+	case "$lines$shown$lines" in *"$lines$name$lines"*) continue ;; esac
+	path=$(readlink -f -- "$home/$name") || continue
+	case "$cwd/ $tmp/" in "$path"/* | *" $path"/*) continue ;; esac
+	if [ -d "$path" ]; then
+		set -- --tmpfs "$path" "$@"
+	elif [ -e "$path" ]; then
+		set -- --ro-bind /dev/null "$path" "$@"
+	fi
+done
+
+# In WSL: the Windows drives, and what the distributions share but the name servers. With WSL's sockets in /run
+# hidden below, no Windows program starts, so none runs outside the sandbox.
+set -- --ro-bind-try /mnt/wsl/resolv.conf /mnt/wsl/resolv.conf "$@"
+[ ! -d /mnt/wsl ] || set -- --tmpfs /mnt/wsl "$@"
+[ ! -d /mnt/wslg ] || set -- --tmpfs /mnt/wslg "$@"
+while IFS=' ' read -r source target kind rest; do
+	case $source in [A-Za-z]:*) ;; *) continue ;; esac
+	case $kind in 9p | drvfs | virtiofs) set -- --tmpfs "$(printf '%b' "$(printf %s "$target" | sed 's/\\/\\0/g')")" "$@" ;; esac
+done </proc/mounts
+IFS=$lines
+
+# /run holds sockets that run commands for whoever reaches them: Docker, the person's systemd and D-Bus, WSL.
+set -- --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run \
+	--ro-bind-try /run/systemd/resolve /run/systemd/resolve --ro-bind-try /run/current-system /run/current-system "$@"
+set -- --die-with-parent --new-session --unshare-pid --unshare-ipc --ro-bind / / "$@"
+
+# Variables that lead to such a socket, or hold a credential. A client's own *_API_KEY stays.
+for name in $(awk 'BEGIN { for (name in ENVIRON) print name }'); do
+	case $name in
+	WSL_INTEROP | SSH_AUTH_SOCK | DBUS_SESSION_BUS_ADDRESS | DISPLAY | WAYLAND_DISPLAY | XDG_RUNTIME_DIR | DOCKER_HOST | \
+		*TOKEN* | *SECRET* | *PASSWORD* | *CREDENTIAL* | VSCODE_* | GIT_ASKPASS | SSH_ASKPASS) unset "$name" 2>/dev/null ;;
+	esac
+done
+unset IFS
+# wsl.exe starts no login shell, so the person's PATH is asked for here, before ~/.profile is hidden.
+if [ -n "${WSL_DISTRO_NAME:-}" ]; then
+	path=$(sh -lc 'printf "\n@path %s\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^@path //p' | tail -n 1)
+	[ -z "$path" ] || PATH=$path
+fi
+# Git's own upkeep packs refs, which needs the part of the git folder that stays read-only.
+GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'maintenance.auto=false' 'gc.auto=0'"
+TMPDIR=$tmp TMP=$tmp TEMP=$tmp
+export PATH TMPDIR TMP TEMP GIT_CONFIG_PARAMETERS
+
+if [ -n "$server" ]; then
+	# One server per connection: a client that reconnects gets a new one.
+	(while :; do sh -c "$server" <"$tools/in" >"$tools/out" 2>>"$tools/server.log" || sleep 1; done) &
+	keeper=$!
+	trap 'kill "$keeper" 2>/dev/null' EXIT
+	trap 'exit 143' TERM INT HUP
+fi
+bwrap "$@"
