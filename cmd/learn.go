@@ -238,6 +238,9 @@ func learnStores(project string) ([]conversationStores, []string) {
 	var problems []string
 	wsl := map[[2]string]int{}
 	for _, r := range records {
+		if wslNotLearned(r.Target) {
+			continue
+		}
 		dir, err := wslStoreDir(r.Profile, r.Target)
 		if err != nil || !validDistro(r.Profile.Distribution) || !validLinuxPath(dir) {
 			problems = append(problems, fmt.Sprintf("WSL %s %s: invalid saved WSL profile", r.Profile.Distribution, r.Target))

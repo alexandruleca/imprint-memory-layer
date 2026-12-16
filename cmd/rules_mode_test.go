@@ -21,7 +21,7 @@ func TestEachClientGetsTheRulesBlockItLoads(t *testing.T) {
 	t.Setenv("IMPRINT_INSTRUCTIONS_FULL_RULES", "")
 	os.Unsetenv("IMPRINT_INSTRUCTIONS_FULL_RULES") // Set, even empty, it wins over config.json, as in Python.
 	data := t.TempDir()
-	for _, client := range []string{"claude-code", "codex", "cursor", "copilot", "opencode"} {
+	for _, client := range []string{"claude-code", "codex", "cursor", "copilot", "opencode", "grok"} {
 		if rule := rulesFor(client, data); !isShort(rule) {
 			t.Fatalf("%s got the full block: %s", client, rule)
 		}

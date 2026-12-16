@@ -164,8 +164,9 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 		// Claude Code's conversation, so the Windows server holds claims as it (ADR 0210).
 		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\"",
 		// Claude Code's inbox reaches the Windows server, which relays messages to it (ADR 0245).
-		// and a Dispatched run's marker, so its hooks leave its calls alone (ADR 0277).
-		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN\"",
+		// and a Dispatched run's marker, so its hooks leave its calls alone (ADR 0277),
+		// and what Grok's entry says of its session (ADR 0446).
+		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN:IMPRINT_WORKSPACE:IMPRINT_CLIENT\"",
 		// The launcher's process, whose ancestors hold Cursor's command line (ADR 0277).
 		"--client-pid \"$$\""} {
 		if !strings.Contains(script, part) {
@@ -676,12 +677,14 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	}
 
 	registry := local(path.Join(p.CursorHome, "mcp.json"))
-	rule := local(path.Join(p.CursorHome, "rules", "imprint.mdc"))
+	rule := local(path.Join(p.CursorHome, "rules", "imprint", "imprint.mdc"))
+	former := local(path.Join(p.CursorHome, "rules", "imprint.mdc")) // before ADR 0446
 	userRule := local(path.Join(p.CursorHome, "rules", "mine.mdc"))
 	hooksFile := local(path.Join(p.CursorHome, "hooks.json"))
 	launcher := path.Join(p.CursorHome, "imprint-wsl")
 	writeCleanupFixture(t, registry, `{"mcpServers":{"other":{"command":"keep-other","args":["serve"]}},"keep":true}`)
 	writeCleanupFixture(t, userRule, "User rule.\n")
+	writeCleanupFixture(t, former, "an earlier release's rule")
 	writeCleanupFixture(t, hooksFile, `{"version":1,"hooks":{"stop":[{"command":"./mine.sh"}]}}`)
 	bp := backendPaths{ProjectDir: project, VenvPython: filepath.Join(project, ".venv", "bin", "python"), DataDir: filepath.Join(project, "data")}
 	var executable []string
@@ -727,6 +730,9 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	// Cursor loads skills, so it gets the short block unless full_rules lists it (ADR 0214).
 	if first[1] != instructions.Rule("cursor", false) {
 		t.Fatalf("rule = %q", first[1])
+	}
+	if _, err := os.Stat(former); !os.IsNotExist(err) {
+		t.Fatal("the rule's former copy remains, so Cursor would load it twice")
 	}
 	if !slices.Equal(executable, []string{launcher, launcher}) {
 		t.Fatalf("made executable: %v", executable)
@@ -965,7 +971,8 @@ func TestWSLListingReportsProfilesAndEnrollment(t *testing.T) {
 		if args[1] == "Debian" {
 			return "", errors.New("distribution unavailable")
 		}
-		return "/home/me\n/home/me/.claude\n\n/home/me/.claude.json\n/home/me/.cursor\n/home/me/.cline\n\n", nil
+		return "/home/me\n/home/me/.claude\n\n/home/me/.claude.json\n/home/me/.cursor\n/home/me/.cline\n\n\n" +
+			"/home/me/.grok\n/home/me/.config/opencode\n/home/me/.local/share/opencode\n", nil
 	}
 	project := t.TempDir()
 	ubuntu := wslProfile{Distribution: "Ubuntu", Home: "/home/me", ClaudeHome: "/home/me/.claude", CursorHome: "/home/me/.cursor"}
@@ -983,16 +990,19 @@ func TestWSLListingReportsProfilesAndEnrollment(t *testing.T) {
 
 	listing := listWSL(project)
 	encoded, _ := json.Marshal(listing)
-	want := `{"targets":[{"name":"claude-code","label":"Claude Code"},{"name":"cursor","label":"Cursor"},{"name":"codex","label":"Codex"},{"name":"copilot","label":"GitHub Copilot"},{"name":"cline","label":"Cline"}],` +
+	want := `{"targets":[{"name":"claude-code","label":"Claude Code"},{"name":"cursor","label":"Cursor"},{"name":"codex","label":"Codex"},{"name":"copilot","label":"GitHub Copilot"},{"name":"cline","label":"Cline"},{"name":"opencode","label":"OpenCode"},{"name":"grok","label":"Grok"}],` +
 		`"distributions":[{"distribution":"Ubuntu","home":"/home/me","clients":[` +
 		`{"name":"claude-code","profile":"/home/me/.claude","enrolled":true},` +
 		`{"name":"cursor","profile":"/home/me/.cursor","enrolled":true},` +
 		`{"name":"codex","profile":"","enrolled":false},` +
 		`{"name":"copilot","profile":"","enrolled":false},` +
-		`{"name":"cline","profile":"/home/me/.cline","enrolled":false}]},` +
+		`{"name":"cline","profile":"/home/me/.cline","enrolled":false},` +
+		`{"name":"opencode","profile":"/home/me/.config/opencode","enrolled":false},` +
+		`{"name":"grok","profile":"/home/me/.grok","enrolled":false}]},` +
 		`{"distribution":"Debian","error":"distribution unavailable","clients":[` +
 		`{"name":"claude-code","profile":"","enrolled":false},{"name":"cursor","profile":"","enrolled":false},{"name":"codex","profile":"","enrolled":false},` +
-		`{"name":"copilot","profile":"","enrolled":false},{"name":"cline","profile":"","enrolled":false}]}]}`
+		`{"name":"copilot","profile":"","enrolled":false},{"name":"cline","profile":"","enrolled":false},` +
+		`{"name":"opencode","profile":"","enrolled":false},{"name":"grok","profile":"","enrolled":false}]}]}`
 	if string(encoded) != want {
 		t.Fatalf("listing\n got %s\nwant %s", encoded, want)
 	}

@@ -133,6 +133,9 @@ func cleanupWSLRegistrations(project string, targets []string) error {
 				err = removeWSLProfile(r.Profile, r.Target, local)
 			}
 		}
+		if err == nil && r.Target != "grok" {
+			err = settleWSLGrokRules(project, r.Profile, local)
+		}
 		if err == nil {
 			err = releaseWSLCommand(project, r, local)
 		}

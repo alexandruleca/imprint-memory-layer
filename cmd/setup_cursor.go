@@ -52,13 +52,10 @@ func SetupCursor(backend func() backendPaths) {
 	}
 
 	// Step: install the always-on usage rule.
-	rulesDir := platform.CursorRulesDir()
-	if !platform.DirExists(rulesDir) {
-		if err := os.MkdirAll(rulesDir, 0755); err != nil {
-			output.Fail("Could not create " + rulesDir + ": " + err.Error())
-		}
+	rulePath := platform.CursorRulePath()
+	if err := os.MkdirAll(filepath.Dir(rulePath), 0755); err != nil {
+		output.Fail("Could not create " + filepath.Dir(rulePath) + ": " + err.Error())
 	}
-	rulePath := filepath.Join(rulesDir, "imprint.mdc")
 	output.Info("Checking Cursor rule...")
 	rule := rulesFor("cursor", bp.DataDir)
 	if existing, err := os.ReadFile(rulePath); err == nil && string(existing) == rule {
@@ -68,6 +65,15 @@ func SetupCursor(backend func() backendPaths) {
 			output.Fail("Could not write " + rulePath + ": " + err.Error())
 		} else {
 			output.Success("Wrote Cursor rule to " + rulePath)
+		}
+	}
+	// Setup wrote this file whole until ADR 0446; left there, Cursor would
+	// load the rule twice.
+	if former := platform.CursorFormerRulePath(); platform.FileExists(rulePath) {
+		if err := os.Remove(former); err == nil {
+			output.Success("Removed the Cursor rule's former copy at " + former)
+		} else if !os.IsNotExist(err) {
+			output.Warn("Could not remove the Cursor rule's former copy at " + former + ": " + err.Error())
 		}
 	}
 

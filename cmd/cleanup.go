@@ -23,8 +23,11 @@ type clientCleanup struct {
 	toml               bool
 	hooks, rules, rule string
 	// short is the short form of an owned rule file (ADR 0214), also removed.
-	short      string
-	permission bool
+	short string
+	// createdRules marks rules as a file Istaryo created for its managed
+	// block (Grok's): it goes too when nothing else is in it.
+	createdRules bool
+	permission   bool
 	// stale marks a layout the client no longer reads, such as an older
 	// Claude Desktop config: disconnect still cleans it, but an entry there
 	// does not make the client connected.
@@ -72,8 +75,12 @@ func chatGPTDesktopRegistrations() []clientCleanup {
 }
 
 func cursorRegistrations() []clientCleanup {
-	return []clientCleanup{{registry: platform.CursorMCPPath(), keys: []string{"mcpServers"}, hooks: platform.CursorHooksPath(), rules: filepath.Join(platform.CursorRulesDir(), "imprint.mdc"), rule: instructions.CursorRule,
-		short: instructions.Rule("cursor", false)}}
+	current := clientCleanup{registry: platform.CursorMCPPath(), keys: []string{"mcpServers"}, hooks: platform.CursorHooksPath(), rules: platform.CursorRulePath(), rule: instructions.CursorRule,
+		short: instructions.Rule("cursor", false)}
+	// Where setup wrote the rule before ADR 0446.
+	former := current
+	former.rules = platform.CursorFormerRulePath()
+	return []clientCleanup{current, former}
 }
 
 func codexRegistrations() []clientCleanup {
@@ -130,6 +137,20 @@ func openCodeRegistrations() []clientCleanup {
 		rules: platform.OpenCodeRulePath(), rule: instructions.OpenCodeRule, short: instructions.Rule("opencode", false),
 		owned: platform.OpenCodePluginPath(), instruction: platform.OpenCodeRulePath()},
 		{registry: config, keys: []string{"mcp", "servers"}}}
+}
+
+// grokRegistrations: Grok's config.toml entry, Istaryo's hooks file and its
+// rules file (ADR 0446).
+func grokRegistrations() []clientCleanup {
+	in := func(dir string) clientCleanup {
+		return clientCleanup{registry: filepath.Join(dir, "config.toml"), keys: []string{"mcp_servers"}, toml: true,
+			owned: filepath.Join(dir, "hooks", "imprint.json"), rules: filepath.Join(dir, "rules", "imprint.md"), createdRules: true}
+	}
+	registrations := []clientCleanup{in(platform.GrokHome())}
+	if dir := filepath.Join(platform.HomeDir(), ".grok"); dir != platform.GrokHome() {
+		registrations = append(registrations, in(dir))
+	}
+	return registrations
 }
 
 func openClawRegistrations() []clientCleanup {
@@ -299,6 +320,9 @@ func cleanupClient(c clientCleanup, project string) error {
 			}
 		}
 	}
+	if c.createdRules {
+		return removeRuleFile(c.rules)
+	}
 	if c.rules != "" {
 		content, err := os.ReadFile(c.rules)
 		if os.IsNotExist(err) {
@@ -309,7 +333,11 @@ func cleanupClient(c clientCleanup, project string) error {
 		}
 		if c.rule != "" {
 			if string(content) == c.rule || (c.short != "" && string(content) == c.short) {
-				return os.Remove(c.rules)
+				if err := os.Remove(c.rules); err != nil {
+					return err
+				}
+				removeRuleFolder(c.rules)
+				return nil
 			}
 			output.Skip("Preserving edited rule " + c.rules)
 		} else if strings.Contains(string(content), instructions.MarkerStart) {
@@ -320,6 +348,14 @@ func cleanupClient(c clientCleanup, project string) error {
 		}
 	}
 	return nil
+}
+
+// removeRuleFolder removes the folder Istaryo made for its own rule (Cursor's,
+// platform.CursorRulePath), unless something else is in it.
+func removeRuleFolder(rule string) {
+	if folder := filepath.Dir(rule); filepath.Base(folder) == "imprint" {
+		_ = os.Remove(folder)
+	}
 }
 
 func removePermission(file, permission string) error {
@@ -361,6 +397,10 @@ func disconnectClients(selected []client, project string) error {
 		failures = append(failures, err)
 	}
 	if err := cleanupNativeClients(registrationsOf(selected), project); err != nil {
+		failures = append(failures, err)
+	}
+	// Without Claude Code's block, a connected Grok needs its own (ADR 0446).
+	if err := settleNativeGrokRules(project); err != nil {
 		failures = append(failures, err)
 	}
 	// Skills and personas leave the folders no connected client reads now.

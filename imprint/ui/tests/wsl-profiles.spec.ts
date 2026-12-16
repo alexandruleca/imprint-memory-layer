@@ -9,12 +9,16 @@ const listing = (enrolledCursor: boolean) => ({
     { name: 'claude-code', label: 'Claude Code' },
     { name: 'cursor', label: 'Cursor' },
     { name: 'cline', label: 'Cline' },
+    { name: 'opencode', label: 'OpenCode' },
+    { name: 'grok', label: 'Grok' },
   ],
   distributions: [
     { distribution: 'Ubuntu', home: '/home/me', clients: [
       { name: 'claude-code', profile: '/home/me/.claude', enrolled: true },
       { name: 'cursor', profile: '/home/me/.cursor', enrolled: enrolledCursor },
       { name: 'cline', profile: '', enrolled: false },
+      { name: 'opencode', profile: '/home/me/.config/opencode', enrolled: true },
+      { name: 'grok', profile: '/home/me/.grok', enrolled: false },
     ] },
     { distribution: 'Debian', error: 'WSL Debian is unavailable', clients: [] },
   ],
@@ -60,6 +64,8 @@ test('distributions are probed only when asked, with every target the CLI report
   await expect(ubuntu.getByRole('listitem').filter({ hasText: 'Cursor' })).toContainText('Not enrolled');
   await expect(ubuntu.getByRole('listitem').filter({ hasText: 'Cline' })).toContainText('No profile');
   await expect(ubuntu.getByRole('button', { name: 'Enroll Cline in Ubuntu' })).toHaveCount(0);
+  await expect(ubuntu.getByRole('listitem').filter({ hasText: 'OpenCode' })).toContainText('Enrolled');
+  await expect(ubuntu.getByRole('button', { name: 'Enroll Grok in Ubuntu' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'WSL Debian' })).toContainText('WSL Debian is unavailable');
   expect(state.probes).toBe(1);
 });
