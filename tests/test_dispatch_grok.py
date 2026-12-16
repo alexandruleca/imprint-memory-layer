@@ -130,8 +130,9 @@ class CommandLineTests(unittest.TestCase):
         good = runners.GROK.argv(BINARY, CONTEXT)
         swap = lambda old, new: [new if word == old else word for word in good]
         for argv, said in ((sandbox.inner(good), "without Istaryo's sandbox"), (swap('auto', 'default'), 'without --permission-mode auto'),
-                           (swap('istaryo', 'workspace'), 'without --sandbox istaryo'), ([*good, '--sandbox=off'], 'without --sandbox istaryo'),
-                           ([*good, '--permission-mode', 'bypassPermissions'], 'without --permission-mode auto'),
+                           (swap('istaryo', 'workspace'), 'without --sandbox istaryo'), ([*good, '--sandbox=off'], 'never runs with --sandbox off'),
+                           ([*good, '--sandbox', 'strict'], 'without --sandbox istaryo'), ([*good, '--permission-mode=auto'], 'without --permission-mode auto'),
+                           ([*good, '--permission-mode', 'bypassPermissions'], 'never runs with bypassPermissions'),
                            ([*good, '--always-approve'], 'never runs with --always-approve'), ([*good, '--yolo'], 'never runs with --yolo')):
             with self.subTest(said=said), self.assertRaisesRegex(ValueError, said):
                 runners.check(argv, runner=runners.GROK)

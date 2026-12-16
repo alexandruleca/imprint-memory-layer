@@ -778,9 +778,6 @@ def _opened(argv: list[str]) -> list[str]:
 def check(argv: list[str], env: dict | None = None, runner: Runner | None = None) -> list[str]:
     """``argv`` when it holds none of the refused flags, and is one ``runner``
     starts its client with; ValueError otherwise."""
-    why = runner.refused(argv) if runner else None
-    if why:
-        raise ValueError(f'A Dispatched {runner.label} session never runs {why} (ADR 0455)')
     whole = argv
     argv = sandbox.inner(argv) if sandbox.confined(argv) else argv
     refused = [arg for arg in argv[1:] if arg in REFUSED or arg.split('=', 1)[0] in REFUSED
@@ -792,6 +789,9 @@ def check(argv: list[str], env: dict | None = None, runner: Runner | None = None
     refused += sorted(name for name in REFUSED_ENV if (env or {}).get(name))
     if refused:
         raise ValueError(f'A Dispatched session never runs with {", ".join(refused)} (ADRs 0222, 0260)')
+    why = runner.refused(whole) if runner else None
+    if why:
+        raise ValueError(f'A Dispatched {runner.label} session never runs {why} (ADRs 0455, 0460)')
     return whole
 
 
