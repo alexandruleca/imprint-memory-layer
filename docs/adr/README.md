@@ -439,7 +439,8 @@ The records in force, by area. An amended record is listed with the records that
 ### Voice and Echo
 
 - [ADR 0462](0462-dictation-writes-at-the-cursor.md) **Dictation writes at the cursor.** Notes and Chat keep successive phrases in the active field and use the local speech model.
-- [ADR 0454](0454-try-eek-whisper-for-romanian-and-english.md) **Try Eek Whisper for Romanian and English.** An optional CPU recognizer with separate switches for Echo and recordings. Amended by [ADR 0462](0462-dictation-writes-at-the-cursor.md) (dictation in Notes and Chat).
+- [ADR 0454](0454-try-eek-whisper-for-romanian-and-english.md) **Try Eek Whisper for Romanian and English.** An optional CPU recognizer with separate switches for Echo and recordings. Amended by [ADR 0462](0462-dictation-writes-at-the-cursor.md) (dictation in Notes and Chat) and [ADR 0472](0472-choosing-eek-whisper-in-settings-downloads-it.md) (choosing it downloads it).
+- [ADR 0472](0472-choosing-eek-whisper-in-settings-downloads-it.md) **Choosing Eek Whisper in Settings downloads it.** Both dashboards offer it for Echo and for recordings; the choice shows the download or why Hugging Face refused it, and Echo hears with LFM until it is there. LFM and Large v3 stay the defaults. Amends ADR 0454.
 - [ADR 0400](0400-echo-can-speak-with-an-optional-cpu-model.md) **Echo can speak with an optional CPU model.** Supertonic 3 synthesizes local Chat phrases with a separate user-installed runtime.
 
 - [ADR 0118](0118-personaplex-prototype-removed.md) **The PersonaPlex prototype is removed; the voice memory snapshot stays.** The unused PersonaPlex runtime adapter, launcher and test-only dependencies are gone; the live voice's read-only memory snapshot lives in `imprint/voice_memory.py`.
@@ -999,7 +1000,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0451](0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) | 2026-12-16 | Accepted | A Dispatched claim reaches a linked device over the live link |
 | [0452](0452-after-a-claim-hold-the-other-kinds-of-start-go-first.md) | 2026-12-16 | Accepted | After a claim hold, the other kinds of start go first |
 | [0453](0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md) | 2026-12-16 | Accepted | A Feature's Tasks land on its own branch before the Feature lands whole |
-| [0454](0454-try-eek-whisper-for-romanian-and-english.md) | 2026-12-16 | Amended by [ADR 0462](0462-dictation-writes-at-the-cursor.md) | Try Eek Whisper for Romanian and English |
+| [0454](0454-try-eek-whisper-for-romanian-and-english.md) | 2026-12-16 | Amended by [ADR 0462](0462-dictation-writes-at-the-cursor.md), [ADR 0472](0472-choosing-eek-whisper-in-settings-downloads-it.md) | Try Eek Whisper for Romanian and English |
 | [0455](0455-dispatched-opencode-works-on-copies-with-a-model-the-person-set.md) | 2026-12-16 | Accepted | Dispatched OpenCode works on copies, with a model the person set |
 | [0456](0456-a-publish-reads-the-file-it-checked.md) | 2026-12-16 | Accepted | A publish reads the file it checked |
 | [0457](0457-a-deck-is-html-slides-shown-one-at-a-time.md) | 2026-12-16 | Accepted | A deck is HTML slides shown one at a time |
@@ -1017,6 +1018,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0469](0469-feature-publications-are-recorded-per-repository.md) | 2026-12-16 | Accepted | Feature publications are recorded per repository |
 | [0470](0470-a-canvas-keeps-a-board-and-an-html-file-per-screen.md) | 2026-12-16 | Accepted | A canvas keeps a board and an HTML file per screen |
 | [0471](0471-re-embedding-received-vectors-stays-on-and-gives-way-after-each-embedding-call.md) | 2026-12-16 | Accepted | Re-embedding received vectors stays on and gives way after each embedding call |
+| [0472](0472-choosing-eek-whisper-in-settings-downloads-it.md) | 2026-12-16 | Accepted | Choosing Eek Whisper in Settings downloads it |
 
 ## How to write and maintain ADRs
 

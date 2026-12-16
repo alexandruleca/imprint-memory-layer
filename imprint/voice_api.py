@@ -882,9 +882,10 @@ class Conversation:
         self.start()
 
     async def recognize(self, turn: Turn) -> str:
-        """Only LFM retries a failed request to its speech worker."""
+        """Only LFM retries a failed request to its speech worker. It also hears
+        while the chosen Eek Whisper is not on this device yet (ADR 0472)."""
         encoded = turn.message.pop("audio")
-        if config_schema.resolve("voice.stt_backend")[0] == dictation.BACKEND:
+        if config_schema.resolve("voice.stt_backend")[0] == dictation.BACKEND and dictation.installed():
             pcm = await microphone_pcm(encoded)
             async with sessions.speech:
                 if turn.flag.is_set():

@@ -233,6 +233,8 @@ export interface ConfigChoice {
   detail: string;
   /** Why this device cannot use the value; empty when it can. */
   unavailable: string;
+  /** It is being made ready, such as a model that downloads: `unavailable` says how far it is. */
+  working?: boolean;
 }
 
 export interface ChatSession {

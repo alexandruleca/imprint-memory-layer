@@ -951,7 +951,7 @@ export async function getUiState() {
 export type SimpleItem = { id: string; title: string; desc: string; desktop: boolean } & (
   | { kind: "switch"; on: boolean; locked: string; keys: string[] }
   | { kind: "choice"; selected: number | null; locked: string; keys: string[];
-      options: { label: string; detail: string; unavailable: string }[] }
+      options: { label: string; detail: string; unavailable: string; working?: boolean }[] }
   | { kind: "link"; href: string; label: string }
   | { kind: "theme" }
   | { kind: "report"; ok: boolean; lines: string[]; note: string }

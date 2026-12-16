@@ -40,6 +40,7 @@ class Choice:
     label: str
     detail: str = ""
     unavailable: str = ""  # why this host cannot use it; empty when it can
+    working: bool = False  # it is being made ready: the dashboard asks again until it is
 
 
 @dataclass(frozen=True)
@@ -356,6 +357,19 @@ def _tool_state(tool: str) -> Callable[[], tuple[Choice, ...]]:
     return options
 
 
+def _speech_models(key: str, *others: Choice, until: str) -> Callable[[], tuple[Choice, ...]]:
+    """The other models, then Eek Whisper, which choosing downloads (ADR 0472).
+    Once chosen it says how far the download is or why it failed, and
+    ``until`` says what happens meanwhile."""
+    def options() -> tuple[Choice, ...]:
+        from . import dictation
+        reason, working = dictation.status() if resolve(key)[0] == dictation.BACKEND else ("", False)
+        files = "on this device" if dictation.installed() else "downloads 787 MiB when chosen · needs Hugging Face access"
+        return *others, Choice(dictation.BACKEND, "Eek Whisper Turbo (trial)", f"Romanian and English · {files}",
+                               f"{reason} {until}" if reason else "", working)
+    return options
+
+
 AUTO = (Choice("auto", "Auto"),)
 PROVIDER_DEFAULT = (Choice("", "Provider default"),)
 TOOL_FORMATS = (Choice("auto", "Auto", "Detected from the model's chat template"),
@@ -551,10 +565,11 @@ SETTINGS: list[Setting] = [
     Setting("associations.unassigned_workspace", "IMPRINT_CONVERSATION_INBOX_WORKSPACE", "", str, "Explicit inbox workspace for client conversations without directory evidence; never overrides conflicting directories", choices=_inbox_workspaces),
     Setting("audio.enabled", "IMPRINT_AUDIO_ENABLED", True, bool, "Transcribe audio files during ingestion; the selected multilingual model downloads on first use"),
     Setting("audio.model", "IMPRINT_AUDIO_MODEL", "large-v3", str, "Multilingual transcription model; all run locally on CPU (ADR 0178)",
-            choices=(Choice("large-v3", "Large v3", "Most accurate · about twice as slow as Turbo · about 2.88 GiB download"),
-                     Choice("large-v3-turbo", "Large v3 Turbo", "Faster, a little less accurate · about 1.51 GiB download"),
-                     Choice("small", "Small", "Smallest and fastest, more mistakes · about 464 MiB download"),
-                     Choice("whisper-turbo-ro-en", "Eek Whisper Turbo (trial)", "Romanian and English · requires Hugging Face access · 787 MiB"))),
+            choices=_speech_models("audio.model",
+                Choice("large-v3", "Large v3", "Most accurate · about twice as slow as Turbo · about 2.88 GiB download"),
+                Choice("large-v3-turbo", "Large v3 Turbo", "Faster, a little less accurate · about 1.51 GiB download"),
+                Choice("small", "Small", "Smallest and fastest, more mistakes · about 464 MiB download"),
+                until="Recordings and audio files wait for it.")),
     Setting("audio.diarize", "IMPRINT_AUDIO_DIARIZE", True, bool,
             "Tell voices apart in meeting recordings: who said what within the microphone and within the computer's audio (ADR 0180)"),
     Setting("audio.language", "IMPRINT_AUDIO_LANGUAGE", "auto", str, "Transcription language; Auto detects each audio window and preserves the spoken language",
@@ -566,8 +581,8 @@ SETTINGS: list[Setting] = [
     Setting("voice.runtime_dir",   "IMPRINT_VOICE_RUNTIME_DIR",   "",                               str,   "Explicit external cache with the built native live voice runtime"),
     Setting("voice.stt_backend", "IMPRINT_VOICE_STT_BACKEND", "lfm", str,
             "Speech recognition for Echo's microphone questions",
-            choices=(Choice("lfm", "LFM (default)"),
-                     Choice("whisper-turbo-ro-en", "Eek Whisper Turbo (trial)", "Romanian and English · install first with python -m imprint.dictation install"))),
+            choices=_speech_models("voice.stt_backend", Choice("lfm", "LFM (default)", "English"),
+                                   until="Echo hears with LFM until it is here.")),
     Setting("voice.tts_backend", "IMPRINT_VOICE_TTS_BACKEND", "lfm", str,
             "Speech synthesis for Istaryo Echo’s local Chat route",
             choices=(Choice("lfm", "LFM (default)"), Choice("supertonic", "Supertonic 3 (CPU)"))),
@@ -1272,7 +1287,13 @@ def cli_set(key: str, value: str, until_tasks: str = '', until_commits: str = ''
 
 def _install_tool(key: str, value: Any) -> None:
     """Turning on an optional tool installs it now (ADR 0121); a failure is
-    the setting's effect, which _print_effect reports."""
+    the setting's effect, which _print_effect reports. Choosing Eek Whisper
+    downloads it the same way (ADR 0472)."""
+    from . import dictation
+    if key in dictation.SETTINGS and value == dictation.BACKEND and not dictation.installed():
+        print("  Downloading Eek Whisper…", flush=True)
+        dictation.install_if_chosen(wait=True)
+        return
     from . import optional_tools
     tool = next((t for t, k in optional_tools.SETTINGS.items() if k == key), None)
     if tool is None or value is not True or optional_tools.installed(tool):

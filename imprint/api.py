@@ -237,6 +237,8 @@ async def _start_queue_dispatcher():
         ui_mode.settle()
     except OSError as error:
         print(f"[imprint] could not record the dashboard mode: {error}", file=sys.stderr)
+    from . import dictation
+    dictation.install_if_chosen()  # a download the last stop cut short (ADR 0472)
     # Held on app.state: the event loop keeps only weak references to tasks.
     app.state.queue_dispatcher = asyncio.create_task(job_queue.dispatcher_loop(_after_job))
     app.state.queue_reaper = asyncio.create_task(job_queue.reaper_loop())
@@ -2158,8 +2160,12 @@ def _tagging_settings_changed(key: str) -> None:
 
 def _optional_tool_changed(key: str, value) -> None:
     """Turning on kreuzberg or obscura installs it in the background; the
-    setting's On choice reports progress and failure (ADR 0121)."""
-    from . import optional_tools
+    setting's On choice reports progress and failure (ADR 0121). Choosing Eek
+    Whisper downloads it the same way, and a new Hugging Face token tries a
+    refused download again (ADR 0472)."""
+    from . import dictation, optional_tools
+    if key in (*dictation.SETTINGS, "huggingface.token"):
+        dictation.install_if_chosen()
     for tool, setting in optional_tools.SETTINGS.items():
         if key == setting and value is True:
             optional_tools.start_background(tool)

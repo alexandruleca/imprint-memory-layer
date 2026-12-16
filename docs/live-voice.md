@@ -85,20 +85,20 @@ provisioning policy. The CLI path below remains available for advanced setup.
 ## Try Romanian and English speech recognition
 
 After normal Echo setup, you can try [Eek Whisper Turbo](https://huggingface.co/eek/whisper-turbo-ro-en) for microphone questions on either route.
-Request access on the model page and use the same account for `hf auth login` or the Hugging Face read token in Settings.
-From the Istaryo installation directory, run the first command with Istaryo's Python.
-It downloads and verifies about 787 MiB, or checks the existing files if you already use the model for recordings.
-Then select **Eek Whisper Turbo (trial)** for speech recognition in advanced Settings or use the second command.
+1. Request access on the model page.
+2. Set a read token of the same account as the [Hugging Face token](configuration.md) in advanced Settings, or use `hf auth login`.
+3. Choose the model: **Settings → Voice → Speech recognition → Eek Whisper Turbo (trial)**, or **Settings → Echo → How Echo hears you → Romanian and English** in the simple dashboard.
 
-```bash
-python -m imprint.dictation install
-istaryo config set voice.stt_backend whisper-turbo-ro-en
-```
+Choosing it downloads and verifies about 787 MiB, unless recordings already use the model.
+The choice shows how far the download is, or why it failed.
+Echo hears with LFM until the files are there ([ADR 0472](adr/0472-choosing-eek-whisper-in-settings-downloads-it.md)).
+A new token tries a refused download again.
+
+In a terminal, `istaryo config set voice.stt_backend whisper-turbo-ro-en` chooses and downloads it too.
 
 Ask a question in Romanian or English.
 Recognition runs on the CPU and detects the language for each question.
 The microphone never starts a download.
-If the files are missing, Echo shows setup instructions.
 To return to LFM for the next question, choose **LFM** or run `istaryo config reset voice.stt_backend`.
 
 The setting leaves “Hey Echo” and the question in that initial wake utterance on Whisper tiny.en.

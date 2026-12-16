@@ -30,13 +30,14 @@ about as long as the audio, roughly twice Turbo's time
 **Large v3 Turbo** (approximately **1.51 GiB**) is about twice as fast and a
 little less accurate. The lighter **Small** model downloads approximately
 **464 MiB**, with lower observed accuracy on the Romanian smoke fixture. Opening the dashboard/settings never
-starts a download; using an uncached audio file does. Weights are shared across
+starts a download of these; using an uncached audio file does. Weights are shared across
 workspaces and stored under `models/` in the Istaryo data directory. Recordings
 and decoded PCM are never copied into that model cache.
 
 **Eek Whisper Turbo (trial)** adds a fourth choice for Romanian, English and speech mixing the two.
 It requires [access to the model](https://huggingface.co/eek/whisper-turbo-ro-en) and a Hugging Face login or read token.
-The first transcription downloads about 787 MiB and verifies all five files.
+Choosing it in Settings downloads about 787 MiB and verifies all five files; the choice shows how far that is, or why it failed ([ADR 0472](adr/0472-choosing-eek-whisper-in-settings-downloads-it.md)).
+In the simple dashboard it is **Recordings → Transcription quality → Romanian and English**.
 If you already [installed it for Echo](live-voice.md#try-romanian-and-english-speech-recognition), both use that copy.
 Istaryo removes the model's temporary speaker labels before building transcripts and timing individual words for recordings.
 The recording's own speaker labels still come from diarization.
