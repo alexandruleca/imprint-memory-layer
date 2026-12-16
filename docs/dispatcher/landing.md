@@ -87,7 +87,7 @@ See [ADR 0453](../adr/0453-a-features-tasks-land-on-its-own-branch-before-the-fe
 Each repository lands once its own Tasks are complete.
 A Blocker in another repository of the Feature holds publication until its work reaches that repository's base.
 Adding a Task after landing reopens only its repository, on a fresh branch.
-The next review and landing cover only the new work ([ADR 0468](../adr/0468-feature-publications-are-recorded-per-repository.md)).
+The next review and landing cover only the new work ([ADR 0469](../adr/0469-feature-publications-are-recorded-per-repository.md)).
 
 Where a GitHub repository requires a pull request, Land opens one for the Feature and lists its Tasks, reusing any draft from CI.
 The Feature details link to the pull request for you to merge.

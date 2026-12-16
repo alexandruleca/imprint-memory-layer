@@ -1,5 +1,5 @@
 ---
-title: ADR 0468 — Feature publications are recorded per repository
+title: ADR 0469 — Feature publications are recorded per repository
 description: The Board retains the Tasks and commit of each published Feature branch when later work opens another branch.
 ---
 
