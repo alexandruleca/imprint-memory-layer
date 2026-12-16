@@ -375,13 +375,18 @@ function loadInWindow(contents, url) {
 
 /** A page asks to stay while it holds words it could not save (Notes).
  * Electron shows no question for that: a reload or link would do nothing, and
- * Quit would stop halfway, its service gone. So ask here, and never hold up a quit. */
+ * Quit would stop halfway, its service gone. So ask here, and never hold up a
+ * quit. preload.js tells the page that this shell asks (asksBeforeLeaving). */
 function askBeforeLeavingUnsaved(window) {
+  let left = 0; // A link the person leaves by is loaded again with the secret: one answer does for both.
   window.webContents.on('will-prevent-unload', event => {
-    const leave = quitting || dialog.showMessageBoxSync(window, { type: 'warning', buttons: ['Stay', 'Leave'], defaultId: 0, cancelId: 0,
-      noLink: true, message: 'Leave without saving?',
-      detail: 'Istaryo could not save your last words yet. If you stay, it tries again.' }) === 1;
-    if (leave) event.preventDefault(); // Electron's way to let the page go.
+    if (!quitting && Date.now() - left > 2000) {
+      if (dialog.showMessageBoxSync(window, { type: 'warning', buttons: ['Stay', 'Leave'], defaultId: 0, cancelId: 0, noLink: true,
+        message: 'Leave without saving?',
+        detail: 'Your last words in a note are not saved. If you stay, the Notes page says why.' }) !== 1) return;
+      left = Date.now();
+    }
+    event.preventDefault(); // Electron's way to let the page go.
   });
 }
 

@@ -1033,15 +1033,32 @@ function refuseUnload(window) {
   return event.left;
 }
 
-test('a page with words it could not save asks before a reload or a link takes them', async () => {
+test('a page with words it could not save asks before a reload or a link takes them', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1e12 });
   let leave = false;
   const h = harness({ alreadyUp: true, leave: () => leave }); await settle();
   h.calls.menu.find(item => item.label === 'Open Agents').click(); await settle();
+  const asked = () => h.calls.filter(call => call[0] === 'dialog' && call[1] === 'Leave without saving?').length;
   for (const window of [h.windows[1], h.windows.at(-1)]) {
-    leave = false; assert.equal(refuseUnload(window), false, 'Stay keeps the page');
-    leave = true; assert.equal(refuseUnload(window), true, 'Leave lets it go');
+    const before = asked();
+    leave = false;
+    assert.equal(refuseUnload(window), false, 'Stay keeps the page');
+    assert.equal(refuseUnload(window), false, 'and the next try asks again');
+    leave = true;
+    assert.equal(refuseUnload(window), true, 'Leave lets it go');
+    assert.equal(refuseUnload(window), true);
+    assert.equal(asked() - before, 3, 'the same link, loaded again with the secret, does not ask twice');
+    t.mock.timers.tick(2001);
+    leave = false;
+    assert.equal(refuseUnload(window), false, 'an earlier Leave is no answer for later words');
   }
-  assert.deepEqual(h.calls.filter(call => call[0] === 'dialog').map(call => call[1]), Array(4).fill('Leave without saving?'));
+});
+
+test('the page is told that this shell asks before leaving', () => {
+  let api;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8'), { process: { platform: 'linux' },
+    require: () => ({ contextBridge: { exposeInMainWorld: (name, value) => { if (name === 'electronAPI') api = value; } }, ipcRenderer: {} }) });
+  assert.equal(api.asksBeforeLeaving, true);
 });
 
 test('a page with words it could not save never holds up quitting', async () => {
