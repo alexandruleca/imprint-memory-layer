@@ -90,7 +90,15 @@ Warnings leave eligibility and Blockers unchanged.
 A sibling can start once its Blocker is there, while Tasks outside the Feature wait for the project base.
 With direct landing enabled, [Land publishes the complete Feature](dispatcher/landing.md#landing-a-complete-feature) after combined review and CI.
 Leave the setting off or opt out before starting to continue landing per Task.
+To keep that workflow for selected projects, list their names in `dispatch.per_task_pr_projects`.
+The Board remembers the mode chosen at first start even if a different device continues the Feature.
 The person opts a Feature out, or pauses its landing, with `istaryo tasks branches FEATURE opt-out|pause|resume` (refused inside a Dispatched session).
+
+Cancelling a Feature stops Land and preserves its branches.
+Tasks merged only into those branches show **not landed**.
+To remove one, check the project and branch in `istaryo tasks show FEATURE`.
+Run `istaryo tasks branches FEATURE delete --project PROJECT --confirm BRANCH` yourself, supplying the exact full branch name, including `feature/`.
+The command refuses an active Feature, a different name, a default branch or a branch that moved during deletion.
 
 ## Claims
 

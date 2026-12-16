@@ -7,7 +7,8 @@ import time
 import uuid
 
 from .. import tasks
-from . import base_ci, deploy, feature_repair, feature_review, feature_work, folders, git, guards, merge_repo, store, worktrees
+from . import (base_ci, deploy, feature_pr, feature_repair, feature_review, feature_work, folders, git,
+               guards, merge_repo, prs, store, worktrees)
 
 
 def _ready(feature: dict, entry: dict, group: list) -> bool:
@@ -45,12 +46,10 @@ def _cleanup(path: str, remote: str, entry: dict, group: list, default: str) -> 
     for name, tip in names.items():
         if not tip or name == default or git.remote_tip(path, remote, name) != tip:
             continue
-        ref = f'refs/heads/{name}'
-        # Same compare-and-delete as Task cleanup. No forced branch update.
-        code, out, err = git.result(path, 'push', '--quiet', f'--force-with-lease={ref}:{tip}',
-                                    '--delete', '--', remote, ref, timeout=git.NETWORK_TIMEOUT, network=True)
-        if code:
-            print(f"[imprint] kept {name}: {git.diagnostic(out, err, 'could not retire branch')}", file=sys.stderr)
+        try:
+            feature_work.retire(path, remote, name, tip)
+        except git.GitError as error:
+            print(f"[imprint] kept {name}: {error}", file=sys.stderr)
 
 
 def _record(feature, entry, group, workspace, folder, remote, base, commit, default):
@@ -65,6 +64,16 @@ def _record(feature, entry, group, workspace, folder, remote, base, commit, defa
     return run
 
 
+def _request(workspace, feature, entry, group, url, base):
+    proof = entry['verification']
+    repo = prs.github_repo(url)
+    if not repo or not prs.available():
+        raise ValueError(f'Landing on {base} needs a GitHub pull request and the GitHub CLI (gh)')
+    pull = feature_pr.ensure(url, repo, entry['branch'], base, proof['head'], feature, group, ready=True)
+    tasks.feature_branches.verification(feature, group[0]['project'], 'queued',
+                                        dict(proof, **pull, manual=True), workspace=workspace)
+
+
 def _publish(workspace: str, feature: dict, entry: dict, group: list, deferred: set):
     project, proof = group[0]['project'], entry['verification']
     folder = folders.resolve(project, workspace)
@@ -73,50 +82,58 @@ def _publish(workspace: str, feature: dict, entry: dict, group: list, deferred: 
     path = folder['path']
     remote, base = feature_review._remote(folder, entry)
     default = git.default_branch(path, remote, refresh=True)
-    if not default or not deploy._allowed(base, default):
+    if not default or default == entry['branch']:
         return None
     target, head = proof['base'], proof['head']
     url = git.run(path, 'remote', 'get-url', remote)
-    if not base_ci.permits(workspace, project, path, remote, url, base, target, deferred=deferred):
-        return None
-    commit = _build(folder, feature['id'], entry['branch'], target, head)
+    direct = deploy._allowed(base, default) and not proof.get('manual') and not store.pr_only(workspace)
+    if direct:
+        if not base_ci.permits(workspace, project, path, remote, url, base, target, deferred=deferred):
+            return None
+        commit = _build(folder, feature['id'], entry['branch'], target, head)
     # A pause, new child, changed remote or another device's landing wins.
     if git.remote_tip(path, remote, entry['branch']) != head or git.remote_tip(path, remote, base) != target:
         return None
     default = git.default_branch(path, remote, refresh=True)
-    if (not default or default == entry['branch'] or not deploy._allowed(base, default)
-            or 'land' not in store.roles(workspace) or store.pr_only(workspace)):
+    if not default or default == entry['branch'] or 'land' not in store.roles(workspace):
         return None
     if not any(observed == entry and _ready(parent, observed, live)
-               for parent, observed, live in feature_review._groups(workspace, feature['id'])
+               for parent, observed, live in feature_review._groups(workspace, feature['id'], publishing=True)
                if live[0]['project'] == project):
         return None
+    if not direct or not deploy._allowed(base, default) or store.pr_only(workspace):
+        return _request(workspace, feature, entry, group, url, base)
     code, out, err = git.push_ref(path, remote, commit, f'refs/heads/{base}')
     if code:
         if git.remote_tip(path, remote, base) != target:
             return None  # a competing fast-forward won, the next pass refreshes review and CI
+        if any(reason in (out + err).lower() for reason in
+               ('gh006', 'protected branch', 'changes must be made through a pull request')):
+            return _request(workspace, feature, entry, group, url, base)
         raise git.GitError(git.diagnostic(out, err, 'could not publish the Feature'))
     base_ci.pushed(url, base, feature['id'], commit)
     return _record(feature, entry, group, workspace, folder, remote, base, commit, default)
 
 
 def land(workspace: str, *, pr_only: bool, deferred: set, start_landing):
-    if pr_only or not tasks.feature_branches.enabled():
+    if not tasks.feature_branches.enabled():
         return None
-    groups = sorted(feature_review._groups(workspace),
+    groups = sorted(feature_review._groups(workspace, publishing=True),
                     key=lambda item: (item[0]['status_at'], item[0]['id'], item[2][0]['project']))
     for feature, entry, group in groups:
         try:
             proof = entry.get('verification') or {}
-            if proof.get('repair'):
+            if proof.get('repair') and not pr_only:
                 run = feature_repair.start(feature, group, proof, workspace, start_landing)
                 if run:
                     return run
             elif _ready(feature, entry, group):
+                if pr_only and not store.pr_only(workspace):
+                    continue  # policy changed during the pass
                 run = _publish(workspace, feature, entry, group, deferred)
                 if run:
                     return run
-        except (git.GitError, OSError, LookupError, ValueError) as error:
+        except (git.GitError, prs.GitHubError, OSError, LookupError, ValueError) as error:
             print(f"[imprint] could not land Feature {feature['id']}: {error}", file=sys.stderr, flush=True)
     return None
 
@@ -127,8 +144,14 @@ def recover(feature: dict, entry: dict, group: list, workspace: str, folder: dic
     proof = entry['verification']
     path = folder['path']
     tip = feature_work._fetch(path, remote, base)
-    if (not tip or tip == proof['base'] or not git.has_commit(path, proof['head'])
-            or not git.is_ancestor(path, proof['head'], tip)):
+    if not tip or tip == proof['base']:
+        return False
+    if proof.get('pull'):
+        commit = feature_pr.merged(path, remote, entry, base, tip)
+        if commit:
+            _record(feature, entry, group, workspace, folder, remote, base, commit, default)
+            return True
+    if not git.has_commit(path, proof['head']) or not git.is_ancestor(path, proof['head'], tip):
         return False
     merge = git.landing_merge(path, proof['head'], tip)
     if (not merge or git.run(path, 'rev-list', '--parents', '-1', merge).split()

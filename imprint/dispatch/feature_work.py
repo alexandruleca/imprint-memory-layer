@@ -43,6 +43,15 @@ def upstream(folder: dict, branch: str | None, workspace: str) -> str | None:
     return git.upstream_remote(folder['path'], base)
 
 
+def retire(path: str, remote: str, name: str, tip: str) -> None:
+    """Compare and delete one remote ref. A later push must survive."""
+    ref = f'refs/heads/{name}'
+    code, out, err = git.result(path, 'push', '--quiet', f'--force-with-lease={ref}:{tip}',
+                                '--delete', '--', remote, ref, timeout=git.NETWORK_TIMEOUT, network=True)
+    if code:
+        raise git.GitError(git.diagnostic(out, err, f'Could not retire {name}'))
+
+
 def _fetch(path: str, remote: str, branch: str) -> str:
     """Require a successful fetch. A stale local ref cannot seed a shared branch."""
     tip = git.fetch_branch(path, remote, branch)
@@ -201,6 +210,8 @@ def prepare(folder: dict, state: dict, workspace: str, recorded: str | None) -> 
         raise git.GitError('The Task no longer belongs to its recorded Feature')
     entry = tasks.feature_branches.repo_entry(feature, project, workspace=workspace)
     branch = entry.get('branch') or _branch(feature, workspace)
+    if entry.get('reopened_from'):
+        branch += '-' + entry['reopened_from'][:12]
     if (not guards.is_feature_branch(branch) or not branch.startswith(f'feature/{feature[2:]}-')
             or (recorded and recorded != branch)):
         raise git.GitError(f'The recorded Task base does not match the branch of {feature}')

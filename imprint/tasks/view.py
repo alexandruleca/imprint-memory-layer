@@ -71,6 +71,14 @@ def _follow(feature: dict, tasks: list[dict]) -> None:
     if feature['status'] == 'cancelled':
         return
     live = [t for t in tasks if t['status'] != 'cancelled']
+    # Derive reopening from membership, including a link, a project change
+    # or a child synced after a peer published. Work creates the ref lazily.
+    for project, entry in (feature.get('branches') or {}).items():
+        proof = entry.get('verification') or {}
+        if (entry.get('landing') == 'landed' and proof.get('landed')
+                and any(t['project'] == project and t['id'] not in entry.get('published', {}) for t in live)):
+            reopened = dict(entry, landing='open', branch=None, verification={}, reopened_from=proof['landed'])
+            feature['branches'] = {**feature['branches'], project: reopened}
     statuses = {t['status'] for t in live}
     if live and statuses == {'done'}:
         status = 'done'
@@ -188,8 +196,14 @@ class _View:
             # Keep each Task and its repository's Feature state in the same Board snapshot.
             parent = self.by_uid[state['feature']]
             entry = (parent.get('branches') or {}).get(state['project'])
-            if entry and entry.get('branch'):
-                shown['feature_branch'] = dict(entry, cancelled=parent['status'] == 'cancelled')
+            past = (entry or {}).get('published', {}).get(state['id'])
+            if past:
+                shown['feature_branch'] = dict(branch=past['branch'], base=past['base'], mode='branch',
+                                               landing='landed', cancelled=False)
+            elif entry and entry.get('branch'):
+                current = dict(entry, cancelled=parent['status'] == 'cancelled')
+                current.pop('published', None)
+                shown['feature_branch'] = current
         shown['blockers'] = [i for i in map(self.id, state['blockers']) if i]
         shown['open_blockers'] = [self.id(uid) for uid in state['blockers']
                                   if uid in self.by_uid and self.by_uid[uid]['status'] != 'done']
@@ -209,7 +223,7 @@ class _View:
             if isinstance(branches, dict) and branches:
                 shown['branches'] = {
                     project: {key: value for key, value in entry.items()
-                              if key in ('branch', 'base', 'mode', 'paused', 'landing', 'verification')}
+                              if key in ('branch', 'base', 'mode', 'paused', 'landing', 'verification', 'reopened_from')}
                     for project, entry in branches.items() if isinstance(entry, dict) and entry
                 }
         if feature or shown['feature']:

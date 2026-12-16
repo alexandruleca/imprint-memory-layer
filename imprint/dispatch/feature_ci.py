@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from . import base_ci, git, prs
+from . import base_ci, feature_pr, git, prs
 
 
 def _matches(patterns: list, branch: str) -> bool:
@@ -51,24 +51,8 @@ def event_for(workflow: str, branch: str, base: str) -> str:
     raise ValueError('The full CI workflow runs on neither this branch nor a pull request into its base')
 
 
-def _pull(url: str, repo: str, branch: str, base: str, head: str, feature: dict, passed: bool) -> dict:
-    pr = prs.find(url, branch, refresh=True, optional=False)
-    if not pr:
-        pr = prs.create(url, base=base, head=branch, title=f"{feature['title']} ({feature['id']})",
-                        body=f"Combined work for {feature['id']}. Full CI and Feature review run on {branch}.",
-                        draft=True)
-    if (pr.get('state') != 'OPEN' or pr.get('isCrossRepository') or
-            (pr.get('baseRefName'), pr.get('headRefName')) != (base, branch)):
-        raise ValueError('The Feature needs an open pull request from its branch into its project base')
-    if pr.get('headRefOid') != head:
-        raise ValueError('Waiting for the pull request to show the current Feature commit')
-    if passed and pr.get('isDraft'):
-        prs._gh('pr', 'ready', str(int(pr['number'])), '--repo', repo, optional=False)
-        prs.forget(url, branch)
-    return {'pull': pr.get('url') or '', 'draft': bool(pr.get('isDraft') and not passed)}
-
-
-def check(path: str, remote: str, branch: str, base: str, head: str, feature: dict, *, passed: bool) -> dict:
+def check(path: str, remote: str, branch: str, base: str, head: str, feature: dict, *,
+          passed: bool, group: list | None = None) -> dict:
     """A missing workflow differs from a configured workflow we cannot read."""
     result = {}
     try:
@@ -87,7 +71,7 @@ def check(path: str, remote: str, branch: str, base: str, head: str, feature: di
         if not repo or not prs.available():
             raise ValueError('Reading full CI requires a GitHub remote and the GitHub CLI (gh)')
         if event == 'pull_request':
-            result.update(_pull(url, repo, branch, base, head, feature, passed))
+            result.update(feature_pr.ensure(url, repo, branch, base, head, feature, group or [], ready=passed))
         ci, detail = base_ci._verdict(repo, branch, head, event=event, workflow=workflow.split('/')[-1])
         return dict(result, ci=ci, detail=detail or f'Full CI on {head[:12]} is {ci}.')
     except (ImportError, ValueError, git.GitError, prs.GitHubError) as error:
