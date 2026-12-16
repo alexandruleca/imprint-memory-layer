@@ -50,6 +50,7 @@ STARTING = 60      # seconds in which the launcher waits for Istaryo's tools
 QUIET = 3.0        # seconds a lock on the packed refs stays the same before it is taken for one a run left
 FRAME = 64 << 20   # the longest message a client may send Istaryo's tools at once
 CONNECTIONS = 8    # connections to Istaryo's tools one run may hold at once
+WAITING = 30.0     # seconds a run waits for another run of its repository to note or settle its links
 SCHEMA = (1, 1)    # the version of the environment's specification written here
 UI_LIMITS = 0x3FF  # every JOB_OBJECT_UILIMIT_*: no clipboard, global atoms, desktop, display or system settings, others' windows
 
@@ -487,24 +488,28 @@ def _unlisted(folders: list[str], common: str, kept: dict[str, str]) -> bool:
     return whole
 
 
-def _hold(path: str):
-    """``path`` open and locked by this process, or None when another process holds it. The lock goes with the process,
-    however it ends."""
+def _hold(path: str, wait: float = 0.0, make: bool = False):
+    """``path`` open and locked by this process, or None when another process holds it for longer than ``wait``
+    seconds. ``make`` makes the file where it is missing. The lock goes with the process, however it ends."""
     try:
-        file = open(path, 'r+b')
+        file = os.fdopen(os.open(path, os.O_RDWR | (os.O_CREAT if make else 0) | getattr(os, 'O_BINARY', 0)), 'r+b')
     except OSError:
         return None
-    try:
-        if sys.platform == 'win32':
-            import msvcrt
-            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.lockf(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        file.close()
-        return None
-    return file
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            if sys.platform == 'win32':
+                import msvcrt
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.lockf(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return file
+        except OSError:
+            if time.monotonic() >= deadline:
+                file.close()
+                return None
+            time.sleep(0.1)
 
 
 def _let_go(file) -> None:
@@ -682,6 +687,7 @@ def _repository(plan: _Plan, cwd: str, tmp: str, avoid: tuple[str, ...]) -> None
     notes = _own_folder(common, 'istaryo')
     if notes is None:
         raise Refused('the git worktree could not be prepared')
+    plan.deny.append(notes)   # Istaryo's notes on the runs, kept from every client
     kept = os.path.join(notes, os.path.basename(own) + '.branches')
     branch, head = _head(git, cwd)
     # What it may write is settled at its first start. A client that then names another branch in HEAD gets no hold of
@@ -760,45 +766,69 @@ def _repository(plan: _Plan, cwd: str, tmp: str, avoid: tuple[str, ...]) -> None
 
 def _shared_links(plan: _Plan, common: str, notes: str, name: str, shared: list[str]) -> None:
     """Keep the links in the folders every worktree writes as they were when the run started. Every run notes them
-    there, outside, and holds the note while it runs: a note nobody holds is a run's that was killed, and what was
-    not there when it started goes before this one starts. Git makes no links there."""
+    there, outside, and holds the note while it runs: a note nobody holds is a run's that was killed, and what its
+    client left goes when the next run starts or ends. Runs of the repository do this one at a time, so none sees
+    another's note before it is held. Git makes no links there."""
     if not shared:
         return
+    gate = os.path.join(notes, 'links.lock')
+    held_gate = _hold(gate, wait=WAITING, make=True)
+    if held_gate is None:
+        raise Refused('another run of this repository did not finish starting or ending')
+    try:
+        if not _settled(notes, common, shared):
+            raise Refused(f'a link a client left in {common} could not be removed')
+        links, whole = _links(shared, common)
+        if not whole:
+            raise Refused(f'the folders in {common} could not be looked at')
+        note = os.path.join(notes, f'{name}.{os.getpid()}.{secrets.token_hex(4)}.links')
+        _anew(note, json.dumps(links))
+        held = _hold(note)
+        if held is None:
+            _remove(note)
+            raise Refused('the git worktree could not be prepared')
+    finally:
+        _let_go(held_gate)
+
+    def unlisted() -> str:
+        # Without the gate, another run may be noting its links: this run's own are put back, and nobody's note read.
+        held_gate = _hold(gate, wait=WAITING, make=True)
+        try:
+            whole = _unlisted(shared, common, links)
+            _let_go(held)
+            if whole:
+                _remove(note)
+            if held_gate is not None:
+                whole = _settled(notes, common, shared) and whole   # runs killed while this one ran
+        finally:
+            if held_gate is not None:
+                _let_go(held_gate)
+        return '' if whole else f'a link the client left in {common} could not be removed'
+    plan.after.append(unlisted)
+
+
+def _settled(notes: str, common: str, shared: list[str]) -> bool:
+    """Put back the links in ``shared`` as the notes nobody holds found them, and remove each note once that is done.
+    False when a link could not be removed."""
     whole = True
     for left in sorted(os.listdir(notes)):
-        if not left.endswith('.links') or _reparse(os.path.join(notes, left)):
+        path = os.path.join(notes, left)
+        if not left.endswith('.links') or _reparse(path):
             continue
-        held = _hold(os.path.join(notes, left))
+        held = _hold(path)
         if held is None:
             continue   # a run that goes on
         try:
-            kept = json.loads(held.read().decode('utf-8') or '{}')
-        except ValueError:
-            kept = {}
+            kept = json.loads(held.read().decode('utf-8'))
+        except (OSError, ValueError):
+            kept = None
         _let_go(held)
-        whole = _unlisted(shared, common, kept if isinstance(kept, dict) else {}) and whole
-        _remove(os.path.join(notes, left))
-    if not whole:
-        raise Refused(f'a link a client left in {common} could not be removed')
-    links, whole = _links(shared, common)
-    if not whole:
-        raise Refused(f'the folders in {common} could not be looked at')
-    note = os.path.join(notes, f'{name}.{os.getpid()}.{secrets.token_hex(4)}.links')
-    _anew(note, json.dumps(links))
-    held = _hold(note)
-    if held is None:
-        _remove(note)
-        raise Refused('the git worktree could not be prepared')
-
-    def unlisted() -> str:
-        try:
-            whole = _unlisted(shared, common, links)
-        finally:
-            _let_go(held)
-        if whole:
-            _remove(note)
-        return '' if whole else f'a link the client left in {common} could not be removed'
-    plan.after.append(unlisted)
+        # A note is written whole before its client starts: one that cannot be read is a run's that started none.
+        if isinstance(kept, dict) and not _unlisted(shared, common, kept):
+            whole = False
+            continue
+        _remove(path)
+    return whole
 
 
 def _home() -> str:
@@ -1478,6 +1508,8 @@ def check(call, *, home: str, cwd: str, tmp: str, git_dir: str = '', shown: tupl
             except OSError:
                 continue
             addresses.append(f'{host}:{listener.getsockname()[1]}')
+        if not addresses:
+            return "Istaryo's sandbox could not be checked: no loopback address could be listened on"
         inside = wrap([python(), '-I', '-S', '-c', INSIDE, canary, git_dir, _data(), *addresses], cwd=cwd, tmp=tmp, shown=shown)
         try:
             code, output = call(inside)

@@ -194,6 +194,7 @@ class PlanTests(_Folders):
         self.assertEqual(result.rule(str(self.own / 'index')), 'write')
         self.assertTrue((self.git / 'refs' / 'heads' / 'task' / f'istaryo-{os.getpid()}.lock').exists())
         self.assertTrue((self.own / 'config.worktree').exists())
+        self.assertEqual(result.rule(str(self.git / 'istaryo' / 'one.branches')), 'deny')
 
     def test_a_main_checkout_keeps_its_git_folder_read_only(self):
         result = self.plan(cwd=self.repo)
@@ -301,6 +302,53 @@ class PlanTests(_Folders):
         self.assertEqual(result.end(), [])
         self.assertTrue(os.path.lexists(self.git / 'objects' / 'the-persons'))
 
+    def held_elsewhere(self, path, make=False):
+        """``path`` held by another process until the test ends it."""
+        script = ('import sys; sys.path.insert(0, sys.argv[1]); from imprint.sandbox_windows import _hold; '
+                  'held = _hold(sys.argv[2], make=sys.argv[3] == "1"); print("held" if held else "no", flush=True); sys.stdin.read()')
+        other = subprocess.Popen([sys.executable, '-c', script, sandbox._root(), str(path), '1' if make else '0'], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, text=True, encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+
+        def end():
+            if other.poll() is None:
+                other.stdin.close()
+                other.wait(30)
+            other.stdout.close()
+        self.addCleanup(end)
+        self.assertEqual(other.stdout.readline().strip(), 'held')
+        return end
+
+    def test_a_start_waits_while_another_run_of_the_repository_notes_its_links(self):
+        (self.git / 'istaryo').mkdir(exist_ok=True)
+        done = self.held_elsewhere(self.git / 'istaryo' / 'links.lock', make=True)
+        with patch.object(sandbox, 'WAITING', 0.3):
+            with self.assertRaisesRegex(sandbox.Refused, 'another run of this repository'):
+                sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp))
+            self.assertFalse(os.path.lexists(self.git / 'refs' / 'heads' / 'task' / f'istaryo-{os.getpid()}.lock'))
+            done()
+            self.assertEqual(self.plan().end(), [])
+
+    def test_a_note_that_was_never_written_whole_leaves_the_links_and_goes(self):
+        self.link(self.git / 'objects' / 'the-persons')
+        (self.git / 'istaryo').mkdir(exist_ok=True)
+        (self.git / 'istaryo' / 'two.4242.links').write_text('{"objects', encoding='utf-8')
+        self.plan()
+        self.assertTrue(os.path.lexists(self.git / 'objects' / 'the-persons'))
+        self.assertFalse((self.git / 'istaryo' / 'two.4242.links').exists())
+
+    def test_a_run_that_ends_puts_back_what_a_run_killed_meanwhile_left(self):
+        (self.git / 'istaryo').mkdir(exist_ok=True)
+        other = self.git / 'istaryo' / 'two.4242.links'
+        other.write_text('{}', encoding='utf-8')
+        killed = self.held_elsewhere(other)   # a run that goes on, whose client leaves a link
+        self.link(self.git / 'objects' / 'left')
+        result = sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp))
+        self.assertTrue(os.path.lexists(self.git / 'objects' / 'left'))
+        killed()
+        self.assertEqual(result.end(), [])
+        self.assertFalse(os.path.lexists(self.git / 'objects' / 'left'))
+        self.assertFalse(other.exists())
+
     def test_a_lock_left_on_the_packed_refs_goes_once_it_stays_the_same(self):
         quiet = patch.object(sandbox, 'QUIET', 0.05)
         quiet.start()
@@ -386,6 +434,11 @@ class CheckTests(unittest.TestCase):
 
     def check_with(self, call):
         return sandbox.check(call, home=self.home, cwd=os.path.abspath('w'), tmp=os.path.abspath('t'))
+
+    def test_no_loopback_address_to_listen_on_is_no_pass(self):
+        with patch.object(sandbox.socket.socket, 'bind', side_effect=OSError('no address')):
+            self.assertEqual(self.check_with(lambda argv: (0, 'held')),
+                             "Istaryo's sandbox could not be checked: no loopback address could be listened on")
 
     def test_a_system_without_it_is_not_checked(self):
         with patch.object(sandbox, 'unsupported', return_value='no environments here'):
