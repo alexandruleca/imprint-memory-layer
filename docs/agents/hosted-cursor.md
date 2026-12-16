@@ -29,8 +29,8 @@ The form and the panel say what confines a session.
 | --- | --- | --- |
 | Sandbox | Cursor's own helper, where it runs; else none, and the panel says why | Istaryo's, always: where it does not hold, the session does not start |
 | Writes | the project, `/tmp`, `~/.cursor` and Cursor's sign-in folder | the project and a folder of the session's own |
-| Commits | yes | only in a linked worktree: in a main checkout the git folder is read-only |
-| Your keys and sign-ins | can be read | hidden, except what the agent itself signs in with |
+| Commits | yes | only in a linked worktree on a branch with a slash in its name, such as `fix/rounding`: a main checkout's git folder is read-only, and a branch without a slash lies beside `main` |
+| Your key files and sign-ins | can be read | hidden, except what the agent itself signs in with; API keys in environment variables can be read |
 | Other files, network | can be read; open | can be read; open |
 | Istaryo's tools | no, except in a session on a Task, which runs without a sandbox | yes |
 | Your other MCP servers | yes, inside the sandbox | no |
@@ -58,8 +58,9 @@ Preparing that takes some seconds, so **Start** takes longer than for Cursor.
 - **OpenCode** asks what your own permission rules have it ask.
   It uses the `model` in your `opencode.json`; without one, the form has you choose.
   Its own question tool is switched off, because OpenCode cannot show it here, so it asks in its reply instead.
+  A session whose model uses a sign-in through a browser is closed shortly before that sign-in ends, as Grok's is; an API key has no such end.
 
-Both have Istaryo's tools, and OpenCode asks before each one unless your rules allow it.
+Both have Istaryo's tools where Istaryo is connected to them (in WSL, `istaryo wsl setup --target grok` or `opencode`), and OpenCode asks before each one unless your rules allow it.
 
 ## Its requests and questions
 
