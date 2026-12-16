@@ -444,7 +444,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
                 <ToolButton icon={Presentation} label="Present" labels={labels.actions} tone="red" data-tour="artifacts-present"
                   title="Visitors of a live Public link follow you in the page" onClick={() => presentNow()} />
               )}
-              <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+              <span className="mx-1 h-5 w-px bg-border first:hidden" aria-hidden />
               <ToolButton icon={History} label="Versions" count={artifact.versions.length} labels={labels.panels} pressed={panel === "versions"}
                 aria-controls={controls} onClick={() => toggle("versions")} />
               <ToolButton icon={MessageSquareText} label="Comments" count={parts.open} tone="amber" labels={labels.panels} pressed={panel === "comments"}

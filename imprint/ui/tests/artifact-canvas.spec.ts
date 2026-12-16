@@ -79,8 +79,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('the arithmetic of the view', () => {
-  const view = fit({ x: 100, y: 50, width: 2000, height: 1000 }, { width: 1072, height: 872 });
-  expect(view).toEqual({ k: 0.5, x: 536 - 550, y: 436 - 275 });
+  const view = fit({ x: 100, y: 50, width: 2000, height: 1000 }, { width: 1072, height: 900 });
+  expect(view).toEqual({ k: 0.5, x: 536 - 550, y: 440 - 275 });  // between the titles' room and the button's
   expect(fit({ x: 0, y: 0, width: 100, height: 100 }, { width: 1000, height: 1000 }).k).toBe(1);  // never enlarged
   const closer = zoomed(view, 2, { x: 300, y: 200 });
   expect(closer.k).toBe(1);
@@ -313,7 +313,11 @@ for (const mode of ['native', 'overlay'] as const) {
     await expect(list(page)).toHaveCount(0);
     await expect(boardOf(page)).toBeFocused();
     await still(page);
-    for (const id of ['home', 'time', 'done']) expect(await inView(page, id), id).toBe(true);
+    const bar = (await page.getByRole('group', { name: 'Full screen' }).boundingBox())!;
+    for (const id of ['home', 'time', 'done']) {
+      expect(await inView(page, id), id).toBe(true);
+      expect((await inBoard(page, id)).y - 20, id).toBeGreaterThan(bar.y + bar.height);  // its title is below the bar
+    }
     await page.keyboard.press('PageDown');
     await expect(boardOf(page)).toHaveAccessibleName('Board: Host desk');
     await controls(page).getByRole('button', { name: 'Screens' }).click();

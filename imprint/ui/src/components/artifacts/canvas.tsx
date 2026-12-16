@@ -26,7 +26,7 @@ const between = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 
 const apart = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** The board's view, drawn straight into the page: a pan renders nothing again unless another screen starts or stops. */
-function useView(board: Board, page: string, start: View | null, onView: (view: View) => void) {
+function useView(board: Board, page: string, start: View | null, full: boolean, onView: (view: View) => void) {
   const box = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
   const size = useRef<Size>({ width: 0, height: 0 });
@@ -69,9 +69,9 @@ function useView(board: Board, page: string, start: View | null, onView: (view: 
 
   const fitPage = useCallback((smooth: boolean) => {
     fitted.current = true;
-    const next = fit(boundsOf(board, page), size.current);
+    const next = fit(boundsOf(board, page), size.current, full);
     if (smooth) moveTo(next); else draw(next);
-  }, [board, page, draw, moveTo]);
+  }, [board, page, full, draw, moveTo]);
 
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -103,7 +103,7 @@ function useView(board: Board, page: string, start: View | null, onView: (view: 
   const actual = () => zoom(1 / (view.current?.k ?? 1));
   const show = (screen: Screen) => {
     fitted.current = false;
-    moveTo(fit(screen, size.current));
+    moveTo(fit(screen, size.current, full));
   };
   const at = (point: Point) => view.current && screenAt(board.screens.filter((s) => s.page === page), view.current, point);
 
@@ -264,7 +264,7 @@ function Canvas({ board, start, version, sandbox, full, placeRef }: StageProps &
   // Full screen leaves the room to the board; its list is one press away.
   const [listed, setListed] = useState(false);
   const list = full ? listed : at.list;
-  const { box, world, running, percent, fitPage, hand, pan, zoom, actual, show, at: under } = useView(board, page, start.view, keepView);
+  const { box, world, running, percent, fitPage, hand, pan, zoom, actual, show, at: under } = useView(board, page, start.view, full, keepView);
   const root = useRef<HTMLDivElement>(null);
   useKeptFocus(root);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -275,10 +275,11 @@ function Canvas({ board, start, version, sandbox, full, placeRef }: StageProps &
   const src = (s: Screen) => screenUrl(version.view!, s.file);
 
   useLayoutEffect(() => { placeRef.current = { ...at, view: placeRef.current?.view ?? null }; }, [at, placeRef]);
-  const first = useRef(true);
+  const turned = useRef(page);
   useLayoutEffect(() => {
-    if (first.current) first.current = false;
-    else fitPage(false);
+    if (turned.current === page) return;
+    turned.current = page;
+    fitPage(false);
   }, [page, fitPage]);
   // Full screen's bar takes the focus as it opens; the board's keys work without a click first.
   const ended = useRef(0);
@@ -374,7 +375,7 @@ function Canvas({ board, start, version, sandbox, full, placeRef }: StageProps &
                         <div className="absolute top-full left-1/2 z-10 origin-top" style={{ transform: "translateX(-50%) scale(calc(1 / var(--k))) translateY(12px)" }}
                           onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
                           <Pill className="cursor-default whitespace-nowrap">
-                            <span className="px-2 text-xs text-muted-foreground tabular-nums">{s.width} × {s.height}</span>
+                            {s.width * percent > 12_000 && <span className="px-2 text-xs text-muted-foreground tabular-nums">{s.width} × {s.height}</span>}
                             <Button size="xs" className="rounded-full" onClick={() => open(s)}><Maximize2 /> Open</Button>
                           </Pill>
                         </div>

@@ -11,8 +11,10 @@ export type Box = Size & { x: number; y: number };
 export const NOTE_WIDTH = 300;
 const MIN_ZOOM = 0.01;
 const MAX_ZOOM = 4;
-/** Room around a page that is fitted into the view; the top also holds the titles. */
-const EDGE = 36;
+/** Room around what is fitted into the view: titles go above it, the picked screen's button below. */
+const EDGE = { side: 36, top: 40, bottom: 60 };
+/** The bar of a full screen lies over the board's top. */
+const FULL_TOP = 92;
 /** Screens this close to the view, in drawn pixels, run already, so a pan meets them drawn. */
 const NEAR = 200;
 /** A screen drawn narrower than this shows nothing a person can tell apart. */
@@ -53,9 +55,10 @@ export function boundsOf(board: Board, page: string): Box {
 }
 
 /** The view that centres `box`, whole, at its real size or smaller. */
-export function fit(box: Box, size: Size): View {
-  const k = Math.max(MIN_ZOOM, Math.min(1, (size.width - 2 * EDGE) / box.width, (size.height - 2 * EDGE) / box.height));
-  return { k, x: size.width / 2 - (box.x + box.width / 2) * k, y: size.height / 2 - (box.y + box.height / 2) * k };
+export function fit(box: Box, size: Size, full = false): View {
+  const top = full ? FULL_TOP : EDGE.top, height = size.height - top - EDGE.bottom;
+  const k = Math.max(MIN_ZOOM, Math.min(1, (size.width - 2 * EDGE.side) / box.width, height / box.height));
+  return { k, x: size.width / 2 - (box.x + box.width / 2) * k, y: top + height / 2 - (box.y + box.height / 2) * k };
 }
 
 /** `view` zoomed by `by` with the board point under `at` staying there. */
