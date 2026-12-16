@@ -1,5 +1,5 @@
 ---
-title: ADR 0448 — A Feature's Tasks land on its own branch before the Feature lands whole
+title: ADR 0451 — A Feature's Tasks land on its own branch before the Feature lands whole
 description: When dispatch.feature_branches is on, each new Feature gets a Feature branch that its Tasks merge into; Land never merges those Tasks onto the project base alone, Blockers inside the Feature count once on that branch, and older releases that ignore the Board's branches field still avoid the project base when the Task's recorded base is the Feature branch.
 ---
 

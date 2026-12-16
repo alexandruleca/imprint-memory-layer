@@ -1,4 +1,4 @@
-"""Feature branch Board state, setting, grandfathering and Land refusal (ADR 0448)."""
+"""Feature branch Board state, setting, grandfathering and Land refusal (ADR 0451)."""
 
 from __future__ import annotations
 
