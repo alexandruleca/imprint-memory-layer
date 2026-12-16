@@ -5,6 +5,20 @@ description: Changes to expect when upgrading Istaryo.
 
 ## Next release
 
+### Needs you says why, and Mend can settle the rest
+
+**Needs you** now says [why each entry needs you](tasks.md#deciding-for-you).
+When you let it, Mend looks at what waits for you first and settles what does not need you, such as a Question with a safe recommendation, a notice that only informs or a Task that just needs more work.
+Security, data loss, spending, matters of taste, releases and anything you assigned to yourself always stay with you.
+**Settled by Mend** lists each decision with its reason, and **Change** offers what you can still do about it.
+
+This is off until you switch it on: tick **Decides for you** under **Mend** in the Board's Dispatcher strip on each device that should do it.
+
+### Decks and canvases in Artifacts
+
+Agents can publish a [deck](artifacts.md#decks), shown one slide at a time with your private notes, and a [canvas](artifacts.md#canvases), a board of live screens you can pan, zoom and open at real size.
+Both can be shared with a Public link and presented to people who follow along.
+
 ### New Features land together
 
 Each new Feature now gets [one shared branch per repository](dispatcher/worktrees.md#feature-branches) by default.

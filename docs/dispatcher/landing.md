@@ -154,6 +154,7 @@ The Board's **Needs you** and interactive task selection use the base refs this 
 **Needs you** names the Blocker whose work is still missing from that base.
 A Done Blocker without a checkpoint commit satisfies the dependency.
 Deploy's "already in" note uses the same `landed` check, including for a Task whose recorded base is a Task branch when the work is already on the project's main base.
+When that recorded Task branch is no longer here, the check compares with the project's main branch alone, where the Task's next start goes on from ([worktrees](worktrees.md#a-start-that-finds-an-old-branch)).
 
 ## Base CI before landing
 

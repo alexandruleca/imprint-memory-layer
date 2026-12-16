@@ -644,9 +644,17 @@ def _check_bases(state: dict, workspace: str | None, memo: dict) -> tuple[dict, 
 
 def _check_tips(memo: dict, path: str, base: str, main: str | None) -> tuple[str, str | None]:
     """The commits of ``base`` and ``main`` (``_check_bases``) the Blocker
-    check compares the work with, read once per read."""
-    target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
+    check compares the work with, read once per read. A Task branch that is
+    not here leaves the project's base alone: work on it is landed, and the
+    Task's next start moves there when the branch is gone (ADR 0495)."""
+    from . import git
     project_target = _once(memo, ('tip', path, main), lambda: _tip(memo, path, main)) if main else None
+    try:
+        target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
+    except git.GitError:
+        if project_target is None:
+            raise
+        return project_target, None
     return target, project_target
 
 

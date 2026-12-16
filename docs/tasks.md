@@ -285,6 +285,7 @@ The session asks through `mend_decide` with its reason, and Istaryo checks the r
 - **Clear** a Blocked mark whose reason is over.
 - **Release** a follow-up of a follow-up, which otherwise waits for you.
 - **Settle comments** addressed to you, with a reply or as information only.
+  One that only asks for a reviewer who did not do the work counts too: the Task stays in Review for another session.
 
 Mend also looks at what waits for you before it needs you.
 Each entry about a Task (a Question, a Task assigned to you, one to review or merge, a follow-up, a Stale Task, a Blocker, work to land or a comment) is offered to a mending once it has waited `dispatch.mend.waiting_minutes` (30 by default; 0 never), and again only when its reason starts anew.
