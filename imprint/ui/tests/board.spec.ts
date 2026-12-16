@@ -227,6 +227,33 @@ test('the card menu moves a Task without dragging', async ({ page }) => {
   expect(asked.find(a => a.path === '/api/tasks/T-aaaa1/move')?.body).toEqual({ status: 'review' });
 });
 
+test('a late move refreshes the original Board after the filter changes', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await page.clock.setFixedTime(new Date()); // Return inside useCached's deduplication interval.
+  const asked = await mockBoard(page, board());
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/tasks/T-aaaa1/move', async route => { await held; await route.fallback(); });
+  await page.goto('/agents/#board');
+  await page.getByRole('button', { name: 'Move T-aaaa1' }).click();
+  await page.getByRole('menuitem', { name: 'Review' }).click();
+  await page.getByRole('button', { name: 'Filters' }).click();
+  await page.getByRole('combobox', { name: 'Tag' }).click();
+  await page.getByRole('option', { name: '#cart' }).click();
+  await page.keyboard.press('Escape');
+  const other = page.locator('li[data-task="T-bbbb2"]');
+  await expect(other).toHaveCount(0);
+  const reads = () => asked.filter(a => a.path === '/api/tasks/board');
+  const before = reads().length;
+  release();
+  await expect.poll(() => reads().length).toBeGreaterThan(before);
+  expect(reads().at(-1)?.query.get('tag')).toBeNull();
+  await expect(other).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear the tag filter' }).click();
+  await expect(other).toBeVisible();
+  expect(reads()).toHaveLength(before + 1);
+});
+
 test('filters and grouping survive a reload', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const asked = await mockBoard(page, board());

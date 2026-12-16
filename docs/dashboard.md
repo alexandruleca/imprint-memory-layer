@@ -545,6 +545,7 @@ The floating button also acts as a drag handle.
 **Caching reads.** Pages read through `useCached(key, fetcher, options)` in `imprint/ui/src/lib/use-cached.ts`: the last answer for a key shows at once (memory, then `sessionStorage` after a reload), scoped to the active workspace and never shown before the tab knows which workspace is active;
 it is fetched again on mount, focus, a job starting or ending, and optionally on an interval, on `/api/stream` updates or while the server marks the answer `stale`.
 `loading` means nothing to show yet, `refreshing` that a newer answer is on its way ([ADR 0152](adr/0152-dashboard-summaries-are-served-stale-while-they-refresh.md)).
+A late refresh uses the most recent request for its original workspace and key, even if the viewer has changed filters or pages.
 Projects, Sources, Topics, Agents, Queue history, Settings, Commands, Recordings, Chat's list and paired devices read this way, so returning to a page shows what it last showed; the project pickers on every page share one cached list (`useProjectNames`, `GET /api/projects`, every project rather than the 20 largest).
 A page shows **Updating…** beside its title while it shows an earlier answer and asks for a newer one; pages that poll every few seconds (Agents, Queue) do not.
 Lists a reader works through (Sources, a project's sources) are fetched again only when opened or on **Refresh**, and a data change offers **Refresh** instead of moving rows.
