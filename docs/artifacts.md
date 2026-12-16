@@ -172,7 +172,7 @@ Update the relay to get the interactive board.
 During a [Presentation](#presentations), visitors follow your view of the board and the screen you open, including turns in Play.
 Each visitor runs their own copy of the screen, so typing and scrolling inside it stay local.
 Exact view, shared pins, Annotations and saving a Demo are unavailable for a canvas.
-See [ADR 0490](adr/0490-visitors-follow-a-canvas-in-their-own-copy.md).
+See [ADR 0491](adr/0491-visitors-follow-a-canvas-in-their-own-copy.md).
 
 ## Versions
 

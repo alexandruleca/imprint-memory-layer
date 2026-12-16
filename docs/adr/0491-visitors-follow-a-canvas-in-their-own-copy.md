@@ -1,5 +1,5 @@
 ---
-title: ADR 0490 — Visitors follow a canvas in their own copy
+title: ADR 0491 — Visitors follow a canvas in their own copy
 description: A Public link isolates screen HTML on the link’s page origin and a Presentation sends the visible board rectangle or the open screen id.
 ---
 
