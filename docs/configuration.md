@@ -191,7 +191,7 @@ Every Istaryo process reads the token when it downloads, so a token saved in the
 | `chat.analysis_workers` | `2` | Logical workers for oversized chat questions/evidence, executed sequentially. `1`–`8` keep separate rolling notes; `0` disables section analysis. Settings → Chat → Sequential analysis workers. Env: `IMPRINT_CHAT_ANALYSIS_WORKERS`. See [local helper models](local-models.md#large-chat-questions-and-evidence). |
 | `chat.tool_format` | `auto` | Tool-call format of the local model: `auto` (detected from the GGUF's chat template), `qwen-xml`, `hermes`, `llama3`, `mistral`, or `none` (chat without tools). Remote providers ignore it. See [local helper models](local-models.md). |
 | **Session summarizer (opt-in, Stop hook)** | | |
-| `summarizer.enabled` | `false` | Enable the LLM-based session summarizer |
+| `summarizer.enabled` | `false` | Summarize session messages using the same transcript reader as learning. Codex replies come from message payloads, excluding duplicate events, reasoning and tool results. |
 | `summarizer.provider` | `local` | Provider: local / ollama / vllm / anthropic / openai / gemini |
 | `summarizer.model` | `qwen3.5:4b` | Model name for the chosen provider |
 | `summarizer.base_url` | — | API base URL override |

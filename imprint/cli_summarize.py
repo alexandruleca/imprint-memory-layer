@@ -1,6 +1,6 @@
 """Local-LLM session summarizer.
 
-Reads a Claude Code transcript JSONL, extracts decisions/patterns/bugs via
+Reads a client transcript, extracts decisions/patterns/bugs via
 a single LLM call, and stores them as memories plus one `type:summary`
 record. Runs on Stop hook only when ``summarizer.enabled`` is true.
 
@@ -18,8 +18,6 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Iterable
-from itertools import islice
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -29,7 +27,7 @@ from imprint import transcripts
 from imprint import vectorstore as vs
 
 _SUMMARIZER_PROMPT = (
-    "Summarize this Claude Code session transcript. Extract structured entries.\n\n"
+    "Summarize this session transcript. Extract structured entries.\n\n"
     "Return ONLY a JSON object with these keys (each a short list, can be empty):\n"
     '  "decisions": [{ "content": str, "why": str }, ...]   // explicit choices the user/assistant made\n'
     '  "bugs":      [{ "content": str, "why": str }, ...]   // root causes of problems encountered\n'
@@ -49,133 +47,17 @@ def _estimate_tokens(text: str) -> int:
     return len(text) // 4
 
 
-# Codex CLI (via #[serde(tag="type")]) emits these EventMsg variants per line
-# into its rollout JSONL. We only keep the ones that carry user/assistant text.
-_CODEX_USER_TYPES = {"user_message"}
-_CODEX_ASSISTANT_TYPES = {"agent_message", "agent_reasoning"}
-
-
-# Claude Code starts a transcript with records of its own (the session's
-# owner, its mode, queued prompts), so the first message may come later.
-_FORMAT_LINES = 200
-
-
-def _detect_format(lines: Iterable[str]) -> str:
-    """The transcript format its first records show, as ``_format_of`` reads
-    them. A message tells Claude Code's and Cursor's apart from Codex's,
-    whose rule also fits records of theirs such as Cursor's ``turn_ended``."""
-    seen = {_format_of(line) for line in islice(lines, _FORMAT_LINES)}
-    return next((fmt for fmt in ("exported", "claude", "cursor", "codex") if fmt in seen), "unknown")
-
-
-def _format_of(line: str) -> str:
-    """Inspect one JSONL record and guess the transcript format.
-
-    Returns 'exported', 'claude', 'cursor', 'codex', or 'unknown'. The
-    extractor below handles Codex's and Imprint's exports on their own and
-    reads every other one the same way.
-    """
-    try:
-        obj = json.loads(line)
-    except (json.JSONDecodeError, ValueError):
-        return "unknown"
-    if not isinstance(obj, dict):
-        return "unknown"
-    t = obj.get("type")
-    # Imprint's exports of OpenCode's and Grok's sessions (session_log)
-    if t in ("opencode.session", "grok.session"):
-        return "exported"
-    # Claude Code: {"type": "user"|"assistant", "message": {"content": [...]}}
-    if t in ("user", "assistant") and isinstance(obj.get("message"), dict):
-        return "claude"
-    # Cursor CLI: {"role": "user"|"assistant", "message": {"content": [...]}}
-    if "role" in obj and isinstance(obj.get("message"), dict):
-        return "cursor"
-    # Codex rollout: {"type": "<snake_case_event>", "message": "...string..."} etc.
-    # Matches both record events (thread.started, turn_started) and content events
-    # (agent_message, user_message, agent_reasoning).
-    if isinstance(t, str) and ("_" in t or t in _CODEX_USER_TYPES | _CODEX_ASSISTANT_TYPES):
-        return "codex"
-    if "role" in obj and "content" in obj:
-        return "codex"
-    return "unknown"
-
-
 def _extract_transcript_text(path: Path, max_tokens: int) -> str:
-    """Flatten transcript JSONL into role-tagged prose. Newest-first truncation.
-
-    Tolerates multiple agent formats:
-      * Claude Code: {"type": "user|assistant", "message": {"content": [...]}}
-      * Cursor CLI: {"role": "user|assistant", "message": {"content": [...]}}
-      * Codex CLI rollout: {"type": "agent_message|user_message|...", "message": "str"}
-        with events for reasoning, exec_command_begin/end, turn lifecycle, etc.
-      * Imprint's exports of OpenCode's and Grok's sessions
-      * Generic OpenAI chat: {"role": "user|assistant", "content": "..." | [...]}
-    """
+    """Keep the newest messages, including turns that have no reply yet."""
     entries: list[str] = []
     if not path.exists():
         return ""
-    with path.open(encoding='utf-8') as fp:
-        fmt = _detect_format(fp)
-        fp.seek(0)
-        if fmt == "unknown":
-            print("istaryo cli_summarize: transcript format not recognised, read as best it can be", file=sys.stderr)
-        for line in fp:
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(rec, dict):
-                continue
-
-            if fmt == "exported":
-                role, text = transcripts.message(rec) or ("", "")
-                if text := text.strip():
-                    entries.append(f"{'USER' if role == 'user' else 'ASSISTANT'}:\n{text}")
-                continue
-
-            if fmt == "codex":
-                # Codex rollout: top-level `type` is an event tag. Only the
-                # three content-carrying variants produce transcript text.
-                t = rec.get("type") or ""
-                msg = rec.get("message")
-                if t in _CODEX_USER_TYPES and isinstance(msg, str):
-                    text = msg.strip()
-                    if text:
-                        entries.append(f"USER:\n{text}")
-                    continue
-                if t in _CODEX_ASSISTANT_TYPES:
-                    # agent_message -> message: String; agent_reasoning -> text: String
-                    text = msg if isinstance(msg, str) else rec.get("text", "")
-                    text = (text or "").strip()
-                    if text:
-                        entries.append(f"ASSISTANT:\n{text}")
-                continue
-
-            # Claude Code + generic fallthrough path.
-            role = rec.get("type") or rec.get("role")
-            msg = rec.get("message") or rec
-            if isinstance(msg, str):
-                text = msg
-            else:
-                content = msg.get("content") if isinstance(msg, dict) else None
-                if isinstance(content, str):
-                    text = content
-                elif isinstance(content, list):
-                    parts = []
-                    for b in content:
-                        if isinstance(b, dict) and b.get("type") == "text":
-                            parts.append(b.get("text", ""))
-                        elif isinstance(b, str):
-                            parts.append(b)
-                    text = "\n".join(parts)
-                else:
-                    continue
-            text = text.strip()
-            if not text:
-                continue
-            prefix = "USER:" if role in ("user", "human") else "ASSISTANT:"
-            entries.append(f"{prefix}\n{text}")
+    for record in transcripts.records(path):
+        message = transcripts.message(record, legacy=True)
+        if message:
+            role, text = message
+            if text := text.strip():
+                entries.append(f"{role.upper()}:\n{text}")
 
     # Drop oldest entries until under budget
     joined = "\n\n".join(entries)
