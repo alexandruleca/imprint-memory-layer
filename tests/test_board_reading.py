@@ -274,9 +274,10 @@ class PageTests(DispatchApiCase):
 
     def setUp(self):
         super().setUp()
-        patcher = patch('imprint.agents_live.answer_report', return_value={'agents': []})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for patcher in (patch('imprint.agents_live.answer_report', return_value={'agents': []}),
+                        patch('imprint.dispatch.symptoms._check_soon')):  # the strip's background CI check
+            patcher.start()
+            self.addCleanup(patcher.stop)
         blockers = [tasks.create(f'Blocker {n}', project='shop', acceptance=['done'], status='ready')['id']
                     for n in range(6)]
         for blocker in blockers:
