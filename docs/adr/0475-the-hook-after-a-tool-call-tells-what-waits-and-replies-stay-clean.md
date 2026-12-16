@@ -1,5 +1,5 @@
 ---
-title: ADR 0464 — The hook after a tool call tells what waits, and replies stay clean
+title: ADR 0475 — The hook after a tool call tells what waits, and replies stay clean
 description: In Claude Code, Codex, Cursor CLI, Grok and OpenCode a hook after each tool call tells the session its comments and messages mid-turn; Istaryo's tool replies carry them only in a session whose hook is not seen to run.
 ---
 

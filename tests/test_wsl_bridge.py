@@ -50,7 +50,7 @@ class WSLPathTests(unittest.TestCase):
                 self.assertEqual(os.environ.get('IMPRINT_CLIENT_SESSION'), expected)
 
     def test_the_launchers_parent_is_the_client_its_hooks_look_for(self):
-        # ADR 0464: Cursor's and Grok's hooks tell the server of this process their conversation.
+        # ADR 0475: Cursor's and Grok's hooks tell the server of this process their conversation.
         from imprint import client_session
         bridge = ['--data-dir', 'C:\\data', '--distribution', 'Ubuntu', '--cwd', '/home/test/project', '--home', '/home/test']
         for given, key in (('812', 'Ubuntu-812'), ('', None), ('12; rm', None)):

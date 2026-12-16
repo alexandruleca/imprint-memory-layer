@@ -52,7 +52,7 @@ func TestSetupHooksOwnsThePromptHookAcrossRelocationAndWithdrawal(t *testing.T) 
 	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/old place", VenvPython: "/old place/python", DataDir: "/data"}, true)
 	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/new place", VenvPython: "/new place/python", DataDir: "/data"}, true)
 	content := read()
-	// One notice hook on each prompt, one after each tool call and one after each that failed (ADRs 0212, 0240, 0464).
+	// One notice hook on each prompt, one after each tool call and one after each that failed (ADRs 0212, 0240, 0475).
 	if strings.Count(content, ". '/new place/imprint/prompt_notices.sh'") != 3 && strings.Count(content, `. \"/new place/imprint/prompt_notices.sh\"`) != 3 ||
 		strings.Contains(content, "/old place") ||
 		strings.Count(content, "IMPRINT_NOTICE_EVENT=PostToolUse ") != 1 || strings.Count(content, "IMPRINT_NOTICE_EVENT=PostToolUseFailure ") != 1 || !strings.Contains(content, "my-own-hook") {
@@ -66,7 +66,7 @@ func TestSetupHooksOwnsThePromptHookAcrossRelocationAndWithdrawal(t *testing.T) 
 }
 
 // Codex gets the notice hooks, after each tool call and on each prompt, on
-// every platform: on Windows as calls of Istaryo's server (ADRs 0275, 0464).
+// every platform: on Windows as calls of Istaryo's server (ADRs 0275, 0475).
 func TestCodexHooksIncludeNotices(t *testing.T) {
 	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data"}
 	found := map[string]hookSpec{}
@@ -115,7 +115,7 @@ func TestWriteCodexHooksOwnsTheNoticeHooksAcrossRelocation(t *testing.T) {
 
 // A Codex before 0.148.0 refuses a whole hooks file that holds a call of an
 // MCP server, the person's own hooks included: such a Codex gets none, and
-// loses the ones an earlier setup wrote for a newer one (ADR 0464).
+// loses the ones an earlier setup wrote for a newer one (ADR 0475).
 func TestAnOlderCodexFindsNoServerCallInItsHooksFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hooks.json")
 	if err := os.WriteFile(path, []byte(`{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"my-own-hook"}]}]}}`), 0600); err != nil {

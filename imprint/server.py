@@ -265,7 +265,7 @@ def _request_meta(context) -> dict:
 
 class _HookCall(Middleware):
     """Answer a client's hook that calls this server: Codex's on Windows,
-    where a command hook starts PowerShell after every tool call (ADR 0464).
+    where a command hook starts PowerShell after every tool call (ADR 0475).
     It comes before everything else here, since it is no call of the
     agent's: it is neither counted, logged nor told anything but this."""
 
@@ -310,7 +310,7 @@ class _BoardNotice(Middleware):
     """Settle which conversation a call is for, count it as that session's
     activity for its claims' leases, and tell the session what waits for it:
     through its client's hook, which runs after the call, or before the
-    result when no such hook runs (ADRs 0210, 0212, 0464)."""
+    result when no such hook runs (ADRs 0210, 0212, 0475)."""
 
     async def on_call_tool(self, context, call_next):
         from . import client_session, tasks_tool

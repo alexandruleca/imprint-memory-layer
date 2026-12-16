@@ -264,7 +264,7 @@ A comment can be addressed to `user`, `holder`, an agent's name, a client (`code
 
 A comment addressed to an agent reaches it once, by the first of these that comes:
 
-1. after its next tool call, while it works, whichever tool that was: a hook in Claude Code, Codex, Cursor CLI, Grok and OpenCode 2 adds it to what the agent reads ([ADR 0464](adr/0464-the-hook-after-a-tool-call-tells-what-waits-and-replies-stay-clean.md));
+1. after its next tool call, while it works, whichever tool that was: a hook in Claude Code, Codex, Cursor CLI, Grok and OpenCode 2 adds it to what the agent reads ([ADR 0475](adr/0475-the-hook-after-a-tool-call-tells-what-waits-and-replies-stay-clean.md));
 2. on your next prompt, before the model reads it, in Claude Code and Codex;
 3. in its next Istaryo tool reply, in a session where no such hook runs, such as one in another client.
 

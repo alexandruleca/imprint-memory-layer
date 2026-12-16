@@ -223,7 +223,7 @@ if (plugin.id !== "imprint") throw new Error("id: " + plugin.id)
 
 // The plugin adds what a session's Istaryo server prepared to the result of
 // its next completed call, once and to that session only, and stamps each
-// call, so that the server leaves the telling to it (ADR 0464). Istaryo's own
+// call, so that the server leaves the telling to it (ADR 0475). Istaryo's own
 // tools run inside OpenCode's Code Mode: an inner call's result stays as it is.
 func TestOpenCodePluginTellsASessionWhatWaits(t *testing.T) {
 	node, err := exec.LookPath("node")
@@ -287,7 +287,7 @@ stop()
 // A subagent's session acts as the one it works for, however deep: the plugin
 // leaves that one's id for Istaryo's server, which is told only the calling
 // session, and stamps that one. What waits for it is not told to the subagent
-// (ADR 0464).
+// (ADR 0475).
 func TestOpenCodePluginNamesTheSessionASubagentWorksFor(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

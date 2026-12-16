@@ -116,7 +116,7 @@ func TestOwnedCursorHooksKeepOtherMatchersAndRetireTheReadGate(t *testing.T) {
 	}
 }
 
-// Codex's notice hooks on Windows call Istaryo's server (ADR 0464): setup and
+// Codex's notice hooks on Windows call Istaryo's server (ADR 0475): setup and
 // disconnect know them without a command, and leave another server's alone.
 func TestOwnedServerCallsAreReplacedAndRemoved(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hooks.json")

@@ -814,7 +814,7 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 		"beforeShellExecution": {{"command": command("cursor-approval"), "timeout": hooks.CursorApprovalTimeout}},
 		"beforeMCPExecution":   {{"command": command("cursor-approval"), "timeout": hooks.CursorApprovalTimeout}},
 	}
-	// The notice hooks run the script beside the launcher (ADR 0464).
+	// The notice hooks run the script beside the launcher (ADR 0475).
 	notices := func(event string) string {
 		return shellQuote(path.Join(path.Dir(launcher), wslPromptName)) + " " + event
 	}

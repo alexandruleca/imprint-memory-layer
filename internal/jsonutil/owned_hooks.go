@@ -18,7 +18,7 @@ func IsImprintCommand(command string) bool {
 }
 
 // IsImprintHook reports whether a hook handler is Imprint's: one of its
-// commands, or a call of its own server (Codex on Windows, ADR 0464).
+// commands, or a call of its own server (Codex on Windows, ADR 0475).
 func IsImprintHook(handler map[string]any) bool {
 	command, _ := handler["command"].(string)
 	input, _ := handler["input"].(map[string]any)

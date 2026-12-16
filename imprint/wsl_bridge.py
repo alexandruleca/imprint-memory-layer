@@ -58,7 +58,7 @@ def main(argv=None):
     # the client's command line (Cursor's flags, ADR 0277).
     parser.add_argument('--client-pid', default='')
     # The process that started the launcher: the client, which its hooks look
-    # for among their ancestors (ADR 0464).
+    # for among their ancestors (ADR 0475).
     parser.add_argument('--client-parent', default='')
     parser.add_argument('action', choices=['mcp', 'hook', 'cli', 'probe'])
     parser.add_argument('args', nargs=argparse.REMAINDER)

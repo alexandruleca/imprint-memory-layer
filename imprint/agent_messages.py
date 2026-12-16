@@ -3,7 +3,7 @@
 The dashboard's Live view lets the person write to any running agent
 session, with or without a Task. A message is redacted and kept with the
 session in ``agent_activity.sqlite3`` on this device, never synced. It
-reaches the agent through the notice registry (ADRs 0240, 0464), each
+reaches the agent through the notice registry (ADRs 0240, 0475), each
 message once: after its next tool call or on its next prompt where its
 client's hook runs, else on its next Imprint tool reply. Sending pokes the session's
 server, which prepares the hook's notice within seconds.

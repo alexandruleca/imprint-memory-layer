@@ -372,7 +372,7 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 		// itself (ADR 0249); a Dispatched run's marker, so its hooks leave
 		// its calls alone, and this process, whose ancestors hold Cursor's
 		// command line (ADR 0277), and its parent, the client, which the
-		// client's hooks find too (ADR 0464); and the workspace and client that Grok's
+		// client's hooks find too (ADR 0475); and the workspace and client that Grok's
 		// entry names (ADR 0446).
 		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN:IMPRINT_WORKSPACE:IMPRINT_CLIENT\"\n" +
 		"exec \"$python\" " + shellQuote(wslBridge(bp.ProjectDir)) +
@@ -668,7 +668,7 @@ func wslLayoutOf(p wslProfile, target, dir, data string) wslLayout {
 		return wslLayout{registry: wslClaudeRegistry(p), rootKey: "mcpServers", spec: stdio,
 			rules: path.Join(dir, "CLAUDE.md"), rule: instructions.ClaudeCodeCLAUDE,
 			hooks: path.Join(dir, "settings.json"), permission: true, prompt: path.Join(dir, wslPromptName),
-			// After a failed tool call too, which Claude Code reports apart (ADR 0464).
+			// After a failed tool call too, which Claude Code reports apart (ADR 0475).
 			promptHooks: append(notices, wslHook{"PostToolUseFailure", "", "PostToolUseFailure", 5, false}), hookSet: append(lifecycle,
 				wslHook{"PreCompact", "", "pre-compact", 90, false},
 				wslHook{"PostToolUse", "mcp__imprint__search", "post-search", 10, true},

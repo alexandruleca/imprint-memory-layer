@@ -96,7 +96,7 @@ func PromptNoticesCommand(bp Paths) string { return sourcedNotices(bp, "") }
 // ToolNoticesCommand is the same script for the events around a tool call:
 // PostToolUse and PostToolUseFailure print the notice, so a working agent
 // hears the person's comment mid-turn (ADR 0240), and PreToolUse tells
-// Cursor's or Grok's Istaryo server which conversation calls it (ADR 0464).
+// Cursor's or Grok's Istaryo server which conversation calls it (ADR 0475).
 // The three clients get one text for an event, since Cursor and Grok also run
 // Claude Code's hooks and run a command they know from both once.
 func ToolNoticesCommand(bp Paths, event string) string {
@@ -110,7 +110,7 @@ func sourcedNotices(bp Paths, event string) string {
 
 // Codex runs a hook in the user's login shell ($SHELL -lc) and, on native
 // Windows, as powershell -NoProfile -Command, where a quoted path needs the
-// call operator (ADR 0464).
+// call operator (ADR 0475).
 func CodexSessionStartCommand(bp Paths) string { return powershellCommand(bp, "session-start") }
 func CodexStopCommand(bp Paths) string         { return powershellCommand(bp, "stop") }
 
@@ -119,7 +119,7 @@ func CodexStopCommand(bp Paths) string         { return powershellCommand(bp, "s
 // login shell need not be a POSIX shell, so the script runs in sh rather than
 // being sourced. On native Windows it is empty: PowerShell alone takes half a
 // second to start, after every tool call, so there CodexNoticesCall stands in
-// for it (ADR 0464).
+// for it (ADR 0475).
 func CodexNoticesCommand(bp Paths, event string) string {
 	if runtime.GOOS == "windows" {
 		return ""

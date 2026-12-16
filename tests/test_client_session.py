@@ -1,5 +1,5 @@
 """Whose call an MCP call is, and whether its client's hook tells the session
-what waits or the reply does (ADR 0464)."""
+what waits or the reply does (ADR 0475)."""
 import asyncio
 import json
 import os
@@ -336,7 +336,7 @@ class WhoTellsTests(Served):
 
 
 class ServerHookTests(Served):
-    """Codex on Windows: the hook is a call of this server (ADR 0464)."""
+    """Codex on Windows: the hook is a call of this server (ADR 0475)."""
 
     def hook(self, conversation=ONE, event='PostToolUse'):
         from imprint import server

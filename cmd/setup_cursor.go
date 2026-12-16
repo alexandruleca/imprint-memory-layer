@@ -21,7 +21,7 @@ import (
 // sessionStart, preCompact, postToolUse after an Imprint search (the
 // sentinel) and after Read|Grep (the read reminder, ADR 0142), stop and
 // sessionEnd, which learn the conversation from the transcript Cursor names,
-// and the notice hooks around tool calls (ADR 0464).
+// and the notice hooks around tool calls (ADR 0475).
 // Cursor also runs Claude Code's hooks; outside Windows Imprint's commands
 // for both are the same, so Cursor drops Claude Code's copies, and the hook
 // lets one of two answer an event where they differ.
@@ -148,7 +148,7 @@ type cursorHook struct {
 // sessionEnd when a session ends, print mode included. beforeShellExecution
 // and beforeMCPExecution run before Cursor's own prompt, which waits for them.
 // The notice hooks need a shell, so Windows, where Cursor runs hooks in
-// PowerShell, has none (ADR 0464).
+// PowerShell, has none (ADR 0475).
 func cursorHookSet(hp hooks.Paths) []cursorHook {
 	set := []cursorHook{
 		{"sessionStart", "", hooks.CursorSessionStartCommand(hp), 0},

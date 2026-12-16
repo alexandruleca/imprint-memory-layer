@@ -132,7 +132,7 @@ func grokHooks(hp hooks.Paths) []hookSpec {
 }
 
 // grokNoticeHooks are Grok's notice hooks, natively and in a WSL profile
-// (ADR 0464): after every tool call, and before one of Istaryo's, which tells
+// (ADR 0475): after every tool call, and before one of Istaryo's, which tells
 // Istaryo's server the conversation. Grok drops what a prompt hook prints, so
 // there is none.
 func grokNoticeHooks(command func(event string) string) []hookSpec {
