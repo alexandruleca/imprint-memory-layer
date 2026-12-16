@@ -160,6 +160,26 @@ See [ADR 0489](adr/0489-the-dashboard-follows-a-prototype-link-by-screen-id.md).
 Comments on a canvas are for the whole Artifact for now.
 A [Public link](#public-links) to a canvas still shows the board's JSON source, and **Present** is not offered.
 
+### Arranging a canvas
+
+On the latest Version, leave full screen and choose **Arrange**.
+Pick a screen or note on the board or in the list.
+Drag it with a mouse or finger, or use the arrow keys to move it.
+Drag the bottom right corner of a screen or press Alt with the arrow keys to resize it.
+Hold Shift for steps of ten pixels, or enter exact values in the fields.
+**Fit canvas** brings the whole page back into view.
+Use **Add note** to write a note, or select an existing note to edit or delete it.
+The contents of a screen stay with the agent.
+
+**Undo** and **Redo** apply until **Save** publishes the whole round as one Version in your name.
+Cancel or leave with changes and the editor asks before discarding them.
+Unsaved edits live in this tab.
+If an agent published meanwhile, Save applies only the fields you changed to the newest board.
+Your edit wins where you both changed the same field.
+The dashboard tells you which items it skipped because an item or page disappeared.
+If nothing remains to apply, it creates no Version.
+See [ADR 0490](adr/0490-the-person-saves-canvas-edits-in-one-version.md).
+
 ## Versions
 
 A Version never changes: an edit publishes a new one, numbered one higher, with a one-line note on what changed and who made it (the agent, its client, its device and the Task it worked on).
