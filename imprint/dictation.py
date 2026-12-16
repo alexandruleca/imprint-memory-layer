@@ -1,8 +1,12 @@
-"""Optional Romanian and English microphone recognition on the local CPU."""
+"""Optional Romanian and English microphone recognition on the local CPU.
+
+Choosing the model in Settings downloads it in the background, and the choice
+says how far that is or why it failed (ADR 0468)."""
 from __future__ import annotations
 
 import argparse
 import threading
+from pathlib import Path
 
 import httpx
 
@@ -10,6 +14,11 @@ from . import audio_ingest as audio
 
 BACKEND = audio.EEK_WHISPER
 MODEL = audio.MODELS[BACKEND]
+SETTINGS = ("voice.stt_backend", "audio.model")  # each can choose it, over one copy of the files
+
+_starting = threading.Lock()
+_downloading = False
+_state = ""  # the download's percentage, or why the last one failed
 
 
 class SetupError(Exception):
@@ -35,6 +44,64 @@ def installed() -> bool:
     """Quick presence check. Loading verifies all five hashes before use."""
     root = audio.model_root(MODEL)
     return all((root / name).is_file() for name in MODEL.files)
+
+
+def chosen() -> bool:
+    from .config_schema import resolve
+    return any(resolve(key)[0] == BACKEND for key in SETTINGS)
+
+
+def install(progress) -> Path:
+    """Download and verify what is missing, or raise SetupError with what to do."""
+    try:
+        return audio.ensure_model(MODEL, progress=progress)
+    except httpx.HTTPError as error:
+        raise SetupError("Could not download Eek Whisper from Hugging Face. "
+                         "Check the connection and try again.") from error
+    except (OSError, ValueError) as error:
+        raise SetupError(f"Could not install Eek Whisper. {error}") from error
+
+
+def install_if_chosen(*, wait: bool = False) -> None:
+    """Download the model when a setting chose it and its files are missing,
+    in a daemon thread unless ``wait``. ``status`` reports it."""
+    global _downloading, _state
+    with _starting:
+        if _downloading or not chosen() or installed():
+            return
+        _downloading, _state = True, ""
+
+    def progress(stage, done=0, total=0, unit="bytes"):
+        global _state
+        if total:
+            _state = f" ({done * 100 // total}%)"
+
+    def run():
+        global _downloading, _state
+        failure = ""
+        try:
+            install(progress)
+        except SetupError as error:
+            failure = str(error)
+        except Exception as error:  # noqa: BLE001 - the choice in Settings says why
+            failure = f"Could not install Eek Whisper. {type(error).__name__}: {error}"
+        with _starting:
+            _downloading, _state = False, failure and failure.rstrip(".") + "."
+
+    if wait:
+        run()
+    else:
+        threading.Thread(target=run, name="install-eek-whisper", daemon=True).start()
+
+
+def status() -> tuple[str, bool]:
+    """Why the chosen model is not in use yet, empty once its files are here,
+    and whether it is downloading now."""
+    if _downloading:
+        return f"Downloading Eek Whisper{_state}.", True
+    if installed():
+        return "", False
+    return _state or "Eek Whisper is not downloaded yet.", False
 
 
 class Recognizer:
@@ -80,11 +147,9 @@ def main():
             print(f"\rDownloaded {done:,} of {total:,} bytes", end="", flush=True)
 
     try:
-        root = audio.ensure_model(MODEL, progress=progress)
-    except httpx.HTTPError:
-        parser.exit(1, "\nCould not download Eek Whisper from Hugging Face. Check the connection and try again.\n")
-    except (OSError, ValueError) as error:
-        parser.exit(1, f"\nCould not install Eek Whisper. {error}\n")
+        root = install(progress)
+    except SetupError as error:
+        parser.exit(1, f"\n{error}\n")
     print(f"\nVerified Eek Whisper at {root}")
 
 

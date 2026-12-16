@@ -22,6 +22,9 @@ const WORDS: Record<string, string> = {
 /** "tagger.local.n_gpu_layers" → "GPU layers" */
 export function settingTitle(key: string) {
   if (key === "chat.local_model") return "Local chat model";
+  if (key === "voice.stt_backend") return "Speech recognition";
+  if (key === "voice.tts_backend") return "Speech output";
+  if (key === "audio.model") return "Speech recognition model";
   if (key === "chat.analysis_workers") return "Sequential analysis workers";
   if (key === "chat.research_timeout_sec") return "Research time budget (seconds)";
   if (key === "chat.research_token_budget") return "Research token budget";
@@ -148,8 +151,9 @@ export function SettingRow({ setting: s, onSave, onReset }: Props) {
         </div>
         {fromEnv && <p className="text-xs text-muted-foreground @2xl:pr-10 @2xl:text-right">{s.env} is set in the environment and takes precedence.</p>}
         {current?.unavailable && (
-          <p role="alert" className="flex items-start gap-1.5 text-xs text-warning @2xl:justify-end @2xl:pr-10 @2xl:text-right">
-            <AlertTriangle className="mt-px size-3.5 shrink-0" />
+          <p role={current.working ? "status" : "alert"}
+            className={cn("flex items-start gap-1.5 text-xs @2xl:justify-end @2xl:pr-10 @2xl:text-right", current.working ? "text-muted-foreground" : "text-warning")}>
+            {current.working ? <Spinner className="mt-px size-3.5 shrink-0" /> : <AlertTriangle className="mt-px size-3.5 shrink-0" />}
             {current.unavailable}
           </p>
         )}

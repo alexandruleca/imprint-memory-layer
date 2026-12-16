@@ -287,8 +287,8 @@ HELP: dict[str, dict[str, str]] = {
         "example": "\"/mnt/data/imprint-voice\": when your home drive is short on space.",
     },
     "voice.stt_backend": {
-        "help": "How Echo hears microphone questions. LFM is the default. To try Eek Whisper Turbo for English and Romanian, first install the model with python -m imprint.dictation install from the Istaryo installation. This leaves Hey Echo detection and speech output unchanged. Choose LFM to switch back.",
-        "example": "whisper-turbo-ro-en for Romanian questions after installing the model.",
+        "help": "How Echo hears microphone questions. LFM is the default. Eek Whisper Turbo is a trial for Romanian and English. Choosing it downloads it (787 MiB), which needs a Hugging Face account with access to eek/whisper-turbo-ro-en and its token in huggingface.token; Echo hears with LFM until it is there. This leaves Hey Echo detection and speech output unchanged. Choose LFM to switch back.",
+        "example": "whisper-turbo-ro-en: to ask Echo questions in Romanian.",
     },
     "voice.tts_backend": {
         "help": "Speech synthesis for Istaryo Echo’s Same local model as Chat route. Supertonic 3 runs on CPU and requires separate setup. LFM powers the Small voice model route.",

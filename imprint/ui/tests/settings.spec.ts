@@ -92,7 +92,7 @@ test('audio ingestion offers model and language choices in Settings', async ({ p
   await language.click();
   await page.getByRole('option', { name: 'Romanian', exact: true }).click();
   await expect(language).toContainText('Romanian');
-  const model = page.getByRole('combobox', { name: 'Model', exact: true });
+  const model = page.getByRole('combobox', { name: 'Speech recognition model', exact: true });
   await expect(model).toContainText('Large v3 Turbo');
   await model.click();
   await page.getByRole('option', { name: /^Small/ }).click();
@@ -455,4 +455,36 @@ test('the Dispatcher section shows this device\'s gh calls and the GitHub budget
   await expect(page.getByText('dispatch.github.floor')).toBeVisible();
   await expect(budget).toContainText('7 gh calls from this device in the last hour');
   await expect(budget).toContainText(/REST: 4,990 of 5,000 left, resets at/);
+});
+
+test('choosing the Romanian and English speech model shows its download until it is there (ADR 0468)', async ({ page }) => {
+  const lfm = { value: 'lfm', label: 'LFM (default)', detail: 'English', unavailable: '' };
+  const eek = { value: 'whisper-turbo-ro-en', label: 'Eek Whisper Turbo (trial)', detail: 'Romanian and English', unavailable: '', working: false };
+  const setting = { key: 'voice.stt_backend', value: 'lfm', default: 'lfm', type: 'str', source: 'default',
+    env: 'IMPRINT_VOICE_STT_BACKEND', desc: "Speech recognition for Echo's microphone questions", choices: [lfm, eek] };
+  let reads = 0;
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.route('**/api/workspaces', route => route.fulfill({ json: { active: 'default', workspaces: ['default'] } }));
+  await page.route('**/api/config', route => {
+    if (setting.value !== 'lfm') {
+      reads += 1;
+      const done = reads > 2;
+      Object.assign(eek, { working: !done, unavailable: done ? '' : `Downloading Eek Whisper (${reads * 40}%). Echo hears with LFM until it is here.` });
+    }
+    return route.fulfill({ json: { settings: [setting] } });
+  });
+  await page.route('**/api/config/voice.stt_backend', async route => {
+    Object.assign(setting, { value: route.request().postDataJSON().value, source: 'config' });
+    await route.fulfill({ json: { ok: true, value: setting.value } });
+  });
+  await page.goto('/settings/#settings-voice');
+  await page.getByRole('combobox', { name: 'Speech recognition' }).click();
+  await page.getByRole('option', { name: /Eek Whisper Turbo/ }).click();
+  const progress = page.getByRole('status').filter({ hasText: 'Downloading Eek Whisper' });
+  await expect(progress).toContainText('(40%). Echo hears with LFM until it is here.');
+  await expect(progress).toContainText('(80%)');
+  await expect(progress).toHaveCount(0);
+  const settled = reads;
+  await page.waitForTimeout(2500);
+  expect(reads).toBe(settled); // it is here: nothing left to ask about
 });

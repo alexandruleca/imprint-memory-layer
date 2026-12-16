@@ -21,6 +21,7 @@ import { PageHeader, PaneHeading, PaneLink, SplitPage } from "@/components/split
 import { WorkspaceManager } from "@/components/workspace-manager";
 import { WslProfiles } from "@/components/wsl-profiles";
 import { SettingRow, settingTitle } from "./_components/setting-row";
+import { useWhileWorking } from "./_components/use-while-working";
 import type { ConfigSetting } from "@/lib/types";
 
 const GROUPS: Record<string, { title: string; desc: string; icon: LucideIcon }> = {
@@ -115,6 +116,7 @@ function AdvancedSettings({ simple }: { simple: boolean }) {
   // edited never changes under the cursor (ADR 0152).
   const config = useCached("config", getConfig, { global: true, persist: false, revalidateOnFocus: false, revalidateOnJobs: false });
   const settings = config.data?.settings ?? NO_SETTINGS;
+  useWhileWorking(settings.some((s) => s.choices?.some((choice) => choice.working)), config.refresh);
   const loading = config.loading;
   const error = config.error && !config.data ? config.error.message : "";
   const [query, setQuery] = useState("");
