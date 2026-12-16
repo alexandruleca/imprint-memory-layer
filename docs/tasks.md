@@ -283,6 +283,13 @@ The session asks through `mend_decide` with its reason, and Istaryo checks the r
 - **Release** a follow-up of a follow-up, which otherwise waits for you.
 - **Settle comments** addressed to you, with a reply or as information only.
 
+Mend also looks at what waits for you before it needs you.
+Each entry about a Task (a Question, a Task assigned to you, one to review or merge, a follow-up, a Stale Task, a Blocker, work to land or a comment) is offered to a mending once it has waited `dispatch.mend.waiting_minutes` (30 by default; 0 never), and again only when its reason starts anew.
+One mending takes up to ten entries of one project, those that hold up most other Tasks first.
+It settles what it can and leaves the rest with you, with one sentence on what each needs from you.
+Agents' permission prompts and workspaces to approve are never offered, nor are the entries of a Task you took, one a live session holds, or one that waits on a `security`, `data-loss` or `spending` Question.
+Before the session starts, each entry is reserved on the Board, so two paired devices do not look at the same one ([ADR 0494](adr/0494-what-waits-for-the-person-wakes-mend-in-batches.md)).
+
 These stay with you:
 
 - a Task that waits on a `security`, `data-loss` or `spending` Question, and an `access` option that names something of yours, such as a sign-in, a grant or an install;
@@ -312,7 +319,7 @@ See [ADR 0314](adr/0314-the-person-asks-for-a-mending-of-a-task-on-this-device.m
 
 #### The Mend log and the daily digest
 
-The **Mend log** keeps this device's mendings with their diagnoses, each repair Istaryo performed or refused, each decision made for you or refused, and the Tasks each mending filed.
+The **Mend log** keeps this device's mendings with their diagnoses, each repair Istaryo performed or refused, each decision made for you or refused, each Task left with you and why, and the Tasks each mending filed.
 The advanced dashboard shows it under **Forge → Mend**, newest first, a page at a time.
 Each day with entries gets one **Mend digest** in Needs you once the day has ended: its mendings, its repairs and decisions, done or refused, and the Tasks Mend filed, for the last seven days.
 Dismissing the digest reads it, and it does not come back.

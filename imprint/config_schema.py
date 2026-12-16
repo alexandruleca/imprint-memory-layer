@@ -113,6 +113,7 @@ DISPATCH_LIMITS = {
     # Mend symptom thresholds (ADR 0299); 0 turns that check off.
     'dispatch.ci_wait_minutes': (1, 1440),
     'dispatch.mend.pass_over_minutes': (0, 24 * 60),
+    'dispatch.mend.waiting_minutes': (0, 24 * 60),
     'dispatch.mend.failures_in_a_row': (0, 100),
     'dispatch.mend.not_landed_hours': (0, 720),
     'dispatch.mend.deploy_conflicts': (0, 20),
@@ -737,6 +738,10 @@ SETTINGS: list[Setting] = [
     # Landed work waiting for a release (ADR 0332).
     Setting("dispatch.mend.release_due", "IMPRINT_DISPATCH_MEND_RELEASE_DUE", True, bool,
             "Whether landed work waiting for a release that a green base commit could carry is a symptom when gh is available"),
+    # What waits for the person, offered to a mending first (ADR 0494).
+    Setting("dispatch.mend.waiting_minutes", "IMPRINT_DISPATCH_MEND_WAITING_MINUTES", 30,
+            lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.waiting_minutes']),
+            "Minutes something waits in Needs you before Mend looks at it, when you let Mend decide; 0 never"),
     Setting("dispatch.mend.daily_limit", "IMPRINT_DISPATCH_MEND_DAILY_LIMIT", 6,
             lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.daily_limit']),
             "Mending sessions this device may start a day when Mend is on; 0 starts none"),

@@ -64,8 +64,8 @@ def _symptom(run: dict) -> dict:
 
 
 def _log(run: dict, repair: str, *, performed: bool, reason: str, task: str | None = None,
-         evidence: str = '') -> dict:
-    diagnosis = (f"{'Performed' if performed else 'Refused'} {repair}"
+         evidence: str = '', words: str = '') -> dict:
+    diagnosis = ((words or f"{'Performed' if performed else 'Refused'} {repair}")
                  + (f" on {task}" if task else '')
                  + (f": {evidence.strip()[:500]}" if evidence and evidence.strip() else ''))
     return mending.add_log(

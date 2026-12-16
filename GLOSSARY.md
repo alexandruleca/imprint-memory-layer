@@ -153,7 +153,7 @@ One kind of work a device's Dispatcher takes on for a workspace. Refine prepares
 _Avoid_: mode, job type, capability
 
 **Mend**:
-The Role whose Dispatched sessions diagnose why the flow has stopped moving a Task or a device, and free it where a repair is proven safe. When the person lets it decide for them, it also settles what waits for them but does not need them. It wakes on symptoms or on the person's request, never on a schedule. It keeps running when the failure limit switches the other Roles off, and never switches them back on.
+The Role whose Dispatched sessions diagnose why the flow has stopped moving a Task or a device, and free it where a repair is proven safe. When the person lets it decide for them, it also settles what waits for them but does not need them. It wakes on symptoms, on the person's request and, when it may decide, on what has waited for them a while, never on a schedule. It keeps running when the failure limit switches the other Roles off, and never switches them back on.
 _Avoid_: medic, doctor, janitor, watchdog
 
 **Symptom**:
@@ -161,7 +161,7 @@ A sign, checked by the Dispatcher without an agent, that the flow has stopped mo
 _Avoid_: alert, alarm, incident, stuck signal
 
 **Mend log**:
-One device's record of what Mend did there: each mending with its diagnosis, each repair Istaryo performed or refused, each decision made for the person or refused, and the Tasks a mending filed. The Agents page's Mend tab shows it, and Needs you sums up each ended day of it in one Mend digest.
+One device's record of what Mend did there: each mending with its diagnosis, each repair Istaryo performed or refused, each decision made for the person or refused, each Task left with them and why, and the Tasks a mending filed. The Agents page's Mend tab shows it, and Needs you sums up each ended day of it in one Mend digest.
 _Avoid_: mend history, audit log, report
 
 **Dispatched session**:

@@ -232,6 +232,10 @@ FAKE_CLAUDE = textwrap.dedent('''\
         text = os.environ.get('FAKE_MEND_TEXT',
                               'The Blocker already landed; the pass-over is a stale link.')
         live = 'Live holder:' in prompt
+        if os.environ.get('FAKE_MEND_DECIDE'):  # what it asks of mend_decide (ADR 0491)
+            from imprint.dispatch import decisions
+            for asked in json.loads(os.environ['FAKE_MEND_DECIDE']):
+                decisions.request(**asked)
         if os.environ.get('FAKE_MEND_FILE'):  # a systemic cause, filed in Backlog (ADR 0312's digest)
             project = re.search(r'- Project: (\\S+):', prompt).group(1)
             tasks.create(os.environ['FAKE_MEND_FILE'], project=project, actor=me)

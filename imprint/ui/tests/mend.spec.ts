@@ -31,7 +31,7 @@ const entry = (n: number, over: Partial<Entry> = {}): Entry => ({
 });
 
 /** The Mend log: 25 entries, two pages of 20 and 5, the newest a refused repair, an asked mending that filed a Task, and
- * a decision made for the person and one refused. */
+ * a decision made for the person, one refused and a Task left with them. */
 function log(): Entry[] {
   return [
     entry(0, { outcome: 'refused', diagnosis: 'Refused remove_blocker on T-stuck: T-byg45 has not reached dev',
@@ -42,7 +42,9 @@ function log(): Entry[] {
       detail: 'hand_back: handed back' }),
     entry(3, { outcome: 'refused', decision: 'settle_question', diagnosis: 'Refused settle_question on T-stuck',
       detail: 'settle_question: a security Question waits for the person' }),
-    ...Array.from({ length: 21 }, (_, i) => entry(i + 4)),
+    entry(4, { kind: 'waiting', outcome: 'performed', decision: 'leave_with_person',
+      diagnosis: 'Left with you on T-stuck: Only you may merge pull request 41.', detail: 'leave_with_person: T-stuck stays with the person' }),
+    ...Array.from({ length: 20 }, (_, i) => entry(i + 5)),
   ];
 }
 
@@ -163,6 +165,9 @@ for (const width of [1280, 390]) {
     await expect(items.nth(2)).toContainText('Decided for you');
     await expect(items.nth(3)).toContainText('Decision refused');
     await expect(items.nth(3)).toContainText('a security Question waits for the person');
+    await expect(items.nth(4)).toContainText('Left with you');
+    await expect(items.nth(4)).toContainText('Waited for you');
+    await expect(items.nth(4)).toContainText('Only you may merge pull request 41.');
     // The next page loads as the end of the list scrolls into view, or with the button.
     const more = page.getByText('Showing 20 of 25');
     await expect(more).toBeVisible();

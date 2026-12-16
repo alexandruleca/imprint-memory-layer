@@ -5,15 +5,22 @@ mending, only while the person has Mend and "Decides for you" on for the
 workspace on this device, and only on a Task this device may take. The
 decision itself, with the boundary it keeps, is ``tasks.settlements``. Each
 request is a Mend log entry, performed or refused, beside the repairs.
+
+A mending of what waits for the person (``waiting``, ADR 0494) decides only
+on the Tasks it was given, and says of what it does not settle why the person
+is needed (``LEAVE``).
 """
 
 from __future__ import annotations
 
 from .. import tasks
 from ..tasks import settlements
-from . import mending, repairs, store
+from ..tasks.validation import CRITERION_CHARS
+from . import mending, repairs, store, waiting
 
 DECISIONS = settlements.DECISIONS
+# Not a decision: what waits stays with the person, with the reason they read.
+LEAVE = 'leave_with_person'
 
 
 class DecisionError(ValueError):
@@ -26,14 +33,32 @@ def allowed(workspace: str) -> bool:
     return mending.ROLE in store.roles(workspace) and store.mend_decides(workspace)
 
 
-def _check(workspace: str):
+def _check(run: dict):
     """The caller's part of the check, read again inside the write."""
+    workspace = run['workspace']
+    of_a_batch = (mending.symptom_of(run) or {}).get('kind') == waiting.KIND
+
     def check(state: dict) -> None:
         if not allowed(workspace):
             raise PermissionError('The person has not let Mend decide here ("Decides for you", beside Mend)')
         if left := mending.left_elsewhere(state, workspace):
             raise PermissionError(left)
+        if of_a_batch and not waiting.open_rows(run, state['id']):
+            raise PermissionError(f"{state['id']} is not among the Tasks this mending was given, or you left it with "
+                                  'the person already')
     return check
+
+
+def _leave(run: dict, task: str, reason: str) -> None:
+    if (mending.symptom_of(run) or {}).get('kind') != waiting.KIND:
+        raise ValueError('Only a mending of what waits for the person leaves something with them: put it in your '
+                         'diagnosis')
+    if not reason.strip():
+        raise ValueError('Say in the reason what it needs from the person')
+    if not waiting.open_rows(run, task):
+        raise PermissionError(f'{task} is not among the Tasks this mending was given, or you left it with the '
+                              'person already')
+    waiting.leave(run, task, reason.strip()[:CRITERION_CHARS])
 
 
 def _numbered(instructions: str) -> str:
@@ -70,8 +95,8 @@ def request(decision: str, *, task: str = '', reason: str = '', option: str = ''
     if run is None:
         raise DecisionError('mend_decide is only for a running mending session')
     name = (decision or '').strip()
-    if name not in DECISIONS:
-        raise DecisionError(f"unknown decision {decision!r}: choose one of {', '.join(DECISIONS)}")
+    if name not in (*DECISIONS, LEAVE):
+        raise DecisionError(f"unknown decision {decision!r}: choose one of {', '.join((*DECISIONS, LEAVE))}")
     given = {'option': option, 'question': question, 'instructions': instructions, 'description': description,
              'acceptance': acceptance, 'add_blockers': add_blockers, 'remove_blockers': remove_blockers,
              'comments': comments, 'reply': reply}
@@ -80,12 +105,18 @@ def request(decision: str, *, task: str = '', reason: str = '', option: str = ''
             raise ValueError('A mending decides only in its own workspace')
         if not task.strip():
             raise ValueError('Name the Task the decision is for')
-        check = _check(run['workspace'])
-        check(tasks.get(task, workspace=run['workspace']))  # the switch is the first thing to refuse on
-        _MAKE[name](task, given, {'why': reason, 'run': run['id'], 'workspace': run['workspace'], 'check': check})
-        performed, said = True, f'done on {tasks.task_ref(task)}'
+        check = _check(run)
+        state = tasks.get(task, workspace=run['workspace'])
+        if name == LEAVE:
+            _leave(run, state['id'], reason)
+            performed, said = True, f"{state['id']} stays with the person"
+        else:
+            check(state)  # the switch is the first thing to refuse on
+            _MAKE[name](task, given, {'why': reason, 'run': run['id'], 'workspace': run['workspace'], 'check': check})
+            performed, said = True, f"done on {state['id']}"
     except (ValueError, LookupError, PermissionError) as error:
         performed, said = False, str(error)
     entry = repairs._log(run, name, performed=performed, reason=said, evidence=reason,
+                         words='Left with you' if name == LEAVE and performed else '',
                          task=(tasks.task_ref(task) if task.strip() else run.get('task') or None))
     return {'performed': performed, 'decision': name, 'reason': said, 'log': entry}

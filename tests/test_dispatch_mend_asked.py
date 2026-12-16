@@ -327,7 +327,7 @@ class DigestTests(BoardCase):
         digest = row['digest']
         self.assertEqual(digest['day'], day.isoformat())
         self.assertEqual(digest['counts'], {'mendings': 2, 'diagnosed': 1, 'undiagnosed': 1, 'performed': 1,
-                                            'refused': 1, 'decided': 0, 'decisions_refused': 0})
+                                            'refused': 1, 'decided': 0, 'left': 0, 'decisions_refused': 0})
         self.assertEqual([e['outcome'] for e in digest['entries']], ['refused', 'performed', 'failed', 'mended'])
         self.assertEqual(digest['filed'], [{'id': filed, 'title': 'Blocker links outlive squash merges',
                                             'status': 'backlog'}])

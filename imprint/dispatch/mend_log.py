@@ -22,8 +22,7 @@ from contextlib import closing
 
 from .. import tasks
 from ..device import current
-from ..tasks.settlements import DECISIONS
-from . import mending, store
+from . import decisions, mending, store
 
 PAGE = 20
 MAX_PAGE = 100
@@ -129,10 +128,11 @@ def _task_ref(task: str, board: dict[str, dict]) -> dict:
 
 
 def _decision(row: dict) -> str | None:
-    """The decision a ``performed`` or ``refused`` entry is about, or None for a
-    repair: ``repairs._log`` starts the detail with its name."""
+    """The decision a ``performed`` or ``refused`` entry is about, what a mending
+    left with the person (``decisions.LEAVE``) included, or None for a repair:
+    ``repairs._log`` starts the detail with its name."""
     name = (row.get('detail') or '').partition(':')[0]
-    return name if row.get('outcome') in (PERFORMED, REFUSED) and name in DECISIONS else None
+    return name if row.get('outcome') in (PERFORMED, REFUSED) and name in (*decisions.DECISIONS, decisions.LEAVE) else None
 
 
 def _entry(row: dict, board: dict[str, dict], filed: dict[str, list[str]]) -> dict:
@@ -175,11 +175,12 @@ def _midnight(day: datetime.date) -> float:
 def _counts(entries: list[dict]) -> dict:
     mendings = [entry for entry in entries if entry.get('outcome') not in (PERFORMED, REFUSED)]
     diagnosed = sum(1 for entry in mendings if entry.get('outcome') == MENDED)
+    left = sum(1 for entry in entries if entry.get('outcome') == PERFORMED and _decision(entry) == decisions.LEAVE)
     decided = [entry.get('outcome') for entry in entries if _decision(entry)]
     asked = [entry.get('outcome') for entry in entries if not _decision(entry)]
     return {'mendings': len(mendings), 'diagnosed': diagnosed, 'undiagnosed': len(mendings) - diagnosed,
             'performed': asked.count(PERFORMED), 'refused': asked.count(REFUSED),
-            'decided': decided.count(PERFORMED), 'decisions_refused': decided.count(REFUSED)}
+            'decided': decided.count(PERFORMED) - left, 'left': left, 'decisions_refused': decided.count(REFUSED)}
 
 
 def _times(count: int, one: str, many: str | None = None) -> str:
@@ -200,6 +201,8 @@ def summary(counts: dict, filed: list[dict], drift: list[dict] | None = None) ->
         parts.append(_times(counts['refused'], 'repair') + ' refused')
     if counts['decided']:
         parts.append(_times(counts['decided'], 'decision') + ' made for you')
+    if counts['left']:
+        parts.append(_times(counts['left'], 'task') + ' left with you')
     if counts['decisions_refused']:
         parts.append(_times(counts['decisions_refused'], 'decision') + ' refused')
     text = ('; '.join(parts) + '.') if parts else 'No mendings.'

@@ -20,7 +20,7 @@ from ..device import current
 from ..tasks import mend as board_mend
 from ..tasks.actors import SYSTEM
 from ..tasks.validation import _redacted
-from . import clients, folders, guards, store, symptoms
+from . import clients, folders, guards, store, symptoms, waiting
 
 ROLE = 'mend'
 MEND_MARK = 'Dispatched to mend'
@@ -144,6 +144,17 @@ def board_key(symptom: dict) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+def _waiting(symptom: dict | None) -> bool:
+    """Whether a mending of ``symptom`` looks at what waits for the person,
+    reserved row by row (``waiting``), rather than at one Task or the device."""
+    return (symptom or {}).get('kind') == waiting.KIND
+
+
+def reserves(symptom: dict) -> bool:
+    """Whether a mending of ``symptom`` is reserved on the Board, which the paired devices must hear of first."""
+    return bool(symptom.get('task')) or _waiting(symptom)
+
+
 def is_local(symptom: dict) -> bool:
     return bool(symptom.get('task') or symptom.get('device') == current()['id'])
 
@@ -175,6 +186,8 @@ def failed_diagnoses(symptom: dict) -> list[str]:
 
 
 def available(symptom: dict) -> bool:
+    if _waiting(symptom):
+        return waiting.still(symptom) is not None
     task = symptom.get('task')
     if task:
         try:
@@ -191,6 +204,8 @@ def available(symptom: dict) -> bool:
 
 
 def holds_claim(run: dict) -> bool:
+    if _waiting(symptom_of(run)):
+        return waiting.holds(run)
     claim = _refs(run).get('mend_claim')
     if not claim:
         return True  # device symptom or a run started by an earlier release
@@ -201,6 +216,9 @@ def holds_claim(run: dict) -> bool:
 
 
 def finish_claim(run: dict, outcome: str, diagnosis: str) -> None:
+    if _waiting(symptom_of(run)):
+        waiting.finish(run, outcome, diagnosis)
+        return
     claim = _refs(run).get('mend_claim')
     if claim:
         try:
@@ -314,13 +332,14 @@ def project_for(symptom: dict, workspace: str, state: dict | None = None) -> dic
     A Task symptom reads its own Task's project and nothing else: a copy of an
     unrelated checkout would diagnose the wrong code. Only a device symptom,
     which has no project of its own, falls back to the first open project.
+    What waits for the person is read in its own project too.
     """
     project = symptom.get('project') or (state or {}).get('project')
     if project:
         folder = folders.resolve(project, workspace)
         if folder.get('ok'):
             return folder
-    if symptom.get('task'):
+    if symptom.get('task') or _waiting(symptom):
         return None
     for folder in folders.open_projects(workspace):
         if folder.get('ok'):
@@ -362,7 +381,8 @@ def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     Skips symptoms already mended while their facts are unchanged, Tasks that
     already have an unfinished Dispatched session on this device, Tasks left
     to another device (``left_elsewhere``), and Tasks whose own project has no
-    folder here. Device symptoms stay on this device.
+    folder here. Device symptoms stay on this device. Last comes what waits
+    for the person (``waiting``), one project's at a time.
     """
     if ROLE not in store.roles(workspace):
         return []
@@ -374,9 +394,10 @@ def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     busy = {run['task'] for run in store.unfinished() if run['workspace'] == workspace}
     here = current()
     lined = []
+    found = [symptom for symptom in found if is_local(symptom) and available(symptom)]
+    # A Task with a symptom gets a mending of its own; its rows are looked at when that did not end them.
+    found += waiting.due(workspace, busy=busy | {symptom['task'] for symptom in found})
     for symptom in found:
-        if not is_local(symptom) or not available(symptom):
-            continue
         task_id = symptom.get('task')
         if task_id and task_id in busy:
             continue
@@ -411,6 +432,8 @@ def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
             'folder': folder,
             'live_holder': live_holder(state),
         })
+        if _waiting(symptom):
+            break  # one project's rows at a time
     return lined
 
 
