@@ -40,7 +40,7 @@ const GROUPS: Record<string, { title: string; desc: string; icon: LucideIcon }> 
   summarizer: { title: "Session summaries", desc: "An optional step that, after each agent session, has a model write a recap and save the session's decisions, bug causes, patterns and facts as memories. Off by default, and local unless you choose a remote provider.", icon: ScrollText },
   organize: { title: "Organize", desc: "Sorting memories into projects: whether it runs by itself when the queue is idle, and whether moves with strong evidence apply without review. Its moves and proposals reach paired devices.", icon: WandSparkles },
   upkeep: { title: "Upkeep", desc: "Bringing what is already stored up to date while the queue is idle, a piece at a time at low priority: synced memories keep the date they were first stored, and large data files are kept whole without a refresh.", icon: MoonStar },
-  tasks: { title: "Board", desc: "The Board of Tasks agents share: how long a claim lasts before a Task turns Stale or Stalling, and what agents take without being asked once they finish what you asked.", icon: ClipboardList },
+  tasks: { title: "Forge", desc: "The Board of Tasks agents share: how long a claim lasts before a Task turns Stale or Stalling, and what agents take without being asked once they finish what you asked.", icon: ClipboardList },
   agents: { title: "Hosted sessions", desc: "Cursor, Grok and OpenCode sessions you start from Live, which Istaryo runs and you talk to there: how many may run at once on this device. Each says what confines it; the Dispatcher's limits do not count them.", icon: SquareTerminal },
   dispatch: { title: "Dispatcher", desc: "The limits of this device's Dispatcher, which starts agent sessions for Tasks with the Mend, Refine, Work, Review and Land roles you tick on the Board. Set how many sessions run at once, how many start a day, how long each may run, Mend's own daily cap, and after how many failures in a row it switches itself off. Changes apply on its next pass. Which clients it may start is set on the Board too.", icon: Workflow },
   instructions: { title: "Client rules", desc: "The rules block setup gives each connected AI client. Clients that load skills get a short block pointing to Istaryo's skill; the clients listed here get the full block.", icon: ScrollText },
@@ -138,7 +138,7 @@ function AdvancedSettings({ simple }: { simple: boolean }) {
     try {
       await setConfigValue(key, value, stopgap);
       await load();
-      if (key.startsWith("ui.")) void refreshUiState();
+      if (key.startsWith("ui.") || key === "tasks.enabled") void refreshUiState();
       return true;
     } catch (e) {
       toast.error(`Could not save ${key}`, { description: e instanceof Error ? e.message : String(e) });
@@ -150,7 +150,7 @@ function AdvancedSettings({ simple }: { simple: boolean }) {
     try {
       await resetConfigValue(s.key);
       await load();
-      if (s.key.startsWith("ui.")) void refreshUiState();
+      if (s.key.startsWith("ui.") || s.key === "tasks.enabled") void refreshUiState();
       return true;
     } catch (e) {
       toast.error(`Could not ${s.secret ? "remove" : "reset"} ${s.key}`, { description: e instanceof Error ? e.message : String(e) });
@@ -180,8 +180,10 @@ function AdvancedSettings({ simple }: { simple: boolean }) {
 
   const q = query.trim().toLowerCase();
   const groups: [string, ConfigSetting[]][] = [];
+  const boardOff = settings.some((s) => s.key === "tasks.enabled" && s.value === false);
   for (const s of settings) {
     const name = groupOf(s.key);
+    if (boardOff && (name === "dispatch" || (name === "tasks" && s.key !== "tasks.enabled"))) continue;
     const group = groups.find(([g]) => g === name);
     if (group) group[1].push(s);
     else groups.push([name, [s]]);

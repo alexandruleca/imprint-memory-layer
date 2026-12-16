@@ -526,6 +526,8 @@ def apply(clients: list[dict] | None = None) -> dict:
 
         # 1. Edits made in the clients come back first. A manifest records
         # what was written in the folder's own format.
+        from . import board_device
+        hidden = board_device.SKILLS if not board_device.enabled() else ()
         for key, doc in manifests.items():
             kind, folder, fmt = folders[key]
             fs = access.get(_key(folder))
@@ -537,6 +539,11 @@ def apply(clients: list[dict] | None = None) -> dict:
                         continue  # Removed in the client: written again below.
                     digest = registry.content_hash(kind, files)
                     if digest == entry['hash']:
+                        continue
+                    if kind == 'skill' and name in hidden:
+                        # Do not turn a local edit into a synced fork while
+                        # withdrawing managed Board skills from this device.
+                        held.add((key[1], name))
                         continue
                     item = registry.get(entry['id'])
                     if item is None:

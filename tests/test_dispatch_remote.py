@@ -52,6 +52,25 @@ class RemoteCase(LoopCase):
 
 
 class PushTests(RemoteCase):
+    def test_device_off_pushes_committed_work_and_releases_the_task(self):
+        from imprint import config_schema
+        from imprint.dispatch import store
+        from test_dispatch_loop import _until
+        store.switch('default', True)
+        with patch.dict(os.environ, {'FAKE_MODE': 'hang'}), patch('imprint.registry_files.apply_quietly'):
+            run = self.dispatcher.dispatch()
+            self.assertTrue(_until(self.record.exists))
+            tree = Path(run['worktree'])
+            (tree / 'started.txt').write_text('first step')
+            _git(tree, 'add', 'started.txt')
+            _git(tree, 'commit', '-qm', 'First step')
+            tip = git.run(str(tree), 'rev-parse', 'HEAD')
+            config_schema.set_value('tasks.enabled', 'false')
+            self.settle()
+        self.assertEqual(store.get(run['id'])['outcome'], 'stopped')
+        self.assertIsNone(tasks.get(self.task)['holder'])
+        self.assertEqual(git.run(str(self.bare), 'rev-parse', run['branch']), tip)
+
     def test_a_run_that_reaches_review_has_its_branch_pushed_by_imprint(self):
         run = self.worked_here()
         self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [f"refs/heads/{run['branch']}"])

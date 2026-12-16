@@ -21,6 +21,7 @@ const WORDS: Record<string, string> = {
 
 /** "tagger.local.n_gpu_layers" → "GPU layers" */
 export function settingTitle(key: string) {
+  if (key === "tasks.enabled") return "Board work on this device";
   if (key === "chat.local_model") return "Local chat model";
   if (key === "voice.stt_backend") return "Speech recognition";
   if (key === "voice.tts_backend") return "Speech output";

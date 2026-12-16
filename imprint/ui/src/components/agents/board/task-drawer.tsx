@@ -192,6 +192,7 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
           </Field>
           <ProjectField task={task} options={options} onSave={(project) => act("edit", { project }, `Project: ${project}`)} />
           <FeatureField task={task} options={options} onLink={(feature) => act("link", { feature })} />
+          {task.platform_board_off && <p className="text-sm text-muted-foreground">Board work is off on every device that matches this platform.</p>}
           <PlatformField task={task} onChange={(platform) => act("edit", { platform })} />
           <p className="-mt-1 text-xs text-muted-foreground sm:col-span-2">
             {feature

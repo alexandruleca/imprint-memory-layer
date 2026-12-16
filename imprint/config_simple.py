@@ -142,8 +142,11 @@ GROUPS: tuple[Group, ...] = (
              "that also finds less obvious ones and account numbers. A 945 MB download the first time.",
              key="redact.privacy_filter"),
     ), advanced=(("settings-redact", "Redaction"),)),
-    Group("agents", "Agents", "What your AI agents take from the Board by themselves, and the limits of this "
+    Group("agents", "Forge", "What your AI agents take from the Board by themselves, and the limits of this "
           "device's Dispatcher, which starts agents for the Mend, Refine, Work, Review and Land roles you tick on the Board.", (
+        Item("board-work", "Board work on this device",
+             "Turn off to stop the Dispatcher and hide Tasks on this device. Sync, agent sessions and permissions stay available.",
+             key="tasks.enabled"),
         Item("agents-unasked", "What agents take without being asked",
              "Once they finish what you asked, agents may take the next task in their project.",
              own_choices="tasks.autonomy"),
@@ -197,7 +200,7 @@ GROUPS: tuple[Group, ...] = (
                  Option("Claude Code", "", {"dispatch.default_client": "claude-code"}),
                  Option("Codex", "", {"dispatch.default_client": "codex"}),
              )),
-    ), advanced=(("settings-dispatch", "Dispatcher"), ("settings-tasks", "Board"))),
+    ), advanced=(("settings-dispatch", "Dispatcher"), ("settings-tasks", "Forge"))),
     Group("devices", "Devices", "Your other computers that share this memory.", (
         Item("devices-pair", "Pair another device", "Connect two computers so both hold the same memory.",
              link="/sync/", link_label="Open Devices"),
@@ -310,9 +313,13 @@ def _visible(item: Item) -> bool:
 
 def catalog() -> list[dict]:
     """The groups with each item's current state, for the simple settings page."""
+    from . import board_device
+    board = board_device.enabled()
     return [{"id": group.id, "title": group.title, "desc": group.desc,
-             "advanced": [{"id": section, "title": title} for section, title in group.advanced],
-             "items": [_item(item) for item in group.items if _visible(item)]}
+             "advanced": [{"id": section, "title": title} for section, title in group.advanced
+                          if board or section != "settings-dispatch"],
+             "items": [_item(item) for item in group.items
+                       if (board or group.id != "agents" or item.id == "board-work") and _visible(item)]}
             for group in GROUPS]
 
 

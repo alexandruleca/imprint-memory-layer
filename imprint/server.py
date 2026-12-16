@@ -1,5 +1,7 @@
 """Imprint MCP Server — lightweight memory for Claude Code."""
 
+import asyncio
+import contextvars
 import sys
 from types import SimpleNamespace
 from typing import Annotated, Literal
@@ -11,7 +13,7 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 
-from . import config
+from . import board_device, config
 from . import imprint_graph as kg
 from . import session_env
 from . import vectorstore as vs
@@ -123,6 +125,47 @@ def _instructions(client: str | None = None) -> str:
 
 
 mcp = FastMCP("imprint", instructions=_instructions())
+
+
+class _BoardTools(Transform):
+    """Apply the device switch to both profiles and to clients caching a tool name."""
+
+    async def list_tools(self, tools):
+        if board_device.enabled():
+            return tools
+        return [tool for tool in tools if tool.name not in board_device.TOOLS]
+
+    async def get_tool(self, name, call_next, *, version=None):
+        if name in board_device.TOOLS and not board_device.enabled():
+            return None
+        return await call_next(name, version=version)
+
+
+mcp.add_transform(_BoardTools())
+
+
+async def _watch_board(connection, previous):
+    """The CLI and dashboard write the same device setting as this server reads."""
+    while True:
+        await asyncio.sleep(2)
+        current = board_device.enabled()
+        if current != previous:
+            await connection.send_tool_list_changed()
+            previous = current
+
+
+def _watch_connection(context):
+    # FastMCP 4 wraps each request in a fresh ServerSession. The underlying
+    # SDK connection carries state and cleanup across requests until close.
+    # In-process introspection (mcp.list_tools) has no transport.
+    request = getattr(context.fastmcp_context, 'request_context', None)
+    session = getattr(request, 'session', None)
+    connection = getattr(session, '_connection', None)
+    if connection is None or 'imprint.board' in connection.state:
+        return
+    watch = asyncio.create_task(_watch_board(connection, board_device.enabled()), context=contextvars.Context())
+    connection.state['imprint.board'] = watch
+    connection.exit_stack.callback(watch.cancel)
 
 
 _CORE_ARGUMENT_HINTS = {
@@ -445,12 +488,17 @@ class _ClientInstructions(Middleware):
         return result.model_copy(update={'instructions': fitted}) if result.instructions != fitted else result
 
     async def on_initialize(self, context, call_next):
+        _watch_connection(context)
         result = await call_next(context)
         try:
             info = _client_info(getattr(context.message, 'params', None))
             return self._fit(result, getattr(info, 'name', None))
         except Exception:
             return result
+
+    async def on_list_tools(self, context, call_next):
+        _watch_connection(context)
+        return await call_next(context)
 
     async def on_discover(self, context, call_next):
         result = await call_next(context)

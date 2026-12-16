@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { AGENTS_TABS, type AgentsTab } from "@/lib/pages";
+import { AGENTS_TABS, boardTab, type AgentsTab } from "@/lib/pages";
 
 /** The Agents page's open tab, which the address keeps (/agents/#board). The
  * page and the navigation both read it here, so they always agree. */
@@ -36,9 +36,10 @@ function onAddress(changed: () => void) {
 
 /** The open tab; Live for a tab the simple dashboard does not have. The
  * prerendered page shows Live, and the browser then opens the linked one. */
-export function useAgentsTab(simple: boolean): AgentsTab {
+export function useAgentsTab(simple: boolean, board: boolean): AgentsTab {
   // A new function each render, so React reads the address again after the commit: Next.js moves it only then.
   const linked = useSyncExternalStore(onAddress, () => linkedTab(), () => "live" as const);
+  if (!board && boardTab(linked)) return "live";
   return AGENTS_TABS.some((tab) => tab.hash === linked && (!simple || "simple" in tab)) ? linked : "live";
 }
 

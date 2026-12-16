@@ -87,7 +87,12 @@ def device_record(value) -> dict | None:
         return None
     if not isinstance(wsl, bool) or (wsl and os_name != 'windows'):
         return None
-    return {'os': os_name, 'arch': arch, 'name': name, 'wsl': wsl}
+    if not isinstance(parsed.get('board', True), bool):
+        return None
+    record = {'os': os_name, 'arch': arch, 'name': name, 'wsl': wsl}
+    if parsed.get('board') is False:
+        record['board'] = False
+    return record
 
 
 def setting_ok(key: str, value) -> bool:
@@ -104,6 +109,9 @@ def this_device() -> dict | None:
     if facts['os'] not in PLATFORM_OSES or facts['arch'] not in PLATFORM_ARCHES:
         return None
     record = {'os': facts['os'], 'arch': facts['arch'], 'name': one_line(facts['device'])[:NAME_CHARS] or 'device'}
+    from .. import board_device
+    if not board_device.enabled():
+        record['board'] = False
     if facts['os'] == 'windows':
         from ..wsl_paths import distributions
         if distributions():
@@ -170,19 +178,33 @@ def devices(workspace: str | None = None) -> list[dict]:
     return sorted(found, key=lambda d: d['name'].lower())
 
 
-def served(platform, workspace: str | None = None) -> bool:
+def availability(platform, workspace: str | None = None) -> str:
     """Whether a known device runs ``platform``: one that published its
     platform on the Board, a Windows device with WSL counting as Linux too,
     or this device and this session as they run now."""
-    places = set()
+    from .. import board_device
+    here = actors._device()
+    local = board_device.enabled()
+    active, paused = set(), set()
     for device in devices(workspace):
+        enabled = local if device['device'] == here else device.get('board', True)
+        places = active if enabled else paused
         places.add((device['os'], device['arch']))
         if device['wsl']:
             places.add(('linux', device['arch']))
     try:
         from .. import platform_profile
         facts = platform_profile.current()
+        places = active if local else paused
         places |= {(facts['os'], facts['arch']), (facts['session_os'], facts['arch'])}
     except Exception:  # what the Board's devices published still answers
         pass
-    return any(matches(platform, place) for place in places)
+    if any(matches(platform, place) for place in active):
+        return 'available'
+    if any(matches(platform, place) for place in paused):
+        return 'off'
+    return 'unknown'
+
+
+def served(platform, workspace: str | None = None) -> bool:
+    return availability(platform, workspace) == 'available'

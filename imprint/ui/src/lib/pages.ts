@@ -84,21 +84,25 @@ export function pageName(page: Names, simple: boolean): string {
 export type NavEntry = { href: string; name: string; icon: LucideIcon; page: Page; tab?: string };
 
 /** A page's links in a mode, none when the mode does not list it. */
-export function pageEntries(page: Page, simple: boolean): NavEntry[] {
+export function boardTab(hash: string) {
+  return hash === "board" || hash === "features" || hash === "mend";
+}
+
+export function pageEntries(page: Page, simple: boolean, board = true): NavEntry[] {
   if (simple && !page.simple) return [];
   if (!page.tabs) return [{ href: page.href, name: pageName(page, simple), icon: page.icon, page }];
-  return page.tabs.filter((tab) => !simple || tab.simple)
+  return page.tabs.filter((tab) => (!simple || tab.simple) && (board || !boardTab(tab.hash)))
     .map((tab) => ({ href: `${page.href}/#${tab.hash}`, name: pageName(tab, simple), icon: tab.icon, page, tab: tab.hash }));
 }
 
 /** An area's links in a mode: what the row below the top row lists on each of its pages. */
-export function areaEntries(area: Area, simple: boolean): NavEntry[] {
-  return PAGES.filter((page) => page.area === area).flatMap((page) => pageEntries(page, simple));
+export function areaEntries(area: Area, simple: boolean, board = true): NavEntry[] {
+  return PAGES.filter((page) => page.area === area).flatMap((page) => pageEntries(page, simple, board));
 }
 
 /** Home's links: the daily pages of every area. */
-export function homeEntries(simple: boolean): NavEntry[] {
-  return PAGES.flatMap((page) => pageEntries(page, simple).flatMap((entry) => {
+export function homeEntries(simple: boolean, board = true): NavEntry[] {
+  return PAGES.flatMap((page) => pageEntries(page, simple, board).flatMap((entry) => {
     const home = (page.tabs?.find((tab) => tab.hash === entry.tab) ?? page).home;
     return home ? [{ ...entry, name: typeof home === "string" ? home : entry.name }] : [];
   }));

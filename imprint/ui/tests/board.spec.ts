@@ -976,6 +976,7 @@ test('the Dispatcher strip fits a phone folded and open', async ({ page }) => {
   await mockDispatch(page, { roles: ['work', 'review'], on: true,
     running: [{ id: 'r1', task: 'T-cccc3', title: 'Upload retries with a title long enough to need truncating on a phone', role: 'work',
       client: 'cursor', started_at: now - 120, ended_at: null, outcome: null, detail: null }],
+    board_off: ['Laptop'],
     devices: [{ device: 'd1', name: 'a-device-with-a-rather-long-hostname.local', on: true, roles: ['refine', 'work', 'review'], at: now }],
     symptoms: ['T-aaaa1', 'T-bbbb2', 'T-dddd4'].map(task => ({ kind: 'not_landed', id: `symptom:not_landed:${task}`, task, title: task,
       facts: 'Done but not landed for 2+ hours: not pushed.', since: now - 7200, workspace: 'default', cause: 'not pushed',
@@ -991,6 +992,7 @@ test('the Dispatcher strip fits a phone folded and open', async ({ page }) => {
   await strip.getByRole('button', { name: 'More' }).click();
   await expect(strip.getByRole('switch', { name: 'Work', exact: true })).toBeVisible();
   const workClient = strip.getByRole('combobox', { name: 'Client for Work' });
+  await expect(strip.getByText('Board work is off on Laptop.')).toBeVisible();
   await workClient.scrollIntoViewIfNeeded();
   await expect(workClient).toBeInViewport({ ratio: 1 });
   const stop = strip.getByRole('button', { name: 'Stop the session on T-cccc3' });
@@ -1022,6 +1024,15 @@ test('a Board card shows a platform chip only when the Task has a platform', asy
   await expect(withPlatform.getByText('Apple Silicon')).toHaveAttribute('title', 'Runs only on Apple Silicon');
   await expect(page.locator('li[data-task="T-plat2"]')).not.toContainText('Apple Silicon');
   await expect(page.locator('li[data-task="T-plat2"]')).not.toContainText('Windows');
+});
+
+test('a Task explains when all its platform matches have Board work off', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, [
+    task({ id: 'T-plat3', title: 'Mac build', platform: 'macos-arm64', platform_board_off: true }),
+  ]);
+  await page.goto('/agents/?task=T-plat3#board');
+  await expect(page.getByRole('dialog', { name: /Mac build/ })).toContainText('Board work is off on every device that matches this platform.');
 });
 
 test("the drawer's platform selector sets and clears the Task's platform", async ({ page }) => {

@@ -154,6 +154,20 @@ class SwitchTests(LoopCase):
 
 
 class StoppingTests(LoopCase):
+    def test_device_off_stops_and_releases_instead_of_dispatching_again(self):
+        from imprint import board_device
+        store.switch('default', True)
+        with patch.dict(os.environ, {'FAKE_MODE': 'hang'}):
+            run = self.dispatcher.dispatch()
+            self.assertTrue(_until(lambda: self.record.exists()))
+            with patch.object(board_device, 'enabled', return_value=False):
+                self.dispatcher.tick()
+                self.settle()
+                self.assertIsNone(self.dispatcher.dispatch())
+        ended = store.get(run['id'])
+        self.assertEqual((ended['outcome'], ended['detail']), ('stopped', board_device.OFF))
+        self.assertIsNone(tasks.get(self.task)['holder'])
+
     def test_a_session_past_its_limit_is_stopped(self):
         store.switch('default', True)
         with patch.dict(os.environ, {'FAKE_MODE': 'hang'}), \

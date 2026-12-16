@@ -61,8 +61,8 @@ function linkedSession(): string | null {
 }
 
 export default function AgentsPage() {
-  const { simple } = useUiMode();
-  const tab = useAgentsTab(simple);
+  const { simple, board } = useUiMode();
+  const tab = useAgentsTab(simple, board);
   const title = pageName(AGENTS_TABS.find((candidate) => candidate.hash === tab)!, simple);
   // Each tab opens at its top, as a page does. In a layout effect, so a tab that then scrolls to what its address names still does.
   useLayoutEffect(() => { document.getElementById("main-content")?.scrollTo(0, 0); }, [tab]);
