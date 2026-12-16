@@ -109,6 +109,11 @@ def confined(argv: list[str]) -> bool:
     return len(argv) > 11 and argv[:2] == ['sh', '-c'] and argv[2] == script() and argv[3] == NAME
 
 
+def inner(argv: list[str]) -> list[str]:
+    """The command that a confined command line runs inside the sandbox."""
+    return argv[11:]
+
+
 def connect(tmp: str) -> list[str]:
     """The command of a confined client's MCP entry for Istaryo's server."""
     return ['sh', posixpath.join(tmp, '.tools', 'connect')]

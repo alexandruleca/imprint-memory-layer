@@ -8,6 +8,7 @@ run with less safety), whatever else keeps it from running where it was
 found (Cursor CLI's sandbox), what a run needs written before it starts
 (Cursor CLI's own settings, ADR 0247), and builds its exact command line;
 every command line is checked against the refused flags before it runs.
+A client without either runs inside Istaryo's own sandbox (OpenCode, ADR 0451).
 Adding a client is one entry in ``RUNNERS``.
 """
 
@@ -26,6 +27,9 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from .. import sandbox
+from . import opencode
+
 # Flags and values that switch a client's safety off (ADR 0222's table, and
 # Cursor CLI's --approve-mcps, ADR 0247). No runner passes them; `check`
 # refuses a command line that contains one.
@@ -39,6 +43,12 @@ REFUSED = frozenset({
 REFUSED_VALUES = {'--sandbox': frozenset({'disabled'})}
 # Variables that do the same.
 REFUSED_ENV = frozenset({'COPILOT_ALLOW_ALL'})
+# Folders under the home where installers put a command without the login
+# shell's PATH reaching it: OpenCode's installer (~/.opencode/bin, added to
+# PATH in .bashrc or .zshrc only), bun, npm with a user prefix, nvm and Volta;
+# on Windows also npm's and Scoop's.
+USER_BINS = ('.opencode/bin', '.bun/bin', '.npm-global/bin', '.local/bin', '.volta/bin', '.nvm/versions/node/*/bin')
+WINDOWS_BINS = ('AppData/Roaming/npm', 'scoop/shims')
 
 
 @dataclass(frozen=True)
@@ -70,6 +80,8 @@ class Runner:
     # An assignment before that sign-in command which keeps the client's binary from handing a terminal to the
     # program that took its name (ADR 0440).
     own_terminal: str = ''
+    # Folders under the home to look in when PATH has no such command (``USER_BINS``).
+    folders: tuple[str, ...] = ()
 
     def signed_out(self, text: str) -> bool:
         """Whether ``text`` says the client is not signed in."""
@@ -144,6 +156,15 @@ class Runner:
         although it is new enough (its sandbox cannot run there, for one), or
         None. ``call(argv)`` runs a command there: (exit code, output)."""
         return None
+
+    def refused(self, argv: list[str]) -> str | None:
+        """Why this client never runs with ``argv``, whatever flags it holds
+        (outside the sandbox it depends on), or None (``check``)."""
+        return None
+
+    def heading(self, context: dict) -> str:
+        """A line for the start of a session's log with what the client does not say there itself."""
+        return ''
 
     def offers(self, binary: str, call, where: str | None = None) -> dict:
         """What this client can do safely where it was found beyond what every
@@ -439,6 +460,32 @@ class Cursor(Runner):
         return f'its sandbox check failed (exit {code})' + (f': {detail}' if detail else '')
 
 
+class OpenCode(Runner):
+    def argv(self, binary: str, context: dict) -> list[str]:
+        return opencode.command(binary, context)
+
+    def offers(self, binary: str, call, where: str | None = None) -> dict:
+        return {'opencode': opencode.read(binary, where)}
+
+    def prepare(self, folder: Path, context: dict, where: str | None = None) -> dict[str, str]:
+        # Nothing goes into ``folder``: for a distribution it lies on the Windows side, which the sandbox hides.
+        from .clients import _call
+        opencode.prepare(context, lambda argv: _call(argv, where), where)
+        return {}
+
+    def heading(self, context: dict) -> str:
+        return json.dumps({'type': 'istaryo_session', 'client': self.client, 'model': context['opencode'].model}) + '\n'
+
+    def refused(self, argv: list[str]) -> str | None:
+        return opencode.refused(argv)
+
+    def unsupported(self, where: str | None = None) -> str | None:
+        return sandbox.unsupported(where)
+
+    def problem(self, binary: str, call, where: str | None = None) -> str | None:
+        return opencode.problem(binary, call, where)
+
+
 def program(path: str, said: str) -> str:
     """How a reason names a program: the line its ``--version`` printed, else its file."""
     return ' '.join(said.split())[:80] or path
@@ -544,8 +591,18 @@ CURSOR = Cursor('cursor', 'Cursor CLI', 'cursor-agent', 'dispatch.cursor.command
                       '$TMPDIR and /tmp, and nowhere else; build throwaway copies under $TMPDIR. '
                       'Commit with the person\'s git identity alone: add no '
                       'Co-authored-by trailer and no other mention of Cursor to commits.'))
+OPENCODE = OpenCode('opencode', 'OpenCode', 'opencode', 'dispatch.opencode.command', folders=USER_BINS,
+                    help_args=('run', '--help'), login='opencode auth login',
+                    required=('--standalone', '--format', '--session', '--agent', '--model', '--title'),
+                    note=('You run in Istaryo\'s sandbox: you can write in your worktree and $TMPDIR and nowhere else, and '
+                          'commit on your task branch alone. The person\'s keys and sign-ins, Docker and Windows programs '
+                          'are out of reach. Build throwaway copies under $TMPDIR. An action that is refused because it '
+                          'would need the person\'s permission stays refused: do without it. '
+                          'Commit with the person\'s git identity alone: add no Co-authored-by trailer and no mention '
+                          'of OpenCode to commits. Nobody sees a question you ask in this conversation: ask a Question '
+                          'on the Task instead.'))
 # In the default order: the first allowed one is the default client (ADR 0222).
-RUNNERS = {runner.client: runner for runner in (CLAUDE_CODE, CODEX, CURSOR)}
+RUNNERS = {runner.client: runner for runner in (CLAUDE_CODE, CODEX, CURSOR, OPENCODE)}
 
 
 def get(client: str) -> Runner:
@@ -596,11 +653,19 @@ def lookup(runner: Runner) -> Found:
         if runner.is_own(real) or runner.is_own(real, said := version_said(path)):
             return Found(path)
         foreign = foreign or Foreign(name, real, said)
-    kept = runner.installed()
+    kept = runner.installed() or in_folders(runner.binary, runner.folders)
     if kept:
         return Found(kept)
     bundled = runner.bundled()
     return Found(bundled[0] if bundled else None, foreign)
+
+
+def in_folders(name: str, folders: tuple[str, ...]) -> str | None:
+    """A command in the first of ``folders`` under the home (a folder may hold a ``*``) that has it."""
+    if sys.platform == 'win32' and folders:
+        folders = (*folders, *WINDOWS_BINS)
+    paths = [match for folder in folders for match in sorted(glob.glob(str(Path.home() / folder)), reverse=True)]
+    return shutil.which(name, path=os.pathsep.join(paths)) if paths else None
 
 
 def find(runner: Runner) -> str | None:
@@ -682,8 +747,14 @@ def _opened(argv: list[str]) -> list[str]:
     return list(dict.fromkeys(opened))
 
 
-def check(argv: list[str], env: dict | None = None) -> list[str]:
-    """``argv`` when it holds none of the refused flags; ValueError otherwise."""
+def check(argv: list[str], env: dict | None = None, runner: Runner | None = None) -> list[str]:
+    """``argv`` when it holds none of the refused flags, and is one ``runner``
+    starts its client with; ValueError otherwise."""
+    why = runner.refused(argv) if runner else None
+    if why:
+        raise ValueError(f'A Dispatched {runner.label} session never runs {why} (ADR 0451)')
+    whole = argv
+    argv = sandbox.inner(argv) if sandbox.confined(argv) else argv
     refused = [arg for arg in argv[1:] if arg in REFUSED or arg.split('=', 1)[0] in REFUSED
                or _bare(arg.split('=', 1)[-1]) in REFUSED]
     for option, value, attached in _options(argv):
@@ -693,7 +764,7 @@ def check(argv: list[str], env: dict | None = None) -> list[str]:
     refused += sorted(name for name in REFUSED_ENV if (env or {}).get(name))
     if refused:
         raise ValueError(f'A Dispatched session never runs with {", ".join(refused)} (ADRs 0222, 0260)')
-    return argv
+    return whole
 
 
 def command(runner: Runner, context: dict) -> list[str]:
@@ -702,4 +773,4 @@ def command(runner: Runner, context: dict) -> list[str]:
     binary = find(runner)
     if not binary:
         raise LookupError(f'{runner.label} was not found: put {runner.names_text} on PATH or set {runner.setting}')
-    return check(runner.argv(binary, context))
+    return check(runner.argv(binary, context), runner=runner)

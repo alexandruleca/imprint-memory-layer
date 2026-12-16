@@ -32,7 +32,7 @@ from .. import OWN_ENV, dashboard_auth, git_isolation, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from ..tasks.text import indented, one_line
-from . import folders, git, guards, landing_session, refguard, run_temp, runners, store, worktrees
+from . import folders, git, guards, landing_session, opencode, refguard, run_temp, runners, store, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -835,6 +835,8 @@ def log_tail(path, limit: int = LOG_TAIL, *, client: str = '') -> str:
             lines = log.read().splitlines()
     except OSError:
         return ''
+    if client == 'opencode' and (text := opencode.last_words(lines)):
+        return text[-limit:]
     last_text = result = ''
     prefer_assistant = client == 'cursor'
     for line in reversed(lines):
@@ -1261,7 +1263,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
                    'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client',
                    'tmp_dir': tmp_dir}
-        runners.check(runner.argv(binary, context))  # a refused command line goes no further
+        runners.check(runner.argv(binary, context), runner=runner)  # a refused command line goes no further
         fields = {'worktree': worktree['path'], 'branch': worktree['branch'], 'base': worktree['base']}
         if landing:
             fields['refs'] = json.dumps({**worktree['landing'], 'conflicts': worktree['landing_conflicts']})
@@ -1326,7 +1328,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         # its hourly check, or a launcher that finds another interpreter from
         # the worktree, must not get network its proxy does not hold in (ADR 0260).
         context = {**clients.offers(runner, binary, distro, worktree['cwd']), **context}
-        argv = runners.check(runner.argv(binary, context))
+        argv = runners.check(runner.argv(binary, context), runner=runner)
         if distro:
             argv = wsl.launch(distro, worktree['cwd'], argv, run_id, run_temp.variables(tmp_dir))
         _call_off(cancelled)  # the last moment it can be called off
@@ -1344,6 +1346,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         # The refs the session must leave alone, as they stand when it starts: compared when it ends.
         store.update(run_id, guard=json.dumps(refguard.snapshot(folder['path'])))
         with open(log, 'wb') as output:
+            output.write(runner.heading(context).encode('utf-8'))
+            output.flush()
             try:
                 proc = subprocess.Popen(argv, cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
                                         stdout=output, stderr=subprocess.STDOUT, env=env, **_group())

@@ -259,10 +259,10 @@ class WslClientTests(DispatchCase):
                 raise RuntimeError(done.stderr or f'exit {done.returncode}')
             return done.stdout
         with patch.object(wsl, 'run', side_effect=here):
-            self.assertEqual(wsl.find(DISTRO, 'opencode', clients.USER_BINS), f'{home}/.opencode/bin/opencode')
-            self.assertEqual(wsl.find(DISTRO, 'cline', clients.USER_BINS), f'{home}/.nvm/versions/node/v22.11.0/bin/cline')
-            self.assertEqual(wsl.find(DISTRO, 'openclaw', clients.USER_BINS), f'{on_path}/openclaw')
-            self.assertIsNone(wsl.find(DISTRO, 'notrun', clients.USER_BINS))  # not executable
+            self.assertEqual(wsl.find(DISTRO, 'opencode', runners.USER_BINS), f'{home}/.opencode/bin/opencode')
+            self.assertEqual(wsl.find(DISTRO, 'cline', runners.USER_BINS), f'{home}/.nvm/versions/node/v22.11.0/bin/cline')
+            self.assertEqual(wsl.find(DISTRO, 'openclaw', runners.USER_BINS), f'{on_path}/openclaw')
+            self.assertIsNone(wsl.find(DISTRO, 'notrun', runners.USER_BINS))  # not executable
             self.assertIsNone(wsl.find(DISTRO, 'opencode'))  # not on PATH, and no folders given
 
     def test_the_distributions_in_use_are_read_from_mappings_without_starting_any(self):
