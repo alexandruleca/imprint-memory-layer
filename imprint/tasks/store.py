@@ -155,7 +155,10 @@ def _prepare(conn: sqlite3.Connection, path: Path) -> None:
 # a paired device's events as they came but folded the Task without them;
 # once a store's version is behind, the Tasks whose events carry one are
 # projected again, once.
-_FOLD_READS = {1: ('platform',)}  # a Task's platform (ADR 0438)
+_FOLD_READS = {
+    1: ('platform',),  # ADR 0438
+    2: ('branches', 'branch_default'),  # ADR 0453
+}
 FOLD_VERSION = max(_FOLD_READS)
 
 

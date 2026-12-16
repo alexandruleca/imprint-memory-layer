@@ -258,6 +258,9 @@ def move(task: str, status: str, *, position: float | None = None, actor: dict |
             if actor['session'] in (state['worked_by'], state.get('submitted_by')):
                 raise PermissionError('The session that did the work does not mark it Done: '
                                       'another session or the user does')
+        if status in ('in_progress', 'review', 'done'):
+            from .feature_branches import starting
+            starting(conn, state)
     return _change(task, 'moved', data, actor, workspace, check)
 
 

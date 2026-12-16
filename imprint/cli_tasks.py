@@ -31,6 +31,7 @@ Usage:
     python -m imprint.cli_tasks dispatch keep on|off
     python -m imprint.cli_tasks dispatch run TASK [--client claude-code] [--minutes N] [--review]
     python -m imprint.cli_tasks dispatch stop RUN
+    python -m imprint.cli_tasks branches FEATURE opt-out|branch|pause|resume [--project P]
 
 FILTERS: --project P --feature F --tag T --status S --priority P --assignee A --holder H --text T.
 Every command takes ``--workspace W`` (default: the active workspace) and
@@ -212,6 +213,15 @@ def _parser() -> argparse.ArgumentParser:
     repoint.add_argument('tip', help='Full commit hash of the ported Task branch on its remote')
     actions.add_parser('status', parents=[common], help='What the Dispatcher does on this device')
     actions.add_parser('stop', parents=[common], help='Stop a running Dispatched session').add_argument('run')
+    branches = commands.add_parser('branches', parents=[common],
+                                   help="Opt a Feature out of Feature branches, back in, or pause its landing "
+                                        '(person only; refused inside a Dispatched session)')
+    branches.add_argument('task', help='The Feature, e.g. T-79pqc')
+    branches.add_argument('state', choices=('opt-out', 'branch', 'pause', 'resume'),
+                          help='opt-out: each Task lands on the base; branch: use a Feature branch; '
+                               'pause/resume: hold or continue the Feature landing')
+    branches.add_argument('--project', help="The repository's project name when the Feature spans several "
+                                            '(default: the Feature\'s first Task\'s project, or the Feature\'s)')
     return parser
 
 
@@ -309,7 +319,7 @@ def _refuse_inside_dispatched(action: str) -> None:
 
 # The commands that change the Board. The CLI writes them as the person.
 _WRITES = frozenset({'create', 'delete', 'edit', 'append', 'move', 'cancel', 'tag', 'assign', 'link', 'block',
-                     'answer', 'comment', 'release', 'pickup', 'unblock'})
+                     'answer', 'comment', 'release', 'pickup', 'unblock', 'branches'})
 
 
 def _refuse_person_inside_dispatched(args) -> None:
@@ -445,6 +455,42 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
         raise SystemExit(1)
 
 
+def _branches_project(args, workspace: str | None) -> str:
+    """The project a Feature-branches CLI action applies to."""
+    if args.project:
+        return args.project
+    state = tasks.get(args.task, workspace=workspace)
+    if state.get('kind') != 'feature':
+        raise ValueError(f"{state['id']} is not a Feature")
+    for child_id in state.get('tasks') or ():
+        child = tasks.get(child_id, workspace=workspace)
+        if child.get('project'):
+            return child['project']
+    if state.get('project'):
+        return state['project']
+    raise ValueError(f"{state['id']} has no project yet: pass --project")
+
+
+def _branches(args, workspace: str | None, as_json: bool) -> None:
+    """Opt out, opt back in, pause or resume a Feature's branch landing."""
+    project = _branches_project(args, workspace)
+    action = args.state
+    if action == 'opt-out':
+        state = tasks.feature_branches.opt_out(args.task, project, workspace=workspace)
+        note = f"{state['id']}: each Task lands on the base for {project} (opted out of Feature branches)."
+    elif action == 'branch':
+        state = tasks.feature_branches.set_mode(args.task, project, 'branch', workspace=workspace)
+        note = f"{state['id']}: uses a Feature branch for {project}."
+    elif action == 'pause':
+        state = tasks.feature_branches.pause(args.task, project, workspace=workspace)
+        note = f"{state['id']}: Feature landing paused for {project}."
+    else:
+        state = tasks.feature_branches.resume(args.task, project, workspace=workspace)
+        note = f"{state['id']}: Feature landing resumed for {project}."
+    entry = (state.get('branches') or {}).get(project) or {}
+    _print({'task': state['id'], 'project': project, 'branches': entry}, as_json, note)
+
+
 def _mend(args, workspace: str | None, as_json: bool) -> None:
     """The person's mending of one Task on this device (ADR 0314): refused
     inside a Dispatched session, as switching roles on is (ADR 0229)."""
@@ -474,6 +520,10 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         return
     if command == 'mend':
         _mend(args, workspace, as_json)
+        return
+    if command == 'branches':
+        _refuse_person_inside_dispatched(args)
+        _branches(args, workspace, as_json)
         return
     _refuse_person_inside_dispatched(args)
     user = {'actor': tasks.USER, 'workspace': workspace}

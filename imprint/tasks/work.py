@@ -169,12 +169,35 @@ def clean_branch(branch) -> str | None:
     return branch
 
 
+_BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
+
+
+_REPOINTED_BASE = re.compile(r'^Repointed the Task base to (\S+) at ([0-9a-f]{40,64})\.$')
+
+def checkpoint_base(history: list[dict]) -> tuple[str, str, str | None] | None:
+    """The base both new and older peers derive from the same checkpoint history."""
+    for event in reversed(history):
+        if event['kind'] == 'checkpoint' and event.get('actor') == 'system':
+            text = event['data'].get('text')
+            tip = event['data'].get('commit')
+            corrected = _REPOINTED_BASE.fullmatch(text) if isinstance(text, str) else None
+            if corrected and isinstance(tip, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', tip):
+                return corrected.group(1), corrected.group(2), tip
+    for event in history:
+        if event['kind'] == 'checkpoint' and (event['session'] or '').startswith('dispatch:'):
+            made = _BASE_BRANCH.search(event['data'].get('text') or '')
+            if made:
+                return made.group(1), made.group(2), None
+    return None
+
+
 def _project_base(branch) -> str | None:
-    """A branch a project's new work may start from: never a Task's own
-    (``task/…``), as a paired device on an earlier release may still record
-    (ADR 0268)."""
+    """A branch a project's new work may start from: never a Task's or
+    Feature's own (``task/…``, ``feature/…``), as a paired device on an
+    earlier release may still record (ADR 0268)."""
     branch = clean_branch(branch)
-    return None if not branch or branch.startswith('task/') else branch
+    from .feature_branches import is_feature_branch
+    return None if not branch or branch.startswith('task/') or is_feature_branch(branch) else branch
 
 
 def record_project_source(project: str, remote: str, base: str, workspace: str | None = None) -> bool:

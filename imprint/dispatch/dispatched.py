@@ -1244,6 +1244,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             if current.get('blocked') or current.get('open_blockers') or \
                     guards.blocker_commits(current, workspace) != commits:
                 raise Cancelled('its Blockers changed while the claim travelled')
+            if role == 'work' and tasks.feature_branches.blocks_task_landing(current, workspace):
+                entry = tasks.feature_branches.repo_entry(current['feature'], current['project'], workspace=workspace)
+                if not guards.is_feature_branch(base) or base != entry.get('branch'):
+                    raise Cancelled('Work needs a matching Feature branch as its base. Wait for it or opt out.')
         if landing:
             current_handoff = tasks.handoff(state['id'], workspace=workspace)
             if (current_handoff['task']['status'] != 'done' or 'user' in current_handoff['task']['assignees']
