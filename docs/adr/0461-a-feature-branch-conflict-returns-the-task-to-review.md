@@ -1,5 +1,5 @@
 ---
-title: ADR 0460 — A Feature branch conflict returns the Task to Review
+title: ADR 0461 — A Feature branch conflict returns the Task to Review
 description: After a landing session resolves a conflict with a shared Feature branch, Istaryo publishes the merge on the Task branch and requires approval of that revision.
 ---
 

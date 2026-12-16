@@ -12,7 +12,7 @@ description: Land integrates reviewed work on a fresh branch when the Task is st
 - Amended by:
   - [ADR 0305](0305-the-merge-path-numbers-a-branchs-adrs-and-merges-their-index.md) — a conflict in the ADR index alone no longer starts a landing session
   - [ADR 0321](0321-land-integrates-adrs-before-publication.md) — number ADRs in selected stacked picks before the landing session checks them
-  - [ADR 0460](0460-a-feature-branch-conflict-returns-the-task-to-review.md) — a resolution against a Feature branch goes back to Review before Land merges it
+  - [ADR 0461](0461-a-feature-branch-conflict-returns-the-task-to-review.md) — a resolution against a Feature branch goes back to Review before Land merges it
 - Related: [ADR 0255](0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md), [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md), [the Board](../tasks.md)
 
 ## Context
