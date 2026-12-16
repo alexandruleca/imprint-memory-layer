@@ -1059,6 +1059,7 @@ Starting 2026-10-23, significant decisions are recorded here in the same change 
   Land numbers ADRs for direct merges, pull requests and stacked picks ([ADR 0305](0305-the-merge-path-numbers-a-branchs-adrs-and-merges-their-index.md), [ADR 0321](0321-land-integrates-adrs-before-publication.md)).
   To merge a branch by hand, run `python scripts/land-adrs.py <branch>` on the base.
   It numbers new records after the base's highest, rewrites their filenames, titles, links and mentions in the files the branch changed, and merges this index record by record.
+  A link labelled with just four digits takes the new number of the record it points to.
   When other files conflict, resolve them, run `python scripts/land-adrs.py --index` to rebuild the decision log, then commit.
 - A record keeps its number once it is on the base. Only a record that has not landed yet changes number, and only as it lands.
 
