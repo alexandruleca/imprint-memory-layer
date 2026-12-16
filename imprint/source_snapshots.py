@@ -130,7 +130,9 @@ def publish(snapshot: dict, workspace=None, *, imported=False):
         # Missing from the sender's disk says nothing about this device's.
         meta.pop(MISSING, None)
         from .workspace_policy import is_excluded
-        if is_excluded(source=meta['source'], path=meta.get('provenance', {}).get('source_path', ''), workspace=ws):
+        # The sender's path is provenance only. Local path exclusions
+        # cannot name the sender's file, but source exclusions still apply.
+        if is_excluded(source=meta['source'], workspace=ws):
             return False
         meta['provenance'] = {**meta.get('provenance', {}), 'source_path_local': False}
         # Preserve the stricter redaction already held by this workspace, even

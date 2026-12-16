@@ -464,7 +464,7 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
     from . import config, note_journal, person_notes, source_snapshots, vectorstore as vs
     from .device import origin_project
     from .project_associations import accepted
-    from .workspace_policy import write_guard
+    from .workspace_policy import exclusion_rules, record_excluded, write_guard
     if projects is not None and not projects:
         return 0
     must = []
@@ -473,14 +473,21 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
     if sources is not None:
         must.append(qm.FieldCondition(key="source", match=qm.MatchAny(any=sorted(sources))))
     client, coll = vs._ensure_collection(workspace)
+    # A purge records its exclusion before it deletes the points. Leave
+    # those points and heads in place for the purge to finish.
+    excluded = exclusion_rules(workspace)
+    fields = ["project", "source", "origin_project"]
+    if any(rule['kind'] == 'path' for rule in excluded):
+        fields.extend(["source_path", "source_path_local"])
     stale, origins, moved, offset = [], {}, set(), None
     while True:
         points, offset = client.scroll(collection_name=coll, scroll_filter=qm.Filter(must=must) if must else None,
-                                       limit=256, offset=offset, with_payload=["project", "source", "origin_project"],
-                                       with_vectors=False)
+                                       limit=256, offset=offset, with_payload=fields, with_vectors=False)
         for point in points:
             payload = point.payload or {}
             origin, source = origin_project(payload), payload.get("source", "")
+            if excluded and record_excluded(payload, excluded):
+                continue
             origins.setdefault((payload.get("project", ""), source), origin)
             if placement(origin, source, rules) != payload.get("project", ""):
                 stale.append(point.id)
@@ -516,7 +523,7 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
     if stale:
         with vs._cache_lock:
             vs._id_caches.pop(coll, None)
-    for metadata in source_snapshots.list_metadata(workspace):
+    for metadata in source_snapshots.shareable(source_snapshots.list_metadata(workspace), workspace):
         if (projects is not None and metadata['project'] not in projects) or (
                 sources is not None and metadata['source'] not in sources):
             continue
