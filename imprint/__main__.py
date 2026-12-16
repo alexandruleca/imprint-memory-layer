@@ -36,6 +36,10 @@ mcp.instructions = (mcp.instructions or '') + '\n' + json.dumps({
     'path_guidance': 'Shared memories and conversations are portable. Original paths are provenance, not local file instructions. Use device_context and project mappings; only local_source_path is a local hint, and verify live files before edits.',
     **client_context()})
 
+# A client may have given up on its first question while this server started.
+from .stdio_opening import accept_late_handshake
+accept_late_handshake(mcp._mcp_server)
+
 try:
     mcp.run(transport='stdio')
 finally:
