@@ -192,7 +192,7 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 		t.Fatalf("imprint command: %s", command)
 	}
 	prompt := wslPromptScript(wslProfile{Distribution: "Lab-1.0"}, bp)
-	for _, part := range []string{"#!/bin/sh\n" + wslBridgeMarker + " (imprint-prompt).\n", "exec sh \"$(wslpath -u ",
+	for _, part := range []string{"#!/bin/sh\n" + wslBridgeMarker + " (imprint-prompt).\n", "script=$(wslpath -u ",
 		shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")), `"$(wslpath -u 'C:\with spaces\data')"`, ` 'Lab-1.0'` + "\n"} {
 		if !strings.Contains(prompt, part) {
 			t.Fatalf("prompt script misses %s: %s", part, prompt)
@@ -211,6 +211,54 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 	}
 	if got := wslUNC("Ubuntu", "/home/user/../project"); got != `\\wsl.localhost\Ubuntu\home\project` {
 		t.Fatal(got)
+	}
+}
+
+// Cursor and Grok take a hook's exit of 2 for a refusal of the call it runs
+// before, and a shell that cannot read its script exits 2. So a distribution
+// whose Windows runtime is gone, or cannot be reached, keeps its calls.
+func TestWSLPromptScriptRefusesNothingWithoutTheRuntime(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the script runs in a WSL distribution's shell")
+	}
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+		file := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0755); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	wrapper := write("imprint-prompt", wslPromptScript(wslProfile{Distribution: "Lab-1.0"},
+		backendPaths{ProjectDir: filepath.Join(dir, "the runtime"), DataDir: filepath.Join(dir, "the data")}))
+	run := func(shell, wslpath string) (string, error) {
+		t.Helper()
+		write("bin/wslpath", "#!/bin/sh\n"+wslpath+"\n")
+		child := exec.Command(shell, wrapper, "PreToolUse")
+		child.Env = append(os.Environ(), "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"))
+		out, err := child.CombinedOutput()
+		return string(out), err
+	}
+	for _, shell := range []string{"sh", "bash"} {
+		if _, err := exec.LookPath(shell); err != nil {
+			continue
+		}
+		for _, wslpath := range []string{`echo "$2"`, "exit 1"} {
+			if out, err := run(shell, wslpath); err != nil || out != "" {
+				t.Fatalf("%s without the script, wslpath %q: %q %v", shell, wslpath, out, err)
+			}
+		}
+		script := write("the runtime/imprint/prompt_notices.sh", `echo "$1|$2|$3"`)
+		if out, err := run(shell, `echo "$2"`); err != nil || out != filepath.Join(dir, "the data")+"|PreToolUse|Lab-1.0\n" {
+			t.Fatalf("%s: %q %v", shell, out, err)
+		}
+		if err := os.Remove(script); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

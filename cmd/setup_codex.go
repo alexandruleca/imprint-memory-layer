@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/hunter/imprint/internal/hooks"
 	"github.com/hunter/imprint/internal/instructions"
@@ -77,7 +78,7 @@ func SetupCodex(backend func() backendPaths) {
 	// the search sentinel are Claude Code's; Codex relies on the AGENTS.md rule.
 	hooksPath := platform.CodexHooksPath()
 	hp := hooks.Paths{ProjectDir: bp.ProjectDir, VenvPython: bp.VenvPython, DataDir: bp.DataDir}
-	writeCodexHooks(hooksPath, hp)
+	writeCodexHooks(hooksPath, hp, codexTakesServerCalls)
 
 	output.Header("═══ Istaryo → Codex setup complete ═══")
 	venvPythonVer, _ := runner.RunCapture(bp.VenvPython, "--version")
@@ -100,7 +101,7 @@ func SetupCodex(backend func() backendPaths) {
 // 0275, 0464). Codex sends the session id its hooks receive
 // in each MCP call's _meta, so the session's Imprint server names its notice
 // file after it. A hook without a command is a call of that server
-// (hooks.CodexNoticesCall).
+// (setCodexHook).
 func codexHooks(hp hooks.Paths) []hookSpec {
 	return []hookSpec{
 		{"SessionStart", "startup|resume", hooks.CodexSessionStartCommand(hp), 10, false},
@@ -110,16 +111,35 @@ func codexHooks(hp hooks.Paths) []hookSpec {
 	}
 }
 
-func writeCodexHooks(hooksPath string, hp hooks.Paths) {
+// codexTakesServerCalls asks the codex on PATH. One that does not answer
+// counts as old: the notices then come with Istaryo's replies.
+func codexTakesServerCalls() bool {
+	said, err := runner.RunCapture("codex", "--version")
+	return err == nil && hooks.CodexTakesServerCalls(said)
+}
+
+// setCodexHook writes one hook and reports whether Codex has it. A hook
+// without a command is a call of Istaryo's server, which an older Codex must
+// not find in the file, not even from an earlier setup.
+func setCodexHook(hooksPath string, h hookSpec, serverCalls func() bool) (bool, error) {
+	if h.command != "" {
+		return true, jsonutil.SetOwnedHookWithMatcher(hooksPath, h.event, h.matcher, h.command, h.timeout, h.async)
+	}
+	if serverCalls() {
+		return true, jsonutil.SetOwnedHook(hooksPath, h.event, h.matcher, hooks.CodexNoticesCall(h.event), h.timeout)
+	}
+	_, err := jsonutil.RemoveHooksMatching(hooksPath, nil)
+	return false, err
+}
+
+func writeCodexHooks(hooksPath string, hp hooks.Paths, serverCalls func() bool) {
+	serverCalls = sync.OnceValue(serverCalls)
 	for _, h := range codexHooks(hp) {
-		var err error
-		if h.command == "" {
-			err = jsonutil.SetOwnedHook(hooksPath, h.event, h.matcher, hooks.CodexNoticesCall(h.event), h.timeout)
-		} else {
-			err = jsonutil.SetOwnedHookWithMatcher(hooksPath, h.event, h.matcher, h.command, h.timeout, h.async)
-		}
+		set, err := setCodexHook(hooksPath, h, serverCalls)
 		if err != nil {
 			output.Fail("Could not set " + h.event + " hook: " + err.Error())
+		} else if !set {
+			output.Skip("No " + h.event + " hook: it needs Codex 0.148.0 or newer, and `codex --version` names none")
 		} else {
 			label := h.event
 			if h.matcher != "" {

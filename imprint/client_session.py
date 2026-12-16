@@ -9,16 +9,21 @@ name the same one. How this server learns it depends on the client:
 - Codex: its session id in each call's ``_meta``. The first one stays: it is
   the root thread's, which its subagents share;
 - OpenCode: its session id in each call's ``_meta``, under a key of its own.
-  One server serves every session of a folder, so each call is asked;
+  One server serves every session of a folder, so each call is asked. A
+  subagent has a session id of its own: Istaryo's plugin leaves its main
+  session's in ``<conversation>.root``;
 - Cursor and Grok: only their hooks are told. The hook that runs before one
   of Istaryo's tools writes ``client-<key>.<conversation>`` in the notice
   folder, with the tool's name in it, where ``<key>`` is the process that
   started this server: the client's own, which is an ancestor of the hook
-  too. This server leaves an empty ``client-<key>`` there for the hook to
-  find while it walks up its ancestors.
+  too. This server leaves ``client-<key>`` there for the hook to find while
+  it walks up its ancestors. For a subagent's call the hook names the main
+  conversation.
 
-A call that names no conversation belongs to the last one named, and before
-any was named to this server's process.
+So a subagent acts as the conversation that started it, in every client: it
+may checkpoint that one's Task, and the Agents page shows that one. A call
+that names no conversation belongs to the last one named, and before any was
+named to this server's process.
 
 A hook that tells notices leaves a stamp each time it runs. A reply carries
 what waits only while no stamp says that the hook after the call will. Codex
@@ -110,6 +115,16 @@ def begin(client: str | None, meta: dict | None, tool: str = '') -> bool:
     return True
 
 
+def joined() -> list[str]:
+    """The conversations this server served as their own until their hook said
+    that they are subagents of the current one, each told once."""
+    now = conversation()
+    found = [name for name in list(_served) if name and name != now and notices.root_of(name) == now]
+    for name in found:
+        _served.pop(name, None)
+    return found
+
+
 def introduce(name: str) -> bool:
     """A client's hook called this server itself and named its conversation,
     maybe before the agent's first call could. Returns whether it is news."""
@@ -181,8 +196,10 @@ def _usable(value: object) -> str | None:
 def _named_in(client: str | None, meta: dict) -> str | None:
     """The conversation a call's ``_meta`` names."""
     named = _usable(meta.get(OPENCODE_KEY))
-    if named or client != 'codex':
-        return named
+    if named:
+        return notices.root_of(named)
+    if client != 'codex':
+        return None
     return _state['last'] or next((found for key in CODEX_KEYS if (found := _usable(meta.get(key)))), None)
 
 
@@ -205,7 +222,8 @@ def client_key() -> str | None:
 def announce() -> None:
     """Have the folder where hooks leave their stamps, and in it, kept fresh,
     the file that tells the client's hooks that a server of its process
-    waits to be told its conversations."""
+    waits to be told its conversations. It holds this server's process id, so
+    that a server the client has replaced does not take its successor's."""
     folder = notices.folder()
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -215,25 +233,33 @@ def announce() -> None:
     if fixed() or key is None:
         return
     _state['key'] = key
+    path = folder / f'client-{key}'
     try:
         if known is None:  # What an earlier server of the same client never read.
-            for path in _entries(key):
-                path.unlink(missing_ok=True)
-        (folder / f'client-{key}').touch()
+            for entry in _entries(key):
+                entry.unlink(missing_ok=True)
+        if known is None or not path.exists():
+            path.write_text(str(os.getpid()), encoding='utf-8')
+        else:
+            path.touch()
     except OSError:
         pass  # Its notices then come with the replies.
 
 
 def withdraw() -> None:
-    """Take this server's files for the client's hooks away as it ends."""
+    """Take this server's files for the client's hooks away as it ends,
+    unless the client has started the next one, whose they are then."""
     key, _state['key'] = _state['key'], None
     if key is None:
         return
-    for path in [notices.folder() / f'client-{key}', *_entries(key)]:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
+    path = notices.folder() / f'client-{key}'
+    try:
+        if path.read_text(encoding='utf-8') != str(os.getpid()):
+            return
+        for file in [path, *_entries(key)]:
+            file.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        pass  # The folder's sweep takes them a day later.
 
 
 def _entries(key: str) -> list[Path]:

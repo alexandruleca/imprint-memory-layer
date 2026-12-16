@@ -10,7 +10,9 @@ whichever path comes first:
   (the text, one JSON string) and ``<conversation>.notice-keys`` (its keys)
   in ``data/prompt-notices``, and the client's hook prints its reply around
   the text, takes the file, and writes ``<conversation>.notice-by`` naming
-  the event. Every run leaves a stamp in ``<conversation>.hook``;
+  the event. Every run leaves a stamp in ``<conversation>.hook``. Only one
+  thread of one server at a time prepares or takes back a conversation's
+  notice (``deciding``);
 - on its next Istaryo tool reply, when no stamp says that such a hook runs
   (``client_session.hears_by_hook``);
 - through another session's inbox delivery, which settles with ``inbox``.
@@ -27,13 +29,18 @@ import json
 import os
 import re
 import sys
+import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 # The whole text one notice carries, so a hook never floods a session's context.
 CAP = 8000
+# Cursor drops all that its hooks say about a call once that is over 10,000
+# characters together, so Istaryo's leaves room for the others'.
+HOOK_CAPS = {'cursor': 6000}
 VIAS = ('prompt', 'tool', 'reply', 'inbox')
 # The hook events the script answers, and the path each one is.
 EVENTS = {'UserPromptSubmit': 'prompt', 'PostToolUse': 'tool', 'PostToolUseFailure': 'tool'}
@@ -75,30 +82,30 @@ def register_settler(prefix: str, settler: Settler) -> None:
 
 def compose(sections: list[Section], cap: int = CAP) -> tuple[list[str], str]:
     """The keys and the text of ``sections``, in order, within ``cap``
-    characters. A section that does not fit says its ``more`` pointer
-    instead (when that fits), and its keys stay pending."""
-    keys, parts, used = [], [], 0
+    characters. A section that does not fit says its first lines that do,
+    where each line has a key of its own, and its ``more`` pointer (when that
+    fits); the other keys stay pending."""
+    keys, text = [], ''
     for section in sections:
         if not section.keys:
             continue
-        block = '\n'.join([section.heading, *section.lines])
-        needed = len(block) + (2 if parts else 0)
-        if used + needed <= cap:
-            parts.append(block)
-            keys += section.keys
-            used += needed
-            continue
         pointer = section.more or f'{section.heading} More is waiting.'
-        needed = len(pointer) + (2 if parts else 0)
-        if used + needed <= cap:
-            parts.append(pointer)
-            used += needed
-    return keys, '\n\n'.join(parts)
+        choices = [(len(section.keys), [section.heading, *section.lines])]
+        if len(section.keys) == len(section.lines):
+            choices += [(told, [section.heading, *section.lines[:told], pointer])
+                        for told in range(len(section.lines) - 1, 0, -1)]
+        choices.append((0, [pointer]))
+        for told, lines in choices:
+            longer = '\n\n'.join([*([text] if text else []), '\n'.join(lines)])
+            if len(longer) <= cap:
+                keys, text = keys + section.keys[:told], longer
+                break
+    return keys, text
 
 
-def gather(me: dict, workspace: str | None) -> tuple[list[str], str]:
-    """Everything pending for the session ``me`` from every provider: its
-    keys and its text. A provider that fails is left out this time."""
+def gather(me: dict, workspace: str | None, cap: int = CAP) -> tuple[list[str], str]:
+    """What is pending for the session ``me`` from every provider, within
+    ``cap`` characters: its keys and its text. A provider that fails is left out this time."""
     sections = []
     for name, provider in list(_providers.items()):
         try:
@@ -108,7 +115,7 @@ def gather(me: dict, workspace: str | None) -> tuple[list[str], str]:
             continue
         if section is not None and section.keys:
             sections.append(section)
-    return compose(sections)
+    return compose(sections, cap)
 
 
 def settle(keys: list[str], session: str, via: str, at: float | None = None, *,
@@ -142,6 +149,7 @@ class Files:
     keys: Path
     by: Path
     poke: Path
+    lock: Path
 
 
 def files(board_session: str) -> Files | None:
@@ -152,7 +160,8 @@ def files(board_session: str) -> Files | None:
         return None
     where = folder()
     return Files(where, where / f'{conversation}.notice', where / f'{conversation}.notice-keys',
-                 where / f'{conversation}.notice-by', where / f'{conversation}.poke')
+                 where / f'{conversation}.notice-by', where / f'{conversation}.poke',
+                 where / f'{conversation}.notice-lock')
 
 
 def folder() -> Path:
@@ -177,6 +186,45 @@ def leave_stamp(conversation: str, event: str) -> None:
     """What a hook's script leaves, for a hook that is a call of this server."""
     folder().mkdir(parents=True, exist_ok=True)
     (folder() / f'{conversation}.hook').write_text(f'{event} {time.time_ns()}', encoding='utf-8')
+
+
+def root_of(conversation: str) -> str:
+    """The conversation a subagent's one belongs to, as its client's hook
+    left it in ``<conversation>.root``; any other conversation is its own."""
+    try:
+        root = (folder() / f'{conversation}.root').read_text(encoding='utf-8')
+    except (OSError, ValueError):
+        return conversation
+    return root if CONVERSATION_ID.fullmatch(root) else conversation
+
+
+_deciding = threading.Lock()
+# How long one server waits for another that hangs while it decides.
+DECIDING_SECONDS = 2.0
+
+
+@contextmanager
+def deciding(found: Files | None):
+    """Let one thread of one server at a time settle what a conversation was
+    told, and prepare or take back its notice file. Two at once tell a thing
+    twice, or lose it: each takes the other's removal of the file for a hook
+    that printed it. The renewals run beside the calls in every server, and a
+    client that starts its servers again may have two for one conversation."""
+    from .queue_lock import _unlock, try_lock
+    with _deciding:
+        held = None
+        until = time.monotonic() + DECIDING_SECONDS
+        try:
+            while found is not None and (held := try_lock(found.lock)) is None and time.monotonic() < until:
+                time.sleep(0.01)
+        except OSError:
+            pass  # A full disk: this server's own threads still take turns.
+        try:
+            yield
+        finally:
+            if held is not None:
+                _unlock(held)
+                os.close(held)
 
 
 def take(found: Files, event: str) -> str:

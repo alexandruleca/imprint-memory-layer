@@ -391,8 +391,9 @@ func wslBridge(project string) string { return filepath.Join(project, "imprint",
 // the server does, since two distributions may each have a process 812.
 func wslPromptScript(p wslProfile, bp backendPaths) string {
 	return "#!/bin/sh\n" + wslBridgeMarker + " (imprint-prompt).\n" +
-		"exec sh \"$(wslpath -u " + shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + ")\"" +
-		" \"$(wslpath -u " + shellQuote(bp.DataDir) + ")\" \"${1:-UserPromptSubmit}\" " + shellQuote(p.Distribution) + "\n"
+		"script=$(wslpath -u " + shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + ")\n" +
+		"[ -f \"$script\" ] || exit 0 # an exit of 2 would refuse the call\n" +
+		"exec sh \"$script\" \"$(wslpath -u " + shellQuote(bp.DataDir) + ")\" \"${1:-UserPromptSubmit}\" " + shellQuote(p.Distribution) + "\n"
 }
 
 // wslCommand is where a registration puts the command name, imprint or

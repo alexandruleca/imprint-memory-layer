@@ -3,7 +3,9 @@ package hooks
 
 import (
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -86,7 +88,9 @@ func CursorPostReadCommand(bp Paths) string { return powershellCommand(bp, "curs
 // Istaryo server prepared for it (ADR 0212): a shell script sourced in the
 // hook's own shell (sh, or Git Bash on Windows) rather than Python, so a
 // prompt starts no other process when nothing waits. Forward slashes keep
-// Git Bash from searching PATH for a Windows path.
+// Git Bash from searching PATH for a Windows path. Without the script it does
+// nothing: a shell that cannot read it exits 2, which before a prompt or a
+// call means that the hook refuses it.
 func PromptNoticesCommand(bp Paths) string { return sourcedNotices(bp, "") }
 
 // ToolNoticesCommand is the same script for the events around a tool call:
@@ -100,8 +104,8 @@ func ToolNoticesCommand(bp Paths, event string) string {
 }
 
 func sourcedNotices(bp Paths, event string) string {
-	return "IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " " + event + ". " +
-		quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
+	script := quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
+	return "[ ! -f " + script + " ] || IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " " + event + ". " + script
 }
 
 // Codex runs a hook in the user's login shell ($SHELL -lc) and, on native
@@ -125,8 +129,27 @@ func CodexNoticesCommand(bp Paths, event string) string {
 
 // CodexNoticesCall is the hook that asks the session's own Istaryo server for
 // the notice, which starts nothing. The server answers it before its tools
-// do, so no agent is shown the action (imprint/server.py, _HookCall).
+// do, so no agent is shown the action (imprint/server.py, _HookCall). Only a
+// Codex that CodexTakesServerCalls may find it in its hooks file.
 func CodexNoticesCall(event string) map[string]any {
 	return map[string]any{"type": "mcp_tool", "server": "imprint", "tool": "tasks",
 		"input": map[string]any{"action": "hook", "event": event, "session": "${session_id}"}}
 }
+
+// CodexTakesServerCalls says whether the Codex that answers `codex --version`
+// with said knows hooks that call an MCP server, which came with 0.148.0. One
+// that does not refuses the whole hooks file, the person's own hooks included,
+// so an answer that names no version counts as an old Codex.
+func CodexTakesServerCalls(said string) bool {
+	found := codexVersion.FindStringSubmatch(said)
+	if found == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(found[1])
+	minor, _ := strconv.Atoi(found[2])
+	released := found[3] != "0-"
+	return major > 0 || minor > 148 || minor == 148 && released
+}
+
+// The last group tells 0.148.0 from its alphas, not all of which know them.
+var codexVersion = regexp.MustCompile(`\b(\d{1,6})\.(\d{1,6})\.(\d+-?)`)

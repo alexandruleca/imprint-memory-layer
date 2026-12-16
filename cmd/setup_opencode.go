@@ -200,17 +200,35 @@ function notices() {
 
 const named = (sessionID) => notices() && /^[A-Za-z0-9_-]{8,128}$/.test(sessionID)
 
-// Before a call: say that this session is told here, so that Istaryo's
-// replies leave what waits to the result's end.
-let calls = 0
-function stamp(sessionID) {
-  if (!named(sessionID)) return
+// The session that a subagent's session works for; any other is its own.
+const roots = new Map()
+async function rootOf(ctx, sessionID) {
+  if (roots.has(sessionID)) return roots.get(sessionID)
+  let root = sessionID
   try {
-    writeFileSync(notices() + sessionID + ".hook", "PostToolUse " + process.pid + "." + ++calls)
+    for (let parent = root; parent; parent = (await ctx.session.get({ sessionID: root })).parentID) root = parent
+  } catch {
+    return sessionID // asked again at the next call
+  }
+  roots.set(sessionID, root)
+  return root
+}
+
+// Before a call: say that this session is told here, so that Istaryo's
+// replies leave what waits to the result's end. Istaryo's server is told only
+// the calling session, so a subagent's leaves there whom it works for.
+let calls = 0
+async function stamp(ctx, sessionID) {
+  if (!named(sessionID)) return
+  const root = await rootOf(ctx, sessionID)
+  try {
+    if (root !== sessionID) writeFileSync(notices() + sessionID + ".root", root)
+    writeFileSync(notices() + root + ".hook", "PostToolUse " + process.pid + "." + ++calls)
   } catch {}
 }
 
-// After a call: what waits for this session, once.
+// After a call: what waits for this session, once. Nothing waits under a
+// subagent's id: the session it works for hears it after its own next call.
 function waiting(sessionID) {
   if (!named(sessionID)) return
   const notice = notices() + sessionID + ".notice"
@@ -243,7 +261,7 @@ export default {
     }
     follow().catch(() => {})
     if (ctx.tool?.hook) {
-      await ctx.tool.hook("execute.before", (event) => stamp(event.sessionID))
+      await ctx.tool.hook("execute.before", (event) => stamp(ctx, event.sessionID))
       await ctx.tool.hook("execute.after", (event) => {
         if (event.codemode || event.status !== "completed" || !event.result) return
         const text = waiting(event.sessionID)

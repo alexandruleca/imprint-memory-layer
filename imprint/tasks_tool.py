@@ -42,6 +42,8 @@ def call_begins(client: str | None, meta: dict, tool: str) -> bool:
     known = client_session.conversation()
     if client_session.begin(tasks.client_id(client), meta, tool):
         _learned(client, first=known is None)
+    for subagent in client_session.joined():
+        _hears_for(tasks.sessions.conversation(subagent))
     return client_session.hears_by_hook()
 
 
@@ -49,12 +51,22 @@ def _learned(client: str | None, first: bool) -> None:
     """Show the conversation this server now serves on the Agents page, which
     finds its transcript by it (ADR 0233), and let it hear what the person
     wrote to this process before it was known."""
+    if first:
+        _hears_for(_process())
     try:
-        from . import agent_activity, agent_messages
-        if first:
-            agent_messages.follow(_process(), session())
+        from . import agent_activity
         agent_activity.set_board(session(), actor(client).get('name'))
-    except Exception:  # Neither may cost the agent its call.
+    except Exception:  # It may not cost the agent its call.
+        pass
+
+
+def _hears_for(former: str) -> None:
+    """Let this session hear what the person wrote to ``former``, the name
+    this server had for it, or for its subagent, until now."""
+    try:
+        from . import agent_messages
+        agent_messages.follow(former, session())
+    except Exception:  # It may not cost the agent its call.
         pass
 
 
@@ -297,13 +309,12 @@ def notices(workspace: str | None = None, client: str | None = None) -> str:
     from . import notices as registry
     me = actor(client, workspace or '')
     workspace = workspace or None
-    _settle_prompt_file(me['session'], workspace)
-    keys, text = registry.gather(me, workspace)
-    if not keys:
-        return ''
-    if not registry.settle(keys, me['session'], 'reply', workspace=workspace):
-        return ''  # Another reply or a hook told it meanwhile.
-    return text
+    with registry.deciding(registry.files(me['session'])):
+        _settle_prompt_file(me['session'], workspace)
+        keys, text = registry.gather(me, workspace)
+        if not keys or not registry.settle(keys, me['session'], 'reply', workspace=workspace):
+            return ''  # Nothing waits, or another session was told it meanwhile.
+        return text
 
 
 # ── The clients' notice hooks (ADRs 0212, 0240, 0275, 0464) ──────
@@ -336,20 +347,25 @@ def _settle_prompt_file(board_session: str, workspace: str | None) -> None:
 
 
 def refresh_prompt_notices(workspace: str | None = None, client: str | None = None) -> None:
-    """Prepare what this conversation's hooks should print next: the notice
-    file first, then its keys, so a keys file never claims a notice that
-    was not there to print."""
+    """Prepare what this conversation's hooks should print next."""
     from . import notices as registry
     found = registry.files(session())
     if found is None:
         return
+    with registry.deciding(found):
+        _prepare(found, workspace, client)
+
+
+def _prepare(found, workspace: str | None, client: str | None) -> None:
+    """``refresh_prompt_notices`` for who already holds ``registry.deciding``."""
+    from . import notices as registry
     _poke_seen[session()] = _poke_time(found)
     registry.sweep(found.folder)
     # Not only the Board speaks: the person's messages reach sessions on any workspace (ADR 0245).
     me = actor(client, workspace or '')
     workspace = workspace or None
     _settle_prompt_file(me['session'], workspace)
-    keys, text = registry.gather(me, workspace)
+    keys, text = registry.gather(me, workspace, registry.HOOK_CAPS.get(me.get('client'), registry.CAP))
     if keys:
         registry.write(found, keys, text)
 
@@ -367,9 +383,10 @@ def hook_reply(event: object, conversation: object, client: str | None = None) -
     if found is None:
         return ''
     registry.leave_stamp(session().partition(':')[2], event)
-    if poked():
-        refresh_prompt_notices(client=client)
-    text = registry.take(found, event)
+    with registry.deciding(found):
+        if poked():
+            _prepare(found, None, client)
+        text = registry.take(found, event)
     return json.dumps({'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}) if text else ''
 
 

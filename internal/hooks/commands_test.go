@@ -236,6 +236,46 @@ func TestPromptNoticesCommandPrintsOnce(t *testing.T) {
 	}
 }
 
+// A shell that cannot read a script exits 2, with which a hook refuses the
+// call or the prompt it runs before. Without the script, as while a runtime is
+// replaced, the sourced hooks therefore do nothing.
+func TestSourcedNoticesRefuseNothingWithoutTheScript(t *testing.T) {
+	bp := Paths{ProjectDir: filepath.Join(t.TempDir(), "Imprint's install"), VenvPython: "unused", DataDir: "/data"}
+	shells := [][]string{{"sh", "-c"}, {"bash", "-c"}, {"dash", "-c"}}
+	if runtime.GOOS == "windows" {
+		shells = [][]string{{filepath.Join(os.Getenv("ProgramFiles"), "Git", "bin", "bash.exe"), "-c"}}
+	}
+	ran := 0
+	for _, shell := range shells {
+		if _, err := exec.LookPath(shell[0]); err != nil {
+			continue
+		}
+		ran++
+		for _, command := range []string{PromptNoticesCommand(bp), ToolNoticesCommand(bp, "PreToolUse"), ToolNoticesCommand(bp, "PostToolUse")} {
+			child := exec.Command(shell[0], append(shell[1:], command)...)
+			child.Stdin = strings.NewReader(`{"conversation_id":"conversation-1","tool_name":"MCP:other"}`)
+			if output, err := child.CombinedOutput(); err != nil || len(output) != 0 {
+				t.Fatalf("%s: %q %v", shell[0], output, err)
+			}
+		}
+	}
+	if ran == 0 {
+		t.Skip("a shell is needed")
+	}
+}
+
+func TestOnlyACodexThatKnowsServerCallsTakesThem(t *testing.T) {
+	for said, want := range map[string]bool{
+		"codex-cli 0.147.0": false, "codex-cli 0.148.0-alpha.3": false, "codex-cli 0.99.4": false, "": false, "codex: not found": false,
+		"codex-cli 0.148.0": true, "codex-cli 0.148.1": true, "codex-cli 0.172.0": true, "codex-cli 0.173.0-alpha.2": true, "codex-cli 1.0.0": true,
+		"WARNING: proceeding\ncodex-cli 0.172.0": true,
+	} {
+		if got := CodexTakesServerCalls(said); got != want {
+			t.Errorf("%q: %v", said, got)
+		}
+	}
+}
+
 // Codex's notice hooks run the script in sh from the user's login shell, and
 // print the notice its server named after the session id Codex puts first in
 // the hook's input (ADR 0275). Native Windows uses PowerShell, too slow to

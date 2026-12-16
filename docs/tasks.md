@@ -282,6 +282,8 @@ With nothing waiting, the hook adds about 10 ms to a tool call in WSL and about 
 
 Each client names its conversation differently ([`client_session.py`](../imprint/client_session.py)): Claude Code in the server's environment, Codex and OpenCode in each call's metadata.
 Cursor and Grok tell only their hooks, so a second hook, before a call of one of Istaryo's tools, tells the server.
+A subagent acts as the session that started it: it may checkpoint that session's Task.
+In Cursor, Grok and OpenCode what you write waits for the main session's own next call, so a subagent does not keep it to itself.
 
 What to know per client:
 

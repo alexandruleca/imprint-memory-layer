@@ -98,6 +98,36 @@ class WhoseCallTests(Served):
                                 'conversation:ses_0one11111111'])
         self.assertEqual(sorted(client_session.served()), ['ses_0one11111111', 'ses_0two22222222'])
 
+    def test_an_opencode_subagent_acts_as_the_session_it_works_for(self):
+        from imprint import agent_activity
+        self.addCleanup(agent_activity.end_session)
+        agent_activity.start_session(str(self.data), 'default')
+        main, child = 'ses_0main1111111', 'ses_0child111111'
+        self.call('opencode', {OPENCODE: main}, during=lambda: tasks.claim(
+            self.task, actor=tasks_tool.actor('opencode', 'default'), workspace='default'))
+        (self.folder / f'{child}.root').write_text(main, encoding='utf-8')  # left by the plugin
+        self.call('opencode', {OPENCODE: child}, during=lambda: tasks.checkpoint(
+            self.task, 'half of it', actor=tasks_tool.actor('opencode', 'default'), workspace='default'))
+        self.assertEqual(tasks_tool.session(), f'conversation:{main}')
+        self.assertEqual(client_session.served(), [main])
+        self.assertEqual([row['board_session'] for row in agent_activity.connected_sessions()], [f'conversation:{main}'])
+
+    def test_a_message_for_a_subagent_is_told_to_the_session_it_works_for(self):
+        """Where the plugin could not say so before the subagent's first call."""
+        from imprint import agent_activity, agent_messages
+        self.addCleanup(agent_activity.end_session)
+        agent_activity.start_session(str(self.data), 'default')
+        main, child, other = 'ses_0main1111111', 'ses_0child111111', 'ses_0other111111'
+        for name in (main, other, child):
+            self.call('opencode', {OPENCODE: name})
+        agent_messages.send(tasks_tool.session(), 'Use the blue label')
+        self.assertNotIn('blue', self.call('opencode', {OPENCODE: other}))  # a conversation of its own
+        (self.folder / f'{child}.root').write_text(main, encoding='utf-8')
+        self.assertNotIn('blue', self.call('opencode', {OPENCODE: other}))
+        self.assertIn('Use the blue label', self.call('opencode', {OPENCODE: main}))
+        self.assertNotIn('blue', self.call('opencode', {OPENCODE: main}))
+        self.assertEqual(sorted(client_session.served()), [main, other])
+
     def test_codex_keeps_the_first_session_id_and_others_meta_is_not_taken_for_one(self):
         self.call('cursor', {'sessionId': ONE})
         self.assertTrue(tasks_tool.session().startswith('process:'))
@@ -161,6 +191,16 @@ class WhoseCallTests(Served):
         client_session.withdraw()
         self.assertEqual([p.name for p in self.folder.iterdir()], [f'client-42421.{TWO}'])
 
+    def test_a_server_that_ends_leaves_the_files_of_the_next_one(self):
+        server = self.folder / 'client-4242'
+        self.assertEqual(server.read_text(), str(os.getpid()))
+        server.write_text('1', encoding='utf-8')  # the client started the next server
+        told = self.hooked(ONE)
+        client_session.announce()  # this one's renewals go on until it ends
+        client_session.withdraw()
+        self.assertEqual(server.read_text(), '1')
+        self.assertTrue(told.exists())
+
     def test_a_new_server_does_not_read_what_an_earlier_one_was_told(self):
         client_session.forget()
         self.hooked(ONE)
@@ -215,6 +255,28 @@ class WhoTellsTests(Served):
         self.stamped(conversation)
         (self.folder / f'{conversation}.notice-by').write_text('PostToolUse')
         (self.folder / f'{conversation}.notice').unlink()
+
+    def test_cursors_notice_leaves_room_for_what_its_other_hooks_say(self):
+        """Cursor drops what they all say together beyond 10,000 characters."""
+        from imprint import agent_activity, agent_messages
+        self.addCleanup(agent_activity.end_session)
+        agent_activity.start_session(str(self.data), 'default')
+        self.stamped(ONE)
+        self.hooked(ONE)
+        self.call()
+        for word in ('first', 'second'):
+            agent_messages.send(tasks_tool.session(), f'The {word} one. ' + 'x' * 3900)
+        self.hooked(ONE)
+        self.stamped(ONE)
+        self.call()
+        self.assertIn('The first one', self.waiting(ONE))
+        self.assertLess(len(self.waiting(ONE)), 6001)
+        self.assertEqual(notices.take(notices.files(f'conversation:{ONE}'), 'PostToolUse')[:5], 'From ')
+        self.hooked(ONE)
+        self.stamped(ONE)
+        self.call()
+        self.assertIn('The second one', self.waiting(ONE))
+        self.assertNotIn('The first one', self.waiting(ONE))
 
     def test_a_hook_that_stops_running_leaves_the_telling_to_the_replies(self):
         task = self.holding(ONE)
@@ -315,7 +377,7 @@ class ServerHookTests(Served):
         self.holding(ONE)
         self.codex()
         self.hook()
-        with patch.object(tasks_tool, 'refresh_prompt_notices') as looked:
+        with patch.object(tasks_tool, '_prepare') as looked:
             before = notices.stamp(ONE)
             self.assertEqual(self.hook(), {})
             self.assertNotEqual(notices.stamp(ONE), before)
@@ -336,21 +398,37 @@ class ScriptTests(Served):
         if client == 'cursor':
             return {'conversation_id': conversation, 'generation_id': conversation, 'model': 'default',
                     'tool_use_id': 'call-1\nfc_0', 'mcp_server_name': server, 'tool_name': f'MCP:{tool}',
-                    'tool_input': {'sessionId': TWO}, 'session_id': conversation, 'hook_event_name': event}
+                    'tool_input': {'sessionId': TWO, 'transcript_path': self.transcript(TWO, 'no-agents-1')},
+                    'session_id': conversation, 'hook_event_name': event, 'workspace_roots': ['/home/me/shop'],
+                    'transcript_path': self.transcript(conversation)}
         if client == 'grok':
             return {'hookEventName': event, 'sessionId': conversation, 'cwd': '/home/me/shop',
-                    'workspaceRoot': '/home/me/shop', 'toolName': f'{server}__{tool}', 'toolUseId': 'call_0',
+                    'workspaceRoot': '/home/me/shop', 'transcriptPath': self.transcript(conversation), 'toolName': f'{server}__{tool}', 'toolUseId': 'call_0',
                     'toolInput': {'tool_input': {'conversation_id': TWO}}, 'session_id': conversation}
         return {'session_id': conversation, 'cwd': '/home/me/shop', 'hook_event_name': event,
                 'tool_name': f'mcp__{server}__{tool}', 'tool_input': {'conversation_id': TWO, 'sessionId': TWO}}
+
+    def transcript(self, conversation, main=None):
+        """Where Cursor and Grok keep a conversation's transcript."""
+        kept = '/home/me/.client/projects/home-me-shop/agent-transcripts'
+        return f'{kept}/{main}/subagents/{conversation}.jsonl' if main else f'{kept}/{conversation}/{conversation}.jsonl'
+
+    def subagents_hook(self, client, event, shell='bash', tool_input=None, **changed):
+        """The hook of a call that ONE's subagent TWO makes."""
+        payload = {**self.payload(client, event, conversation=TWO), **({'toolInput' if client == 'grok' else 'tool_input':
+                   tool_input} if tool_input else {}), 'transcriptPath' if client == 'grok' else 'transcript_path':
+                   self.transcript(TWO, ONE), **changed}
+        with patch.object(self, 'payload', return_value=payload):
+            return self.run_hook(client, event, shell)
 
     def run_hook(self, client, event, shell='bash', **payload):
         """The hook as ``client`` runs it, started by this process."""
         if not shutil.which(shell):
             self.skipTest(f'needs {shell}')
         command = f"IMPRINT_PROMPT_DATA='{self.data}' IMPRINT_NOTICE_EVENT={event} . '{SCRIPT}'"
+        named = {'CURSOR_VERSION': '2026.12.15'} if client == 'cursor' else {}
         done = subprocess.run([shell, '-c', command], text=True, capture_output=True, timeout=slack(30),
-                              input=json.dumps(self.payload(client, event, **payload), separators=(',', ':')))
+                              env={**os.environ, **named}, input=json.dumps(self.payload(client, event, **payload), separators=(',', ':')))
         self.assertEqual((done.returncode, done.stderr), (0, ''))
         return done.stdout
 
@@ -423,6 +501,33 @@ class ScriptTests(Served):
         self.run_hook('grok', 'PreToolUse', server='slack')
         self.run_hook('claude', 'PreToolUse')
         self.assertEqual({p.name for p in self.folder.iterdir()}, {'client-4242', f'client-{os.getpid()}'})
+
+    def test_a_subagents_call_is_made_for_its_main_conversation(self):
+        server = self.folder / f'client-{os.getpid()}'
+        server.touch()
+        for shell in ('sh', 'bash'):
+            for client in ('cursor', 'grok'):
+                for size in (10, 200_000):
+                    with self.subTest(shell=shell, client=client, size=size):
+                        arguments = {'text': 'x' * size, 'transcript_path': '/tmp/agent-transcripts/no/subagents/no.jsonl'}
+                        self.ready()
+                        self.subagents_hook(client, 'PreToolUse', shell, arguments)
+                        self.assertEqual([p.name for p in self.folder.glob(f'{server.name}.*')], [f'{server.name}.{ONE}'])
+                        before = notices.stamp(ONE)
+                        self.assertEqual(self.subagents_hook(client, 'PostToolUse', shell, arguments), '')
+                        self.assertNotEqual(notices.stamp(ONE), before)
+                        self.assertIsNone(notices.stamp(TWO))
+                        self.assertIn('new', self.run_hook(client, 'PostToolUse', shell))  # the main one's own call
+
+    def test_the_first_call_of_a_cursor_subagent_names_nobody(self):
+        """Its transcript is not there yet, so the last one named is taken for it."""
+        told = self.folder / f'client-{os.getpid()}'
+        told.touch()
+        self.subagents_hook('cursor', 'PreToolUse', transcript_path=None)
+        self.assertEqual(list(self.folder.glob(f'{told.name}.*')), [])
+        self.stamped(TWO)  # one that has called before and still has none is no subagent
+        self.subagents_hook('cursor', 'PreToolUse', transcript_path=None)
+        self.assertTrue(told.with_name(f'{told.name}.{TWO}').exists())
 
     def test_a_call_and_the_hooks_around_it_agree_on_the_session(self):
         task = self.holding(ONE)
