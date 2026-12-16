@@ -175,7 +175,7 @@ class ProviderTests(ProviderTestCase):
         folder = self.data / 'upload'
         folder.mkdir()
         (folder / 'data.bin').write_bytes(big)
-        state = artifacts.create(title='Data', description=DESCRIPTION, actor=AGENT, roots=[str(folder)],
+        state = artifacts.create(title='Data', description=DESCRIPTION, actor=AGENT, roots=[os.path.realpath(folder)],
                                  files={'index.html': '<!DOCTYPE html>'}, paths={'data.bin': str(folder / 'data.bin')})
         created = links.create(state['id'], None, host=HOST)
         served = {}

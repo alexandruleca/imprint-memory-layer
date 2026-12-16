@@ -489,7 +489,7 @@ class ArtifactsSyncTests(unittest.TestCase):
     def test_files_travel_in_acknowledged_pieces_and_an_interrupted_transfer_resumes_from_its_offset(self):
         body = bytes(range(256)) * 2 + b'tail'  # 516 bytes: 9 pieces of 64
         (self.data / 'a.bin').write_bytes(body)
-        state = artifacts.create(title='Binary', description=DESCRIPTION, actor=AGENT, roots=[str(self.data)],
+        state = artifacts.create(title='Binary', description=DESCRIPTION, actor=AGENT, roots=[os.path.realpath(self.data)],
                                  files={'index.html': '<!DOCTYPE html><img src="a.bin">'},
                                  paths={'a.bin': str(self.data / 'a.bin')})
         sha = F.digest(body)
@@ -545,7 +545,7 @@ class ArtifactsSyncTests(unittest.TestCase):
         """An Artifact with a binary file of ``body``, its events on B, and
         the pieces A sends of that file, 64 bytes each."""
         (self.data / 'a.bin').write_bytes(body)
-        state = artifacts.create(title='Binary', description=DESCRIPTION, actor=AGENT, roots=[str(self.data)],
+        state = artifacts.create(title='Binary', description=DESCRIPTION, actor=AGENT, roots=[os.path.realpath(self.data)],
                                  files={'index.html': '<!DOCTYPE html><img src="a.bin">'},
                                  paths={'a.bin': str(self.data / 'a.bin')})
         artifact_sync.import_records([dict(e, type='event') for e in self.events()], 'peer')
