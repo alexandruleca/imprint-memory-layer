@@ -177,6 +177,13 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 	if !strings.HasSuffix(script, `--home '/home/test' "$@"`+"\n") {
 		t.Fatalf("launcher fixes an action: %s", script)
 	}
+	// A registered OpenCode data directory (custom XDG) reaches the idle learner.
+	withData := wslLauncher(wslProfile{Distribution: "Ubuntu", Home: "/home/test",
+		OpenCodeData: "/home/test/xdg/opencode"}, bp, "imprint-wsl")
+	if !strings.Contains(withData, "--opencode-data '/home/test/xdg/opencode'") ||
+		!strings.HasSuffix(withData, `--home '/home/test' --opencode-data '/home/test/xdg/opencode' "$@"`+"\n") {
+		t.Fatalf("opencode data: %s", withData)
+	}
 	command := wslLauncher(p, bp, "imprint", "cli")
 	if !strings.HasSuffix(command, `--home '/home/test' cli "$@"`+"\n") || !strings.HasPrefix(command, "#!/bin/sh\n"+wslBridgeMarker+" (imprint).\n") {
 		t.Fatalf("imprint command: %s", command)
