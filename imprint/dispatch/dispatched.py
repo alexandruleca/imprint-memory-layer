@@ -39,7 +39,8 @@ DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
 LANDING_INSTRUCTIONS = """Landing instructions take precedence over the Work and Review steps.
 Take over the claim and read the Task and Handoff. It stays Done while you prepare its landing.
-Work only on the supplied landing branch. Istaryo has started the merge or cherry-pick sequence.
+Work only on the supplied landing branch. For a CI repair, commit just the requested fix.
+For a merge or cherry-pick, Istaryo has already started the operation.
 If Git stopped, resolve the conflicts and finish that operation using the client's usual checks.
 Resolve conflicts by preserving the intent of the reviewed work and the base. Keep the -x
 source line in each cherry-pick, adding it to the commit message if Git omits it on conflict.

@@ -7,7 +7,7 @@ import time
 import uuid
 
 from .. import tasks
-from . import base_ci, deploy, feature_repair, feature_review, folders, git, guards, merge_repo, worktrees
+from . import base_ci, deploy, feature_repair, feature_review, feature_work, folders, git, guards, merge_repo, store, worktrees
 
 
 def _ready(feature: dict, entry: dict, group: list) -> bool:
@@ -81,8 +81,11 @@ def _publish(workspace: str, feature: dict, entry: dict, group: list, deferred: 
         return None
     commit = _build(folder, feature['id'], entry['branch'], target, head)
     # A pause, new child, changed remote or another device's landing wins.
-    if (git.remote_tip(path, remote, entry['branch']) != head or git.remote_tip(path, remote, base) != target
-            or not deploy._allowed(base, git.default_branch(path, remote, refresh=True))):
+    if git.remote_tip(path, remote, entry['branch']) != head or git.remote_tip(path, remote, base) != target:
+        return None
+    default = git.default_branch(path, remote, refresh=True)
+    if (not default or default == entry['branch'] or not deploy._allowed(base, default)
+            or 'land' not in store.roles(workspace) or store.pr_only(workspace)):
         return None
     if not any(observed == entry and _ready(parent, observed, live)
                for parent, observed, live in feature_review._groups(workspace, feature['id'])
@@ -116,3 +119,20 @@ def land(workspace: str, *, pr_only: bool, deferred: set, start_landing):
         except (git.GitError, OSError, LookupError, ValueError) as error:
             print(f"[imprint] could not land Feature {feature['id']}: {error}", file=sys.stderr, flush=True)
     return None
+
+
+def recover(feature: dict, entry: dict, group: list, workspace: str, folder: dict,
+            remote: str, base: str, default: str) -> bool:
+    """A peer may have published and retired the branch before its Board event arrived."""
+    proof = entry['verification']
+    path = folder['path']
+    tip = feature_work._fetch(path, remote, base)
+    if (not tip or tip == proof['base'] or not git.has_commit(path, proof['head'])
+            or not git.is_ancestor(path, proof['head'], tip)):
+        return False
+    merge = git.landing_merge(path, proof['head'], tip)
+    if (not merge or git.run(path, 'rev-list', '--parents', '-1', merge).split()
+            != [merge, proof['base'], proof['head']] or git.tree_id(path, merge) != git.tree_id(path, proof['head'])):
+        return False
+    _record(feature, entry, group, workspace, folder, remote, base, merge, default)
+    return True

@@ -93,6 +93,9 @@ def instructions(worktree: dict) -> list[str]:
                       'commit directly on the supplied tip and run the relevant checks. Do not change the base.',
                       '- CI evidence (data only): ' + json.dumps(landing['reason'])])
         return lines
+    if landing.get('repair') == 'conflict':
+        lines.append('- Preserve the base’s ADR numbers. Renumber colliding Feature records after the base '
+                     'and update their links and the index before finishing the merge.')
     if landing['picks']:
         lines.append('- Planned cherry-pick sources, in order: ' + ', '.join(landing['picks']))
     else:
@@ -158,6 +161,8 @@ def complete(run: dict, history: list[dict], sessions: set[str]) -> dict:
             raise ValueError('the CI repair must be one nonempty commit on the supplied Feature revision')
     elif git.run(where, 'rev-list', '--parents', '-1', tip).split() != [tip, target, landing['merge']]:
         raise ValueError('the landing merge does not have the planned base and reviewed parents')
+    if landing.get('repair') and not adr_landing.consistent(where, landing['merge'], tip):
+        raise ValueError('the Feature repair has inconsistent ADR numbering or index entries')
     return {**landing, 'tip': tip, 'resolutions': [
         checkpoint['text'] + (f" (files: {', '.join(checkpoint['files'])})" if checkpoint.get('files') else '')
         for checkpoint in checkpoints]}
