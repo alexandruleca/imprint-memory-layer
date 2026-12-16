@@ -87,7 +87,7 @@ The point carries `vector_provisional=true` and the original `vector_identity`.
 [Sync](sync.md#embedding-profile-compatibility) forwards that identity as `embedding_identity`, so a device using the original runtime can keep the vector as its own.
 
 With `sync.reembed_received=true` (the default), [upkeep](queue.md) replaces provisional vectors one embedding call at a time, 8 on a GPU and 1 on the CPU, and removes both markers.
-Search and store do not wait for it, and a queued job waits only for the call in hand ([ADR 0468](adr/0468-re-embedding-received-vectors-stays-on-and-gives-way-after-each-embedding-call.md)).
+Search and store do not wait for it, and a queued job waits only for the call in hand ([ADR 0471](adr/0471-re-embedding-received-vectors-stays-on-and-gives-way-after-each-embedding-call.md)).
 Before replacing a provisional vector from the other shipped runtime, upkeep saves it as little-endian float16 encoded in base64 in `received_vector` and records its original identity in `received_identity` ([ADR 0439](adr/0439-a-device-keeps-the-other-runtimes-vector-and-forwards-it-to-peers-of-that-runtime.md)).
 Search uses the new local vector.
 Full and delta sync send the saved copy only to a peer that advertises the same embedding identity as that copy.

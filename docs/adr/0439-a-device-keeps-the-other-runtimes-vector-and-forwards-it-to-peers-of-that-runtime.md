@@ -7,7 +7,7 @@ description: After upkeep re-embeds a synced memory, a peer with the original em
 - Date: 2026-12-15
 - Scope: Full and delta sync between the shipped MLX Safetensors and llama.cpp Q8_0 GGUF runtimes with matching encoding settings
 - Amends: [ADR 0437](0437-synced-memories-of-the-other-embedding-runtime-keep-their-vector-until-upkeep-re-embeds-them.md) — which vector a device keeps and forwards after upkeep re-embeds a memory
-- Amended by: [ADR 0468](0468-re-embedding-received-vectors-stays-on-and-gives-way-after-each-embedding-call.md) — the saved copy stays whatever a comparison of the runtimes shows
+- Amended by: [ADR 0471](0471-re-embedding-received-vectors-stays-on-and-gives-way-after-each-embedding-call.md) — the saved copy stays whatever a comparison of the runtimes shows
 
 ## Context
 

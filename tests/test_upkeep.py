@@ -202,7 +202,7 @@ class ProvisionalVectorTests(Store):
         self.assertNotIn('received_identity', local)
 
     def test_search_and_store_finish_while_a_batch_is_still_embedding(self):
-        # A batch can take most of a minute on a busy PC (ADR 0468).
+        # A batch can take most of a minute on a busy PC (ADR 0471).
         self.receive()
         embedding, go_on, answers = threading.Event(), threading.Event(), {}
 

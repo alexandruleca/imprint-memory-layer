@@ -22,7 +22,7 @@ Steps, each finite, resumable and safe to repeat:
   Once per workspace.
 - ``provisional-vectors`` (ADR 0437): while ``sync.reembed_received`` is on,
   replace vectors from the other shipped runtime, one embedding call's worth
-  at a time, so a queued job waits for that call at most (ADR 0468).
+  at a time, so a queued job waits for that call at most (ADR 0471).
   Imports mark the workspace locally so polling never opens Qdrant.
 - ``data-files`` (ADR 0195): data files this device indexed, still held as
   record chunks although ingest now keeps them whole, are indexed again from
@@ -841,7 +841,7 @@ def _provisional_run(workspace: str, entry: dict, run: Pass) -> bool:
             coll, scroll_filter=pending, limit=32, offset=offset, with_vectors=True,
             with_payload=['content', *vs.PROVISIONAL_FIELDS])
         # A queued job waits for the piece in hand, and 32 memories took over
-        # four minutes on a busy PC without a GPU (ADR 0468).
+        # four minutes on a busy PC without a GPU (ADR 0471).
         size = embeddings.default_batch_size() if points else 1
         for start in range(0, len(points), size):
             if start and run.halt():

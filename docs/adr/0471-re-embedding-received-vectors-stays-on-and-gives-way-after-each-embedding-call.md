@@ -1,5 +1,5 @@
 ---
-title: ADR 0468 — Re-embedding received vectors stays on and gives way after each embedding call
+title: ADR 0471 — Re-embedding received vectors stays on and gives way after each embedding call
 description: Upkeep keeps replacing the other runtime's vectors whatever a comparison would show, and no search, store or queued job waits for a batch of them.
 ---
 
