@@ -8,7 +8,9 @@ description: A Note keeps the person's exact words in a store of its own, and se
 - Amends:
   - [ADR 0130](0130-reorganization-is-proposed-by-a-background-job-and-reviewed.md) — Organize also looks at the person's Notes in the project `notes`, and each Note is looked at soon after it is saved
   - [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) — reading Notes needs the dashboard's secret too, not only changing them
-- Amended by: [ADR 0443](0443-echo-may-take-a-new-note-by-voice-and-nothing-more.md) — Chat and Echo can add a Note without the dashboard's secret
+- Amended by:
+  - [ADR 0443](0443-echo-may-take-a-new-note-by-voice-and-nothing-more.md) — Chat and Echo can add a Note without the dashboard's secret
+  - [ADR 0479](0479-a-note-echo-took-says-so-on-the-page-and-beside-its-searchable-text.md) — the copy of a Note Echo took says so, and is not the person's own
 - Related: [ADR 0036](0036-move-memories-between-projects.md) (placement rules), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md) (redaction), [ADR 0131](0131-meetings-are-recorded-by-channel-and-transcribed-locally.md) (recordings, the nearest pattern), [ADR 0133](0133-strong-placements-apply-by-themselves.md) (strong evidence), [ADR 0372](0372-each-memory-carries-the-write-path-that-stored-it.md) (origins), [ADR 0399](0399-stored-notes-are-journaled-outside-qdrant.md) (the note journal, which is something else), [Notes](../notes.md)
 
 ## Context

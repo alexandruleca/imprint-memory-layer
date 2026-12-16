@@ -42,6 +42,8 @@ export type DraftView = Words & {
   project: string;
   /** The title is the local model's and the person has not typed over it. */
   titledByModel: boolean;
+  /** Echo took the Note: the person did not write it here. */
+  byEcho: boolean;
   trashed: boolean;
   /** A new Note without a word yet. */
   blank: boolean;
@@ -131,6 +133,7 @@ export class NoteDraft {
       key, id, note, title, body, saving, error, clash, busy, stopping, tidied, gone, unsaved, blank,
       heading: headingOf(title, body), project: note?.project ?? (this.picked || NOTES_PROJECT), trashed: !!note?.trashed_at,
       titledByModel: note?.titled_by === "model" && !!title && title === this.saved.title,
+      byEcho: note?.made_by === "echo",
     };
   }
 

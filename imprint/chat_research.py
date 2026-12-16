@@ -158,8 +158,11 @@ _NOISE = re.compile(r'^(?:Workspace: .*verify live sources before edits\.|More r
 _PROVENANCE = re.compile(r' \| (?:sha256|recorded on|original path \(reference\)|path status|local path \(verify\)):?[^|\n]*')
 
 
+# How the chat loop begins when it refuses a second write of a kind a reply makes one of (``chat.Tool.single``).
+ONE_PER_REPLY = '[one per reply]'
+
 # How the write tools say that nothing was written, each in its own words.
-_FAILED = re.compile(r'^(?:\[tool error\]|\[research stopped\]|error:|failed[ :]|not found or already ended|'
+_FAILED = re.compile(r'^(?:\[tool error\]|\[one per reply\]|\[research stopped\]|error:|failed[ :]|not found or already ended|'
                      r'voice mode is read-only)', re.I)
 
 
@@ -190,7 +193,9 @@ def notes(messages: list[dict], per_note: int = 700, *, writes: Collection[str] 
             asked = call.get('arguments')
             asked = asked if isinstance(asked, str) else json.dumps(asked or {}, sort_keys=True, ensure_ascii=False)
             if failed(content):
-                undone[name + asked] = _not_done(content, name, asked, per_note)
+                # However many more were asked for, the answer needs to hear it once.
+                key = name if content.startswith(ONE_PER_REPLY) else name + asked
+                undone[key] = _not_done(content, name, asked, per_note)
                 continue
             undone.pop(name + asked, None)
         for note in _notes_of(content, name, call.get('arguments'), per_note):
@@ -203,7 +208,7 @@ def notes(messages: list[dict], per_note: int = 700, *, writes: Collection[str] 
 
 
 def _not_done(text: str, tool: str, asked: str, per_note: int) -> Note:
-    said = f"Not done. {text.removeprefix('[tool error]').strip()[:per_note]} (asked for: {asked[:200]})"
+    said = f"Not done. {text.removeprefix('[tool error]').removeprefix(ONE_PER_REPLY).strip()[:per_note]} (asked for: {asked[:200]})"
     return Note(f'{tool} failed', said, hashlib.sha256(said.encode()).hexdigest()[:16])
 
 

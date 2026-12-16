@@ -17,6 +17,7 @@ import { NOTES_PROJECT, type DraftView, type NoteDraft } from "@/lib/note-draft"
 import { useCached } from "@/lib/use-cached";
 import { useProjectNames } from "@/lib/use-projects";
 import { cn } from "@/lib/utils";
+import { EchoMark } from "./echo-mark";
 import { VersionColumn, VersionStepper, VersionText } from "./versions";
 import { FADE, NOTE_TEXT, TOUCH, TOUCH_ICON, TOUCH_ITEM, TOUCH_SELECT, attempt, dayAndTime, focusNote, focusOn, timeLeft, useDraft } from "./shared";
 
@@ -303,6 +304,7 @@ export function NoteEditor({ draft, model, firstUse, now, backToTrash, onBack, o
               <>
                 {note.unsaved && <Notice>Your last words here are not saved. Restore the note and they are.</Notice>}
                 <h2 className="text-2xl font-semibold tracking-tight text-balance break-words">{note.heading || "New note"}</h2>
+                {note.byEcho && <p className="mt-2 text-xs text-muted-foreground"><EchoMark /></p>}
                 <p className="mt-5 text-base/7 break-words whitespace-pre-wrap text-muted-foreground">{note.body}</p>
               </>
             ) : (
@@ -312,8 +314,11 @@ export function NoteEditor({ draft, model, firstUse, now, backToTrash, onBack, o
                   onChange={(e) => draft.write({ title: e.target.value.replace(/\n/g, " ") })}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); focusOn(NOTE_TEXT); } }}
                   className="field-sizing-content block w-full shrink-0 resize-none bg-transparent text-2xl font-semibold tracking-tight text-balance outline-none placeholder:font-medium placeholder:text-muted-foreground/70" />
-                {note.titledByModel && (
-                  <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground"><Sparkles className="size-3.5 shrink-0" aria-hidden /> <span>Title by Istaryo. Type your own and it stays.</span></p>
+                {(note.byEcho || note.titledByModel) && (
+                  <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                    {note.byEcho && <EchoMark />}
+                    {note.titledByModel && <span className="flex items-center gap-1.5"><Sparkles className="size-3.5 shrink-0" aria-hidden /> <span>Title by Istaryo. Type your own and it stays.</span></span>}
+                  </p>
                 )}
                 {note.clash && (
                   <Notice>

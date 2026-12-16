@@ -169,6 +169,7 @@ Your own notes: [Notes](notes.md) says what they are, who can read them and how 
 - **The list**, newest first under Today, Yesterday and earlier dates, has **New note**, a search in the words of your notes, a project filter and the **Trash**.
   The arrow keys move through it.
   On a phone the list and the note are two steps, with a button back.
+  A note you asked Echo or Chat to take is marked **Echo** here and **Taken by Echo** when it is open.
 - **The note** is a title and its text, saved as you type.
   Leave the title empty and the local model writes one, marked **Title by Istaryo** until you type over it.
   Above it are the project it is filed under, which you can change, and **Undo** when Istaryo moved it there or **Move to …?** when it suggests one.
@@ -443,6 +444,7 @@ Records a call or meeting: your microphone and, if you choose, what this compute
 
 [`schedule.py`](../imprint/schedule.py) runs the scheduler thread in the dashboard API and records each occurrence once across restarts.
 The `personal` tools are available to Chat and Echo and, with `take_note` for a new [Note](notes.md), supply the only writes that read-only voice can make.
+`take_note` saves one Note per reply ([ADR 0480](adr/0480-a-reply-saves-one-note.md)).
 The current local time follows the question in each chat request, keeping the instructions as a reusable prefix that the local model can restore from its in-memory checkpoint.
 
 Reminders, timers, scheduled jobs and questions for Istaryo ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)).

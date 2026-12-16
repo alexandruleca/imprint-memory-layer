@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import AliasChoices, Field
 
-from . import config, imprint_graph as kg, retrieval, vectorstore as vs
+from . import config, imprint_graph as kg, origin as write_origin, retrieval, vectorstore as vs
 from .embeddings import ModelNotDownloaded
 from .mcp_output import fact_line, missing_label, missing_note, recorded_date
 
@@ -252,6 +252,8 @@ def search_response(query: str, *, workspace: str, detail: str = "compact", max_
         if str(r["source"] or "").startswith("artifact/"):
             from .artifacts.search import hit_label
             meta.append(hit_label(r["source"], workspace))
+        if maker := write_origin.taken_by(r):
+            meta.append('taken by ' + maker['taken_by'])
         if day := recorded_date(r):
             meta.append('recorded ' + day)
         origin = r.get('recorded_device') or {}
@@ -895,6 +897,8 @@ def file_chunks(
     lines = [f"[{source}] — chunks {first_idx}-{last_idx} ({len(chunks)} total)"]
     origin = chunks[0].get('recorded_device') or {}
     lines.append('Recorded on: ' + (origin.get('name') or 'unknown origin'))
+    if maker := write_origin.taken_by(chunks[0]):
+        lines.append('Taken by: ' + maker['taken_by'])
     path_info = chunks[0].get('path_context') or {}
     if path_info.get('original_source_path'):
         lines.append('Original path (reference): ' + str(path_info['original_source_path'])[:1024])

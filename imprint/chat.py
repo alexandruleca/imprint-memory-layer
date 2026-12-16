@@ -23,7 +23,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Generator, NamedTuple
+from typing import Any, Callable, Collection, Generator, NamedTuple
 
 from . import config
 from . import config_schema
@@ -112,6 +112,9 @@ class Tool(NamedTuple):
     # A write nobody wants twice: the same call again in one reply is the
     # model repeating itself, and is not run (ADR 0443).
     once: bool = False
+    # A write a reply makes at most one of, whatever the arguments: once it
+    # worked, the next one waits for the user to ask again.
+    single: bool = False
     # A write that copies the user's message, word for word: not run when the
     # message was condensed for the model, which then never saw its words.
     verbatim: bool = False
@@ -163,15 +166,16 @@ def _call_key(call: dict) -> str:
     return call["name"] + json.dumps(call["args"], sort_keys=True, ensure_ascii=False, default=str)
 
 
-def _repeated(call: dict, ran: dict[str, int], extra: dict[str, Tool] | None = None) -> str:
+def _repeated(call: dict, ran: dict[str, int], extra: dict[str, Tool] | None = None, worked: Collection[str] = ()) -> str:
     """A note instead of running a read call, or a write marked ``once``, this
-    reply already ran with the same arguments; empty for a new call, another
-    write or a question."""
+    reply already ran with the same arguments, or a write marked ``single``
+    of which one already ``worked``; empty for a new call, another write or a
+    question."""
     tool = (extra or {}).get(call["name"]) or TOOLS.get(call["name"])
     if tool is None or call["name"] == ASK_USER:
         return ""
-    once = getattr(tool, "once", False)
-    if (tool.writes or getattr(tool, "personal", False)) and not once:
+    once, single = getattr(tool, "once", False), getattr(tool, "single", False)
+    if (tool.writes or getattr(tool, "personal", False)) and not (once or single):
         return ""
     key = _call_key(call)
     if key in ran and once:
@@ -180,6 +184,9 @@ def _repeated(call: dict, ran: dict[str, int], extra: dict[str, Tool] | None = N
     if key in ran:
         return (f"[repeated call] {call['name']} already ran with these arguments in this reply (call {ran[key]}); "
                 "its result is above. Change the query or filters, read a result with get_memory, or answer from what you have.")
+    if single and call["name"] in worked:
+        return (f"{chat_research.ONE_PER_REPLY} Not saved: {call['name']} saves one per reply, and this reply's is saved above. "
+                "Tell the user which one is saved, that nothing else is, and to ask again for the next.")
     ran[key] = len(ran) + 1
     return ""
 
@@ -450,13 +457,13 @@ TOOLS |= {
 TOOLS["take_note"] = Tool(
     person_notes.tool_take_note,
     "Write a new note on the user's Notes page. Only when the user asks to take a note, note something down or "
-    "write something down for them. For more than about 2,000 characters, do not call it: ask them to paste the text "
-    "on the Notes page.",
+    "write something down for them. One note a reply: they ask again for the next. For more than about 2,000 characters, "
+    "do not call it: ask them to paste the text on the Notes page.",
     {"text": _param("string", "Everything the user said to write, copied word for word in the language they used, with "
                               "punctuation: a Romanian note stays Romanian. Leave out the request itself; add nothing"),
      "title": _param("string", "What it is about, in the same language as the text, at most eight words; the user's own title "
                                "if they gave one")},
-    required=("text", "title"), writes=True, personal=True, once=True, verbatim=True,
+    required=("text", "title"), writes=True, personal=True, once=True, single=True, verbatim=True,
 )
 
 
@@ -598,7 +605,7 @@ TOOL_STRATEGY = """
 8. **Chain tools** across turns when needed. Example: search finds a pattern → file_summary gets context → file_chunks reads the actual code.
 9. If the user asks you to remember something ("remember that ..."), use store or kg_add, not a reminder or a note. If they say something is no longer true, use kg_invalidate.
 9a. **Reminders, timers and scheduled jobs:** use set_reminder, set_timer, schedule_job or schedule_prompt with times from the current time below, then confirm the time the result states.
-9b. **Notes:** when the user asks to take a note or write something down, use take_note with their words, then say the title the result states. A note is the user's own document; store is for what you and other agents should know. You cannot change or delete a note: that is done on the Notes page.
+9b. **Notes:** when the user asks to take a note or write something down, use take_note with their words, then say the title the result states. One note a reply: if they asked for more, say which one is saved and to ask again for the next. A note is the user's own document; store is for what you and other agents should know. You cannot change or delete a note: that is done on the Notes page.
 10. If no tool is needed, answer directly."""
 
 # The reserved answer after research (ADR 0127). Its request holds the
@@ -1483,6 +1490,7 @@ def stream_reply(
     finish_reason = None
     completed_rounds = 0
     ran: dict[str, int] = {}  # Read and ``once`` calls this reply already ran, by name and arguments.
+    worked: set[str] = set()  # The writes that worked in this reply, by name.
     failures: set[str] = set()  # What its failed writes were told.
 
     # Tool rounds and answer generation have separate budgets. In particular,
@@ -1622,7 +1630,7 @@ def stream_reply(
                 result = yield from ask_user(call["args"])
                 if cancelled():
                     return
-            elif budget.remaining() and (earlier := _repeated(call, ran, extra_tools())):
+            elif budget.remaining() and (earlier := _repeated(call, ran, extra_tools(), worked)):
                 result = earlier
             elif budget.remaining() and entry and entry.verbatim and question["content"] in analysis.sources.values():
                 result = ("[tool error] Nothing was saved: the user's message was too long to reach you whole, so you "
@@ -1630,6 +1638,8 @@ def stream_reply(
             elif budget.remaining():
                 result = _run_tool(call["name"], call["args"], workspace, read_only, extra_tools())
                 _once_again(call, ran, result)
+                if entry and entry.writes and not chat_research.failed(result):
+                    worked.add(call["name"])
             else:
                 # Complete the provider protocol for pending calls without
                 # starting more work or mutations after a deadline.

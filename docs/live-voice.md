@@ -30,6 +30,7 @@ rejects any other write call, and directs writes to the dashboard. Voice may wri
   `cancel_reminder`) write only this device's `data/schedule.sqlite3`
   ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)).
 - **A new Note.** "Echo, take a note" (`take_note`) adds a [Note](notes.md) with what you said, and Echo says its title back.
+  It saves one Note per reply, and the Note says that Echo took it ([notes](notes.md#asking-echo)).
   Voice cannot change or delete a Note, its own included
   ([ADR 0443](adr/0443-echo-may-take-a-new-note-by-voice-and-nothing-more.md)).
 

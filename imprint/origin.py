@@ -13,8 +13,10 @@ ORIGINS = frozenset({
     'agent-store', 'agent-ingest', 'learned', 'indexed', 'captured',
     'export', 'model-summary', 'recording', 'sync-legacy',
     'artifact',  # an Artifact's latest Version (ADR 0406)
-    'note',  # the searchable copy of a Note the person wrote
+    'note',  # the searchable copy of a Note; who took it is stored beside it (``taken_by``)
 })
+
+ECHO = 'Echo'
 
 # Trust bands shown next to origin (T4 highest). Derived only.
 TRUST = {
@@ -65,13 +67,25 @@ def for_write(record: dict, *, imported: bool = False) -> str:
     return 'agent-store'
 
 
+def taken_by(record: dict) -> dict:
+    """``{'taken_by': 'Echo'}`` for the copy of a Note that Echo took, else
+    nothing. The maker is what the Note's store recorded, kept beside each
+    chunk: never read from the text, where anyone can write it. Rows that show
+    only some of a memory's fields carry this one, and it is read back here."""
+    if not str(record.get('source') or '').startswith('note/'):
+        return {}
+    echo = record.get('taken_by') == ECHO or (record.get('doc_metadata') or {}).get('made_by') == 'echo'
+    return {'taken_by': ECHO} if echo else {}
+
+
 def trust(result: dict) -> str:
     """Trust band for a stored memory at read time (never persisted)."""
     if result.get('approved_at') or result.get('person_authored'):
         return 'T4'
     origin = result.get('origin') or for_write(result)
     if origin == 'note':
-        return 'T4'
+        # What Echo took is what it heard, or what a model chose to write.
+        return 'T1' if taken_by(result) else 'T4'
     source_type = str(result.get('source_type') or '')
     if origin == 'indexed' and result.get('source_hash'):
         return 'T3'
@@ -90,8 +104,9 @@ def trust(result: dict) -> str:
 
 
 def label(result: dict) -> str:
-    """Compact header field: ``origin:<value>`` (trust stays out of the budget)."""
+    """Compact header field: ``origin:<value>`` (trust stays out of the budget),
+    and that Echo took a Note."""
     origin = result.get('origin')
     if not isinstance(origin, str) or origin not in ORIGINS:
         origin = for_write(result)
-    return f'origin:{origin}'
+    return f'origin:{origin}' + (f' (taken by {ECHO})' if taken_by(result) else '')

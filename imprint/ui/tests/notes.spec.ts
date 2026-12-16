@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { NOTES, NotesApi, openNotes, stored } from './notes-fixtures';
+import { NOTES, NOW, NotesApi, openNotes, stored } from './notes-fixtures';
 
 test.use({ locale: 'en-GB', timezoneId: 'Europe/Bucharest' });
 
@@ -9,6 +9,10 @@ const text = (page: Page) => page.getByRole('textbox', { name: 'Note', exact: tr
 const title = (page: Page) => page.getByRole('textbox', { name: 'Title' });
 const saved = (page: Page) => page.getByTestId('note-saved');
 const bar = (page: Page) => page.getByRole('group', { name: 'This note' });
+/** The open note's own line about who took it. */
+const taken = (page: Page) => page.locator('main p').getByText('Taken by Echo', { exact: true }).filter({ visible: true });
+const withEcho = () => [...NOTES(), stored({ id: 'cement', title: 'Cement and the mixer', titled_by: 'model', made_by: 'echo', project: 'woodshop',
+  body: 'Buy two bags of cement and ask Dan for the mixer on Saturday.', edited_at: NOW.getTime() / 1000 - 600 })];
 const noteId = expect.stringMatching(/^[0-9a-f]{32}$/);
 /** Nothing is waiting to be saved any more. */
 const settle = async (page: Page) => { await page.clock.runFor(1000); await expect(saved(page)).toBeVisible(); };
@@ -542,6 +546,46 @@ test.describe('projects', () => {
     expect(api.get('weak')).toMatchObject({ project: 'notes', move: null });
   });
 
+  test('a note Echo took says so in the list, when open and in the Trash, whatever is changed in it', async ({ page }) => {
+    const api = new NotesApi(withEcho());
+    await openNotes(page, api);
+    await expect(row(page, /Cement and the mixer.*Taken by Echo$/)).toBeVisible();
+    await expect(row(page, /Taken by Echo/)).toHaveCount(1);
+    await row(page, /Cement/).click();
+    await expect(title(page)).toHaveValue('Cement and the mixer');
+    await expect(taken(page)).toBeVisible();
+    await expect(page.getByText('Title by Istaryo. Type your own and it stays.')).toBeVisible();
+
+    await title(page).fill('Cement');
+    await text(page).fill('Two bags, and a bucket.');
+    await settle(page);
+    await expect(page.getByText('Title by Istaryo.')).toHaveCount(0);
+    await expect(taken(page)).toBeVisible();
+    await expect(row(page, /^Cement.*Taken by Echo$/)).toHaveAttribute('aria-current', 'true');
+
+    await page.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: 'Move to Trash' }).click();
+    await page.getByRole('button', { name: /^Trash 2/ }).click();
+    const trash = page.getByRole('navigation', { name: 'Trash', exact: true });
+    await expect(trash.getByRole('button', { name: /^Cement.*left Taken by Echo$/ })).toBeVisible();
+    await expect(trash.getByRole('button', { name: /Taken by Echo/ })).toHaveCount(1);
+    await trash.getByRole('button', { name: /^Cement/ }).click();
+    await expect(taken(page)).toBeVisible();
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    await expect(taken(page)).toBeVisible();
+  });
+
+  test('a note of the person has no such mark, titled by the model or saying it in its text', async ({ page }) => {
+    const api = new NotesApi([...NOTES(), stored({ id: 'says', title: 'About Echo', body: 'This note was taken by Echo, I think.' })]);
+    await openNotes(page, api);
+    for (const name of [/Van service/, /About Echo/, /Tour of the workshop/]) {
+      await row(page, name).click();
+      await expect(row(page, name)).toHaveAttribute('aria-current', 'true');
+      await expect(taken(page)).toHaveCount(0);
+    }
+    await expect(row(page, /Taken by Echo/)).toHaveCount(0);
+  });
+
   test('the person picks a project, for a saved note and for a new one', async ({ page }) => {
     const api = new NotesApi();
     await openNotes(page, api);
@@ -916,6 +960,17 @@ test.describe('the page', () => {
       await text(page).fill('From the phone');
       await settle(page);
       expect(api.notes.at(-1)?.body).toBe('From the phone');
+    });
+
+    test('the mark of a note Echo took fits beside a long project name', async ({ page }) => {
+      const api = new NotesApi(withEcho());
+      Object.assign(api.get('cement'), { project: 'the-workshop-renovation-and-everything-around-it-2026', move: { state: 'moved', project: 'woodshop', because: 'the mixer' } });
+      await openNotes(page, api);
+      const mark = row(page, /Cement/).getByText('Echo');
+      await expect(mark).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await row(page, /Cement/).tap();
+      await expect(taken(page)).toBeInViewport({ ratio: 1 });
     });
 
     test('Back still lists a note trashed elsewhere while words here are unsaved', async ({ page }) => {

@@ -1909,8 +1909,9 @@ def get_chunks_by_source(
         project: Filter by project (optional).
 
     Returns list of dicts: {id, project, source, chunk_index, content, tags,
-    recorded_device, path_context}.
+    recorded_device, path_context}, and taken_by for a Note Echo took.
     """
+    from . import origin as write_origin
     client, coll = _ensure_collection(workspace)
     must = [qm.FieldCondition(key="source", match=qm.MatchValue(value=source))]
     if project:
@@ -1926,7 +1927,7 @@ def get_chunks_by_source(
             scroll_filter=flt,
             limit=_SCAN_BATCH,
             offset=offset,
-            with_payload=["_mid", "content", "chunk_index", "tags", "source", "project", "source_type", "source_path", "recorded_device", "recorded_at", "source_device", "source_relative_path", "source_path_local", "origin_project", *SPAN_FIELDS],
+            with_payload=["_mid", "content", "chunk_index", "tags", "source", "project", "source_type", "source_path", "recorded_device", "recorded_at", "source_device", "source_relative_path", "source_path_local", "origin_project", "doc_metadata.made_by", *SPAN_FIELDS],
             with_vectors=False,
         )
         all_points.extend(points)
@@ -1957,6 +1958,7 @@ def get_chunks_by_source(
             **{key: pl[key] for key in SPAN_FIELDS if key in pl},
             "recorded_device": pl.get('recorded_device'),
             "path_context": device.context(pl, workspace),
+            **write_origin.taken_by(pl),
         })
 
     return results

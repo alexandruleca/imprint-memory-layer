@@ -66,6 +66,13 @@ Say "take a note" to [Echo](live-voice.md), or write it in Chat, followed by wha
 Echo saves your words as a new Note and says its title back.
 It goes to the workspace of the conversation, and is filed and searchable like any other.
 
+A note Echo took is marked **Taken by Echo** in the list, when it is open and in the Trash, whatever you change in it.
+Agents that find it are told the same, so they don't take what Echo heard for something you typed ([ADR 0479](adr/0479-a-note-echo-took-says-so-on-the-page-and-beside-its-searchable-text.md)).
+Notes Echo took before this get the mark by themselves.
+
+Echo saves one note per reply.
+If you ask for two at once, it saves the first and says so; ask again for the next ([ADR 0480](adr/0480-a-reply-saves-one-note.md)).
+
 Echo cannot change or delete a Note, its own included ([ADR 0443](adr/0443-echo-may-take-a-new-note-by-voice-and-nothing-more.md)).
 What it misheard you correct on the page.
 
@@ -84,6 +91,8 @@ There is no tool for agents to do so, and Chat and Echo can only add one.
 
 What agents, search and Chat find is the **searchable copy**, the source `note/<id>`.
 It is replaced a few seconds after each save, with [secrets hidden](redaction.md) like every other memory.
+Each part of it carries who made the Note, you or Echo.
+A paired device that gets these copies but not your Notes shows the mark on an older copy only after the Note's text changes.
 If the searchable copy disappears, Istaryo makes it again after two checks at least an hour apart, even if you restarted Istaryo in between ([ADR 0458](adr/0458-the-keeper-remembers-when-a-notes-searchable-copy-went-missing.md)).
 
 ## Where a Note is filed
