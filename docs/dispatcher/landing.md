@@ -65,7 +65,7 @@ Automatic landing of the whole Feature is still pending.
 
 ### Combined review and CI
 
-When you enable the Feature for dispatch, Land checks full CI on the shared branch from its first merged Task ([ADR 0464](../adr/0464-review-and-ci-must-pass-on-the-same-feature-commit.md)).
+When you enable the Feature for dispatch, Land checks full CI on the shared branch from its first merged Task ([ADR 0465](../adr/0465-review-and-ci-must-pass-on-the-same-feature-commit.md)).
 For a GitHub Actions `.github/workflows/ci.yml` or `ci.yaml` that runs only on a pull request into the base, Land opens a draft then and marks it ready after review.
 If neither workflow exists and the repository has other workflows, or the branch filters cannot be read, Land reports why it cannot verify full CI.
 If there are no workflows, the Feature says no CI ran and the review decides.

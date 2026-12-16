@@ -1,5 +1,5 @@
 ---
-title: ADR 0464 — Review and CI must pass on the same Feature commit
+title: ADR 0465 — Review and CI must pass on the same Feature commit
 description: Land checks the full workflow on the published Feature branch and a single reviewer checks the combined change in a detached checkout before that revision can enter the queue.
 ---
 
