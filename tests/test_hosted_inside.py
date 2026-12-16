@@ -1,4 +1,4 @@
-"""Grok and OpenCode as hosted sessions (ADR 0464): what each is asked and
+"""Grok and OpenCode as hosted sessions (ADR 0477): what each is asked and
 answers over ACP, what stays of a session's own folder, and whole sessions
 in Istaryo's real sandbox with stand-ins (``fake_confined_agent.py``)."""
 import json

@@ -1115,7 +1115,7 @@ def _hosted_base(where: dict, now: float | None, pid: int | None) -> dict:
 def session_always(options: list[dict]) -> str:
     """An "always" that ends with the session, as its client words it.
     Which other requests it covers is the client's to say; a bare "Always
-    allow" does not (ADR 0464)."""
+    allow" does not (ADR 0477)."""
     named = next((str(o.get('name') or '') for o in options if o.get('kind') == 'allow_always'), '').strip()
     if named.lower() in ('', 'always allow', 'allow always'):
         named = 'Always allow requests like this'

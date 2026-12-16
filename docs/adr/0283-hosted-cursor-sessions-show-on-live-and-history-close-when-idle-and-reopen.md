@@ -6,7 +6,7 @@ description: A hosted Cursor session has a Live card from Imprint's stream recor
 - Status: Amended
 - Date: 2026-11-30
 - Amends: [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md) — Live, History, learning, the 2-hour idle close and reopening, which that record deferred
-- Amended by: [ADR 0464](0464-hosted-grok-and-opencode-run-in-istaryos-sandbox-and-keep-only-the-conversation.md) — its "Reopen": a Grok or OpenCode session can be reopened for 30 days, since only its conversation is kept
+- Amended by: [ADR 0477](0477-hosted-grok-and-opencode-run-in-istaryos-sandbox-and-keep-only-the-conversation.md) — its "Reopen": a Grok or OpenCode session can be reopened for 30 days, since only its conversation is kept
 - Related: [ADR 0233](0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md) (Live), [ADR 0117](0117-the-dashboard-shows-each-agent-session-and-its-calls.md) (History), [ADR 0034](0034-learn-from-client-stores-by-conversation-ownership.md) (learning), [ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) (the panel), Task T-6krqr, design T-pwc9q decisions 3, 10, 15 and 16, Feature T-ner81
 
 ## Context

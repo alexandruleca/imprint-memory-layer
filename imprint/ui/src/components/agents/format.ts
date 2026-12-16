@@ -21,7 +21,7 @@ const CLIENT_NAMES: Record<string, string> = {
   "claude-desktop": "Claude Desktop",
 };
 export const clientName = (client: string | null) => (client ? CLIENT_NAMES[client] ?? client : "Unknown client");
-/** Whether Istaryo hosts this session: its client is named "<client>-hosted" (ADRs 0283, 0464). */
+/** Whether Istaryo hosts this session: its client is named "<client>-hosted" (ADRs 0283, 0477). */
 export const isHosted = (s: { hosted?: boolean; client: string | null }) => !!s.hosted || !!s.client?.endsWith("-hosted");
 /** The client of a hosted session, as a sentence names it. */
 export const hostedClient = (s: { client: string }) => clientName(s.client.replace(/-hosted$/, ""));

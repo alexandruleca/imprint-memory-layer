@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { base } from './ui-fixtures';
 
-// Hosted sessions (ADRs 0278, 0464): New session on Live starts one of the
+// Hosted sessions (ADRs 0278, 0477): New session on Live starts one of the
 // clients found for the project, its panel shows Istaryo's own record of it, answers its permission requests
 // and sends messages, which wait while a turn runs unless sent now.
 
@@ -420,7 +420,7 @@ for (const width of [1280, 390]) {
   });
 }
 
-// ── The clients a session can be started in (ADR 0464) ──
+// ── The clients a session can be started in (ADR 0477) ──
 
 for (const width of [1280, 360]) {
   const open = async (page: Page, mocks: Parameters<typeof mockHosted>[1]) => {

@@ -1,4 +1,4 @@
-"""The clients Istaryo can host over ACP, and where each runs (ADRs 0278, 0464).
+"""The clients Istaryo can host over ACP, and where each runs (ADRs 0278, 0477).
 
 The hosting layer speaks the Agent Client Protocol and knows nothing of a
 client but what its entry here says: how its ACP server starts and what

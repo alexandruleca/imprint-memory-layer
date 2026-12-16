@@ -1,5 +1,5 @@
 """OpenCode for Dispatched sessions, confined by Istaryo's sandbox (ADR 0455).
-Hosted sessions, which the person watches, use the same confinement (ADR 0464).
+Hosted sessions, which the person watches, use the same confinement (ADR 0477).
 
 OpenCode has no sandbox and asks only for what its rules name, so it runs
 inside Istaryo's (ADR 0448), always with ``--standalone``: without it the

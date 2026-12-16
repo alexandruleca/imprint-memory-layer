@@ -343,7 +343,7 @@ def end_session() -> None:
 
 def is_hosted(session: dict) -> bool:
     """Whether a session, as recorded or as Live shows it, is one Istaryo
-    hosts: its client is named ``<client>-hosted`` (ADRs 0283, 0464)."""
+    hosts: its client is named ``<client>-hosted`` (ADRs 0283, 0477)."""
     return bool(session.get('hosted') or session.get('hosted_id')) or str(session.get('client') or '').endswith('-hosted')
 
 

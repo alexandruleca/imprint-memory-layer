@@ -49,7 +49,7 @@ A command, an edit, a read outside the project, a web request or an MCP tool out
 
 ### Grok and OpenCode
 
-Both run inside [Istaryo's sandbox](../adr/0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md), as their Dispatched sessions do, with copies of your settings in a folder of the session's own ([ADR 0464](../adr/0464-hosted-grok-and-opencode-run-in-istaryos-sandbox-and-keep-only-the-conversation.md)).
+Both run inside [Istaryo's sandbox](../adr/0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md), as their Dispatched sessions do, with copies of your settings in a folder of the session's own ([ADR 0477](../adr/0477-hosted-grok-and-opencode-run-in-istaryos-sandbox-and-keep-only-the-conversation.md)).
 Preparing that takes some seconds, so **Start** takes longer than for Cursor.
 
 - **Grok** works with the permission mode you set in its `config.toml`: it asks you (`default`), or its reviewer decides and asks you when unsure (`auto`, also where you set it to approve everything).

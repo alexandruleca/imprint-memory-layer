@@ -1,5 +1,5 @@
 """Grok for Dispatched sessions: its own checks, inside Istaryo's sandbox (ADR 0463).
-Hosted sessions, which the person watches, use the same confinement (ADR 0464).
+Hosted sessions, which the person watches, use the same confinement (ADR 0477).
 
 Grok has a sandbox and has each action reviewed (``--permission-mode auto``),
 but its sandbox leaves the person's keys, Docker and WSL's Windows programs

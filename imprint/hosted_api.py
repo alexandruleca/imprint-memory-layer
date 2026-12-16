@@ -1,4 +1,4 @@
-"""The dashboard's /api/agents/hosted: agent sessions Istaryo hosts (ADRs 0278, 0464).
+"""The dashboard's /api/agents/hosted: agent sessions Istaryo hosts (ADRs 0278, 0477).
 
 Only the person starts one, from the Agents page, through this API; no MCP
 tool does. A session belongs to this server, not to the window that started

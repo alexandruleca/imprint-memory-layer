@@ -1,5 +1,5 @@
 """Hosted agent sessions: started by the person from the dashboard, talked to
-there, stopped there (ADRs 0278, 0281, 0283, 0464).
+there, stopped there (ADRs 0278, 0281, 0283, 0477).
 
 Each session is one ACP server process of its client (``cursor-agent acp``),
 started in the project's folder, inside the project's WSL distribution on a
@@ -164,7 +164,7 @@ class Session:
         self.place: dict = {}
         self.proc: subprocess.Popen | None = None
         self.started: clients.Start | None = None   # how it runs: set by launch
-        # Its own folder (ADR 0464): "open" while it may hold copies of the person's settings and sign-ins, "kept"
+        # Its own folder (ADR 0477): "open" while it may hold copies of the person's settings and sign-ins, "kept"
         # with what reopening needs, "gone". None for a client without one.
         self.own_folder: str | None = None
         self.identity: str | None = None
@@ -986,7 +986,7 @@ def sweep() -> list[str]:
 
 
 def tidy(now: float | None = None) -> None:
-    """Look after the own folders of ended sessions (ADR 0464): put away what
+    """Look after the own folders of ended sessions (ADR 0477): put away what
     a server that ended early left open, and remove what was kept for
     ``inside.KEPT_DAYS``. A distribution that is not running is left for later."""
     now = now if now is not None else time.time()

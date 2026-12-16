@@ -20,7 +20,7 @@ import { clientName } from "./format";
  * terminal: Deny refuses it here, with the reason the agent sees; Allow is
  * given in the terminal, whose prompt "Ask in the terminal now" brings up at once.
  *
- * A session Istaryo hosts (ADRs 0281, 0464) has no terminal: its request offers
+ * A session Istaryo hosts (ADRs 0281, 0477) has no terminal: its request offers
  * its client's own choices, once, always and not. Cursor's always is labelled
  * with the allowlist entry it adds for every session; Grok's and OpenCode's
  * ends with the session. Its question takes only its options, or Skip.

@@ -1,4 +1,4 @@
-"""Stand-ins for Grok and OpenCode as hosted sessions (ADR 0464), installed
+"""Stand-ins for Grok and OpenCode as hosted sessions (ADR 0477), installed
 under the name of either: what Istaryo asks them before a session (settings,
 sign-in, models) and the session itself over ACP, with each client's own
 shapes as Grok 2.0.21 and OpenCode 2.5.1 sent them.

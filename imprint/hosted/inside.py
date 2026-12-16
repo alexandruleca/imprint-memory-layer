@@ -1,4 +1,4 @@
-"""Grok and OpenCode as hosted sessions, inside Istaryo's sandbox (ADR 0464).
+"""Grok and OpenCode as hosted sessions, inside Istaryo's sandbox (ADR 0477).
 
 Both run confined as their Dispatched sessions do (``dispatch/grok.py``,
 ``dispatch/opencode.py``), and only where the sandbox holds, which each

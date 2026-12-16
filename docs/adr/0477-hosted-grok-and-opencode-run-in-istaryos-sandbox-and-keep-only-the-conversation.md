@@ -1,5 +1,5 @@
 ---
-title: ADR 0464 — Hosted Grok and OpenCode run in Istaryo's sandbox and keep only the conversation
+title: ADR 0477 — Hosted Grok and OpenCode run in Istaryo's sandbox and keep only the conversation
 description: The dashboard starts Grok and OpenCode over ACP as it does Cursor, each only inside Istaryo's sandbox with a folder of its own; what they ask reaches the person in their own words, and when a session ends only its conversation stays, so that no copy of a sign-in does.
 ---
 
