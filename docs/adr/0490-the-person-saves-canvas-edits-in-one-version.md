@@ -1,5 +1,5 @@
 ---
-title: ADR 0488 — The person saves canvas edits in one Version
+title: ADR 0490 — The person saves canvas edits in one Version
 description: The dashboard sends changes to positions, sizes and notes by id and the store applies them to the latest board in a single write.
 ---
 

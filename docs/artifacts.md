@@ -160,7 +160,7 @@ If an agent published meanwhile, Save applies only the fields you changed to the
 Your edit wins where you both changed the same field.
 The dashboard tells you which items it skipped because an item or page disappeared.
 If nothing remains to apply, it creates no Version.
-See [ADR 0488](adr/0488-the-person-saves-canvas-edits-in-one-version.md).
+See [ADR 0490](adr/0490-the-person-saves-canvas-edits-in-one-version.md).
 
 ## Versions
 
