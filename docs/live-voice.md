@@ -14,10 +14,10 @@ The dashboard's **Voice** page supplies a real modeled 3D anime head, streamed l
 audio, typed or microphone questions, transient transcripts and two reasoning
 routes:
 
-- **Same local model as Chat** (default): LFM recognizes the utterance; Istaryo's
+- **Same local model as Chat** (default): LFM recognizes speech by default. Istaryo's
   existing local chat model reasons using its existing read tools; the selected
   speech backend synthesizes phrases as chat text arrives. Remote chat providers are rejected for this route.
-- **Small voice model · LFM 1.5B**: LFM recognizes the utterance, Istaryo retrieves
+- **Small voice model · LFM 1.5B**: After speech recognition, Istaryo retrieves
   compact evidence using the actual MCP search implementation, and LFM generates
   interleaved text and audio. Retrieval is fixed by Istaryo; the audio model does
   not issue arbitrary MCP calls.
@@ -82,11 +82,34 @@ rewrite unrelated configuration. This dedicated optional cache is excluded from
 distributions. [ADR 0046](adr/0046-visible-echo-runtime-setup.md) records the
 provisioning policy. The CLI path below remains available for advanced setup.
 
+## Try Romanian and English speech recognition
+
+After normal Echo setup, you can try [Eek Whisper Turbo](https://huggingface.co/eek/whisper-turbo-ro-en) for microphone questions on either route.
+Request access on the model page and use the same account for `hf auth login` or the Hugging Face read token in Settings.
+From the Istaryo installation directory, run the first command with Istaryo's Python.
+It downloads and verifies about 787 MiB, or checks the existing files if you already use the model for recordings.
+Then select **Eek Whisper Turbo (trial)** for speech recognition in advanced Settings or use the second command.
+
+```bash
+python -m imprint.dictation install
+istaryo config set voice.stt_backend whisper-turbo-ro-en
+```
+
+Ask a question in Romanian or English.
+Recognition runs on the CPU and detects the language for each question.
+The microphone never starts a download.
+If the files are missing, Echo shows setup instructions.
+To return to LFM for the next question, choose **LFM** or run `istaryo config reset voice.stt_backend`.
+
+The setting leaves “Hey Echo” and the question in that initial wake utterance on Whisper tiny.en.
+It does not change the voice that speaks the reply or [the model for recordings](audio-ingestion.md#models-and-languages).
+The trial makes no promise about response time or accuracy ([ADR 0454](adr/0454-try-eek-whisper-for-romanian-and-english.md)).
+
 ## Use Supertonic 3 for speech output
 
 LFM is the default speech backend.
 Supertonic 3 is an opt-in CPU voice for **Same local model as Chat** and supports English and Romanian output.
-Echo still needs the normal LFM runtime for microphone recognition and the **Small voice model** route.
+Echo still needs the normal LFM runtime for default microphone recognition and the **Small voice model** route.
 The Supertonic process receives only the phrase to speak, the look's preset voice and the language hint.
 Once installed, speech runs offline and uses Echo's existing playback, avatar effect and stop controls.
 
@@ -642,8 +665,8 @@ secrets/proxy settings; model request logs are discarded because upstream can ec
 prompts. Model/source/binary integrity is checked before starting a worker.
 
 Frames, microphone WAVs, generation duration, native tokens, request bodies,
-history and pending capabilities are bounded. Temporary WAV validation files are
-private and removed immediately. Slow socket sends time out. Closing/disconnecting
+history and pending capabilities are bounded. Echo validates microphone WAVs in memory
+and discards the audio after recognition. Slow socket sends time out. Closing/disconnecting
 voice releases the worker; API shutdown also stops it. A private lifetime pipe
 also stops the worker on abrupt API death, including Windows termination where
 Python cleanup cannot run. Hidden Windows startup works with either Selector or

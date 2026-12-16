@@ -6,6 +6,7 @@ are the transcript cache; no second database or raw transcript cache exists.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from copy import copy
 import hashlib
 from importlib.metadata import PackageNotFoundError, version
 import itertools
@@ -13,6 +14,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import threading
 import time
@@ -36,9 +38,18 @@ class ModelSpec(NamedTuple):
     repo: str
     revision: str
     files: dict
+    subfolder: str = ""
 
 
+EEK_WHISPER = "whisper-turbo-ro-en"
 MODELS = {
+    EEK_WHISPER: ModelSpec("eek/whisper-turbo-ro-en", "dc8a7dccda4981b5b1db498c126f300ee1f8f8a6", {
+        "model.bin": (820316291, "510eed843304f4a0dd32ec6ba89a33dc95c48890e1c35b3d9dc8b0420a7e80d0"),
+        "config.json": (2238, "323f514961672d9279a718725f0df33645b49e8a02796e63c2507f8a0135652d"),
+        "preprocessor_config.json": (357, "654cf18d3e163b948ceaf9766da56ce0b52de265d58673cf61c9376f126bd499"),
+        "tokenizer.json": (3930645, "5c1bf30c9e716e1477bedef846b01be0013daecb89e9e3ef7ab89b23c178df1b"),
+        "vocabulary.json": (1068114, "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1"),
+    }, subfolder="ctranslate2-int8"),
     # The default (ADR 0178): the most accurate, about twice as slow as Turbo on a CPU.
     "large-v3": ModelSpec("Systran/faster-whisper-large-v3", "edaa852ec7e145841d8ffdb056a99866b5f0a478", {
         "model.bin": (3087284237, "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1"),
@@ -71,7 +82,7 @@ def settings() -> dict:
     options = {key: resolve(key)[0] for key in ("audio.enabled", "audio.model", "audio.language",
             "audio.max_file_size_mb", "audio.max_duration_minutes", "redact.privacy_filter")}
     if options['audio.model'] not in MODELS:
-        raise ValueError('audio.model must be large-v3, large-v3-turbo or small')
+        raise ValueError('audio.model must be one of ' + ', '.join(MODELS))
     return options
 
 
@@ -127,7 +138,7 @@ def model_root(spec: ModelSpec) -> Path:
     return config.get_data_dir() / "models" / (spec.repo.rsplit('/', 1)[-1] + '-' + spec.revision[:12])
 
 
-def ensure_model(spec: ModelSpec, progress=None) -> Path:
+def ensure_model(spec: ModelSpec, progress=None, *, download=True) -> Path:
     """Pin every model asset; incomplete downloads never become model files.
     ``progress`` replaces the job progress record (same arguments as
     ``report``); it may raise to cancel, which removes the partial file."""
@@ -142,9 +153,9 @@ def ensure_model(spec: ModelSpec, progress=None) -> Path:
     total = sum(size for size, _ in spec.files.values())
     done = 0
     say("preparing_transcription_model", unit="bytes")
-    with FileLock(str(root / "download.lock"), timeout=1800):
+    with FileLock(str(root / "download.lock"), timeout=1800 if download else 0):
         remaining = sum(size for name, (size, _) in spec.files.items() if not (root / name).exists())
-        if shutil.disk_usage(root).free < remaining + 32 * 1024 * 1024:
+        if download and remaining and shutil.disk_usage(root).free < remaining + 32 * 1024 * 1024:
             raise ValueError("Not enough free space for the selected transcription model")
         for name, (size, digest) in spec.files.items():
             path = root / name
@@ -155,13 +166,19 @@ def ensure_model(spec: ModelSpec, progress=None) -> Path:
                 verify_archive(path, digest)
                 done += size
                 continue
+            if not download:
+                raise ValueError("Install the transcription model before using it")
             part = root / (name + ".part")
             try:
                 received = 0
                 hasher = hashlib.sha256()
-                with httpx.stream("GET", f"https://huggingface.co/{spec.repo}/resolve/{spec.revision}/{name}",
+                remote = f"{spec.subfolder}/{name}" if spec.subfolder else name
+                with httpx.stream("GET", f"https://huggingface.co/{spec.repo}/resolve/{spec.revision}/{remote}",
                                   headers=build_hf_headers(token=config.hub_token()),
                                   follow_redirects=True, timeout=httpx.Timeout(60, read=120)) as response:
+                    if spec == MODELS[EEK_WHISPER] and response.status_code in (401, 403):
+                        raise ValueError(f"Request access at https://huggingface.co/{spec.repo} and set "
+                                         "huggingface.token in Settings, or choose another speech model")
                     response.raise_for_status()
                     with part.open("wb") as output:
                         for chunk in response.iter_bytes(1024 * 1024):
@@ -262,6 +279,30 @@ def redact_segments(segments):
     return output
 
 
+# Eek's speaker numbers restart in each window. They are not recording speakers.
+SPEAKER_TAG = re.compile(r"\[S[0-9]+\]")
+
+
+def _without_speaker_tags(words):
+    """A marker may span several timestamped words. Keep the timing of the speech."""
+    text = ''.join(word.word for word in words)
+    if '[S' not in text:
+        return words
+    keep = bytearray(b'\x01') * len(text)
+    for tag in SPEAKER_TAG.finditer(text):
+        keep[tag.start():tag.end()] = bytes(tag.end() - tag.start())
+    cleaned, offset = [], 0
+    for word in words:
+        end = offset + len(word.word)
+        value = ''.join(itertools.compress(word.word, keep[offset:end]))
+        if value.strip():
+            item = copy(word)
+            item.word = " " + value.lstrip() if value.startswith("  ") else value
+            cleaned.append(item)
+        offset = end
+    return cleaned
+
+
 def transcribe(path: str, *, force=False, words=False):
     """Timestamped segments of an audio file, and how they were made.
     ``words`` adds each segment's words as ``[start, end, text, probability]``
@@ -304,7 +345,10 @@ def transcribe(path: str, *, force=False, words=False):
             for segment in segments:
                 # Word timestamps let the next window retain boundary speech
                 # while removing words already emitted in its one-second overlap.
-                words = [word for word in (segment.words or []) if offset + word.end > last_end + .02]
+                tokens = segment.words or []
+                if spec == MODELS[EEK_WHISPER]:
+                    tokens = _without_speaker_tags(tokens)
+                words = [word for word in tokens if offset + word.end > last_end + .02]
                 if not words:
                     continue
                 start, end = offset + words[0].start, offset + words[-1].end

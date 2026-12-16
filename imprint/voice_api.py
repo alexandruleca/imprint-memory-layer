@@ -16,14 +16,13 @@ import socket
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 import httpx
 
-from . import config, config_schema, lfm_audio as lfm, mlx_runtime, voice_runtime, voice_setup, voice_supertonic, wake
+from . import config, config_schema, dictation, lfm_audio as lfm, mlx_runtime, voice_runtime, voice_setup, voice_supertonic, wake
 from .http_security import from_another_site, local_host, local_origin, loopback_address
 from .voice_memory import INSTRUCTIONS, VoiceMemoryError, _json
 
@@ -176,6 +175,7 @@ class Sessions:
     def __init__(self):
         self.leases: dict[str, dict] = {}
         self.worker = Worker()
+        self.recognizer = dictation.Recognizer()
         self.supertonic = voice_supertonic.SpeechWorker()
         # One worker request at a time: a question heard during a reply is
         # transcribed between its sentences (ADR 0145).
@@ -186,6 +186,7 @@ class Sessions:
         self.claimed = False
 
     async def stop_speech(self) -> None:
+        self.recognizer = dictation.Recognizer()
         await self.worker.stop()
         await self.supertonic.stop()
 
@@ -320,7 +321,7 @@ def check_socket(websocket: WebSocket) -> bool:
                 and not from_another_site(websocket.headers))
 
 
-async def audio_content(encoded: str) -> list:
+async def microphone_pcm(encoded: str) -> bytes:
     if len(encoded) > 1_920_060:
         raise VoiceMemoryError("Keep each spoken question under 30 seconds.")
     try:
@@ -329,13 +330,14 @@ async def audio_content(encoded: str) -> list:
         raise VoiceMemoryError("Invalid microphone audio.") from None
     if len(audio) > MAX_AUDIO:
         raise VoiceMemoryError("Microphone audio exceeds the turn limit.")
-    with tempfile.TemporaryDirectory(prefix="imprint-mic-") as directory:
-        path = Path(directory) / "question.wav"
-        path.write_bytes(audio)
-        os.chmod(path, 0o600)
-        info = await asyncio.to_thread(lfm.wav_info, path)
+    info, pcm = await asyncio.to_thread(lfm.wav_parts, audio)
     if info["seconds"] > 30 or info["sample_rate"] != 24000 or info["format"] != "pcm16":
         raise VoiceMemoryError("Use mono PCM16 WAV at 24 kHz, at most 30 seconds.")
+    return pcm
+
+
+async def audio_content(encoded: str) -> list:
+    await microphone_pcm(encoded)
     return [{"type": "input_audio", "input_audio": {"data": encoded, "format": "wav"}}]
 
 
@@ -795,31 +797,43 @@ class Conversation:
             return
         self.start()
 
+    async def recognize(self, turn: Turn) -> str:
+        """Only LFM retries a failed request to its speech worker."""
+        encoded = turn.message.pop("audio")
+        if config_schema.resolve("voice.stt_backend")[0] == dictation.BACKEND:
+            pcm = await microphone_pcm(encoded)
+            async with sessions.speech:
+                if turn.flag.is_set():
+                    return ""
+                return await asyncio.to_thread(sessions.recognizer.transcribe, pcm)
+        content = await audio_content(encoded)
+        for attempt in range(2):
+            try:
+                text = ""
+                async with sessions.speech:
+                    if turn.flag.is_set():
+                        return ""
+                    async for event in sessions.worker.stream("Perform ASR.", content):
+                        if event["type"] == "text":
+                            text += event["text"]
+                break
+            except (VoiceMemoryError, httpx.HTTPError, OSError, ValueError):
+                if attempt or turn.flag.is_set():
+                    raise
+        return text
+
     async def listen(self, turn: Turn) -> str | None:
-        """Transcribe a spoken question once the worker is free, then decide
-        whether it is one. A failed transcription is tried once more."""
-        text = ""
+        """Transcribe a spoken question once the worker is free, then decide whether it is one."""
         try:
-            content = await audio_content(turn.message["audio"])
-            for attempt in range(2):
-                try:
-                    text = ""
-                    async with sessions.speech:
-                        if turn.flag.is_set():
-                            return None
-                        async for event in sessions.worker.stream("Perform ASR.", content):
-                            if event["type"] == "text":
-                                text += event["text"]
-                    break
-                except (VoiceMemoryError, httpx.HTTPError, OSError, ValueError):
-                    if attempt or turn.flag.is_set():
-                        raise
-        except (VoiceMemoryError, httpx.HTTPError, OSError, ValueError):
+            text = await self.recognize(turn)
+        except (dictation.SetupError, VoiceMemoryError, httpx.HTTPError, OSError, RuntimeError, ValueError) as error:
             if turn.flag.is_set():
                 return None
             self.drop(turn, "failed")
-            turn.error = "Echo couldn't hear that question. Please ask again."
+            turn.error = str(error) if isinstance(error, dictation.SetupError) else "Echo couldn't hear that question. Please ask again."
             await self.send({"type": "error", "id": turn.id, "error": turn.error})
+            return None
+        if turn.flag.is_set():
             return None
         return turn.question if await self.decide(turn, text.strip()) else None
 

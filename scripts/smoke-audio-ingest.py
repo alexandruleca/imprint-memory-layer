@@ -21,9 +21,9 @@ def main():
     parser.add_argument('--english', type=Path, required=True)
     parser.add_argument('--romanian', type=Path, required=True)
     parser.add_argument('--model-cache', type=Path)
-    parser.add_argument('--model', choices=('small', 'large-v3-turbo'), default='large-v3-turbo')
-    args = parser.parse_args()
     from imprint import audio_ingest as audio
+    parser.add_argument('--model', choices=tuple(audio.MODELS), default='large-v3-turbo')
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='imprint-audio-smoke-') as temporary:
         cache = args.model_cache or Path(temporary) / 'model'
         with patch.dict(os.environ, {'IMPRINT_DATA_DIR': temporary, 'IMPRINT_WORKSPACE': 'default',
