@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import cli_tasks, config, platform_profile, tasks, tasks_tool
+from imprint import agent_activity, cli_tasks, config, platform_profile, tasks, tasks_tool
 from imprint.tasks import platforms, state, validation
 
 import test_tasks_tool
@@ -36,6 +36,7 @@ class BoardCase(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        self.addCleanup(agent_activity.close)  # Windows removes no file that is open
         self.data = Path(directory.name)
         for patcher in (patch.object(config, 'get_data_dir', return_value=self.data),
                         patch.object(tasks.actors, '_device', return_value='device-a'),
