@@ -99,7 +99,7 @@ A Feature with a shared branch still waiting to land stays in view.
 The [landing queue and progress cards](agents/features.md#landing-queue) show what each project is waiting for and let you pause or resume landing.
 
 When `dispatch.feature_branches` is on, each new Feature can carry a Feature branch per repository on the Board (`branches`: branch name, base, mode, pause and landing state), synced as events ([ADR 0453](adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
-This setting is off by default.
+This setting is on by default ([ADR 0498](adr/0498-new-features-land-together-by-default.md)).
 Features that already had a started Task when the setting was turned on keep landing each Task on the project base.
 A manual start counts even if you moved the Task back to Ready.
 The first start records the default for all repositories, including ones added later.

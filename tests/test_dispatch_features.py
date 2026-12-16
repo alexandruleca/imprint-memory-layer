@@ -76,7 +76,8 @@ class TakingItTests(FeatureSwitchCase):
         tasks.dispatch_feature(self.feature, True)
         self.assertIn(self.first, self.ids(loop.reviews('default')))
 
-    def test_a_feature_switched_on_is_worked_by_a_dispatched_session(self):
+    @patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'false'})
+    def test_a_per_task_feature_switched_on_is_worked_by_a_dispatched_session(self):
         tasks.move(self.task, 'backlog')  # leave the Feature's Task first in line
         tasks.dispatch_feature(self.feature, True)
         run = self.dispatcher.dispatch()

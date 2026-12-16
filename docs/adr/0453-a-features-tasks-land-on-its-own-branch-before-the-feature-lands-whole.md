@@ -11,6 +11,7 @@ description: When dispatch.feature_branches is on, each new Feature gets a Featu
   - [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) — where a Task's branch starts: from the Feature branch when the Feature is in branch mode; a managed Feature branch is excluded from project bases
   - [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) — one pull request per Feature where Imprint cannot push, unless a project setting keeps one per Task
   - [ADR 0295](0295-the-persons-done-means-land-it.md) — Done still means land it: for a Feature in branch mode, Done on a Task means land it onto the Feature branch; Done on the Feature (all its Tasks) means land the Feature onto the project base
+- Amended by: [ADR 0498](0498-new-features-land-together-by-default.md) — the default and timing of rollout
 - Related: [ADR 0258](0258-the-person-lets-the-dispatcher-work-a-feature.md) (a person-only Feature switch as Board events), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (only the person switches), [ADR 0242](0242-a-features-status-follows-its-tasks.md) (a Feature's status), [the Board](../tasks.md#features)
 
 ## Context
