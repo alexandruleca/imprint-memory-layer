@@ -1,0 +1,470 @@
+"""Istaryo's own sandbox on native Windows: its command line, its specification, what a run may write, its check, and
+the real thing where Windows offers process security environments (ADR 0488)."""
+
+import ast
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from imprint import sandbox_windows as sandbox
+
+
+def _git(folder, *args, env=None):
+    subprocess.run(['git', '-C', str(folder), *args], check=True, capture_output=True, env=env,
+                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+
+
+GIT_ENV = {**{key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_')},
+           'GIT_AUTHOR_NAME': 'T', 'GIT_AUTHOR_EMAIL': 't@example.com', 'GIT_COMMITTER_NAME': 'T',
+           'GIT_COMMITTER_EMAIL': 't@example.com'}
+
+
+def _decode(data: bytes) -> dict:
+    """The specification read back by a reader of its own, which knows only the FlatBuffers layout and the schema."""
+    def u32(at):
+        return struct.unpack_from('<I', data, at)[0]
+
+    def table(at):
+        vtable = at - struct.unpack_from('<i', data, at)[0]
+        size = struct.unpack_from('<H', data, vtable)[0]
+        offsets = [struct.unpack_from('<H', data, vtable + 4 + 2 * slot)[0] for slot in range((size - 4) // 2)]
+        return {slot: at + offset for slot, offset in enumerate(offsets) if offset}
+
+    def string(at):
+        at += u32(at)
+        length = u32(at)
+        assert data[at + 4 + length] == 0
+        return data[at + 4:at + 4 + length].decode('utf-8')
+
+    def strings(at):
+        at += u32(at)
+        return [string(at + 4 + 4 * index) for index in range(u32(at))]
+
+    assert data[4:8] == b'PSEC'
+    fields, result = table(u32(0)), {}
+    for slot, at in fields.items():
+        if slot == 0:
+            assert at % 2 == 0
+            result['version'] = struct.unpack_from('<HH', data, at)
+        elif slot == 1:
+            result['capabilities'] = string(at)
+        elif slot == 3:
+            assert at % 8 == 0
+            result['ui'] = struct.unpack_from('<Q', data, at)[0]
+        elif slot in (4, 5, 6, 8):
+            result[{4: 'write', 5: 'read', 6: 'deny', 8: 'listed'}[slot]] = strings(at)
+        elif slot == 7:
+            network = table(at + u32(at))
+            egress = table(network[1] + u32(network[1]))
+            result['egress'] = data[egress[0]] if 0 in egress else 0
+            result['network'] = sorted(network)
+        else:
+            result[slot] = 'unexpected'
+    return result
+
+
+class CommandLineTests(unittest.TestCase):
+    def test_the_client_and_its_folders_are_arguments_never_shell_text(self):
+        cwd, tmp = os.path.abspath('w t'), os.path.abspath('t')
+        argv = sandbox.wrap(['grok', '-p', '$(touch x); "quoted" & del *'], cwd=cwd, tmp=tmp, shown=('.grok',))
+        self.assertEqual(argv[:5], [sys.executable, '-P', '-c', sandbox._boot(), sandbox.NAME])
+        self.assertEqual(json.loads(argv[5]), {'cwd': cwd, 'tmp': tmp, 'writable': [], 'shown': ['.grok'], 'server': None})
+        self.assertEqual(sandbox.inner(argv), ['grok', '-p', '$(touch x); "quoted" & del *'])
+        self.assertTrue(sandbox.confined(argv))
+        self.assertFalse(sandbox.confined(['grok', '-p', 'x']))
+        self.assertFalse(sandbox.confined([sys.executable, '-P', '-c', 'import os', *argv[4:]]))
+
+    def test_a_relative_folder_or_no_command_is_refused(self):
+        with self.assertRaisesRegex(ValueError, 'not a full path'):
+            sandbox.wrap(['grok'], cwd='w', tmp=os.path.abspath('t'))
+        with self.assertRaisesRegex(ValueError, 'no command'):
+            sandbox.wrap([], cwd=os.path.abspath('w'), tmp=os.path.abspath('t'))
+
+    def test_a_server_whose_files_the_client_may_write_is_refused(self):
+        work, other = os.path.abspath('work'), os.path.abspath('elsewhere')
+        for server in ({'argv': [os.path.join(work, 'python.exe'), '-m', 'imprint'], 'env': {}},
+                       {'argv': ['python', '-m', 'imprint'], 'env': {'PYTHONPATH': os.pathsep.join([other, work])}}):
+            for folders in ({'cwd': work, 'tmp': other + '-t'}, {'cwd': other, 'tmp': other + '-t', 'writable': (work,)}):
+                with self.assertRaisesRegex(ValueError, 'the client may write'):
+                    sandbox.wrap(['grok'], server=server, **folders)
+            sandbox.wrap(['grok'], server=server, cwd=os.path.abspath('site'), tmp=os.path.abspath('wor'))
+
+    def test_the_server_is_this_runtimes_own_and_loads_no_code_from_where_it_starts(self):
+        with patch.dict(os.environ, {'IMPRINT_DATA_DIR': os.path.abspath('data dir')}):
+            server = sandbox.server_command()
+        self.assertEqual(server['argv'], [sys.executable, '-P', '-m', 'imprint'])
+        self.assertEqual(server['env']['IMPRINT_DATA_DIR'], os.path.abspath('data dir'))
+        self.assertEqual(sandbox.connect(os.path.abspath('t'))[1:], ['-I', '-S', os.path.join(os.path.abspath('t'), '.tools', 'connect.py')])
+
+    def test_a_system_without_process_security_environments_says_why(self):
+        if sys.platform != 'win32':
+            self.assertIn('native Windows', sandbox.unsupported())
+
+    def test_an_exit_code_of_windows_passes_through_pythons_exit(self):
+        self.assertEqual(sandbox._signed(0xC0000142), -1073741502)
+        self.assertEqual(sandbox._signed(3), 3)
+
+
+class SpecificationTests(unittest.TestCase):
+    def test_it_reads_back_as_the_schema_says(self):
+        data = sandbox.specification(['C:\\w', 'C:\\t', 'C:\\w'], ['C:\\Users\\me'], ['C:\\Users\\me\\.ssh'], ['C:\\Users\\me\\Temp'])
+        self.assertEqual(_decode(data), {'version': (1, 1), 'capabilities': 'internetClient', 'ui': 0x3FF,
+                                         'write': ['C:\\w', 'C:\\t'], 'read': ['C:\\Users\\me'], 'deny': ['C:\\Users\\me\\.ssh'],
+                                         'listed': ['C:\\Users\\me\\Temp'], 'egress': 1, 'network': [1]})
+
+    def test_empty_lists_are_left_out(self):
+        self.assertNotIn('deny', _decode(sandbox.specification(['C:\\w'], [], [])))
+
+    def test_every_offset_and_text_lies_inside_the_buffer(self):
+        names = [f'C:\\Users\\me\\folder {index} \u00e9' for index in range(40)]
+        decoded = _decode(sandbox.specification(names, names[:3], names[3:9], names[9:10]))
+        self.assertEqual(decoded['write'], names)
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_credentials_go_and_its_own_folders_and_tools_come_first(self):
+        given = {'Path': 'C:\\bin', 'GITHUB_TOKEN': 'x', 'GitLab_Token': 'x', 'NPM_PASSWORD': 'x', 'MY_SECRET': 'x',
+                 'AWS_CREDENTIALS': 'x', 'SSH_AUTH_SOCK': 'x', 'VSCODE_IPC_HOOK': 'x', 'GIT_ASKPASS': 'x',
+                 'ANTHROPIC_API_KEY': 'kept', 'TEMP': 'C:\\T', 'tmp': 'C:\\T', 'IMPRINT_DATA_DIR': 'C:\\data',
+                 'GIT_CONFIG_PARAMETERS': "'core.x=1'", 'HOME': 'C:\\Users\\me'}
+        result = sandbox.environment('C:\\run', given)
+        self.assertEqual(result['ANTHROPIC_API_KEY'], 'kept')
+        self.assertEqual(result['PATH'], os.pathsep.join([os.path.join('C:\\run', '.tools', 'bin'), 'C:\\bin']))
+        for name in ('TMP', 'TEMP', 'TMPDIR'):
+            self.assertEqual(result[name], 'C:\\run')
+        self.assertEqual(result['GIT_CONFIG_PARAMETERS'], "'core.x=1' 'maintenance.auto=false' 'gc.auto=0'")
+        self.assertEqual(sorted(result), sorted(['ANTHROPIC_API_KEY', 'PATH', 'TMP', 'TEMP', 'TMPDIR', 'GIT_CONFIG_PARAMETERS', 'HOME']))
+
+
+class _Folders(unittest.TestCase):
+    """A home folder, Istaryo's data, a repository and a linked worktree, each of the test's own."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(os.path.realpath(folder.name))
+        self.home, self.data = self.root / 'home', self.root / 'istaryo' / 'data'
+        self.repo, self.tree, self.tmp = self.home / 'repo', self.home / 'worktrees' / 'one', self.home / 'runs' / 'one'
+        for path in (self.repo, self.tmp, self.data, self.home / '.ssh', self.home / '.grok' / 'kept',
+                     self.home / 'AppData' / 'Local' / 'Temp'):
+            path.mkdir(parents=True)
+        (self.data / 'qdrant.key').write_text('a key of Istaryo\'s', encoding='utf-8')
+        for command in (['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'first'], ['tag', 'v1'],
+                        ['worktree', 'add', '-q', '-b', 'task/one', str(self.tree)]):
+            _git(self.repo, *command, env=GIT_ENV)
+        for target, value in ((sandbox, '_home'), (sandbox, '_data')):
+            place = patch.object(target, value, return_value=str(self.home if value == '_home' else self.data))
+            place.start()
+            self.addCleanup(place.stop)
+        temp = patch.dict(os.environ, {'TEMP': str(self.root / 'system-temp'), 'TMP': str(self.root / 'system-temp')})
+        temp.start()
+        self.addCleanup(temp.stop)
+        self.git = self.repo / '.git'
+        self.own = self.git / 'worktrees' / 'one'
+
+    def plan(self, cwd=None, **options):
+        result = sandbox.plan(cwd=str(cwd or self.tree), tmp=str(self.tmp), **options)
+        self.addCleanup(result.end)
+        return result
+
+    def same(self, paths):
+        return {os.path.normcase(os.path.normpath(str(path))) for path in paths}
+
+
+class PlanTests(_Folders):
+    def test_a_worktree_writes_what_a_commit_writes_and_nothing_else_of_the_repository(self):
+        result = self.plan()
+        self.assertEqual(self.same(result.write), self.same([
+            self.own, self.git / 'objects', self.git / 'refs' / 'heads' / 'task', self.git / 'logs' / 'refs' / 'heads' / 'task',
+            self.git / 'packed-refs.lock', self.tree, self.tmp]))
+        for path in (self.git, self.own / 'gitdir', self.own / 'commondir', self.own / 'config.worktree', self.tree / '.git', self.home):
+            self.assertIn(os.path.normcase(str(path)), self.same(result.read))
+        for path in (self.git / 'config', self.git / 'hooks', self.git / 'refs' / 'tags', self.git / 'refs' / 'heads' / 'main',
+                     self.git / 'packed-refs', self.own / 'gitdir', self.tree / '.git'):
+            self.assertIn(result.rule(str(path)), ('read', 'listed'), path)
+        self.assertEqual(result.rule(str(self.own / 'index')), 'write')
+        self.assertTrue((self.git / 'refs' / 'heads' / 'task' / f'istaryo-{os.getpid()}.lock').exists())
+        self.assertTrue((self.own / 'config.worktree').exists())
+
+    def test_a_main_checkout_keeps_its_git_folder_read_only(self):
+        result = self.plan(cwd=self.repo)
+        self.assertEqual(result.rule(str(self.git / 'refs' / 'heads' / 'main')), 'read')
+        self.assertEqual(result.rule(str(self.repo / 'file')), 'write')
+        self.assertEqual(self.same(result.write), self.same([self.repo, self.tmp]))
+
+    def test_keys_sign_ins_and_istaryos_data_are_out_of_sight_but_what_is_shown(self):
+        result = self.plan(shown=('.grok/kept',))
+        for path in (self.home / '.ssh', self.data):
+            self.assertEqual(result.rule(str(path / 'x')), 'deny', path)
+        # The folder a shown name is in shows its names, as every folder on the way to one given does.
+        self.assertEqual(result.rule(str(self.home / '.grok' / 'other')), 'listed')
+        self.assertEqual(result.rule(str(self.home / '.grok' / 'kept' / 'x')), 'read')
+        self.assertEqual(result.rule(str(self.home / 'Documents' / 'x')), 'read')
+
+    def test_a_hidden_folder_on_the_way_to_a_given_one_shows_names_only(self):
+        hidden = self.home / 'AppData' / 'Local' / 'Temp'
+        (hidden / 'work').mkdir()
+        result = self.plan(cwd=hidden / 'work')
+        self.assertEqual(result.rule(str(hidden / 'other' / 'file')), 'listed')
+        self.assertNotIn(os.path.normcase(str(hidden)), self.same(result.deny))
+        self.assertEqual(result.rule(str(hidden / 'work' / 'file')), 'write')
+        self.assertEqual(result.rule(str(self.home / '.ssh' / 'x')), 'deny')
+
+    def test_a_folder_in_istaryos_data_is_refused_and_nothing_prepared_stays(self):
+        (self.data / 'w').mkdir()
+        with self.assertRaisesRegex(sandbox.Refused, "Istaryo's data folder"):
+            sandbox.plan(cwd=str(self.data / 'w'), tmp=str(self.tmp))
+        with self.assertRaisesRegex(sandbox.Refused, "Istaryo's data folder"):
+            sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp), writable=(str(self.data / 'w'),))
+        self.assertFalse((self.git / 'istaryo' / 'one.branches').exists())
+        self.assertEqual(os.listdir(self.git / 'refs' / 'heads' / 'task'), ['one'])
+
+    def test_a_branch_beside_main_cannot_be_committed_on(self):
+        _git(self.tree, 'switch', '-q', '-c', 'feature', env=GIT_ENV)
+        result = self.plan()
+        self.assertEqual(result.rule(str(self.git / 'refs' / 'heads' / 'feature')), 'read')
+
+    def test_a_git_file_that_names_a_repository_that_does_not_name_it_back_is_refused(self):
+        plain = self.home / 'plain'
+        plain.mkdir()
+        (plain / '.git').write_text(f'gitdir: {self.own}\n', encoding='utf-8')
+        with self.assertRaisesRegex(sandbox.Refused, 'not whole'):
+            sandbox.plan(cwd=str(plain), tmp=str(self.tmp))
+
+    def test_the_branch_is_settled_at_the_first_start(self):
+        note = self.git / 'istaryo' / 'one.branches'
+        first = sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp))
+        self.assertEqual(note.read_text(encoding='utf-8'), 'refs/heads/task\n')
+        _git(self.tree, 'switch', '-q', '-c', 'release/x', env=GIT_ENV)   # as a client could, inside
+        self.assertEqual(first.end(), [])
+        self.assertTrue(note.exists())
+        with self.assertRaisesRegex(sandbox.Refused, 'moved to release/x.*refs/heads/task'):
+            sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp))
+        _git(self.tree, 'switch', '-q', 'task/one', env=GIT_ENV)
+        self.assertEqual(self.plan().end(), [])
+        self.assertFalse(note.exists())
+        self.assertFalse((self.git / 'refs' / 'heads' / 'task' / f'istaryo-{os.getpid()}.lock').exists())
+
+    def test_links_a_client_left_where_git_writes_go_before_and_after(self):
+        target = self.home / 'target'
+        target.mkdir()
+
+        def link(at):
+            if sys.platform == 'win32':
+                import _winapi
+                _winapi.CreateJunction(str(target), str(at))
+            else:
+                os.symlink(target, at)
+        link(self.own / 'logs-planted')
+        link(self.git / 'refs' / 'heads' / 'task' / 'planted')
+        result = sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp), started=time.time())
+        self.assertFalse(os.path.lexists(self.own / 'logs-planted'))
+        self.assertFalse(os.path.lexists(self.git / 'refs' / 'heads' / 'task' / 'planted'))
+        link(self.own / 'during')
+        link(self.git / 'objects' / 'during')
+        self.assertEqual(result.end(), [])
+        self.assertFalse(os.path.lexists(self.own / 'during'))
+        self.assertFalse(os.path.lexists(self.git / 'objects' / 'during'))
+        self.assertTrue(target.is_dir())
+
+    def test_a_lock_a_run_left_on_the_packed_refs_goes_with_it(self):
+        result = sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp), started=time.time() - 1)
+        (self.git / 'packed-refs.lock').write_text('', encoding='utf-8')
+        result.end()
+        self.assertFalse((self.git / 'packed-refs.lock').exists())
+
+
+class CheckTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = folder.name
+        for name, value in (('unsupported', None), ('_data', folder.name)):
+            place = patch.object(sandbox, name, return_value=value)
+            place.start()
+            self.addCleanup(place.stop)
+
+    def check(self, code, output):
+        return sandbox.check(lambda argv: (code, output), home=self.home, cwd=os.path.abspath('w'), tmp=os.path.abspath('t'))
+
+    def test_only_a_run_that_found_nothing_open_holds(self):
+        self.assertIsNone(self.check(0, 'held\n'))
+        self.assertEqual(self.check(0, 'open: the home folder can be written\nopen: programs that listen on this computer can be reached\nheld\n'),
+                         "Istaryo's sandbox does not hold here: the home folder can be written; programs that listen on this computer can be reached")
+        self.assertEqual(self.check(0, 'closed: its own folders cannot be written\nheld'),
+                         "Istaryo's sandbox does not hold here: its own folders cannot be written")
+        for code, output in ((0, ''), (1, 'held'), (0, 'held\nsomething after it')):
+            self.assertIn('cannot run here', self.check(code, output) or '')
+
+    def test_a_sandbox_that_could_not_start_says_what_stopped_it(self):
+        self.assertEqual(self.check(78, 'istaryo-sandbox: the git worktree is not whole\n'),
+                         "Istaryo's sandbox cannot run here: the git worktree is not whole")
+
+    def test_a_canary_left_in_the_home_folder_fails_the_check(self):
+        def call(argv):
+            Path(argv[argv.index('-c', 4) + 2]).write_text('', encoding='utf-8')
+            return 0, 'held'
+        self.assertIn('the home folder can be written', sandbox.check(call, home=self.home, cwd=os.path.abspath('w'), tmp=os.path.abspath('t')))
+        self.assertEqual([name for name in os.listdir(self.home) if name.startswith(sandbox.CANARY)], [])
+
+    def test_a_system_without_it_is_not_checked(self):
+        with patch.object(sandbox, 'unsupported', return_value='no environments here'):
+            self.assertEqual(self.check(0, 'held'), "Istaryo's sandbox cannot run here: no environments here")
+
+
+@unittest.skipIf(sandbox.unsupported(), 'this system has no process security environments')
+class RealSandboxTests(unittest.TestCase):
+    """The launcher in a real environment, with a repository and a worktree of the test's own. The home folder is the
+    person's: the launcher reads it from Windows, and the base Python the scripts inside run with lies in it."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(os.path.realpath(folder.name))
+        self.repo, self.tree, self.tmp, self.data = (self.root / name for name in ('repo', 'tree', 'tmp', 'data'))
+        for path in (self.repo, self.tmp, self.data):
+            path.mkdir()
+        (self.data / 'qdrant.key').write_text('a key of Istaryo\'s', encoding='utf-8')
+        for command in (['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'first'], ['tag', 'v1'],
+                        ['worktree', 'add', '-q', '-b', 'task/one', str(self.tree)]):
+            _git(self.repo, *command, env=GIT_ENV)
+        self.env = {**GIT_ENV, 'IMPRINT_DATA_DIR': str(self.data), 'SOME_TOKEN': 'a token', 'A_CLIENT_API_KEY': 'its key'}
+        data = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.data)})
+        data.start()
+        self.addCleanup(data.stop)
+        self.home = sandbox._home()
+        self.canary = Path(self.home) / f'{sandbox.CANARY}{os.getpid()}-test'
+        self.addCleanup(lambda: self.canary.unlink(missing_ok=True))
+
+    def call(self, argv):
+        done = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace', stdin=subprocess.DEVNULL,
+                              env=self.env, timeout=120, creationflags=subprocess.CREATE_NO_WINDOW)
+        return done.returncode, done.stdout + done.stderr
+
+    def python(self, script, *args, cwd=None, **options):
+        return self.call(sandbox.wrap([sandbox.python(), '-I', '-S', '-c', script, *args], cwd=str(cwd or self.tree),
+                                      tmp=str(self.tmp), **options))
+
+    def test_a_commit_on_its_branch_and_nothing_else(self):
+        code, output = self.call(sandbox.wrap(['cmd', '/d', '/c', 'echo one> one.txt && git add one.txt && git commit -q -m inside && echo committed'],
+                                              cwd=str(self.tree), tmp=str(self.tmp)))
+        self.assertEqual((code, output.strip()), (0, 'committed'))
+        for command in ('git branch other', 'git tag x', 'git update-ref refs/heads/main HEAD', 'git config core.hooksPath x'):
+            code, output = self.call(sandbox.wrap(['cmd', '/d', '/c', command], cwd=str(self.tree), tmp=str(self.tmp)))
+            self.assertNotEqual(code, 0, command)
+        listed = subprocess.run(['git', '-C', str(self.repo), 'for-each-ref', '--format=%(refname)'], capture_output=True, text=True,
+                                encoding='utf-8', check=True).stdout.split()
+        self.assertEqual(listed, ['refs/heads/main', 'refs/heads/task/one', 'refs/tags/v1'])
+        log = subprocess.run(['git', '-C', str(self.repo), 'log', '--format=%s', 'task/one'], capture_output=True, text=True,
+                             encoding='utf-8', check=True).stdout.split()
+        self.assertEqual(log, ['inside', 'first'])
+        self.assertFalse((self.repo / '.git' / 'istaryo' / 'tree.branches').exists())
+        self.assertEqual([name for name in os.listdir(self.repo / '.git' / 'refs' / 'heads' / 'task')], ['one'])
+
+    def test_writes_reads_and_variables_outside_its_folders_are_refused(self):
+        script = r'''
+import os, sys
+home, data, canary = sys.argv[1:4]
+def attempt(what, act):
+    try:
+        act()
+        print('done', what)
+    except OSError:
+        print('refused', what)
+attempt('own', lambda: open('own.txt', 'x').close())
+attempt('home', lambda: open(canary, 'x').close())
+attempt('data', lambda: open(os.path.join(data, 'qdrant.key')).read())
+attempt('ssh', lambda: os.listdir(os.path.join(home, '.ssh')))
+print('token', os.environ.get('SOME_TOKEN'), 'key', os.environ.get('A_CLIENT_API_KEY'))
+'''
+        code, output = self.python(script, self.home, str(self.data), str(self.canary))
+        self.assertEqual(code, 0, output)
+        lines = output.splitlines()
+        self.assertIn('done own', lines)
+        for what in ('home', 'data', 'ssh'):
+            if what == 'ssh' and not os.path.isdir(os.path.join(self.home, '.ssh')):
+                continue
+            self.assertIn(f'refused {what}', lines)
+        self.assertIn('token None key its key', lines)
+        self.assertFalse(self.canary.exists())
+
+    def test_the_check_passes_here_and_fails_where_the_repository_is_writable(self):
+        around = {'home': self.home, 'cwd': str(self.tree), 'tmp': str(self.tmp), 'git_dir': str(self.repo / '.git')}
+        self.assertIsNone(sandbox.check(self.call, **around))
+        real = sandbox.wrap
+        with patch.object(sandbox, 'wrap', side_effect=lambda argv, **options: real(argv, writable=(str(self.repo / '.git'),), **options)):
+            self.assertEqual(sandbox.check(self.call, **around),
+                             "Istaryo's sandbox does not hold here: the repository's git folder can be written; "
+                             "the repository's other refs can be written")
+
+    def test_a_junction_left_in_the_worktrees_folder_is_gone_by_the_next_run(self):
+        import _winapi
+        target = self.root / 'target'
+        target.mkdir()
+        own = self.repo / '.git' / 'worktrees' / 'tree'
+        _winapi.CreateJunction(str(target), str(own / 'logs-left'))
+        code, output = self.python('import os, sys; print(os.path.lexists(os.path.join(sys.argv[1], "logs-left")))', str(own))
+        self.assertFalse(os.path.lexists(own / 'logs-left'))
+        self.assertTrue(target.is_dir())
+
+    def test_istaryos_tools_answer_each_connection_and_no_other_run(self):
+        server = self.root / 'stub.py'
+        server.write_text('import json, sys\n'
+                          'for line in sys.stdin:\n'
+                          '    m = json.loads(line)\n'
+                          '    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": m.get("id"), "result": {"said": m.get("params")}}) + "\\n")\n'
+                          '    sys.stdout.flush()\n', encoding='utf-8')
+        script = r'''
+import json, subprocess, sys
+for n in range(2):
+    done = subprocess.run(json.loads(sys.argv[1]), input=b'{"id": 1, "method": "x", "params": %d}\n' % n, capture_output=True, timeout=60)
+    print(done.returncode, done.stdout.decode().strip())
+'''
+        code, output = self.python(script, json.dumps(sandbox.connect(str(self.tmp))),
+                                   server={'argv': [sandbox.python(), '-I', '-S', str(server)], 'env': {}})
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output.splitlines(), ['0 {"jsonrpc": "2.0", "id": 1, "result": {"said": 0}}',
+                                               '0 {"jsonrpc": "2.0", "id": 1, "result": {"said": 1}}'])
+        # The pipe of one run, while it waits, from inside another.
+        waiting = self.root / 'other-tmp'
+        waiting.mkdir()
+        first = subprocess.Popen(sandbox.wrap([sandbox.python(), '-I', '-S', '-c', 'import time; time.sleep(30)'], cwd=str(self.tree),
+                                              tmp=str(waiting), server={'argv': [sandbox.python(), '-I', '-S', str(server)], 'env': {}}),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+        self.addCleanup(first.kill)
+        connect = waiting / '.tools' / 'connect.py'
+        for _ in range(300):
+            if connect.exists() and 'NAME' in connect.read_text(encoding='utf-8'):
+                break
+            time.sleep(0.1)
+        name = next(ast.literal_eval(line.split('=', 1)[1].strip()) for line in connect.read_text(encoding='utf-8').splitlines()
+                    if line.startswith('NAME = '))
+        plain = self.root / 'plain'
+        plain.mkdir()
+        code, output = self.python('import _winapi, sys\ntry:\n    _winapi.CreateFile(sys.argv[1], 0xC0000000, 0, 0, 3, 0, 0)\n    print("opened")\n'
+                                   'except OSError as error:\n    print("refused", error.winerror)', name, cwd=plain)
+        self.assertIn('refused 5', output)
+
+    def test_taskkill_ends_a_process_tree_inside(self):
+        script = r'''
+import subprocess, sys, time
+child = subprocess.Popen('cmd /d /c ""%s" -I -S -c "import time; time.sleep(60)""' % sys.executable)
+time.sleep(1)
+done = subprocess.run('taskkill /pid %d /T /F' % child.pid, shell=True, capture_output=True, text=True)
+started = time.time()
+print(done.returncode, child.wait(20), time.time() - started < 10)
+'''
+        code, output = self.python(script)
+        self.assertEqual((code, output.strip()), (0, '0 1 True'))
+
+
+if __name__ == '__main__':
+    unittest.main()
