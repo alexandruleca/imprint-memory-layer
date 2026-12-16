@@ -1,8 +1,10 @@
 """Serialized Feature publication against throwaway remote branches."""
 from unittest.mock import patch
 
-from imprint import config_schema, landing, tasks
-from imprint.dispatch import feature_review, git
+import os
+
+from imprint import config_schema, landing, needs_you, tasks
+from imprint.dispatch import feature_ci, git, store
 from test_dispatch_feature_review import CombinedCase
 from test_dispatch_run import _git
 
@@ -67,3 +69,51 @@ class FeatureQueueTests(CombinedCase):
         self.assertNotEqual(self.entry()['landing'], 'landed')
         self.assertIsNone(self.dispatcher.land())
         self.assertEqual(self.entry()['landing'], 'review')
+
+    def test_conflict_repairs_the_feature_then_returns_for_combined_review(self):
+        old = self.queued()
+        latest = self.move_base('done.txt', 'The base changed this too')
+        run = self.dispatcher.land()
+        self.assertIsNotNone(run)
+        self.assertEqual(run['role'], 'landing')
+        self.settle()
+        self.assertEqual(store.get(run['id'])['outcome'], 'prepared', store.get(run['id'])['detail'])
+        resolved = self.remote(self.branch)
+        self.assertEqual(self.remote('dev'), latest)
+        self.assertTrue(all(git.is_ancestor(str(self.repo), parent, resolved) for parent in (latest, old)))
+        self.assertIsNone(self.dispatcher.land())
+        self.assertEqual(self.entry()['landing'], 'review')
+        self.assertEqual(self.review()['outcome'], 'passed')
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+
+    def test_failed_checks_get_a_single_fix_commit_then_fresh_ci_and_review(self):
+        head = self.queued()
+        before = self.remote('dev')
+        with patch.object(feature_ci, 'check', return_value={'ci': 'red', 'detail': 'failed run 17'}), \
+                patch.dict(os.environ, {'FAKE_MODE': 'fix-ci'}):
+            run = self.dispatcher.land()
+            self.assertIsNotNone(run)
+            self.settle()
+        self.assertIn('failed run 17', self.recorded()['prompt'])
+        self.assertEqual(store.get(run['id'])['outcome'], 'prepared', store.get(run['id'])['detail'])
+        self.assertEqual(self.remote(self.branch + '^'), head)
+        self.assertEqual(self.remote('dev'), before)
+        with patch.object(feature_ci, 'check', return_value={'ci': 'green'}) as checks:
+            self.assertIsNone(self.dispatcher.land())
+            self.assertEqual(checks.call_args.args[4], self.remote(self.branch))
+        self.assertEqual(self.entry()['landing'], 'review')
+
+    def test_after_two_failed_sessions_the_person_gets_the_reason(self):
+        self.queued()
+        latest = self.move_base('done.txt', 'conflict')
+        with patch.dict(os.environ, {'FAKE_MODE': 'landing-extra-commit'}):
+            for _ in range(2):
+                run = self.dispatcher.land()
+                self.assertIsNotNone(run)
+                self.settle()
+                self.assertEqual(store.get(run['id'])['outcome'], 'failed')
+        self.assertIsNone(self.dispatcher.land())
+        self.assertEqual(self.remote('dev'), latest)
+        held, = tasks.listing(feature=self.feature, assignee='user')
+        self.assertIn('parents', held['description'])
+        self.assertIn(held['id'], [row['task'] for row in needs_you._task_rows('default')])

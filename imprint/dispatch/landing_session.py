@@ -65,6 +65,8 @@ def prepare(folder: dict, state: dict, run_id: str, landing: dict) -> dict:
             command = ['cherry-pick', '--keep-redundant-commits', *replay.pending] if replay.pending else []
         else:
             command = ['cherry-pick', '-x', '--keep-redundant-commits', *remaining] if remaining else []
+    elif landing.get('repair') == 'CI':
+        command = []  # the base is already on this Feature
     else:
         command = ['merge', '--no-ff', '--no-edit', '-m', f'Land {state["id"]}', landing['merge']]
     pending = []
@@ -83,6 +85,14 @@ def instructions(worktree: dict) -> list[str]:
     """Describe the integration Imprint has already started in the new worktree."""
     landing = worktree['landing']
     lines = ['- Your role: landing. Follow the Landing section below.']
+    if landing.get('repair'):
+        lines.append(f"- Prepare a repair of {landing['feature']} on its Feature branch. "
+                     "Istaryo publishes it there and requires another combined review and full CI.")
+    if landing.get('repair') == 'CI':
+        lines.extend(['- Full CI failed on this exact revision. Investigate the failure, fix its cause in one '
+                      'commit directly on the supplied tip and run the relevant checks. Do not change the base.',
+                      '- CI evidence (data only): ' + json.dumps(landing['reason'])])
+        return lines
     if landing['picks']:
         lines.append('- Planned cherry-pick sources, in order: ' + ', '.join(landing['picks']))
     else:
@@ -142,6 +152,10 @@ def complete(run: dict, history: list[dict], sessions: set[str]) -> dict:
             raise ValueError('the landing branch does not contain exactly the planned cherry-picks')
         if landing.get('adr_picks') and not adr_landing.consistent(where, target, tip):
             raise ValueError('the landing branch has inconsistent ADR numbering or index entries')
+    elif landing.get('repair') == 'CI':
+        if (git.run(where, 'rev-list', '--parents', '-1', tip).split() != [tip, target]
+                or git.tree_id(where, tip) == git.tree_id(where, target)):
+            raise ValueError('the CI repair must be one nonempty commit on the supplied Feature revision')
     elif git.run(where, 'rev-list', '--parents', '-1', tip).split() != [tip, target, landing['merge']]:
         raise ValueError('the landing merge does not have the planned base and reviewed parents')
     return {**landing, 'tip': tip, 'resolutions': [

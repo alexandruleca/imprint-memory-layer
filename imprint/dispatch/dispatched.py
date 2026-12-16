@@ -33,7 +33,7 @@ from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from ..tasks.feature_trials import lines as branch_warnings
 from ..tasks.text import indented, one_line
-from . import feature_review, feature_work, folders, git, grok, guards, landing_session, opencode, refguard, run_temp, runners, store, worktrees
+from . import feature_repair, feature_review, feature_work, folders, git, grok, guards, landing_session, opencode, refguard, run_temp, runners, store, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -1853,7 +1853,10 @@ def _finish_landing(run: dict, label: str, exit_code: int | None) -> str | None:
         if current['status'] != 'done' or current.get('blocked') or not holder or holder['session'] not in sessions:
             return 'the Task or landing claim changed during verification'
         shared = guards.is_feature_branch(result['base'])
-        if shared:
+        if result.get('repair'):
+            feature_repair.publish(current, result, workspace)
+            tasks.release(task, actor=SYSTEM, workspace=workspace, expected_session=holder['session'])
+        elif shared:
             feature_work.review_resolution(current, result, workspace, holder['session'])
         else:
             tasks.release(task, actor=SYSTEM, workspace=workspace, expected_session=holder['session'])
@@ -2138,6 +2141,9 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             pass  # A file in the distribution's /tmp; it goes with the next restart.
     ended = store.get(run_id)
     if outcome == 'failed':
+        if (state and run['role'] == 'landing' and run.get('pid')
+                and feature_repair.failed(ended, state, detail)):
+            return ended
         guards.after_failure(ended)
     return ended
 

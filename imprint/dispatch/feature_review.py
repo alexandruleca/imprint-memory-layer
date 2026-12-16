@@ -90,7 +90,8 @@ def _observe(feature: dict, entry: dict, group: list, workspace: str) -> None:
     latest = feature_work._fetch(path, remote, base)
     if not all(git.is_ancestor(path, child['landing_commit']['commit'], head) for child in merged):
         raise git.GitError('The Feature branch no longer includes every recorded landing')
-    complete = complete and git.is_ancestor(path, latest, head)
+    conflict = complete and not git.is_ancestor(path, latest, head)
+    complete = complete and not conflict
     inputs = dict(head=head, base=latest, members=_revisions(group))
     same = all(previous.get(k) == v for k, v in inputs.items())
     review = 'pending' if complete else 'waiting'
@@ -98,6 +99,12 @@ def _observe(feature: dict, entry: dict, group: list, workspace: str) -> None:
         review = previous['review']
     ci = feature_ci.check(path, remote, branch, base, head, feature, passed=review == 'passed')
     result = dict(inputs, **ci, review=review, rounds=0 if waiting else previous.get('rounds', 0))
+    if previous.get('attempts') and previous.get('base') == latest and previous.get('members') == inputs['members']:
+        result['attempts'] = previous['attempts']
+    if conflict:
+        result.update(repair='conflict', review='waiting', detail=f'Merge conflict bringing {base} into {branch}.')
+    elif complete and ci['ci'] == 'red':
+        result.update(repair='CI', review='waiting')
     tasks.feature_branches.verification(feature, project, _standing(result), result, workspace=workspace)
 
 

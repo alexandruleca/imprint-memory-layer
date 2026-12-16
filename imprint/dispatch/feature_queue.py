@@ -7,7 +7,7 @@ import time
 import uuid
 
 from .. import tasks
-from . import base_ci, deploy, feature_review, folders, git, guards, merge_repo, worktrees
+from . import base_ci, deploy, feature_repair, feature_review, folders, git, guards, merge_repo, worktrees
 
 
 def _ready(feature: dict, entry: dict, group: list) -> bool:
@@ -104,7 +104,12 @@ def land(workspace: str, *, pr_only: bool, deferred: set, start_landing):
                     key=lambda item: (item[0]['status_at'], item[0]['id'], item[2][0]['project']))
     for feature, entry, group in groups:
         try:
-            if _ready(feature, entry, group):
+            proof = entry.get('verification') or {}
+            if proof.get('repair'):
+                run = feature_repair.start(feature, group, proof, workspace, start_landing)
+                if run:
+                    return run
+            elif _ready(feature, entry, group):
                 run = _publish(workspace, feature, entry, group, deferred)
                 if run:
                     return run
