@@ -316,6 +316,7 @@ A visitor's spot is described inside that quote too, and a passage they pin is k
 A text file is sent inline; any other file is a path the MCP server reads inside the session's project folder or the temp folder, never a hidden folder or a file named like a secret.
 The file that was checked is the one that is read, even if a folder on the way becomes a link meanwhile ([ADR 0453](adr/0453-a-publish-reads-the-file-it-checked.md)).
 When Istaryo runs on Windows and the project is in WSL, the files are read inside the distribution, which needs `python3` for it.
+When Istaryo is installed in WSL and the project is on a Windows drive such as `/mnt/c`, agents copy a file to `/tmp` and publish that.
 A file may hold 25 MB, a Version 50 MB and up to 200 files.
 A publish whose text holds what Istaryo's redaction takes for a credential is refused, naming the file; nothing is stored.
 The rules block and the MCP handshake tell agents to publish work meant to be looked at as an Istaryo Artifact and to give its link, unless you ask for another place, and the built-in `imprint-artifacts` skill says how to write one.

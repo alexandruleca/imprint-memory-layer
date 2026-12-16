@@ -33,8 +33,10 @@ def read(files, roots, file_limit, total_limit):
     """The bytes of each of ``files``, pairs of the name to say in a message
     and the path, or ValueError: each must be a regular file inside one of
     ``roots``, in no hidden folder, and not named like a secret. The roots
-    are the resolved paths they had when the session started."""
-    bases = [base for base in map(_base, roots) if base is not None]
+    are the resolved paths they had when the session started, and are not
+    resolved again: a session that may write around a root can put a link in
+    its place, and what that link leads to is outside the root."""
+    bases = [base for base in map(Path, roots) if not too_wide(base)]
     found, total = [], 0
     for name, path in files:
         target = _checked(name, path, bases)
@@ -60,19 +62,6 @@ def answer(request):
     except ValueError as error:
         return {'refused': str(error)}
     return {'files': [base64.b64encode(data).decode('ascii') for data in found]}
-
-
-def _base(root):
-    """A root as a folder; None when it is missing, too wide, or its path now
-    leads elsewhere: a session that may write around a root can put a link
-    in its place."""
-    base = Path(root)
-    try:
-        if base.resolve(strict=True) != base:
-            return None
-    except (OSError, RuntimeError, ValueError):
-        return None
-    return None if too_wide(base) else base
 
 
 def _checked(name, path, bases):
