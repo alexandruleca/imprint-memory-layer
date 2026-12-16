@@ -33,6 +33,7 @@ import { artifactHref, KindChip } from "./artifact-card";
 import { CommentedArtifact, type CommentedParts } from "./comments";
 import { CompareDialog } from "./compare";
 import { CanvasStage, type CanvasPlace } from "./canvas";
+import { CanvasEditor, type Arrangement } from "./canvas-editor";
 import { DeckStage } from "./deck";
 import { FullscreenBar, fullscreenClass, useFullscreen, type FullscreenMode } from "./fullscreen";
 import { AboutPanel, SharePanel, VersionsPanel, type ComparePair, type Editing } from "./panels";
@@ -287,7 +288,9 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   // CommentedArtifact remounts for every Version. A slide's id survives reordering.
   const lastSlide = useRef<string | null>(null);
   const [deckPanels, setDeckPanels] = useState({ list: true, notes: true });
+  const [playing, setPlaying] = useState(false);
   const canvasPlace = useRef<CanvasPlace | null>(null);
+  const [arranging, setArranging] = useState<Arrangement | null>(null);
   const [frameWidth, setFrameWidth] = useState<FrameWidth>("full");
   const escapeRef = useRef(false);
   // The page, not the box that shows the Artifact: that box is made again when another Version opens (ADR 0428).
@@ -354,8 +357,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
   const links = artifact.links ?? [];
   const live = links.filter((l) => standing(l, now) === "live");
   const newest = artifact.latest;
-  // A Demo replays a Presentation; it is not presented itself (ADR 0419). A Presentation records one page, and a canvas is many.
-  const presentsLinks = shown.kind !== "demo" && shown.kind !== "canvas";
+  // A Demo replays a Presentation (ADR 0419).
+  const presentsLinks = shown.kind !== "demo";
   const openVersion = (v: ArtifactVersion) => onOpenVersion(v.id === artifact.latest ? undefined : v.id);
 
   /** Presents a live link: its Version opens first when another is shown. */
@@ -422,7 +425,7 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
     );
     return (
       <>
-        <EscapeOwner taken={parts.escapeTaken} escapeRef={escapeRef} />
+        <EscapeOwner taken={parts.escapeTaken || playing} escapeRef={escapeRef} />
         <div inert={covered} className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
           <Pill className="max-w-[min(100%,34rem)] min-w-0 pr-2">
             <Button size="icon-sm" variant="ghost" className="shrink-0 rounded-full" aria-label="All Artifacts" title="All Artifacts" onClick={onBack}>
@@ -504,7 +507,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
                 {content}
               </DeckStage>
             ) : shown.kind === "canvas" && shown.view ? (
-              <CanvasStage artifact={artifact.id} version={shown} workspace={workspace} sandbox={FRAME_SANDBOX} full={covered} placeRef={canvasPlace} />
+              <CanvasStage tools={parts.canvas} artifact={artifact.id} version={shown} workspace={workspace} sandbox={FRAME_SANDBOX} full={covered} placeRef={canvasPlace} onPlaying={setPlaying}
+                onArrange={latest && !covered ? setArranging : undefined} />
             ) : content}
           </StageBox>
           {layout !== "phone" && sidePanel}
@@ -556,6 +560,8 @@ export function ArtifactViewer({ id, version, workspace, onOpenVersion, onBack }
         <EditDialog key={editing ?? "closed"} editing={editing} artifact={artifact} workspace={workspace} onClose={() => setEditing(null)}
           onSaved={async () => { await detail.refresh(); }} onDeleted={() => { setEditing(null); onBack(); }} />
       )}
+      {arranging && <CanvasEditor {...arranging} artifact={artifact.id} workspace={workspace} sandbox={FRAME_SANDBOX} latest={artifact.latest}
+        close={() => setArranging(null)} saved={() => { setArranging(null); void detail.refresh(); if (version) onOpenVersion(undefined); }} />}
       {comparing && <CompareDialog artifact={artifact} shown={shown} pair={comparing} workspace={workspace} onClose={() => setComparing(null)} />}
       {sharing && (
         <ShareDialog key={sharing.id} artifact={artifact} version={sharing} workspace={workspace} now={now} onAnswer={tookLinks}

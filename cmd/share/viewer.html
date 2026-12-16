@@ -168,6 +168,19 @@ iframe.behind { visibility: hidden; }
 .state h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }
 .state p { margin: 0; color: var(--muted); }
 progress { width: 100%; margin-top: 1rem; }
+.canvas-view { position:absolute; inset:0; display:flex; flex-direction:column; background:#eef1f5; color:#152538; }
+.canvas-actions { display:flex; flex-wrap:wrap; align-items:center; gap:5px; background:white; padding:7px; border-bottom:1px solid #d5dbe2; }
+.canvas-actions button, .canvas-actions select { border:1px solid #c5cdd7; border-radius:8px; background:white; color:#132338; min-height:36px; padding:4px 10px; cursor:pointer; font:inherit; }
+.canvas-actions select { min-width:85px; max-width:210px; flex:1; }
+.canvas-actions button:disabled { opacity:.5; cursor:default; }
+.canvas-actions .play { color:white; background:#075b9c; }
+.canvas-area { flex:1; position:relative; overflow:hidden; touch-action:none; user-select:none; cursor:grab; background:radial-gradient(#bac7d7 1px, transparent 1px) 0 0/24px 24px; }
+.canvas-world { position:absolute; transform-origin:0 0; }
+.canvas-screen { position:absolute; background:white; box-shadow:0 4px 24px #19263426; }
+.canvas-screen span { position:absolute; bottom:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:18px; width:100%; }
+.canvas-note { position:absolute; width:300px; padding:16px; background:#fff1b8; white-space:pre-wrap; overflow-wrap:anywhere; font-size:22px; }
+.canvas-alone { flex:1; overflow:auto; display:flex; }
+.canvas-alone iframe { flex:none; margin:auto; }
 </style>
 </head>
 <body>
@@ -228,6 +241,7 @@ progress { width: 100%; margin-top: 1rem; }
 </nav>
 <script src="/present.js"></script>
 <script src="/comment.js"></script>
+<script src="/canvas-view.js"></script>
 <script src="/viewer.js"></script>
 </body>
 </html>

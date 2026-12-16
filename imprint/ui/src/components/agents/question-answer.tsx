@@ -74,8 +74,10 @@ export function QuestionAnswer({ task, workspace, question, now, onAnswered, cla
       <p className="text-sm break-words">{question.text}</p>
       {question.assumed !== null ? (
         <p className="text-xs text-muted-foreground">
-          Nobody answered in time, so Istaryo assumed <span className="font-medium text-foreground">{question.assumed}</span>
-          {question.assumed_at !== null && <> (<Timestamp seconds={question.assumed_at} now={now} />)</>}. Answer to change it.
+          {question.why != null ? "Mend settled it with" : "Nobody answered in time, so Istaryo assumed"}{" "}
+          <span className="font-medium text-foreground">{question.assumed}</span>
+          {question.assumed_at !== null && <> (<Timestamp seconds={question.assumed_at} now={now} />)</>}
+          {question.why ? <>: {question.why.replace(/\.$/, "")}</> : null}. Answer to change it.
         </p>
       ) : question.until !== null ? (
         <p className="text-xs text-muted-foreground">

@@ -64,6 +64,7 @@ const (
 	// the service worker leaves it, and the page itself, to the relay.
 	shareBootstrapPath = "/.imprint/bootstrap.js"
 	shareDeckPath      = "/.imprint/deck.js"
+	shareCanvasPath    = "/.imprint/canvas.js"
 
 	shareLinksPerConnection = 1000
 	shareGetsPerProvider    = 16
@@ -94,6 +95,10 @@ var (
 	shareViewerScript []byte
 	//go:embed share/bootstrap.html
 	shareBootstrapPage []byte
+	//go:embed share/canvas.js
+	shareCanvasScript []byte
+	//go:embed share/canvas-view.js
+	shareCanvasView []byte
 	//go:embed share/deck.js
 	shareDeckScript []byte
 	//go:embed share/bootstrap.js
@@ -486,6 +491,8 @@ func (s *shareRelay) serveName(w http.ResponseWriter, r *http.Request, name shar
 			serveShareFile(w, "text/html; charset=utf-8", shareBootstrapPage)
 		case read && r.URL.Path == "/sw.js":
 			serveShareFile(w, "text/javascript; charset=utf-8", shareServiceWorker)
+		case read && r.URL.Path == shareCanvasPath:
+			serveShareFile(w, "text/javascript; charset=utf-8", shareCanvasScript)
 		case read && r.URL.Path == shareDeckPath:
 			serveShareFile(w, "text/javascript; charset=utf-8", shareDeckScript)
 		case read && r.URL.Path == shareBootstrapPath:
@@ -504,6 +511,8 @@ func (s *shareRelay) serveName(w http.ResponseWriter, r *http.Request, name shar
 	switch {
 	case read && r.URL.Path == "/":
 		serveShareFile(w, "text/html; charset=utf-8", shareViewerPage)
+	case read && r.URL.Path == "/canvas-view.js":
+		serveShareFile(w, "text/javascript; charset=utf-8", shareCanvasView)
 	case read && r.URL.Path == "/viewer.js":
 		serveShareFile(w, "text/javascript; charset=utf-8", shareViewerScript)
 	case read && r.URL.Path == shareViewerPresentScript:

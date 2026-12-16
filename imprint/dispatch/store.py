@@ -163,6 +163,9 @@ def _prepare(conn: sqlite3.Connection) -> None:
                 conn.execute("INSERT INTO roles SELECT workspace, 'refine', enabled, changed_at FROM refine_switches")
     conn.execute('CREATE TABLE IF NOT EXISTS land_policy (workspace TEXT PRIMARY KEY,'
                  ' pr_only INTEGER NOT NULL, handbacks INTEGER NOT NULL, handback_only INTEGER NOT NULL)')
+    # Whether Mend may decide for the person in a workspace on this device; no row is off (ADR 0491).
+    conn.execute('CREATE TABLE IF NOT EXISTS mend_policy (workspace TEXT PRIMARY KEY, decides INTEGER NOT NULL,'
+                 ' changed_at REAL NOT NULL)')
     conn.execute('CREATE TABLE IF NOT EXISTS rotation (workspace TEXT NOT NULL, place TEXT NOT NULL, last TEXT NOT NULL,'
                  ' changed_at REAL NOT NULL, PRIMARY KEY (workspace, place))')
     # Optional client per session-starting role, per workspace on this device (amends ADR 0261).
@@ -398,6 +401,22 @@ def set_roles(workspace: str, wanted, *, legacy: set[str] | None = None, review_
                          '(workspace) DO UPDATE SET enabled = excluded.enabled, changed_at = excluded.changed_at',
                          (workspace, int(on), now))
     return wanted
+
+
+def mend_decides(workspace: str) -> bool:
+    """Whether the person lets Mend decide for them in ``workspace`` on this
+    device (ADR 0491); off until they switch it on. It is not a role: paired
+    devices are not told, and it says nothing while Mend is off."""
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT decides FROM mend_policy WHERE workspace = ?', (workspace,)).fetchone()
+    return bool(row and row['decides'])
+
+
+def set_mend_decides(workspace: str, on: bool) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT INTO mend_policy (workspace, decides, changed_at) VALUES (?, ?, ?) ON CONFLICT'
+                     ' (workspace) DO UPDATE SET decides = excluded.decides, changed_at = excluded.changed_at',
+                     (workspace, int(on), time.time()))
 
 
 def set_role(workspace: str, role: str, enabled: bool) -> set[str]:

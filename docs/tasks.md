@@ -260,10 +260,48 @@ Handoff repair checks every configured remote and refuses if it cannot prove the
 A Stale claim repair preserves the Task's status.
 Mend reserves a CI run before submitting the rerun and keeps the reservation if submission fails or its result is uncertain.
 Nothing else is repairable, and no repair touches a Task a live interactive session holds, merges, pushes, deletes, moves a status, changes settings or touches the person's checkout.
+When you let it, a mending also settles what waits for you but does not need you ([Deciding for you](#deciding-for-you)).
 Systemic causes and lessons for agents become **Backlog** Tasks with evidence.
 A reservation is for the symptom, so the mending can comment while the Task's Handoff and any live or Stale claim stay.
 On a Task held by a live interactive session, it comments to that holder only.
 See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0312](adr/0312-mend-survives-switch-offs-and-coordinates-attempts.md) and [ADR 0313](adr/0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md).
+
+#### Deciding for you
+
+With **Decides for you** on, a mending may make decisions in your place, so that Needs you holds what needs you.
+It is off by default and set per device and workspace: tick it under **Mend** in the Board's Dispatcher strip, or run `istaryo tasks dispatch mend-decides on`.
+Only you change it, and with Mend off it does nothing.
+
+The session asks through `mend_decide` with its reason, and Istaryo checks the request and makes the change itself, or refuses it:
+
+- **Settle a Question** with one of its options: a `decision`, or an `access` one with an option that needs nothing from you.
+  It is an Assumption, so your own later answer still counts ([Questions](#questions)).
+- **Hand back** a Task that Istaryo or an agent assigned to you, with numbered instructions for the next agent.
+  The Dispatcher counts its failed sessions and returned reviews from there.
+- **Correct** a Task's description or acceptance criteria, or its Blockers.
+- **Clear** a Blocked mark whose reason is over.
+- **Release** a follow-up of a follow-up, which otherwise waits for you.
+- **Settle comments** addressed to you, with a reply or as information only.
+
+Mend also looks at what waits for you before it needs you.
+Each entry about a Task (a Question, a Task assigned to you, one to review or merge, a follow-up, a Stale Task, a Blocker, work to land or a comment) is offered to a mending once it has waited `dispatch.mend.waiting_minutes` (30 by default; 0 never), and again only when its reason starts anew.
+One mending takes up to ten entries of one project, those that hold up most other Tasks first.
+It settles what it can and leaves the rest with you, with one sentence on what each needs from you.
+Agents' permission prompts and workspaces to approve are never offered, nor are the entries of a Task you took, one a live session holds, or one that waits on a `security`, `data-loss` or `spending` Question.
+Before the session starts, each entry is reserved on the Board, so two paired devices do not look at the same one ([ADR 0494](adr/0494-what-waits-for-the-person-wakes-mend-in-batches.md)).
+
+These stay with you:
+
+- a Task that waits on a `security`, `data-loss` or `spending` Question, and an `access` option that names something of yours, such as a sign-in, a grant or an install;
+- a Task you assigned to yourself, and one a live session holds;
+- a Blocker you linked, a Blocked mark you set, and text you edited after Mend did;
+- a Task on which Mend has made the same kind of decision twice;
+- moves to Done, merges, releases, deletes, roles and settings, which Mend never makes.
+
+Each decision is signed **Mend** on the Task, with its reason, and the Task's history keeps what it replaced.
+The Mend log and the day's digest list them.
+A paired device on an earlier release still shows an `access` Question Mend settled as waiting.
+See [ADR 0491](adr/0491-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md).
 
 #### Asking for a mending
 
@@ -281,9 +319,9 @@ See [ADR 0314](adr/0314-the-person-asks-for-a-mending-of-a-task-on-this-device.m
 
 #### The Mend log and the daily digest
 
-The **Mend log** keeps this device's mendings with their diagnoses, each repair Istaryo performed or refused, and the Tasks each mending filed.
+The **Mend log** keeps this device's mendings with their diagnoses, each repair Istaryo performed or refused, each decision made for you or refused, each Task left with you and why, and the Tasks each mending filed.
 The advanced dashboard shows it under **Forge → Mend**, newest first, a page at a time.
-Each day with entries gets one **Mend digest** in Needs you once the day has ended: its mendings, repairs performed or refused, and the Tasks Mend filed, for the last seven days.
+Each day with entries gets one **Mend digest** in Needs you once the day has ended: its mendings, its repairs and decisions, done or refused, and the Tasks Mend filed, for the last seven days.
 Dismissing the digest reads it, and it does not come back.
 The log and the digest are this device's own.
 See [ADR 0315](adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md).
@@ -379,14 +417,14 @@ The category decides what happens when you do not answer:
 | --- | --- |
 | `decision` | After `dispatch.decision_wait_hours` (12 by default; 0 never), a device whose Dispatcher has Work on takes the recommendation (Land can take recommendations on landing Questions), as Istaryo, and offers the Task again; the session that takes it goes ahead and records it as an **Assumption** in a comment to you and in its checkpoint. Needs you and the asking agent are told when that happens only while a device, this one or a paired one, has a role on in the workspace that would take it; otherwise they are told it waits for you. |
 | `security`, `data-loss`, `spending` | Waits for you, however long: credentials and permissions, deleting or overwriting data, money and paid quotas are never decided by default. |
-| `access` | Waits for you: something only you have, such as a device, a sign-in, an install or a grant. |
+| `access` | Waits for you: something only you have, such as a device, a sign-in, an install or a grant. With **Decides for you** on, Mend may settle it with an option that needs nothing from you ([Deciding for you](#deciding-for-you)). |
 
 An Assumption stays on Needs you while its Task is open, so you can still answer it.
 A session acted on it when it claimed the Task after the Assumption in the Board's order of events, however far the devices' clocks differ.
 An answer that differs from an Assumption a session already acted on ends any claim on the open Task so the old run cannot submit on the superseded assumption, and sends it back to Ready while it is In progress or in Review, and once it is Done creates a Ready Task, "Change `<assumption>` to `<answer>`", in the same project and Feature, linked to the Done one.
 For a landing Question on a Done Task, a differing answer ends any active landing claim until a deployment event follows the Question in the Board's event order, even when the devices' wall clocks disagree.
 After such a deployment, the differing answer creates the follow-up Task.
-Every device applies an assumption only to a `decision` Question, whatever an agent or a paired device wrote.
+Every device applies an assumption only to a `decision` Question, or to an `access` one Mend settled ([Deciding for you](#deciding-for-you)), whatever an agent or a paired device wrote.
 Only you clear a Question that waits for you: while a Task asks one in another category, an agent's unblock or new block of it is refused, and so is an agent's removal of `user` from a Task's assignees ([ADR 0343](adr/0343-only-the-person-clears-a-question-that-waits-for-them-or-takes-user-off-a-task.md)).
 
 ## From the terminal
@@ -408,6 +446,7 @@ istaryo tasks dispatch roles review,land     # what this device's Dispatcher doe
 istaryo tasks dispatch roles work,review --until-tasks T-99bj7  # a temporary switch: Mend asks you to switch Land back once the installed release carries T-99bj7 (ADR 0331)
 istaryo tasks dispatch on                      # shortcut: the Work and Review roles on; `off` switches every role off (ADR 0220)
 istaryo tasks dispatch refine on               # shortcut: the Refine role, Backlog refinement, on or off (ADR 0230)
+istaryo tasks dispatch mend-decides on         # with Mend on: let it settle what waits for you but does not need you; off stops it (ADR 0491)
 istaryo tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher work this Feature's Tasks; off stops it (ADR 0258)
 istaryo tasks branches T-2b9h0 opt-out         # each Task of this Feature lands on the base (ADR 0453)
 istaryo tasks branches T-2b9h0 pause           # hold the Feature's landing; resume continues it

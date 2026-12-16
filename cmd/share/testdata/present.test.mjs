@@ -147,6 +147,11 @@ test('events are kept only in the contract\'s shapes', () => {
   assert.deepEqual(P.eventOf({k: 'comment', id: 'c1', op: 'hide', t: 5}), {k: 'comment', id: 'c1', op: 'hide'});
   assert.equal(P.eventOf({k: 'comment', id: 'c1', op: 'add', pin: {type: 'point', x: 2, y: 0}, label: '1', author: 'visitor', text: 'x'}), null);
   assert.equal(P.eventOf({k: 'later', anything: true}), null);
+  const view = {screen: null, page: 'home', x: -250, y: 20, width: 390, height: 844};
+  assert.deepEqual(P.eventOf({k: 'canvas', view: {...view, extra: true}}), {k: 'canvas', view});
+  for (const bad of [{screen: '../escape'}, {page: ''}, {x: Infinity}, {height: -1}, {width: 0}]) {
+    assert.equal(P.eventOf({k: 'canvas', view: {...view, ...bad}}), null);
+  }
   assert.deepEqual(P.eventOf({k: 'where', heading: '  Pricing ', t: 3}), {k: 'where', heading: 'Pricing', t: 3});
 });
 

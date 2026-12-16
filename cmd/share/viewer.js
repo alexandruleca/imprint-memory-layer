@@ -481,6 +481,8 @@
   // entry, its Version's id, its HTML pages and every path; null for a Demo,
   // whose pages carry no pin tool.
   function present(origin, linkId, linkKey, page, kind, copy) {
+    const canvas = copy?.canvas;
+    let canvasView = null;
     const deck = kind === 'deck' ? slideControls(origin, page) : null;
     const P = window.ImprintPresent;
     if (!P || typeof WebSocket !== 'function' || typeof DecompressionStream !== 'function' || !inflates()) return;
@@ -622,6 +624,7 @@
     // that names no page). Until the first meta the visitor joins on their
     // copy.
     function unfollowable() {
+      if (canvas) return false;
       if (personPage === null) return known;
       const found = target();
       return found === null || noTool.has(found);
@@ -638,6 +641,7 @@
     // person's page, opening that page when the copy shows another, and asks
     // the pin tool there to put the person's place at the top of the view.
     function keepUp(smooth) {
+      if (canvas) return;
       if (!presenting || !following || view() !== 'copy' || unfollowable()) return;
       const found = target();
       if (found === null) return;
@@ -681,6 +685,7 @@
 
     function render() {
       const showReplica = view() === 'replica';
+      if (canvas) canvas.follow(presenting && following && personVersion === copy.version ? canvasView : null);
       if (deck) deck(presenting && following && target() === copy.entry ? personSlide : null, showReplica);
       if (replica) {
         replica.classList.toggle('behind', !showReplica);
@@ -706,7 +711,7 @@
       if (following) askFollow.hidden = true;
       // The Exact view is a choice while following; a page the copy cannot show is followed in it, with a note.
       const forced = following && unfollowable();
-      exactButton.hidden = !following || forced;
+      exactButton.hidden = !!canvas || !following || forced;
       exactButton.setAttribute('aria-pressed', String(showReplica));
       exactNote.hidden = !forced;
       exactNote.textContent = forced ? `Exact view: your copy cannot show the page ${someone()} shows.` : '';
@@ -1359,7 +1364,7 @@
     }
 
     function openReplica() {
-      if (replica) return;
+      if (replica || canvas) return;
       replica = document.createElement('iframe');
       replica.className = 'replica';
       replica.setAttribute('sandbox', 'allow-scripts allow-same-origin');
@@ -1490,6 +1495,9 @@
           case 'where':
             where = event.heading;
             break;
+          case 'canvas':
+            canvasView = event.view;
+            break;
           case 'chapter':
             chapter = event.title;
             personSlide = event.slide || null;
@@ -1554,6 +1562,7 @@
       known = false;
       chapter = '';
       personSlide = null;
+      canvasView = null;
       where = '';
       personPage = null;
       personVersion = null;
@@ -1949,9 +1958,14 @@
       pages: new Set(bundle.files.filter((file) => file.type === 'text/html').map((file) => file.path)),
       files: new Set(paths),
     };
+    // Read the board before transferring its buffer to the isolated page origin.
+    if (bundle.header.kind === 'canvas') copy.canvas = window.ImprintCanvas?.(origin, bundle.files);
     const frame = start(origin, bundle.header.entry, bundle.files, bundle.header.title,
       bundle.header.expires_at * 1000 - skew, bundle.header.kind,
-      (opened) => present(origin, label, raw, opened, bundle.header.kind, copy));
+      (opened) => {
+        copy?.canvas?.mount(stage, opened);
+        present(origin, label, raw, opened, bundle.header.kind, copy);
+      });
     // The Comment tool (comment.js, ADR 0417) works over the frame, with the link's key.
     document.dispatchEvent(new CustomEvent('imprint-page', {
       detail: {frame, origin, link: label, key: raw, header: bundle.header},

@@ -602,7 +602,8 @@ class Dispatcher:
                       for state in mending.due(workspace)]
         candidates.sort(key=lambda entry: entry[1]['symptom']['kind'] != symptoms.SWITCH_OFF)
         for workspace, state in candidates:
-            if state.get('id') and (self._skips(workspace, mending.ROLE) or claimcheck.hold_reason(workspace)):
+            if mending.reserves(state['symptom']) and (
+                    self._skips(workspace, mending.ROLE) or claimcheck.hold_reason(workspace)):
                 continue
             started = self._start_mend(state, workspace)
             if started is not _PASSED:

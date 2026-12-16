@@ -4,7 +4,7 @@ are checked when a change is made, not here: an event from a paired device is ap
 
 from __future__ import annotations
 
-from .actors import _who
+from .actors import MEND, _who
 
 
 def _created(state: dict | None, event: dict) -> dict:
@@ -147,17 +147,19 @@ def _blocked(state: dict, event: dict) -> dict:
 
 def _answered(state: dict, event: dict) -> dict:
     """The person's answer to a Question, or Imprint's assumption of its
-    recommendation once its wait is over (ADR 0256). An assumption applies
-    only to an unanswered ``decision`` Question, whatever a device sends;
-    the person's first answer stands, and replaces an assumption, which is
-    kept beside it."""
+    recommendation once its wait is over (ADR 0256), or Mend's choice of an
+    option (ADR 0491). An assumption applies only to an unanswered
+    ``decision`` Question, or an ``access`` one when Mend made it, whatever
+    a device sends; the person's first answer stands, and replaces an
+    assumption, which is kept beside it."""
     data = event['data']
     question = next((q for q in state.get('questions', []) if q['id'] == data.get('question')), None)
     if question is None:
         return state
     assumed = data.get('assumed') is True
+    mend = event['actor'] == 'system' and data.get('by') == MEND
     held = question.get('answer')
-    if assumed and (held or question.get('category') != 'decision'):
+    if assumed and (held or question.get('category') not in (('decision', 'access') if mend else ('decision',))):
         return state
     if held and not held.get('assumed'):
         return state
@@ -165,6 +167,8 @@ def _answered(state: dict, event: dict) -> dict:
         question['assumption'] = held
     question['answer'] = {'text': data.get('answer', ''), 'option': data.get('option'), 'assumed': assumed,
                           'by': _who(event), 'at': event['recorded_at']}
+    if assumed and mend:
+        question['answer']['why'] = data.get('why') or ''  # only Mend's choices carry a reason
     if (state.get('blocked') or {}).get('question') == question['id']:
         state['blocked'] = None
     return state

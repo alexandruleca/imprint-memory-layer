@@ -29,11 +29,12 @@ def _run(run_id: str, *, task: str | None, role: str = 'mend', started: float | 
 
 
 def _log(at: float, *, outcome: str = 'mended', task: str | None = None, run_id: str | None = None,
-         diagnosis: str = 'The Blocker already landed.', kind: str = symptoms.PASS_OVER) -> dict:
+         diagnosis: str = 'The Blocker already landed.', kind: str = symptoms.PASS_OVER,
+         detail: str | None = None) -> dict:
     """A Mend log entry written at ``at``."""
     entry = mending.add_log(workspace='default', symptom={'kind': kind, 'id': None, 'task': task, 'project': 'shop',
                                                           'workspace': 'default'},
-                            diagnosis=diagnosis, run_id=run_id, outcome=outcome, detail=outcome)
+                            diagnosis=diagnosis, run_id=run_id, outcome=outcome, detail=detail or outcome)
     with closing(store._connect()) as conn, conn:
         conn.execute('UPDATE mend_log SET at = ? WHERE id = ?', (at, entry['id']))
     return {**entry, 'at': at}
@@ -105,8 +106,8 @@ class AskTests(BoardCase):
     def test_no_mcp_tool_starts_a_mending(self):
         from imprint import server
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        # mend_repair asks for a repair from inside a running mending (ADR 0313); it starts none.
-        self.assertEqual([name for name in tools if 'mend' in name.lower()], ['mend_repair'])
+        # Both ask from inside a running mending (ADRs 0313, 0491); they start none.
+        self.assertEqual(sorted(name for name in tools if 'mend' in name.lower()), ['mend_decide', 'mend_repair'])
         from imprint.dispatch import repairs
         with self.assertRaisesRegex(repairs.RepairError, 'only for a running mending'):
             repairs.request('comment_instructions', task=self.task, instructions='1. Look.')
@@ -261,6 +262,14 @@ class LogTests(BoardCase):
         outcomes = [e['outcome'] for e in mend_log.page('default')['entries']]
         self.assertEqual(outcomes, ['refused', 'performed'])
 
+    def test_an_entry_names_the_decision_it_is_about_and_a_repair_names_none(self):
+        _log(time.time() - 40, outcome='performed', task=self.task, detail='release_claim: released')
+        _log(time.time() - 30, outcome='performed', task=self.task, detail='hand_back: handed back to Ready')
+        _log(time.time() - 20, outcome='refused', task=self.task, detail='settle_question: it waits for the person')
+        _log(time.time() - 10, task=self.task, detail='hand_back: a diagnosis quoting a decision')
+        decisions = [e['decision'] for e in mend_log.page('default')['entries']]
+        self.assertEqual(decisions, [None, 'settle_question', 'hand_back', None])
+
     def test_only_a_mending_records_what_it_filed(self):
         _run('work1', task=self.task, role='work')
         self.assertFalse(mend_log.note_filed('work1', self.task, 'default'))
@@ -318,11 +327,19 @@ class DigestTests(BoardCase):
         digest = row['digest']
         self.assertEqual(digest['day'], day.isoformat())
         self.assertEqual(digest['counts'], {'mendings': 2, 'diagnosed': 1, 'undiagnosed': 1, 'performed': 1,
-                                            'refused': 1})
+                                            'refused': 1, 'decided': 0, 'left': 0, 'decisions_refused': 0})
         self.assertEqual([e['outcome'] for e in digest['entries']], ['refused', 'performed', 'failed', 'mended'])
         self.assertEqual(digest['filed'], [{'id': filed, 'title': 'Blocker links outlive squash merges',
                                             'status': 'backlog'}])
         self.assertNotIn('links', row)  # the list opens the Mend log in place, not in a new tab
+
+    def test_a_digest_counts_decisions_apart_from_repairs(self):
+        _log(_noon(1) - 90, outcome='performed', task=self.task, detail='remove_blocker: removed')
+        _log(_noon(1) - 60, outcome='performed', task=self.task, detail='hand_back: handed back to Ready')
+        _log(_noon(1) - 30, outcome='performed', task=self.task, detail='settle_comments: settled 2')
+        _log(_noon(1), outcome='refused', task=self.task, detail='settle_question: it waits for the person')
+        [row] = mend_log.digests('default')
+        self.assertEqual(row['reason'], '1 repair performed; 2 decisions made for you; 1 decision refused. Nothing filed.')
 
     def test_a_digest_a_day_newest_first_and_a_quiet_day_has_none(self):
         _log(_noon(1), task=self.task)

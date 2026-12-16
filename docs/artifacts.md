@@ -92,7 +92,8 @@ The first screen has a button with the id `buy`.
   Screen `width` and `height` are whole numbers from 1 to 32,768 pixels.
 - Optional `start` names a screen id and defaults to the first screen.
   Each link has a CSS `selector` of up to 1,024 characters and a `to` screen id.
-  Publication checks the destination. Only a running screen can tell whether the selector matches an element.
+  Publication checks the destination.
+  The dashboard checks selectors on [running screens](#playing-a-prototype).
 - The optional `notes` array uses the fields shown above.
   The plain `text` of a note can contain up to 20,000 characters.
   Notes are part of the design and travel with it.
@@ -139,8 +140,59 @@ Each runs in a sandbox of its own, where it can read neither the dashboard nor a
 A new Version keeps your page, position, picked screen and open screen while they still exist.
 [Full screen](#the-artifacts-page) hides the list until you press **Screens**.
 
-Comments on a canvas are for the whole Artifact for now.
-A [Public link](#public-links) to a canvas still shows the board's JSON source, and **Present** is not offered.
+### Playing a prototype
+
+Press **Play** to try the picked screen at its real size.
+With no selection, Play begins at `start` or the first screen.
+Click a linked element or focus it and press Enter or Space to open the destination.
+Other elements still respond as the page defines them.
+**Back** reloads the previous screen, **Restart** reloads the screen you began on and **Exit** or Escape returns to your view of the board.
+Each visit loads the screen afresh.
+
+Use **Link arrows** to hide or show connections.
+A short outgoing arrow leads to another page.
+A dashed red arrow and a broken link count flag a selector that matches nothing on a running screen.
+Open the count to see the screen, selector and destination.
+`artifacts(action="get", artifact="…")` checks the saved HTML without running scripts.
+An element created by JavaScript or a selector specific to the browser may therefore appear missing to the agent.
+See [ADR 0489](adr/0489-the-dashboard-follows-a-prototype-link-by-screen-id.md).
+
+### Sharing a canvas
+
+Choose **Comment** and click a spot on the board or an element on a screen.
+A board pin stays at its coordinates on that page.
+An element pin follows its screen by id when the layout changes.
+An agent reading the Comment gets that id and the element path.
+
+Visitors to a [Public link](#public-links) can pan, zoom, open screens, play the prototype and comment on the whole Version.
+Only the person at the dashboard can change the layout and notes.
+A v0.78.0 relay shows a list of screen links and the notes.
+Update the relay to get the interactive board.
+
+During a [Presentation](#presentations), visitors follow your view of the board and the screen you open, including turns in Play.
+Each visitor runs their own copy of the screen, so typing and scrolling inside it stay local.
+Exact view, shared pins, Annotations and saving a Demo are unavailable for a canvas.
+See [ADR 0493](adr/0493-visitors-follow-a-canvas-in-their-own-copy.md).
+
+### Arranging a canvas
+
+On the latest Version, leave full screen and choose **Arrange**.
+Pick a screen or note on the board or in the list.
+Drag it with a mouse or finger, or use the arrow keys to move it.
+Drag the bottom right corner of a screen or press Alt with the arrow keys to resize it.
+Hold Shift for steps of ten pixels, or enter exact values in the fields.
+**Fit canvas** brings the whole page back into view.
+Use **Add note** to write a note, or select an existing note to edit or delete it.
+The contents of a screen stay with the agent.
+
+**Undo** and **Redo** apply until **Save** publishes the whole round as one Version in your name.
+Cancel or leave with changes and the editor asks before discarding them.
+Unsaved edits live in this tab.
+If an agent published meanwhile, Save applies only the fields you changed to the newest board.
+Your edit wins where you both changed the same field.
+The dashboard tells you which items it skipped because an item or page disappeared.
+If nothing remains to apply, it creates no Version.
+See [ADR 0490](adr/0490-the-person-saves-canvas-edits-in-one-version.md).
 
 ## Versions
 

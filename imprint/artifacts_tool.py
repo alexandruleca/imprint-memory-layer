@@ -111,6 +111,9 @@ def _details(state: dict, workspace: str) -> str:
             title, page = (json.dumps(screen[k], ensure_ascii=False) for k in ('title', 'page'))
             head.append(f"- {screen['id']} · {title} · page {page} · {screen['width']} × {screen['height']} "
                         f"· {screen['file']}")
+            for link in canvas.broken_links(screen, latest, workspace):
+                selector = json.dumps(link['selector'], ensure_ascii=False)
+                head.append(f"  Broken link on {screen['id']}: {selector} → {link['to']} (no match in saved HTML).")
     demo = _demo(latest, workspace)
     if demo:
         head.insert(4, demo)

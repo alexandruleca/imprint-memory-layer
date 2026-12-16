@@ -27,7 +27,7 @@ import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
-PIN_TYPES = ('element', 'point', 'passage')
+PIN_TYPES = ('element', 'point', 'passage', 'board')
 # A step of an element path: a tag name and its place among its siblings of
 # that tag. The pin script stops at the last ancestor whose tag fits.
 STEP = re.compile(r'[A-Za-z][A-Za-z0-9-]{0,63}:nth-of-type\([1-9][0-9]{0,4}\)')
@@ -66,7 +66,13 @@ def valid(pin) -> bool:
     if not isinstance(pin, dict):
         return False
     kind = pin.get('type')
+    if kind == 'board':
+        return (set(pin) == {'type', 'page', 'x', 'y'} and _context(pin['page'], 240, required=True)
+                and all(type(pin[k]) in (float, int) and -100_000_000 <= pin[k] <= 100_000_000 for k in ('x', 'y')))
     if kind == 'element':
+        if 'screen' in pin:
+            return (isinstance(pin['screen'], str) and bool(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', pin['screen']))
+                    and valid({k: v for k, v in pin.items() if k != 'screen'}))
         path = pin.get('path')
         if not isinstance(path, str) or len(path) > 2048:
             return False
@@ -89,6 +95,12 @@ def clean(pin, kind: str) -> dict | None:
         return None
     if not isinstance(pin, dict):
         raise ValueError('pin is an object: an element, point or passage')
+    if kind == 'canvas':
+        if valid(pin) and (pin['type'] == 'board' or 'screen' in pin):
+            return pin
+        raise ValueError('Pin a canvas Comment to a board page or an element with a screen id.')
+    if 'screen' in pin or pin.get('type') == 'board':
+        raise ValueError('A screen or board pin is only for a canvas.')
     if pin.get('type') == 'element':
         pin = {'type': 'element', 'path': pin.get('path'), 'x': pin.get('x'), 'y': pin.get('y')}
     elif pin.get('type') == 'point':
@@ -114,6 +126,8 @@ class Surface:
     entry: str
     elements: dict = field(default_factory=dict)
     text: str = ''
+    screens: frozenset[str] = frozenset()
+    pages: frozenset[str] = frozenset()
 
 
 _VOID = frozenset({'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track',
@@ -336,6 +350,10 @@ def refind(pin: dict | None, made_on: dict, target: Surface) -> dict | None:
     pin."""
     if pin is None or not valid(pin):
         return None
+    if 'screen' in pin:
+        return pin if pin['screen'] in target.screens else None
+    if pin['type'] == 'board':
+        return pin if pin['page'] in target.pages else None
     if made_on.get('entry') == target.entry and made_on.get('kind') == target.kind:
         return pin
     if pin['type'] == 'element':
@@ -363,9 +381,12 @@ def describe(pin: dict | None, hint: str = '') -> str:
     if pin is None:
         return 'the whole Artifact'
     if pin['type'] == 'element':
-        where = f'element {pin["path"] or "body"}'
+        screen = f'screen {pin["screen"]} · ' if 'screen' in pin else ''
+        where = f'{screen}element {pin["path"] or "body"}'
         return f'{where} ({hint!r})' if hint else where
     if pin['type'] == 'point':
         return f'the picture at {round(pin["x"] * 100)}% across, {round(pin["y"] * 100)}% down'
+    if pin['type'] == 'board':
+        return f'board {pin["page"]!r} at ({pin["x"]}, {pin["y"]})'
     quote = pin['quote'] if len(pin['quote']) <= 120 else pin['quote'][:119] + '…'
     return f'the passage {quote!r}'

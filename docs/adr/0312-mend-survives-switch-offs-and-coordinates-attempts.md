@@ -3,11 +3,12 @@ title: ADR 0312 — Mend survives switch-offs and coordinates attempts
 description: The Dispatcher keeps Mend on through a failure-limit switch-off and coordinates Task symptom reservations and retries through the Board.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-02
 - Amends:
   - [ADR 0309](0309-needs-you-shows-a-dispatcher-switch-off-once.md) — a switch-off clears when a role other than Mend is enabled
   - [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) — switch-off priority, reservations and failure handling
+- Amended by: [ADR 0494](0494-what-waits-for-the-person-wakes-mend-in-batches.md) — one mending may hold reservations on several Tasks, whose results stand for good
 - Related: [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md), [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)
 
 ## Context

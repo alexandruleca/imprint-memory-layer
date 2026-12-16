@@ -8,7 +8,8 @@
 
 /** A spot in a Version, as pin.js reports it and imprint/artifacts/anchors.py reads it. */
 export type PinSpot =
-  | { type: "element"; path: string; x: number; y: number }
+  | { type: "element"; path: string; x: number; y: number; screen?: string }
+  | { type: "board"; page: string; x: number; y: number }
   | { type: "point"; x: number; y: number }
   | { type: "passage"; quote: string; prefix: string; suffix: string };
 

@@ -51,6 +51,7 @@ export class PresentSession {
   private ended = false;
   private annotations = new Map<string, Annotation>();
   private comments = new Map<string, ShownComment>();
+  private canvas: Extract<PresentEvent, { k: "canvas" }> | null = null;
   private chapter: { title: string; slide?: string; t: number } | null = null;
   private where: { heading: string; t: number } | null = null;
   /** The person's place and pointer on the page shown, for each key batch. */
@@ -90,6 +91,14 @@ export class PresentSession {
     this.outbox.push({ key: true, events: this.keyEvents(events) });
     this.keyed = true;
     void this.drain();
+  }
+
+  /** Canvas frames are opaque. Follow the board coordinates in each visitor's copy. */
+  showCanvas(view: import("./present-protocol").CanvasView) {
+    const first = !this.canvas;
+    this.canvas = { k: "canvas", view };
+    if (first) this.takeSnapshot([]);
+    else this.queue(this.canvas);
   }
 
   setWhere(heading: string) {
@@ -183,6 +192,7 @@ export class PresentSession {
     const comments = this.page === this.options.entry ? [...this.comments.values()] : [];
     return [
       { k: "meta", name: this.options.name, version: this.options.version, base: STAND_IN_BASE, page: this.page },
+      ...(this.canvas ? [this.canvas] : []),
       ...snapshot.map((e): PresentEvent => ({ k: "rr", e })),
       ...[...this.annotations.values()].filter((annotation) => annotation.page === this.page).map(annotationEvent),
       ...comments.map((comment): PresentEvent => ({ k: "comment", op: "add", ...comment, t })),

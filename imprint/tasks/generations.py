@@ -5,7 +5,8 @@ Dispatched, created it or moved it to Ready. 1: a Dispatched session created
 it, or moved it out of Backlog, while working a Task of Generation 0. 2: a
 Dispatched session did so while working a Task of Generation 1 or 2; the
 Dispatcher leaves those to the person. The person moving or editing a Task
-makes it Generation 0 again; a Dispatched session never lowers one.
+makes it Generation 0 again; a Dispatched session never lowers one. Mend may
+release a Task of Generation 2, which makes it 1 (ADR 0491).
 
 A Task's Generation depends on the Generation, at that moment, of the Task
 the Dispatched session that made or moved it was started for (its first
@@ -24,7 +25,8 @@ from .store import _reading, _uid
 from .work import _dispatched_claims
 
 LAST_GENERATION = 2
-_KINDS = ('created', 'claimed', 'released', 'moved', 'edited', 'appended', 'refinement_promoted')
+_KINDS = ('created', 'claimed', 'released', 'moved', 'edited', 'appended', 'refinement_promoted',
+          'mend_decided')
 # The person's changes that make a Task theirs again.
 _PERSONS = ('moved', 'released', 'edited', 'appended')
 # Statuses the Dispatcher takes no work from: a Dispatched session's move out of one feeds work.
@@ -61,6 +63,8 @@ def _compute(conn) -> tuple[dict[str, int], dict[str, str]]:
             continue  # it arrived before its Task's creation did
         if actor == 'user' and kind in _PERSONS:
             generation[uid] = 0  # the person decided about it
+        if kind == 'mend_decided' and actor == 'system' and data.get('decision') == 'release_follow_up':
+            generation[uid] = min(generation[uid], LAST_GENERATION - 1)
         if kind == 'claimed':
             place['from'] = place['status'] if place['from'] is None else place['from']  # a takeover keeps it
             place['holder'] = session

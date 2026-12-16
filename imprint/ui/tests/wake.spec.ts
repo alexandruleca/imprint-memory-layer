@@ -119,15 +119,20 @@ test.describe('the hidden listener page', () => {
   });
 });
 
-test('in a browser the switch says it needs the desktop app', async ({ page }) => {
-  await voiceApi(page);
-  await page.goto('/voice/');
+async function openWakeSettings(page: Page) {
   const wake = page.getByRole('switch', { name: 'Listen for “Hey Echo”', exact: true });
   // On a busy machine the first click can come before the page's scripts, and then opens nothing.
   await expect(async () => {
     if (!await wake.isVisible()) await page.getByRole('button', { name: 'Companion settings' }).click();
     await expect(wake).toBeVisible({ timeout: 2000 });
   }).toPass();
+  return wake;
+}
+
+test('in a browser the switch says it needs the desktop app', async ({ page }) => {
+  await voiceApi(page);
+  await page.goto('/voice/');
+  const wake = await openWakeSettings(page);
   await expect(wake).toHaveAccessibleName('Listen for “Hey Echo”');
   await expect(wake).toBeDisabled();
   await expect(page.getByText('“Hey Echo” needs the Istaryo desktop app.')).toBeVisible();
@@ -211,8 +216,8 @@ test('a refused microphone keeps it off and says why', async ({ page }) => {
   await page.addInitScript(() => { window.electronAPI!.requestMicrophoneAccess = async () => ({ status: 'denied' }); });
   await voiceApi(page);
   await page.goto('/voice/');
-  await page.getByRole('button', { name: 'Companion settings' }).click();
-  await page.getByRole('switch', { name: 'Listen for “Hey Echo”' }).click();
+  const wake = await openWakeSettings(page);
+  await wake.click();
   await page.getByRole('dialog').getByRole('button', { name: 'Turn on' }).click();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Microphone permission denied');
   expect((await calls(page)).filter(call => call[0] === 'set')).toEqual([]);

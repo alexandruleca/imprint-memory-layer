@@ -423,7 +423,7 @@
       if (data.type === 'ready') {
         // Each time the entry loads, it starts without pins or Comment mode.
         // Another page takes no Comments: one written there is on the whole page.
-        pinReady = data.comments !== false;
+        pinReady = header.kind !== 'canvas' && data.comments !== false;
         if (!pinReady) return;
         if (picking) tell({type: 'mode', on: true});
         drawPins();

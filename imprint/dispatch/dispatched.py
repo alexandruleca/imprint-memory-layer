@@ -29,11 +29,11 @@ import time
 import uuid
 
 from .. import OWN_ENV, dashboard_auth, git_isolation, processes, tasks
-from ..tasks import refinement
+from ..tasks import refinement, settlements
 from ..tasks.actors import SYSTEM
 from ..tasks.feature_trials import lines as branch_warnings
 from ..tasks.text import indented, one_line
-from . import feature_repair, feature_review, feature_work, folders, git, grok, guards, landing_session, opencode, refguard, run_temp, runners, store, worktrees
+from . import feature_repair, feature_review, feature_work, folders, git, grok, guards, landing_session, opencode, refguard, run_temp, runners, store, waiting, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -280,12 +280,34 @@ def assumption_lines(state: dict, *, landing_only: bool = False) -> list[str]:
     assumed = tasks.assumption(state)
     if not assumed or (landing_only and not assumed.get('landing')):
         return []
-    return ['', 'Nobody answered the Question asked on this Task in time, so Istaryo assumed its recommendation. '
-                'Go ahead with it, and record it as an Assumption, in a Comment to the user and in your '
-                "Checkpoint, so the person can still answer; an answer that differs sends the work back.",
+    held = assumed['answer']
+    return ['', ('Mend settled the Question asked on this Task for the person. ' if 'why' in held else
+                 'Nobody answered the Question asked on this Task in time, so Istaryo assumed its recommendation. ') +
+                'Go ahead with it, and record it as an Assumption, ' +
+                ('in your Checkpoint; the person already sees it' if 'why' in held else
+                 'in a Comment to the user and in your Checkpoint, so the person can still answer') +
+                '; an answer that differs sends the work back.',
             f"- Question: {_block(assumed['text'])}",
             '- Options: ' + '; '.join(f'{n}. {_line(o)}' for n, o in enumerate(assumed['options'], 1)),
-            f"- Assumption: {_line(assumed['answer']['text'])}"]
+            f"- Assumption: {_line(held['text'])}",
+            *([f"- Why Mend chose it: {_line(held['why'])}"] if held.get('why') else [])]
+
+
+def decision_lines(state: dict, workspace: str) -> list[str]:
+    """Whether a mending may decide for the person here (ADR 0491), with the
+    comments to them on its Task that they have not read, by id."""
+    from . import decisions
+    if not decisions.allowed(workspace):
+        return ['- The person has not let Mend decide for them here: Istaryo refuses mend_decide.']
+    lines = ['- The person lets you decide for them here. Settle what waits for them without needing them with '
+             'mend_decide, as the "Deciding for the person" part of "Mending" says. Istaryo refuses what stays with '
+             'the person: include any refusal in your diagnosis.']
+    waiting = [item for item in tasks.user_inbox(mark=False, workspace=workspace) if item['task'] == state.get('id')]
+    if waiting:
+        lines.append('- Comments to the person on this Task that they have not read:')
+        lines += [f"  - {item['id'][:settlements.COMMENT_REF]}, {tasks.label(item['by'])}: {_line(item['text'])}"
+                  for item in waiting[-10:]]
+    return lines
 
 
 def landability_lines(worktree: dict, handoff: dict | None = None) -> list[str]:
@@ -504,6 +526,9 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
              'shepherd': 'judge whether the person is needed on', 'landing': 'land',
              'mend': 'mend'}[role]
     project = _line(state.get('project') or (symptom or {}).get('project') or 'project')
+    batch = bool(symptom) and symptom['kind'] == waiting.KIND
+    if batch:
+        doing = 'look at'
     if worktree.get('scratch'):
         where = (f"- Your worktree: {worktree['cwd']}, a throwaway copy of {worktree['base']} at "
                  f"{worktree['base_commit']}: read it, change nothing")
@@ -512,11 +537,13 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
             f"made from {worktree['base']} at {worktree['base_commit']}" if worktree.get('fresh', True)
             else f"continuing at {worktree.get('tip') or worktree['base_commit']}")
     task_line = (f"- Task: {state['id']}: {_line(state['title'])}" if state.get('id')
+                 else f"- {_line(symptom['title'])}" if batch
                  else f"- Device symptom: {_line((symptom or {}).get('title') or (symptom or {}).get('kind') or 'symptom')}"
                       ' (no Board Task)')
     return '\n'.join([
         f"You are a Dispatched session. Istaryo's Dispatcher started you, without the person, to {doing} "
-        + ('a symptom of the flow' if role == 'mend' else 'one Task of its Board') + '.',
+        + ('what waits for the person on its Board' if batch else 'a symptom of the flow' if role == 'mend'
+           else 'one Task of its Board') + '.',
         '',
         task_line,
         *(f"- {_line(warning)}" for warning in branch_warnings(state)),
@@ -556,6 +583,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            "Checkpoint the reviewed Task branch and commit immediately before moving the Task so Istaryo can "
            "retry publication for that verdict."] if role == 'review' and worktree.get('publication_failed') else []),
         *([f'- Your claim token: {token}'] if token else
+          ['- No claim token: do not claim a Task.'] if batch else
           ['- No claim token: do not claim the Task; comment only.'] if role == 'mend' else
           [f'- Your claim token: {token}']),
         *([f'- Review against: {base} (`git diff {base}...HEAD` when it is a commit)',
@@ -565,7 +593,8 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         *(['- Your role: refine. Follow the "Refining" part of the instructions below.'] if role == 'refine' else []),
         *(['- Your role: review (hand-back). Follow the hand-back instructions below (called "Shepherding" in older skills), and end your last '
            'message with its verdict line.'] if role == 'shepherd' else []),
-        *(['- Your role: mend. Follow the "Mending" part of the instructions below.',
+        *(waiting.prompt_lines(symptom) if batch else
+          ['- Your role: mend. Follow the "Mending" part of the instructions below.',
            f"- Symptom: {(symptom or {}).get('kind')}: {_line((symptom or {}).get('facts') or (symptom or {}).get('reason') or '')}",
            *([f"- Symptom since: {time.strftime('%Y-%m-%d %H:%M', time.localtime((symptom or {}).get('since')))}"]
              if (symptom or {}).get('since') and (symptom or {}).get('kind') != 'asked' else []),
@@ -584,6 +613,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
               'your diagnosis.']
              if (symptom or {}).get('kind') != 'stopgap_due' else
              ['- Do not change the setting yourself: the person answers the restore Question.']),
+           *([] if live_holder else decision_lines(state, workspace)),
            *(['- Do not claim or checkpoint this Task: a mending is comment-only so its '
               'Handoff and any live or Stale claim stay.',
               '- Leave the diagnosis on the Task as a comment, and end your last message with '
@@ -1041,7 +1071,12 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if role == 'mend':
         if not symptom or (symptom.get('task') or '') != (task or '') or symptom.get('workspace') != workspace:
             raise ValueError('a mending needs a symptom for this Task or device and workspace')
-        if not mending.is_local(symptom) or not mending.available(symptom):
+        if symptom['kind'] == waiting.KIND:
+            # Read again since Mend lined it up: what waited may have ended, or be looked at elsewhere.
+            symptom = waiting.still(symptom)
+            if symptom is None:
+                raise LookupError('nothing it was to look at waits for the person any more')
+        elif not mending.is_local(symptom) or not mending.available(symptom):
             raise LookupError('the symptom is left to another device or has already been taken')
         # Every Task mending is comment-only: never claim or checkpoint.
         skip_claim = True
@@ -1083,7 +1118,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         raise ValueError(mending.one_at_a_time())
     if role == 'mend' and (reason := mending.held()):
         raise ValueError(reason)
-    if task and (reason := claimcheck.hold_reason(workspace)):
+    if (task or role == 'mend' and mending.reserves(symptom)) and (reason := claimcheck.hold_reason(workspace)):
         raise ClaimUnconfirmed(reason)
     if state.get('stale') and role != 'mend':
         state = still_stale(state, workspace, on_wait=lambda: _wait_turn(on_wait, cancelled))
@@ -1251,7 +1286,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     except (PermissionError, ValueError):
         raise
 
-    def waiting():
+    def waiting_turn():
         _wait_turn(on_wait, cancelled)
     try:
         if role == 'mend' and task:
@@ -1265,16 +1300,35 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             mend_refs['mend_claim'] = reservation['id']
             run['refs'] = json.dumps(mend_refs)
             store.update(run_id, refs=run['refs'])
-            delivery_problem = claimcheck.exchange(workspace, time.time(), task=task, on_wait=waiting)
+            delivery_problem = claimcheck.exchange(workspace, time.time(), task=task, on_wait=waiting_turn)
             if delivery_problem:
                 raise ClaimUnconfirmed(delivery_problem)
             if not mending.holds_claim(run):
                 store.update(run_id, ended_at=time.time(), outcome='refused',
                              detail='another device claimed the mending first')
                 raise ClaimLost(f'{task}: another device claimed the mending first')
+        if role == 'mend' and symptom['kind'] == waiting.KIND:
+            claims = waiting.reserve(symptom, duration=60 * guards.limit('dispatch.session_minutes') + 600)
+
+            def kept(symptom, claims):
+                mend_refs.update(symptom=symptom, mend_claims=claims)
+                run.update(refs=json.dumps(mend_refs), title=symptom['title'])
+                store.update(run_id, refs=run['refs'], title=run['title'])
+            kept(symptom, claims)
+            reserved_at = time.time()
+            for waits_on in dict.fromkeys(row['task'] for row in symptom['rows'] if row['id'] in claims):
+                if delivery_problem := claimcheck.exchange(workspace, reserved_at, task=waits_on, on_wait=waiting_turn):
+                    raise ClaimUnconfirmed(delivery_problem)
+            symptom, claims = waiting.keep_held(symptom, claims)
+            if symptom is None:
+                store.update(run_id, ended_at=time.time(), outcome='refused',
+                             detail='another device looks at what waits for the person')
+                raise ClaimLost('what waits for the person: another device reserved it first')
+            kept(symptom, claims)
+            state = {**state, 'title': symptom['title']}
         if not skip_claim:
             # The claim must reach the paired devices before the client starts (ADR 0224).
-            verdict, who = claimcheck.confirm(state['id'], workspace, session_of(run_id), claimed_at, on_wait=waiting)
+            verdict, who = claimcheck.confirm(state['id'], workspace, session_of(run_id), claimed_at, on_wait=waiting_turn)
             if verdict == claimcheck.HELD and _a_feature(state['id'], workspace):
                 verdict, who = claimcheck.ENDED, BECAME_FEATURE  # the exchange brought a Task of its own
             if verdict == claimcheck.LOST:

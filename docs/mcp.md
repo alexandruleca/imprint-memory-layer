@@ -5,7 +5,7 @@ description: The full and core MCP tool profiles Istaryo exposes to coding agent
 ## MCP Tools
 
 Coding-client MCP sessions expose **twelve core tools** by default: `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`, `artifacts` and `artifact_edit`, with shorter schemas.
-Run `istaryo config set mcp.tools full` on this device and reconnect the client to expose all 26 tools documented on this page.
+Run `istaryo config set mcp.tools full` on this device and reconnect the client to expose all 27 tools documented on this page.
 `IMPRINT_MCP_TOOLS=full` also selects the full profile for a new process.
 Dispatched sessions keep the full tools their prompts need.
 When [Board work on this device](tasks.md#board-work-on-this-device) is off, both profiles omit `tasks` and `task_edit`.
@@ -90,6 +90,7 @@ The user's skills and personas ([skills](skills.md)) reach every MCP client thro
 | `artifacts` | Read-only. The workspace's Artifacts, work made for the person to look at: `list` (by `project`, `kind`, `tag`, `text`), `get` (one Artifact, its latest Version and its links), `versions` (its history), `read` (a file of a Version, paged by `start`) ([ADR 0410](adr/0410-agents-publish-artifacts-through-two-core-mcp-tools.md)). |
 | `artifact_edit` | `create` (title, description, `files` inline and `paths` read from the project or temp folder), `publish` (a new Version: files given are added or replaced, `null` removes one) and `edit` (find-and-replace in one text file), each from `base`, the latest Version's id, else refused with a Conflict; `rename`, `describe`, `tag`, `pin`, `move`. A credential in a text file refuses the publish. Deleting, keeping and restoring are the person's ([ADR 0406](adr/0406-artifacts-are-versioned-records-each-workspace-keeps.md)). |
 | `mend_repair` | Used only by a running mending session: asks for one of five repairs (remove a Blocker whose work landed, repoint a handoff to the pushed tip, release a Stale claim whose holder is gone, re-run a failed CI job once, comment numbered instructions) with its evidence. Istaryo re-runs its own check and performs the repair only when it holds; every request is in the Mend log ([ADR 0313](adr/0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md)). |
+| `mend_decide` | Used only by a running mending session, and only while the person lets Mend decide: asks for one decision on a Task that waits for them (`settle_question`, `hand_back`, `correct_task`, `correct_blockers`, `clear_block`, `release_follow_up`, `settle_comments`) with its reason. Istaryo checks it and makes the change as Mend, or refuses what needs the person; every request is in the Mend log ([ADR 0491](adr/0491-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md)). A mending of what waits for the person decides only on the Tasks it was given, and `leave_with_person` changes nothing and records what a Task needs from them ([ADR 0494](adr/0494-what-waits-for-the-person-wakes-mend-in-batches.md)). |
 
 ### Knowledge graph
 

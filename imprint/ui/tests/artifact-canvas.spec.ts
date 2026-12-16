@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
 import { fit, readBoard, runningIn, screenAt, zoomed } from '../src/lib/canvas-board';
 import { base, mockUi } from './ui-fixtures';
@@ -6,6 +8,8 @@ import { base, mockUi } from './ui-fixtures';
 // zoomed by mouse, trackpad, touch and keyboard; one screen alone at its real size; each screen an agent's page in a
 // sandboxed frame of its own, which runs only while it is near the view.
 
+const PIN = readFileSync(join(__dirname, '..', '..', 'artifacts', 'pin.js'), 'utf8');
+const BRIDGE = readFileSync(join(__dirname, '..', '..', 'artifacts', 'canvas.js'), 'utf8');
 const ORIGIN = 'http://127.0.0.1:8421/tok';
 const CSP = `default-src 'none'; script-src ${ORIGIN}/ 'unsafe-inline' 'unsafe-eval'; style-src ${ORIGIN}/ 'unsafe-inline'; connect-src ${ORIGIN}/; `
   + 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox';
@@ -24,13 +28,13 @@ const BOARD = {
 const WIDE = { screens: Array.from({ length: 40 }, (_, i) => screen(`s${i}`, `Screen ${i}`, 'All', (i % 8) * 1000, Math.floor(i / 8) * 1000)) };
 
 const html = (id: string) => `<!DOCTYPE html><html><head><title>${id}</title><style>body{margin:0;background:#fdf6ec;font:24px sans-serif}</style></head>
-<body><h1>${id}</h1><button>Count</button><input><p id="ran">no script</p><script>
+<body><h1>${id}</h1><button>Count</button><input><div id="next"><span>Next step</span></div><p id="ran">no script</p><script>
 document.getElementById('ran').textContent = 'script ran';
 ${id === 'time' ? "document.querySelector('input').focus(); document.getElementById('ran').textContent = 'took the focus';" : ''}
 var n = 0; document.querySelector('button').onclick = function () { this.textContent = 'Count ' + (++n); };
 </script></body></html>`;
 
-async function open(page: Page, board: object = BOARD, versions: Record<string, object> = {}) {
+async function open(page: Page, board: object = BOARD, versions: Record<string, object> = {}, links: object[] = []) {
   const made = (id: string, number: number) => ({
     id, number, note: '', at: now - 3600, by: agent, task: null, kind: 'canvas', entry: 'board.json', parent: null, restored_from: null, kept: false,
     pruned: false, thumbnail: false, shared: 0, size: 200, concurrent: false, files: [{ path: 'board.json', size: 200, type: 'application/json' }],
@@ -41,14 +45,16 @@ async function open(page: Page, board: object = BOARD, versions: Record<string, 
   await page.route(/\/api\/artifacts\/A-canvs(\?.*)?$/, route => route.fulfill({ json: {
     id: 'A-canvs', title: 'Table booking', description: 'A flow.', kind: 'canvas', project: 'anvil', tags: [], pinned: false,
     created_at: now - 86400, updated_at: now - 60, number: all.length, latest: all[0].id, by: agent, created_by: agent, thumbnail: false,
-    link: 'http://127.0.0.1:8420/artifacts/?id=A-canvs', workspace: 'default', links: [], origin: { port: 8421, url: `${ORIGIN}/`, error: null }, versions: all,
+    link: 'http://127.0.0.1:8420/artifacts/?id=A-canvs', workspace: 'default', links, origin: { port: 8421, url: `${ORIGIN}/`, error: null }, versions: all,
   } }));
   await page.route(/\/api\/artifacts\/A-canvs\/comments(\?.*)?$/, route => route.fulfill({
     json: { artifact: 'A-canvs', version: 'c1', number: 1, open: 0, comments: [] } }));
   await page.route(/\/versions\/\w+\/files\/board\.json/, route => route.fulfill({
     contentType: 'text/plain', body: JSON.stringify(boards[route.request().url().match(/versions\/(\w+)\//)![1]]) }));
   await page.route(`${ORIGIN}/**`, route => route.fulfill({
-    contentType: 'text/html', headers: { 'content-security-policy': CSP }, body: html(route.request().url().match(/views\/(\w+)\.html/)![1]) }));
+    contentType: 'text/html', headers: { 'content-security-policy': CSP }, body: html(route.request().url().match(/views\/(\w+)\.html/)![1])
+      .replace('</body>', () => (route.request().url().includes('?prototype') ? '<script>' + BRIDGE + '</script>' : '')
+        + (new URL(route.request().url()).searchParams.has('pin') ? '<script data-kind="page">' + PIN + '</script>' : '') + '</body>') }));
   await page.goto('/artifacts/?id=A-canvs' + (all.length > 1 ? '&v=c1' : ''));
 }
 
@@ -332,6 +338,96 @@ for (const mode of ['native', 'overlay'] as const) {
   });
 }
 
+for (const [size, viewport] of Object.entries(SIZES)) {
+  test.describe('Arrange on ' + size, () => {
+    const phone = size === 'phone';
+    test.use({ viewport, hasTouch: phone, isMobile: phone });
+    test('drag, resize, use keys and change notes in one Save, reporting a removed screen', async ({ page }) => {
+      const writes: { body: { base: string; changes: Record<string, unknown>[] }; secret: string }[] = [];
+      await page.route(/\/A-canvs\/arrange/, (route) => {
+        const request = route.request();
+        writes.push({ body: request.postDataJSON(), secret: request.headers()['x-imprint-dashboard'] });
+        return route.fulfill({ json: { saved: true, latest: 'c3', number: 3, skipped: ['time'] } });
+      });
+      await open(page);
+      await page.getByRole('button', { name: 'Arrange' }).click();
+      const editor = page.getByRole('dialog', { name: 'Arrange canvas' });
+      const home = editor.locator('[data-item="home"]');
+      const choose = editor.getByLabel('Selected item');
+      const drag = async (target: typeof home) => {
+        const b = (await target.boundingBox())!, x = b.x + b.width / 2, y = b.y + b.height / 2;
+        if (phone) {
+          const cdp = await page.context().newCDPSession(page);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 23, y: y + 20 }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await cdp.detach();
+        } else {
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + 23, y + 20, { steps: 4 });
+          await page.mouse.up();
+        }
+      };
+      await expect(home).toBeVisible();
+      await drag(home);
+      const x = editor.getByLabel('x', { exact: true });
+      await expect(x).not.toHaveValue('0');
+      await editor.getByRole('button', { name: 'Undo' }).click();
+      await expect(x).toHaveValue('0');
+      await editor.getByRole('button', { name: 'Redo' }).click();
+      await expect(x).not.toHaveValue('0');
+      await drag(home.locator('[data-resize]'));
+      const width = editor.getByLabel('width');
+      await expect(width).not.toHaveValue('390');
+      const resized = Number(await width.inputValue());
+      await home.press('Alt+Shift+ArrowRight');
+      await expect(width).toHaveValue(String(resized + 10));
+      await editor.locator('[data-item="time"]').press('ArrowDown');
+      await expect(editor.getByLabel('y', { exact: true })).toHaveValue('1');
+      await choose.selectOption('memo');
+      await editor.getByLabel('Note text').fill('Revised');
+      await editor.getByRole('button', { name: 'Delete note' }).click();
+      await expect(editor.locator('[data-item="memo"]')).toHaveCount(0);
+      await page.keyboard.press('Control+z');
+      await expect(editor.locator('[data-item="memo"]')).toHaveText('Revised');
+      await page.keyboard.press('Control+Shift+z');
+      await editor.getByRole('button', { name: 'Add note' }).click();
+      await editor.getByLabel('Note text').fill('Check availability');
+      expect(writes).toEqual([]);
+      await editor.getByRole('button', { name: 'Save' }).click();
+      await expect(editor).toHaveCount(0);
+      await expect(page.getByText(/Skipped Pick a time/)).toBeVisible();
+      expect(writes).toHaveLength(1);
+      expect(writes[0].secret).toBe('test-dashboard-secret');
+      expect(writes[0].body.base).toBe('c1');
+      expect(writes[0].body.changes).toEqual([
+        { op: 'screen', id: 'home', x: expect.any(Number), y: expect.any(Number), width: resized + 10, height: expect.any(Number) },
+        { op: 'screen', id: 'time', y: 1 },
+        expect.objectContaining({ op: 'add', page: 'Booking', text: 'Check availability' }),
+        { op: 'remove', id: 'memo' },
+      ]);
+    });
+
+    test('a failed save keeps the edits and asks before leaving', async ({ page }) => {
+      await page.route(/\/A-canvs\/arrange/, (route) => route.fulfill({ status: 409, json: { error: 'Could not save' } }));
+      await open(page);
+      await page.getByRole('button', { name: 'Arrange' }).click();
+      const editor = page.getByRole('dialog', { name: 'Arrange canvas' });
+      await editor.locator('[data-item="home"]').press('Shift+ArrowRight');
+      await editor.getByRole('button', { name: 'Save' }).click();
+      await expect(editor.getByRole('alert')).toBeVisible();
+      page.once('dialog', d => d.dismiss());
+      await page.keyboard.press('Escape');
+      await expect(editor.getByLabel('x', { exact: true })).toHaveValue('10');
+      expect(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
+      page.once('dialog', d => d.accept());
+      await editor.getByRole('button', { name: 'Cancel' }).click();
+      await expect(editor).toHaveCount(0);
+    });
+  });
+}
+
 test.describe('by touch', () => {
   test.use({ viewport: SIZES.phone, hasTouch: true, isMobile: true });
 
@@ -368,4 +464,126 @@ test.describe('by touch', () => {
     // The screen's left edge is on the phone: nothing beside it pushed it away.
     expect((await alone(page, 'Pick a time').boundingBox())!.x).toBeLessThan(12);
   });
+});
+
+const FLOW = { start: 'time', screens: [
+  { ...BOARD.screens[0], links: [{ selector: '#next', to: 'done' }] },
+  { ...BOARD.screens[1], links: [{ selector: '#next', to: 'home' }, { selector: '#removed', to: 'done' }] },
+  ...BOARD.screens.slice(2),
+] };
+
+for (const [size, viewport] of Object.entries(SIZES)) {
+  test('Play follows a three-screen flow on ' + size, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await open(page, FLOW);
+    await expect(page.locator('[data-links] > path')).toHaveCount(3);
+    await page.getByText('1 broken link').click();
+    await expect(page.getByText('Pick a time · #removed → done')).toBeVisible();
+    await expect(page.locator('[data-links] > path[stroke-dasharray]')).toHaveCount(1);
+    await page.getByText('1 broken link').click();
+    await page.getByRole('button', { name: 'Link arrows' }).click();
+    await expect(page.locator('[data-links]')).toHaveCount(0);
+    const play = page.getByRole('button', { name: 'Play', exact: true });
+    const player = page.getByRole('region', { name: 'Prototype' });
+    const frame = player.locator('iframe').contentFrame();
+    await play.click();
+    await expect(frame.locator('h1')).toHaveText('time');
+    const box = (await player.locator('iframe').boundingBox())!;
+    expect([box.width, box.height]).toEqual([390, 844]);
+    await frame.getByText('Count', { exact: true }).click();
+    await expect(frame.getByText('Count 1')).toBeVisible();
+    await frame.getByText('Next step').click();
+    await expect(frame.locator('h1')).toHaveText('home');
+    await expect(frame.locator('#next')).toHaveAttribute('tabindex', '0');
+    await frame.locator('#next').press('Enter');
+    await expect(frame.locator('h1')).toHaveText('done');
+    await player.getByRole('button', { name: 'Back' }).click();
+    await expect(frame.locator('h1')).toHaveText('home');
+    await player.getByRole('button', { name: 'Restart' }).click();
+    await expect(frame.locator('h1')).toHaveText('time');
+    await expect(player.getByRole('button', { name: 'Back' })).toBeDisabled();
+    await frame.locator('input').press('Escape');
+    await expect(boardOf(page)).toBeVisible();
+    await list(page).getByRole('button', { name: 'Booked' }).click();
+    await play.click();
+    await expect(frame.locator('h1')).toHaveText('done');
+    await player.getByRole('button', { name: 'Exit prototype' }).press('Escape');
+    await expect(boardOf(page)).toBeFocused();
+  });
+}
+
+test('only the active sandbox can follow one of its declared links', async ({ page }) => {
+  await open(page, FLOW);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  const player = page.getByRole('region', { name: 'Prototype' });
+  const active = player.locator('iframe').contentFrame();
+  await expect(active.locator('#next')).toHaveAttribute('tabindex', '0');
+  await placed(page, 'time').locator('iframe').contentFrame().locator('body').evaluate(() =>
+    parent.postMessage({ type: 'imprint:canvas:open', to: 'home' }, '*'));
+  await active.locator('body').evaluate(() => {
+    for (const to of ['https://outside.invalid/', 'gone', 'tonight']) parent.postMessage({ type: 'imprint:canvas:open', to }, '*');
+  });
+  await active.getByText('Count', { exact: true }).click();
+  await expect(active.getByText('Count 1')).toBeVisible();
+  await expect(active.locator('h1')).toHaveText('time');
+  await active.locator('#next').press('Space');
+  await expect(active.locator('h1')).toHaveText('home');
+  for (const file of ['../page.html', '//outside.invalid/page.html', 'https://outside.invalid/page.html']) {
+    expect(readBoard(JSON.stringify({ screens: [{ ...BOARD.screens[0], file }] }))).toBeNull();
+  }
+});
+
+test('Comment on the board or a screen element, binding it to the sending screen', async ({ page }) => {
+  await open(page);
+  const pins: unknown[] = [];
+  await page.route(/\/A-canvs\/comments(\?.*)?$/, route => {
+    if (route.request().method() === 'POST') pins.push(route.request().postDataJSON().pin);
+    return route.fulfill({ json: { artifact: 'A-canvs', version: 'c1', number: 1, open: 0, comments: [] } });
+  });
+  const button = page.getByRole('button', { name: 'Comment', exact: true });
+  const save = async (text: string) => {
+    const form = page.getByRole('form', { name: 'New Comment' });
+    await form.getByLabel('Your Comment').fill(text);
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toHaveCount(0);
+  };
+  await expect(live(page)).toHaveCount(3);
+  await button.click();
+  const screen = placed(page, 'home').locator('iframe').contentFrame();
+  await expect(screen.locator('[data-imprint-pins] .catch')).toHaveCount(1);
+  await screen.locator('h1').click({ force: true });
+  await save('Shorten');
+  expect(pins[0]).toMatchObject({ type: 'element', screen: 'home', path: 'h1:nth-of-type(1)' });
+  await button.click();
+  await boardOf(page).click({ position: { x: 8, y: 170 } });
+  await save('Add a step');
+  expect(pins[1]).toMatchObject({ type: 'board', page: 'Booking', x: expect.any(Number), y: expect.any(Number) });
+});
+
+test('Present sends board bounds and the opened screen without recording sandbox content', async ({ page }) => {
+  const events: { k: string; view?: { screen: string | null; x: number } }[] = [];
+  await page.route('**/api/config/share.presenter_name', route => route.fulfill({ json: { value: 'Alex' } }));
+  await page.route(/\/A-canvs\/links\/\w+\/present.*/, async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/events')) {
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      return route.fulfill({ contentType: 'text/event-stream', body: '' });
+    }
+    if (path.endsWith('/frames')) events.push(...route.request().postDataJSON().events);
+    return route.fulfill({ json: { presentation: '0011223344556677' } });
+  });
+  await open(page, BOARD, {}, [{ link: 'abcdefghijklmnopqrstuvwx', version: 'c1', number: 1, host: 'share.example.com',
+    expires_at: now + 3600, created_at: now - 60, created_by: { kind: 'user' }, views: 1, ended: null, live: true }]);
+  await page.getByRole('button', { name: 'Present', exact: true }).click();
+  const views = () => events.filter(e => e.k === 'canvas').map(e => e.view);
+  await expect.poll(views).toContainEqual(expect.objectContaining({ screen: null, page: 'home', width: expect.any(Number) }));
+  const before = views().at(-1)?.x;
+  await boardOf(page).press('ArrowRight');
+  await expect.poll(() => views().at(-1)?.x).not.toBe(before);
+  await list(page).getByRole('button', { name: 'Home' }).click();
+  await controls(page).getByRole('button', { name: 'Open screen' }).click();
+  await expect.poll(() => views().at(-1)?.screen).toBe('home');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  expect(events.some(e => e.k === 'rr')).toBe(false);
+  expect(JSON.stringify(events)).not.toContain(ORIGIN);
 });

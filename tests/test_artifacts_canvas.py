@@ -60,6 +60,19 @@ class CanvasTests(ArtifactsTestCase):
         self.assertEqual(second['kind'], 'canvas')
         self.assertEqual([f['path'] for f in second['files'] if f not in first['files']], ['views/basket.html'])
 
+    def test_get_reports_a_removed_element_and_a_bad_selector_without_running_scripts(self):
+        layout = board()
+        state = self.make(kind='canvas', files=files(layout))
+
+        def details():
+            return artifacts_tool.read('get', artifact=state['id'], workspace='default')
+
+        self.assertNotIn('Broken link', details())
+        layout['screens'][0]['links'].append(dict(selector='[invalid', to='basket'))
+        publish(state, {'views/browse.html': '<p>Sold out</p>', 'board.json': json.dumps(layout)})
+        self.assertIn('Broken link on browse: "#buy" → basket', details())
+        self.assertIn('Broken link on browse: "[invalid" → basket', details())
+
     def test_add_move_remove_and_an_edit_that_cannot_overwrite_a_newer_version(self):
         first = self.make(kind='canvas', files=files())
         layout = board()
@@ -221,6 +234,10 @@ class StillTests(ArtifactsTestCase):
         state = self.canvas(board())
         _, page, policy = self.get(state, 'views/browse.html')
         self.assertEqual(page, files()['views/browse.html'])
+        _, prototype, rules = self.get(state, 'views/browse.html', 'prototype')
+        self.assertIn('data-imprint-canvas', prototype)
+        self.assertEqual(rules, policy)
+        self.assertNotIn('data-imprint-canvas', self.get(state, 'board.json', 'view&prototype')[1])
         self.assertEqual(policy['sandbox'], origin.SANDBOX)
         self.assertEqual(policy['frame-ancestors'], 'http://127.0.0.1:8420 http://127.0.0.1:8421')
         ordinary = self.make(files={'index.html': '<p>Page</p>'})

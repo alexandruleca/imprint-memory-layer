@@ -13,11 +13,12 @@ never another Task's branch ([ADR 0268](../adr/0268-new-task-branches-start-from
 See [branches, base merges and worktrees](worktrees.md) for how a session starts from its base.
 
 With Mend on, a due symptom starts a [mending](../tasks.md#mending) before other Dispatched session starts in the pass, except right after a mending whose claim did not reach a paired device ([ADR 0452](../adr/0452-after-a-claim-hold-the-other-kinds-of-start-go-first.md)).
+With **Decides for you** on as well, a mending may settle what waits for you but does not need you ([Deciding for you](../tasks.md#deciding-for-you), [ADR 0491](../adr/0491-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md)), and what has waited a while starts one, after the due symptoms ([ADR 0494](../adr/0494-what-waits-for-the-person-wakes-mend-in-batches.md)).
 
 ## Features and follow-ups
 
 It works a Feature's Tasks only while you let it: switch **Let the Dispatcher work it** on for that Feature on the Features tab, or run `istaryo tasks dispatch feature T-… on`, and every device with Work on takes the Feature's Tasks in order as their Blockers finish and land, and with Review on reviews them; agents in your own sessions still take a Feature's Tasks only when you ask ([ADR 0258](../adr/0258-the-person-lets-the-dispatcher-work-a-feature.md)).
-Follow-up work is dispatched for one step: a Task a Dispatched session creates in Ready (or takes out of Backlog) while working on one of your Tasks is a follow-up, Generation 1, and the Dispatcher works it; what a session working on a follow-up creates or moves is Generation 2 and waits until you move or edit it, listed under Needs you.
+Follow-up work is dispatched for one step: a Task a Dispatched session creates in Ready (or takes out of Backlog) while working on one of your Tasks is a follow-up, Generation 1, and the Dispatcher works it; what a session working on a follow-up creates or moves is Generation 2 and waits until you move or edit it, listed under Needs you, or until Mend releases it when you let it decide.
 A review sending a Task back, or a refinement leaving it in Backlog, changes nothing, and a Task's view shows its Generation when it is not 0 ([ADR 0259](../adr/0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md)).
 
 ## Review hand-backs
@@ -29,5 +30,6 @@ Review can also start a read-only agent for each Ready Task the review-round lim
 ## Role controls
 
 Only you switch roles on: agents get no tool for it, and the command line refuses to switch it on or start a session from inside a Dispatched session (the dashboard's local API, like the rest of the dashboard, answers any program on the computer).
+**Decides for you**, the switch beside Mend, is yours alone in the same way.
 Paired devices show each device's roles on the Board.
 The roles, the limits and the clients are described on the dashboard's Board and in the configuration ([ADRs 0220-0230](../adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md), [0234](../adr/0234-the-dispatcher-counts-review-rounds-and-failures-across-paired-devices.md), [0237](../adr/0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) and [0247](../adr/0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md)).

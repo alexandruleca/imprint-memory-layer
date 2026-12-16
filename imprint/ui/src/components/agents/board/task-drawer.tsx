@@ -53,6 +53,7 @@ const KIND_LABELS: Record<string, string> = {
   assigned: "changed assignees", linked: "changed links", blocked: "marked it blocked", unblocked: "cleared the block",
   claimed: "claimed it", released: "released it", checkpoint: "recorded a checkpoint", comment: "commented", deleted: "deleted it",
   renamed: "gave it a new id, since another device's Task had the same one",
+  answered: "answered its question", mend_decided: "decided for you", mend_claimed: "started a mending", mend_finished: "ended a mending",
 };
 
 /** One Task: everything about it, and every change the user can make. */
@@ -282,7 +283,7 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
                   <li key={event.id} className="flex gap-2">
                     <span className="w-24 shrink-0 tabular-nums"><Timestamp seconds={event.recorded_at} now={now} /></span>
                     <span className="min-w-0">
-                      <span className="text-foreground">{event.actor === "user" ? "You" : event.actor === "system" ? "Istaryo" : event.agent || event.client || "An agent"}</span>{" "}
+                      <span className="text-foreground">{event.actor === "user" ? "You" : event.actor === "system" ? (event.data.by === "mend" ? "Mend" : "Istaryo") : event.agent || event.client || "An agent"}</span>{" "}
                       {eventText(event)}
                     </span>
                   </li>
@@ -626,6 +627,7 @@ function eventText(event: TaskEvent): string {
     if (fields.length === 1 && fields[0] === "project" && typeof event.data.project === "string") return `moved it to the project ${event.data.project}`;
     if (fields.length) return `changed ${fields.map((field) => FIELD_NAMES[field]).join(", ")}`;
   }
+  if (event.kind === "mend_decided" && typeof event.data.why === "string") return `${label}: ${event.data.why}`;
   return label;
 }
 

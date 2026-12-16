@@ -476,6 +476,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How long the Dispatcher may pass over one Task for the same reason before that is a symptom on the Board's strip, in istaryo tasks dispatch status, and in Needs you's Symptoms group, whether or not Mend is on. 30 minutes by default; 0 turns the check off.",
         "example": "15: to hear sooner when a Task is stuck behind the same pass-over reason.",
     },
+    "dispatch.mend.waiting_minutes": {
+        "help": "How long something waits in Needs you before Mend looks at it, once you let Mend decide for you. One mending takes up to ten things of one project, settles what does not need you and says of the rest why it does. 30 minutes by default; 0 keeps everything with you.",
+        "example": "120: to have two hours to answer yourself first.",
+    },
     "dispatch.mend.failures_in_a_row": {
         "help": "How many Dispatched sessions may fail in a row on this device before that streak is a symptom, short of the failure limit that switches roles off. 2 by default; 0 turns the check off.",
         "example": "1: to see the first failure as a symptom at once.",

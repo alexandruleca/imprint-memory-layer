@@ -72,11 +72,11 @@ Choose the category by what is at stake:
 
 - `decision`: a choice you could make yourself. When nobody answers within `dispatch.decision_wait_hours` (12 by default), Istaryo takes the recommendation and offers the Task again; the session that takes it records the Assumption in a comment to `user` and in its checkpoint.
 - `security` (credentials, permissions, exposure), `data-loss` (deleting or overwriting data) or `spending` (money, paid quotas): these wait for the person, however long.
-- `access`: something only the person has, such as a device, a sign-in, an install or a grant. It waits too.
+- `access`: something only the person has, such as a device, a sign-in, an install or a grant. It waits too, unless the person lets Mend decide for them and an option needs nothing from them: list that option when there is one.
 
 Only the person clears a `security`, `data-loss`, `spending` or `access` Question: Istaryo refuses an agent's unblock or new block while one waits. To withdraw one you asked by mistake, comment to `user`.
 
-When a Task you take says Istaryo assumed a recommendation, go ahead with it and record the Assumption the same way. An answer the person gives later that differs from an assumption already acted on sends open work back to Ready, or, once it is Done, creates a Ready Task that changes it.
+When a Task you take says Istaryo assumed a recommendation, go ahead with it and record the Assumption the same way; when it says Mend settled the Question, your checkpoint is enough. An answer the person gives later that differs from an assumption already acted on sends open work back to Ready, or, once it is Done, creates a Ready Task that changes it.
 
 ## Talking to others
 
