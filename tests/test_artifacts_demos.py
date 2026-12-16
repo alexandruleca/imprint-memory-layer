@@ -83,7 +83,7 @@ class DemoTestCase(ArtifactsTestCase):
         folder = self.data / 'upload'
         folder.mkdir(exist_ok=True)
         (folder / 'dot.png').write_bytes(PNG)
-        return artifacts.create(title='Launch plan', description=DESCRIPTION, actor=AGENT, roots=[str(folder)],
+        return artifacts.create(title='Launch plan', description=DESCRIPTION, actor=AGENT, roots=[os.path.realpath(folder)],
                                 project_name='rocket', files={'index.html': PAGE, 'style.css': 'h1{color:#9a3412}',
                                                               'notes.txt': 'Not named by the recording.'},
                                 paths={'img/dot.png': str(folder / 'dot.png')}, **given)
@@ -642,7 +642,7 @@ class DemoSyncTests(unittest.TestCase):
         folder = self.data / 'upload'
         folder.mkdir(exist_ok=True)
         (folder / 'dot.png').write_bytes(PNG)
-        presented = artifacts.create(title='Launch plan', description=DESCRIPTION, actor=AGENT, roots=[str(folder)],
+        presented = artifacts.create(title='Launch plan', description=DESCRIPTION, actor=AGENT, roots=[os.path.realpath(folder)],
                                      files={'index.html': PAGE, 'style.css': 'h1{}'},
                                      paths={'img/dot.png': str(folder / 'dot.png')})
         return presented, demos.save(presented['id'], recording(presented['latest']), link=LINK)['state']
