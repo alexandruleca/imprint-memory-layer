@@ -153,7 +153,7 @@ A visitor who follows sees their own live copy of the Version, laid out at their
 For a deck, the relay's page bootstrap adds the deck script before the pin tool.
 The viewer checks the origin and source frame of deck messages and addresses the current slide by its stable id.
 The latest Chapter carries that id, so visitors can turn Follow back on or join late and see the current slide even when two slides have the same title.
-A v0.78.0 relay shows the sections as an ordinary page ([ADR 0470](adr/0470-a-deck-presentation-names-the-slide-in-each-chapter.md)).
+A v0.78.0 relay shows the sections as an ordinary page ([ADR 0471](adr/0471-a-deck-presentation-names-the-slide-in-each-chapter.md)).
 
 ### Presence in the viewer
 

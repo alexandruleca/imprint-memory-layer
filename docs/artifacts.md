@@ -398,7 +398,7 @@ A Comment pinned to an element names the slide it belongs to.
 During a [Presentation](#presentations), visitors start on the slide you show.
 Turn **Follow** off to move independently and back on to return to the presenter's current slide.
 When you save a [Demo](#demos), each slide you showed starts a Chapter named after its title.
-Speaker notes stay out of all three ([ADR 0470](adr/0470-a-deck-presentation-names-the-slide-in-each-chapter.md)).
+Speaker notes stay out of all three ([ADR 0471](adr/0471-a-deck-presentation-names-the-slide-in-each-chapter.md)).
 
 On a relay running v0.78.0 the link opens as an ordinary page with the slides below each other.
 Upgrade the relay for slide controls and live slide following.
