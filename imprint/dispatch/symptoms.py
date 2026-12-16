@@ -223,7 +223,8 @@ def _git_isolation(*, now: float, workspace: str) -> list[dict]:
     return rows
 
 
-def _not_landed(workspace: str, by_id: dict, *, now: float, show_unknown: bool) -> list[dict]:
+def _not_landed(workspace: str, by_id: dict, *, now: float, show_unknown: bool,
+                show_merge_waits: bool) -> list[dict]:
     hours = float(_setting('dispatch.mend.not_landed_hours'))
     if hours <= 0:
         return []
@@ -242,17 +243,24 @@ def _not_landed(workspace: str, by_id: dict, *, now: float, show_unknown: bool) 
         reason = landing.label(answer.get('reason'))
         action = answer.get('action') or None
         links = landing.pull_request_links(answer)
-        if unknown_here:
+        kind = NOT_LANDED
+        if answer.get('reason') == landing.WAITING_MERGE:
+            # A person's turn to merge is healthy. Keep the PR chips on the strip (ADR 0373).
+            if not (show_merge_waits and links):
+                continue
+            kind = landing.WAITING_MERGE
+            merge_action = landing.ACTIONS[landing.WAITING_MERGE]
+            if isinstance(action, str) and action.startswith(merge_action):
+                action = merge_action
+            facts = f'Waiting for your merge. {action or ""}'
+        elif unknown_here:
             facts = f'Landing status is {reason}. {action or ""}'.strip()
             action = None  # all unknown-here tasks share the last strip group
         else:
-            merge_action = landing.ACTIONS[landing.WAITING_MERGE]
-            if links and isinstance(action, str) and action.startswith(merge_action):
-                action = merge_action
             facts = (f'Done but not landed for {hours:g}+ hours: {reason}.'
                      + (f' {action}' if action else ''))
-        found.append(_row(kind=NOT_LANDED,
-                          key=f'symptom:not_landed:{state["id"]}:{since:.3f}',
+        found.append(_row(kind=kind,
+                          key=f'symptom:{kind}:{state["id"]}:{since:.3f}',
                           title=state['title'], facts=facts.strip(), since=since,
                           workspace=workspace, task=state['id'],
                           project=state.get('project'), now=now,
@@ -524,12 +532,13 @@ def _releases(workspace: str, *, now: float, ci: str) -> list[dict]:
 
 
 def compute(workspace: str | None = None, *, now: float | None = None, ci: str = ASK,
-            show_unknown_landing: bool = False) -> list[dict]:
+            show_unknown_landing: bool = False, show_merge_waits: bool = False) -> list[dict]:
     """Active symptoms for ``workspace`` on this device, newest first.
 
     Shown whether or not the Mend role is on. Each entry names its Task or
     device and the facts that make it a symptom. ``ci`` is how the CI answer
     is read when it is older than ``CI_TTL``: ``ASK``, ``SOON`` or ``CACHED``.
+    Only the Dispatcher strip requests local unknown checks and human merge links.
     """
     active = workspace or config.get_active_workspace()
     at = now if now is not None else time.time()
@@ -540,7 +549,8 @@ def compute(workspace: str | None = None, *, now: float | None = None, ci: str =
         *_switch_off(now=at, workspace=active),
         *_stopgaps_due(now=at, workspace=active),
         *_git_isolation(now=at, workspace=active),
-        *_not_landed(active, by_id, now=at, show_unknown=show_unknown_landing),
+        *_not_landed(active, by_id, now=at, show_unknown=show_unknown_landing,
+                     show_merge_waits=show_merge_waits),
         *_deploy_conflicts(active, by_id, now=at),
         *_ci_failed(active, now=at, ci=ci),
         *_pull_requests(active, now=at, ci=ci),
