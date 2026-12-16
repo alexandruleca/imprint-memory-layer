@@ -74,8 +74,8 @@ test('the top row opens each area, and the row below lists the open page and its
   await main(page).getByRole('link', { name: 'Istaryo home' }).click();
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
   await expect(main(page).getByRole('link', { name: 'Istaryo home' })).toHaveAttribute('aria-current', 'page');
-  await expect(row(page, 'Everyday').getByRole('link')).toHaveText(['Search', 'Projects', 'Chat', 'Live agents', 'Needs you', 'Board', 'Artifacts']);
-  expect(homeEntries(false).map(entry => entry.name)).toEqual(['Search', 'Projects', 'Chat', 'Live agents', 'Needs you', 'Board', 'Artifacts']);
+  await expect(row(page, 'Everyday').getByRole('link')).toHaveText(['Search', 'Notes', 'Projects', 'Chat', 'Live agents', 'Needs you', 'Board', 'Artifacts']);
+  expect(homeEntries(false).map(entry => entry.name)).toEqual(['Search', 'Notes', 'Projects', 'Chat', 'Live agents', 'Needs you', 'Board', 'Artifacts']);
   await row(page, 'Everyday').getByRole('link', { name: 'Board' }).click();
   await expect(page).toHaveURL(/\/agents\/#board$/);
   await expect(agentsTab(page, 'Board')).toHaveAttribute('aria-current', 'page');
@@ -235,7 +235,7 @@ test('the simple dashboard has its plain names and shorter lists', async ({ page
   await main(page).getByRole('link', { name: 'Forge' }).click();
   await expect(row(page, 'Forge').getByRole('link')).toHaveText(['Live', 'Needs you', 'Board', 'Features', 'Skills']);
   await main(page).getByRole('link', { name: 'Istaryo home' }).click();
-  await expect(row(page, 'Everyday').getByRole('link')).toHaveText(['Search', 'Library', 'Chat', 'Live agents', 'Needs you', 'Board', 'Artifacts']);
+  await expect(row(page, 'Everyday').getByRole('link')).toHaveText(['Search', 'Notes', 'Library', 'Chat', 'Live agents', 'Needs you', 'Board', 'Artifacts']);
 });
 
 test('until the mode is known the row of pages is empty and keeps its place, so no other dashboard flashes', async ({ page }) => {
@@ -249,7 +249,7 @@ test('until the mode is known the row of pages is empty and keeps its place, so 
   await expect(row(page, 'Imprint').getByRole('link')).toHaveCount(0);
   const before = (await page.locator('main').boundingBox())!.y;
   answer();
-  await expect(row(page, 'Imprint').getByRole('link')).toHaveText(['Search', 'Library', 'About you']);
+  await expect(row(page, 'Imprint').getByRole('link')).toHaveText(['Search', 'Notes', 'Library', 'About you']);
   expect((await page.locator('main').boundingBox())!.y).toBe(before);
 });
 

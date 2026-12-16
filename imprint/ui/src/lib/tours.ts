@@ -103,6 +103,21 @@ export const TOURS: Tour[] = [
     ],
   },
   {
+    id: "/notes", page: "/notes",
+    steps: [
+      { target: "notes-list", title: "Your notes",
+        body: "Write down anything you want to keep. Your notes are listed here, the last edited first, and Find a note looks through every word of them." },
+      { target: "note-text", optional: true, title: "Saved as you type",
+        body: "There is no Save button. Leave the title empty and Istaryo writes one, if this computer has the local model." },
+      { target: "notes-project", optional: true, title: "Filed in a project",
+        body: "A note that clearly belongs to a project moves there by itself, and Undo takes it back. Choose a project here and it stays where you put it." },
+      { target: "note-bar", optional: true, title: "Summarize and Tidy up",
+        body: "When this computer has the local model, it can summarize a note or fix its punctuation. Nothing leaves this computer, and your own words are kept." },
+      { target: "note-versions", optional: true, title: "Versions",
+        body: "The last 10 versions of each note are kept. Open them here to read one or bring it back." },
+    ],
+  },
+  {
     id: "/voice", page: "/voice",
     steps: [
       { title: "Echo",

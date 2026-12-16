@@ -110,6 +110,7 @@ Store cross-project findings with `type: "pattern"`.
   See [Organize](docs/dashboard.md#organize).
 
 - **Notes** are the person's documents, kept in their exact words by [`person_notes.py`](imprint/person_notes.py); search and agents find the redacted source `note/<id>`.
+  The page keeps an open Note's words in [`note-draft.ts`](imprint/ui/src/lib/note-draft.ts), outside its components, and saves them against a revision.
   They are not the *note journal*, which holds stored memories.
   Paired devices exchange them through [`person_notes_sync.py`](imprint/person_notes_sync.py) ([ADR 0444](docs/adr/0444-notes-sync-by-which-edits-each-device-has-seen.md)).
   See [Notes](docs/notes.md).

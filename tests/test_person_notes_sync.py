@@ -462,6 +462,18 @@ class SyncTests(unittest.TestCase):
         self.meet()
         self.assertEqual((notes.get(note['id'], B)['title'], revision()), ('Plumber', shown + 2))
 
+    def test_a_version_that_tidy_up_marks_says_so_on_both_devices(self):
+        note = self.on(A, notes.create, TEXT)
+        self.edit(A, note['id'], minutes=30, body='Pasted over everything, by accident.')
+        self.edit(A, note['id'], body=TEXT)
+        self.meet()
+        self.assertIn((TEXT, 'edited'), self.same(note['id'])[1])
+        self.edit(A, note['id'], body=TEXT + ' Tidied.', reason='tidied')
+        self.meet()
+        versions = self.same(note['id'])[1]
+        self.assertEqual(versions[0], (TEXT, 'tidied'))
+        self.assertNotIn((TEXT, 'edited'), versions)
+
     def test_one_exchange_brings_both_devices_to_the_same_notes(self):
         both = self.on(A, notes.create, TEXT)
         self.meet()

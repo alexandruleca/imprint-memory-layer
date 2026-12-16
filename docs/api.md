@@ -225,18 +225,24 @@ curl -s "http://localhost:8420/api/search?q=chunking&project=imprint&type=decisi
 
 The person's own [Notes](notes.md).
 Every route here, `GET` included, needs the dashboard's secret ([ADR 0441](adr/0441-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md)), and takes `?workspace=`, the active one by default.
-A refusal is `{error, code?}`: 400 for what a Note cannot be, 404 for one that is not there, 409 with `code: "changed"` when the Note is no longer at the `revision` sent, and 503 with `code: "model"` when the local model is not installed or gave no usable answer.
+A refusal is `{error, code?}`:
+
+- 400 for what a Note cannot be, with `code: "trashed"` for a change to one in the Trash;
+- 404 with `code: "missing"` for one that is not there;
+- 409 with `code: "changed"` when the Note is no longer at the `revision` sent, and `code: "stopped"` when Tidy up was stopped;
+- 503 with `code: "model"` when the local model is not installed or gave no usable answer.
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/notes` | Notes, last edited first: `?view=active` (the default) or `trash`, `query`, `project`, `limit` and `offset`. Also returns `model`, whether the local model is installed, and `trash_days`. |
 | POST | `/api/notes` | Write one: `{title?, body?, project?}`. Without a title the local model writes one; without a project it starts in `notes`. |
 | GET | `/api/notes/{id}` | One Note, with its `revision`, where it is filed, and any suggested or automatic move. |
-| PATCH | `/api/notes/{id}` | Save `{revision, title?, body?, done?}`, where `done: true` says the person has left the Note; or, on its own, `{project}` to pick its project. |
+| PATCH | `/api/notes/{id}` | Save `{revision, title?, body?, done?, keep?}`, where `done: true` says the person has left the Note and `keep: true` keeps the text it replaces as a version, because it was written in another window; or, on its own, `{project}` to pick its project. |
 | DELETE | `/api/notes/{id}` | Move it to the Trash; `?forever=true` deletes one that is there. |
 | POST | `/api/notes/{id}/restore` | Take it out of the Trash. |
 | POST | `/api/notes/{id}/move` | `{accept, project?}`: take or decline the suggested project, or undo a move made by itself. `project` is the one that was shown; 409 when it is another by now. |
 | POST | `/api/notes/{id}/summarize`, `/api/notes/{id}/tidy` | Have the local model write a summary beside the text, or clean the text up (`{revision}`). |
+| POST | `/api/notes/{id}/tidy/stop` | Stop cleaning it up: `{stopping}`, false when it was not running. The request that cleans up then answers `stopped`, and the Note is as it was. |
 | GET | `/api/notes/{id}/versions` | Its earlier versions. |
 | POST | `/api/notes/{id}/versions/{n}/restore` | Bring one back (`{revision}`); the text it replaces is kept. |
 

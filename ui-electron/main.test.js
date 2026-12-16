@@ -20,7 +20,7 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
   runtimeArgs = RUNTIME_ARGS, cli = () => [new Error('spawn ENOENT'), ''], platform = 'darwin',
   mediaStatus = 'granted', consent = async () => true, activity = null, servicePending = false, messageBox = async () => ({ response: 1 }),
   wakeFile = null, onBattery = false, themeFile = null, floatingOrb = true, waiting = () => ({ count: 0, agents: [] }), notifyWaiting = false,
-  stubborn = false, claim = () => ({ job: null, next_poll: 20 }) } = {}) {
+  stubborn = false, claim = () => ({ job: null, next_poll: 20 }), leave = () => false } = {}) {
   // The orb tests run with the floating orb turned on; Imprint's default is off (ADR 0174), tested on its own.
   // `alreadyUp`: a server this window did not start answers, registered in imprint_ui.json as pid 4242;
   // `stubborn` keeps it answering after it is killed.
@@ -118,7 +118,8 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
       setPermissionCheckHandler(handler) { calls.check = handler; },
       setDisplayMediaRequestHandler(handler) { calls.display = handler; } } },
     desktopCapturer: { getSources: async () => [{ id: 'screen:0', name: 'Entire screen' }] },
-    dialog: { showMessageBox: options => { calls.push(['dialog', options.message]); return messageBox(options); } },
+    dialog: { showMessageBox: options => { calls.push(['dialog', options.message]); return messageBox(options); },
+      showMessageBoxSync: (window, options) => { calls.push(['dialog', options.message]); return leave() ? 1 : 0; } },
     powerMonitor: Object.assign(new EventEmitter(), { isOnBatteryPower: () => onBattery }),
     nativeTheme: Object.defineProperty(Object.assign(new EventEmitter(), { themeSource: 'system', systemDark: false }), 'shouldUseDarkColors',
       { get() { return this.themeSource === 'dark' || (this.themeSource === 'system' && this.systemDark); } }),
@@ -1023,6 +1024,42 @@ test('quitting during a recording asks first, then stops it and quits once it is
   h.emit('recorder-state', dashboard, report('idle'));
   await new Promise(resolve => setTimeout(resolve, 150)); await settle();
   assert.equal(h.calls.includes('quit'), true);
+});
+
+// Electron asks nothing when a page wants to stay: preventDefault() lets the page go.
+function refuseUnload(window) {
+  const event = { left: false, preventDefault() { this.left = true; } };
+  window.webContents.emit('will-prevent-unload', event);
+  return event.left;
+}
+
+test('a page with words it could not save asks before a reload or a link takes them', async () => {
+  let leave = false;
+  const h = harness({ alreadyUp: true, leave: () => leave }); await settle();
+  h.calls.menu.find(item => item.label === 'Open Agents').click(); await settle();
+  for (const window of [h.windows[1], h.windows.at(-1)]) {
+    leave = false; assert.equal(refuseUnload(window), false, 'Stay keeps the page');
+    leave = true; assert.equal(refuseUnload(window), true, 'Leave lets it go');
+  }
+  assert.deepEqual(h.calls.filter(call => call[0] === 'dialog').map(call => call[1]), Array(4).fill('Leave without saving?'));
+});
+
+test('a page with words it could not save never holds up quitting', async () => {
+  const h = harness({ alreadyUp: true }); await settle();
+  h.app.quit();
+  assert.equal(refuseUnload(h.windows[1]), true);
+  assert.equal(h.calls.some(call => call[0] === 'dialog'), false);
+});
+
+test('staying on a page whose link was opened keeps the dashboard; a load that failed does not', async () => {
+  const h = harness({ alreadyUp: true }); await settle();
+  const dashboard = h.windows[1];
+  dashboard.loadURL = () => Promise.reject(Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED' }));
+  dashboard.openHandler({ url: `${ORIGIN}/queue/` }); await settle();
+  assert.equal(dashboard.destroyed, false);
+  dashboard.loadURL = () => Promise.reject(Object.assign(new Error('ERR_CONNECTION_REFUSED (-102)'), { code: 'ERR_CONNECTION_REFUSED' }));
+  dashboard.openHandler({ url: `${ORIGIN}/queue/` }); await settle();
+  assert.equal(dashboard.destroyed, true);
 });
 
 // "Hey Echo" (ADR 0137): the hidden listener and everything that shows it.

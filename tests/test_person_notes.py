@@ -241,6 +241,14 @@ class StoreTests(Fixture):
                 notes.update(note['id'], revision=1, body=pasted)
                 self.assertEqual([v['body'] for v in notes.versions(note['id'])], [first])
 
+    def test_text_from_another_window_is_kept_when_this_one_is_saved_over_it(self):
+        note = notes.create('Milk and bread.')
+        notes.update(note['id'], revision=1, body='Milk, bread and the eggs from the market.')
+        saved = notes.update(note['id'], revision=2, body='Milk, bread and some tea.', keep=True)
+        self.assertEqual(saved['body'], 'Milk, bread and some tea.')
+        kept = notes.versions(note['id'])[0]
+        self.assertEqual((kept['body'], kept['reason']), ('Milk, bread and the eggs from the market.', 'elsewhere'))
+
     def test_small_edits_anywhere_make_no_version(self):
         for body in (self.words(300), '\n'.join('春の庭に桜が咲いています。' * 4 for _ in range(5))):
             note = notes.create(body)
@@ -588,6 +596,22 @@ class LocalModelTests(Fixture):
         kept = notes.versions(note['id'])[0]
         self.assertEqual((kept['body'], kept['reason']), (body, 'tidied'))
 
+    def test_tidy_up_marks_a_version_that_already_holds_the_words_before(self):
+        self.answering(*[lambda prompt: {'text': prompt.split('NOTE:\n')[1].replace('um ', '')}] * 2)
+        note = notes.tidy(notes.create('um so the fence is green')['id'], revision=1)
+        body = 'um so the fence is blue and um the gate is red'
+        note = notes.update(note['id'], revision=note['revision'], body=body)
+        # Pasted over everything, and taken back.
+        for text in ('Pasted.', body):
+            note = notes.update(note['id'], revision=note['revision'], body=text)
+        before = notes.versions(note['id'])
+        self.assertEqual((before[0]['body'], before[0]['reason']), (body, 'edited'))
+        notes.tidy(note['id'], revision=note['revision'])
+        after = notes.versions(note['id'])
+        self.assertEqual((after[0]['body'], after[0]['reason']), (body, 'tidied'))
+        self.assertGreater(after[0]['kept_at'], before[0]['kept_at'])
+        self.assertEqual(after[1:], before[1:])
+
     def test_tidy_up_changes_nothing_when_the_model_drops_a_secret_or_text(self):
         body = f'um so the token is {SECRET} and and it expires in march i think'
         self.answering({'text': 'The token is secret and it expires in March, I think. Remember to rotate it.'},
@@ -597,6 +621,46 @@ class LocalModelTests(Fixture):
             with self.assertRaises(notes.ModelUnavailable):
                 notes.tidy(note['id'], revision=1)
         self.assertEqual((notes.get(note['id'])['body'], notes.versions(note['id'])), (body, []))
+
+    def test_tidy_up_that_is_stopped_leaves_the_note_as_it_was(self):
+        body = '\n\n'.join('so um we talked about the garden fence with Dan. ' * 60 for _ in range(3)).strip()
+        note = notes.create(body)
+
+        def stopping(prompt):
+            self.assertTrue(notes.stop_tidying(note['id']))
+            return {'text': prompt.split('NOTE:\n')[1].replace('so um we', 'We')}
+        prompts = self.answering(*[stopping] * 5)
+        with self.assertRaises(notes.Stopped):
+            notes.tidy(note['id'], revision=1)
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual((notes.get(note['id'])['body'], notes.versions(note['id'])), (body, []))
+        self.assertFalse(notes.stop_tidying(note['id']))
+
+    def test_tidy_up_stopped_at_its_last_piece_saves_nothing(self):
+        note = notes.create('so um we talked about the garden fence with Dan and Ana.')
+
+        def stopping(prompt):
+            notes.stop_tidying(note['id'])
+            return {'text': 'We talked about the garden fence with Dan and Ana.'}
+        self.answering(stopping, {'text': 'We talked about the garden fence with Dan and Ana.'})
+        with self.assertRaises(notes.Stopped):
+            notes.tidy(note['id'], revision=1)
+        self.assertEqual(notes.get(note['id'])['revision'], 1)
+        # Stopping one leaves the next alone.
+        self.assertIn('We talked', notes.tidy(note['id'], revision=1)['body'])
+
+    def test_a_note_is_tidied_once_at_a_time(self):
+        note = notes.create('so um we talked about the garden fence with Dan and Ana.')
+        refused = []
+
+        def again(prompt):
+            with self.assertRaises(notes.NoteError) as error:
+                notes.tidy(note['id'], revision=1)
+            refused.append(str(error.exception))
+            return {'text': 'We talked about the garden fence with Dan and Ana.'}
+        self.answering(again)
+        self.assertIn('We talked', notes.tidy(note['id'], revision=1)['body'])
+        self.assertEqual(refused, ['This note is being tidied up already'])
 
     def test_long_text_is_tidied_in_pieces_that_join_to_the_whole(self):
         text = '\n\n'.join(f'Paragraph {n}: ' + 'words of the note ' * 20 for n in range(30))
@@ -638,6 +702,12 @@ class ProjectTests(Fixture):
         moved = notes.get(note['id'])
         self.assertEqual((moved['project'], moved['move']['state']), ('checkout-service', 'moved'))
         self.assertEqual(self.copies(note['id'])[1], {'checkout-service'})
+
+    def test_a_move_quotes_a_title_without_its_heading_mark(self):
+        note = notes.create('Ask Dan about the budget.', title='checkout-service budget')
+        self.keep()
+        self.assertIn('# checkout-service budget', self.copies(note['id'])[0])
+        self.assertEqual(notes.get(note['id'])['move']['because'][:16], 'checkout-service')
 
     def test_undo_returns_it_and_it_is_not_tried_again(self):
         note = notes.create(self.STRONG)
@@ -943,6 +1013,25 @@ class ApiTests(Fixture):
         self.assertEqual(self.http.get('/api/notes/' + '0' * 32).status_code, 404)
         self.assertEqual(self.http.patch(path, json={'revision': 2, 'made_by': 'echo'}).status_code, 400)
 
+    def test_each_refusal_says_which_it_is(self):
+        self.assertEqual(self.http.get('/api/notes/' + '0' * 32).json()['code'], 'missing')
+        note = self.http.post('/api/notes', json={'body': TEXT}).json()
+        path = f"/api/notes/{note['id']}"
+        self.assertEqual(self.http.post(path + '/tidy/stop').json(), {'stopping': False})
+
+        def stopping(prompt):
+            self.assertEqual(self.http.post(path + '/tidy/stop').json(), {'stopping': True})
+            return {'text': prompt.split('NOTE:\n')[1]}
+        self.answering(stopping)
+        stopped = self.http.post(path + '/tidy', json={'revision': 1})
+        self.assertEqual((stopped.status_code, stopped.json()['code']), (409, 'stopped'))
+
+        other = self.http.patch(path, json={'revision': 1, 'body': 'Written over it.', 'keep': True}).json()
+        self.assertEqual(self.http.get(path + '/versions').json()['versions'][0]['reason'], 'elsewhere')
+        self.http.delete(path)
+        trashed = self.http.patch(path, json={'revision': other['revision'] + 1, 'title': 'Sink'})
+        self.assertEqual((trashed.status_code, trashed.json()['code']), (400, 'trashed'))
+
     def test_a_search_in_notes_stays_out_of_the_servers_log(self):
         import logging
         from imprint import api
@@ -959,7 +1048,7 @@ class ApiTests(Fixture):
         del self.http.headers[dashboard_auth.HEADER]
         for method, path in (('GET', ''), ('POST', ''), ('GET', f"/{note['id']}"), ('PATCH', f"/{note['id']}"),
                              ('DELETE', f"/{note['id']}"), ('GET', f"/{note['id']}/versions"),
-                             ('POST', f"/{note['id']}/tidy")):
+                             ('POST', f"/{note['id']}/tidy"), ('POST', f"/{note['id']}/tidy/stop")):
             with self.subTest(method=method, path=path):
                 answer = self.http.request(method, '/api/notes' + path, json={} if method != 'GET' else None)
                 self.assertEqual(answer.status_code, 403)

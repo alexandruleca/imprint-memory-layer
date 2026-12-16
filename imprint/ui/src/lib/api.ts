@@ -131,7 +131,7 @@ async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
-    throw new ApiError(refusalMessage(res.status, detail, `Request failed (${res.status})`), detail);
+    throw new ApiError(refusalMessage(res.status, detail, `Request failed (${res.status})`), detail, res.status);
   }
   return res.json();
 }
@@ -139,9 +139,12 @@ async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
 /** A refused request, with the JSON body the server explained it in. */
 export class ApiError extends Error {
   readonly body: Record<string, unknown>;
-  constructor(message: string, body: Record<string, unknown>) {
+  /** The HTTP status; 0 where it was not kept. */
+  readonly status: number;
+  constructor(message: string, body: Record<string, unknown>, status = 0) {
     super(message);
     this.body = body;
+    this.status = status;
   }
 }
 
@@ -2234,3 +2237,120 @@ export class PresentationRefused extends Error {
 export function getConfigValue(key: string) {
   return fetchAPI<{ key: string; value: unknown; source: string }>(`/api/config/${encodeURIComponent(key)}`);
 }
+
+// ── Notes ────────────────────────────────────────────────────────
+
+/** What Istaryo did, or would do, about a Note's project: moved it by itself
+ * (it can be undone) or suggests one. `because` is what the note says. */
+export type NoteMove = { state: "moved" | "suggested"; project: string; because: string };
+type NoteFacts = {
+  id: string;
+  title: string;
+  /** Who wrote the title; "" without one. */
+  titled_by: "" | "person" | "model";
+  /** What the note is called: its title, else its first line. */
+  heading: string;
+  project: string;
+  /** The person chose the project: nothing moves the note by itself. */
+  picked: boolean;
+  made_by: "person" | "echo";
+  created_at: number;
+  edited_at: number;
+  trashed_at: number | null;
+  /** In the Trash: when it is deleted for good. */
+  removed_at?: number;
+  revision: number;
+  move: NoteMove | null;
+};
+export type NoteRow = NoteFacts & { excerpt: string };
+export type Note = NoteFacts & {
+  body: string;
+  summary: string;
+  /** The text has not changed since it was summarized. */
+  summary_current: boolean;
+  /** Search and the agents have this text already. */
+  searchable: boolean;
+  /** Why the last try to store the searchable copy failed. */
+  error: string;
+  source: string;
+};
+export type NoteList = {
+  notes: NoteRow[];
+  /** How many match, beyond the ones listed. */
+  total: number;
+  /** How many each project holds in this view, whatever is searched for. */
+  projects: Record<string, number>;
+  trashed: number;
+  /** The local model is installed: titles, Summarize and Tidy up work. */
+  model: boolean;
+  trash_days: number;
+};
+export type NoteVersion = {
+  number: number; title: string; heading: string; body: string; edited_at: number; kept_at: number;
+  /** What replaced it: typing, Tidy up, a restored version, or the text of another window or device. */
+  reason: "edited" | "tidied" | "restored" | "elsewhere";
+};
+export type NoteView = "active" | "trash";
+
+const notesPath = (workspace: string, rest = "", query: Record<string, string> = {}) =>
+  `/api/notes${rest}?${new URLSearchParams({ ...query, ...(workspace && { workspace }) })}`;
+const onNote = (workspace: string, id: string, rest = "", query?: Record<string, string>) =>
+  notesPath(workspace, `/${encodeURIComponent(id)}${rest}`, query);
+/** The API lists at most this many at a time. */
+const NOTES_PAGE = 200;
+
+/** The first `count` Notes of a view, the last edited first. */
+export async function getNotes(workspace: string, { view = "active", query = "", project = "", count = 50 }: {
+  view?: NoteView; query?: string; project?: string; count?: number;
+} = {}): Promise<NoteList> {
+  const notes = new Map<string, NoteRow>(); // By id: the list may move on between two requests.
+  for (let offset = 0; ;) {
+    const page = await fetchAPI<Partial<NoteList>>(notesPath(workspace, "", {
+      view, query, project, offset: String(offset), limit: String(Math.min(NOTES_PAGE, count - offset)),
+    }));
+    for (const note of page.notes ?? []) notes.set(note.id, note);
+    offset += page.notes?.length ?? 0;
+    if (!page.notes?.length || offset >= Math.min(count, page.total ?? 0)) {
+      return {
+        notes: [...notes.values()], total: page.total ?? notes.size, projects: page.projects ?? {}, trashed: page.trashed ?? 0,
+        model: page.model ?? false, trash_days: page.trash_days ?? 30,
+      };
+    }
+  }
+}
+export const getNote = (workspace: string, id: string) => fetchAPI<Note>(onNote(workspace, id));
+/** What a person wrote is sent on when the page goes away meanwhile; a browser does that for at most 64 KiB. */
+export const SENT_ON = 60_000;
+const write = (method: "POST" | "PATCH", words: unknown): RequestInit => {
+  const body = JSON.stringify(words);
+  return { method, body, keepalive: new Blob([body]).size < SENT_ON };
+};
+export const createNote = (workspace: string, note: { title: string; body: string; project?: string }) =>
+  fetchAPI<Note>(notesPath(workspace), write("POST", note));
+/** Save what changed on `revision`; refused with the code `changed` when that is no longer the latest.
+ * `done`: the person left the note. `keep`: the text this replaces stays as a version. */
+export const saveNote = (workspace: string, id: string,
+  change: { revision: number; title?: string; body?: string; done?: boolean; keep?: boolean }) =>
+  fetchAPI<Note>(onNote(workspace, id), write("PATCH", change));
+export const pickNoteProject = (workspace: string, id: string, project: string) =>
+  fetchAPI<Note>(onNote(workspace, id), { method: "PATCH", body: JSON.stringify({ project }) });
+/** Take or decline the suggestion the person was shown, or keep or undo the move. */
+export const decideNoteMove = (workspace: string, id: string, accept: boolean, project: string) =>
+  fetchAPI<Note>(onNote(workspace, id, "/move"), { method: "POST", body: JSON.stringify({ accept, project }) });
+export const trashNote = (workspace: string, id: string) => fetchAPI<Note>(onNote(workspace, id), { method: "DELETE" });
+export const restoreNote = (workspace: string, id: string) => fetchAPI<Note>(onNote(workspace, id, "/restore"), { method: "POST" });
+/** Delete a Note in the Trash for good. */
+export const removeNote = (workspace: string, id: string) =>
+  fetchAPI<{ removed: string }>(onNote(workspace, id, "", { forever: "true" }), { method: "DELETE" });
+export const summarizeNote = (workspace: string, id: string) => fetchAPI<Note>(onNote(workspace, id, "/summarize"), { method: "POST" });
+/** Answers once the local model is through the whole note; refused with the code `stopped` after `stopTidyingNote`. */
+export const tidyNote = (workspace: string, id: string, revision: number) =>
+  fetchAPI<Note>(onNote(workspace, id, "/tidy"), { method: "POST", body: JSON.stringify({ revision }) });
+export const stopTidyingNote = (workspace: string, id: string) =>
+  fetchAPI<{ stopping: boolean }>(onNote(workspace, id, "/tidy/stop"), { method: "POST" });
+export async function getNoteVersions(workspace: string, id: string) {
+  const answer: { versions?: NoteVersion[]; kept?: number } = await fetchAPI(onNote(workspace, id, "/versions"));
+  return { versions: answer.versions ?? [], kept: answer.kept ?? 10 };
+}
+export const restoreNoteVersion = (workspace: string, id: string, number: number, revision: number) =>
+  fetchAPI<Note>(onNote(workspace, id, `/versions/${number}/restore`), { method: "POST", body: JSON.stringify({ revision }) });
