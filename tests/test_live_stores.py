@@ -1,5 +1,5 @@
 """Grok's and OpenCode's sessions on Live, in the conversation panel and in
-History (ADR 0467), from recordings of real sessions."""
+History (ADR 0478), from recordings of real sessions."""
 import contextlib
 import io
 import os
@@ -91,6 +91,27 @@ class GrokTests(StoreCase):
         self.lease(second, 800, BEGAN + 30)
         self.live(self.now)
         self.assertEqual(agents_live.conversation(sid)['conversation'], second.id)
+
+    def test_after_new_the_card_stands_for_the_conversation_on_screen_though_it_has_not_called_yet(self):
+        """The hook names a conversation to the server as it calls (ADR 0475)."""
+        first, second = GrokSession(self.grok), GrokSession(self.grok, 'grok-turns.json')
+        sid = self.server(board=f'conversation:{first.id}')
+        self.lease(first, 800, BEGAN + 1)
+        [card] = self.live(BEGAN + 20)
+        self.assertEqual((live_stores.name_of(sid), card['board_session']), (first.id, f'conversation:{first.id}'))
+        self.lease(second, 800, BEGAN + 30)
+        [card] = self.live(BEGAN + 60)
+        self.assertEqual((live_stores.name_of(sid), card['board_session']), (second.id, f'conversation:{second.id}'))
+        sent = agent_messages.send(agent_messages.board_session_of(sid), 'Use the new table')
+        self.assertEqual(sent['board_session'], f'conversation:{second.id}')
+        self.assertEqual([m['text'] for m in agents_live.conversation(sid)['messages']], ['Use the new table'])
+        self.assertEqual([m['text'] for m in self.live(BEGAN + 61)[0]['messages']], ['Use the new table'])
+
+    def test_a_conversation_the_hook_named_is_shown_where_no_lease_tells(self):
+        conversation = GrokSession(self.grok)
+        sid = self.server(above='', board=f'conversation:{conversation.id}')
+        self.assertTrue(self.live(BEGAN + 60)[0]['transcript'])
+        self.assertEqual(live_stores.name_of(sid), conversation.id)
 
     def test_a_subagents_lease_does_not_take_the_card(self):
         sid = self.server()
@@ -320,6 +341,34 @@ class OpenCodeTests(StoreCase):
         self.store.show(3, session='ses_other', shift=2000)
         self.live(self.began + 8)
         self.assertEqual(live_stores.name_of(sid), shown, 'a card keeps its conversation while that works')
+
+    def test_each_conversation_takes_its_own_messages_once_the_server_is_told_whose_call_it_answers(self):
+        """ADR 0475: the server's record names the one that called last, here one that shows beside the server's."""
+        sid = self.server(board='conversation:ses_other')
+        self.store.show(1, session='ses_other', shift=-2000)
+        self.store.show(1)
+        self.live(self.began + 3)
+        with patch('imprint.tasks.names.name_of', side_effect={f'conversation:{self.store.session}': 'smelter'}.get):
+            cards = {live_stores.name_of(card['id']): card for card in self.live(self.began + 4)}
+        self.assertEqual(set(cards), {self.store.session, 'ses_other'})
+        for name, card in cards.items():
+            self.assertEqual((card['board_session'], card.get('served_by')), (f'conversation:{name}', None))
+            agent_messages.send(agent_messages.board_session_of(card['id']), f'for {name}')
+            self.assertEqual([m['text'] for m in agents_live.conversation(card['id'])['messages']], [f'for {name}'])
+            waiting = agent_messages._section({'session': f'conversation:{name}'}, None)
+            self.assertEqual(len(waiting.keys), 1, 'it is told to that conversation alone')
+        self.assertEqual(cards[self.store.session]['name'], 'smelter')
+        aa._write('UPDATE agent_sessions SET ended_at = ?, last_seen = ? WHERE id = ?', (self.began + 5, self.began + 5, sid))
+        with self.assertRaises(LookupError):
+            agent_messages.send('conversation:ses_other', 'too late')
+
+    def test_history_has_each_conversation_of_a_server_that_was_told_them(self):
+        sid = self.server(board=f'conversation:{self.store.session}')
+        self.store.show(4)
+        self.store.show(4, session='ses_other', shift=2000)
+        aa._write('UPDATE agent_sessions SET ended_at = ?, last_seen = ? WHERE id = ?', (self.now, self.now, sid))
+        self.now += 60
+        self.assertLessEqual({self.store.session, 'ses_other'}, set(self.page()))
 
     def test_the_only_conversation_of_a_server_takes_messages(self):
         self.server()

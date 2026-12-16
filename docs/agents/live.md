@@ -38,12 +38,13 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   Istaryo pairs Cursor sessions with hook records by folder and start time.
   A paired record stays with its session through disconnect and across midnight while it is still in the matching window.
   A guess made before a session's own record arrives can give way to it.
-- **Grok** and **OpenCode** sessions read the same way from an export of their databases ([ADR 0467](../adr/0467-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md)).
+- **Grok** and **OpenCode** sessions read the same way from an export of their databases ([ADR 0478](../adr/0478-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md)).
   A question either asks with its own tool shows with its options; it is answered in the terminal.
   After `/new` in Grok the card and the panel go on with the new conversation.
   OpenCode has one Istaryo server for all conversations in a folder.
   The card shows the one at work, else the one used last, and others at work or used in the last 15 minutes have a card each.
-  While more than one is open, none of them takes a message, because it would reach the server and whichever conversation calls it next.
+  A message to one of them waits for that conversation, which hears it once it has called Istaryo.
+  Until one of them has called Istaryo for the first time, while more than one is open, none takes a message, because nothing says yet which would hear it.
   OpenCode runs commands without asking unless you set it otherwise, so one that runs long is not shown as waiting for your permission.
   Sessions of OpenCode 1 do not show their steps.
 - A Claude Code permission prompt or question is answered on the card itself ([ADR 0249](../adr/0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md)): **Allow**, **Allow always** (Claude Code's own suggestion, named below the buttons), **Deny** with an optional reason the agent reads; a question's options, several where it allows, or your own typed answer.
@@ -56,9 +57,9 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
 - **Message** writes to any running agent on this device, with or without a Task ([ADR 0245](../adr/0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md)).
   The message is kept redacted with the session on this device and never synced.
   A Claude Code session whose client gave Istaryo its cross-session inbox, and whose transcript Istaryo finds on this device, gets it there within seconds, even mid-turn or idle at its prompt, framed as a message from another session; it counts as delivered once the transcript shows Claude Code queued it.
-  A session without an inbox or a transcript, a message the transcript has not shown after 30 seconds (Claude Code held or refused it) or that could not be sent, and every message to another client, is told once on the agent's next Istaryo call, and in Claude Code also after its next tool call or on its next prompt: an agent idle at its prompt hears it only once someone types there.
+  A session without an inbox or a transcript, a message the transcript has not shown after 30 seconds (Claude Code held or refused it) or that could not be sent, and every message to another client, is told once [as a comment is](../tasks.md#comments), in most clients after the agent's next tool call: an agent idle at its prompt hears it only once someone types there.
   An agent holding a Task also gets the message there as your comment, already told, so the Task's history and your paired devices see it.
-  The card lists your last messages with how far each got: waiting for its next Istaryo call, delivered (as a peer message, after its next tool call, with its next prompt or on its next Istaryo reply), held, refused or failed.
+  The card lists your last messages with how far each got: waiting for its next tool call, delivered (as a peer message, after its next tool call, with its next prompt or on its next Istaryo reply), held, refused or failed.
   A message does not answer a permission prompt or close a choice dialog.
 - **Conversation** opens a side panel with the agent's whole conversation, read from its client's transcript on this device while the panel is open ([ADR 0244](../adr/0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md)): your prompts and its replies in full, each tool call as one line that opens to its input and result (cut at 2,000 characters), what the client added (another session's message, injected context) folded and named, and no thinking; everything redacted.
   It shows the end first, **Load earlier** reads further back, and every 2.5 seconds it adds the complete lines written since.
@@ -91,4 +92,4 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   Each line has the agent's name, client, device (by name when linked), Task and next step, and linked devices that are offline are named with when they were last heard.
   It shows with the active projects.
 - In the simple dashboard, Live has token figures behind **Details**.
-  It has **Cursor sessions you started here** and **New Cursor session** too, with the same form and panel ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)).
+  It has **Sessions you start here** and **New session** too, with the same form and panel ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)).

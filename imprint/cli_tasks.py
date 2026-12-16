@@ -217,9 +217,10 @@ def _parser() -> argparse.ArgumentParser:
                                    help="Opt a Feature out of Feature branches, back in, or pause its landing "
                                         '(person only; refused inside a Dispatched session)')
     branches.add_argument('task', help='The Feature, e.g. T-79pqc')
-    branches.add_argument('state', choices=('opt-out', 'branch', 'pause', 'resume'),
+    branches.add_argument('state', choices=('opt-out', 'branch', 'pause', 'resume', 'delete'),
                           help='opt-out: each Task lands on the base; branch: use a Feature branch; '
-                               'pause/resume: hold or continue the Feature landing')
+                               'pause/resume: hold or continue landing; delete: retire a cancelled Feature branch')
+    branches.add_argument('--confirm', help='For delete, type the full Feature branch name')
     branches.add_argument('--project', help="The repository's project name when the Feature spans several "
                                             '(default: the Feature\'s first Task\'s project, or the Feature\'s)')
     return parser
@@ -475,7 +476,11 @@ def _branches(args, workspace: str | None, as_json: bool) -> None:
     """Opt out, opt back in, pause or resume a Feature's branch landing."""
     project = _branches_project(args, workspace)
     action = args.state
-    if action == 'opt-out':
+    if action == 'delete':
+        from .dispatch.feature_work import delete_cancelled
+        state = delete_cancelled(args.task, project, args.confirm, workspace)
+        note = f"{state['id']}: deleted {args.confirm} for {project}."
+    elif action == 'opt-out':
         state = tasks.feature_branches.opt_out(args.task, project, workspace=workspace)
         note = f"{state['id']}: each Task lands on the base for {project} (opted out of Feature branches)."
     elif action == 'branch':
@@ -543,7 +548,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         if state['status'] == 'done':
             from . import landing
             landing.attach([state], workspace)
-        _print(state, as_json, tasks_tool.detail(tasks_tool.with_platform_note(state, workspace)))
+        _print(state, as_json, tasks_tool.detail(tasks_tool.with_platform_note(state, workspace), guide=True, workspace=workspace))
         return
     if command == 'history':
         events = tasks.history(args.task, workspace=workspace)
@@ -566,7 +571,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         return
     if command == 'handoff':
         handoff = tasks.handoff(args.task, workspace=workspace)
-        _print(handoff, as_json, tasks_tool.handoff_text(handoff))
+        _print(handoff, as_json, tasks_tool.handoff_text(handoff, workspace))
         return
     if command == 'inbox':
         items = tasks.user_inbox(mark=args.read, workspace=workspace)

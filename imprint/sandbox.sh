@@ -25,13 +25,38 @@ cwd=$1 tmp=$2 writable=$3 shown=$4 hide=$5 over=$6 server=$7
 shift 7
 [ $# -gt 0 ] || fail 'no command was given'
 command -v bwrap >/dev/null 2>&1 || fail 'bubblewrap (bwrap) is not installed'
+given=$tmp
 home=$(readlink -f -- "$HOME") && [ -d "$home" ] || fail 'the home folder was not found'
 cwd=$(readlink -f -- "$cwd") && [ -d "$cwd" ] || fail 'the folder to start in was not found'
 tmp=$(readlink -f -- "$tmp") && [ -d "$tmp" ] || fail 'the temp folder was not found'
 tab=$(printf '\t')
 lines='
 '
-keeper='' held=''
+# This script runs outside, before and after a client that may have left anything in the folders it could write. A
+# file is therefore made anew, never written where something already is, and a folder is used only when it is no link.
+anew() { rm -rf -- "$1" && (set -C && printf '%s\n' "$2" >"$1"); }
+own_folder() {
+	at=$common IFS=/
+	for step in $1; do
+		at=$at/$step
+		[ ! -L "$at" ] && { [ -d "$at" ] || mkdir -- "$at" 2>/dev/null || [ -d "$at" ]; } || at=''
+		[ -n "$at" ] || break
+	done
+	IFS=$lines
+	[ -n "$at" ]
+}
+# Git makes no link in a worktree's folder or beside a branch, and git outside writes through one: through `index`
+# on `git status`, through a branch's log with words the client chose. HEAD can be one, and is never written through.
+# A folder the client closed is opened first, or find would miss what is in it. With $2, only links made since go.
+unlinked() {
+	set -- "$1" "${2:+-cnewer$lines$2}"
+	find $1 -type d ! -perm -700 -exec chmod u+rwx {} \;
+	find $1 -type l ! -path "$own/HEAD" $2 -delete
+	[ -z "$(find $1 -type l ! -path "$own/HEAD" $2)" ]
+} 2>/dev/null
+where_head_is() { branch=$(git -C "$cwd" symbolic-ref -q HEAD 2>/dev/null) && head=${branch%/*} || head=''; }
+
+keeper='' held='' swept=''
 ended() {
 	if [ -n "$keeper" ]; then
 		# A server that answers after this opens no pipe. What waits at one already goes on, finds nobody there, and
@@ -44,6 +69,13 @@ ended() {
 		done
 	fi 2>/dev/null
 	IFS=$lines
+	if [ -n "$swept" ]; then
+		# The person may keep a pack behind a link of theirs, so there only what came since the start goes.
+		unlinked "$swept" && { [ -z "$shared" ] || unlinked "$shared" "$started"; } ||
+			printf 'istaryo-sandbox: a link the client left in %s could not be removed\n' "$common" >&2
+		where_head_is
+		[ "$head" = "$refs" ] && rm -f -- "$kept" || anew "$kept" "$refs"
+	fi
 	for file in $held; do rm -f -- "$file"; done
 }
 trap ended EXIT
@@ -67,8 +99,10 @@ set -- --chdir "$cwd" -- "$@"
 IFS=$lines
 for pair in $over; do
 	this=${pair%%"$tab"*} replaced=${pair#*"$tab"} how=--ro-bind
+	if [ -d "$this" ] || within "$this" "$given$lines$tmp"; then
+		this=$(readlink -f -- "$this") && within "$this" "$tmp" || fail "what is shown in place of $replaced is not the run's own"
+	fi
 	if [ -d "$this" ]; then
-		this=$(readlink -f -- "$this") && within "$this" "$tmp" || fail "a folder shown in place of another is not the run's own"
 		mkdir -p -- "$replaced" && replaced=$(readlink -f -- "$replaced") || fail "$replaced could not be made"
 		how=--bind
 	fi
@@ -87,10 +121,30 @@ if own=$(git -C "$cwd" rev-parse --path-format=absolute --git-dir 2>/dev/null) &
 	if [ "$own" = "$common" ]; then
 		case $common/ in "$cwd"/*) set -- --ro-bind "$common" "$common" "$@" ;; esac
 	else
-		[ -f "$own/commondir" ] && [ -f "$own/gitdir" ] && [ -f "$cwd/.git" ] || fail 'the git worktree is not whole'
+		# In a folder that was no worktree a client can make a `.git` file that names any repository. The
+		# repository has to name this folder too, where no client writes.
+		top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) && top=$(readlink -f -- "$top") && [ -f "$top/.git" ] &&
+			[ -f "$own/commondir" ] && [ -f "$own/gitdir" ] && IFS= read -r link <"$own/gitdir" || link=''
+		case $link in /*) ;; *) link=$own/$link ;; esac
+		[ "${own%/*}" = "$common/worktrees" ] && [ "$(readlink -f -- "$link")" = "$top/.git" ] ||
+			fail 'the git worktree is not whole: `git worktree repair` may mend it'
+		own_folder istaryo && started=$at/$$.started kept=$at/${own##*/}.branches && anew "$started" '' ||
+			fail 'the git worktree could not be prepared'
+		held=$started$lines swept=$own shared='' refs=''
+		find "$started" -cnewer "$started" 2>/dev/null || fail 'find from findutils is not installed'
+		where_head_is
+		# What it may write is settled at its first start. A client that then names another branch in HEAD gets no
+		# hold of that one at the next start. Where HEAD is as it was when a client ended, the person moved it since.
+		[ ! -f "$kept" ] && refs=$head || IFS= read -r refs <"$kept"
+		case $head/ in / | "$refs"/*) ;; *)
+			fail "the worktree was moved to ${branch#refs/heads/}, and a client may write ${refs:-no branch} here: switch it back, or delete $kept"
+			;;
+		esac
+		anew "$kept" "$refs" || fail 'the git worktree could not be prepared'
 		# Read by git only where the repository turned on per-worktree settings; there it must not come from inside.
-		[ -e "$own/config.worktree" ] || : >"$own/config.worktree" || fail 'the git worktree could not be prepared'
-		for link in "$own/gitdir" "$own/config.worktree" "$cwd/.git"; do
+		unlinked "$own"
+		[ -f "$own/config.worktree" ] || anew "$own/config.worktree" '' || fail 'the git worktree could not be prepared'
+		for link in "$own/gitdir" "$own/config.worktree" "$top/.git"; do
 			set -- --ro-bind "$link" "$link" "$@"
 		done
 		# Git makes packed-refs.lock in the repository's git folder whenever it ends a commit, a merge or a rebase,
@@ -104,25 +158,33 @@ if own=$(git -C "$cwd" rev-parse --path-format=absolute --git-dir 2>/dev/null) &
 		set -- --ro-bind "$packing" "$packing" --ro-bind "$stand_in.path" "$own/commondir" "$@"
 		set -- --bind "$own" "$own" "$@"
 		for part in objects reftable lfs; do
-			[ ! -d "$common/$part" ] || set -- --bind "$common/$part" "$common/$part" "$@"
+			[ -d "$common/$part" ] || continue
+			own_folder "$part" || fail "$common/$part is a link: what it leads to cannot be given to a client"
+			shared=$shared$at$lines
+			set -- --bind "$at" "$at" "$@"
 		done
-		# On no branch, a commit moves the worktree's own HEAD alone.
-		if branch=$(git -C "$cwd" symbolic-ref -q HEAD) && [ ! -d "$common/reftable" ]; then
-			for part in "$common/${branch%/*}" "$common/logs/${branch%/*}"; do
+		# On no branch, a commit moves the worktree's own HEAD alone. A branch with no folder of its own has `main` and
+		# every other one beside it, so it cannot be written.
+		if [ ! -d "$common/reftable" ]; then
+			case $refs in refs/heads/?*) branches="$refs${lines}logs/$refs" ;; *) branches='' ;; esac
+			for part in $branches; do
 				# Git outside deletes such a folder once it is empty, packing the refs, and the mount goes with it.
 				# A file there keeps it; git takes no name that ends in .lock for a ref.
-				mkdir -p -- "$part" && : >"$part/istaryo-$$.lock" || fail "the branch's folder could not be prepared"
-				held="$held$part/istaryo-$$.lock$lines"
-				set -- --bind "$part" "$part" "$@"
+				own_folder "$part" && anew "$at/istaryo-$$.lock" '' || fail "the branch's folder could not be prepared"
+				held=$held$at/istaryo-$$.lock$lines swept=$swept$lines$at
+				set -- --bind "$at" "$at" "$@"
 			done
 		fi
+		unlinked "$swept" || fail 'a link in the folders git writes could not be removed'
 		for entry in $(ls -A -- "$common"); do
 			case $entry in packed-refs* | *.lock) ;; *) ln -s -- "$common/$entry" "$stand_in/$entry" ;; esac
 		done
 		for step in '' -1 -2 -3 -4; do ln -s -- "packed-refs$((step - 1))" "$stand_in/packed-refs$step"; done
 		ln -s -- "$common/packed-refs" "$stand_in/packed-refs-5"
-		printf '%s\n' "$stand_in" >"$stand_in.path" || fail 'the folder for git could not be made'
+		anew "$stand_in.path" "$stand_in" || fail 'the folder for git could not be made'
 	fi
+elif [ -f "$cwd/.git" ]; then
+	fail 'the git worktree is not whole: `git worktree repair` may mend it'
 fi
 
 hide=$(for folder in $hide; do readlink -f -- "$folder"; done)

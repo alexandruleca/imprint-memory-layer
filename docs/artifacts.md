@@ -35,12 +35,69 @@ Each Artifact has one **Kind**, which says how it is shown:
 | `code` | Source code in any language | Highlighted by Istaryo |
 | `demo` | A saved Presentation: `demo.json` and the recorded events | Replayed by Istaryo's player, with a timeline and Chapters ([Demos](#demos)) |
 | `deck` | HTML whose slides are top-level `<section>` elements, each with its own `id`; optional speaker notes in `notes.json` | One 16:9 slide at a time ([Decks](#decks)) |
+| `canvas` | `board.json` and a separate HTML file for each [screen](#canvases) | Board source and a screen list for agents |
 
 The Kind follows from the entry file's name unless the agent names one.
 A deck must be published with `kind="deck"`: an HTML entry alone is still a page.
 Only you make a `demo`, by saving a Presentation; agents never publish one.
-`canvas` is reserved for design canvases.
+Use `kind="canvas"` for a multi-screen design.
 Every Artifact has a title and a description of two to four sentences, and may belong to a Project, carry tags and be pinned.
+
+## Canvases
+
+A canvas is a multi-screen design kept in one [Version](#versions).
+Publish `kind="canvas"` with a top-level `board.json` and a separate HTML file for each screen.
+The files can share styles, scripts and images in that Version.
+The screen list in `artifacts(action="get")` gives the id, title, page, size and path of each screen.
+The current viewer shows the board source.
+
+This example belongs alongside `views/browse.html` and `views/basket.html`.
+The first screen has a button with the id `buy`.
+
+```json
+{
+  "start": "browse",
+  "screens": [
+    {
+      "id": "browse", "title": "Summer collection", "page": "Storefront",
+      "file": "views/browse.html", "x": 0, "y": 0, "width": 390, "height": 844,
+      "links": [{"selector": "#buy", "to": "basket"}]
+    },
+    {
+      "id": "basket", "title": "Your basket", "page": "Storefront",
+      "file": "views/basket.html", "x": 430, "y": 0, "width": 390, "height": 844
+    }
+  ],
+  "notes": [
+    {"id": "memo", "page": "Storefront", "x": 35, "y": 900, "text": "Verify shipping estimates"}
+  ]
+}
+```
+
+- `screens` is a nonempty array. Each screen needs all the fields shown except `links`.
+  Each `file` names a distinct UTF-8 `.html` or `.htm` file in the Version.
+- Give every screen and note a distinct `id` of 1–64 ASCII letters, digits, underscores or hyphens, starting with a letter or digit.
+  Keep that id when you move or rename the screen.
+- `title` and `page` are plain text of up to 240 characters each.
+  Matching page names group the screens and notes together.
+- `x` and `y` are pixel positions between −10,000,000 and 10,000,000.
+  Screen `width` and `height` are whole numbers from 1 to 32,768 pixels.
+- Optional `start` names a screen id and defaults to the first screen.
+  Each link has a CSS `selector` of up to 1,024 characters and a `to` screen id.
+  Publication checks the destination. Only a running screen can tell whether the selector matches an element.
+- The optional `notes` array uses the fields shown above.
+  The plain `text` of a note can contain up to 20,000 characters.
+  Notes are part of the design and travel with it.
+
+Publish only the changed files against the latest Version id.
+To move a screen, send the changed board alone.
+To remove one, update the board and its links together and give the unused file a value of `null`.
+Istaryo checks the complete result, including unchanged files, before creating the Version.
+Unknown fields and duplicate JSON keys are refused.
+
+Search indexes the latest board’s page names, titles, notes and the visible text of its listed screens.
+A device on v0.78.0 keeps the Version history and files and shows the JSON source.
+See [ADR 0470](adr/0470-a-canvas-keeps-a-board-and-an-html-file-per-screen.md).
 
 ## Versions
 
@@ -350,8 +407,18 @@ Every command takes `--workspace` and `--json`; `delete` is refused inside a Dis
 
 A **deck** is a set of slides in one HTML file, which an agent publishes with `kind="deck"` ([ADR 0457](adr/0457-a-deck-is-html-slides-shown-one-at-a-time.md)).
 Opened in the dashboard, it shows one slide at a time.
+Choose a preview in **Slides** to jump to it, or use **Previous slide** and **Next slide** beside the slide number.
+On a phone, the previews run along the bottom.
+**Slides** hides or restores them.
+**Copy slide link** gives you the dashboard link to that slide in the current Version.
+The link names the slide by its ID in the `slide` query parameter.
+When a new Version opens, the viewer stays on the same ID even if the slide moved.
+If that ID no longer exists, it starts on the first slide.
 The arrow keys, Page Up, Page Down, Space, Home and End move between slides, and so does a swipe on a touch screen.
 A key that the slide itself uses, such as an arrow in a text field, stays with the slide.
+In [full screen](adr/0428-an-artifacts-full-screen-takes-clicks-offers-present-and-ends-with-a-presentation.md), click the left third of the slide to go back or elsewhere on the slide to advance.
+Links, buttons and fields keep their own clicks.
+Escape leaves full screen, including when the slide has focus and the dashboard fills the window.
 The thumbnail is the first slide.
 A Comment pinned on a slide names that slide to agents, and opening the Comment shows it.
 
@@ -362,6 +429,11 @@ Sizes inside a slide are therefore in pixels, `rem` or per cent: `vw`, `vh` and 
 Anything else directly under `<body>` is not shown.
 
 Speaker notes go in `notes.json`, beside the entry: an object from slide id to text, at most 20,000 characters for each slide.
+The dashboard shows the notes for the current slide beside it, or below it on a phone.
+Use **Speaker notes** to hide or restore them.
+Full screen hides both the notes and the previews.
+Only the dashboard reads the notes from the API.
+Neither the slide frame nor a preview receives them.
 You and your agents see that file with the others, and it goes to your paired devices.
 A Public link, a Presentation and a Demo do not contain it.
 
@@ -374,8 +446,17 @@ Istaryo refuses a publish or an edit, and says what to change, when:
 A paired device on v0.78.0 or older keeps every Version of a deck and shows its HTML as code.
 When an agent on such a device edits the deck, the new Version is an ordinary page without the notes.
 
-## Not yet
+### Sharing a deck
 
-Design canvases are planned, not built.
-The dashboard has no slide list, notes view or full screen for a deck yet.
-A deck's Public link shows its slides below each other, as an ordinary page.
+Visitors open a [Public link](#public-links) without installing Istaryo.
+They can use **Previous**, **Next**, the arrow keys or a swipe to turn slides.
+A Comment pinned to an element names the slide it belongs to.
+
+During a [Presentation](#presentations), visitors start on the slide you show.
+Turn **Follow** off to move independently and back on to return to the presenter's current slide.
+When you save a [Demo](#demos), each slide you showed starts a Chapter named after its title.
+Speaker notes stay out of all three ([ADR 0473](adr/0473-a-deck-presentation-names-the-slide-in-each-chapter.md)).
+
+On a relay running v0.78.0 the link opens as an ordinary page with the slides below each other.
+Upgrade the relay for slide controls and live slide following.
+The presenting device also needs the updated dashboard to send slide changes and save them as Chapters.

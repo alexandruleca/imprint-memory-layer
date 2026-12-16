@@ -5,16 +5,21 @@ configuration is needed. A Task's first checkpoint names the shared ref.
 """
 from __future__ import annotations
 
-from .. import tasks
+from .. import adr_landing, tasks
 from ..tasks.actors import SYSTEM
 from . import git, guards, merge_repo, worktrees
 
 
-def _branch(feature: str, workspace: str) -> str:
+def branch_name(feature: str, workspace: str | None, entry: dict) -> str:
+    """The same repository and round must select the same name on every device."""
+    if entry.get('branch'):
+        return entry['branch']
     # A rename may have reached only one device. The creation event is common to both.
     title = next(e['data']['title'] for e in tasks.history(feature, workspace=workspace)
                  if e['kind'] == 'created')
-    return f'feature/{feature[2:].lower()}-{worktrees.slug(title)}'
+    name = f'feature/{feature[2:].lower()}-{worktrees.slug(title)}'
+    previous = entry.get('reopened_from')
+    return f'{name}-{previous[:12]}' if previous else name
 
 
 def destination(state: dict) -> dict | None:
@@ -41,6 +46,15 @@ def upstream(folder: dict, branch: str | None, workspace: str) -> str | None:
     if entry.get('branch') != branch or not base:
         return None
     return git.upstream_remote(folder['path'], base)
+
+
+def retire(path: str, remote: str, name: str, tip: str) -> None:
+    """Compare and delete one remote ref. A later push must survive."""
+    ref = f'refs/heads/{name}'
+    code, out, err = git.result(path, 'push', '--quiet', f'--force-with-lease={ref}:{tip}',
+                                '--delete', '--', remote, ref, timeout=git.NETWORK_TIMEOUT, network=True)
+    if code:
+        raise git.GitError(git.diagnostic(out, err, f'Could not retire {name}'))
 
 
 def _fetch(path: str, remote: str, branch: str) -> str:
@@ -77,8 +91,14 @@ def _merge(folder: dict, task: str, tip: str, base: str, latest: str) -> tuple[s
         merge_repo.take(folder, vault, task, {'target': tip, 'work': latest})
         if git.is_ancestor(vault, latest, tip):
             return tip, []
-        commit, conflicts = merge_repo.merge(vault, tip, latest, f'Merge {base} into Feature branch',
-                                              merge_repo.signing(folder, vault))
+        sign = merge_repo.signing(folder, vault)
+        message = f'Merge {base} into Feature branch'
+        # Number the Feature's records after the latest base before Review or CI sees them.
+        numbered = adr_landing.land(vault, latest, tip, message, sign=sign)
+        if numbered:
+            commit, conflicts = numbered.commit, numbered.conflicts
+        else:
+            commit, conflicts = merge_repo.merge(vault, tip, latest, message, sign)
         if commit:
             merge_repo.give(folder, vault, commit)
         return commit, conflicts
@@ -194,7 +214,7 @@ def prepare(folder: dict, state: dict, workspace: str, recorded: str | None) -> 
     if not feature:
         raise git.GitError('The Task no longer belongs to its recorded Feature')
     entry = tasks.feature_branches.repo_entry(feature, project, workspace=workspace)
-    branch = entry.get('branch') or _branch(feature, workspace)
+    branch = branch_name(feature, workspace, entry)
     if (not guards.is_feature_branch(branch) or not branch.startswith(f'feature/{feature[2:]}-')
             or (recorded and recorded != branch)):
         raise git.GitError(f'The recorded Task base does not match the branch of {feature}')
@@ -236,3 +256,38 @@ def prepare(folder: dict, state: dict, workspace: str, recorded: str | None) -> 
             raise git.GitError(git.diagnostic(out, err, f'Could not update {branch}'))
         tip = newer  # a sibling advanced the branch, so merge again on its new tip
     raise git.GitError(f'{branch} kept moving while merging {base}. Try again.')
+
+
+def delete_cancelled(task: str, project: str, confirm: str | None, workspace: str | None) -> dict:
+    """The person has named the exact cancelled branch to retire on this project."""
+    from . import folders
+
+    state = tasks.get(task, workspace=workspace)
+    entry = tasks.feature_branches.repo_entry(state, project)
+    name = entry.get('branch')
+    if state['kind'] != 'feature' or state['status'] != 'cancelled':
+        raise ValueError('Only a cancelled Feature can have its branch deleted')
+    if (not tasks.feature_branches.is_feature_branch(name) or not name.startswith(f"feature/{state['id'][2:]}-")
+            or not tasks.work._project_base(entry.get('base')) or entry.get('landing') == 'landed'):
+        raise ValueError('No unlanded managed Feature branch for this project')
+    if confirm != name:
+        raise ValueError(f'To delete this branch, pass --confirm {name}')
+    folder = folders.resolve(project, workspace)
+    if not folder['ok']:
+        raise ValueError(folder['reason'])
+    path = folder['path']
+    try:
+        remote = git.upstream_remote(path, entry['base'])
+        default = git.default_branch(path, remote, refresh=True) if remote else None
+        if not default or name == default or name == project_upstream(path, entry['base']):
+            raise ValueError('Cannot safely delete this remote branch')
+        tip = git.remote_tip(path, remote, name)
+        if not tip:
+            raise ValueError(f'Cannot verify the remote tip of {name}')
+        current = tasks.get(task, workspace=workspace)
+        if current['status'] != 'cancelled' or tasks.feature_branches.repo_entry(current, project) != entry:
+            raise ValueError('The Feature changed before deletion')
+        retire(path, remote, name, tip)
+    except git.GitError as error:
+        raise ValueError(str(error)) from error
+    return current

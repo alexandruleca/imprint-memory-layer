@@ -152,7 +152,7 @@ def use(n):
         i += 1
         sid = f'{n}-{i % 4}'
         try:
-            aa.upsert_hosted(sid, pid=os.getpid(), directory='/code/shop', workspace='default', model=None,
+            aa.upsert_hosted(sid, client='cursor-hosted', pid=os.getpid(), directory='/code/shop', workspace='default', model=None,
                              started_at=time.time(), run_id=f'run-{n}')
             aa.bridge_of(f'run-{n}')
             aa.end_hosted(sid)
@@ -345,7 +345,7 @@ class MiddlewareTests(AgentActivityCase, unittest.IsolatedAsyncioTestCase):
         self.assertIn('nope', broken['error'])
 
     async def test_a_client_that_only_discovers_is_named_before_its_first_call(self):
-        # OpenCode skips initialize (protocol 2026-07-28) and may never call a tool (ADR 0467).
+        # OpenCode skips initialize (protocol 2026-07-28) and may never call a tool (ADR 0478).
         app = FastMCP('t')
         app.add_middleware(server._ActivityLog())
         sid = aa.start_session('/work', 'default')

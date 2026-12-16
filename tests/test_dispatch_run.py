@@ -115,6 +115,11 @@ FAKE_CLAUDE = textwrap.dedent('''\
                 subprocess.run(['git', 'commit', '-m',
                                 'Resolve conflict\\n\\n(cherry picked from commit ' + cherry.stdout.strip() + ')'], check=True)
             tasks.checkpoint(task, 'Resolved the integrated changes', files=files, actor=me)
+        if mode == 'fix-ci':
+            with open('fixed.txt', 'w') as stream:
+                stream.write('Fixed failing CI')
+            subprocess.run(['git', 'add', 'fixed.txt'], check=True)
+            subprocess.run(['git', 'commit', '-m', 'Fix CI'], check=True)
         if mode == 'landing-extra-commit':
             subprocess.run(['git', 'commit', '--allow-empty', '-m', 'Out of scope'], check=True)
         branch = subprocess.check_output(['git', 'branch', '--show-current'], text=True).strip()

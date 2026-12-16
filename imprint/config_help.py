@@ -287,8 +287,8 @@ HELP: dict[str, dict[str, str]] = {
         "example": "\"/mnt/data/imprint-voice\": when your home drive is short on space.",
     },
     "voice.stt_backend": {
-        "help": "How Echo hears microphone questions. LFM is the default. To try Eek Whisper Turbo for English and Romanian, first install the model with python -m imprint.dictation install from the Istaryo installation. This leaves Hey Echo detection and speech output unchanged. Choose LFM to switch back.",
-        "example": "whisper-turbo-ro-en for Romanian questions after installing the model.",
+        "help": "How Echo hears microphone questions. LFM is the default. Eek Whisper Turbo is a trial for Romanian and English. Choosing it downloads it (787 MiB), which needs a Hugging Face account with access to eek/whisper-turbo-ro-en and its token in huggingface.token; Echo hears with LFM until it is there. This leaves Hey Echo detection and speech output unchanged. Choose LFM to switch back.",
+        "example": "whisper-turbo-ro-en: to ask Echo questions in Romanian.",
     },
     "voice.tts_backend": {
         "help": "Speech synthesis for Istaryo Echo’s Same local model as Chat route. Supertonic 3 runs on CPU and requires separate setup. LFM powers the Small voice model route.",
@@ -441,8 +441,8 @@ HELP: dict[str, dict[str, str]] = {
     },
     # ── The Dispatcher ───────────────────────────────────────────────────
     "agents.hosted_max": {
-        "help": "How many Cursor sessions you started from Live (New Cursor session) may run at once on this device. Istaryo runs each one and you talk to it in its panel; they have no sandbox, so commands outside Cursor's allowlist ask you there. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
-        "example": "2: to keep at most two hosted Cursor sessions open at a time.",
+        "help": "How many sessions you started from Live (New session) may run at once on this device, in Cursor, Grok and OpenCode together. Istaryo runs each one and you talk to it in its panel, which says what confines it. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
+        "example": "2: to keep at most two hosted sessions open at a time.",
     },
     "dispatch.concurrency": {
         "help": "How many Dispatched sessions may run at once on this device, across every workspace whose Dispatcher you switched on, counting ones started with istaryo tasks dispatch run. Each one works in its own worktree and uses your client's usage. 1 by default; 0 starts none.",
@@ -560,9 +560,13 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Land pushes to the remote’s default branch (usually main) only if it is listed here. The list is empty by default. A device migrated from Shepherd alone lands only approved pull requests into non-default branches, regardless of this list.",
         "example": "main: when Tasks are worked from main and a passed review should reach it by itself.",
     },
+    "dispatch.per_task_pr_projects": {
+        "help": "List projects that should keep landing each Task separately, with one pull request per Task where needed. Separate the names with commas. Set this before the first Task starts on each device that starts Features.",
+        "example": "shop, api keeps the per-Task workflow for shop and api while other projects use Feature branches.",
+    },
     "dispatch.feature_branches": {
-        "help": "When on, each new Feature gets a Feature branch (feature/<id>-<slug>) that its Tasks merge into; the Feature lands on the project base as a whole once its Tasks are Done. Off by default until that landing queue is ready. Features that already had a started Task when you turn it on keep landing each Task on the base. Opt a Feature out or pause it with istaryo tasks branches.",
-        "example": "true: after the Feature-branch landing queue is ready, so new Features no longer land half-built on the base.",
+        "help": "When on, each new Feature gets a Feature branch (feature/<id>-<slug>) that its Tasks merge into; the Feature lands on the project base as a whole once its Tasks are Done. Off by default. Features that already had a started Task when you turn it on keep landing each Task on the base. In Features, pause landing or choose to land each Task separately before the first Task starts.",
+        "example": "Set true to combine the Tasks of each new Feature before landing them.",
     },
     "dispatch.excluded_clients": {
         "help": "Clients the Dispatcher never starts on this device, though they are installed and connected; the Board's strip unticks them here. Empty by default: every available client is allowed.",

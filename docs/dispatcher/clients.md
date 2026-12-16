@@ -46,6 +46,8 @@ If that check fails, the executable cannot start, or the client exits with an er
 
 On Linux and WSL, [Istaryo's own sandbox check](../adr/0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md) uses a fresh random filename to test writes in the worktree and the run's temp folder.
 If the name is already in use, the check stops and leaves the existing file alone.
+Before and after a session, the sandbox removes the symbolic links that session left in its worktree's folder and beside its branch in the repository, because git run outside would write through them ([ADR 0476](../adr/0476-istaryos-sandbox-trusts-nothing-a-client-left-behind.md)).
+A session that moves its worktree to a branch in another folder than its own cannot write that branch, and the next start there stops with the reason until you switch the worktree back.
 
 On Windows, `istaryo tasks dispatch status` waits up to two seconds for client checks, including checks in the WSL distributions where projects live ([ADR 0307](../adr/0307-the-dispatchers-status-answers-from-what-the-device-knows.md)).
 If a location's checks are incomplete, the command names it under `Client checks incomplete` (`client_checks_pending` in JSON).

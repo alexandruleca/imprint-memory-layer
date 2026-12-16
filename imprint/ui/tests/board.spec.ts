@@ -49,7 +49,7 @@ async function mockBoard(page: Page, tasks: Task[], inbox: { comments?: unknown[
         const members = tasks.filter(t => t.feature === feature.id);
         const live = members.filter(t => t.status !== 'cancelled');
         const count = (status: Status) => live.filter(t => t.status === status).length;
-        return { feature, tasks: members, summary: { total: live.length, done: count('done'), cancelled: members.length - live.length,
+        return { feature, tasks: members, repositories: feature.reports, summary: { total: live.length, done: count('done'), cancelled: members.length - live.length,
           blocked: 0, stale: 0, counts: { backlog: count('backlog'), ready: count('ready'), in_progress: count('in_progress'),
             review: count('review'), done: count('done') }, finished_recently: count('done'), pace: 0, days_left: null } };
       });
@@ -1044,3 +1044,104 @@ test('the create dialog sends platform when chosen and omits it on Any', async (
   expect(anyPlatform?.body).toMatchObject({ title: 'Runs anywhere', project: 'shop' });
   expect(anyPlatform?.body).not.toHaveProperty('platform');
 });
+
+// Deliberately put the cards in a different order from the queue. A Feature
+// can have every Task Done but still be waiting for publication.
+function branchBoard() {
+  const rows: Task[] = [];
+  function add(id: string, title: string, stage: string, merged: number, total: number, position?: number) {
+    const feature = 'T-' + id;
+    const project = 'imprint';
+    const branch = merged ? 'feature/' + id + '-' + title.toLowerCase().replaceAll(' ', '-') : null;
+    const children = Array.from({ length: total }, (_, i) => task({
+      id: 'T-' + id.slice(0, 4) + i, title: 'Step ' + (i + 1), project, feature, feature_title: title,
+      status: i < merged ? 'done' : 'ready', last_checkpoint: i < merged ? { commit: 'abc1234' } : null,
+      landing_commit: i < merged ? { commit: 'cde4567' } : undefined,
+    }));
+    rows.push(task({ id: feature, title, project, kind: 'feature', tasks: children.map(c => c.id), dispatch: true,
+      status: stage === 'cancelled' ? 'cancelled' : merged === total ? 'done' : merged ? 'in_progress' : 'ready',
+      branches: { imprint: { branch, base: 'dev', paused: stage === 'paused',
+        verification: { head: 'a'.repeat(40), base: 'b'.repeat(40), pull: stage === 'pull' ? 'https://github.com/example/shop/pull/42' : undefined } } },
+      reports: [{ project, stage, position, merged, total, remaining: total - merged, can_opt_out: !merged }],
+      branch_warnings: id === 'canvs' ? [{ project, feature: 'T-decks', files: ['viewer.tsx'], tasks: [] }] : [],
+    }), ...children);
+  }
+  add('canvs', 'Design canvases', 'tasks', 3, 7);
+  add('notes', 'Shared notes', 'paused', 4, 5);
+  add('decks', 'Deck viewer', 'queued', 2, 2, 2);
+  add('audio', 'Continuous dictation', 'landing', 9, 9, 1);
+  add('voice', 'Voice shortcuts', 'tasks', 0, 3);
+  add('tests', 'Quick search', 'checks', 2, 2);
+  add('revws', 'Report export', 'review', 1, 1);
+  add('share', 'Team link', 'pull', 1, 1);
+  add('draft', 'Draft editor', 'cancelled', 1, 2);
+  return rows;
+}
+
+for (const width of [1440, 390]) for (const colorScheme of ['light', 'dark'] as const) {
+  test(`Feature branches at ${width} in ${colorScheme} show the queue, cards and guarded actions`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ colorScheme });
+    await base(page, { mode: colorScheme === 'light' ? 'advanced' : 'simple', tutorials: false });
+    const data = branchBoard();
+    const asked = await mockBoard(page, data);
+    await page.goto('/agents/#features');
+    const queue = page.getByRole('region', { name: 'Landing queue' });
+    await expect(queue.getByRole('button')).toHaveText([/Landing now.*Continuous dictation/, /2.*Deck viewer/]);
+    const card = (name: string) => page.getByRole('listitem', { name, exact: true });
+    const canvas = card('Design canvases');
+    await expect(canvas).toContainText('3 of 7 Tasks on branch');
+    await expect(canvas).toContainText('4 Tasks still need work.');
+    await expect(card('Deck viewer')).toContainText('Waiting for Continuous dictation');
+    await expect(card('Quick search')).toContainText('automatic checks');
+    await expect(card('Report export')).toContainText('review of the combined work');
+    await expect(card('Team link').getByRole('link', { name: 'Open pull request' })).toHaveAttribute('href', /pull\/42$/);
+    const first = (await canvas.boundingBox())!;
+    const second = (await card('Shared notes').boundingBox())!;
+    expect((await queue.boundingBox())!.y).toBeLessThan(first.y);
+    expect(first.y === second.y).toBe(width === 1440);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+    await canvas.getByRole('button', { name: 'Branch', exact: true }).click();
+    await expect(canvas).toContainText('feature/canvs-design-canvases');
+    await expect(canvas).toContainText('Base dev');
+    await expect(canvas).toContainText('abc1234');
+    await expect(canvas).toContainText('cde4567');
+    await canvas.getByRole('button', { name: 'Deck viewer' }).click();
+    const drawer = page.getByRole('dialog', { name: /Deck viewer/ });
+    await expect(drawer).toContainText('2 of 2 Tasks on branch');
+    await expect(drawer).toContainText('Waiting for Continuous dictation');
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+
+    const sent = () => asked.filter(r => r.path.endsWith('/branch'));
+    const dialog = page.getByRole('alertdialog');
+    await canvas.getByRole('button', { name: 'Pause' }).click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(sent()).toHaveLength(0);
+    await expect(canvas.getByText('Land each Task on its own')).toHaveCount(0);
+    for (const [title, label, action, id] of [
+      ['Design canvases', 'Pause', 'pause', 'canvs'], ['Shared notes', 'Resume', 'resume', 'notes'],
+      ['Voice shortcuts', 'Land each Task on its own', 'opt-out', 'voice'], ['Draft editor', 'Delete branch', 'delete', 'draft'],
+    ]) {
+      if (action === 'delete') await page.getByRole('button', { name: 'Finished (1)' }).click();
+      const before = sent().length;
+      await card(title).getByRole('button', { name: label, exact: true }).click();
+      const apply = dialog.getByRole('button', { name: label, exact: true });
+      await expect(dialog).toContainText(title);
+      const confirm = 'feature/draft-draft-editor';
+      if (action === 'delete') {
+        await dialog.getByLabel('Full branch name').fill('dev');
+        await expect(apply).toBeDisabled();
+        await dialog.getByLabel('Full branch name').fill(confirm);
+      }
+      expect(sent()).toHaveLength(before);
+      await apply.click();
+      await expect(dialog).toHaveCount(0);
+      expect(sent()).toHaveLength(before + 1);
+      expect(sent().at(-1)).toMatchObject({ method: 'POST', path: `/api/tasks/T-${id}/branch`,
+        body: { action, project: 'imprint', workspace: 'default', ...(action === 'delete' ? { confirm } : {}) } });
+    }
+  });
+}

@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Markdown } from "@/components/markdown";
 import { Spinner } from "@/components/loaders";
 import { Timestamp } from "@/components/timestamp";
+import { FeatureLandingDetails } from "./feature-branches";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
@@ -217,6 +218,7 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
           )}
         </div>
 
+        {feature && <FeatureLandingDetails id={task.id} onOpen={onOpenTask} onChanged={onChanged} />}
         {feature && task.tasks.length > 0 && <FeatureProgress task={task} />}
         <HolderPanel task={task} now={now} simple={simple} onRelease={() => act("release", {}, "Claim released")}
           onBack={() => act("move", { status: task.acceptance.length ? "ready" : "backlog" }, task.acceptance.length ? "Back in Ready" : "Back in Backlog")} />

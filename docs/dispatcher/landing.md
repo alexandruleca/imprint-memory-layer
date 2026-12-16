@@ -61,7 +61,6 @@ The Feature branch stays unchanged until the new review passes or you move the T
 A merged Task shows **on the Feature branch** until its Feature lands on the project base.
 It stays out of **Waiting to land**.
 A finished Feature awaiting landing counts once per project toward the pause on new Work, so an unfinished Feature can still start its remaining Tasks.
-Automatic landing of the whole Feature is still pending.
 
 ### Combined review and CI
 
@@ -82,6 +81,38 @@ Open the Feature's details to see the branch, commit and review and CI results.
 A changed branch commit must pass a new review and its own full CI before it can enter the queue.
 A failed, pending or unreadable CI run holds the Feature out of the queue.
 See [ADR 0453](../adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md).
+
+### Landing a complete Feature
+
+Each repository lands once its own Tasks are complete.
+A Blocker in another repository of the Feature holds publication until its work reaches that repository's base.
+Adding a Task after landing reopens only its repository, on a fresh branch.
+The next review and landing cover only the new work ([ADR 0469](../adr/0469-feature-publications-are-recorded-per-repository.md)).
+
+Where a GitHub repository requires a pull request, Land opens one for the Feature and lists its Tasks, reusing any draft from CI.
+The Feature details link to the pull request for you to merge.
+Land checks the reviewed head, target and reported merge commit on the remote base before recording the landing, including after a squash merge.
+If you need one pull request per Task, list the project in `dispatch.per_task_pr_projects` before starting the Feature.
+Set this on each device that starts Tasks.
+
+When direct landing is enabled, Land publishes one reviewed Feature at a time to the project base.
+It can use the remote’s default branch only if you list it in `dispatch.deploy_branches`.
+Devices configured to land only pull requests skip this direct step.
+
+Land brings base updates into the shared branch, including any [ADR renumbering](../adr/0321-land-integrates-adrs-before-publication.md).
+A conflict or failed full CI starts a landing session to fix the Feature on its branch.
+The changed commit needs a new combined review and full CI.
+After two unsuccessful attempts, a Task in **Needs you** explains the problem and the queue continues.
+
+Use `istaryo tasks branches FEATURE pause` to hold publication while the branch takes in base changes.
+Other Features can land in the meantime.
+Use `istaryo tasks branches FEATURE resume` to continue with checks against the current base.
+
+The merge contains the exact files that passed review and CI.
+If another device lands first, the next Feature must take in that change and pass the checks again.
+The Board records the merge commit on the Feature and its completed Tasks in this repository.
+Land removes the shared branch and managed Task branches from the remote when they still point to the published revisions.
+See [ADR 0467](../adr/0467-features-land-one-at-a-time-on-the-tested-tree.md).
 
 ### Conflicts between Features
 

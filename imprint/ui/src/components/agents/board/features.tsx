@@ -15,6 +15,7 @@ import { changeTask, getBoard, getFeatures, type BoardData, type BoardOptions, t
 import { useUiMode } from "@/lib/ui-mode";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
+import { BranchBadge, BranchProgress, LandingQueue, waitingToLand } from "./feature-branches";
 import { showFeatureOnBoard } from "./board";
 import { STATUS_LABELS, STATUS_MARKS, who } from "./format";
 import { CopyId } from "./links";
@@ -89,20 +90,23 @@ export function FeaturesView() {
     );
   }
 
-  const every = list.data.features;
+  const data = list.data;
+  const every = data.features;
   const projects = [...new Set(every.map((e) => e.feature.project))].sort();
   // A remembered project with no Features left shows them all.
   const shownProject = project && projects.includes(project) ? project : null;
   const entries = shownProject ? every.filter((e) => e.feature.project === shownProject) : every;
-  const open = entries.filter((e) => !ended(e.feature));
-  const finished = entries.filter((e) => ended(e.feature))
+  const open = entries.filter((e) => !ended(e.feature) || waitingToLand(e));
+  const finished = entries.filter((e) => ended(e.feature) && !waitingToLand(e))
     .sort((a, b) => (b.feature.ended_at ?? b.feature.status_at) - (a.feature.ended_at ?? a.feature.status_at));
   const showProject = !shownProject && projects.length > 1;
   const options = board.data?.options ?? EMPTY_OPTIONS;
   const known = [...(board.data ? Object.values(board.data.columns).flat() : []), ...every.map((e) => e.feature)];
   const refresh = () => { void list.refresh(); void board.refresh(); };
+  const cards = open.some(e => e.repositories?.length);
+  const queued = open.reduce((n, e) => n + (e.repositories?.filter(r => r.position).length ?? 0), 0);
   const row = (entry: FeatureEntry, unfolded: boolean) => (
-    <FeatureRow key={entry.feature.id} entry={entry} now={now} showProject={showProject} unfolded={unfolded}
+    <FeatureRow key={entry.feature.id} data={data} entry={entry} now={now} showProject={showProject} unfolded={unfolded}
       onOpen={linked.open} onAddTask={() => setAdding({ kind: "task", feature: entry.feature.id, project: entry.feature.project })}
       onChanged={refresh} />
   );
@@ -125,8 +129,8 @@ export function FeaturesView() {
         <>
           <div className="flex flex-wrap items-center gap-2" data-tour="features-toolbar">
             <p className="text-sm text-muted-foreground">
-              {open.length} open{finished.length > 0 && `, ${finished.length} finished`}{shownProject && ` in ${shownProject}`}. A Feature&apos;s
-              status follows its tasks.
+              {open.length} open{finished.length > 0 && `, ${finished.length} finished`}{shownProject && ` in ${shownProject}`}
+              {cards ? ` · ${queued} in line` : ". A Feature’s status follows its tasks."}
             </p>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               {projects.length > 1 && (
@@ -144,8 +148,11 @@ export function FeaturesView() {
               <Button size="sm" onClick={() => setAdding({ kind: "feature" })}><Plus aria-hidden /> New Feature</Button>
             </div>
           </div>
+          <LandingQueue entries={open} onOpen={linked.open} />
           {open.length > 0 ? (
-            <ul className="grid gap-3" aria-label="Open Features">{open.map((e) => row(e, open.length <= UNFOLDED_UP_TO))}</ul>
+            <ul className={cn("grid grid-cols-1 items-start gap-3", cards && "lg:grid-cols-2")} aria-label="Open Features">
+              {open.map((e) => row(e, !e.repositories?.length && open.length <= UNFOLDED_UP_TO))}
+            </ul>
           ) : (
             <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
               Every Feature is finished.
@@ -180,8 +187,8 @@ export function FeaturesView() {
 }
 
 /** One Feature: its status, progress and what waits, and its Tasks on demand. */
-function FeatureRow({ entry, now, showProject, unfolded, onOpen, onAddTask, onChanged }: {
-  entry: FeatureEntry; now: Date; showProject: boolean; unfolded: boolean; onOpen: (id: string) => void; onAddTask: () => void;
+function FeatureRow({ data, entry, now, showProject, unfolded, onOpen, onAddTask, onChanged }: {
+  data: FeaturesData; entry: FeatureEntry; now: Date; showProject: boolean; unfolded: boolean; onOpen: (id: string) => void; onAddTask: () => void;
   onChanged: () => void;
 }) {
   const { feature, summary, tasks } = entry;
@@ -202,11 +209,12 @@ function FeatureRow({ entry, now, showProject, unfolded, onOpen, onAddTask, onCh
   const Icon = mark.icon;
   const working = summary.counts.in_progress + summary.counts.review;
   const needs = NEEDS.map((n) => ({ ...n, count: tasks.filter(n.test).length })).filter((n) => n.count > 0);
+  const single = entry.repositories?.length === 1 ? entry.repositories[0] : null;
   const titleId = `feature-${feature.id}`;
   const listId = `feature-${feature.id}-tasks`;
   return (
-    <li className="rounded-xl border border-border bg-card" aria-labelledby={titleId}>
-      <div className="grid gap-2 p-3 sm:p-4">
+    <li className="min-w-0 rounded-xl border border-border bg-card" aria-labelledby={titleId}>
+      <div className="grid grid-cols-1 gap-2 p-3 sm:p-4">
         <div className="flex min-w-0 items-start gap-2">
           <Button variant="ghost" size="icon-sm" className="-ml-1 shrink-0" aria-expanded={expanded} aria-controls={listId}
             aria-label={`${expanded ? "Hide" : "Show"} the tasks of ${feature.title}`} onClick={() => setExpanded(!expanded)}>
@@ -218,17 +226,20 @@ function FeatureRow({ entry, now, showProject, unfolded, onOpen, onAddTask, onCh
                 onClick={() => onOpen(feature.id)}>{feature.title}</button>
             </h3>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-              <span className={cn("inline-flex items-center gap-1 font-medium", mark.tone)}>
+              {!entry.repositories?.length && <span className={cn("inline-flex items-center gap-1 font-medium", mark.tone)}>
                 <Icon className="size-3.5" aria-hidden />{STATUS_LABELS[feature.status]}
-              </span>
+              </span>}
               <CopyId id={feature.id} />
-              {showProject && <span>{feature.project}</span>}
+              {(single || showProject) && <span className="wrap-anywhere">{single?.project ?? feature.project}</span>}
               <span>{feature.priority}</span>
               {feature.ended_at && <span>ended <Timestamp seconds={feature.ended_at} now={now} /></span>}
             </p>
           </div>
+          {single && <BranchBadge data={data} entry={entry} repo={single} />}
         </div>
-        <div className="grid gap-1 sm:pl-8">
+        {entry.repositories?.length ? (
+          <BranchProgress compact={!!single} data={data} entry={entry} onOpen={onOpen} onChanged={onChanged} />
+        ) : <div className="grid gap-1 sm:pl-8">
           <ProgressBar done={summary.done} total={summary.total} working={working} label={`${feature.title}: ${summary.done} of ${summary.total} done`} />
           <p className="text-xs text-muted-foreground">
             {summary.total === 0 ? "No tasks yet" : <>
@@ -236,9 +247,9 @@ function FeatureRow({ entry, now, showProject, unfolded, onOpen, onAddTask, onCh
               {!ended(feature) && <> · {estimateText(summary.days_left)}</>}
             </>}
           </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5 sm:pl-8">
-          {!ended(feature) && feature.dispatch !== undefined && (
+        </div>}
+        <div className={cn("flex flex-wrap items-center gap-1.5", !entry.repositories?.length && "sm:pl-8")}>
+          {(!ended(feature) || waitingToLand(entry)) && feature.dispatch !== undefined && (
             <label className="mr-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground"
               title="While this is on, each device whose Dispatcher has Work or Review on takes this feature's tasks in order and reviews them">
               <Switch checked={feature.dispatch === true} disabled={saving} onCheckedChange={(on) => void letDispatcher(on)}

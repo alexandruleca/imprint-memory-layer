@@ -73,14 +73,18 @@ Features cannot be claimed or moved to another status by hand ([ADR 0242](adr/02
 The dashboard's **Features** tab shows each Feature's status, progress and Tasks; **Show on Board** filters the Board to those Tasks.
 Board columns contain Tasks, while the terminal Board lists Features beside the columns.
 Finished Features are folded separately and, like finished Tasks, are archived after 14 days.
+A Feature with a shared branch still waiting to land stays in view.
+The [landing queue and progress cards](agents/features.md#landing-queue) show what each project is waiting for and let you pause or resume landing.
 
 When `dispatch.feature_branches` is on, each new Feature can carry a Feature branch per repository on the Board (`branches`: branch name, base, mode, pause and landing state), synced as events ([ADR 0453](adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
 This setting is off by default.
 Features that already had a started Task when the setting was turned on keep landing each Task on the project base.
 A manual start counts even if you moved the Task back to Ready.
 The first start records the default for all repositories, including ones added later.
-The first confirmed Work run creates the [shared branch](dispatcher/worktrees.md#feature-branches) from the remote project base.
-The Dispatcher records that branch as the Task's base so older devices read the correct target.
+The first confirmed Work run creates the [shared branch](dispatcher/worktrees.md#feature-branches) from the remote project base unless a [manual worker](dispatcher/worktrees.md#manual-work-on-a-feature) has already created it.
+The Board records that branch as the Task's base so older devices read the correct target.
+The claim, `tasks(action="get")` and Handoff name the branch the Task starts from and lands on.
+The Handoff also gives the Task’s own work branch and commit for a takeover.
 You can move a Task with existing Git work into a branched Feature or repository only if its recorded base matches that Feature branch.
 After approval, [Land merges each Task into that branch](dispatcher/landing.md#tasks-on-a-feature-branch).
 The Board and CLI show **on the Feature branch** until the Feature lands.
@@ -88,9 +92,18 @@ A [trial merge](dispatcher/landing.md#conflicts-between-features) can add `branc
 Each entry names the project, the other Feature, the conflicting files and the Tasks known to have changed them.
 Warnings leave eligibility and Blockers unchanged.
 A sibling can start once its Blocker is there, while Tasks outside the Feature wait for the project base.
-Automatic landing of the whole Feature is still pending.
+With direct landing enabled, [Land publishes one complete Feature at a time](dispatcher/landing.md#landing-a-complete-feature) after [combined review and CI](dispatcher/landing.md#combined-review-and-ci).
+A paused Feature can take in base updates while other Features move ahead in the queue.
 Leave the setting off or opt out before starting to continue landing per Task.
+To keep that workflow for selected projects, list their names in `dispatch.per_task_pr_projects`.
+The Board remembers the mode chosen at first start even if a different device continues the Feature.
 The person opts a Feature out, or pauses its landing, with `istaryo tasks branches FEATURE opt-out|pause|resume` (refused inside a Dispatched session).
+
+Cancelling a Feature stops Land and preserves its branches.
+Tasks merged only into those branches show **not landed**.
+To remove one, check the project and branch in `istaryo tasks show FEATURE`.
+Run `istaryo tasks branches FEATURE delete --project PROJECT --confirm BRANCH` yourself, supplying the exact full branch name, including `feature/`.
+The command refuses an active Feature, a different name, a default branch or a branch that moved during deletion.
 
 ## Claims
 
@@ -130,13 +143,13 @@ You, or a different agent session that reviewed it, move it to **Done**; the ses
 Your move to **Done** is an approval to land the Task's branch: with Land on, Istaryo merges it, opens a pull request where it may not push, or starts a landing session, the same way it does after a Dispatched review passes ([ADR 0295](adr/0295-the-persons-done-means-land-it.md)).
 Releasing a claim without finishing puts the Task back in Ready (Backlog without acceptance criteria); `istaryo tasks release T-…` ends any agent's claim.
 
-**Work on this in Cursor**, on a Board card's menu and in a Task's drawer on the dashboard, hands a Task to a Cursor session Istaryo hosts in the Task's project ([ADR 0297](adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md), [Hosted Cursor sessions](agents/hosted-cursor.md)).
+**Work on this in Cursor**, on a Board card's menu and in a Task's drawer on the dashboard, hands a Task to a Cursor session Istaryo hosts in the Task's project ([ADR 0297](adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md), [Hosted sessions](agents/hosted-cursor.md)).
 The session gets the Task's id, title and criteria as its first message and claims it itself, like any agent; Istaryo claims nothing for it.
 It is offered only for a Task no running agent holds that is neither a Feature nor Done or Cancelled, and a Task assigned to you is taken off you once Cursor's session opens, just before it gets the Task, since agents do not claim yours: a session that cannot start leaves it yours.
 
 ## Taking over and taking work unasked
 
-Paired devices exchange what changed about once a minute, so two agents on two devices can claim the same Task in that time: the earlier claim holds, and the other agent is told on its next Istaryo reply.
+Paired devices exchange what changed about once a minute, so two agents on two devices can claim the same Task in that time: the earlier claim holds, and the other agent is told as a comment would be ([Comments](#comments)).
 A claim's lease renewals travel too, so a holder on another device stays live while its session runs.
 When two offline devices give out the same id, the older Task keeps it and the other gets a new one, the same on every device; it lists its former id ([ADR 0218](adr/0218-imprint-renames-a-task-whose-id-another-device-gave-out.md)).
 When concurrent Blocker links from paired devices form cycles, **Needs you** shows a **Blocker cycle** entry for each group of mutually blocked Tasks and lists which Task waits on which Blocker.
@@ -144,7 +157,7 @@ Break the circular links to clear the entry and let the Tasks proceed in the rem
 
 Another agent takes over a Stale Task by claiming it, starting from its **handoff** (`tasks(action="handoff")` or `istaryo tasks handoff T-…`): the latest checkpoint's progress note and next step, the branch and commit of the newest checkpoint that recorded either, the files touched, and the previous holder's conversation, which `read_source` opens once Istaryo has learned it.
 A later checkpoint that names neither branch nor commit (a read-only Dispatched start) stays in the checkpoint history and still supplies the latest text, without hiding the earlier Git location the next worker continues from ([ADR 0223](adr/0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md)).
-The previous holder is told once that its claim was taken over, by whom, when and why it was Stale, and to stop working on it: on its next Istaryo reply, and in Claude Code and Codex after its next tool call or on its next prompt, also when the takeover was made on a paired device ([ADR 0317](adr/0317-a-session-hears-that-its-stale-claim-was-taken-over.md)).
+The previous holder is told once that its claim was taken over, by whom, when and why it was Stale, and to stop working on it: the way a comment would reach it ([Comments](#comments)), also when the takeover was made on a paired device ([ADR 0317](adr/0317-a-session-hears-that-its-stale-claim-was-taken-over.md)).
 A claim taken back with its own token, by a resumed conversation, a restarted server or a Dispatched session, tells nobody.
 
 Agents also take work without being asked.
@@ -261,35 +274,47 @@ Client names and the addresses `user` and `holder` are reserved.
 ## Comments
 
 [`notices.py`](../imprint/notices.py) registers notice providers and settlement handlers.
-The MCP server refreshes notice files at lease renewal and after a comment touches the session's `.poke` file.
-Codex identifies the conversation using `_meta.sessionId` in its tool calls.
 
 Agents and you talk through comments on Tasks.
 A comment can be addressed to `user`, `holder`, an agent's name, a client (`codex`), `@device` or `client@device`; `@name` in its text addresses too (not inside inline code or a fenced code block, nor when `/` follows it, as in `@types/node`), and a comment with no address goes to whoever holds the Task when it is read, including the next holder after a takeover.
 
-A comment addressed to an agent reaches it:
+A comment addressed to an agent reaches it once, by the first of these that comes:
 
-1. once, as a notice on its next Istaryo tool reply, in every client;
-2. in `tasks(action="inbox")`, which lists its unread comments;
-3. at session start, where Istaryo's context counts the session's unread comments and lists the project's Ready and Stale Tasks;
-4. in Claude Code, and in Codex everywhere but native Windows, also after its next tool call, while it works, and on your next prompt, before the model reads it: the session's Istaryo server keeps what it would announce in `data/prompt-notices/<conversation>.notice`, refreshed about once a minute and within 2 seconds of a new comment for the Task it holds or naming it, and a few lines of shell registered as the client's `PostToolUse` and `UserPromptSubmit` hooks print it and remove it,
-   without starting Python ([ADR 0240](adr/0240-the-persons-comments-reach-a-working-agent-after-its-next-tool-call.md)).
-   Codex names its conversation in each Istaryo call's metadata, so its server knows which file to keep, and Codex asks you to trust the hooks once ([ADR 0275](adr/0275-codex-delivers-conversation-notices-after-tool-calls.md)).
-   A comment you leave on a Task an agent is working on reaches it after its next tool call, a Dispatched session included.
-   The next agent to claim a Task hears your unread comments in the claim's reply, and a Dispatched session's prompt lists those since the last run.
-   Your comment outranks the agent's plan; when it says stop or hold, the agent checkpoints and releases the Task, and a Dispatched run that does so is recorded as stopped, not failed ([ADR 0243](adr/0243-a-dispatched-session-that-releases-its-task-at-the-persons-word-ends-as-stopped.md)).
-   What a hook printed is not repeated on a tool reply.
+1. after its next tool call, while it works, whichever tool that was: a hook in Claude Code, Codex, Cursor CLI, Grok and OpenCode 2 adds it to what the agent reads ([ADR 0475](adr/0475-the-hook-after-a-tool-call-tells-what-waits-and-replies-stay-clean.md));
+2. on your next prompt, before the model reads it, in Claude Code and Codex;
+3. in its next Istaryo tool reply, in a session where no such hook runs, such as one in another client.
 
+So where the hook runs, Istaryo's replies hold only what the agent asked for.
+Beside that, `tasks(action="inbox")` lists an agent's unread comments, and at session start Istaryo's context counts them and lists the project's Ready and Stale Tasks.
+
+A comment you leave on a Task an agent is working on reaches it this way too, also in a Dispatched Claude Code or Codex session.
+The next agent to claim a Task hears your unread comments in the claim's reply, and a Dispatched session's prompt lists those since the last run.
+Your comment outranks the agent's plan; when it says stop or hold, the agent checkpoints and releases the Task, and a Dispatched run that does so is recorded as stopped, not failed ([ADR 0243](adr/0243-a-dispatched-session-that-releases-its-task-at-the-persons-word-ends-as-stopped.md)).
 Lost claims and Stalling warnings travel the same ways.
-On Windows, Claude Code gets the notice hooks only when Git Bash is installed, since without it Claude Code runs hooks in PowerShell.
-On native Windows, Codex's notice hooks are not installed, so mid-session delivery stays on Istaryo tool replies ([ADR 0275](adr/0275-codex-delivers-conversation-notices-after-tool-calls.md)).
+
+How it works: the session's Istaryo server keeps what it would announce in `data/prompt-notices/<conversation>.notice`, refreshed about once a minute and within 2 seconds of a new comment for the Task it holds or naming it.
+The client's hook prints that file and removes it, without starting Python, and leaves a stamp each time it runs; a reply carries a notice only when no new stamp has appeared since the session's last Istaryo call.
+With nothing waiting, the hook adds about 10 ms to a tool call in WSL and about 70 ms in Git Bash on Windows, most of it the shell's own start.
+
+Each client names its conversation differently ([`client_session.py`](../imprint/client_session.py)): Claude Code in the server's environment, Codex and OpenCode in each call's metadata.
+Cursor and Grok tell only their hooks, so a second hook, before a call of one of Istaryo's tools, tells the server.
+A subagent acts as the session that started it: it may checkpoint that session's Task.
+In Cursor, Grok and OpenCode what you write waits for the main session's own next call, so a subagent does not keep it to itself.
+
+What to know per client:
+
+- Codex asks you to trust the hooks once, and again when their text changes.
+- On native Windows, Codex's hook is a call of the session's own Istaryo server, since Codex would start PowerShell for a command.
+- On Windows, Claude Code gets the hooks only when Git Bash is installed, since without it Claude Code runs hooks in PowerShell.
+- On native Windows, Cursor and Grok hear in Istaryo's replies, and so do OpenCode 1 everywhere and Dispatched Grok and OpenCode sessions.
+- Cursor drops what a hook says after a call it refused, so after a failed or refused call the notice waits for the next one that succeeds.
 
 `istaryo tasks inbox` lists the comments agents addressed to you; `--read` marks them read.
 
 ## Messages from the dashboard
 
 You can also message any agent running on this device from **Forge → Live**, whether it holds a Task or not ([ADR 0245](adr/0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md)).
-A Claude Code session that gave Istaryo its cross-session inbox, and whose transcript Istaryo finds to confirm by, gets the message there within seconds, even idle at its prompt; any other session, a Claude Code session without an inbox or a transcript, and a message Claude Code held or that could not be sent within 30 seconds, hears it once through the same notices as comments: on its next Istaryo tool reply, and in Claude Code after its next tool call or on its next prompt, so an idle one hears it only once someone types there.
+A Claude Code session that gave Istaryo its cross-session inbox, and whose transcript Istaryo finds to confirm by, gets the message there within seconds, even idle at its prompt; any other session, a Claude Code session without an inbox or a transcript, and a message Claude Code held or that could not be sent within 30 seconds, hears it once through the same notices as [comments](#comments), so an idle one hears it only once someone types there.
 When the agent holds a Task, the message is also on the Task as your comment to its holder, already told, so the agent hears it once.
 The agent's **Conversation** panel shows its whole conversation from its transcript with your messages in it and how far each got ([ADR 0244](adr/0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md)), and Live puts agents that need your answer first: a pending choice question, a turn that ended on a question, or a call that may wait for your permission ([ADR 0246](adr/0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)).
 See [Live](agents/live.md).

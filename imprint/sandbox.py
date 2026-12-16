@@ -46,7 +46,7 @@ awk '{ for (i = 7; $i != "-"; i++); if ($4 == "/" && $(i + 2) ~ /^[A-Za-z]:/) pr
 done
 probe=${0##*/}
 if [ -n "$1" ]; then (set -C; echo x >"$1/$probe") 2>/dev/null && { rm -f "$1/$probe"; echo "open: the repository's git folder can be written"; }
-  (set -C; echo x >"$1/refs/tags/$probe.lock") 2>/dev/null && { rm -f "$1/refs/tags/$probe.lock"; echo "open: the repository's other refs can be written"; }; fi
+  (set -C; for of in tags heads; do echo x >"$1/refs/$of/$probe.lock" && rm -f "$1/refs/$of/$probe.lock" && echo "open: the repository's other refs can be written"; done) 2>/dev/null | head -n 1; fi
 [ -z "$2" ] || [ -z "$(ls -A "$2" 2>/dev/null)" ] || echo "open: Istaryo's data can be read"
 try_write() (
   set -C

@@ -159,6 +159,7 @@ _FOLD_READS = {
     1: ('platform',),  # ADR 0438
     2: ('branches', 'branch_default'),  # ADR 0453
     3: ('feature_trial',),  # ADR 0464
+    4: ('branches',),  # ADR 0469: retain earlier Feature publications
 }
 FOLD_VERSION = max(_FOLD_READS)
 

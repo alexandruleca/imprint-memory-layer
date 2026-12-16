@@ -19,7 +19,7 @@ A session that used the Board shows the name its agent chose, which **Rename** i
   Each heading counts its sessions and stays at the top while its sessions scroll.
   A row shows the agent's name, the folder, client, model, calls, errors, how long the session ran, its tokens, a Dispatched run's outcome, the Tasks it claimed (each opens in the Board's drawer; past six, the rest under **+N more**) and **Read its conversation** once Istaryo has learned it.
   A finished session's model and tokens are read once from its transcript, the first time History shows it, and kept; one whose transcript is gone shows none.
-  OpenCode keeps one Istaryo server for all conversations in a folder, so each conversation has a row of its own 15 minutes after it was last used, or once the server ends ([ADR 0467](../adr/0467-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md)).
+  OpenCode keeps one Istaryo server for all conversations in a folder, so each conversation has a row of its own 15 minutes after it was last used, or once the server ends ([ADR 0478](../adr/0478-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md)).
   A Grok window's row has the conversation that was open last.
   History reserves running sessions’ transcripts first and considers a finished session’s inferred match only within its lifespan, with up to a minute of allowance for timestamp rounding at the end.
   Times are short within a group and full on hover.

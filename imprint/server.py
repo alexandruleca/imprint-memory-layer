@@ -264,6 +264,28 @@ def _request_meta(context) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
+class _HookCall(Middleware):
+    """Answer a client's hook that calls this server: Codex's on Windows,
+    where a command hook starts PowerShell after every tool call (ADR 0475).
+    It comes before everything else here, since it is no call of the
+    agent's: it is neither counted, logged nor told anything but this."""
+
+    async def on_call_tool(self, context, call_next):
+        arguments = context.message.arguments or {}
+        if context.message.name != 'tasks' or arguments.get('action') != 'hook':
+            return await call_next(context)
+        from . import tasks_tool
+        try:
+            text = tasks_tool.hook_reply(arguments.get('event'), arguments.get('session'),
+                                         _calling_client(context.fastmcp_context))
+        except Exception:  # A hook must never cost the agent its call.
+            text = ''
+        return ToolResult(content=[TextContent(type='text', text=text or '{}')])
+
+
+mcp.add_middleware(_HookCall())
+
+
 class _SessionNotice(Middleware):
     """Prefix the session's workspace question to its first tool result."""
 
@@ -286,23 +308,28 @@ mcp.add_middleware(_SessionNotice())
 
 
 class _BoardNotice(Middleware):
-    """Count each call as the session's activity for its claims' leases, and
-    prefix what the Board has for this session (ADRs 0210, 0212)."""
+    """Settle which conversation a call is for, count it as that session's
+    activity for its claims' leases, and tell the session what waits for it:
+    through its client's hook, which runs after the call, or before the
+    result when no such hook runs (ADRs 0210, 0212, 0475)."""
 
     async def on_call_tool(self, context, call_next):
+        from . import client_session, tasks_tool
         client = _calling_client(context.fastmcp_context)
+        by_hook = False
         try:
-            from . import tasks_tool
-            from .tasks import client_id
-            # Bind Codex's conversation before the tool can name or claim it.
-            if client_id(client) == 'codex':
-                tasks_tool.learn_conversation(_request_meta(context))
+            by_hook = tasks_tool.call_begins(client, _request_meta(context), context.message.name)
         except Exception:  # Learning it must never cost the agent its call.
             pass
-        result = await call_next(context)
         try:
-            from . import tasks_tool
+            result = await call_next(context)
+        finally:
+            client_session.ended()
+        try:
             tasks_tool.touch()
+            if by_hook:
+                tasks_tool.refresh_prompt_notices(client=client)
+                return result
             notice = tasks_tool.notices(client=client)
         except Exception:  # The Board must not cost the agent its result.
             return result
@@ -338,7 +365,7 @@ class _ActivityLog(Middleware):
     """Record the client and each tool call for the Agents page (ADR 0117).
 
     A client on protocol 2026-07-28 may skip initialize: OpenCode names
-    itself in server/discover (ADR 0467), and one that sends its details only
+    itself in server/discover (ADR 0478), and one that sends its details only
     with each request is named by its first tool call.
     """
 
@@ -1243,7 +1270,7 @@ def artifacts(
         version: For read, a Version id or "v3"; default the latest
         path: For read, the file; default the entry file
         project: Only this project's Artifacts
-        kind: Only this Kind: page, document, diagram, svg, image, code, demo or deck
+        kind: Only this Kind: page, document, diagram, svg, image, code, demo, deck or canvas
         tag: Only Artifacts with this tag
         text: Only Artifacts whose id, title, description, project or tags contain this
         start: For read, the character to start from
@@ -1297,8 +1324,8 @@ def artifact_edit(
         files: Text files by their path in the Artifact, e.g. {"index.html": "<!DOCTYPE html>..."}
         paths: Images and other files by their path in the Artifact, each read from a file on this
                device inside the project folder or the temp folder: {"img/shot.png": "/tmp/shot.png"}
-        entry: The file the viewer opens first (default index.html, or the only file)
-        kind: page, document, diagram, svg, image, code or deck (default: from the entry's name)
+        entry: The file the viewer opens first (board.json for canvas, otherwise index.html or the only file)
+        kind: page, document, diagram, svg, image, code, deck or canvas (default: from the entry's name)
         path: For edit, the file to change (default the entry)
         edits: For edit, [{"old": "text that occurs once", "new": "its replacement"}], applied in order
         note: For publish and edit, one line on what changed

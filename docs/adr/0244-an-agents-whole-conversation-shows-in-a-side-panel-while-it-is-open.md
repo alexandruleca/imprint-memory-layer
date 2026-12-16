@@ -9,7 +9,7 @@ description: Live opens a side panel on a running Claude Code or Codex session w
 - Amended by:
   - [ADR 0276](0276-the-conversation-panel-reads-cursor-cli-sessions-without-tool-results-or-seen-marks.md) — its clients (Claude Code and Codex) and its seen rule: Cursor CLI sessions have the panel too, and their messages are never marked seen
   - [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md) — where the panel reads: a hosted session's conversation comes from the record Imprint keeps of it
-  - [ADR 0467](0467-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md) — its clients: both have the panel, which starts over when a session goes on with another conversation
+  - [ADR 0478](0478-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md) — its clients: both have the panel, which starts over when a session goes on with another conversation
 - Related: [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) (the messages the panel shows), [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) (what Live says an agent asks)
 
 ## Context

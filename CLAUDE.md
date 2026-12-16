@@ -100,10 +100,13 @@ Store cross-project findings with `type: "pattern"`.
 
 - **The Board** projects Task events in [`imprint/tasks/`](imprint/tasks/__init__.py).
   See [the Board](docs/tasks.md) for claims, comments, Needs you and the Task workflow.
+  Comments and messages reach a working agent through its client's hook after a tool call, and Istaryo's replies carry them only where no hook runs ([`client_session.py`](imprint/client_session.py), [ADR 0475](docs/adr/0475-the-hook-after-a-tool-call-tells-what-waits-and-replies-stay-clean.md)).
   A Stale claim's holder is told of a takeover, and nothing takes a Stale Task over unasked while its holder still runs here on work pushed nowhere ([ADR 0316](docs/adr/0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)).
   A Task's [platform](docs/tasks.md#platform) limits `next` and the Dispatcher to sessions on it, a session in WSL counting as Linux ([ADR 0438](docs/adr/0438-tasks-carry-a-platform-that-next-and-the-dispatcher-honour.md)).
 
 - **The Dispatcher** runs opted-in Task sessions, including Mend diagnoses, through [`imprint/dispatch/`](imprint/dispatch/__init__.py).
+  For manual work, start from and merge into the branch named in the claim and Handoff.
+  With [Feature branches](docs/dispatcher/worktrees.md#feature-branches) enabled, the shared branch clears sibling Blockers and the complete Feature lands on the project base after review and CI.
   See [Dispatcher roles](docs/dispatcher/roles.md), [claims and limits](docs/dispatcher/sessions.md), and the [Dispatcher guide](docs/tasks.md#dispatched-sessions) for the other topics.
   Every `gh` call goes through one gate, [`github.py`](imprint/dispatch/github.py), that counts it and holds background polling below `dispatch.github.floor` of the account's hourly budget ([ADR 0326](docs/adr/0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
 
@@ -125,8 +128,8 @@ Store cross-project findings with `type: "pattern"`.
 - **Agents page and window** display sessions and Tasks through [`agents_live.py`](imprint/agents_live.py) and [`main.js`](ui-electron/main.js).
   See [Agents](docs/dashboard.md#agents), [Live](docs/agents/live.md), [the Board](docs/agents/board.md) and the [desktop app](docs/dashboard.md#desktop-app).
 
-- **Hosted Cursor sessions** use ACP through [`imprint/hosted/`](imprint/hosted/__init__.py).
-  See [Hosted Cursor sessions](docs/agents/hosted-cursor.md) for starting and managing those sessions.
+- **Hosted sessions** (Cursor, Grok, OpenCode) use ACP through [`imprint/hosted/`](imprint/hosted/__init__.py).
+  See [Hosted sessions](docs/agents/hosted-cursor.md) for starting and managing those sessions.
   An ordinary session runs inside Cursor's own sandbox helper where it can; a session from a Task, or where the helper cannot confine, runs without it and says why ([ADR 0322](docs/adr/0322-a-hosted-cursor-session-runs-inside-cursors-own-sandbox-helper.md)).
 
 - **Requests run to completion** in [`chat_replies.py`](imprint/chat_replies.py) and [`voice_api.py`](imprint/voice_api.py) across window and connection changes.

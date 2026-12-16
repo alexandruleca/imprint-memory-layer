@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -262,7 +263,15 @@ func TestGrokHooksAreClaudeCodesCommands(t *testing.T) {
 		claude[spec.event+" "+spec.command] = spec.matcher
 	}
 	specs := grokHooks(hp)
+	notices := map[string]string{}
 	for _, spec := range specs {
+		if spec.event == "PreToolUse" && spec.command == hooks.ToolNoticesCommand(hp, "PreToolUse") {
+			notices[spec.event] = spec.matcher // tells Istaryo's server the conversation; Claude Code's knows it
+			continue
+		}
+		if spec.command == hooks.ToolNoticesCommand(hp, spec.event) {
+			notices[spec.event] = spec.matcher
+		}
 		matcher, ok := claude[spec.event+" "+spec.command]
 		if !ok {
 			t.Errorf("Grok would run %s twice: Claude Code's command is not %s", spec.event, spec.command)
@@ -273,6 +282,13 @@ func TestGrokHooksAreClaudeCodesCommands(t *testing.T) {
 		if want := map[bool]string{true: "", false: matcher}[spec.event == "SessionStart"]; spec.matcher != want {
 			t.Errorf("%s matcher = %q, want %q", spec.event, spec.matcher, want)
 		}
+	}
+	want := map[string]string{"PostToolUse": "", "PostToolUseFailure": "", "PreToolUse": "mcp__imprint__.*"}
+	if runtime.GOOS == "windows" {
+		want = map[string]string{}
+	}
+	if !maps.Equal(notices, want) {
+		t.Errorf("Grok's notice hooks = %v, want %v", notices, want)
 	}
 	var file struct {
 		Hooks map[string][]struct {
@@ -287,10 +303,15 @@ func TestGrokHooksAreClaudeCodesCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, spec := range specs {
-		groups := file.Hooks[spec.event]
-		if len(groups) != 1 || groups[0].Matcher != spec.matcher || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Type != "command" ||
-			groups[0].Hooks[0].Command != spec.command || groups[0].Hooks[0].Timeout != spec.timeout {
-			t.Errorf("%s in the hooks file: %+v", spec.event, groups)
+		written := 0
+		for _, group := range file.Hooks[spec.event] {
+			if group.Matcher == spec.matcher && len(group.Hooks) == 1 && group.Hooks[0].Type == "command" &&
+				group.Hooks[0].Command == spec.command && group.Hooks[0].Timeout == spec.timeout {
+				written++
+			}
+		}
+		if written != 1 {
+			t.Errorf("%s %s in the hooks file: %+v", spec.event, spec.matcher, file.Hooks[spec.event])
 		}
 	}
 }
@@ -360,7 +381,8 @@ func TestWSLGrokRegistration(t *testing.T) {
 	if again := []string{readFile(t, config), readFile(t, rule), readFile(t, hooksFile), readFile(t, local(launcher))}; !slices.Equal(first, again) {
 		t.Fatalf("registering again changed the profile:\n%q\n%q", first, again)
 	}
-	if !slices.Equal(executable, []string{launcher, launcher}) {
+	prompt := path.Join(p.GrokHome, wslPromptName)
+	if !slices.Equal(executable, []string{launcher, prompt, launcher, prompt}) {
 		t.Fatalf("made executable: %v", executable)
 	}
 	servers := readTOML(t, config)["mcp_servers"].(map[string]any)
@@ -373,6 +395,12 @@ func TestWSLGrokRegistration(t *testing.T) {
 	for _, action := range []string{"session-start", "stop", "post-search", "pre-read"} {
 		if !strings.Contains(first[2], jsonEscape(shellQuote(launcher)+" hook "+action)) {
 			t.Errorf("no %s hook: %s", action, first[2])
+		}
+	}
+	// Around tool calls the notice hooks run the script beside the launcher (ADR 0475).
+	for _, event := range []string{"PostToolUse", "PostToolUseFailure", "PreToolUse"} {
+		if strings.Count(first[2], jsonEscape(shellQuote(prompt)+" "+event)+`"`) != 1 {
+			t.Errorf("no %s notice hook: %s", event, first[2])
 		}
 	}
 
@@ -397,7 +425,7 @@ func TestWSLGrokRegistration(t *testing.T) {
 	if err := settleWSLGrokRules(project, p, local); err != nil { // as imprint wsl remove does
 		t.Fatal(err)
 	}
-	for _, gone := range []string{rule, hooksFile, local(launcher)} {
+	for _, gone := range []string{rule, hooksFile, local(launcher), local(prompt)} {
 		if exists(gone) {
 			t.Fatalf("%s remains", gone)
 		}
@@ -445,7 +473,8 @@ func TestWSLOpenCodeRegistration(t *testing.T) {
 	if list := data["instructions"].([]any); !slices.Equal(list, []any{"mine.md", rule}) || readFile(t, local(rule)) != instructions.Rule("opencode", false) {
 		t.Fatalf("instructions = %v", list)
 	}
-	if !strings.Contains(first[1], `const COMMAND = "`+launcher+`"`) || !strings.Contains(first[1], `const ARGS = ["hook","opencode-idle"]`) {
+	if !strings.Contains(first[1], `const COMMAND = "`+launcher+`"`) || !strings.Contains(first[1], `const ARGS = ["hook","opencode-idle"]`) ||
+		!strings.Contains(first[1], "const DATA = "+jsonString(bp.DataDir)+"\n") {
 		t.Fatalf("plugin = %s", first[1])
 	}
 
