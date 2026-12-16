@@ -13,7 +13,7 @@
 # OVER      what is shown in place of something else, each line THIS<tab>THE PATH IT REPLACES: a file is read-only;
 #           a folder must lie in TMP and is writable, for a client that keeps its own files beside its settings
 # SERVER    the shell command of Istaryo's MCP server; empty for none. It runs outside, and TMP/.tools/connect
-#           joins the client's own MCP entry to it through two named pipes
+#           joins the client's own MCP entry to it through two named pipes. COMMAND starts once it answers
 #
 # bubblewrap applies its mounts in order, so a later one covers an earlier one. Each `set --` below puts its
 # arguments in front of what is already there: read them from the last to the first.
@@ -33,7 +33,11 @@ lines='
 '
 keeper='' held=''
 ended() {
-	[ -z "$keeper" ] || kill "$keeper" 2>/dev/null
+	if [ -n "$keeper" ]; then
+		kill "$keeper"
+		# What still waits for a client at a pipe goes on, finds nobody there, and ends with its server.
+		true <>"$tools/in" 3<>"$tools/out"
+	fi 2>/dev/null
 	IFS=$lines
 	for file in $held; do rm -f -- "$file"; done
 }
@@ -272,8 +276,30 @@ TMPDIR=$tmp TMP=$tmp TEMP=$tmp
 export PATH TMPDIR TMP TEMP GIT_CONFIG_PARAMETERS
 
 if [ -n "$server" ]; then
-	# One server per connection: a client that reconnects gets a new one.
-	(while :; do sh -c "$server" <"$tools/in" >"$tools/out" 2>>"$tools/server.log" || sleep 1; done) &
-	keeper=$!
+	# One server per connection: a client that reconnects gets a new one. Each is started before the client connects and
+	# answers a ping, which MCP allows before anything else: clients wait seconds for a server that still starts, then
+	# work without its tools.
+	(while :; do
+		{
+			printf '%s\n' '{"jsonrpc":"2.0","id":"istaryo-ready","method":"ping"}'
+			exec cat <"$tools/in"
+		} | sh -c "$server" 2>>"$tools/server.log" | {
+			read -r first
+			case $first in
+			*istaryo-ready*) true >"$tools/up" && exec cat >"$tools/out" ;;
+			*) true >"$tools/down" && true >"$tools/out" ;;
+			esac
+		}
+		sleep 1
+	done) &
+	keeper=$! waited=0
+	until [ -e "$tools/up" ]; do
+		if [ -e "$tools/down" ] || [ $waited -ge 600 ]; then
+			said=$(tail -n 1 -- "$tools/server.log" 2>/dev/null | cut -c1-200)
+			fail "Istaryo's tools did not start: ${said:-their server did not answer}"
+		fi
+		sleep .1
+		waited=$((waited + 1))
+	done
 fi
 bwrap "$@"

@@ -300,7 +300,33 @@ class RealSandboxTests(unittest.TestCase):
         code, said = self.inside(script, server=f'exec {sys.executable} {server}')
         self.assertEqual((code, said.split('\n')[:2]), (0, ['answer to one', 'answer to two']), said)
         self.assertNotIn('replaced', said)
-        self.assertEqual((self.home / 'heard').read_text(encoding='utf-8'), 'one\ntwo\n')
+        heard = (self.home / 'heard').read_text(encoding='utf-8').splitlines()
+        self.assertEqual([line for line in heard if '"method":"ping"' not in line], ['one', 'two'])
+        deadline = time.monotonic() + 10
+        started = [int(pid) for pid in (self.home / 'pid').read_text(encoding='utf-8').split()]
+        while any(Path(f'/proc/{pid}').exists() for pid in started) and time.monotonic() < deadline:
+            time.sleep(.05)
+        self.assertEqual([pid for pid in started if Path(f'/proc/{pid}').exists()], [])
+
+    def test_the_client_starts_once_its_tools_answer_and_not_without_them(self):
+        """OpenCode gives a server two seconds before it goes on without its tools; from Windows one takes longer."""
+        connect = ' '.join(sandbox.connect(str(self.tmp)))
+        slow = self.home / 'slow.py'
+        slow.write_text(f'import sys, time\ntime.sleep(2)\nopen({str(self.home / "up")!r}, "w").close()\n'
+                        'for line in sys.stdin: print("heard " + line.strip(), flush=True)\n', encoding='utf-8')
+        self.assertEqual(self.inside(f'[ -e "{self.home}/up" ] && echo in time; echo one | {connect}', server=f'exec {sys.executable} {slow}'),
+                         (0, 'in time\nheard one\n'))
+        for server, said in (('echo "no module named imprint" >&2; exit 1', 'no module named imprint'), ('echo hello; cat >/dev/null', 'did not answer')):
+            code, output = self.inside('echo started', server=server)
+            self.assertEqual(code, sandbox.FAILED)
+            self.assertIn(f"Istaryo's tools did not start: {said if 'answer' not in said else 'their server did not answer'}", output)
+            self.assertNotIn('started\n', output)
+
+    def test_a_client_that_never_uses_its_tools_leaves_no_server_behind(self):
+        server = self.home / 'server.py'
+        server.write_text(f'import os, sys\nopen({str(self.home / "pid")!r}, "a").write(f"{{os.getpid()}}\\n")\n'
+                          'for line in sys.stdin: print(line.strip(), flush=True)\n', encoding='utf-8')
+        self.assertEqual(self.inside('echo done', server=f'exec {sys.executable} {server}'), (0, 'done\n'))
         deadline = time.monotonic() + 10
         started = [int(pid) for pid in (self.home / 'pid').read_text(encoding='utf-8').split()]
         while any(Path(f'/proc/{pid}').exists() for pid in started) and time.monotonic() < deadline:

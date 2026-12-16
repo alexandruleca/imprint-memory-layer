@@ -204,12 +204,14 @@ def refused(argv: list[str]) -> str | None:
 
 def last_words(lines: list[str]) -> str:
     """How a session ended, from its log: its last text or error, else its
-    last step; '' when the log holds none of OpenCode's events."""
+    last step, or why the sandbox did not start it; '' when it says none."""
     step = ''
     for line in reversed(lines):
         try:
             event = json.loads(line)
         except ValueError:
+            if line.startswith(f'{sandbox.NAME}: '):
+                return line.partition(': ')[2]
             continue
         kind = event.get('type') if isinstance(event, dict) else None
         said = event.get('error' if kind == 'error' else 'part') if kind in ('text', 'error', 'tool_use') else None
