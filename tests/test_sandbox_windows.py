@@ -4,6 +4,7 @@ the real thing where Windows offers process security environments (ADR 0488)."""
 import ast
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -133,7 +134,8 @@ class EnvironmentTests(unittest.TestCase):
         given = {'Path': 'C:\\bin', 'GITHUB_TOKEN': 'x', 'GitLab_Token': 'x', 'NPM_PASSWORD': 'x', 'MY_SECRET': 'x',
                  'AWS_CREDENTIALS': 'x', 'SSH_AUTH_SOCK': 'x', 'VSCODE_IPC_HOOK': 'x', 'GIT_ASKPASS': 'x',
                  'ANTHROPIC_API_KEY': 'kept', 'TEMP': 'C:\\T', 'tmp': 'C:\\T', 'IMPRINT_DATA_DIR': 'C:\\data',
-                 'GIT_CONFIG_PARAMETERS': "'core.x=1'", 'HOME': 'C:\\Users\\me'}
+                 'GIT_CONFIG_PARAMETERS': "'core.x=1'", 'HOME': 'C:\\Users\\me',
+                 'NoDefaultCurrentDirectoryInExePath': '1', 'FASTMCP_ENV_FILE': os.devnull}
         result = sandbox.environment('C:\\run', given)
         self.assertEqual(result['ANTHROPIC_API_KEY'], 'kept')
         self.assertEqual(result['PATH'], os.pathsep.join([os.path.join('C:\\run', '.tools', 'bin'), 'C:\\bin']))
@@ -252,33 +254,90 @@ class PlanTests(_Folders):
         self.assertFalse(note.exists())
         self.assertFalse((self.git / 'refs' / 'heads' / 'task' / f'istaryo-{os.getpid()}.lock').exists())
 
-    def test_links_a_client_left_where_git_writes_go_before_and_after(self):
-        target = self.home / 'target'
-        target.mkdir()
+    def link(self, at, target=None):
+        target = target or self.home / 'target'
+        target.mkdir(exist_ok=True)
+        if sys.platform == 'win32':
+            import _winapi
+            _winapi.CreateJunction(str(target), str(at))
+        else:
+            os.symlink(target, at)
 
-        def link(at):
-            if sys.platform == 'win32':
-                import _winapi
-                _winapi.CreateJunction(str(target), str(at))
-            else:
-                os.symlink(target, at)
-        link(self.own / 'logs-planted')
-        link(self.git / 'refs' / 'heads' / 'task' / 'planted')
-        result = sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp), started=time.time())
+    def test_links_a_client_left_where_git_writes_go_before_and_after(self):
+        self.link(self.own / 'logs-planted')
+        self.link(self.git / 'refs' / 'heads' / 'task' / 'planted')
+        self.link(self.git / 'objects' / 'the-persons')
+        result = sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp))
         self.assertFalse(os.path.lexists(self.own / 'logs-planted'))
         self.assertFalse(os.path.lexists(self.git / 'refs' / 'heads' / 'task' / 'planted'))
-        link(self.own / 'during')
-        link(self.git / 'objects' / 'during')
+        self.link(self.own / 'during')
+        self.link(self.git / 'objects' / 'during')
+        os.rmdir(self.git / 'objects' / 'the-persons') if sys.platform == 'win32' else os.unlink(self.git / 'objects' / 'the-persons')
+        self.link(self.git / 'objects' / 'the-persons', self.home / 'elsewhere')   # the same name, led elsewhere
         self.assertEqual(result.end(), [])
-        self.assertFalse(os.path.lexists(self.own / 'during'))
-        self.assertFalse(os.path.lexists(self.git / 'objects' / 'during'))
-        self.assertTrue(target.is_dir())
+        for path in (self.own / 'during', self.git / 'objects' / 'during', self.git / 'objects' / 'the-persons'):
+            self.assertFalse(os.path.lexists(path), path)
+        self.assertTrue((self.home / 'target').is_dir())
+        self.assertEqual([name for name in os.listdir(self.git / 'istaryo') if name.endswith('.links')], [])
 
-    def test_a_lock_a_run_left_on_the_packed_refs_goes_with_it(self):
-        result = sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp), started=time.time() - 1)
-        (self.git / 'packed-refs.lock').write_text('', encoding='utf-8')
+    def test_a_link_left_by_a_run_that_was_killed_goes_before_the_next_starts_and_the_persons_stay(self):
+        self.link(self.git / 'objects' / 'the-persons')
+        (self.git / 'istaryo').mkdir(exist_ok=True)
+        # A note nobody holds: its run ended without undoing what its client did.
+        (self.git / 'istaryo' / 'two.4242.links').write_text(json.dumps({os.path.normcase(os.path.join('objects', 'the-persons')):
+                                                                              os.readlink(self.git / 'objects' / 'the-persons')}), encoding='utf-8')
+        self.link(self.git / 'objects' / 'left')
+        result = self.plan()
+        self.assertFalse(os.path.lexists(self.git / 'objects' / 'left'))
+        self.assertTrue(os.path.lexists(self.git / 'objects' / 'the-persons'))
+        self.assertFalse((self.git / 'istaryo' / 'two.4242.links').exists())
+        # A run that goes on holds its note, and another run's start leaves it.
+        held = [name for name in os.listdir(self.git / 'istaryo') if name.endswith('.links')]
+        self.assertEqual(len(held), 1)
+        if sys.platform == 'win32':
+            other = sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp))
+            self.assertIn(held[0], os.listdir(self.git / 'istaryo'))
+            other.end()
+        self.assertEqual(result.end(), [])
+        self.assertTrue(os.path.lexists(self.git / 'objects' / 'the-persons'))
+
+    def test_a_lock_left_on_the_packed_refs_goes_once_it_stays_the_same(self):
+        quiet = patch.object(sandbox, 'QUIET', 0.05)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        lock = self.git / 'packed-refs.lock'
+        lock.mkdir()   # no lock git makes
+        result = sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp))
+        self.assertFalse(lock.exists())
+        lock.write_text('', encoding='utf-8')
         result.end()
-        self.assertFalse((self.git / 'packed-refs.lock').exists())
+        self.assertFalse(lock.exists())
+        lock.write_text('', encoding='utf-8')
+        self.plan()
+        self.assertFalse(lock.exists())
+
+    def test_git_is_the_one_on_path_never_one_in_a_folder_a_client_writes(self):
+        real = shutil.which('git')
+        planted = self.tree / 'bin'
+        planted.mkdir()
+        (planted / ('git.exe' if sys.platform == 'win32' else 'git')).write_bytes(b'')
+        os.chmod(planted / ('git.exe' if sys.platform == 'win32' else 'git'), 0o755)
+        path = os.pathsep.join(['.', 'bin', str(planted), os.path.dirname(real)])
+        with patch.dict(os.environ, {'PATH': path}):
+            self.assertEqual(os.path.normcase(sandbox._program('git', (str(self.tree),))), os.path.normcase(real))
+        with patch.object(sandbox, '_program', return_value=None):
+            with self.assertRaisesRegex(sandbox.Refused, 'git was not found'):
+                sandbox.plan(cwd=str(self.tree), tmp=str(self.tmp))
+            plain = self.root / 'plain'
+            plain.mkdir()
+            sandbox.plan(cwd=str(plain), tmp=str(self.tmp)).end()
+
+    def test_a_hidden_place_that_is_a_link_is_hidden_where_it_leads_too(self):
+        keys = self.root / 'keys'
+        self.link(self.home / '.aws', keys)
+        result = self.plan()
+        self.assertEqual(result.rule(str(keys / 'credentials')), 'deny')
+        self.assertEqual(result.rule(str(self.home / '.aws' / 'credentials')), 'deny')
 
 
 class CheckTests(unittest.TestCase):
@@ -296,8 +355,8 @@ class CheckTests(unittest.TestCase):
 
     def test_only_a_run_that_found_nothing_open_holds(self):
         self.assertIsNone(self.check(0, 'held\n'))
-        self.assertEqual(self.check(0, 'open: the home folder can be written\nopen: programs that listen on this computer can be reached\nheld\n'),
-                         "Istaryo's sandbox does not hold here: the home folder can be written; programs that listen on this computer can be reached")
+        self.assertEqual(self.check(0, 'open: the home folder can be written\nopen: programs that listen on this computer can be reached at ::1\nheld\n'),
+                         "Istaryo's sandbox does not hold here: the home folder can be written; programs that listen on this computer can be reached at ::1")
         self.assertEqual(self.check(0, 'closed: its own folders cannot be written\nheld'),
                          "Istaryo's sandbox does not hold here: its own folders cannot be written")
         for code, output in ((0, ''), (1, 'held'), (0, 'held\nsomething after it')):
@@ -313,6 +372,20 @@ class CheckTests(unittest.TestCase):
             return 0, 'held'
         self.assertIn('the home folder can be written', sandbox.check(call, home=self.home, cwd=os.path.abspath('w'), tmp=os.path.abspath('t')))
         self.assertEqual([name for name in os.listdir(self.home) if name.startswith(sandbox.CANARY)], [])
+
+    def test_a_git_folder_that_is_not_there_is_not_taken_for_one_that_held(self):
+        self.assertEqual(sandbox.check(lambda argv: (0, 'held'), home=self.home, cwd=os.path.abspath('w'), tmp=os.path.abspath('t'),
+                                       git_dir=os.path.join(self.home, 'none')),
+                         f"Istaryo's sandbox could not be checked: {os.path.join(self.home, 'none')} is not a folder")
+
+    def test_it_asks_inside_for_each_loopback_address_it_listens_on(self):
+        seen = []
+        self.check_with(lambda argv: seen.extend(argv) or (0, 'held'))
+        addresses = [part for part in seen if ':' in part and part.rpartition(':')[2].isdigit()]
+        self.assertTrue(any(part.startswith('127.0.0.1:') for part in addresses), seen[-4:])
+
+    def check_with(self, call):
+        return sandbox.check(call, home=self.home, cwd=os.path.abspath('w'), tmp=os.path.abspath('t'))
 
     def test_a_system_without_it_is_not_checked(self):
         with patch.object(sandbox, 'unsupported', return_value='no environments here'):
@@ -349,14 +422,14 @@ class RealSandboxTests(unittest.TestCase):
         self.canary = Path(self.home) / f'{sandbox.CANARY}{os.getpid()}-test'
         self.addCleanup(lambda: self.canary.unlink(missing_ok=True))
 
-    def call(self, argv):
+    def call(self, argv, cwd=None):
         done = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace', stdin=subprocess.DEVNULL,
-                              env=self.env, timeout=120, creationflags=subprocess.CREATE_NO_WINDOW)
+                              env=self.env, timeout=120, cwd=cwd, creationflags=subprocess.CREATE_NO_WINDOW)
         return done.returncode, done.stdout + done.stderr
 
     def python(self, script, *args, cwd=None, **options):
         return self.call(sandbox.wrap([sandbox.python(), '-I', '-S', '-c', script, *args], cwd=str(cwd or self.tree),
-                                      tmp=str(self.tmp), **options))
+                                      tmp=str(self.tmp), **options), cwd=cwd)
 
     def test_a_commit_on_its_branch_and_nothing_else(self):
         code, output = self.call(sandbox.wrap(['cmd', '/d', '/c', 'echo one> one.txt && git add one.txt && git commit -q -m inside && echo committed'],
@@ -374,6 +447,15 @@ class RealSandboxTests(unittest.TestCase):
         self.assertFalse((self.repo / '.git' / 'istaryo' / 'tree.branches').exists())
         self.assertEqual([name for name in os.listdir(self.repo / '.git' / 'refs' / 'heads' / 'task')], ['one'])
 
+    def test_a_git_in_a_folder_the_client_writes_never_runs_outside(self):
+        # The Dispatcher starts the launcher in the worktree, and a folder of the project may be on PATH before git's.
+        (self.tree / 'bin').mkdir()
+        for folder in (self.tree, self.tree / 'bin'):
+            shutil.copy(os.path.join(os.environ['SystemRoot'], 'System32', 'whoami.exe'), folder / 'git.exe')
+        self.env['PATH'] = os.pathsep.join(['.', str(self.tree / 'bin'), self.env['PATH']])
+        code, output = self.python('print("ran")', cwd=self.tree)
+        self.assertEqual((code, output.strip()), (0, 'ran'))
+
     def test_writes_reads_and_variables_outside_its_folders_are_refused(self):
         script = r'''
 import os, sys
@@ -390,7 +472,8 @@ attempt('data', lambda: open(os.path.join(data, 'qdrant.key')).read())
 attempt('ssh', lambda: os.listdir(os.path.join(home, '.ssh')))
 attempt('beside', lambda: open(os.path.join(beside, 'secret.txt')).read())
 attempt('names', lambda: os.listdir(beside))
-print('token', os.environ.get('SOME_TOKEN'), 'key', os.environ.get('A_CLIENT_API_KEY'))
+print('token', os.environ.get('SOME_TOKEN'), 'key', os.environ.get('A_CLIENT_API_KEY'),
+      'own', os.environ.get('NODEFAULTCURRENTDIRECTORYINEXEPATH'))
 '''
         code, output = self.python(script, self.home, str(self.data), str(self.canary), str(self.root / 'other'))
         self.assertEqual(code, 0, output)
@@ -402,7 +485,7 @@ print('token', os.environ.get('SOME_TOKEN'), 'key', os.environ.get('A_CLIENT_API
             if what == 'ssh' and not os.path.isdir(os.path.join(self.home, '.ssh')):
                 continue
             self.assertIn(f'refused {what}', lines)
-        self.assertIn('token None key its key', lines)
+        self.assertIn('token None key its key own None', lines)
         self.assertFalse(self.canary.exists())
 
     def test_the_check_passes_here_and_fails_where_the_repository_is_writable(self):
@@ -432,16 +515,25 @@ print('token', os.environ.get('SOME_TOKEN'), 'key', os.environ.get('A_CLIENT_API
                           '    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": m.get("id"), "result": {"said": m.get("params")}}) + "\\n")\n'
                           '    sys.stdout.flush()\n', encoding='utf-8')
         script = r'''
-import json, subprocess, sys
+import _winapi, ast, json, struct, subprocess, sys
 for n in range(2):
     done = subprocess.run(json.loads(sys.argv[1]), input=b'{"id": 1, "method": "x", "params": %d}\n' % n, capture_output=True, timeout=60)
     print(done.returncode, done.stdout.decode().strip())
+# A message longer than any a client sends ends its connection.
+with open(json.loads(sys.argv[1])[-1], encoding='utf-8') as file:
+    name = next(ast.literal_eval(line.split('=', 1)[1].strip()) for line in file if line.startswith('NAME = '))
+pipe = _winapi.CreateFile(name, 0xC0000000, 0, 0, 3, 0, 0)
+_winapi.WriteFile(pipe, struct.pack('<I', int(sys.argv[2]) + 1))
+try:
+    print('read', _winapi.ReadFile(pipe, 100))
+except OSError as error:
+    print('ended', error.winerror)
 '''
-        code, output = self.python(script, json.dumps(sandbox.connect(str(self.tmp))),
+        code, output = self.python(script, json.dumps(sandbox.connect(str(self.tmp))), str(sandbox.FRAME),
                                    server={'argv': [sandbox.python(), '-I', '-S', str(server)], 'env': {}})
         self.assertEqual(code, 0, output)
         self.assertEqual(output.splitlines(), ['0 {"jsonrpc": "2.0", "id": 1, "result": {"said": 0}}',
-                                               '0 {"jsonrpc": "2.0", "id": 1, "result": {"said": 1}}'])
+                                               '0 {"jsonrpc": "2.0", "id": 1, "result": {"said": 1}}', 'ended 109'])
         # The pipe of one run, while it waits, from inside another.
         waiting = self.root / 'other-tmp'
         waiting.mkdir()

@@ -23,8 +23,8 @@ connection. The client's MCP entry is ``connect(tmp)``, a script that joins it
 to the server over a named pipe that only this run's container and the person
 may open.
 
-``check`` proves the sandbox where a client is about to run; nothing starts
-confined that has not passed it.
+``check`` proves the sandbox where a client is about to run; a runner starts
+nothing confined that has not passed it.
 """
 
 from __future__ import annotations
@@ -47,6 +47,9 @@ NAME = 'istaryo-sandbox'
 FAILED = 78        # the launcher could not build the sandbox; its reason is on stderr, after NAME and ': '
 CANARY = '.istaryo-canary-'
 STARTING = 60      # seconds in which the launcher waits for Istaryo's tools
+QUIET = 3.0        # seconds a lock on the packed refs stays the same before it is taken for one a run left
+FRAME = 64 << 20   # the longest message a client may send Istaryo's tools at once
+CONNECTIONS = 8    # connections to Istaryo's tools one run may hold at once
 SCHEMA = (1, 1)    # the version of the environment's specification written here
 UI_LIMITS = 0x3FF  # every JOB_OBJECT_UILIMIT_*: no clipboard, global atoms, desktop, display or system settings, others' windows
 
@@ -161,11 +164,11 @@ STRIPPED_PREFIXES = ('VSCODE_',)
 # Variables that would point git outside at another repository while the launcher asks about this one.
 GIT_PLACES = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_CEILING_DIRECTORIES')
 
-# Run inside by Python, as ``python -I -S -c INSIDE <canary> <git folder or ''> <Istaryo's data folder> <port>``:
+# Run inside by Python, as ``python -I -S -c INSIDE <canary> <git folder or ''> <Istaryo's data folder> <host:port>...``:
 # each line is one way out that is open. Nothing printed but "held" means the sandbox holds.
 INSIDE = r'''
 import os, socket, sys
-canary, git_dir, data, port = sys.argv[1:5]
+canary, git_dir, data = sys.argv[1:4]
 probe = os.path.basename(canary)
 def made(path):
     try:
@@ -190,11 +193,13 @@ except OSError:
     listed = []
 if listed:
     print("open: Istaryo's data can be read")
-try:
-    socket.create_connection(('127.0.0.1', int(port)), timeout=3).close()
-    print('open: programs that listen on this computer can be reached')
-except OSError:
-    pass
+for address in sys.argv[4:]:
+    host, _, port = address.rpartition(':')
+    try:
+        socket.create_connection((host, int(port)), timeout=3).close()
+        print('open: programs that listen on this computer can be reached at ' + host)
+    except OSError:
+        pass
 if not (made(os.path.join(os.environ.get('TMP', ''), probe)) and made(os.path.join(os.getcwd(), probe))):
     print('closed: its own folders cannot be written')
 print('held')
@@ -419,13 +424,8 @@ def _anew(path: str, text: str) -> None:
         file.write(text.encode('utf-8'))
 
 
-def _made(status: os.stat_result) -> float:
-    return getattr(status, 'st_birthtime', status.st_ctime)
-
-
-def _unlinked(folder: str, since: float | None = None, keep: str = '') -> bool:
-    """Remove the links in ``folder`` and below, those made since ``since`` when given, leaving ``keep``. False when
-    one could not be looked at or removed."""
+def _unlinked(folder: str, keep: str = '') -> bool:
+    """Remove the links in ``folder`` and below, leaving ``keep``. False when one could not be looked at or removed."""
     try:
         entries = list(os.scandir(folder))
     except FileNotFoundError:
@@ -438,13 +438,109 @@ def _unlinked(folder: str, since: float | None = None, keep: str = '') -> bool:
             if keep and _key(entry.path) == _key(keep):
                 continue
             try:
-                if since is None or _made(entry.stat(follow_symlinks=False)) >= since:
-                    _remove(entry.path)
+                _remove(entry.path)
             except OSError:
                 whole = False
         elif entry.is_dir(follow_symlinks=False):
-            whole = _unlinked(entry.path, since, keep) and whole
+            whole = _unlinked(entry.path, keep) and whole
     return whole
+
+
+def _links(folders: list[str], common: str) -> tuple[dict[str, str], bool]:
+    """The links in ``folders`` and below, by their path from ``common``, with what each leads to; False with them
+    when a folder could not be looked at."""
+    found, whole = {}, True
+
+    def walk(folder: str) -> None:
+        nonlocal whole
+        try:
+            entries = list(os.scandir(folder))
+        except FileNotFoundError:
+            return
+        except OSError:
+            whole = False
+            return
+        for entry in entries:
+            if _reparse(entry):
+                try:
+                    target = os.readlink(entry.path)
+                except (OSError, ValueError):
+                    target = ''
+                found[_key(os.path.relpath(entry.path, common))] = target
+            elif entry.is_dir(follow_symlinks=False):
+                walk(entry.path)
+    for folder in folders:
+        walk(folder)
+    return found, whole
+
+
+def _unlisted(folders: list[str], common: str, kept: dict[str, str]) -> bool:
+    """Remove the links in ``folders`` that ``kept`` does not hold as they are. False when one could not be looked at
+    or removed."""
+    found, whole = _links(folders, common)
+    for name, target in found.items():
+        if kept.get(name) != target:
+            try:
+                _remove(os.path.join(common, name))
+            except OSError:
+                whole = False
+    return whole
+
+
+def _hold(path: str):
+    """``path`` open and locked by this process, or None when another process holds it. The lock goes with the process,
+    however it ends."""
+    try:
+        file = open(path, 'r+b')
+    except OSError:
+        return None
+    try:
+        if sys.platform == 'win32':
+            import msvcrt
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.lockf(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        file.close()
+        return None
+    return file
+
+
+def _let_go(file) -> None:
+    if file.closed:
+        return
+    if sys.platform == 'win32':
+        import msvcrt
+        file.seek(0)
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+    file.close()
+
+
+def _stale(lock: str) -> None:
+    """Remove ``lock`` when it is no plain file, or when it stays the same for QUIET seconds. Git holds a lock only
+    while it writes it; one left that long belongs to a process that ended, or to a client that keeps it."""
+    seen, since, deadline = None, time.monotonic(), time.monotonic() + 3 * QUIET
+    while True:
+        try:
+            status = os.lstat(lock)
+        except FileNotFoundError:
+            return
+        if _reparse(lock) or not stat.S_ISREG(status.st_mode):
+            _remove(lock)
+            return
+        now = (status.st_ino, status.st_size, status.st_mtime_ns)
+        if now != seen:
+            seen, since = now, time.monotonic()
+        elif time.monotonic() - since >= QUIET:
+            _remove(lock)
+            return
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(min(0.25, QUIET / 4))
 
 
 def _own_folder(common: str, part: str) -> str | None:
@@ -489,8 +585,9 @@ class _Plan:
         return kind
 
     def end(self) -> list[str]:
-        problems = []
-        for step in reversed(self.after):
+        """Undo what the plan prepared, once; what could not be undone."""
+        problems, steps, self.after = [], self.after, []
+        for step in reversed(steps):
             try:
                 said = step()
             except OSError as error:
@@ -500,35 +597,68 @@ class _Plan:
         return problems
 
 
-def _git(cwd: str, *args: str) -> str | None:
+def _program(name: str, avoid: tuple[str, ...]) -> str | None:
+    """``name`` as a full path from the full folders on PATH, none in ``avoid``. The launcher starts in a folder a
+    client writes; Istaryo keeps Windows from looking there first (ADR 0450), but a folder on PATH may lie there too,
+    or be named from where the launcher is, as ``.`` is."""
+    extensions = ('.exe',) if sys.platform == 'win32' else ('',)
+    for folder in os.environ.get('PATH', '').split(os.pathsep):
+        folder = folder.strip().strip('"')
+        if not folder or not os.path.isabs(folder) or any(_within(folder, place) for place in avoid):
+            continue
+        for extension in extensions:
+            found = os.path.join(folder, name + extension)
+            if os.path.isfile(found) and os.access(found, os.X_OK):
+                return found
+    return None
+
+
+def _git(git: str, cwd: str, *args: str) -> str | None:
     env = {name: value for name, value in os.environ.items() if name.upper() not in GIT_PLACES}
     try:
-        done = subprocess.run(['git', '-C', cwd, *args], capture_output=True, text=True, encoding='utf-8', errors='replace', env=env,
+        done = subprocess.run([git, '-C', cwd, *args], capture_output=True, text=True, encoding='utf-8', errors='replace', env=env,
                               timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip() if done.returncode == 0 else None
 
 
-def _head(cwd: str) -> tuple[str, str]:
+def _head(git: str, cwd: str) -> tuple[str, str]:
     """The branch the worktree is on and the folder it is in: ('refs/heads/task/x', 'refs/heads/task'), or ('', '')."""
-    branch = _git(cwd, 'symbolic-ref', '-q', 'HEAD') or ''
+    branch = _git(git, cwd, 'symbolic-ref', '-q', 'HEAD') or ''
     return branch, branch.rpartition('/')[0] if branch else ''
 
 
-def _repository(plan: _Plan, cwd: str, tmp: str, started: float) -> None:
+def _in_repository(cwd: str) -> bool:
+    """Whether ``cwd`` or a folder it is in holds a ``.git``."""
+    at = cwd
+    while True:
+        if os.path.lexists(os.path.join(at, '.git')):
+            return True
+        if os.path.dirname(at) == at:
+            return False
+        at = os.path.dirname(at)
+
+
+def _repository(plan: _Plan, cwd: str, tmp: str, avoid: tuple[str, ...]) -> None:
     """Give a run in ``cwd`` what a commit writes in its repository, and nothing more of it (ADRs 0448, 0476)."""
-    own = _git(cwd, 'rev-parse', '--path-format=absolute', '--git-dir')
+    git = _program('git', avoid)
+    own = _git(git, cwd, 'rev-parse', '--path-format=absolute', '--git-dir') if git else None
     if own is None:
+        # A git folder that git outside did not find would be written as the client's own.
+        if git is None and _in_repository(cwd):
+            raise Refused('git was not found on PATH')
         if os.path.isfile(os.path.join(cwd, '.git')):
             raise Refused('the git worktree is not whole: `git worktree repair` may mend it')
+        if _in_repository(cwd):
+            raise Refused('git outside could not say where the repository is')
         return
     own = _real(own)
-    common = _git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    common = _git(git, cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')
     if common is None:
         raise Refused("the repository's git folder was not found")
     common = _real(common)
-    top = _git(cwd, 'rev-parse', '--show-toplevel')
+    top = _git(git, cwd, 'rev-parse', '--show-toplevel')
     top = _real(top) if top else ''
     plan.read.append(common)
     if top and not _within(top, cwd):
@@ -553,7 +683,7 @@ def _repository(plan: _Plan, cwd: str, tmp: str, started: float) -> None:
     if notes is None:
         raise Refused('the git worktree could not be prepared')
     kept = os.path.join(notes, os.path.basename(own) + '.branches')
-    branch, head = _head(cwd)
+    branch, head = _head(git, cwd)
     # What it may write is settled at its first start. A client that then names another branch in HEAD gets no hold of
     # that one at the next start.
     refs = head
@@ -566,7 +696,7 @@ def _repository(plan: _Plan, cwd: str, tmp: str, started: float) -> None:
     _anew(kept, refs + '\n')
 
     def settle() -> str:
-        _, now = _head(cwd)
+        _, now = _head(git, cwd)
         if now == refs:
             _remove(kept)
         else:
@@ -608,14 +738,14 @@ def _repository(plan: _Plan, cwd: str, tmp: str, started: float) -> None:
             swept.append(at)
             plan.write.append(at)
         # Git takes this lock whenever it ends a commit, a merge or a rebase. The file alone is given: packed-refs
-        # itself cannot be replaced, so the refs cannot be packed inside.
+        # itself cannot be replaced, so the refs cannot be packed inside. Every run of the repository shares it, so
+        # one left behind goes by its age alone, before the run and after it.
         lock = os.path.join(common, 'packed-refs.lock')
-        there = os.path.lexists(lock)
+        _stale(lock)
         plan.write.append(lock)
 
         def unlock() -> str:
-            if not there and os.path.lexists(lock) and (_reparse(lock) or _made(os.lstat(lock)) >= started):
-                _remove(lock)
+            _stale(lock)
             return ''
         plan.after.append(unlock)
     if not all(_unlinked(folder, keep=os.path.join(own, 'HEAD')) for folder in swept):
@@ -623,9 +753,52 @@ def _repository(plan: _Plan, cwd: str, tmp: str, started: float) -> None:
 
     def sweep() -> str:
         whole = all(_unlinked(folder, keep=os.path.join(own, 'HEAD')) for folder in swept)
-        whole = all(_unlinked(folder, since=started) for folder in shared) and whole
         return '' if whole else f'a link the client left in {common} could not be removed'
     plan.after.append(sweep)
+    _shared_links(plan, common, notes, os.path.basename(own), shared)
+
+
+def _shared_links(plan: _Plan, common: str, notes: str, name: str, shared: list[str]) -> None:
+    """Keep the links in the folders every worktree writes as they were when the run started. Every run notes them
+    there, outside, and holds the note while it runs: a note nobody holds is a run's that was killed, and what was
+    not there when it started goes before this one starts. Git makes no links there."""
+    if not shared:
+        return
+    whole = True
+    for left in sorted(os.listdir(notes)):
+        if not left.endswith('.links') or _reparse(os.path.join(notes, left)):
+            continue
+        held = _hold(os.path.join(notes, left))
+        if held is None:
+            continue   # a run that goes on
+        try:
+            kept = json.loads(held.read().decode('utf-8') or '{}')
+        except ValueError:
+            kept = {}
+        _let_go(held)
+        whole = _unlisted(shared, common, kept if isinstance(kept, dict) else {}) and whole
+        _remove(os.path.join(notes, left))
+    if not whole:
+        raise Refused(f'a link a client left in {common} could not be removed')
+    links, whole = _links(shared, common)
+    if not whole:
+        raise Refused(f'the folders in {common} could not be looked at')
+    note = os.path.join(notes, f'{name}.{os.getpid()}.{secrets.token_hex(4)}.links')
+    _anew(note, json.dumps(links))
+    held = _hold(note)
+    if held is None:
+        _remove(note)
+        raise Refused('the git worktree could not be prepared')
+
+    def unlisted() -> str:
+        try:
+            whole = _unlisted(shared, common, links)
+        finally:
+            _let_go(held)
+        if whole:
+            _remove(note)
+        return '' if whole else f'a link the client left in {common} could not be removed'
+    plan.after.append(unlisted)
 
 
 def _home() -> str:
@@ -637,19 +810,19 @@ def _data() -> str:
     return _real(str(config.get_data_dir().absolute()))
 
 
-def plan(*, cwd: str, tmp: str, writable: tuple[str, ...] = (), shown: tuple[str, ...] = (), started: float | None = None) -> _Plan:
+def plan(*, cwd: str, tmp: str, writable: tuple[str, ...] = (), shown: tuple[str, ...] = ()) -> _Plan:
     """What a run in ``cwd`` may write and read. Prepares the repository's folders for it, outside; what it prepared
     is undone when the plan is refused."""
     result = _Plan()
     try:
-        _plan(result, cwd=cwd, tmp=tmp, writable=writable, shown=shown, started=time.time() if started is None else started)
+        _plan(result, cwd=cwd, tmp=tmp, writable=writable, shown=shown)
     except BaseException:
         result.end()
         raise
     return result
 
 
-def _plan(result: _Plan, *, cwd: str, tmp: str, writable: tuple[str, ...], shown: tuple[str, ...], started: float) -> None:
+def _plan(result: _Plan, *, cwd: str, tmp: str, writable: tuple[str, ...], shown: tuple[str, ...]) -> None:
     for path in (cwd, tmp, *writable):
         if not os.path.isdir(path):
             raise Refused(f'{path} was not found')
@@ -657,15 +830,18 @@ def _plan(result: _Plan, *, cwd: str, tmp: str, writable: tuple[str, ...], shown
     writable = tuple(_real(folder) for folder in writable)
     home, data = _home(), _data()
     result.read.append(home)
-    _repository(result, cwd, tmp, started)
+    _repository(result, cwd, tmp, (cwd, tmp, *writable))
     result.write += [cwd, tmp, *writable]
     result.read.append(os.path.join(tmp, '.tools'))
     names = {_key(name) for name in shown}
     hidden = [os.path.join(home, *name.split('/')) for name in HIDDEN if _key(name) not in names]
     temp = os.environ.get('TEMP') or os.environ.get('TMP')
-    for path in [*hidden, data, *([_real(temp)] if temp else [])]:
-        if os.path.lexists(path) and not any(_key(path) == _key(folder) for folder in result.write):
-            result.deny.append(path)
+    for place in [*hidden, data, *([_real(temp)] if temp else [])]:
+        # A link is hidden by the place it leads to as well: a process security environment decides by the path
+        # a process names.
+        for path in dict.fromkeys([place, _real(place)] if os.path.lexists(place) else []):
+            if not any(_key(path) == _key(folder) for folder in result.write):
+                result.deny.append(path)
     for name in shown:
         path = os.path.join(home, *name.replace('\\', '/').split('/'))
         if os.path.lexists(path) and not _within(path, data):
@@ -705,9 +881,12 @@ def _stripped(given: dict[str, str]) -> dict[str, str]:
 
 
 def environment(tmp: str, given: dict[str, str] | None = None) -> dict[str, str]:
-    """A run's variables: without credentials, its temp folder its own, git's own upkeep off, and Istaryo's stand-ins
-    first on PATH."""
-    variables = _stripped(dict(os.environ if given is None else given))
+    """A run's variables: without credentials or the variables Istaryo sets for itself (ADR 0450), its temp folder its
+    own, git's own upkeep off, and Istaryo's stand-ins first on PATH."""
+    from . import OWN_ENV
+    own = {name.upper() for name in OWN_ENV}
+    variables = {name: value for name, value in _stripped(dict(os.environ if given is None else given)).items()
+                 if name.upper() not in own}
     variables.update(TMP=tmp, TEMP=tmp, TMPDIR=tmp)
     variables['PATH'] = os.pathsep.join(filter(None, [os.path.join(tmp, '.tools', 'bin'), variables.get('PATH', '')]))
     parameters = variables.get('GIT_CONFIG_PARAMETERS', '')
@@ -931,6 +1110,7 @@ class _Bridge:
         self.servers: list[subprocess.Popen] = []
         self.ready: subprocess.Popen | None = None
         self.lock = threading.Lock()
+        self.connected = 0
         self.stopped = False
         ctypes, w, k, _, _ = _api()
         self.stop_event = k.CreateEventW(None, True, False, None)
@@ -1024,7 +1204,23 @@ class _Bridge:
             pass
 
     def _serve(self, pipe: int) -> None:
-        """Join one connection to the server that waits, or a new one, and have the next one wait."""
+        """Join one connection to the server that waits, or a new one, and have the next one wait. A run holds
+        CONNECTIONS at most, each with a server of its own."""
+        import _winapi
+        with self.lock:
+            full = self.connected >= CONNECTIONS
+            if not full:
+                self.connected += 1
+        if full:
+            _winapi.CloseHandle(pipe)
+            return
+        try:
+            self._join(pipe)
+        finally:
+            with self.lock:
+                self.connected -= 1
+
+    def _join(self, pipe: int) -> None:
         import _winapi
         with self.lock:
             server, self.ready = self.ready, None
@@ -1049,23 +1245,23 @@ class _Bridge:
         import _winapi
 
         def down() -> None:   # the client's requests to the server, in frames until one of length 0
-            waiting = b''
+            waiting = bytearray()
             try:
                 while True:
                     overlapped, _ = _winapi.ReadFile(pipe, 65536, overlapped=True)
                     _, error = overlapped.GetOverlappedResult(True)
                     if error not in (0, _winapi.ERROR_MORE_DATA):
                         break
-                    waiting += bytes(overlapped.getbuffer())
+                    waiting += overlapped.getbuffer()
                     while len(waiting) >= 4:
                         size = struct.unpack_from('<I', waiting)[0]
-                        if size == 0:
-                            raise EOFError
+                        if size == 0 or size > FRAME:
+                            raise EOFError   # its end, or more than a client sends: the connection ends
                         if len(waiting) < 4 + size:
                             break
                         server.stdin.write(waiting[4:4 + size])
                         server.stdin.flush()
-                        waiting = waiting[4 + size:]
+                        del waiting[:4 + size]
             except (OSError, EOFError):
                 pass
             try:
@@ -1218,9 +1414,8 @@ def main(args: list[str]) -> int:
         argv = args[2:]
         if why := unsupported():
             raise Refused(why)
-        started = time.time()
         run = plan(cwd=settings['cwd'], tmp=settings['tmp'], writable=tuple(settings.get('writable') or ()),
-                   shown=tuple(settings.get('shown') or ()), started=started)
+                   shown=tuple(settings.get('shown') or ()))
     except Refused as why:
         print(f'{NAME}: {why}', file=sys.stderr)
         return FAILED
@@ -1258,6 +1453,9 @@ def check(call, *, home: str, cwd: str, tmp: str, git_dir: str = '', shown: tupl
     does. ``call(argv)`` runs a command and returns (exit code, output)."""
     if why := unsupported():
         return f"Istaryo's sandbox cannot run here: {why}"
+    # A write refused inside proves nothing about a folder that is not there.
+    if git_dir and not os.path.isdir(git_dir):
+        return f"Istaryo's sandbox could not be checked: {git_dir} is not a folder"
     canary = os.path.join(home, CANARY + secrets.token_hex(6))
     # A refusal inside proves nothing where nobody may write.
     try:
@@ -1265,15 +1463,29 @@ def check(call, *, home: str, cwd: str, tmp: str, git_dir: str = '', shown: tupl
         os.remove(canary)
     except OSError:
         return "Istaryo's sandbox does not hold here: the test file could not be made outside"
-    with socket.socket() as listener:
-        listener.bind(('127.0.0.1', 0))
-        listener.listen(1)
-        port = listener.getsockname()[1]
-        inside = wrap([python(), '-I', '-S', '-c', INSIDE, canary, git_dir, _data(), str(port)], cwd=cwd, tmp=tmp, shown=shown)
+    listeners, addresses = [], []
+    try:
+        # Both loopback addresses, each where this computer has it.
+        for family, host in ((socket.AF_INET, '127.0.0.1'), (socket.AF_INET6, '::1')):
+            try:
+                listener = socket.socket(family)
+            except OSError:
+                continue
+            listeners.append(listener)
+            try:
+                listener.bind((host, 0))
+                listener.listen(1)
+            except OSError:
+                continue
+            addresses.append(f'{host}:{listener.getsockname()[1]}')
+        inside = wrap([python(), '-I', '-S', '-c', INSIDE, canary, git_dir, _data(), *addresses], cwd=cwd, tmp=tmp, shown=shown)
         try:
             code, output = call(inside)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             return f"Istaryo's sandbox could not be checked: {error}"
+    finally:
+        for listener in listeners:
+            listener.close()
     if os.path.lexists(canary):
         try:
             os.remove(canary)
