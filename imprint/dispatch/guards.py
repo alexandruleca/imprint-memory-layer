@@ -291,30 +291,13 @@ FETCH_EVERY = 60.0
 # pushed since (T-ef2d4).
 _fetched: dict[tuple[str, ...], float] = {}
 NO_UPSTREAM = 'no upstream'
-_BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
-
-
-_REPOINTED_BASE = re.compile(r'^Repointed the Task base to (\S+) at ([0-9a-f]{40,64})\.$')
-
 def branch_base(task: str, workspace: str | None) -> tuple[str, str, str | None] | None:
     """The explicit base correction, or the first Dispatcher branch origin (ADR 0223)."""
     try:
         history = tasks.history(task, workspace=workspace)
     except LookupError:
         return None
-    for event in reversed(history):
-        if event['kind'] == 'checkpoint' and event.get('actor') == 'system':
-            text = event['data'].get('text')
-            tip = event['data'].get('commit')
-            corrected = _REPOINTED_BASE.fullmatch(text) if isinstance(text, str) else None
-            if corrected and isinstance(tip, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', tip):
-                return corrected.group(1), corrected.group(2), tip
-    for event in history:
-        if event['kind'] == 'checkpoint' and (event['session'] or '').startswith('dispatch:'):
-            made = _BASE_BRANCH.search(event['data'].get('text') or '')
-            if made:
-                return made.group(1), made.group(2), None
-    return None
+    return tasks.work.checkpoint_base(history)
 
 
 def branch_origin(task: str, workspace: str | None) -> tuple[str, str] | None:
@@ -338,16 +321,11 @@ def made_from(task: str, workspace: str | None) -> str | None:
 # integration branch; a Task's or Feature's own branch is never one (ADR 0268).
 MAINLINES = ('dev', 'develop', 'main', 'master', 'trunk')
 TASK_BRANCH = 'task/'
-FEATURE_BRANCH = 'feature/'
+is_feature_branch = tasks.feature_branches.is_feature_branch
 
 
 def is_task_branch(branch: str | None) -> bool:
     return bool(branch) and branch.startswith(TASK_BRANCH)
-
-
-def is_feature_branch(branch: str | None) -> bool:
-    """A Feature's integration branch (Feature branches); never a project base."""
-    return bool(branch) and branch.startswith(FEATURE_BRANCH)
 
 
 def _local_branch(path: str, name: str) -> bool:

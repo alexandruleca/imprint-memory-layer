@@ -356,6 +356,10 @@ def _lasting_hold(state: dict, workspace: str, history: list[dict], *, probe: bo
             continue
         if _changed_since(history, event['recorded_at']):
             return False
+        if marker == FEATURE_LANDS:
+            # The person can opt out or disable branches without editing this Task.
+            return (guards.is_feature_branch(guards.recorded_base(state['id'], workspace))
+                    or tasks.feature_branches.blocks_task_landing(state, workspace))
         if marker == DEFAULT_REFUSED:
             # "(remote/base)" follows the marker in the comment deploy wrote.
             after = text.split(DEFAULT_REFUSED, 1)[-1]

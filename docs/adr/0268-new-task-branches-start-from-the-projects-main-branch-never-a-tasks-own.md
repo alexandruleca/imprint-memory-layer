@@ -9,7 +9,7 @@ description: A Task's first dispatch makes its branch from the project's main br
   - [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) — its "The branch": the first dispatch makes the Task's branch from the project's main branch, not from whatever the folder has checked out
   - [ADR 0253](0253-a-devices-dispatcher-sets-up-the-projects-it-has-work-for.md) — what a device records as the branch work starts from: the project's main branch by the same rule, never a Task's branch
 - Amended by:
-  - [ADR 0451](0451-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md) — when a Feature is in branch mode, its Tasks start from the Feature branch; a `feature/…` branch is never the project's recorded base
+  - [ADR 0451](0451-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md) — when a Feature is in branch mode, its Tasks start from the Feature branch; a managed Feature branch is excluded from project bases
 - Related: [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) (a Task's branch takes in its base; a Blocker counts once its work is in it), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy merges into the base)
 
 ## Context

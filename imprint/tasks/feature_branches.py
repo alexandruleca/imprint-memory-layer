@@ -10,9 +10,11 @@ and agents may record the branch, its base and where landing stands.
 
 from __future__ import annotations
 
+import re
+
 from .actors import SYSTEM, USER, _actor
 from .changes import _change, _is_feature
-from .store import _reading, _uid
+from .store import ID_ALPHABET, ID_LENGTH, _append, _events, _project, _reading, _uid, _writing
 from .validation import _project_name
 from .view import _view, get
 
@@ -24,7 +26,8 @@ PERSON_FIELDS = frozenset({'mode', 'paused'})
 RECORD_FIELDS = frozenset({'branch', 'base', 'landing'})
 BRANCH_FIELDS = PERSON_FIELDS | RECORD_FIELDS
 
-FEATURE_PREFIX = 'feature/'
+# Only the managed feature/<short Task id>-<slug> namespace is reserved.
+_MANAGED = re.compile(rf'feature/[{ID_ALPHABET}]{{{ID_LENGTH}}}-[a-z0-9][a-z0-9-]*')
 
 
 def enabled() -> bool:
@@ -34,7 +37,7 @@ def enabled() -> bool:
 
 
 def is_feature_branch(branch: str | None) -> bool:
-    return bool(branch) and branch.startswith(FEATURE_PREFIX)
+    return isinstance(branch, str) and _MANAGED.fullmatch(branch) is not None
 
 
 def _started(state: dict) -> bool:
@@ -58,9 +61,9 @@ def feature_has_started(feature: str | dict, workspace: str | None = None) -> bo
     return any(_started(child) for child in children)
 
 
-def repo_entry(feature: str | dict, project: str) -> dict:
+def repo_entry(feature: str | dict, project: str, *, workspace: str | None = None) -> dict:
     """The Feature's recorded state for one project, or an empty dict."""
-    state = feature if isinstance(feature, dict) else get(feature)
+    state = feature if isinstance(feature, dict) else get(feature, workspace=workspace)
     project = _project_name(project)
     entry = (state.get('branches') or {}).get(project) or {}
     return {key: entry[key] for key in BRANCH_FIELDS if key in entry}
@@ -70,10 +73,13 @@ def inferred_mode(feature: str | dict, project: str, workspace: str | None = Non
     """The mode Land and later Tasks use: recorded, else grandfathered, else branch when the setting is on."""
     if not enabled():
         return 'per-task'
-    entry = repo_entry(feature, project)
+    state = feature if isinstance(feature, dict) else get(feature, workspace=workspace)
+    entry = repo_entry(state, project)
     if entry.get('mode') in MODES:
         return entry['mode']
-    return 'per-task' if feature_has_started(feature, workspace=workspace) else 'branch'
+    if state.get('branch_default') in MODES:
+        return state['branch_default']
+    return 'per-task' if feature_has_started(state, workspace=workspace) else 'branch'
 
 
 def lands_as_branch(feature: str | dict, project: str, workspace: str | None = None) -> bool:
@@ -104,8 +110,8 @@ def blocks_task_landing(task: dict, workspace: str | None = None) -> bool:
 
 def _clean_branch(value) -> str:
     name = str(value or '').strip()
-    if not name or len(name) > 256 or '\n' in name or '\0' in name:
-        raise ValueError('branch is a non-empty git branch name of at most 256 characters')
+    if not is_feature_branch(name) or len(name) > 256:
+        raise ValueError('Use feature/<short Task id>-<slug> for the Feature branch')
     return name
 
 
@@ -154,6 +160,9 @@ def merge_branches(current: dict | None, update: dict, *, actor: str) -> dict:
         for key, value in fields.items():
             if key not in BRANCH_FIELDS:
                 continue
+            if key == 'mode' and actor == 'system' and value in MODES:
+                entry.setdefault('mode', value)  # a default never replaces an explicit choice
+                continue
             if key in PERSON_FIELDS and actor != 'user':
                 continue  # only the person opts out or pauses, whatever a device sends
             entry[key] = value
@@ -182,18 +191,56 @@ def record(feature: str, project: str, *, branch: str | None = None, base: str |
     return _change(feature, 'edited', {'branches': {project: fields}}, actor or SYSTEM, workspace, check)
 
 
+def _initialize(conn, view, uid: str, project: str) -> None:
+    """Choose once, in the transaction that starts the first Task, before it counts as started."""
+    feature = view.by_uid[uid]
+    children = view.tasks_of.get(uid, [])
+    default = feature.get('branch_default')
+    if default is None:
+        default = 'per-task' if any(_started(child) for child in children) else 'branch'
+    projects = {project, *(child['project'] for child in children)}
+    branches = feature.get('branches') or {}
+    missing = {name: {'mode': default} for name in sorted(projects) if 'mode' not in branches.get(name, {})}
+    if missing or 'branch_default' not in feature:
+        _append(conn, uid, 'edited', {'branch_default': default, 'branches': missing}, _actor(SYSTEM))
+        _project(conn, uid)
+
+
+def starting(conn, task: dict, view=None) -> None:
+    """Called under the Board write lock by both claims and manual moves."""
+    if task.get('feature') and enabled():
+        view = view or _view(conn)
+        if task['feature'] in view.features:
+            _initialize(conn, view, task['feature'], task['project'])
+
+
 def ensure_mode(feature: str, project: str, *, workspace: str | None = None) -> dict:
-    """Record the Feature's mode for a project when unset: per-task if it already started, else branch."""
-    if not enabled():
-        return get(feature, workspace=workspace)
-    project = _project_name(project)
-    state = get(feature, workspace=workspace)
-    if state.get('kind') != 'feature':
-        raise ValueError(f"{state['id']} is not a Feature")
-    if (state.get('branches') or {}).get(project, {}).get('mode') in MODES:
-        return state
-    mode = 'per-task' if feature_has_started(state, workspace=workspace) else 'branch'
-    return set_mode(feature, project, mode, actor=USER, workspace=workspace)
+    """Initialize a Feature from its pre-start state, preserving repository overrides."""
+    if enabled():
+        with _writing(workspace) as conn:
+            uid = _uid(conn, feature)
+            view = _view(conn)
+            if uid not in view.features:
+                raise ValueError(f'{feature} is not a Feature')
+            _initialize(conn, view, uid, _project_name(project))
+    return get(feature, workspace=workspace)
+
+
+def check_checkpoint(conn, state: dict) -> None:
+    """Older peers only see the recorded base. Refuse an unsafe git checkpoint atomically."""
+    if not state.get('feature') or not enabled():
+        return
+    from .work import checkpoint_base
+    feature = _view(conn).by_uid.get(state['feature'])
+    if not feature:
+        return
+    entry = repo_entry(feature, state['project'])
+    if entry.get('mode', feature.get('branch_default')) != 'branch':
+        return
+    origin = checkpoint_base(_events(conn, state['uid']))
+    if not origin or not is_feature_branch(origin[0]) or origin[0] != entry.get('branch'):
+        raise ValueError("This Task needs its Feature branch recorded as its base before a git checkpoint. "
+                         "Start it from the Feature branch or ask the person to opt out.")
 
 
 def set_mode(feature: str, project: str, mode: str, *, actor: dict | None = None,
@@ -208,6 +255,10 @@ def set_mode(feature: str, project: str, mode: str, *, actor: dict | None = None
     def check(conn, uid, state):
         if state.get('kind') != 'feature' and not _is_feature(conn, uid):
             raise ValueError(f"{state['id']} is not a Feature")
+        if mode == 'branch' and repo_entry(state, project).get('mode') != 'branch':
+            children = _view(conn).tasks_of.get(uid, [])
+            if any(_started(child) and child['project'] == project for child in children):
+                raise ValueError('This repository already has started Tasks. Keep landing per Task.')
     return _change(feature, 'edited', {'branches': {project: {'mode': mode}}}, actor, workspace, check)
 
 

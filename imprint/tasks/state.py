@@ -39,6 +39,9 @@ def _edited(state: dict, event: dict) -> dict:
     for field, value in event['data'].items():
         if field == 'dispatch' and (event.get('actor') != 'user' or not isinstance(value, bool)):
             continue  # only the person lets the Dispatcher work a Feature, whatever a device sends (ADR 0258)
+        if field == 'branch_default' and event['actor'] == 'system' and value in ('branch', 'per-task'):
+            state.setdefault('branch_default', value)
+            continue
         if field == 'branches':
             # Per-project Feature branch state; person-only mode/pause (Feature branches ADR).
             state['branches'] = merge_branches(state.get('branches'), value, actor=event.get('actor') or '')

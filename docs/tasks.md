@@ -75,7 +75,11 @@ Board columns contain Tasks, while the terminal Board lists Features beside the 
 Finished Features are folded separately and, like finished Tasks, are archived after 14 days.
 
 When `dispatch.feature_branches` is on, each new Feature can carry a Feature branch per repository on the Board (`branches`: branch name, base, mode, pause and landing state), synced as events ([ADR 0451](adr/0451-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
+This setting is off by default.
 Features that already had a started Task when the setting was turned on keep landing each Task on the project base.
+The first start records the default for all repositories, including ones added later.
+Work in branch mode waits for a matching Feature base before writing git checkpoints so older devices read the correct target.
+Until branch creation is available, leave the setting off or opt out to continue landing per Task.
 The person opts a Feature out, or pauses its landing, with `istaryo tasks branches FEATURE opt-out|pause|resume` (refused inside a Dispatched session).
 
 ## Claims

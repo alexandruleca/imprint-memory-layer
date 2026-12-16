@@ -100,6 +100,8 @@ def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None =
             # The same agent after a restart: it keeps the name it had.
             _name(conn, actor['session'], holder['name'], actor.get('client'), pid, chosen=True)
             actor = {**actor, 'name': holder['name']}
+        from .feature_branches import starting
+        starting(conn, state, view)
         event = _append(conn, uid, 'claimed', data, actor)
         _lease(conn, event['id'], event['recorded_at'], pid or os.getpid(), actor['device'], event['recorded_at'])
         _project(conn, uid)
@@ -163,6 +165,9 @@ def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str |
         if observations and state['project'] == checked['project']:
             data.update(observations)
         event = _append(conn, uid, 'checkpoint', data, actor)
+        if data.get('commit') and state.get('feature'):
+            from .feature_branches import check_checkpoint
+            check_checkpoint(conn, state)
         _lease(conn, state['holder']['claim'], event['recorded_at'], os.getpid(), actor['device'], event['recorded_at'])
         _project(conn, uid)
         view = _view(conn)
@@ -182,6 +187,8 @@ def system_checkpoint(task: str, text: str, *, branch: str, commit: str,
         if check:
             check(conn, uid, _state(conn, uid))
         _append(conn, uid, 'checkpoint', data, _actor(actors.SYSTEM))
+        from .feature_branches import check_checkpoint
+        check_checkpoint(conn, _state(conn, uid))
         _project(conn, uid)
         view = _view(conn)
     return view.public(view.by_uid[uid])

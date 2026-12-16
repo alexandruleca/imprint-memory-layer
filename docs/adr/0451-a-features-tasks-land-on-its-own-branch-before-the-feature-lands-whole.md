@@ -8,7 +8,7 @@ description: When dispatch.feature_branches is on, each new Feature gets a Featu
 - Amends:
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — what Land merges into: a Task of a Feature in branch mode waits for the Feature to land; it is never merged into the project base alone
   - [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) — where a Blocker counts: inside a Feature, once merged into the Feature branch; between Features, once landed on the project base
-  - [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) — where a Task's branch starts: from the Feature branch when the Feature is in branch mode; a `feature/…` branch is never the project's recorded base
+  - [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) — where a Task's branch starts: from the Feature branch when the Feature is in branch mode; a managed Feature branch is excluded from project bases
   - [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) — one pull request per Feature where Imprint cannot push, unless a project setting keeps one per Task
   - [ADR 0295](0295-the-persons-done-means-land-it.md) — Done still means land it: for a Feature in branch mode, Done on a Task means land it onto the Feature branch; Done on the Feature (all its Tasks) means land the Feature onto the project base
 - Related: [ADR 0258](0258-the-person-lets-the-dispatcher-work-a-feature.md) (a person-only Feature switch as Board events), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (only the person switches), [ADR 0242](0242-a-features-status-follows-its-tasks.md) (a Feature's status), [the Board](../tasks.md#features)
@@ -17,7 +17,7 @@ description: When dispatch.feature_branches is on, each new Feature gets a Featu
 
 Today every reviewed Task lands on the project base alone ([ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md), [ADR 0295](0295-the-persons-done-means-land-it.md)).
 A Feature in progress therefore leaves half-built work on `dev`, and a release waits for every in-progress Task.
-Alex settled Feature-branch landing on 2026-12-15 over two grilling rounds ("yes to all" to both): each new Feature gets a branch; its Tasks merge there; the Feature lands whole once reviewed and CI-green; Features already started keep landing per Task; a setting stays off until the landing queue exists.
+The design agreed on 2026-12-15 keeps partially built Features off the integration branch and allows work already in progress to finish as planned.
 The Board needs that state before any land path changes: branch name, base, mode, pause and landing standing, per repository, synced as events like the Dispatcher's per-Feature switch ([ADR 0258](0258-the-person-lets-the-dispatcher-work-a-feature.md)).
 
 ## Decision
@@ -29,7 +29,7 @@ With it off, Land, worktrees and every existing dispatch test behave as before t
 **Board state.** Each Feature carries a `branches` map keyed by project name.
 For each repository the Feature spans, the entry holds:
 - `branch` — `feature/<id>-<slug>` once created;
-- `base` — the project base it came from (`dev`, `main`, …), never a `task/…` or `feature/…` branch;
+- `base` — the project base it came from (`dev`, `main`, …), excluding Task and managed Feature branches;
 - `mode` — `branch` (Feature branch) or `per-task` (each Task lands on the project base as today);
 - `paused` — whether the person has paused the Feature's landing;
 - `landing` — `open`, `review`, `queued`, `landed` or `returned`.
@@ -40,20 +40,45 @@ Only the person sets `mode` and `paused` (opt out, opt back in, pause, resume), 
 Devices and agents may record `branch`, `base` and `landing`.
 Older releases ignore `branches` entirely, as they ignore `platform` ([ADR 0438](0438-tasks-carry-a-platform-that-next-and-the-dispatcher-honour.md)).
 
-**Grandfathering.** When the setting is on and a Feature has no recorded mode for a project, a Feature that already has any started Task (claimed, progressed, in progress, in review or done) keeps `per-task`.
-Only Features that start afterwards get `branch`.
-`ensure_mode` records that choice as a Board event the first time it is needed.
+**Choosing the mode.** The setting stays off until the complete flow passes end-to-end testing.
+With it on, the first claim or manual move into work records a system default on the Feature in the same transaction, before that Task counts as started.
+An existing Feature with work already started keeps `per-task`.
+A fresh Feature defaults to `branch`, including for repositories added after the first claim.
+The default fills missing modes only, so a person's explicit choice wins in either sync order.
+The first open on upgrade projects older stores' preserved branch events again.
 
-**Where Tasks start and land (this record's share).** A `feature/…` branch is never taken as a project's main branch and never recorded as one ([ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md)).
-While a Feature is in `branch` mode, Land refuses to merge any of its Tasks into the project base (`FEATURE_LANDS`): the Feature lands as a whole later.
-Creating the Feature branch, starting Task worktrees from it, merging reviewed Tasks into it, counting Blockers there, the combined review, the landing queue and pull-request shape are later Tasks of Feature T-79pqc; this record only holds the state and the base-landing refusal they read.
+**Starting and landing work.** Only the reserved `feature/<short Task id>-<slug>` form identifies a managed branch.
+A person's branch such as `feature/search` remains a valid project base ([ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md)).
+Land holds individual Tasks in branch mode and checks that hold again after opt-out or a setting change.
+A Task whose recorded base is a managed branch still needs that branch.
 
-**Older paired devices.** A release that does not know `branches` applies none of those fields.
-It still merges a Task into the Task's recorded base ([ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)).
-When a newer device has recorded the Feature branch as that Task's base, the older device merges into the Feature branch and never onto the project base.
-When the recorded base is still the project base, only an updated device refuses with `FEATURE_LANDS`; devices that have not updated yet remain a rollout gap until they do, or until Task worktrees record the Feature branch as base.
+**Older paired devices.** Earlier releases ignore the Feature's fields but read the Task's original or corrected base from synced checkpoints ([ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)).
+They therefore target the recorded Feature branch.
+Changing an already started repository from per-Task landing to branch mode would leave earlier checkpoints pointing at the project base, so the change is refused.
+Until the Dispatcher can prepare a matching Feature base, Work waits and the Board refuses git checkpoints without a matching origin.
+An older device cannot enforce a decision it never received, so keep the switch off during rollout.
 
-**Defaults kept for later Tasks (Alex may veto).** Branch name `feature/<id>-<slug>`; the base comes in by merge, never rebase or force-push; combined-review findings become Ready Tasks in the Feature; ADR numbers are assigned when the Feature lands; the remote Feature branch is deleted after landing.
+**Remaining implementation in T-79pqc.** The following decisions guide the remaining Tasks.
+This first change implements the state, person controls and safeguards above.
+
+- Create a branch per repository from its integration base when the first Task starts.
+  Merge the base in before every run and before landing, preserving published history.
+  Start each Task from the Feature branch and merge it there after its own review, without a separate pull request.
+- A Blocker in the same Feature counts when merged into its Feature branch.
+  Between Features it counts once landed on the integration base.
+  Each repository can finish once its Tasks are Done, in Blocker order.
+- A different client reviews the combined change and full CI runs on the Feature branch.
+  Findings become Ready Tasks in the Feature and count toward `dispatch.review_rounds`.
+  Where the repository requires a pull request, use one per Feature unless the project keeps one per Task.
+  Open a draft early when full CI runs only for pull requests.
+- Queue one Feature at a time for automatic landing, respecting the person's pause.
+  Merge the latest base into its branch and repeat review and CI on conflict resolutions made there by an agent.
+  Two unsuccessful attempts return the choice to the person in Needs you.
+  Trial merges warn other open Features of likely conflicts without blocking the queue.
+- Assign ADR numbers on landing and delete the landed branch.
+  Only releases advance this project's `main`.
+  A Task added later reopens the Feature on a fresh branch from the integration base.
+  Cancelling a Feature keeps the branch until the person deletes it and leaves its merged Tasks marked unlanded.
 
 ## Rejected alternatives
 
