@@ -18,6 +18,7 @@ export const KINDS: Record<ArtifactKind, { label: string; icon: LucideIcon }> = 
   code: { label: "Code", icon: FileCode },
   demo: { label: "Demo", icon: MonitorPlay },
   deck: { label: "Deck", icon: Presentation },
+  canvas: { label: "Canvas", icon: Shapes },
 };
 
 export const kindOf = (kind: string) => KINDS[kind as ArtifactKind] ?? { label: kind, icon: Shapes };

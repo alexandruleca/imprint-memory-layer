@@ -1,0 +1,155 @@
+{
+ "start": "home",
+ "screens": [
+  {
+   "id": "home",
+   "title": "Home",
+   "page": "Booking",
+   "file": "views/home.html",
+   "x": 0,
+   "y": 0,
+   "width": 390,
+   "height": 844,
+   "links": [
+    {
+     "selector": "#book",
+     "to": "time"
+    }
+   ]
+  },
+  {
+   "id": "time",
+   "title": "Pick a time",
+   "page": "Booking",
+   "file": "views/time.html",
+   "x": 490,
+   "y": 0,
+   "width": 390,
+   "height": 844,
+   "links": [
+    {
+     "selector": "#next",
+     "to": "table"
+    }
+   ]
+  },
+  {
+   "id": "table",
+   "title": "Choose a table",
+   "page": "Booking",
+   "file": "views/table.html",
+   "x": 980,
+   "y": 0,
+   "width": 390,
+   "height": 844,
+   "links": [
+    {
+     "selector": "#next",
+     "to": "details"
+    }
+   ]
+  },
+  {
+   "id": "details",
+   "title": "Your details",
+   "page": "Booking",
+   "file": "views/details.html",
+   "x": 1470,
+   "y": 0,
+   "width": 390,
+   "height": 844,
+   "links": [
+    {
+     "selector": "#confirm",
+     "to": "done"
+    }
+   ]
+  },
+  {
+   "id": "done",
+   "title": "Booked",
+   "page": "Booking",
+   "file": "views/done.html",
+   "x": 1960,
+   "y": 0,
+   "width": 390,
+   "height": 844
+  },
+  {
+   "id": "error",
+   "title": "Table just taken",
+   "page": "Booking",
+   "file": "views/error.html",
+   "x": 1470,
+   "y": 1000,
+   "width": 390,
+   "height": 844,
+   "links": [
+    {
+     "selector": "#window",
+     "to": "done"
+    }
+   ]
+  },
+  {
+   "id": "tonight",
+   "title": "Tonight",
+   "page": "Host desk",
+   "file": "views/tonight.html",
+   "x": 0,
+   "y": 0,
+   "width": 1280,
+   "height": 800
+  },
+  {
+   "id": "bookings",
+   "title": "Bookings",
+   "page": "Host desk",
+   "file": "views/bookings.html",
+   "x": 1380,
+   "y": 0,
+   "width": 1280,
+   "height": 800
+  },
+  {
+   "id": "mail",
+   "title": "Confirmation email",
+   "page": "Emails",
+   "file": "views/mail.html",
+   "x": 0,
+   "y": 0,
+   "width": 600,
+   "height": 860
+  }
+ ],
+ "notes": [
+  {
+   "id": "n1",
+   "page": "Booking",
+   "x": 0,
+   "y": 1000,
+   "text": "The whole flow is three steps. Home already shows the next free time, so most people never open the calendar."
+  },
+  {
+   "id": "n2",
+   "page": "Booking",
+   "x": 980,
+   "y": 1000,
+   "text": "Open question: do we show table photos here, or only names?"
+  },
+  {
+   "id": "n3",
+   "page": "Booking",
+   "x": 1960,
+   "y": 1000,
+   "text": "Shown when someone else confirms first. Offers the nearest free table instead of sending people back to the start."
+  },
+  {
+   "id": "n4",
+   "page": "Host desk",
+   "x": 0,
+   "y": 920,
+   "text": "Runs on the tablet by the door."
+  }
+ ]
+}
