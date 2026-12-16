@@ -1107,7 +1107,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             target, published = feature_work.fetch_pair(folder, base, handoff or {}, workspace)
             fetched = ((handoff or {}).get('branch'), published)
         commits = guards.blocker_commits(state, workspace)
-        if commits:
+        scoped = feature_work.missing(state, commits, workspace, refresh=True)
+        if scoped:
+            raise ValueError(f"{state['id']} is waiting for {', '.join(scoped)} to reach the required branch")
+        if commits and scoped is None:
             if target is None:
                 target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
             project_target = None
@@ -1822,13 +1825,18 @@ def _finish_landing(run: dict, label: str, exit_code: int | None) -> str | None:
         holder = current.get('holder') or (current.get('previous_holder') if current.get('stale') else None)
         if current['status'] != 'done' or current.get('blocked') or not holder or holder['session'] not in sessions:
             return 'the Task or landing claim changed during verification'
-        tasks.release(task, actor=SYSTEM, workspace=workspace, expected_session=holder['session'])
+        shared = guards.is_feature_branch(result['base'])
+        if shared:
+            feature_work.review_resolution(current, result, workspace, holder['session'])
+        else:
+            tasks.release(task, actor=SYSTEM, workspace=workspace, expected_session=holder['session'])
     except (ValueError, PermissionError, git.GitError) as error:
         return str(error)
-    tasks.comment(task, f'The Dispatched landing session ({label}) prepared {result["tip"][:12]} for Land.',
+    detail = 'returned the resolution to Review' if shared else 'prepared the reviewed work for Land'
+    tasks.comment(task, f'The Dispatched landing session ({label}) {detail} at {result["tip"][:12]}.',
                   actor=SYSTEM, workspace=workspace, dispatch=_tag(run, 'prepared'))
     store.update(run['id'], ended_at=time.time(), exit_code=exit_code, outcome='prepared',
-                 detail='prepared the reviewed work for Land', refs=json.dumps(result))
+                 detail=detail, refs=json.dumps(result))
     return None
 
 

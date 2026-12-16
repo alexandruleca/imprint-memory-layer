@@ -534,10 +534,15 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         return
     if command == 'list':
         states = tasks.listing(archived=args.archived, workspace=workspace, **_filters(args))
+        from . import landing
+        landing.attach(states, workspace)
         _print(states, as_json, tasks_tool.list_text(states))
         return
     if command == 'show':
         state = {**tasks.get(args.task, workspace=workspace), 'generation': tasks.generation(args.task, workspace=workspace)}
+        if state['status'] == 'done':
+            from . import landing
+            landing.attach([state], workspace)
         _print(state, as_json, tasks_tool.detail(tasks_tool.with_platform_note(state, workspace)))
         return
     if command == 'history':
