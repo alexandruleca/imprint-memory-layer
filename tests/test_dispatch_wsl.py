@@ -117,6 +117,16 @@ class WslCommandTests(DispatchCase):
         self.assertIn('else kill -TERM "-$pgid"', script)
 
 
+class TimeLimitTests(unittest.TestCase):
+    def test_a_command_that_does_not_answer_is_not_quoted(self):
+        """It can be the whole sandbox script, and people read the reason on the Board."""
+        late = subprocess.TimeoutExpired(['sh', '-c', 'a whole script'], 30)
+        with patch('subprocess.run', side_effect=late):
+            for ask in (lambda: wsl.call('Ubuntu', ['sh', '-c', 'a whole script']), lambda: clients._call(['sh', '-c', 'a whole script'])):
+                with self.assertRaisesRegex(RuntimeError, r'^(wsl\.exe|sh) did not answer within \d+ seconds( in Ubuntu)?$'):
+                    ask()
+
+
 class WslMarkedTests(DispatchCase):
     @unittest.skipUnless(sys.platform.startswith('linux'), "runs the distribution's script with this system's sh and /proc")
     def test_stopping_inside_the_distribution_ends_what_carries_the_runs_marker(self):

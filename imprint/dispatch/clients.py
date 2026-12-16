@@ -70,6 +70,8 @@ def _call(argv: list[str], where: str | None = None, cwd: str | None = None) -> 
     try:
         done = subprocess.run(argv, capture_output=True, timeout=TIMEOUT, check=False, stdin=subprocess.DEVNULL,
                               cwd=cwd, **options)
+    except subprocess.TimeoutExpired:  # whose text would hold the whole command
+        raise RuntimeError(f'{argv[0]} did not answer within {TIMEOUT} seconds') from None
     except subprocess.SubprocessError as error:
         raise RuntimeError(str(error)) from None
     return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace')

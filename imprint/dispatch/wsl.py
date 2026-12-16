@@ -46,6 +46,8 @@ def call(distro: str, argv: list[str], timeout: float = TIMEOUT, cwd: str | None
     try:
         done = subprocess.run(['wsl.exe', '-d', distro, *where, '--exec', *argv], capture_output=True, timeout=timeout,
                               check=False, input=given, **_options())
+    except subprocess.TimeoutExpired:  # whose text would hold the whole command
+        raise RuntimeError(f'wsl.exe did not answer within {timeout:g} seconds in {distro}') from None
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError(f'wsl.exe could not run in {distro}: {error}') from None
     return done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace')
