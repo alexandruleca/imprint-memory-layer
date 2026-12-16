@@ -283,7 +283,7 @@ class SignInEndTests(unittest.TestCase):
     def test_opencode_says_when_the_sign_in_for_its_model_ends(self):
         def entry(provider, **value):
             return {'id': provider, 'integrationID': provider, 'value': {'type': 'oauth', 'access': 'a', 'refresh': 'r', **value}}
-        later, person = time.time() + 7200, opencode.Person('/o', '/home/me', 'acme/one', '', (), {'config': '/c', 'cache': '/h'})
+        later, person = int(time.time()) + 7200, opencode.Person('/o', '/home/me', 'acme/one', '', (), {'config': '/c', 'cache': '/h'})
         for given, ends in (([entry('acme', expires=later * 1000), entry('other', expires=(later + 60) * 1000)], later),
                             ([{'id': 'k', 'integrationID': 'acme', 'value': {'type': 'api', 'key': 'k'}}], None),
                             ([entry('other', expires=later * 1000)], None), ([], None)):

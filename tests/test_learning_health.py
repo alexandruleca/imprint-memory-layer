@@ -90,9 +90,7 @@ class LearningHealthTests(unittest.TestCase):
 
     def test_an_opencode_session_that_cannot_be_exported_counts_until_it_is_learned(self):
         exported = str(self.data / 'opencode_sessions' / '0f' / 'ses_1.jsonl')
-        with patch.object(session_learn.queue_lock, 'try_lock', return_value=1), patch.object(session_learn.queue_lock, 'unlock'), \
-                patch.object(session_learn.queue_lock, 'acquire', return_value=1), patch.object(session_learn.queue_lock, 'release'), \
-                patch.object(session_learn, 'SETTLE_SECONDS', 0):
+        with patch.object(session_learn, 'SETTLE_SECONDS', 0):
             def broken():
                 raise OSError('database is locked')
             for _ in range(3):
