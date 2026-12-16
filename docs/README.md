@@ -25,7 +25,7 @@ The assistant: [Echo voice companion](live-voice.md), a floating hologram with p
 ## Istaryo Forge
 
 The Board, Dispatcher, agents, skills and personas.
-[Agents](agents/live.md) (Live, Needs you, Board, Features, History, Mend, Hosted Cursor), [skills and personas](skills.md), [the Board](tasks.md) and the [Dispatcher](dispatcher/roles.md) (roles, projects, clients, worktrees, landing, sessions, refine).
+[Agents](agents/live.md) (Live, Needs you, Board, Features, History, Mend, Hosted sessions), [skills and personas](skills.md), [the Board](tasks.md) and the [Dispatcher](dispatcher/roles.md) (roles, projects, clients, worktrees, landing, sessions, refine).
 
 ## Istaryo Mesh
 

@@ -437,8 +437,8 @@ HELP: dict[str, dict[str, str]] = {
     },
     # ── The Dispatcher ───────────────────────────────────────────────────
     "agents.hosted_max": {
-        "help": "How many Cursor sessions you started from Live (New Cursor session) may run at once on this device. Istaryo runs each one and you talk to it in its panel; they have no sandbox, so commands outside Cursor's allowlist ask you there. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
-        "example": "2: to keep at most two hosted Cursor sessions open at a time.",
+        "help": "How many sessions you started from Live (New session) may run at once on this device, in Cursor, Grok and OpenCode together. Istaryo runs each one and you talk to it in its panel, which says what confines it. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
+        "example": "2: to keep at most two hosted sessions open at a time.",
     },
     "dispatch.concurrency": {
         "help": "How many Dispatched sessions may run at once on this device, across every workspace whose Dispatcher you switched on, counting ones started with istaryo tasks dispatch run. Each one works in its own worktree and uses your client's usage. 1 by default; 0 starts none.",

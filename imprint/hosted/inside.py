@@ -147,7 +147,7 @@ class Grok(Inside):
     (ADR 0463), so a session is over when its sign-in is."""
     shown = grok.SHOWN
     MODE_IDS = {'agent': 'default', 'plan': 'plan', 'ask': 'ask'}   # ACP's names for Istaryo's modes
-    # The conversation, what was allowed for this session, and the model it is on.
+    # The conversation and the model it is on; what was allowed for the session is asked again.
     KEPT = ('.grok/sessions', f'.grok/daemon/run/{grok.PROFILE}/sessions', f'.grok/daemon/run/{grok.PROFILE}/data.sqlite',
             *(f'?.grok/daemon/run/{grok.PROFILE}/data.sqlite-{part}' for part in ('wal', 'shm')))
     BUILD, CHANGE, DROP = 'Start building', 'Change it', 'Drop it'

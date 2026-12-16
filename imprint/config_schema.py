@@ -724,7 +724,7 @@ SETTINGS: list[Setting] = [
     # Sessions the person starts and talks to on the Agents page; the
     # Dispatcher's limits do not count them.
     Setting("agents.hosted_max",            "IMPRINT_AGENTS_HOSTED_MAX",            4,  hosted_max,
-            "Hosted Cursor sessions that may run at once on this device (0 to 16; 0 starts none)"),
+            "Hosted sessions (Cursor, Grok, OpenCode) that may run at once on this device (0 to 16; 0 starts none)"),
 
     # ── Client rules (ADR 0214) ───────────────────────────────
     # Setup gives clients that load skills a short rules block pointing to

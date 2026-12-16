@@ -149,7 +149,7 @@ def _connect() -> sqlite3.Connection:
                          ("tokens_out", "INTEGER"), ("totals_at", "REAL")):
         if column not in columns:
             conn.execute(f"ALTER TABLE agent_sessions ADD COLUMN {column} {kind}")
-    # Hosted Cursor sessions (ADR 0283): the session Imprint hosts, and the MCP
+    # Hosted sessions (ADR 0283): the session Imprint hosts, and the MCP
     # bridge a hosted process started (suppressed on Live so it is not a card).
     for column in ("hosted_id", "hosted_run"):
         if column not in columns:
@@ -494,7 +494,7 @@ def _filters(client: str | None, query: str | None, project: str | None = None, 
     (no call, no agent name, under :data:`BRIEF_SECONDS`)."""
     sql, params = "", []
     if substantial:
-        # Hosted Cursor sessions are never brief empty MCP probes (ADR 0283).
+        # Hosted sessions are never brief empty MCP probes (ADR 0283).
         sql += (" AND (EXISTS (SELECT 1 FROM agent_calls c WHERE c.session_id = s.id)"
                 " OR s.agent_name IS NOT NULL OR s.hosted_id IS NOT NULL OR s.last_seen - s.started_at >= ?)")
         params.append(BRIEF_SECONDS)

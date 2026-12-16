@@ -711,7 +711,7 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
             'messages': [{key: m[key] for key in ('id', 'text', 'sent_at', 'state', 'via', 'delivered_at', 'note', 'task')}
                          for m in sent.get(session['board_session'], [])],
         })
-    # Hosted Cursor sessions: Live cards from Imprint's stream record, not from
+    # Hosted sessions: Live cards from Imprint's stream record, not from
     # transcript matching (ADR 0283). Their MCP bridges were left out above.
     try:
         from . import hosted

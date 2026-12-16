@@ -3,11 +3,12 @@ title: ADR 0281 — A hosted session's requests and questions wait in the prompt
 description: A hosted Cursor session's permission requests and cursor/ask_question questions are records in ADR 0249's prompt store, held by the dashboard server, so Live, the panel, Needs you and the orb's count show them and the first answer from any counts; requests offer Allow once, Always allow labelled with the allowlist entry Cursor then writes, and Reject; questions their options or Skip.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-30
 - Amends:
   - [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md) — where a hosted session's permission requests wait and which answers they offer (no longer the panel alone, Allow once and Reject), and `cursor/ask_question`, which is answered instead of refused
   - [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md) — the prompt store also holds records the dashboard server writes and takes the answers of, without an expiry, and a later answer is told the first won after the record is gone
+- Amended by: [ADR 0464](0464-hosted-grok-and-opencode-run-in-istaryos-sandbox-and-keep-only-the-conversation.md) — its "Always allow": one that ends with the session (Grok, OpenCode) is offered in the client's words, without an allowlist entry
 - Related: [ADR 0277](0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md) (terminal Cursor CLI calls in the same store, Deny only), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Needs you), [ADR 0232](0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md) (the orb's and tray's count), [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (paired devices answering, T-rehzr), Task T-4gtfy, design T-pwc9q (decisions 4, 14 and 17), Feature T-ner81
 
 ## Context
