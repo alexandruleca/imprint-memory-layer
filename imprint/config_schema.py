@@ -75,6 +75,10 @@ def analysis_worker_count(raw: Any) -> int:
     return count
 
 
+def idle_seconds(raw: Any) -> int:
+    return _bounded_integer(raw, 0, 86400)
+
+
 def tagging_concurrency(raw: Any) -> int:
     return _bounded_integer(raw, 1, 8)
 
@@ -451,6 +455,8 @@ SETTINGS: list[Setting] = [
             choices=_gpu_devices, custom=True),
     Setting("model.batch_size", "IMPRINT_BATCH_SIZE",       0,                int,   "Embedding batch size (0 = auto: 8 on a GPU, 1 on the CPU)",
             choices=(Choice(0, "Auto", "8 on a GPU, 1 on the CPU"),), custom=True),
+    Setting("model.idle_seconds", "IMPRINT_MODEL_IDLE_SECONDS", 120,          idle_seconds, "Seconds without embedding after which a process frees the embedding model, 0 to 86400 (0 = never)",
+            choices=(Choice(120, "2 minutes"), Choice(600, "10 minutes"), Choice(0, "Never", "Keep it loaded")), custom=True),
     Setting("model.pooling",    "IMPRINT_POOLING",          "auto",           str,   "Pooling strategy: auto / cls / mean / last",
             choices=(Choice("auto", "Auto", "By model family, else the model's own"), Choice("cls", "CLS token"),
                      Choice("mean", "Mean"), Choice("last", "Last token"))),

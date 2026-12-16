@@ -144,6 +144,7 @@ def share_token() -> str:
 CPU_THREADS = _get("model.threads") or max(1, (os.cpu_count() or 2) // 2)
 GPU_DEVICE = _get("model.gpu_device")
 BATCH_SIZE = _get("model.batch_size")  # 0 = auto
+MODEL_IDLE_SECONDS = _get("model.idle_seconds")  # 0 = keep the embedding model loaded
 
 # ── Workspaces ─────────────────────────────────────────────────
 WORKSPACE_NAME_RE = re.compile(r'^[a-z0-9][a-z0-9-]*$')
