@@ -60,7 +60,7 @@ There is no tool for agents to do so, and Chat and Echo can only add one.
 
 What agents, search and Chat find is the **searchable copy**, the source `note/<id>`.
 It is replaced a few seconds after each save, with [secrets hidden](redaction.md) like every other memory.
-If the searchable copy disappears, Istaryo makes it again after two checks at least an hour apart, even if you restarted Istaryo in between ([ADR 0448](adr/0448-the-keeper-remembers-when-a-notes-searchable-copy-went-missing.md)).
+If the searchable copy disappears, Istaryo makes it again after two checks at least an hour apart, even if you restarted Istaryo in between ([ADR 0458](adr/0458-the-keeper-remembers-when-a-notes-searchable-copy-went-missing.md)).
 
 ## Where a Note is filed
 

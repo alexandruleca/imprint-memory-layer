@@ -1,5 +1,5 @@
 ---
-title: ADR 0448 — The keeper remembers when a Note's searchable copy went missing
+title: ADR 0458 — The keeper remembers when a Note's searchable copy went missing
 description: Each device keeps the time of its first unsuccessful check in the Notes store so an hour of waiting can span several dashboard sessions.
 ---
 

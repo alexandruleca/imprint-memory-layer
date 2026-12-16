@@ -43,7 +43,7 @@ On every page, on the right of the top row; below 1400 pixels wide most of them 
 - In the desktop app, while Istaryo listens for “Hey Echo”, a pill says so, with **1 hour** (pause) and **Off** ([Echo voice](live-voice.md#hey-echo)).
 - **Update to vX.Y.Z** appears when a newer release exists on the update channel: stable releases, or dev builds as well once **Settings → Updates** is set to dev, which the dialog marks as a dev build ([ADR 0108](adr/0108-installations-opt-in-to-dev-builds-in-settings.md)).
   Its dialog explains the steps for this kind of installation, starts the update, shows the updater's log and reloads once the new version runs.
-  If you decline the reload to finish a note, choose **Reload to vX.Y.Z** and then **Reload dashboard** when you are ready ([ADR 0449](adr/0449-a-dashboard-update-attempts-one-automatic-reload.md)).
+  If you decline the reload to finish a note, choose **Reload to vX.Y.Z** and then **Reload dashboard** when you are ready ([ADR 0459](adr/0459-a-dashboard-update-attempts-one-automatic-reload.md)).
   Memories, workspaces and settings are kept, and running jobs finish first.
   An installation that cannot update itself says why ([ADR 0023](adr/0023-update-by-installation-type.md), [ADR 0050](adr/0050-registered-dashboard-server-and-supervised-restart.md)).
 - **Dashboard: Simple** or **Advanced** switches between the two dashboards ([Simple and advanced](#simple-and-advanced)).

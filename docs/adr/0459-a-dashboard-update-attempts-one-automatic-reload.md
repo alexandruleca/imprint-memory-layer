@@ -1,5 +1,5 @@
 ---
-title: ADR 0449 — A dashboard update attempts one automatic reload
+title: ADR 0459 — A dashboard update attempts one automatic reload
 description: Once the server runs the new release, the dashboard stops polling and offers a manual reload if the person decides to stay.
 ---
 
