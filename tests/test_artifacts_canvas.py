@@ -111,6 +111,18 @@ class CanvasTests(ArtifactsTestCase):
                 publish(state, change)
         self.assertEqual(artifacts.get(state['id'])['latest'], state['latest'])
 
+    def test_search_reserves_text_for_later_screens_and_redacts_decoded_markup(self):
+        given = files()
+        given['views/browse.html'] = '<p>' + 'Coat ' * 500 + '</p>'
+        given['views/basket.html'] = '<p>Order summary ' + GITHUB_TOKEN.replace('_', '&#95;') + '</p>'
+        state = self.make(kind='canvas', files=given)
+        with patch.object(search, 'TEXT_CHARS', 300):
+            found = search.text(state)
+        self.assertIn('Coat', found)
+        self.assertIn('Order summary', found)
+        self.assertNotIn(GITHUB_TOKEN, found)
+        self.assertIn('REDACTED', found.upper())
+
     def test_credentials_in_notes_or_screens_refuse_the_whole_publication(self):
         for path in ('board.json', 'views/browse.html'):
             given = files()

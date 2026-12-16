@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Collection
 from pathlib import PurePosixPath
 
 KIND = 'canvas'
@@ -16,7 +17,7 @@ def _unique(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f'{ENTRY} repeats {key!r}. Keep that field once per object.')
+            raise ValueError(f'{ENTRY} repeats {key[:80]!r}. Keep that field once per object.')
         result[key] = value
     return result
 
@@ -26,7 +27,7 @@ def _fields(item, where: str, required: set, optional=()) -> None:
         raise ValueError(f'{where} must be a JSON object.')
     extra = item.keys() - required - set(optional)
     if extra:
-        raise ValueError(f'{where} has an unknown field. Remove {min(extra)!r}.')
+        raise ValueError(f'{where} has an unknown field. Remove {min(extra)[:80]!r}.')
     missing = required - item.keys()
     if missing:
         raise ValueError(f'{where} needs {min(missing)!r}. Add that field.')
@@ -62,10 +63,11 @@ def _placed(item: dict, where: str, seen: set) -> str:
 
 def _target(value, where: str, screens: set) -> None:
     if not isinstance(value, str) or value not in screens:
-        raise ValueError(f'{where} names an unknown screen {value!r}. Use an id from {ENTRY} screens.')
+        named = repr(value[:64]) if isinstance(value, str) else type(value).__name__
+        raise ValueError(f'{where} names an unknown screen {named}. Use an id from {ENTRY} screens.')
 
 
-def parse(data: bytes, paths) -> dict:
+def parse(data: bytes, paths: Collection[str]) -> dict:
     """Check all references against the complete resulting manifest, including carried files."""
     try:
         board = json.loads(data.decode('utf-8'), object_pairs_hook=_unique)

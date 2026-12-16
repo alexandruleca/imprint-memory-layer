@@ -135,7 +135,8 @@ def _indexed_files(version: dict) -> list[dict]:
         return demos.own_files(version)
     ordered = sorted(version['files'], key=lambda item: (item['path'] != version['entry'], item['path']))
     if version['kind'] == canvas.KIND:
-        return [item for item in ordered if item['path'] == canvas.ENTRY or PurePosixPath(item['path']).suffix.lower() in ('.html', '.htm')]
+        return [item for item in ordered if item['path'] == canvas.ENTRY
+                or PurePosixPath(item['path']).suffix.lower() in ('.html', '.htm')]
     return [item for item in ordered if _contributes(item['path'], version['kind'])]
 
 
@@ -150,12 +151,13 @@ def _canvas_text(version: dict, workspace: str) -> str:
         path = screen['file']
         text = readable(path, get_file(workspace, files[path]['sha256']), canvas.KIND)
         parts.append(f"{screen['page']} · {screen['title']}\n{text}")
+    parts = redact_all(parts)
     room = TEXT_CHARS
     # Short entries give unused space back to long ones. Keep board order in the result.
     for i, index in enumerate(sorted(range(len(parts)), key=lambda j: len(parts[j]))):
         parts[index] = parts[index][:room // (len(parts) - i)]
         room -= len(parts[index])
-    return '\n\n'.join(redact_all(parts))
+    return '\n\n'.join(parts)
 
 
 def text(state: dict, workspace: str | None = None) -> str:
