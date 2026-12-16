@@ -49,6 +49,18 @@ class WSLPathTests(unittest.TestCase):
                 self.assertEqual(wsl_bridge.main(bridge + ['--client-session', given, 'probe']), 0)
                 self.assertEqual(os.environ.get('IMPRINT_CLIENT_SESSION'), expected)
 
+    def test_the_launchers_parent_is_the_client_its_hooks_look_for(self):
+        # ADR 0462: Cursor's and Grok's hooks tell the server of this process their conversation.
+        from imprint import client_session
+        bridge = ['--data-dir', 'C:\\data', '--distribution', 'Ubuntu', '--cwd', '/home/test/project', '--home', '/home/test']
+        for given, key in (('812', 'Ubuntu-812'), ('', None), ('12; rm', None)):
+            with self.subTest(given=given), patch.dict(os.environ, {}, clear=False), \
+                    patch.object(wsl_bridge.os, 'chdir'), patch.object(wsl_bridge.sys, 'platform', 'win32'), \
+                    patch.object(wsl_bridge.sys, 'stdout', io.StringIO()):
+                os.environ.pop('IMPRINT_CLIENT_PARENT', None)
+                self.assertEqual(wsl_bridge.main(bridge + ['--client-parent', given, 'probe']), 0)
+                self.assertEqual(client_session.client_key(), key)
+
     def test_the_launchers_process_lets_the_hook_read_cursors_command_line(self):
         # ADR 0277: the distribution's /proc, read from Windows, from the launcher up.
         bridge = ['--data-dir', 'C:\\data', '--distribution', 'Ubuntu', '--cwd', '/home/test/project', '--home', '/home/test']

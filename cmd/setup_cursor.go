@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/hunter/imprint/internal/hooks"
@@ -18,8 +19,9 @@ import (
 // ~/.cursor, which the Cursor app and Cursor CLI both read, on Windows, macOS
 // and Linux; Cursor CLI creates the folder too. The hooks (ADR 0236):
 // sessionStart, preCompact, postToolUse after an Imprint search (the
-// sentinel) and after Read|Grep (the read reminder, ADR 0142), and stop and
-// sessionEnd, which learn the conversation from the transcript Cursor names.
+// sentinel) and after Read|Grep (the read reminder, ADR 0142), stop and
+// sessionEnd, which learn the conversation from the transcript Cursor names,
+// and the notice hooks around tool calls (ADR 0462).
 // Cursor also runs Claude Code's hooks; outside Windows Imprint's commands
 // for both are the same, so Cursor drops Claude Code's copies, and the hook
 // lets one of two answer an event where they differ.
@@ -86,7 +88,7 @@ func SetupCursor(backend func() backendPaths) {
 	hp := hooks.Paths{ProjectDir: bp.ProjectDir, VenvPython: bp.VenvPython, DataDir: bp.DataDir}
 	cursorHooks := cursorHookSet(hp)
 	// The read gate that refused reads (exit 2) is gone; drop its preToolUse entry.
-	if removed, err := jsonutil.RemoveOwnedCursorHooks(hooksPath, "preToolUse"); err != nil {
+	if removed, err := jsonutil.RemoveOwnedCursorHooks(hooksPath, "preToolUse", hooks.ToolNoticesCommand(hp, "PreToolUse")); err != nil {
 		output.Fail("Could not remove the old preToolUse hook: " + err.Error())
 	} else if removed > 0 {
 		output.Success("Removed the old preToolUse read gate")
@@ -145,8 +147,10 @@ type cursorHook struct {
 // the user to save context; stop fires after each interactive turn and
 // sessionEnd when a session ends, print mode included. beforeShellExecution
 // and beforeMCPExecution run before Cursor's own prompt, which waits for them.
+// The notice hooks need a shell, so Windows, where Cursor runs hooks in
+// PowerShell, has none (ADR 0462).
 func cursorHookSet(hp hooks.Paths) []cursorHook {
-	return []cursorHook{
+	set := []cursorHook{
 		{"sessionStart", "", hooks.CursorSessionStartCommand(hp), 0},
 		{"preCompact", "", hooks.CursorPreCompactCommand(hp), 0},
 		{"postToolUse", "MCP:search", hooks.CursorPostSearchCommand(hp), 0},
@@ -159,6 +163,21 @@ func cursorHookSet(hp hooks.Paths) []cursorHook {
 		{"beforeShellExecution", "", hooks.CursorApprovalCommand(hp), hooks.CursorApprovalTimeout},
 		{"beforeMCPExecution", "", hooks.CursorApprovalCommand(hp), hooks.CursorApprovalTimeout},
 	}
+	if runtime.GOOS != "windows" {
+		for _, h := range cursorNoticeHooks {
+			set = append(set, cursorHook{h.event, h.matcher, hooks.ToolNoticesCommand(hp, h.action), h.timeout})
+		}
+	}
+	return set
+}
+
+// cursorNoticeHooks are Cursor's notice hooks, each with the event the script
+// is told, natively and in a WSL profile: after every tool call, and before
+// an MCP tool, where the script leaves other servers' calls alone.
+var cursorNoticeHooks = []wslHook{
+	{"postToolUse", "", "PostToolUse", 5, false},
+	{"postToolUseFailure", "", "PostToolUseFailure", 5, false},
+	{"preToolUse", "^MCP:", "PreToolUse", 5, false},
 }
 
 // retireFormerCursorRule takes file, where setup wrote Cursor's rule before

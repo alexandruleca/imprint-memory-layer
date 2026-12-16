@@ -93,8 +93,15 @@ func TestOwnedCursorHooksKeepOtherMatchersAndRetireTheReadGate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if removed, err := RemoveOwnedCursorHooks(path, "preToolUse"); err != nil || removed != 1 {
+	notices := "IMPRINT_PROMPT_DATA='/data' IMPRINT_NOTICE_EVENT=PreToolUse . '/app/imprint/prompt_notices.sh'"
+	if err := SetOwnedCursorHook(path, "preToolUse", "^MCP:", notices, 5); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := RemoveOwnedCursorHooks(path, "preToolUse", notices); err != nil || removed != 1 {
 		t.Fatalf("removed %d, %v", removed, err)
+	}
+	if removed, err := RemoveOwnedCursorHooks(path, "preToolUse", ""); err != nil || removed != 1 { // a former install's
+		t.Fatalf("then removed %d, %v", removed, err)
 	}
 	data, err := ReadJSON(path)
 	if err != nil {

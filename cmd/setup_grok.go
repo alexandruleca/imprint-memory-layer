@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/hunter/imprint/internal/configfile"
@@ -118,11 +119,27 @@ func grokSessionEnv() map[string]any {
 // Grok ignores async and reports it as an error, so no hook sets it, and it
 // shows nothing a PreCompact hook says, so there is none.
 func grokHooks(hp hooks.Paths) []hookSpec {
-	return []hookSpec{
+	specs := []hookSpec{
 		{"SessionStart", "", hooks.SessionStartCommand(hp), 10, false},
 		{"Stop", "", hooks.StopCommand(hp), 120, false},
 		{"PostToolUse", "mcp__imprint__search", hooks.PostSearchSentinelCommand(hp), 10, false},
 		{"PreToolUse", "Read|Grep|Glob", hooks.PreReadGateCommand(hp), 10, false},
+	}
+	if runtime.GOOS != "windows" { // the notice hooks need a shell
+		specs = append(specs, grokNoticeHooks(func(event string) string { return hooks.ToolNoticesCommand(hp, event) })...)
+	}
+	return specs
+}
+
+// grokNoticeHooks are Grok's notice hooks, natively and in a WSL profile
+// (ADR 0462): after every tool call, and before one of Istaryo's, which tells
+// Istaryo's server the conversation. Grok drops what a prompt hook prints, so
+// there is none.
+func grokNoticeHooks(command func(event string) string) []hookSpec {
+	return []hookSpec{
+		{"PostToolUse", "", command("PostToolUse"), 5, false},
+		{"PostToolUseFailure", "", command("PostToolUseFailure"), 5, false},
+		{"PreToolUse", "mcp__imprint__.*", command("PreToolUse"), 5, false},
 	}
 }
 

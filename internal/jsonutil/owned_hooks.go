@@ -6,10 +6,10 @@ import (
 )
 
 // IsImprintCommand reports whether a hook command is one Imprint wrote, in
-// today's forms (hook_entry.py, the WSL launcher, prompt_notices.sh) or a
-// historical one.
+// today's forms (hook_entry.py, the WSL launcher, prompt_notices.sh and what
+// stands in for it) or a historical one.
 func IsImprintCommand(command string) bool {
-	for _, marker := range []string{"imprint/hook_entry.py", `imprint\hook_entry.py`, "imprint-wsl' hook ", "prompt_notices.sh", "imprint-prompt", "imprint.cli_", "Imprint MCP available", "Imprint MCP gate:", "COMPACTION IMMINENT", "Imprint MCP: compaction"} {
+	for _, marker := range []string{"imprint/hook_entry.py", `imprint\hook_entry.py`, "imprint-wsl' hook ", "prompt_notices.sh", "imprint-prompt", " notice-hook ", "imprint.cli_", "Imprint MCP available", "Imprint MCP gate:", "COMPACTION IMMINENT", "Imprint MCP: compaction"} {
 		if strings.Contains(command, marker) {
 			return true
 		}
@@ -112,8 +112,8 @@ func SetOwnedCursorHook(path, event, matcher, command string, timeout int) error
 }
 
 // RemoveOwnedCursorHooks drops Imprint's entries for one event, keeping other
-// handlers; it reports how many it removed.
-func RemoveOwnedCursorHooks(path, event string) (int, error) {
+// handlers and Imprint's own current command; it reports how many it removed.
+func RemoveOwnedCursorHooks(path, event, current string) (int, error) {
 	data, err := ReadJSON(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -130,7 +130,7 @@ func RemoveOwnedCursorHooks(path, event string) (int, error) {
 	for _, value := range entries {
 		entry, ok := value.(map[string]any)
 		cmd, _ := entry["command"].(string)
-		if !ok || !IsImprintCommand(cmd) {
+		if !ok || !IsImprintCommand(cmd) || cmd == current {
 			keep = append(keep, value)
 		}
 	}

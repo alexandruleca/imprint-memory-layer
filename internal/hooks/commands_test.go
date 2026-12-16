@@ -203,7 +203,8 @@ func TestPromptNoticesCommandPrintsOnce(t *testing.T) {
 	}
 	// The server writes the text as one JSON string; the hook answers as the event it was registered for (ADR 0240).
 	for _, hook := range []struct{ event, command string }{
-		{"UserPromptSubmit", PromptNoticesCommand(bp)}, {"PostToolUse", ToolNoticesCommand(bp)},
+		{"UserPromptSubmit", PromptNoticesCommand(bp)}, {"PostToolUse", ToolNoticesCommand(bp, "PostToolUse")},
+		{"PostToolUseFailure", ToolNoticesCommand(bp, "PostToolUseFailure")},
 	} {
 		if err := os.WriteFile(filepath.Join(notices, "conversation-1.notice"), []byte(`"New comment"`), 0644); err != nil {
 			t.Fatal(err)
@@ -237,12 +238,14 @@ func TestPromptNoticesCommandPrintsOnce(t *testing.T) {
 
 // Codex's notice hooks run the script in sh from the user's login shell, and
 // print the notice its server named after the session id Codex puts first in
-// the hook's input (ADR 0275). Native Windows uses cmd.exe.
+// the hook's input (ADR 0275). Native Windows uses cmd.exe, where Istaryo's
+// own command stands in for the script (ADR 0462).
 func TestCodexNoticesCommandPrintsOnce(t *testing.T) {
-	bp := Paths{ProjectDir: "/unused", VenvPython: "unused", DataDir: "/unused"}
+	bp := Paths{ProjectDir: "/unused", VenvPython: "unused", DataDir: `C:\user's data`, Command: `C:\Istaryo app\bin\imprint.exe`}
 	if runtime.GOOS == "windows" {
-		if got := CodexNoticesCommand(bp, "PostToolUse"); got != "" {
-			t.Fatalf("a Codex notice hook on Windows: %s", got)
+		want := `"C:\Istaryo app\bin\imprint.exe" notice-hook "C:\user's data" PostToolUse`
+		if got := CodexNoticesCommand(bp, "PostToolUse"); got != want {
+			t.Fatalf("Codex's notice hook on Windows: %s", got)
 		}
 		return
 	}

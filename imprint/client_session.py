@@ -1,5 +1,5 @@
 """The client conversation each tool call belongs to, and whether that
-client's hooks tell it what waits (ADRs 0210, 0275, 0459).
+client's hooks tell it what waits (ADRs 0210, 0275, 0462).
 
 Claims, comments and notices belong to a conversation, and a client's hooks
 name the same one. How this server learns it depends on the client:

@@ -288,7 +288,7 @@ class _BoardNotice(Middleware):
     """Settle which conversation a call is for, count it as that session's
     activity for its claims' leases, and tell the session what waits for it:
     through its client's hook, which runs after the call, or before the
-    result when no such hook runs (ADRs 0210, 0212, 0459)."""
+    result when no such hook runs (ADRs 0210, 0212, 0462)."""
 
     async def on_call_tool(self, context, call_next):
         from . import client_session, tasks_tool

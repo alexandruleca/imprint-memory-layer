@@ -124,7 +124,7 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 			// each tool call, are one script beside the launcher (ADRs 0212,
 			// 0240, 0275).
 			prompt := path.Join(path.Dir(hooksFile), "imprint-prompt")
-			if strings.Count(string(encoded), "imprint-prompt'\"") != 1 || strings.Count(string(encoded), "imprint-prompt' PostToolUse") != 1 ||
+			if strings.Count(string(encoded), "imprint-prompt'\"") != 1 || strings.Count(string(encoded), "imprint-prompt' PostToolUse\"") != 1 ||
 				!strings.Contains(string(encoded), "UserPromptSubmit") {
 				t.Fatalf("%s notice hooks: %s", target, encoded)
 			}
@@ -133,6 +133,9 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 				t.Fatalf("prompt script: %s %v", script, err)
 			}
 			// Claude Code's permission prompts reach the Windows dashboard through the launcher (ADR 0249).
+			if want := map[string]int{"claude-code": 1, "codex": 0}[target]; strings.Count(string(encoded), "imprint-prompt' PostToolUseFailure") != want {
+				t.Fatalf("%s after a failed tool call: %s", target, encoded)
+			}
 			if want := map[string]int{"claude-code": 1, "codex": 0}[target]; strings.Count(string(encoded), "imprint-wsl' hook permission-request") != want ||
 				strings.Contains(string(encoded), "PermissionRequest") != (want == 1) {
 				t.Fatalf("%s permission hook: %s", target, encoded)
@@ -188,9 +191,9 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 	if !strings.HasSuffix(command, `--home '/home/test' cli "$@"`+"\n") || !strings.HasPrefix(command, "#!/bin/sh\n"+wslBridgeMarker+" (imprint).\n") {
 		t.Fatalf("imprint command: %s", command)
 	}
-	prompt := wslPromptScript(bp)
+	prompt := wslPromptScript(wslProfile{Distribution: "Lab-1.0"}, bp)
 	for _, part := range []string{"#!/bin/sh\n" + wslBridgeMarker + " (imprint-prompt).\n", "exec sh \"$(wslpath -u ",
-		shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")), `"$(wslpath -u 'C:\with spaces\data')"`} {
+		shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")), `"$(wslpath -u 'C:\with spaces\data')"`, ` 'Lab-1.0'` + "\n"} {
 		if !strings.Contains(prompt, part) {
 			t.Fatalf("prompt script misses %s: %s", part, prompt)
 		}
@@ -744,7 +747,7 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	if kept, _ := filepath.Glob(former + ".imprint-*.bak"); len(kept) != 1 || readFile(t, kept[0]) != "an earlier release's rule" {
 		t.Fatalf("a former copy that is not this release's text was not kept: %v", kept)
 	}
-	if !slices.Equal(executable, []string{launcher, launcher}) {
+	if prompt := path.Join(path.Dir(launcher), wslPromptName); !slices.Equal(executable, []string{launcher, prompt, launcher, prompt}) {
 		t.Fatalf("made executable: %v", executable)
 	}
 	// Cursor's hooks, in its own format, through the launcher (ADR 0236).
@@ -763,6 +766,13 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 		"beforeShellExecution": {{"command": command("cursor-approval"), "timeout": hooks.CursorApprovalTimeout}},
 		"beforeMCPExecution":   {{"command": command("cursor-approval"), "timeout": hooks.CursorApprovalTimeout}},
 	}
+	// The notice hooks run the script beside the launcher (ADR 0462).
+	notices := func(event string) string {
+		return shellQuote(path.Join(path.Dir(launcher), wslPromptName)) + " " + event
+	}
+	want["postToolUse"] = append(want["postToolUse"], map[string]any{"command": notices("PostToolUse"), "timeout": 5})
+	want["postToolUseFailure"] = []map[string]any{{"command": notices("PostToolUseFailure"), "timeout": 5}}
+	want["preToolUse"] = []map[string]any{{"command": notices("PreToolUse"), "matcher": "^MCP:", "timeout": 5}}
 	gotHooks, _ := json.Marshal(hooksData["hooks"])
 	wantHooks, _ := json.Marshal(want)
 	if string(gotHooks) != string(wantHooks) || hooksData["version"] != float64(1) {
@@ -784,7 +794,7 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	if servers := data["mcpServers"].(map[string]any); servers["imprint"] != nil || servers["other"] == nil || data["keep"] != true {
 		t.Fatalf("removal left %v", data)
 	}
-	for _, gone := range []string{rule, local(launcher)} {
+	for _, gone := range []string{rule, local(launcher), local(path.Join(path.Dir(launcher), wslPromptName))} {
 		if _, err := os.Stat(gone); !os.IsNotExist(err) {
 			t.Fatalf("%s remains", gone)
 		}

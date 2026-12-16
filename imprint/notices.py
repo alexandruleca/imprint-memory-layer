@@ -1,4 +1,4 @@
-"""What an agent session should hear, from every source, each thing once (ADRs 0240, 0459).
+"""What an agent session should hear, from every source, each thing once (ADRs 0240, 0462).
 
 Providers say what is pending for a session: the Board's comments, claims
 it lost and its Stalling claims, and other sessions' messages to it. Settle

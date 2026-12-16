@@ -11,6 +11,7 @@ type Paths struct {
 	ProjectDir string
 	VenvPython string
 	DataDir    string
+	Command    string // Istaryo's own binary; only Codex's hooks on Windows run it
 }
 
 func quote(value string) string {
@@ -83,31 +84,40 @@ const CursorApprovalTimeout = 15
 func CursorPostReadCommand(bp Paths) string { return powershellCommand(bp, "cursor-post-read") }
 
 // PromptNoticesCommand prints, on each prompt, what the conversation's
-// Imprint server prepared for it (ADR 0212): a shell script sourced in the
+// Istaryo server prepared for it (ADR 0212): a shell script sourced in the
 // hook's own shell (sh, or Git Bash on Windows) rather than Python, so a
 // prompt starts no other process when nothing waits. Forward slashes keep
 // Git Bash from searching PATH for a Windows path.
-func PromptNoticesCommand(bp Paths) string {
-	return "IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " . " +
-		quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
+func PromptNoticesCommand(bp Paths) string { return sourcedNotices(bp, "") }
+
+// ToolNoticesCommand is the same script for the events around a tool call:
+// PostToolUse and PostToolUseFailure print the notice, so a working agent
+// hears the person's comment mid-turn (ADR 0240), and PreToolUse tells
+// Cursor's or Grok's Istaryo server which conversation calls it (ADR 0462).
+// The three clients get one text for an event, since Cursor and Grok also run
+// Claude Code's hooks and run a command they know from both once.
+func ToolNoticesCommand(bp Paths, event string) string {
+	return sourcedNotices(bp, "IMPRINT_NOTICE_EVENT="+event+" ")
 }
 
-// ToolNoticesCommand prints the same notice after each tool call (ADR
-// 0240), so a working agent hears the person's comment mid-turn: the
-// prompt hook's script, answering as a PostToolUse hook.
-func ToolNoticesCommand(bp Paths) string {
-	return "IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " IMPRINT_NOTICE_EVENT=PostToolUse . " +
+func sourcedNotices(bp Paths, event string) string {
+	return "IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " " + event + ". " +
 		quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
 }
 
 // CodexNoticesCommand prints the same notice to a Codex session, for event
 // (PostToolUse or UserPromptSubmit), as the WSL bridge does (ADR 0275).
 // Codex runs a hook in the user's login shell ($SHELL -lc), which need not
-// be a POSIX shell, so the script runs in sh rather than being sourced.
-// Empty on native Windows, where Codex runs hooks in cmd.exe.
+// be a POSIX shell, so the script runs in sh rather than being sourced. On
+// native Windows Codex runs hooks in cmd.exe, which has no sh: there
+// Istaryo's own command does what the script does (ADR 0462).
 func CodexNoticesCommand(bp Paths, event string) string {
 	if runtime.GOOS == "windows" {
-		return ""
+		return quote(bp.Command) + " " + NoticeHookCommand + " " + quote(bp.DataDir) + " " + event
 	}
 	return "sh " + quote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + " " + quote(bp.DataDir) + " " + event
 }
+
+// NoticeHookCommand is the istaryo subcommand that stands in for
+// prompt_notices.sh where a client has no shell to run it in.
+const NoticeHookCommand = "notice-hook"

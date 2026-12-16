@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hunter/imprint/internal/hooks"
+	"github.com/hunter/imprint/internal/jsonutil"
 )
 
 // Claude Code gets the prompt hook where a shell runs it: everywhere but a
@@ -52,9 +53,9 @@ func TestSetupHooksOwnsThePromptHookAcrossRelocationAndWithdrawal(t *testing.T) 
 	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/old place", VenvPython: "/old place/python", DataDir: "/data"}, true)
 	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/new place", VenvPython: "/new place/python", DataDir: "/data"}, true)
 	content := read()
-	// One notice hook on each prompt and one after each tool call (ADRs 0212, 0240).
-	if strings.Count(content, "prompt_notices.sh") != 2 || strings.Count(content, "/new place/imprint/prompt_notices.sh") != 2 ||
-		strings.Count(content, "IMPRINT_NOTICE_EVENT=PostToolUse") != 1 || !strings.Contains(content, "my-own-hook") {
+	// One notice hook on each prompt, one after each tool call and one after each that failed (ADRs 0212, 0240, 0462).
+	if strings.Count(content, "prompt_notices.sh") != 3 || strings.Count(content, "/new place/imprint/prompt_notices.sh") != 3 ||
+		strings.Count(content, "IMPRINT_NOTICE_EVENT=PostToolUse ") != 1 || strings.Count(content, "IMPRINT_NOTICE_EVENT=PostToolUseFailure ") != 1 || !strings.Contains(content, "my-own-hook") {
 		t.Fatalf("relocated notice hooks: %s", content)
 	}
 	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/new place", VenvPython: "/new place/python", DataDir: "/data"}, false)
@@ -64,10 +65,10 @@ func TestSetupHooksOwnsThePromptHookAcrossRelocationAndWithdrawal(t *testing.T) 
 	}
 }
 
-// Codex gets the notice hooks, after each tool call and on each prompt, where
-// a shell runs them: everywhere but Windows (ADR 0275).
-func TestCodexHooksIncludeNoticesOutsideWindows(t *testing.T) {
-	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data"}
+// Codex gets the notice hooks, after each tool call and on each prompt, on
+// every platform: Windows through Istaryo's own command (ADRs 0275, 0462).
+func TestCodexHooksIncludeNotices(t *testing.T) {
+	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data", Command: "/opt/imprint/bin/imprint"}
 	found := map[string]hookSpec{}
 	for _, spec := range codexHooks(hp) {
 		found[spec.event] = spec
@@ -76,11 +77,8 @@ func TestCodexHooksIncludeNoticesOutsideWindows(t *testing.T) {
 		t.Fatalf("lifecycle hooks: %+v", found)
 	}
 	tool, prompt := found["PostToolUse"], found["UserPromptSubmit"]
-	if runtime.GOOS == "windows" {
-		if tool.command != "" || prompt.command != "" {
-			t.Fatalf("notice hooks on Windows: %+v", found)
-		}
-		return
+	if !jsonutil.IsImprintCommand(tool.command) || !jsonutil.IsImprintCommand(prompt.command) {
+		t.Fatalf("setup would not know its own notice hooks again: %+v", found)
 	}
 	if tool.command != hooks.CodexNoticesCommand(hp, "PostToolUse") || tool.matcher != "" || tool.async || tool.timeout != 5 ||
 		prompt.command != hooks.CodexNoticesCommand(hp, "UserPromptSubmit") || prompt.async || prompt.timeout != 5 {
@@ -104,15 +102,12 @@ func TestWriteCodexHooksOwnsTheNoticeHooksAcrossRelocation(t *testing.T) {
 	if !strings.Contains(content, "my-own-hook") || strings.Contains(content, "/old place") || strings.Contains(content, "/gone/") {
 		t.Fatalf("hooks: %s", content)
 	}
-	notices := strings.Count(content, "prompt_notices.sh")
+	marker, after := "prompt_notices.sh", "'"
 	if runtime.GOOS == "windows" {
-		if notices != 0 {
-			t.Fatalf("notice hooks left on Windows: %s", content)
-		}
-		return
+		marker, after = " notice-hook ", `\"` // the script an earlier release left gives way to the command
 	}
-	if notices != 2 || strings.Count(content, "\"PostToolUse\":") != 1 || !strings.Contains(content, "' PostToolUse") ||
-		!strings.Contains(content, "' UserPromptSubmit") {
+	if strings.Count(content, marker) != 2 || strings.Count(content, "\"PostToolUse\":") != 1 || !strings.Contains(content, after+" PostToolUse") ||
+		!strings.Contains(content, after+" UserPromptSubmit") {
 		t.Fatalf("notice hooks: %s", content)
 	}
 }

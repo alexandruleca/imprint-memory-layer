@@ -75,7 +75,7 @@ func openWSLFiles(p wslProfile, user, target string, local func(string) string) 
 	f := &wslFiles{profile: p, user: user, local: local, targets: map[string]wslTarget{}}
 	asked := []string{path.Dir(wslCommand(p, CommandName))}
 	if dir, err := wslClientDir(p, target); err == nil && dir != "" {
-		layout := wslLayoutOf(p, target, dir)
+		layout := wslLayoutOf(p, target, dir, "")
 		written := layout.files(dir)
 		asked = append(asked, written...)
 		if layout.formerRules != "" {
