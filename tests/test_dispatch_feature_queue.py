@@ -11,6 +11,77 @@ from test_dispatch_run import _git
 
 
 class FeatureQueueTests(CombinedCase):
+    def interrupted(self, *, pushed, verdict_synced):
+        before = self.remote('dev')
+        first = self.task
+        second = tasks.create('Second', project='shop', status='ready', feature=self.feature,
+                              acceptance=['Adds second.txt'])['id']
+        self.merged()
+        self.task = second
+        with patch.dict(os.environ, {'FAKE_WRITE': '{"second.txt":"second"}'}):
+            head = self.merged()
+        self.task = min(first, second)  # Combined review claims the first eligible child in ID order.
+        config.register_workspace('paired')
+        if verdict_synced:
+            self.assertEqual(self.review()['outcome'], 'passed')
+        tasks.sync_import(tasks.sync_export(list(tasks.sync_manifest())), workspace='paired')
+        if not verdict_synced:
+            self.assertEqual(self.review()['outcome'], 'passed')
+
+        # Stop just before the push or just after Git accepted it, before
+        # the publishing device could record anything on the Board.
+        stop = (feature_queue, '_record') if pushed else (git, 'push_ref')
+        with patch.object(*stop, side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.dispatcher.land()
+        published = self.remote('dev')
+        self.assertEqual(published != before, pushed)
+        self.assertEqual(self.entry()['landing'], 'queued')
+
+        status.set_roles('default', set())
+        status.set_roles('paired', {'land'})
+        peer = dict(folders.resolve('shop'), path=str(self.other), git_dir=str(self.other / '.git'))
+        with patch.object(folders, 'resolve', return_value=peer):
+            self.dispatcher.land()
+            self.assertIsNone(self.dispatcher.land())
+        merge = self.remote('dev')
+        if pushed:
+            self.assertEqual(merge, published)
+        self.assertEqual((self.remote('dev^1'), self.remote('dev^2')), (before, head))
+        self.assertEqual(self.remote('dev^{tree}'), self.remote(head + '^{tree}'))
+        for uid in (self.feature, first, second):
+            self.assertEqual(tasks.get(uid, workspace='paired')['landing_commit']['commit'], merge)
+        if not verdict_synced:
+            entry = tasks.get(self.feature, workspace='paired')['branches']['shop']
+            self.assertEqual(entry['verification']['review'], 'pending')
+            self.assertEqual(self.remote(self.branch), head)
+
+    def test_a_peer_can_finish_if_the_publisher_stops_before_the_push(self):
+        self.interrupted(pushed=False, verdict_synced=True)
+
+    def test_a_peer_recovers_a_push_before_the_landing_event(self):
+        self.interrupted(pushed=True, verdict_synced=True)
+
+    def test_a_peer_can_miss_both_the_review_and_the_landing_event(self):
+        self.interrupted(pushed=True, verdict_synced=False)
+
+    def test_a_pending_review_does_not_recognize_an_unrelated_merge_of_the_same_tree(self):
+        head = self.merged()
+        _git(self.other, 'fetch', '-q', 'origin', self.branch)
+        _git(self.other, 'merge', '--no-ff', '-qm', 'Unrelated merge', head)
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        feature_review.refresh('default')
+        self.assertNotEqual(self.entry()['landing'], 'landed')
+        self.assertNotIn('landing_commit', tasks.get(self.feature))
+
+    def test_a_matching_message_and_parents_do_not_authorize_a_different_tree(self):
+        head = self.merged()
+        _git(self.other, 'fetch', '-q', 'origin', self.branch)
+        _git(self.other, 'merge', '--no-ff', '-s', 'ours', '-qm', f'Merge {self.branch} ({self.feature})', head)
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        feature_review.refresh('default')
+        self.assertNotEqual(self.entry()['landing'], 'landed')
+        self.assertNotIn('landing_commit', tasks.get(self.feature))
+
     def queued(self):
         head = self.merged()
         self.assertEqual(self.review()['outcome'], 'passed')

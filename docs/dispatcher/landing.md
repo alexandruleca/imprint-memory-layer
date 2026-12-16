@@ -112,6 +112,9 @@ The merge contains the exact files that passed review and CI.
 If another device lands first, the next Feature must take in that change and pass the checks again.
 The Board records the merge commit on the Feature and its completed Tasks in this repository.
 Land removes the shared branch and managed Task branches from the remote when they still point to the published revisions.
+If the publishing device stops just after pushing, another device can recover the landing from the merge's parents and tree.
+When the review result has yet to sync, recovery also requires Land's exact merge message for that Feature and branch.
+The recovering device records what landed, leaves the review pending and keeps the remote branches.
 See [ADR 0467](../adr/0467-features-land-one-at-a-time-on-the-tested-tree.md).
 
 ### Conflicts between Features
