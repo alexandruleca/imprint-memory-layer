@@ -19,9 +19,10 @@ export is brought up to date when something changed.
 - A Dispatched run names its conversation and keeps it in the run's own temp
   folder (ADRs 0447, 0463).
 
-An unchanged conversation costs one ``stat``. Reading a changed one is done
-behind the request when it takes longer than :data:`WAIT`, and then not again
-for ten times as long: a database inside a WSL distribution is copied first.
+An unchanged conversation costs one ``stat``, of all at the same time, since
+each takes some milliseconds inside a WSL distribution. Reading a changed one
+is done behind the request when it takes longer than :data:`WAIT`, and then not
+again for ten times as long: a database in a distribution is copied first.
 """
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ QUIET = 15 * 60.0         # an OpenCode conversation unused for this long is ove
 MATCH = 300.0             # a hook's record or a lease is this near its session's start (agents_live.MATCH)
 _LOOK = 30.0              # how often the databases of an OpenCode folder are listed
 _KEEP = 1800.0            # what nobody asked about for this long is dropped (live_transcripts.TAIL_TTL)
-_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='live-stores')
+_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix='live-stores')
 _lock = threading.RLock()
 
 
@@ -67,18 +68,21 @@ class _Source:
         raise NotImplementedError
 
     def refresh(self) -> Future | None:
-        """The read under way, one started when something changed, or None."""
+        """The look under way, or a new one, which reads what changed; None
+        while the last read is too recent."""
         with _lock:
             self.asked = time.monotonic()
             if self._future and not self._future.done():
                 return self._future
-            state = self.state()
-            if state is None or state == self._seen or time.monotonic() < self._again:
+            if time.monotonic() < self._again:
                 return None
-            self._future = _pool.submit(self._run, state)
+            self._future = _pool.submit(self._look)
             return self._future
 
-    def _run(self, state: tuple) -> None:
+    def _look(self) -> None:
+        state = self.state()
+        if state is None or state == self._seen:
+            return
         began, said = time.monotonic(), ''
         try:
             done = self.take()
@@ -246,13 +250,19 @@ def _workers(home: Path) -> dict[int, list[tuple[float, str]]]:
     return found
 
 
-def _grok_folder(session: dict, conversation: str | None, home: Path, until: float) -> str | None:
-    """The folder of the conversation a Grok session has open."""
-    if conversation:
-        folder = grok_sessions.folder_of(home, conversation)
-        return str(folder) if folder else None
+def _named(session: dict, conversation: str, home: Path) -> str | None:
+    """The folder of a conversation a Grok session is known to have open."""
+    source, name = _shown.get(session['id'], (None, ''))
+    if isinstance(source, _Grok) and name == conversation:
+        return str(source.session.folder)
+    folder = grok_sessions.folder_of(home, conversation)
+    return str(folder) if folder else None
+
+
+def _leased(session: dict, workers: dict[int, list[tuple[float, str]]], until: float) -> str | None:
+    """The folder of the conversation a Grok session's worker opened last."""
     above = {int(pid) for pid in (session.get('client_pids') or '').split(',') if pid}
-    opened = [lease for worker, leases in _workers(home).items() if worker in above for lease in leases
+    opened = [lease for worker, leases in workers.items() if worker in above for lease in leases
               if session['started_at'] - MATCH <= lease[0] <= until]
     return max(opened)[1] if opened else None
 
@@ -321,6 +331,7 @@ def find(sessions: list[dict], now: float, *, hooks: Iterable[dict] = (), runs: 
         groks: dict[str, _Grok] = {}
         servers: list[tuple[dict, str | None, list[_OpenCode]]] = []
         unmatched = []
+        workers: dict[Path, dict[int, list[tuple[float, str]]]] = {}  # each Grok home's leases, looked at once
         for session in sessions:
             client, conversation = _client(session.get('client')), named[session['id']]
             run = by_run.get(conversation) if conversation else None
@@ -334,15 +345,20 @@ def find(sessions: list[dict], now: float, *, hooks: Iterable[dict] = (), runs: 
             if client == 'opencode':
                 servers.append((session, conversation, _sources(place, [(_linux(session.get('directory')), session['started_at'])])))
                 continue
-            folder = _grok_folder(session, conversation, place, _until(session))
+            if conversation:
+                folder = _named(session, conversation, place)
+            else:
+                if place not in workers:
+                    workers[place] = _workers(place)
+                folder = _leased(session, workers[place], _until(session))
             if folder:
                 groks[session['id']] = _groks.get(folder) or _groks.setdefault(folder, _Grok(Path(folder)))
             else:
                 unmatched.append((session, place))
         for session_id, conversation in _hooked([s for s, _ in unmatched], list(hooks), _until).items():
             place = next(place for session, place in unmatched if session['id'] == session_id)
-            if folder := grok_sessions.folder_of(place, conversation):
-                groks[session_id] = _groks.get(str(folder)) or _groks.setdefault(str(folder), _Grok(folder))
+            if folder := _named({'id': session_id}, conversation, place):
+                groks[session_id] = _groks.get(folder) or _groks.setdefault(folder, _Grok(Path(folder)))
         sources: list[_Source] = [*groks.values(), *{id(s): s for _, _, found in servers for s in found}.values()]
         waiting = [future for source in sources if (future := source.refresh())]
     reading = bool(waiting and wait(waiting, timeout=WAIT if patience is None else patience).not_done)
