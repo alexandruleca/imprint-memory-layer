@@ -12,6 +12,7 @@ description: The Dispatcher starts a client only through a one-shot mode with an
   - [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) — its Codex command line: `writable_roots` no longer names the repository's git folder
   - [ADR 0367](0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md) — when the clients are checked: the strip asks for a check when it opens only on a page that holds the secret, through `POST /api/tasks/dispatch/refresh`
   - [ADR 0448](0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md) — its rejected alternative of Istaryo's own sandbox: there is one on Linux and in WSL, and a client without a full sandbox can be eligible inside it
+  - [ADR 0449](0449-istaryo-starts-grok-and-opencode-only-where-its-sandbox-holds.md) — its list of clients that are never started: OpenCode leaves it once its runner is in, and starts only inside Istaryo's own sandbox
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher), [ADR 0053](0053-connect-clients-without-touching-the-runtime.md) (the client table), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (sessions and claim tokens)
 
 ## Context
