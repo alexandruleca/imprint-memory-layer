@@ -1,5 +1,5 @@
 ---
-title: ADR 0483 — Board work is a device choice
+title: ADR 0485 — Board work is a device choice
 description: A local Forge switch pauses this device across workspaces while Board data continues to sync.
 ---
 
