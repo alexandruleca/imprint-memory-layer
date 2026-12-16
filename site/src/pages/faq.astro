@@ -45,7 +45,7 @@ const faqs: { q: string; a: string; link?: { href: string; text: string } }[] = 
   },
   {
     q: 'Can several Tasks land together as one Feature?',
-    a: 'Yes. Turn on `dispatch.feature_branches` for new Features. It is off by default. Each Task starts from a shared branch in its repository and merges back into it after review. Sibling Tasks can use those changes right away. Land checks the complete Feature against the latest project base and queues it after combined review and CI. If another Feature lands first, the checks run again on the updated branch. You can pause landing or opt out before work starts.',
+    a: 'Yes. New Features use `dispatch.feature_branches` by default. Features already in progress keep their workflow. Each Task starts from a shared branch in its repository and merges back into it after review. Sibling Tasks can use those changes right away. Land checks the complete Feature against the latest project base and queues it after combined review and CI. If another Feature lands first, the checks run again on the updated branch. You can pause landing or opt out before work starts.',
   },
   {
     q: 'Can a Task be meant for one operating system?',

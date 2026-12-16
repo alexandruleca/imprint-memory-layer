@@ -33,7 +33,7 @@ _MANAGED = re.compile(rf'feature/[{ID_ALPHABET}]{{{ID_LENGTH}}}-[a-z0-9][a-z0-9-
 
 
 def enabled() -> bool:
-    """Whether Feature branches are on for this device (off by default)."""
+    """Whether Feature branches are on for this device (on by default)."""
     from ..config_schema import resolve
     return bool(resolve(SETTING)[0])
 

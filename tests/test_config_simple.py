@@ -69,6 +69,8 @@ class CatalogStateTests(unittest.TestCase):
         self.assertIs(self._item("tidy-labels")["on"], False)
 
     def test_the_feature_switch_is_the_same_in_both_modes(self):
+        self.assertIs(self._item("agents-feature-branches")["on"], True)
+        self.assertEqual(config_simple.apply("agents-feature-branches", on=False), ["dispatch.feature_branches"])
         self.assertEqual(config_simple.apply("agents-feature-branches", on=True), ["dispatch.feature_branches"])
         self.assertEqual(config_schema.resolve("dispatch.feature_branches"), (True, "config"))
         config_schema.set_value("dispatch.feature_branches", "false")

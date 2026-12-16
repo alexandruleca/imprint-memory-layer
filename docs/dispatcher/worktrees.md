@@ -43,7 +43,7 @@ Before a work or review session, Istaryo checks two things and puts them right i
 
 ## Feature branches
 
-The experimental `dispatch.feature_branches` setting is off by default ([ADR 0453](../adr/0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md)).
+The `dispatch.feature_branches` setting is on by default ([ADR 0498](../adr/0498-new-features-land-together-by-default.md)).
 When enabled for a new Feature, the first confirmed Work run in each repository creates or reuses `feature/<id>-<slug>` from the project base's freshly fetched upstream tip.
 The name uses the Feature's short id and original title, so two devices agree even during a rename.
 The Board remembers the branch and its project base.
