@@ -3,12 +3,13 @@ title: ADR 0454 — Try Eek Whisper for Romanian and English
 description: Echo questions and audio transcription can use the same local Whisper model with independent switches and a way back to their previous engines.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-16
 - Scope: Optional CPU trial for Echo microphone questions, recordings and audio files.
 - Amends:
   - [ADR 0043](0043-live-voice-and-echo-companion.md) — a microphone question can use a separate recognizer
   - [ADR 0096](0096-cpu-whisper-runtime-for-audio-imports.md) — a gated model in a pinned subfolder is an explicit choice
+- Amended by: [ADR 0462](0462-dictation-writes-at-the-cursor.md) — continuous dictation and explicit installation in the dashboard
 - Related: [ADR 0178](0178-whisper-large-v3-is-the-default-transcription-model.md) (Large v3 stays the default), [ADR 0137](0137-echo-wakes-on-hey-echo-from-a-hidden-desktop-listener.md) (the wake listener), [ADR 0400](0400-echo-can-speak-with-an-optional-cpu-model.md) (speech output)
 
 ## Context

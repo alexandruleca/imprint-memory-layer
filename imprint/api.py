@@ -170,7 +170,7 @@ async def require_dashboard_secret(request: Request, call_next):
 
 from .browser_api import router as browser_router
 app.include_router(browser_router)
-from .voice_api import router as voice_router
+from .voice_api import router as voice_router, sessions as voice_sessions
 app.include_router(voice_router)
 from .schedule_api import router as schedule_router
 app.include_router(schedule_router)
@@ -817,9 +817,17 @@ async def api_start_recording(request: Request):
         body = await request.json()
         if not isinstance(body, dict):
             raise ValueError('A recording object is required')
-        return await asyncio.to_thread(recordings.start, body.get('title', ''), body.get('project') or recordings.DEFAULT_PROJECT,
-                                       bool(body.get('others', True)), body.get('consent') is True,
-                                       workspace=body.get('workspace'))
+        if voice_sessions.dictating:
+            return JSONResponse({'error': 'Stop dictation before starting a recording'}, status_code=409)
+        voice_sessions.recording_starts += 1
+        try:
+            meta = await asyncio.to_thread(recordings.start, body.get('title', ''), body.get('project') or recordings.DEFAULT_PROJECT,
+                                           bool(body.get('others', True)), body.get('consent') is True,
+                                           workspace=body.get('workspace'))
+            voice_sessions.recording_pieces[meta['id']] = time.monotonic()
+            return meta
+        finally:
+            voice_sessions.recording_starts -= 1
     except ValueError as error:
         return JSONResponse({'error': str(error)}, status_code=400)
 
@@ -830,7 +838,9 @@ async def api_recording_audio(recording_id: str, request: Request):
     from . import recordings
     data = await request.body()
     try:
-        return await asyncio.to_thread(recordings.append, recording_id, data)
+        result = await asyncio.to_thread(recordings.append, recording_id, data)
+        voice_sessions.recording_pieces[recording_id] = time.monotonic()
+        return result
     except KeyError:
         return JSONResponse({'error': 'recording not found'}, status_code=404)
     except ValueError as error:
@@ -847,6 +857,7 @@ async def api_stop_recording(recording_id: str, request: Request):
     try:
         duration = body.get('duration') if isinstance(body, dict) else None
         meta = await asyncio.to_thread(recordings.stop, recording_id, duration if isinstance(duration, (int, float)) else None)
+        voice_sessions.recording_pieces.pop(recording_id, None)
         if not meta['audio_bytes']:
             return {**meta, 'job': None}
         return {**meta, 'job': _transcribe_recording(recording_id, meta.get('workspace'))}
