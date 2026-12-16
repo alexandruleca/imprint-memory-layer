@@ -75,7 +75,7 @@ def unsupported(where: str | None = None) -> str | None:
     if where or sys.platform.startswith('linux'):
         return None
     if sys.platform == 'darwin':
-        return "Istaryo's sandbox for it has not been tried on macOS yet"
+        return "Istaryo's Seatbelt profile on macOS still needs verification with Grok and OpenCode"
     return 'it can only be confined inside WSL: for projects there the Dispatcher starts it inside its sandbox'
 
 

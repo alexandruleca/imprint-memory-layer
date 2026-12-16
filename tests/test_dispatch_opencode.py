@@ -235,7 +235,7 @@ class SignInTests(unittest.TestCase):
                 self.lay_out(agents=agents)
 
 
-@unittest.skipUnless(sys.platform.startswith('linux'), 'OpenCode is started on Linux only, and macOS has no timeout program')
+@unittest.skipUnless(sys.platform.startswith('linux') or sys.platform == 'darwin', 'needs POSIX process groups')
 class LimitTests(unittest.TestCase):
     def test_a_command_that_takes_too_long_ends_with_all_it_started(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -243,10 +243,19 @@ class LimitTests(unittest.TestCase):
                 opencode._run(None, ['sh', '-c', 'sleep 300 & echo $! >"$1/pid"; wait', 'sh', temp], limit=1)
             pid = int((Path(temp) / 'pid').read_text())
             end = time.monotonic() + 5
-            while Path(f'/proc/{pid}').exists() and time.monotonic() < end:
+            while time.monotonic() < end:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return
                 time.sleep(0.05)
-            with self.assertRaises(ProcessLookupError):
-                os.kill(pid, 0)
+            self.fail('the timed-out command left its child running')
+
+    def test_native_client_checks_can_work_without_gnu_timeout(self):
+        with patch.dict(os.environ, {'PATH': ''}), patch.object(sys, 'platform', 'darwin'):
+            self.assertEqual(opencode._run(None, ['/bin/sh', '-c', 'read -r line; echo "$line"'], 'hi\n'), 'hi\n')
+            with self.assertRaisesRegex(opencode.Unready, 'did not answer within 1 seconds'):
+                opencode._run(None, ['/bin/sh', '-c', '/bin/sleep 300 & wait'], limit=1)
 
 
 class LogTests(unittest.TestCase):

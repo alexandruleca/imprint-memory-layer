@@ -3,8 +3,11 @@ commands that run where the client does, and the try before any session."""
 
 from __future__ import annotations
 
+import os
 import posixpath
+import secrets
 import subprocess
+import sys
 from pathlib import Path
 
 from .. import sandbox
@@ -26,17 +29,39 @@ class Unready(RuntimeError):
     """Why a client cannot work here, as people read it."""
 
 
+def _mac_command(argv: list[str], given: bytes, limit: int) -> subprocess.CompletedProcess:
+    """macOS has no GNU timeout. Give each check its own group and marker."""
+    from . import dispatched
+
+    marker = secrets.token_hex(16)
+    variable = 'IMPRINT_CLIENT_CHECK'
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          env={**os.environ, variable: marker}, start_new_session=True) as proc:
+        try:
+            out, err = proc.communicate(input=given, timeout=limit)
+        except subprocess.TimeoutExpired:
+            dispatched.kill(proc.pid, proc, grace=5, run_id=marker, variable=variable)
+            # Its first process can exit while a child still holds the pipes.
+            dispatched.end_leftovers({'pid': proc.pid}, grace=5)
+            return subprocess.CompletedProcess(argv, 124, b'', b'')
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
 def run(where: str | None, argv: list[str], given: str = '', limit: int = TIMEOUT) -> str:
     """The standard output of ``argv`` where the client runs; Unready when it
     fails. ``given`` goes to its standard input, and may hold a sign-in.
-    ``timeout`` ends all that ``argv`` started, also inside a distribution."""
-    argv = ['timeout', '-k', '5', str(limit), *argv]
+    A timeout also ends child processes, including inside a distribution."""
+    if where or sys.platform != 'darwin':
+        argv = ['timeout', '-k', '5', str(limit), *argv]
     if where:
         from . import wsl
         code, out, err = wsl.call(where, argv, timeout=limit + 30, given=given.encode())
     else:
         try:
-            done = subprocess.run(argv, input=given.encode(), capture_output=True, timeout=limit + 30, check=False)
+            if sys.platform == 'darwin':
+                done = _mac_command(argv, given.encode(), limit)
+            else:
+                done = subprocess.run(argv, input=given.encode(), capture_output=True, timeout=limit + 30, check=False)
         except (OSError, subprocess.SubprocessError) as error:
             raise Unready(f'it did not run: {type(error).__name__}') from None
         code, out, err = done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace')
