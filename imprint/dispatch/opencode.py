@@ -24,6 +24,7 @@ import os
 import posixpath
 import re
 import shlex
+import sys
 import time
 from dataclasses import dataclass, field
 
@@ -168,9 +169,13 @@ def confine(person: Person, words: list[str], *, cwd: str, tmp: str, server: str
     if person.provider != FREE:
         # Otherwise a title or a subtask could send the project's text to a provider the person never chose.
         variables['OPENCODE_DISABLE_FREE_MODELS'] = '1'
+    if sys.platform == 'darwin':
+        # Use the same private folders as auth import. Seatbelt cannot bind
+        # them over the person's XDG paths as bubblewrap does.
+        variables.update({variable: _own(tmp, kind) for kind, (variable, _) in FOLDERS.items()})
     return sandbox.wrap(['env', *(f'{name}={value}' for name, value in variables.items()), 'sh', '-c', START, 'sh',
                          _own(tmp, 'settings.json'), person.binary, *words, *([] if words[0] == 'acp' else ['--standalone'])],
-                        cwd=cwd, tmp=tmp, shown=SHOWN, server=server,
+                        cwd=cwd, tmp=tmp, shown=SHOWN, server=server, client='opencode', binary=person.binary,
                         over=tuple((posixpath.join(_own(tmp, kind), 'opencode'), path) for kind, path in person.folders.items()))
 
 

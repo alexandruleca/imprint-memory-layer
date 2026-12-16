@@ -1,7 +1,6 @@
-"""Cross-platform write probe for the Seatbelt candidate (T-g6hp6).
+"""Exercise the production confinement wrapper in a disposable repository.
 
-Only synthetic files and a disposable Unix listener. Never launch a client
-through this profile. Both clients remain gated by sandbox.unsupported.
+Only synthetic files and a disposable Unix listener. No live client or Docker service.
 """
 
 import json
@@ -55,18 +54,6 @@ print(json.dumps(failed))
 """
 
 
-def seatbelt(root: Path, tree: Path, tmp: Path, git: Path, own: Path) -> list[str]:
-    """Only paths in this test's newly created repository are suitable here."""
-    paths = {'WORK': tree, 'TEMP': tmp, 'OWN': own, 'OBJECTS': git / 'objects', 'TASK': git / 'refs/heads/task',
-             'LOG': git / 'logs/refs/heads/task', 'PACK': git / 'packed-refs.lock', 'LINK': tree / '.git',
-             'BACK': own / 'gitdir', 'COMMON': own / 'commondir', 'CONFIG': own / 'config.worktree',
-             'DATA': root / 'data', 'KEYS': root / '.ssh', 'DOCKER': root / '.docker'}
-    args = ['/usr/bin/sandbox-exec']
-    for name, path in paths.items():
-        args.extend(('-D', f'{name}={path}'))
-    return [*args, '-f', str(Path(__file__).with_name('seatbelt-probe.sb').resolve())]
-
-
 @unittest.skipUnless(sys.platform == 'darwin' or _runs(), 'requires Seatbelt or bubblewrap')
 class SandboxParityTests(unittest.TestCase):
     def test_a_task_commit_is_allowed_but_unrelated_writes_and_docker_are_refused(self):
@@ -116,11 +103,8 @@ class SandboxParityTests(unittest.TestCase):
             self.assertTrue(os.access(path if path.exists() else path.parent, os.W_OK), path)
 
         def inside(args):
-            if sys.platform == 'darwin':
-                command = [*seatbelt(root, tree, tmp, git, own), *args]
-            else:
-                with patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(data)}):
-                    command = sandbox.wrap(args, cwd=str(tree), tmp=str(tmp))
+            with patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(data)}):
+                command = sandbox.wrap(args, cwd=str(tree), tmp=str(tmp))
             result = subprocess.run(command, cwd=tree, env=env, text=True, capture_output=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stdout.strip()

@@ -549,11 +549,11 @@ HELP: dict[str, dict[str, str]] = {
         "example": "/opt/cursor/cursor-agent: when Cursor CLI is installed outside PATH and its installer's folder.",
     },
     "dispatch.opencode.command": {
-        "help": "The OpenCode binary for Dispatched sessions, when opencode is neither on the PATH of the system the project lives on nor in a folder its installers use, such as ~/.opencode/bin. OpenCode runs only inside Istaryo's own sandbox, on Linux and in WSL with bubblewrap, with the model your opencode.json sets. Empty by default.",
+        "help": "The OpenCode binary for Dispatched sessions, when opencode is neither on the PATH of the system the project lives on nor in a folder its installers use, such as ~/.opencode/bin. OpenCode runs inside Istaryo's sandbox using bubblewrap on Linux and in WSL or Seatbelt on Apple Silicon Macs, with the model your opencode.json sets. Empty by default.",
         "example": "/opt/opencode/bin/opencode: when OpenCode is installed outside PATH and its installers' folders.",
     },
     "dispatch.grok.command": {
-        "help": "The Grok binary for Dispatched sessions, when grok is neither on the PATH of the system the project lives on nor in a folder its installer uses, such as ~/.grok/bin. Grok runs only inside Istaryo's own sandbox, on Linux and in WSL with bubblewrap, with the model and sign-in of your own Grok. Empty by default.",
+        "help": "The Grok binary for Dispatched sessions, when grok is neither on the PATH of the system the project lives on nor in a folder its installer uses, such as ~/.grok/bin. Grok runs inside Istaryo's sandbox using bubblewrap on Linux and in WSL or Seatbelt on Apple Silicon Macs, with the model and sign-in of your own Grok. Empty by default.",
         "example": "/opt/grok/bin/grok: when Grok is installed outside PATH and its installer's folders.",
     },
     "dispatch.default_client": {

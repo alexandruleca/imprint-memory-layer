@@ -6,6 +6,7 @@ description: Both clients connect, learn and show on Live on every system they r
 - Status: Accepted
 - Date: 2026-12-16
 - Amends: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) — its list of clients that are never started: OpenCode leaves it once its runner is in, and is eligible only inside Istaryo's sandbox
+- Amended by: [ADR 0499](0499-seatbelt-confines-dispatched-clients-on-apple-silicon.md) — macOS eligibility for Dispatched Grok and OpenCode sessions
 - Related: [ADR 0448](0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md) (the sandbox), [ADR 0446](0446-grok-is-a-client-of-its-own-and-acts-once-beside-claude-code-and-cursor.md) (Grok as a client), [ADR 0447](0447-an-ended-opencode-session-reaches-the-learner-from-wsl-too.md) (OpenCode inside WSL), [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) (Cursor CLI's runner), [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md) (hosted sessions)
 
 ## Context

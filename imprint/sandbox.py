@@ -5,7 +5,8 @@ folder and what a commit writes in the repository's git folder. Keys,
 sign-ins, Istaryo's own data, the Windows drives and every socket that runs commands for whoever
 reaches it (Docker, the person's systemd, WSL's Windows programs) are out of
 its sight. bubblewrap does it, natively on Linux and inside a WSL
-distribution; ``sandbox.sh`` builds its command line where the client runs.
+distribution. On Apple Silicon, sandbox_macos builds a Seatbelt profile
+for the linked checkout and the run's private client folders.
 
 The client's calls to its model need the network, so the network stays open,
 and what is not hidden can be read: as in the sandboxes of Cursor CLI's and
@@ -22,6 +23,7 @@ confined that has not passed it.
 
 from __future__ import annotations
 
+import json
 import posixpath
 import secrets
 import shlex
@@ -75,12 +77,14 @@ def unsupported(where: str | None = None) -> str | None:
     if where or sys.platform.startswith('linux'):
         return None
     if sys.platform == 'darwin':
-        return "Istaryo's Seatbelt profile on macOS still needs verification with Grok and OpenCode"
+        from . import sandbox_macos
+        return sandbox_macos.unsupported()
     return 'it can only be confined inside WSL: for projects there the Dispatcher starts it inside its sandbox'
 
 
 def wrap(argv: list[str], *, cwd: str, tmp: str, writable: tuple[str, ...] = (), shown: tuple[str, ...] = (),
-         over: tuple[tuple[str, str], ...] = (), server: str = '') -> list[str]:
+         over: tuple[tuple[str, str], ...] = (), server: str = '', client: str = '',
+         binary: str = '', auth: str = '') -> list[str]:
     """``argv`` inside the sandbox, as a command line for the place it runs.
 
     ``shown`` names what stays visible under the home folder although it is
@@ -99,7 +103,14 @@ def wrap(argv: list[str], *, cwd: str, tmp: str, writable: tuple[str, ...] = (),
     for folder in (cwd, tmp, *writable):
         if any(f'{path}/'.startswith(f'{folder.rstrip("/")}/') for path in started if path):
             raise ValueError(f"Istaryo's server would start from {folder}, which the client may write")
-    return ['sh', '-c', script(), NAME, cwd, tmp, '\n'.join(writable), '\n'.join(shown), _own_data(),
+    if sys.platform == 'darwin':
+        from . import sandbox_macos
+        prefix = sandbox_macos.PREFIX
+        data = json.dumps(dict(data=_own_data(), client=client, binary=binary, auth=auth))
+    else:
+        prefix = ['sh', '-c', script(), NAME]
+        data = _own_data()
+    return [*prefix, cwd, tmp, '\n'.join(writable), '\n'.join(shown), data,
             '\n'.join('\t'.join(pair) for pair in over), server, *argv]
 
 
@@ -107,11 +118,14 @@ def _own_data() -> str:
     """Istaryo's data folder, its keys and pairings included, as the client's
     system names it: '' on Windows, whose drives the sandbox hides."""
     from . import config
-    return str(config.get_data_dir().absolute()) if sys.platform.startswith('linux') else ''
+    return str(config.get_data_dir().absolute()) if sys.platform != 'win32' else ''
 
 
 def confined(argv: list[str]) -> bool:
     """Whether a command line starts its client inside the sandbox."""
+    if sys.platform == 'darwin':
+        from . import sandbox_macos
+        return len(argv) > 11 and argv[:4] == sandbox_macos.PREFIX
     return len(argv) > 11 and argv[:2] == ['sh', '-c'] and argv[2] == script() and argv[3] == NAME
 
 
@@ -143,7 +157,11 @@ def check(call, *, home: str, cwd: str, tmp: str, git_dir: str = '', shown: tupl
     temp folder ``tmp``, or None when it does. ``call(argv)`` runs a command
     where the client will run and returns (exit code, output)."""
     canary = posixpath.join(home, CANARY + secrets.token_hex(6))
-    inside = wrap(['sh', '-c', INSIDE, canary, git_dir, _own_data()], cwd=cwd, tmp=tmp, shown=shown)
+    probe = INSIDE
+    if sys.platform == 'darwin':
+        from . import sandbox_macos
+        probe = sandbox_macos.INSIDE
+    inside = wrap(['sh', '-c', probe, canary, git_dir, _own_data()], cwd=cwd, tmp=tmp, shown=shown)
     try:
         code, output = call(['sh', '-c', AROUND, canary, *inside])
     except (OSError, RuntimeError, ValueError) as error:
