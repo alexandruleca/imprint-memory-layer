@@ -262,6 +262,33 @@ func CursorRulesDir() string {
 	return filepath.Join(CursorConfigDir(), "rules")
 }
 
+// CursorRulePath is Istaryo's Cursor rule. It sits in a folder of its own
+// because Cursor reads rules in subfolders and Grok, which also loads
+// ~/.cursor/rules, reads only the top level (ADR 0446).
+func CursorRulePath() string { return filepath.Join(CursorRulesDir(), "imprint", "imprint.mdc") }
+
+// CursorFormerRulePath is where that rule was before ADR 0446.
+func CursorFormerRulePath() string { return filepath.Join(CursorRulesDir(), "imprint.mdc") }
+
+// GrokHome is Grok's directory, on every platform: GROK_HOME, default ~/.grok.
+func GrokHome() string {
+	if dir := os.Getenv("GROK_HOME"); dir != "" {
+		return dir
+	}
+	return filepath.Join(HomeDir(), ".grok")
+}
+
+// GrokConfigPath is Grok's user configuration, which holds its MCP servers.
+func GrokConfigPath() string { return filepath.Join(GrokHome(), "config.toml") }
+
+// GrokRulePath is Istaryo's rules file. Grok loads every *.md directly in
+// its rules folder into each session.
+func GrokRulePath() string { return filepath.Join(GrokHome(), "rules", "imprint.md") }
+
+// GrokHooksPath is Istaryo's hooks file. Grok reads every *.json in its
+// hooks folder.
+func GrokHooksPath() string { return filepath.Join(GrokHome(), "hooks", "imprint.json") }
+
 // CodexConfigPath returns the user-global Codex CLI config (~/.codex/config.toml).
 func CodexConfigPath() string {
 	return filepath.Join(CodexHome(), "config.toml")
@@ -687,8 +714,8 @@ func ClineRulesPath() string {
 // Where each client reads user-level skills (Agent Skills: a folder per skill
 // with a SKILL.md), as each client's documentation lists them on 2026-11-09,
 // the client's preferred folder first. ~/.agents/skills is the shared one:
-// Codex, Cursor, Copilot and OpenCode all read it; Claude Code reads only its
-// own.
+// Codex, Cursor, Copilot, OpenCode and Grok all read it; Claude Code reads
+// only its own.
 
 // AgentsSkillsDir is the shared user-level skills folder, ~/.agents/skills.
 func AgentsSkillsDir() string { return filepath.Join(HomeDir(), ".agents", "skills") }
@@ -726,6 +753,13 @@ func CursorSkillsDirs() []string {
 // CopilotSkillsDirs: Copilot's personal skills, ~/.agents/skills or its home's.
 func CopilotSkillsDirs() []string {
 	return []string{AgentsSkillsDir(), filepath.Join(CopilotHome(), "skills")}
+}
+
+// GrokSkillsDirs: Grok reads ~/.agents/skills and its own skills folder. It
+// also reads Claude Code's and Cursor's, which the person can switch off in
+// Grok's settings, so Istaryo doesn't count on them.
+func GrokSkillsDirs() []string {
+	return []string{AgentsSkillsDir(), filepath.Join(GrokHome(), "skills")}
 }
 
 // OpenCodeSkillsDirs: OpenCode reads its config folder's skills and, for

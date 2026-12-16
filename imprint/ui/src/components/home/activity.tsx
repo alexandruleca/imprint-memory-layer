@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ArrowRight, CircleAlert, CircleCheck, Clock, FileText, MessageSquare, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { DashboardSummary } from "@/lib/api";
-import { ago } from "@/lib/queue";
+import { enqueueCommand, type DashboardSummary } from "@/lib/api";
+import { ago, describeLearning } from "@/lib/queue";
 import type { QueueResponse } from "@/lib/types";
 
 /** The time, again every minute: "5 min ago" labels stay true on an open page. */
@@ -18,7 +20,9 @@ export function useNow(every = 60_000) {
   return now;
 }
 
-type Notice = { id: string; tone: "problem" | "waiting"; title: string; detail?: string; href: string; action: string };
+type Notice = { id: string; tone: "problem" | "waiting"; title: string; detail?: string;
+  /** Where to see to it, or ``learn``, the workspace a button learns the conversations of now. */
+  href?: string; action?: string; learn?: string };
 
 const TAGGING: Partial<Record<string, string>> = {
   running: "Background tagging is working through them.",
@@ -29,12 +33,26 @@ const TAGGING: Partial<Record<string, string>> = {
   off: "LLM tagging is off on this device.",
 };
 
-/** What needs the viewer: a job that failed in the last day, memories
- * waiting for tagging, a summary that could not be refreshed. Each notice
+/** What needs the viewer: a job that failed in the last day, conversations
+ * that keep failing to be learned, memories waiting for tagging, a summary
+ * that could not be refreshed. Each notice
  * carries an icon and words, never colour alone. */
 export function Attention({ summary, queue }: { summary: DashboardSummary | undefined; queue: QueueResponse | null }) {
   const now = useNow();
   const notices: Notice[] = [];
+  const [asking, setAsking] = useState(false);
+  const learning = asking || [queue?.active, ...(queue?.queued ?? [])].some((job) => job?.command === "learn");
+  async function learnNow(workspace: string) {
+    setAsking(true);
+    try {
+      await enqueueCommand("learn", { workspace });
+      toast.success("Learning your conversations", { description: "The notice goes once they are learned." });
+    } catch (error) {
+      toast.error("Could not start learning", { description: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setAsking(false);
+    }
+  }
   const failed = queue?.recent?.find((job) => job.status === "failed" && (job.ended_at ?? 0) > now / 1000 - 86400);
   if (failed) {
     notices.push({
@@ -42,6 +60,9 @@ export function Attention({ summary, queue }: { summary: DashboardSummary | unde
       title: `${failed.label ?? failed.command} failed ${failed.ended_at ? ago(failed.ended_at) : ""}`.trim(),
       detail: failed.error ?? undefined, href: "/queue/", action: "Open queue",
     });
+  }
+  for (const problem of queue?.learning ?? []) {
+    notices.push({ ...describeLearning(problem), tone: "problem", learn: problem.step === "conversation" ? problem.workspace : undefined });
   }
   if (summary && summary.tag_pending > 0) {
     const state = queue?.background?.state;
@@ -74,9 +95,16 @@ export function Attention({ summary, queue }: { summary: DashboardSummary | unde
                     <p className="text-sm font-medium">{notice.title}</p>
                     {notice.detail && <p className="line-clamp-2 text-xs text-muted-foreground" title={notice.detail}>{notice.detail}</p>}
                   </div>
-                  <Link href={notice.href} className="ml-7 inline-flex shrink-0 items-center gap-1 rounded-sm text-xs sm:ml-0 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-                    {notice.action}<ArrowRight className="size-3" aria-hidden />
-                  </Link>
+                  {notice.learn !== undefined && (
+                    <Button size="sm" variant="outline" className="ml-7 sm:ml-0" disabled={learning} onClick={() => void learnNow(notice.learn!)}>
+                      {learning ? "Learning" : "Learn now"}
+                    </Button>
+                  )}
+                  {notice.href && (
+                    <Link href={notice.href} className="ml-7 inline-flex shrink-0 items-center gap-1 rounded-sm text-xs sm:ml-0 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                      {notice.action}<ArrowRight className="size-3" aria-hidden />
+                    </Link>
+                  )}
                 </li>
               );
             })}

@@ -3,6 +3,36 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import Iterable
+
+
+def alive(pids: Iterable[int | None]) -> set[int]:
+    """Those of ``pids`` that are running. Windows is asked once which
+    processes there are, and then only about those: each question takes three
+    calls, and a caller's list can hold a thousand that ended long ago."""
+    wanted = {pid for pid in pids if isinstance(pid, int) and pid > 0}
+    if os.name == 'nt' and len(wanted) > 1:
+        existing = _windows_pids()
+        wanted = wanted if existing is None else wanted & existing
+    return {pid for pid in wanted if is_alive(pid)}
+
+
+def _windows_pids() -> set[int] | None:
+    """Every process id on this computer, or None when Windows does not say."""
+    import ctypes
+    from ctypes import wintypes
+    listed = ctypes.WinDLL('psapi').EnumProcesses
+    listed.argtypes = [ctypes.POINTER(wintypes.DWORD), wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    listed.restype = wintypes.BOOL
+    room = 4096
+    while True:
+        found, used = (wintypes.DWORD * room)(), wintypes.DWORD()
+        if not listed(found, ctypes.sizeof(found), ctypes.byref(used)):
+            return None
+        count = used.value // ctypes.sizeof(wintypes.DWORD)
+        if count < room:  # a full array may have left some out
+            return set(found[:count])
+        room *= 2
 
 
 def is_alive(pid: int | None) -> bool:
@@ -91,7 +121,7 @@ def _ps_start(pid: int, *, stable: bool) -> str | None:
     import subprocess
     env = {**os.environ, **_STABLE_PS} if stable else None
     try:
-        out = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True,
+        out = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True, encoding='utf-8', errors='replace',
                              timeout=5, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -129,7 +159,7 @@ def stopped(pid: int | None) -> bool:
         return text[text.rfind(')') + 2:].startswith('T')
     import subprocess
     try:
-        out = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True, timeout=5)
+        out = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=5)
     except (OSError, subprocess.SubprocessError):
         return False
     return out.returncode == 0 and out.stdout.strip().startswith('T')

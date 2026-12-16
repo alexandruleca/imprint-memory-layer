@@ -8,7 +8,7 @@ import uuid
 
 from .actors import _actor
 from .state import _set_changes
-from .store import _append, _draw_id, _project, _state, _uid, _writing
+from .store import _append, _draw_id, _project, _state, _states, _uid, _writing
 from .validation import ASSIGNEES, CRITERION_CHARS, TAGS, TEXT_CHARS, TITLE_CHARS, _assignees, _criteria, _limit, _platform, _priority, _project_name, _question, _redacted, STATUS_LABELS, status_ref, _tags, _text
 from .view import _view
 
@@ -55,7 +55,7 @@ def _check_feature(conn: sqlite3.Connection, uid: str, feature_uid: str | None, 
     feature = _state(conn, feature_uid)
     if feature['feature']:
         raise ValueError("That Task belongs to a Feature, so it cannot be one: Features do not nest")
-    has_tasks = any(json.loads(row['state'])['feature'] == uid for row in conn.execute('SELECT state FROM tasks'))
+    has_tasks = any(state['feature'] == uid for state in _states(conn))
     if has_tasks or (kind or 'task') == 'feature':
         raise ValueError('This Task is a Feature, so it cannot belong to a Feature: Features do not nest')
     if feature_uid not in _view(conn).features:
@@ -81,7 +81,7 @@ def _following(conn: sqlite3.Connection, uid: str) -> str:
 def _check_blockers(conn: sqlite3.Connection, uid: str, blockers: list[str]) -> None:
     if uid in blockers:
         raise ValueError('A Task cannot block itself')
-    edges = {json.loads(r['state'])['uid']: json.loads(r['state'])['blockers'] for r in conn.execute('SELECT state FROM tasks')}
+    edges = {state['uid']: state['blockers'] for state in _states(conn)}
     seen, stack = set(), list(blockers)
     while stack:  # Does any new blocker wait, directly or not, on this Task?
         current = stack.pop()
@@ -175,7 +175,7 @@ def edit(task: str, *, title=_UNSET, description=_UNSET, project=_UNSET, priorit
     def check(conn, uid, state):
         feature = _is_feature(conn, uid)
         if fields.get('kind') == 'task' and feature and any(
-                json.loads(row['state'])['feature'] == uid for row in conn.execute('SELECT state FROM tasks')):
+                other['feature'] == uid for other in _states(conn)):
             raise ValueError(f"{state['id']} has Tasks of its own, so it stays a Feature: take them out first")
         if fields.get('kind') == 'feature' and not feature:
             if state['feature']:

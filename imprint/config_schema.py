@@ -27,9 +27,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from . import page_reading
 from . import tool_formats
 from . import model_profiles
 from .model_profiles import EMBEDDING_DIM, EMBEDDING_REPO, HELPER_REPO, HELPER_FILE
+from .text_files import read_text
 
 
 @dataclass(frozen=True)
@@ -720,7 +722,7 @@ SETTINGS: list[Setting] = [
     # the imprint skill; these clients get the full block anyway. Upkeep
     # adds a client whose agents stopped searching first.
     Setting("instructions.full_rules", "IMPRINT_INSTRUCTIONS_FULL_RULES", "", str,
-            "Comma-separated clients that get the full Istaryo rules block instead of the short one (claude-code, codex, cursor, copilot, opencode)"),
+            "Comma-separated clients that get the full Istaryo rules block instead of the short one (claude-code, codex, cursor, copilot, opencode, grok)"),
 
     # ── Upkeep (ADR 0201) ─────────────────────────────────────
     # The idle slot's last step: what is stored, brought up to the current
@@ -818,7 +820,7 @@ class ConfigFileError(ValueError):
 def _load_config() -> dict:
     p = _config_path()
     try:
-        text = p.read_text()
+        text = read_text(p)
     except FileNotFoundError:
         return {}
     except OSError as e:
@@ -835,7 +837,11 @@ def _load_config() -> dict:
 def read_config() -> dict:
     """config.json's settings; {} when it is missing. One Imprint cannot read
     is reported once, and every setting then comes from its environment
-    variable or default."""
+    variable or default. A page reads them once (``page_reading``)."""
+    return page_reading.once("settings", _read_config)
+
+
+def _read_config() -> dict:
     try:
         return _load_config()
     except ConfigFileError as e:
@@ -875,6 +881,7 @@ def write_config(cfg: dict) -> None:
         except OSError:
             pass
         raise
+    page_reading.forget("settings")
 
 
 def _get_nested(d: dict, key: str) -> tuple[Any, bool]:

@@ -192,10 +192,12 @@ async def invalidate_summaries_after_writes(request: Request, call_next):
     # counts without growing the WAL; the Home summary is rebuilt after it
     # instead of waiting for its maximum age (ADR 0152).
     response = await call_next(request)
-    if (request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/")
-            and response.status_code < 400):
-        from . import dashboard_summary
-        dashboard_summary.invalidate()
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/"):
+        from . import shared_reads
+        shared_reads.changed()
+        if response.status_code < 400:
+            from . import dashboard_summary
+            dashboard_summary.invalidate()
     return response
 
 
@@ -415,7 +417,7 @@ def api_version():
         try:
             out = subprocess.check_output(
                 [job_queue.find_imprint_binary(), "version"],
-                stderr=subprocess.STDOUT, timeout=5, text=True,
+                stderr=subprocess.STDOUT, timeout=5, text=True, encoding="utf-8", errors="replace",
             ).strip()
         except Exception:
             return {"version": "unknown"}
@@ -1432,7 +1434,9 @@ _SHUTDOWN_GRACE = 15  # seconds without ping before shutdown
 
 
 @app.get("/api/ping")
-def api_ping():
+async def api_ping():
+    """Whether the service answers. Run on the event loop, not in the thread
+    pool: a pool full of slow requests is a busy service, not a stopped one."""
     global _last_ui_ping
     _last_ui_ping = time.time()
     return {"ok": True}
@@ -1580,7 +1584,9 @@ def _described(job: dict | None) -> dict | None:
 def api_queue(recent_limit: int = 20):
     data = job_queue.list_queue(recent_limit=recent_limit)
     background = _background_state()
+    from . import learning_health
     return {
+        "learning": learning_health.repeated(),
         "active": _described(_active_from_any_source()),
         "queued": [_described(job) for job in data["queued"]],
         "recent": [_described(job) for job in data["recent"]],
@@ -1635,9 +1641,9 @@ def api_agents_live():
     (ADR 0251). Only the Agents page asks for this, so each request asks the
     linked devices to push for the next WATCH_LEASE seconds: they stop within
     seconds of the page closing."""
-    from . import agents_live, live_link
+    from . import agents_live, live_link, shared_reads
     live_link.want(live_link.WATCH_LEASE)
-    return agents_live.with_devices(agents_live.live())
+    return agents_live.with_devices(shared_reads.shared("live", agents_live.live))
 
 
 @app.post("/api/agents/{session_id}/messages")
@@ -1778,6 +1784,11 @@ def api_agents_waiting():
     one per Task as the dashboard groups them (ADR 0248); with
     ``needs_you_listed``, every entry the Needs-you tab shows, an asking
     agent's too, so a count leads there whenever the tab holds something."""
+    from . import shared_reads
+    return shared_reads.shared("waiting", _agents_waiting)
+
+
+def _agents_waiting() -> dict:
     from . import agents_live, needs_you
     report = agents_live.live(tokens=False)  # read once for both: Live's rules and Needs you's answers
     found = agents_live.waiting(report=report)
@@ -2613,7 +2624,7 @@ async def api_sync_approve(request: Request):
 
 def _is_wsl() -> bool:
     try:
-        with open("/proc/version") as f:
+        with open("/proc/version", encoding="utf-8") as f:
             return "microsoft" in f.read().lower()
     except OSError:
         return False
@@ -2815,6 +2826,8 @@ class DashboardServer(uvicorn.Server):
 
     async def startup(self, sockets=None):
         await super().startup(sockets)  # Exits when the port cannot be bound.
+        from . import thread_switching
+        thread_switching.answer_sooner()
         # The Artifact origin (ADR 0407): a port another program holds is
         # reported, and the dashboard serves on without Artifacts' views.
         from .artifacts import origin as artifact_origin

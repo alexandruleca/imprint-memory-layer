@@ -194,6 +194,15 @@ class ServerTests(unittest.TestCase):
         instructions = asyncio.run(session('claude-code'))[0]
         self.assertNotIn("# The user's skills and personas", instructions)
         self.assertIn('Istaryo Imprint stores local project context', instructions)
+        # Grok announces itself as Cursor and reads its own folders (ADR 0446).
+        from imprint import session_env
+        self.addCleanup(session_env.take_client, {})
+        self.assertIn('- deploy: Deploy the app', asyncio.run(discovered('Cursor')))
+        session_env.take_client({'IMPRINT_CLIENT': 'grok'})
+        self.clients.append({'name': 'grok', 'label': 'Grok', 'connected': True, 'skills': [str(self.data / 'skills')]})
+        registry_files.apply()
+        self.assertNotIn('- deploy: Deploy the app', asyncio.run(discovered('Cursor')))
+        session_env.take_client({})
         # The same through server/discover (protocol 2026-07-28), which names the client in _meta.
         self.assertIn('- deploy: Deploy the app', asyncio.run(discovered('claude-ai')))
         self.assertNotIn("# The user's skills", asyncio.run(discovered('claude-code')))

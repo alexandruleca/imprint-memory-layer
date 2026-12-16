@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 
+from .. import config, page_reading
+from ..sqlite_rows import fetch
 from . import actors
 from .state import _short
-from .store import PRIORITIES, STATUSES, _events, _reading, _state, _states, _uid, _workspace
+from .store import PRIORITIES, STATUSES, _events, _reading, _state, _states, _uid, _workspace, task_ref
 from .validation import _priority, project_filter, status_ref
 
 
@@ -35,14 +38,25 @@ def _minutes(key: str) -> float:
     return float(resolve(key)[0]) * 60
 
 
-def _leases(conn: sqlite3.Connection | None) -> dict:
-    if conn is None:
+def _leases(conn: sqlite3.Connection | None, states: list[dict]) -> dict:
+    """The leases of the claims ``states`` hold, by claim. The store keeps
+    every lease there ever was, thousands of them for a few Tasks at work."""
+    claims = [state['holder']['claim'] for state in states if state.get('holder')]
+    if conn is None or not claims:
         return {}
-    return {row['claim']: dict(row) for row in conn.execute('SELECT * FROM leases')}
+    found = fetch(conn, 'SELECT * FROM leases WHERE claim IN (SELECT value FROM json_each(?))', (json.dumps(claims),))
+    return {lease['claim']: lease for lease in found}
 
 
 def _view(conn: sqlite3.Connection | None) -> '_View':
-    return _View(_states(conn), _leases(conn))
+    """The Board as ``conn`` reads it, or as the page reading it is in
+    already read it: a page sees every Task as it stood at one moment. Its
+    rows may share their lists, so none is changed in place."""
+    def read() -> _View:
+        states = _states(conn)
+        return _View(states, _leases(conn, states))
+    board = getattr(conn, 'board', None)
+    return read() if board is None else page_reading.once(('board', board), read)
 
 
 STARTED = ('in_progress', 'review', 'done')
@@ -78,6 +92,12 @@ class _View:
 
     def __init__(self, states: list[dict], leases: dict | None = None):
         self.by_uid = {state['uid']: state for state in states}
+        self.by_id = {state['id']: state for state in states}
+        self.blocked_by: dict[str, list[str]] = {}
+        for state in states:
+            for blocker in dict.fromkeys(state['blockers']):
+                self.blocked_by.setdefault(blocker, []).append(state['id'])
+        self.histories: dict[str, list[dict]] = {}
         self.leases = leases or {}
         self.now = time.time()
         self.device = actors._device()
@@ -181,7 +201,7 @@ class _View:
                     for project, entry in branches.items() if isinstance(entry, dict) and entry
                 }
         shown['tasks'] = sorted(s['id'] for s in children)
-        shown['blocking'] = sorted(s['id'] for s in self.by_uid.values() if state['uid'] in s['blockers'])
+        shown['blocking'] = sorted(self.blocked_by.get(state['uid'], []))
         live = [s for s in children if s['status'] != 'cancelled']
         shown['progress'] = {'done': sum(1 for s in live if s['status'] == 'done'),
                              'working': sum(1 for s in live if s['status'] in ('in_progress', 'review')),
@@ -201,6 +221,8 @@ class _View:
 
 def get(task: str, workspace: str | None = None) -> dict:
     with _reading(workspace) as conn:
+        if page_reading.current() is not None and (state := _view(conn).by_id.get(task_ref(task))):
+            return _view(conn).public(state)  # a former id, or none, is looked up in the store below
         uid = _uid(conn, task)
         view = _view(conn)
     return view.public(view.by_uid[uid])
@@ -327,4 +349,10 @@ def board(*, project: str | None = None, workspace: str | None = None, **filters
 def history(task: str, workspace: str | None = None) -> list[dict]:
     """A Task's events, oldest first."""
     with _reading(workspace) as conn:
-        return _events(conn, _uid(conn, task))
+        uid = _uid(conn, task)
+        if page_reading.current() is None:
+            return _events(conn, uid)
+        histories = _view(conn).histories  # read again after a change, with the Board
+        if uid not in histories:
+            histories[uid] = _events(conn, uid)
+        return histories[uid]

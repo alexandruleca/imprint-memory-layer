@@ -3,9 +3,10 @@ title: ADR 0124 — OpenCode is a client; its sessions are exported from its dat
 description: Setup registers Imprint in OpenCode's global opencode.json with a listed instructions file and a plugin that learns idle sessions; learning exports each OpenCode session from its SQLite database to a transcript in Imprint's data directory.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-02
 - Amends: [ADR 0037](0037-learn-every-integrated-client-store.md) — OpenCode's data directory is a learn store, read through exported transcripts
+- Amended by: [ADR 0447](0447-an-ended-opencode-session-reaches-the-learner-from-wsl-too.md) — the plugin's format and events for both major versions, a WSL registration, and a local copy of a database on a Windows share
 - Related: [ADR 0053](0053-connect-clients-without-touching-the-runtime.md) (the client table), [ADR 0056](0056-learn-cline-sessions-from-their-manifests.md) (the last client added the same way), [ADR 0077](0077-stop-hook-hands-turns-to-one-waiting-learner.md) (the detached learner the plugin starts), [ADR 0034](0034-learn-from-client-stores-by-conversation-ownership.md) (ownership by recorded working directory)
 
 ## Context

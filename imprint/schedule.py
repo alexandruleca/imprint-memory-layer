@@ -121,7 +121,7 @@ def _detect_zone() -> str:
     if os.name == "nt":
         try:  # Windows names its zone itself; tzdata maps the common ones.
             import subprocess
-            out = subprocess.run(["tzutil", "/g"], capture_output=True, text=True, timeout=2).stdout.strip()
+            out = subprocess.run(["tzutil", "/g"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2).stdout.strip()
             candidates.append(_WINDOWS_ZONES.get(out, ""))
         except Exception:
             pass

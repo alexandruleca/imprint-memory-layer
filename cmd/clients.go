@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hunter/imprint/internal/output"
@@ -130,6 +131,24 @@ func wslClientFolders(c client, records []wslRegistration) []wslFolders {
 	return found
 }
 
+// wslPlaces names the WSL profiles recorded for a client, for imprint clients.
+func wslPlaces(name string, records []wslRegistration) []string {
+	var places []string
+	for _, r := range records {
+		if r.Target != name {
+			continue
+		}
+		place := "WSL " + r.Profile.Distribution
+		if r.User != "" {
+			place += " (" + r.User + ")"
+		}
+		if !slices.Contains(places, place) {
+			places = append(places, place)
+		}
+	}
+	return places
+}
+
 // Clients lists the clients Imprint connects to and whether this runtime is
 // registered with each. --json is what the dashboard reads.
 func Clients(args []string) {
@@ -179,6 +198,9 @@ func Clients(args []string) {
 			state += " (" + s.Error + ")"
 		}
 		fmt.Printf("  %-16s %-16s %s\n", s.Label, s.Name, state)
+		for _, place := range wslPlaces(s.Name, records) {
+			fmt.Printf("  %-16s %-16s connected in %s\n", "", "", place)
+		}
 	}
 	fmt.Println()
 	fmt.Println("  istaryo connect <name> connects one client, istaryo connect connects every installed client; istaryo disconnect disconnects the same way.")

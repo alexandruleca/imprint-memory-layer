@@ -108,7 +108,7 @@ def export_snapshot(
         }
         from .device import current
         meta['exported_from_device'] = current()
-        (bundle / "manifest.json").write_text(json.dumps(meta, indent=2))
+        (bundle / "manifest.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
         size_mb = sum(f.stat().st_size for f in bundle.rglob("*") if f.is_file()) / (1024 * 1024)
         task.update(4, detail="")
@@ -133,7 +133,7 @@ def import_snapshot(
     manifest_path = bundle / "manifest.json"
     meta = {}
     if manifest_path.exists():
-        meta = json.loads(manifest_path.read_text())
+        meta = json.loads(manifest_path.read_text(encoding='utf-8'))
         print(
             f"  Importing: workspace={meta.get('workspace')}"
             f"  points={meta.get('point_count')}",

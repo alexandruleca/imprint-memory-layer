@@ -8,6 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from . import config, tasks, tasks_tool
+from .page_reading import page_reading
 
 router = APIRouter(prefix="/api/tasks")
 
@@ -57,8 +58,9 @@ def board(project: str = "", feature: str = "", tag: str = "", status: str = "",
     try:
         found = tasks_tool.filters(project=project, feature=feature, tag=tag, status=status, priority=priority,
                                    assignee=assignee, holder=holder, text=text)
-        shown = tasks.listing(archived=archived, **found)
-        every = tasks.listing(archived=archived) if found else shown
+        with page_reading():
+            shown = tasks.listing(archived=archived, **found)
+            every = tasks.listing(archived=archived) if found else shown
         workspace = config.get_active_workspace()
         mode = tasks.autonomy()
     except (ValueError, LookupError) as error:
@@ -117,9 +119,9 @@ def inbox():
 def needs_you():
     """What waits for the person, each row with its reason (ADR 0241): the
     list on Home and atop the Board."""
-    from . import needs_you as listing
+    from . import needs_you as listing, shared_reads
     try:
-        return listing.rows()
+        return shared_reads.shared('needs-you', listing.rows)
     except (ValueError, LookupError) as error:
         return _refused(error)
 
@@ -179,12 +181,13 @@ def dispatch_refresh():
 
 
 def _dispatch_status(*, refresh: bool):
+    from . import shared_reads
     from .dispatch import status
     try:
-        return status.status(
+        return shared_reads.shared(f'dispatch refresh={refresh}', lambda: status.status(
             config.get_active_workspace(), projects=False, refresh=refresh,
             client_check_seconds=status.CLI_CLIENT_CHECK_SECONDS,
-        )
+        ))
     except (ValueError, LookupError, OSError) as error:
         return _refused(error)
 

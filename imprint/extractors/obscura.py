@@ -55,7 +55,7 @@ def fetch(url: str) -> list[ExtractedDoc]:
         result = subprocess.run(
             [binary, "fetch", url, "--dump", "text"],
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as e:
@@ -98,7 +98,7 @@ def extract_links(url: str, domain: str | None = None) -> list[str]:
         result = subprocess.run(
             [binary, "fetch", url, "--dump", "links"],
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=timeout,
         )
     except Exception:

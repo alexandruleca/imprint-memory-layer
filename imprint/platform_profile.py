@@ -68,7 +68,7 @@ def _version(os_name: str) -> str:
 def _translated_on_arm() -> bool:
     """Whether this x64 process runs on an Apple Silicon Mac through Rosetta."""
     try:
-        found = subprocess.run(['sysctl', '-n', 'hw.optional.arm64'], capture_output=True, text=True, timeout=2)
+        found = subprocess.run(['sysctl', '-n', 'hw.optional.arm64'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=2)
     except (OSError, subprocess.SubprocessError):
         return False
     return found.stdout.strip() == '1'

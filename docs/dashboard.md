@@ -53,7 +53,7 @@ On every page, on the right of the top row; below 1400 pixels wide most of them 
   Its menu switches to another one (the dashboard reloads), creates one with **New workspace…** and switches to it, and opens **Manage workspaces…**.
   The simple dashboard leaves it out while there is one workspace.
 
-**Connection and job notices.** When the local service stops answering, a banner says so and offers **Retry connection**; the dashboard reconnects on its own.
+**Connection and job notices.** When the local service misses three checks in a row, a banner says so and offers **Retry connection**; the dashboard reconnects on its own.
 A job this tab saw waiting or running is announced when it finishes, fails or is cancelled, whichever page is open; a failure says why and offers **Retry** and **Open queue**.
 
 ## Simple and advanced
@@ -75,7 +75,7 @@ Nothing is turned off in either, and every address works in both.
   Opened by their address they work, under a note that says the page belongs to the advanced dashboard and offers **Switch to Advanced**.
 - **What Simple leaves out of the shared pages:**
   - *Home:* the commands behind **Add to memory** and its fetch-again and link-following options, the Topics and Languages tiles, and **What is in memory**.
-    **Needs your review** takes the place of **Needs attention**: a job that did not finish in the last day (**Try again**), up to three sources Organize would move (**Move to …**, **Keep where it is**), up to three guidelines it drafted (**Yes, remember this**, **No, that is wrong**) and up to three contradictions (**Use the newer**, **Keep the earlier**, **Keep both**), each with **Undo** in its toast; more than three link to the full list.
+    **Needs your review** takes the place of **Needs attention**: a job that did not finish in the last day (**Try again**), clients whose conversations keep failing to be learned (**Try again**), up to three sources Organize would move (**Move to …**, **Keep where it is**), up to three guidelines it drafted (**Yes, remember this**, **No, that is wrong**) and up to three contradictions (**Use the newer**, **Keep the earlier**, **Keep both**), each with **Undo** in its toast; more than three link to the full list.
     These are the writes Organize and Core memories make.
     A move or an approval applies only to the version shown: one that changed meanwhile comes back with its new text, marked as changed, for a new decision ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)).
   - *The running job,* on Home and in the top bar, is named in plain words ("Reading your AI conversations") without its phase and counts; the top-bar pill opens a panel with its progress and what waits, and links to Queue.
@@ -143,7 +143,7 @@ Each page is described as the advanced dashboard shows it; [Simple and advanced]
 - The running job is shown with its phase, progress, time so far and left, and **Cancel**.
 - **Memories**: the total, how many arrived in the last 7 days, and a column per calendar month for the last year (hover a column for its count; screen readers get the table).
   Beside it, the number of projects, sources, topics and languages; each opens its page.
-- **Needs attention**: a job that failed in the last day, memories waiting for LLM tagging and what background tagging is doing about them, or "Nothing needs you right now".
+- **Needs attention**: a job that failed in the last day, clients whose conversations failed to be learned three times or more since they last were, with the reason and since when (**Learn now** learns them again in their workspace; the notice goes once they are learned, or a week after the last try), memories waiting for LLM tagging and what background tagging is doing about them, or "Nothing needs you right now".
   **Recently added** lists the sources of the newest memories, named by a conversation's first question, and opens their project.
 - **What is in memory**: the largest projects, topics, types, languages, domains and layers, each with its count and share of all memories; a project opens on Projects.
 - An empty workspace shows the steps to build a first memory.
