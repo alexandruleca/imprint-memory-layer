@@ -1668,6 +1668,8 @@ export type TaskQuestion = {
   id: string; text: string; options: string[]; recommendation: number | null;
   category: "decision" | "security" | "data-loss" | "spending" | "access";
   assumed: string | null; assumed_at: number | null; until: number | null;
+  /** Why Mend chose `assumed` (ADR 0491); null for a recommendation taken after the wait. An older API omits it. */
+  why?: string | null;
 };
 export type NeedsYouRow = {
   kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "blocker_cycle" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom" | "digest" | "workspace";
@@ -1696,7 +1698,11 @@ export type WorkspaceRequest = {
 };
 export type MendDigest = {
   day: string;
-  counts: { mendings: number; diagnosed: number; undiagnosed: number; performed: number; refused: number };
+  counts: {
+    mendings: number; diagnosed: number; undiagnosed: number; performed: number; refused: number;
+    /** Decisions made for the person, and those refused (ADR 0491). */
+    decided?: number; decisions_refused?: number;
+  };
   entries: MendLogEntry[]; more: number; filed: MendFiled[];
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
@@ -1841,6 +1847,8 @@ export type DispatchStatus = {
   /** Other paired devices whose Dispatcher is on for this workspace, with the roles each announced. */
   board_off?: string[];
   devices: { device: string; name: string; on: boolean; roles?: string[]; at: number; keep?: boolean }[];
+  /** Whether Mend may decide for the person here, the switch beside Mend (ADR 0491); an older API omits it. */
+  mend_decides?: boolean;
   /** Whether this device keeps to itself (ADR 0272); an older API omits it. */
   keep?: boolean;
   /** Paired devices, by id, that keep to themselves. */
@@ -1870,13 +1878,13 @@ export function refreshDispatch() {
 }
 /** What a switch answers: the switch's own state, not the whole status (ADR 0337). An older API
  * answers with the whole status, which holds these too. */
-export type DispatchSwitch = Pick<DispatchStatus, "workspace" | "on" | "roles" | "refine" | "role_clients" | "keep" | "keeping" | "stopgaps">;
+export type DispatchSwitch = Pick<DispatchStatus, "workspace" | "on" | "roles" | "refine" | "role_clients" | "mend_decides" | "keep" | "keeping" | "stopgaps">;
 /** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), pin role
  * clients, keep-to-device, or the older on/refine switches; the person's choice only. With `roles`,
  * an `until_*` condition marks the roles it switches as a temporary stopgap (ADR 0331). */
 export function setDispatch(change: {
   roles?: DispatchRole[]; role_clients?: Partial<Record<DispatchClientRole, string>>;
-  on?: boolean; refine?: boolean; keep?: boolean;
+  on?: boolean; refine?: boolean; keep?: boolean; mend_decides?: boolean;
   until_tasks?: string; until_commits?: string; until_date?: string;
 }) {
   return fetchAPI<DispatchSwitch>("/api/tasks/dispatch", { method: "PUT", body: JSON.stringify(change) });
@@ -1897,6 +1905,8 @@ export type MendFiled = { id: string; title: string | null; status: TaskStatus |
 export type MendLogEntry = {
   id: string; at: number; kind: string; task: string | null; title: string | null; project: string | null;
   diagnosis: string; outcome: string | null; detail: string | null; run: string | null; live_holder: boolean;
+  /** The decision a performed or refused entry is about (ADR 0491); null or absent for a repair. */
+  decision?: string | null;
   filed: MendFiled[];
 };
 export type MendLogPage = {

@@ -247,6 +247,10 @@ def read_task_for_user(conn: sqlite3.Connection, uid: str) -> int:
     """Within a write, mark every comment to the user on one Task read
     (Ready for pickup, ADR 0266); returns how many were unread."""
     rows = conn.execute("SELECT id, data FROM events WHERE task = ? AND kind = 'comment'", (uid,)).fetchall()
-    keys = [f"read:{row['id']}" for row in rows if 'user' in (json.loads(row['data']).get('to') or [])]
-    return sum(conn.execute("INSERT OR IGNORE INTO seen (session, key) VALUES ('user', ?)", (key,)).rowcount
-               for key in keys)
+    return mark_read(conn, [row['id'] for row in rows if 'user' in (json.loads(row['data']).get('to') or [])])
+
+
+def mark_read(conn: sqlite3.Connection, ids: list[str]) -> int:
+    """Within a write, mark these comments read for the user; returns how many were unread."""
+    return sum(conn.execute("INSERT OR IGNORE INTO seen (session, key) VALUES ('user', ?)", (f'read:{ref}',)).rowcount
+               for ref in ids)

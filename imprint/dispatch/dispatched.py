@@ -29,7 +29,7 @@ import time
 import uuid
 
 from .. import OWN_ENV, dashboard_auth, git_isolation, processes, tasks
-from ..tasks import refinement
+from ..tasks import refinement, settlements
 from ..tasks.actors import SYSTEM
 from ..tasks.feature_trials import lines as branch_warnings
 from ..tasks.text import indented, one_line
@@ -280,12 +280,34 @@ def assumption_lines(state: dict, *, landing_only: bool = False) -> list[str]:
     assumed = tasks.assumption(state)
     if not assumed or (landing_only and not assumed.get('landing')):
         return []
-    return ['', 'Nobody answered the Question asked on this Task in time, so Istaryo assumed its recommendation. '
-                'Go ahead with it, and record it as an Assumption, in a Comment to the user and in your '
-                "Checkpoint, so the person can still answer; an answer that differs sends the work back.",
+    held = assumed['answer']
+    return ['', ('Mend settled the Question asked on this Task for the person. ' if 'why' in held else
+                 'Nobody answered the Question asked on this Task in time, so Istaryo assumed its recommendation. ') +
+                'Go ahead with it, and record it as an Assumption, ' +
+                ('in your Checkpoint; the person already sees it' if 'why' in held else
+                 'in a Comment to the user and in your Checkpoint, so the person can still answer') +
+                '; an answer that differs sends the work back.',
             f"- Question: {_block(assumed['text'])}",
             '- Options: ' + '; '.join(f'{n}. {_line(o)}' for n, o in enumerate(assumed['options'], 1)),
-            f"- Assumption: {_line(assumed['answer']['text'])}"]
+            f"- Assumption: {_line(held['text'])}",
+            *([f"- Why Mend chose it: {_line(held['why'])}"] if held.get('why') else [])]
+
+
+def decision_lines(state: dict, workspace: str) -> list[str]:
+    """Whether a mending may decide for the person here (ADR 0491), with the
+    comments to them on its Task that they have not read, by id."""
+    from . import decisions
+    if not decisions.allowed(workspace):
+        return ['- The person has not let Mend decide for them here: Istaryo refuses mend_decide.']
+    lines = ['- The person lets you decide for them here. Settle what waits for them without needing them with '
+             'mend_decide, as the "Deciding for the person" part of "Mending" says. Istaryo refuses what stays with '
+             'the person: include any refusal in your diagnosis.']
+    waiting = [item for item in tasks.user_inbox(mark=False, workspace=workspace) if item['task'] == state.get('id')]
+    if waiting:
+        lines.append('- Comments to the person on this Task that they have not read:')
+        lines += [f"  - {item['id'][:settlements.COMMENT_REF]}, {tasks.label(item['by'])}: {_line(item['text'])}"
+                  for item in waiting[-10:]]
+    return lines
 
 
 def landability_lines(worktree: dict, handoff: dict | None = None) -> list[str]:
@@ -584,6 +606,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
               'your diagnosis.']
              if (symptom or {}).get('kind') != 'stopgap_due' else
              ['- Do not change the setting yourself: the person answers the restore Question.']),
+           *([] if live_holder else decision_lines(state, workspace)),
            *(['- Do not claim or checkpoint this Task: a mending is comment-only so its '
               'Handoff and any live or Stale claim stay.',
               '- Leave the diagnosis on the Task as a comment, and end your last message with '

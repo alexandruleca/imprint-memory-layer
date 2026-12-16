@@ -324,6 +324,26 @@ test('a Question is answered in its entry: an option, or the person\'s own words
   await expect(page.getByText('The work followed a different assumption, so it goes back to Ready.')).toBeVisible();
 });
 
+test('a Question Mend settled says so with its reason, and the person can still change it (ADR 0491)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const question = { id: 'q5', text: 'Which Mac runs the check?', options: ['The build server', 'Your laptop'], recommendation: 1,
+    category: 'access', assumed: 'The build server', assumed_at: now - 600, until: null, why: 'It needs nothing from you.' };
+  await mockNeedsYou(page, [
+    { ...row({ kind: 'question', id: 'assumed:T-q5:q5', task: 'T-q5', title: 'Check on a Mac', reason: 'Mend settled it' }), question } as Row,
+  ]);
+  const answers: Record<string, unknown>[] = [];
+  await page.route('**/api/tasks/*/answer', route => {
+    answers.push(JSON.parse(route.request().postData() ?? '{}'));
+    return route.fulfill({ json: { task: { id: 'T-q5', status: 'ready' }, reopened: true, follow_up: null } });
+  });
+  await page.goto('/agents/#needs-you');
+  const entry = page.getByRole('list', { name: 'What needs you' }).locator('li[data-entry="T-q5"]');
+  await expect(entry.getByText(/Mend settled it with\s*The build server.*: It needs nothing from you\. Answer to change it\./)).toBeVisible();
+  await expect(entry.getByText(/Istaryo assumed/)).toHaveCount(0);
+  await entry.getByRole('button', { name: /Your laptop/ }).click();
+  await expect.poll(() => answers).toEqual([{ option: 2, question: 'q5', workspace: 'default' }]);
+});
+
 test('a decision nobody would assume promises no deadline and waits for the person (ADR 0256)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const question = { id: 'q4', text: 'Which tax table applies?', options: ['2025', '2026'], recommendation: 1,

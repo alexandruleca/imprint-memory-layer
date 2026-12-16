@@ -671,6 +671,7 @@ async function mockDispatch(page: Page, over: Record<string, unknown> = {}) {
       dispatch.roles = body.roles ?? dispatch.roles;
       dispatch.on = dispatch.roles.length > 0;
       dispatch.keep = body.keep ?? dispatch.keep;
+      dispatch.mend_decides = body.mend_decides ?? dispatch.mend_decides;
       dispatch.role_clients = { ...dispatch.role_clients, ...body.role_clients };
     }
     return route.fulfill({ json: dispatch });
@@ -727,6 +728,30 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
   await strip.getByRole('button', { name: 'Less' }).click();
   await expect(strip.getByRole('switch')).toHaveCount(0);
   await expect(pills.getByRole('button', { name: 'Work', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('Mend has a switch to decide for the person, off until they tick it (ADR 0491)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const changes = await mockDispatch(page, { mend_decides: false });
+  await page.goto('/agents/#board');
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  await strip.getByRole('button', { name: 'More' }).click();
+  // With Mend off there is nothing to switch.
+  const mend = strip.getByRole('switch', { name: 'Mend', exact: true });
+  const decides = strip.getByRole('checkbox', { name: /Decides for you/ });
+  await expect(mend).not.toBeChecked();
+  await expect(decides).toHaveCount(0);
+  await mend.click();
+  await expect(decides).not.toBeChecked();
+  await decides.click();
+  await expect.poll(() => changes.length).toBe(2);
+  expect(changes[1]).toEqual({ mend_decides: true });
+  await expect(decides).toBeChecked();
+  await decides.click();
+  await expect.poll(() => changes.length).toBe(3);
+  expect(changes[2]).toEqual({ mend_decides: false });
+  await expect(decides).not.toBeChecked();
 });
 
 /** The strip's status requests, method and address, in order. */

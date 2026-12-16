@@ -13,6 +13,7 @@ description: The Dispatcher computes six deterministic symptoms from state it al
   - [ADR 0331](0331-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md) — adds the `stopgap_due` device symptom
   - [ADR 0332](0332-mend-offers-the-person-a-prerelease-when-landed-work-waits-for-a-release.md) — `release_due`, landed work that waits for a release
   - [ADR 0373](0373-land-pull-request-notes-travel-to-devices-without-the-checkout.md) — only confirmed landing waits count, and local unknown answers appear last on the strip
+  - [ADR 0491](0491-mend-decides-for-the-person-within-a-boundary-istaryo-checks.md) — a mending may settle what waits for the person
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md), [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md), [ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md), [ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md), [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md), [the Board](../tasks.md)
 
 ## Context

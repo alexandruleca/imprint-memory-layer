@@ -107,6 +107,8 @@ def _question(asked: dict, hours: float) -> dict:
             'recommendation': asked.get('recommendation'), 'category': asked.get('category'),
             'assumed': answer.get('text') if answer.get('assumed') else None,
             'assumed_at': answer.get('at') if answer.get('assumed') else None,
+            # Why Mend chose it (ADR 0491); None for a recommendation assumed after the wait.
+            'why': answer.get('why') if answer.get('assumed') else None,
             'until': asked['at'] + hours * 3600 if waits else None}
 
 
@@ -144,8 +146,9 @@ def _question_rows(open_states: list[dict], workspace: str) -> list[dict]:
             found.append(row)
         elif assumed:
             row = _row('question', f"assumed:{state['id']}:{assumed['id']}", state['id'], state['title'],
-                       _short(f"Nobody answered in time, so Istaryo assumed \"{assumed['answer']['text']}\" for: "
-                              f"{assumed['text']}"), assumed['answer']['at'], workspace, state.get('project'))
+                       _short((f"Mend settled with \"{assumed['answer']['text']}\": " if 'why' in assumed['answer'] else
+                               f"Nobody answered in time, so Istaryo assumed \"{assumed['answer']['text']}\" for: ")
+                              + assumed['text']), assumed['answer']['at'], workspace, state.get('project'))
             row['question'] = _question(assumed, 0.0)
             found.append(row)
     return found

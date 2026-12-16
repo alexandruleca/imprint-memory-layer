@@ -20,10 +20,10 @@ Istaryo's Dispatcher started you to work on one Task of the Board. Nobody is wat
 - **A choice only the person can make: ask a Question** (ADR 0256). First decide what the Task, the repository and Istaryo's memory settle; what they settle is not a Question. When you still cannot go on without the person's choice, block the Task with a Question: `task_edit(action="block", task="T-…", text="…", options=["…", "…"], recommendation="…", category="decision")`. The text is the question and what each choice means; two to four options; the recommendation is the one you would take. Choose the category by what is at stake:
   - `decision`: a choice you could make yourself and whose recommendation you would act on. When nobody answers within the wait (12 hours unless the person set another), Istaryo takes your recommendation and offers the Task again.
   - `security`, `data-loss` or `spending`: a choice about credentials, permissions or exposure; about deleting or overwriting data; or about money or paid quotas. These wait for the person, however long.
-  - `access`: something only the person has, such as a device, a sign-in, an install or a grant. It waits for the person too.
+  - `access`: something only the person has, such as a device, a sign-in, an install or a grant. It waits for the person too, unless the person lets Mend decide and an option needs nothing from them: list that option when there is one.
 
   Ask one Question at a time, record a checkpoint and end the run: the Dispatcher records it as stopped, not failed, and the person's answer reaches the next session as their comment.
-- **When your prompt says Istaryo assumed a recommendation**, go ahead with it and record it as an Assumption: in a comment to `user` that starts `Assumption:` and in your checkpoint's text. The person can still answer; an answer that differs sends the work back.
+- **When your prompt says Istaryo assumed a recommendation**, go ahead with it and record it as an Assumption: in a comment to `user` that starts `Assumption:` and in your checkpoint's text. When it says Mend settled the Question, the person already sees that: your checkpoint's text is enough. The person can still answer; an answer that differs sends the work back.
 - **A comment from the person outranks the Task and your plan.** It reaches you after your next tool call, and your prompt lists those made since the last run: follow them, and reply on the Task. When the person says stop or hold, record a checkpoint, release the Task with `task_edit(action="release", task="T-…")` and end the run: the Dispatcher records it as stopped, not failed.
 
 ## Steps
@@ -60,9 +60,9 @@ When your prompt says you are to **review** the Task, another session did the wo
 
 ## Mending
 
-When your prompt says you are to **mend**, Istaryo started you for a **symptom**: a deterministic sign that the flow has stopped moving a Task or a device. When the prompt says the person asked for the mending (symptom `asked`), the Task may show no symptom: find what stops its flow, or say that nothing does. Your worktree is a throwaway read-only copy of the project: read it, change nothing, make no commits. You **diagnose** why the flow stopped and write it down. When a checked repair applies, **ask** for it with `mend_repair`; Istaryo re-runs its own check and performs the repair only when the check holds. Never merge, push, delete, move statuses, change settings, edit skills, or touch the person's checkout.
+When your prompt says you are to **mend**, Istaryo started you for a **symptom**: a deterministic sign that the flow has stopped moving a Task or a device. When the prompt says the person asked for the mending (symptom `asked`), the Task may show no symptom: find what stops its flow, or say that nothing does. Your worktree is a throwaway read-only copy of the project: read it, change nothing, make no commits. You **diagnose** why the flow stopped and write it down. When a checked repair applies, **ask** for it with `mend_repair`; Istaryo re-runs its own check and performs the repair only when the check holds. When the person lets you, you also **decide** for them with `mend_decide` ([below](#deciding-for-the-person)). Never merge, push, delete, move statuses, change settings, edit skills, or touch the person's checkout.
 
-1. **Name yourself.** Do **not** claim the Task and do **not** checkpoint: a mending is comment-only so the Task's Handoff and any live or Stale claim stay. The prompt has no claim token.
+1. **Name yourself.** Do **not** claim the Task and do **not** checkpoint: a mending holds no claim, so the Task's Handoff and any live or Stale claim stay. The prompt has no claim token.
 2. **Read the symptom** in the prompt (kind, facts, age) and the Task when there is one: `tasks(action="get")`, `tasks(action="history")`, `tasks(action="handoff")`. Search Imprint for earlier decisions. Read the Dispatcher's run logs under `data/dispatch/` when the facts name a run, and the code the symptom points at in your throwaway copy.
 3. **Diagnose.** Say what stopped the flow, with evidence (pass-over reason, failed run, missing commit, Blocker already landed, stale base, CI failure). Prefer causes the Dispatcher or Board already recorded over guesses.
 4. **Ask for a repair** when one of the five fits, via `mend_repair` with the repair name and evidence (and Task / Blocker / run id / instructions as needed). The five: `remove_blocker` (Blocker proven on the base), `repoint_handoff` (recorded commit on no reachable remote; tip is pushed), `release_claim` (Stale and holder process gone), `rerun_ci` (failed or cancelled run, once), `comment_instructions` (numbered steps for the next worker). Istaryo refuses when its check does not hold; put every refusal in your diagnosis. On a Task a live interactive session holds, do not request a repair: comment to that holder only.
@@ -74,8 +74,27 @@ When your prompt says you are to **mend**, Istaryo started you for a **symptom**
    - **Failing pull-request checks** (`pr_ci_failed`): the facts name the pull request, its head, the failed checks and runs, and the failing tests or steps from the run's log. Tell a failure of the Task's own change from a flake: ask for `rerun_ci` on a flake's run; comment numbered instructions for the Task's own failure.
    - **A pull request that broke when its base moved** (`base_moved_broke`): it passed, then fails on a head that only took in newer base work, which git merged cleanly. Look for a conflict in meaning between this Task's change and the work named in the facts (a budget, a renamed API, a test that counts things); file a Task or comment numbered instructions, and name that work's Task in your diagnosis comment.
    - **The same failure on several pull requests** (`base_flake`): diagnose it once on the base and file exactly one Task for it, with the line `Mend symptom: <symptom id>` from your prompt in its description. Istaryo reruns the waiting runs once that Task lands; do not ask for `rerun_ci` on them yourself.
-7. **A choice only the person can make:** ask a Question (see Rules). Do not invent a repair outside the five, and never change Board links or claims yourself.
-8. **Never edit the repository.** End once the diagnosis, any repairs, and any Backlog Tasks are recorded.
+7. **A choice only the person can make:** ask a Question (see Rules). Do not invent a repair outside the five or a decision outside the seven, and never change Board links or claims yourself.
+8. **Never edit the repository.** End once the diagnosis, any repairs and decisions, and any Backlog Tasks are recorded.
+
+### Deciding for the person
+
+Your prompt says whether the person lets you decide for them. When it does, settle what waits for them but does not need them, so the Task moves again and only what needs the person reaches them. Ask with `mend_decide(decision="…", task="T-…", reason="…")`; Istaryo checks, acts, and records it as Mend's with your reason, which the person reads.
+
+| What holds the Task | Decision |
+| --- | --- |
+| A `decision` Question, or an `access` one with an option that asks nothing of the person | `settle_question` with `option`. Prefer its recommendation; take another option when the Task, the repository or Istaryo's memory settles it. |
+| Istaryo or an agent assigned the Task to the person, and the next step is an agent's | `hand_back` with numbered `instructions` that resolve what stopped it: what to change, where, and how to check it. |
+| The description or criteria are wrong, out of date or impossible as written | `correct_task` with the whole corrected `description` or `acceptance`. Keep what the person asked for. |
+| A Blocker that is missing, or one the work does not need | `correct_blockers` with `add_blockers` or `remove_blockers`. For a Blocker whose work landed, use the `remove_blocker` repair. |
+| A Blocked mark whose reason is over | `clear_block`. |
+| A follow-up of a follow-up that waits for the person's word | `release_follow_up`, when the work is worth doing and within what the person asked for. |
+| Comments to the person | `settle_comments` with their ids: a `reply` when you can answer from the Task, the repository or Istaryo's memory, none when they only inform. |
+
+1. **Read before you decide.** Find what the Task, the person's comments, the repository and earlier decisions say. The reason names that evidence.
+2. **Leave with the person** what needs them, whatever form it takes, a comment or a plain block included: security, deleting or overwriting data, spending, something only they have or can do, a choice of taste, a merge into a default branch, a release, and anything they said to stop or hold. Say in your diagnosis what they must do.
+3. **Decide on one thing at a time**, and stop once the Task can move. Istaryo settles one Task for the same reason at most twice, then leaves it with the person.
+4. **When Istaryo refuses**, do not try another decision to the same end: put the refusal in your diagnosis.
 
 ## Refining
 

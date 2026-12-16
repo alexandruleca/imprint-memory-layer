@@ -1430,3 +1430,58 @@ def mend_repair(
         return str(error)
     verb = 'Performed' if result['performed'] else 'Refused'
     return f"{verb} {result['repair']}: {result['reason']}"
+
+
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
+def mend_decide(
+    decision: Literal["settle_question", "hand_back", "correct_task", "correct_blockers", "clear_block",
+                      "release_follow_up", "settle_comments"],
+    task: str,
+    reason: str,
+    option: str = "",
+    question: str = "",
+    instructions: str = "",
+    description: str = "",
+    acceptance: list[str] | None = None,
+    add_blockers: list[str] | None = None,
+    remove_blockers: list[str] | None = None,
+    comments: list[str] | None = None,
+    reply: str = "",
+    workspace: str = "",
+) -> str:
+    """Decide for the person on a Task that waits for them without needing them.
+    Only a running mending may call this, and only while the person lets Mend
+    decide. Istaryo refuses what stays with the person: security, data-loss and
+    spending Questions, Tasks they took themselves, and Tasks in a live session's hands.
+
+    Args:
+        decision: settle_question (choose an option of the Question the Task waits on;
+                  of an access Question only one that needs nothing from the person),
+                  hand_back (give a Task Istaryo or an agent assigned to the person
+                  back to agents), correct_task, correct_blockers, clear_block,
+                  release_follow_up (let the Dispatcher take a Generation 2 Task),
+                  settle_comments (answer comments to the person, or take them as
+                  information only)
+        task: The Task the decision is for
+        reason: Why, with the evidence; the person reads it (at most 500 characters)
+        option: For settle_question, the option (its text or its number, from 1)
+        question: For settle_question, the Question's id when you must name it
+        instructions: For hand_back, numbered steps for the next worker or reviewer
+        description: For correct_task, the whole corrected description
+        acceptance: For correct_task, the whole corrected list of criteria
+        add_blockers: For correct_blockers, Tasks this one really waits for
+        remove_blockers: For correct_blockers, Tasks it does not wait for
+        comments: For settle_comments, the ids of the comments
+        reply: For settle_comments, the answer to them; leave it out when they only inform
+        workspace: Target workspace (default: the mending's)
+    """
+    from .dispatch import decisions
+    try:
+        result = decisions.request(
+            decision, task=task, reason=reason, option=option, question=question, instructions=instructions,
+            description=description, acceptance=acceptance, add_blockers=add_blockers,
+            remove_blockers=remove_blockers, comments=comments, reply=reply, workspace=workspace)
+    except decisions.DecisionError as error:
+        return str(error)
+    verb = 'Performed' if result['performed'] else 'Refused'
+    return f"{verb} {result['decision']}: {result['reason']}"
