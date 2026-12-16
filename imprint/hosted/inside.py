@@ -18,6 +18,7 @@ import json
 import posixpath
 import re
 import shlex
+import sys
 from dataclasses import replace
 from datetime import datetime
 
@@ -81,6 +82,8 @@ class Inside(HostedClient):
     def unsupported(self, distro: str | None) -> str | None:
         if why := super().unsupported(distro):
             return why
+        if sys.platform == 'darwin':
+            return f'{self.label} on macOS requires a Dispatched worktree. Hosted sessions are unavailable.'
         why = sandbox.unsupported(distro)
         return f'{self.label} cannot be started from here: {why}' if why else None
 

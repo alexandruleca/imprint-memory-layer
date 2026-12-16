@@ -166,7 +166,8 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(argv[9].split('\n'), [f'{BINARY}\t{BINARY}', '/home/me/.grok/auth.json\t/home/me/.grok/auth.json', '/home/me/t/.grok\t/home/me/.grok',
                                                 '/home/me/t/.grok-is-at-home\t/home/me/t/.grok'])
         self.assertEqual(argv[10], f'IMPRINT_CLIENT=grok IMPRINT_CLIENT_SESSION=0f0e-12 {ME.server}')
-        self.assertEqual(inner[:5], ['sh', '-c', grok.START, 'sh', '/home/me/.grok'])
+        home = '/home/me/t/.grok' if sys.platform == 'darwin' else '/home/me/.grok'
+        self.assertEqual(inner[:5], ['sh', '-c', grok.START, 'sh', home])
         self.assertEqual(inner[5:12], ['sh', '-c', grok.ROUNDS, 'sh', '/home/me/t/.rounds', '0f0e-12', '25'])
         self.assertEqual(inner[12:], [BINARY, *grok.FLAGS])
         self.assertNotIn('auth.json', runners.GROK.argv(BINARY, {**CONTEXT, 'grok': replace(ME, signed_in=False)})[9])

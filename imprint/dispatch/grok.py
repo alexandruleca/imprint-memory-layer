@@ -22,6 +22,7 @@ import json
 import os
 import posixpath
 import shlex
+import sys
 import time
 import tomllib
 from dataclasses import dataclass, field
@@ -207,7 +208,10 @@ def confine(person: Person, words: list[str], *, cwd: str, tmp: str, server: str
     auth = posixpath.join(person.home, 'auth.json')
     over = [(person.binary, person.binary), *([(auth, auth)] if person.signed_in else []), (_own(tmp), person.home),
             (_empty(tmp), _own(tmp))]
-    return sandbox.wrap(['sh', '-c', START, 'sh', person.home, *words], cwd=cwd, tmp=tmp, shown=SHOWN, over=tuple(over), server=server)
+    home = _own(tmp) if sys.platform == 'darwin' else person.home
+    return sandbox.wrap(['sh', '-c', START, 'sh', home, *words], cwd=cwd, tmp=tmp, shown=SHOWN,
+                        over=tuple(over), server=server, client='grok', binary=person.binary,
+                        auth=auth if person.signed_in else '')
 
 
 def command(binary: str, context: dict) -> list[str]:
@@ -293,6 +297,11 @@ def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None, git_di
         _run(where, ['sh', '-c', COPY, 'sh', own, person.home, _empty(tmp)])
     except Unready as error:
         raise Unready(f'its settings could not be copied: {error}') from None
+    if sys.platform == 'darwin' and person.signed_in:
+        # Seatbelt has no bind mounts. The real credential stays read-only.
+        link = posixpath.join(own, 'auth.json')
+        os.unlink(link)
+        os.symlink(posixpath.join(person.home, 'auth.json'), link)
     for name, made in files(person, cwd, tmp, git_dir, watched).items():
         _run(where, ['sh', '-c', STORE, 'sh', posixpath.join(own, name)], tomltext.document(made))
 

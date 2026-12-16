@@ -168,7 +168,8 @@ class DetectionTests(ClientsCase):
                     self.assertEqual(clients.connected(runners.OPENCODE, 'Ubuntu'), has, text)
                     read.assert_called_once_with('Ubuntu', '/home/me/.config/opencode/opencode.json')
 
-    def test_unverified_clients_are_unavailable_before_client_lookup(self):
+    @patch('imprint.sandbox_macos.unsupported', return_value='Seatbelt launcher unavailable')
+    def test_unsupported_sandboxes_are_unavailable_before_client_lookup(self, unsupported):
         for platform, said in (('win32', 'inside WSL'), ('darwin', 'Seatbelt')):
             for runner in (runners.OPENCODE, runners.GROK):
                 with self.subTest(platform=platform, client=runner.client), \
