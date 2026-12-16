@@ -3,12 +3,14 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -849,6 +851,59 @@ func runsLauncher(entry map[string]any, launcher string) bool {
 	return entry["command"] == launcher
 }
 
+// Windows rewrites a profile's files by replacing them, which leaves them
+// readable by every user of the distribution, as their backups are. These
+// files can hold API keys, so the person's own permissions come back.
+const (
+	wslReadModes = `for file do if [ -f "$file" ]; then stat -L -c %a "$file"; else echo -; fi; done`
+	wslSetModes  = `while [ $# -gt 1 ]; do
+  if [ -f "$2" ]; then chmod "$1" "$2"; fi
+  for backup in "$2".imprint-*.bak; do if [ -f "$backup" ]; then chmod 600 "$backup"; fi; done
+  shift 2
+done`
+)
+
+var fileMode = regexp.MustCompile(`^[0-7]{3,4}$`)
+
+// keepingWSLModes runs change, which rewrites target's configuration files in
+// p, and gives them back the permissions they had.
+func keepingWSLModes(p wslProfile, user, target string, change func() error) error {
+	dir, err := wslClientDir(p, target)
+	if err != nil || dir == "" {
+		return change() // change reports it
+	}
+	var files []string
+	for _, file := range []string{wslLayoutOf(p, target, dir).registry, wslLayoutOf(p, target, dir).hooks} {
+		if file != "" {
+			files = append(files, file)
+		}
+	}
+	if len(files) == 0 {
+		return change()
+	}
+	sh := func(script string, args ...string) (string, error) {
+		return runWSL(wslArgs(p.Distribution, user, append([]string{"sh", "-c", script, "imprint-modes"}, args...)...)...)
+	}
+	listed, err := sh(wslReadModes, files...)
+	if err != nil {
+		return fmt.Errorf("reading the permissions of %s: %w", strings.Join(files, ", "), err)
+	}
+	changed := change()
+	var modes []string
+	for i, mode := range strings.Fields(listed) {
+		if i < len(files) && fileMode.MatchString(mode) {
+			modes = append(modes, mode, files[i])
+		}
+	}
+	if len(modes) == 0 {
+		return changed
+	}
+	if _, err := sh(wslSetModes, modes...); err != nil {
+		changed = errors.Join(changed, fmt.Errorf("restoring the permissions of %s: %w", strings.Join(files, ", "), err))
+	}
+	return changed
+}
+
 func removeWSLProfile(p wslProfile, target string, local func(string) string) error {
 	dir, err := wslClientDir(p, target)
 	if err != nil {
@@ -1047,7 +1102,7 @@ func WSL(args []string) {
 		}
 		record := wslRegistration{Profile: p, User: *user, Target: *target, CustomProfile: *home != "" || *claude != "" || *codex != ""}
 		if args[0] == "remove" {
-			if err := removeWSLProfile(p, *target, local); err != nil {
+			if err := keepingWSLModes(p, *user, *target, func() error { return removeWSLProfile(p, *target, local) }); err != nil {
 				output.Fail(err.Error())
 			}
 			if err := settleWSLGrokRules(project, p, local); err != nil {
@@ -1096,12 +1151,14 @@ func WSL(args []string) {
 			_, err := runWSL(wslArgs(p.Distribution, *user, "chmod", "700", value)...)
 			return err
 		}
-		err = applyWSLProfile(p, bp, *target, local, func(value string) error {
-			err := chmod(value)
-			if err == nil {
-				_, err = runWSL(wslArgs(p.Distribution, *user, value, "probe")...)
-			}
-			return err
+		err = keepingWSLModes(p, *user, *target, func() error {
+			return applyWSLProfile(p, bp, *target, local, func(value string) error {
+				err := chmod(value)
+				if err == nil {
+					_, err = runWSL(wslArgs(p.Distribution, *user, value, "probe")...)
+				}
+				return err
+			})
 		})
 		if err == nil {
 			err = settleWSLGrokRules(project, p, local)
@@ -1137,8 +1194,8 @@ func WSL(args []string) {
 		}
 		next := "Restart the client and review/trust its hooks."
 		dir, _ := wslClientDir(p, *target)
-		if layout := wslLayoutOf(p, *target, dir); layout.hooks == "" && layout.owned == "" {
-			next = "Restart the client."
+		if layout := wslLayoutOf(p, *target, dir); layout.hooks == "" && layout.owned == "" || *target == "grok" || *target == "opencode" {
+			next = "Restart the client." // Grok and OpenCode ask for no trust in the user's own hooks and plugins
 		}
 		if *target == "cursor" {
 			next = "Start a new Cursor CLI session and approve the imprint server when it asks; Cursor's conversations there are learned too."

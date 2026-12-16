@@ -1012,3 +1012,49 @@ func TestWSLListingReportsProfilesAndEnrollment(t *testing.T) {
 		t.Fatalf("unavailable WSL: %+v", listing)
 	}
 }
+
+// Windows replaces the files it rewrites, which leaves them readable by every
+// user of the distribution. A client's configuration can hold API keys, so
+// the person's permissions come back and the backups are theirs alone.
+func TestWSLRewriteKeepsTheFilesPermissions(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("runs the distribution's shell commands here")
+	}
+	home := t.TempDir()
+	p := wslProfile{Distribution: "Ubuntu", Home: home, GrokHome: filepath.Join(home, ".grok"), OpenCodeHome: filepath.Join(home, ".config", "opencode")}
+	private, shared := filepath.Join(p.GrokHome, "config.toml"), filepath.Join(p.OpenCodeHome, "opencode.json")
+	writeCleanupFixture(t, private, "[models]\n")
+	writeCleanupFixture(t, shared, "{}\n")
+	if err := errors.Join(os.Chmod(private, 0o600), os.Chmod(shared, 0o640)); err != nil {
+		t.Fatal(err)
+	}
+	old := runWSL
+	t.Cleanup(func() { runWSL = old })
+	runWSL = func(args ...string) (string, error) {
+		command := args[slices.Index(args, "--exec")+1:]
+		out, err := exec.Command(command[0], command[1:]...).CombinedOutput()
+		return string(out), err
+	}
+	rewrite := func(file string) func() error {
+		return func() error {
+			backup := file + ".imprint-1.bak"
+			return errors.Join(os.WriteFile(backup, []byte("old"), 0o644), os.Chmod(backup, 0o644),
+				os.WriteFile(file, []byte("new"), 0o644), os.Chmod(file, 0o644))
+		}
+	}
+	if err := errors.Join(keepingWSLModes(p, "", "grok", rewrite(private)), keepingWSLModes(p, "", "opencode", rewrite(shared))); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]os.FileMode{private: 0o600, shared: 0o640, private + ".imprint-1.bak": 0o600, shared + ".imprint-1.bak": 0o600} {
+		if info, err := os.Stat(file); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: %v %v, want %v", file, info.Mode().Perm(), err, want)
+		}
+	}
+	// A failed change is reported; a file that was not there stays as made.
+	if err := os.Remove(private); err != nil {
+		t.Fatal(err)
+	}
+	if err := keepingWSLModes(p, "", "grok", func() error { return errors.New("refused") }); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("a failed change was not reported: %v", err)
+	}
+}

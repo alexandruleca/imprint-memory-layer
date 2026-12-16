@@ -130,7 +130,7 @@ func cleanupWSLRegistrations(project string, targets []string) error {
 				// A newer/different installation owns the shared launcher now.
 				output.Skip("Preserving another runtime's WSL bridge in " + r.Profile.Distribution)
 			} else {
-				err = removeWSLProfile(r.Profile, r.Target, local)
+				err = keepingWSLModes(r.Profile, r.User, r.Target, func() error { return removeWSLProfile(r.Profile, r.Target, local) })
 			}
 		}
 		if err == nil && r.Target != "grok" {
