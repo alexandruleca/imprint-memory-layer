@@ -173,7 +173,7 @@ class PackTests(ArtifactsTestCase):
         folder = self.data / 'upload'
         folder.mkdir()
         (folder / 'logo.png').write_bytes(PNG)
-        return artifacts.create(title='Pricing page', description=DESCRIPTION, actor=AGENT, roots=[str(folder)],
+        return artifacts.create(title='Pricing page', description=DESCRIPTION, actor=AGENT, roots=[os.path.realpath(folder)],
                                 files={'index.html': '<!DOCTYPE html><link rel="stylesheet" href="css/site.css">'
                                                      '<img src="logo.png"><script src="app.js"></script>',
                                        'css/site.css': 'h1{color:red}', 'app.js': 'fetch("app.js")'},

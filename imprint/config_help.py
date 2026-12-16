@@ -477,7 +477,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "false: hide the switch-off symptom. The comment on the last failed Task still appears.",
     },
     "dispatch.mend.not_landed_hours": {
-        "help": "How many hours a Done Task may wait to land on its base before that wait is a symptom. Waiting to land still lists every not-landed Done Task. 2 hours by default; 0 turns the check off.",
+        "help": "How many hours a Done Task may wait to land on its base before that wait is a symptom. Tasks waiting for your merge stay in Waiting to land without triggering this symptom. The default is 2 hours. Set 0 to turn the check off.",
         "example": "6: to treat a shorter wait as ordinary Landing work.",
     },
     "dispatch.mend.deploy_conflicts": {
@@ -540,8 +540,12 @@ HELP: dict[str, dict[str, str]] = {
         "help": "The OpenCode binary for Dispatched sessions, when opencode is neither on the PATH of the system the project lives on nor in a folder its installers use, such as ~/.opencode/bin. OpenCode runs only inside Istaryo's own sandbox, on Linux and in WSL with bubblewrap, with the model your opencode.json sets. Empty by default.",
         "example": "/opt/opencode/bin/opencode: when OpenCode is installed outside PATH and its installers' folders.",
     },
+    "dispatch.grok.command": {
+        "help": "The Grok binary for Dispatched sessions, when grok is neither on the PATH of the system the project lives on nor in a folder its installer uses, such as ~/.grok/bin. Grok runs only inside Istaryo's own sandbox, on Linux and in WSL with bubblewrap, with the model and sign-in of your own Grok. Empty by default.",
+        "example": "/opt/grok/bin/grok: when Grok is installed outside PATH and its installer's folders.",
+    },
     "dispatch.default_client": {
-        "help": "Empty by default: when a role has no pin of its own, Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI, OpenCode), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex, cursor or opencode to send every unassigned Task to that client instead, unless a role pin or Task assignee says otherwise. Per-role pins are set on the Board's strip or with istaryo tasks dispatch client (ADR 0298). A Task assigned to a client always goes to that client, or waits when it is not available here.",
+        "help": "Empty by default: when a role has no pin of its own, Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI, OpenCode, Grok), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex, cursor, opencode or grok to send every unassigned Task to that client instead, unless a role pin or Task assignee says otherwise. Per-role pins are set on the Board's strip or with istaryo tasks dispatch client (ADR 0298). A Task assigned to a client always goes to that client, or waits when it is not available here.",
         "example": "codex: to have Codex work every unassigned Task, and the other clients review it.",
     },
     "dispatch.ci_wait_minutes": {

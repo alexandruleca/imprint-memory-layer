@@ -1,4 +1,4 @@
-"""Prepare a shared Feature branch for Work and Review (ADR 0453).
+"""Shared Feature branches for Work, Review and Land (ADR 0453).
 
 Only the remote owns this branch. No local branch, checkout or tracking
 configuration is needed. A Task's first checkpoint names the shared ref.
@@ -15,6 +15,17 @@ def _branch(feature: str, workspace: str) -> str:
     title = next(e['data']['title'] for e in tasks.history(feature, workspace=workspace)
                  if e['kind'] == 'created')
     return f'feature/{feature[2:].lower()}-{worktrees.slug(title)}'
+
+
+def destination(state: dict) -> dict | None:
+    """Only the repository's own managed ref can receive this Feature's Tasks."""
+    entry = state.get('feature_branch') or {}
+    branch, feature = entry.get('branch'), state.get('feature')
+    if (feature and entry.get('mode') == 'branch' and not entry.get('cancelled')
+            and guards.is_feature_branch(branch) and branch.startswith(f'feature/{feature[2:]}-')
+            and tasks.work._project_base(entry.get('base'))):
+        return entry
+    return None
 
 
 def upstream(folder: dict, branch: str | None, workspace: str) -> str | None:
@@ -86,6 +97,97 @@ def _conflict(feature: str, workspace: str, branch: str, tip: str, base: str, la
                   f'Conflicting files: `{names}`.', actor=SYSTEM, workspace=workspace)
 
 
+def project_upstream(path: str, base: str) -> str:
+    """Resolve the actual project branch even when its local name differs."""
+    upstream_ref = git.run(path, 'config', '--get', f'branch.{base}.merge')
+    upstream_branch = upstream_ref.removeprefix('refs/heads/')
+    if upstream_branch == upstream_ref or not tasks.work._project_base(upstream_branch):
+        raise git.GitError(f'{base} must track a project branch')
+    return upstream_branch
+
+
+def missing(state: dict, commits: dict[str, str], workspace: str | None, *, memo: dict | None = None,
+            refresh: bool = False, probe=None) -> list[str] | None:
+    """Check siblings on the shared ref and all other prerequisites on its project upstream.
+
+    None leaves the ordinary per-Task rule in charge. A new sibling has no
+    checkpoint yet. The Feature tells us where to look even before its claim.
+    Board reads use remote-tracking refs only. Work refreshes them at launch
+    and Land can provide its rate-limited probe.
+    """
+    entry = destination(state)
+    if not entry or not commits:
+        return None
+    from . import folders
+    memo = {} if memo is None else memo
+    project, base = state['project'], entry['base']
+    try:
+        folder = guards._once(memo, ('folder', project, workspace), lambda: folders.resolve(project, workspace))
+        if not folder.get('ok'):
+            return list(commits)
+        path = folder['path']
+        remote = guards._once(memo, ('upstream', path, base), lambda: git.upstream_remote(path, base))
+        if not remote:
+            return list(commits)
+        groups: dict[str, dict[str, str]] = {}
+        known = {}
+        for task, commit in commits.items():
+            known[task] = guards._once(memo, ('prerequisite', workspace, task),
+                                       lambda: tasks.get(task, workspace=workspace))
+            if known[task].get('feature') == state['feature']:
+                branch = entry['branch']
+            else:
+                branch = guards._once(memo, ('upstream_branch', path, base), lambda: project_upstream(path, base))
+            groups.setdefault(branch, {})[task] = commit
+        def check(target, group):
+            if not target:
+                return list(group)
+            return guards.missing_from_base(path, target, group, workspace=workspace, known=known, remote=remote,
+                                            fetch=refresh or bool(probe))
+
+        missing_ids = []
+        for branch, group in groups.items():
+            ref = f'refs/remotes/{remote}/{branch}'
+            tip = (_fetch(path, remote, branch) if refresh else
+                   guards._once(memo, ('ref', path, ref), lambda: git.tip_of(path, ref)))
+
+            absent = check(tip, group)
+            if absent and probe and probe(path, remote, branch):
+                absent = check(git.tip_of(path, ref), group)
+            missing_ids.extend(absent)
+        return missing_ids
+    except (git.GitError, LookupError):
+        if refresh:
+            raise
+        return list(commits)
+
+
+def review_resolution(state: dict, result: dict, workspace: str, session: str) -> None:
+    """Publish the validated merge to the Task only. Never rewrite another reviewer's push."""
+    from . import folders
+    entry = destination(state)
+    folder = folders.resolve(state['project'], workspace)
+    last = state.get('last_checkpoint') or {}
+    branch = tasks.clean_branch(last.get('branch'))
+    if (not entry or entry['branch'] != result['base'] or not folder.get('ok')
+            or not branch or not branch.startswith(worktrees.branch_prefix(state['id']))
+            or not last.get('commit') or not result['work'].startswith(last['commit'])):
+        raise ValueError('The Task or its Feature changed during conflict resolution')
+    remote = upstream(folder, result['base'], workspace)
+    path, tip = folder['path'], result['tip']
+    if not remote or not git.is_ancestor(path, result['work'], tip):
+        raise git.GitError('Cannot fast-forward the reviewed Task branch with the resolution')
+    published = git.remote_tip(path, remote, branch)
+    if published != tip:
+        if published != result['work']:
+            raise git.GitError('The remote Task branch changed during conflict resolution')
+        code, out, err = git.push_ref(path, remote, tip, f'refs/heads/{branch}')
+        if code:
+            raise git.GitError(git.diagnostic(out, err, f'Could not publish the resolution on {branch}'))
+    tasks.claims.review_resolution(state['id'], session, branch=branch, reviewed=result['work'],
+                                   tip=tip, workspace=workspace)
+
+
 def prepare(folder: dict, state: dict, workspace: str, recorded: str | None) -> tuple[str, str]:
     """After claim confirmation create or refresh the Feature and return its remote branch and tip."""
     project, feature, path = state['project'], state.get('feature'), folder['path']
@@ -102,10 +204,7 @@ def prepare(folder: dict, state: dict, workspace: str, recorded: str | None) -> 
     remote = git.upstream_remote(path, base)
     if not remote:
         raise git.GitError(f'{feature} needs a remote upstream for {base} to share its branch')
-    upstream_ref = git.run(path, 'config', '--get', f'branch.{base}.merge')
-    upstream_branch = upstream_ref.removeprefix('refs/heads/')
-    if upstream_branch == upstream_ref or not tasks.work._project_base(upstream_branch):
-        raise git.GitError(f'{base} must track a project branch')
+    upstream_branch = project_upstream(path, base)
     latest = _fetch(path, remote, upstream_branch)
     ref = f'refs/heads/{branch}'
     if not recorded and not entry.get('branch') and not git.run(

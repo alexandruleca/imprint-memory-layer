@@ -4,6 +4,7 @@ library ranks Artifacts by the same search, and upkeep catches up what a
 change left out."""
 
 import logging
+import os
 import tempfile
 import time
 import unittest
@@ -86,7 +87,7 @@ class IndexTests(SearchStore):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / 'shot.png').write_bytes(PNG)
             image = self.make(title='Forge photo', files=None, paths={'shot.png': str(Path(folder) / 'shot.png')},
-                              roots=[folder])
+                              roots=[os.path.realpath(folder)])
         cases = {
             'document': (self.make(title='Rune notes', files={'notes.md': '# Runes\n\nThe rune of binding holds.'}),
                          ['# Runes', 'The rune of binding holds.']),

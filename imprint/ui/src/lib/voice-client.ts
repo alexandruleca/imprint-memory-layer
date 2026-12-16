@@ -113,9 +113,23 @@ export function robotVoice(samples: Float32Array, offset = 0) {
   }
 }
 
+/** The chosen microphone, or the system default when it is no longer connected. */
+export async function openVoiceMicrophone(device: string) {
+  const audio = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  if (!device) return navigator.mediaDevices.getUserMedia({ audio, video: false });
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: device } }, video: false });
+  } catch (error) {
+    if (!(error instanceof DOMException) || !["OverconstrainedError", "NotFoundError"].includes(error.name)) throw error;
+    return navigator.mediaDevices.getUserMedia({ audio, video: false });
+  }
+}
+
 // Adaptive energy VAD, with onset hysteresis, endpoint silence and pre-roll.
 // This is intentionally separate from the acoustic model; see live-voice.md.
 export class VoiceGate {
+  static readonly maxFrames = 1490;
+  constructor(private readonly pauseFrames = 30) {}
   noise = .003;
   onset = 0;
   silence = 0;
@@ -144,7 +158,7 @@ export class VoiceGate {
       this.frames.push(frame);
       if (voiced) this.voiced++;
       this.silence = voiced ? 0 : this.silence + 1;
-      if (this.silence >= 30 || this.frames.length >= 1490) {
+      if (this.silence >= this.pauseFrames || this.frames.length >= VoiceGate.maxFrames) {
         const complete = this.frames, spoken = this.voiced;
         this.reset();
         return { began, complete, voiced: spoken };
@@ -456,7 +470,7 @@ export class VoiceClient {
       if (access && !microphoneAccessAllows(access.status, platform)) throw new MicrophoneAccessError(access.status);
       step = "device";
       if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("Microphone capture needs a secure page.", "NotSupportedError");
-      const stream = await this.openMicrophone();
+      const stream = await openVoiceMicrophone(this.inputDevice);
       if (!current()) { stream.getTracks().forEach(track => track.stop()); return false; }
       this.stream = stream;
       step = "worklet";
@@ -480,17 +494,6 @@ export class VoiceClient {
       return false;
     } finally {
       if (attempt === this.micAttempt) this.micPending = false;
-    }
-  }
-  /** The chosen microphone, or the system default when it is no longer connected. */
-  private async openMicrophone() {
-    const audio = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-    if (!this.inputDevice) return navigator.mediaDevices.getUserMedia({ audio, video: false });
-    try {
-      return await navigator.mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: this.inputDevice } }, video: false });
-    } catch (error) {
-      if (!(error instanceof DOMException) || !["OverconstrainedError", "NotFoundError"].includes(error.name)) throw error;
-      return navigator.mediaDevices.getUserMedia({ audio, video: false });
     }
   }
   /** Play through the chosen speaker, or the system default when it is gone

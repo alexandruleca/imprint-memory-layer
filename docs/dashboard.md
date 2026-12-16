@@ -182,6 +182,8 @@ Your own notes: [Notes](notes.md) says what they are, who can read them and how 
 
 ### Chat
 
+- The microphone beside the message box [dictates into the draft](notes.md#dictating).
+  Stop dictation, check the text and press **Send** when ready.
 - Chats are listed by date; each can be renamed or deleted (deleting asks first).
   The last open chat is reopened.
   A conversation with Echo is a chat too, marked with a sound-wave icon ([ADR 0146](adr/0146-echo-saves-its-conversations-in-chat-history-and-carries-chats-on.md)).

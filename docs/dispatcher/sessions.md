@@ -55,7 +55,8 @@ Each has a `dispatch.mend.*` threshold:
 - the same pass-over reason for one Task for `dispatch.mend.pass_over_minutes` (30 by default);
 - `dispatch.mend.failures_in_a_row` (2) failed sessions in a row on the device;
 - a failure-limit switch-off (`dispatch.mend.switch_off`), recorded when the Dispatcher switched the other roles off and over once you switch a role other than Mend on again. Manually switching roles off does not generate this symptom.
-- a Done Task not landed for `dispatch.mend.not_landed_hours` (2);
+- a Done Task still waiting to land after `dispatch.mend.not_landed_hours` (2), unless it is **waiting for your merge**.
+  That wait stays in [Waiting to land](landing.md) without triggering Mend, however long it takes.
 - `dispatch.mend.deploy_conflicts` (2) times Land met conflicts on one Done Task within `dispatch.mend.deploy_conflict_hours` (24): each landing session that began with Git stopped on conflicts counts once.
   The symptom can appear on any paired device that has received the conflict notes and clears when the Task lands or the count in the window falls below the threshold;
 - a failed CI result on the base, when `gh` is available (`dispatch.mend.ci_failed`). Mend checks completed push runs for the current remote head and reports one symptom per failing commit. The entry lists the failed, timed-out, startup-failure and action-required workflows. Land supplies the verdict for bases it already checks. `istaryo tasks dispatch status` waits for the check at most once every five minutes, the Board's strip refreshes it in the background, and Needs you shows the last answer.

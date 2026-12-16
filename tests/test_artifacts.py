@@ -235,13 +235,13 @@ class IntakeTests(ArtifactsTestCase):
 
     def test_files_by_path_come_only_from_the_allowed_roots(self):
         state = self.make(files={'index.html': '<img src="home.png">'},
-                          paths={'home.png': str(self.root / 'shots' / 'home.png')}, roots=[str(self.root)])
+                          paths={'home.png': str(self.root / 'shots' / 'home.png')}, roots=[os.path.realpath(self.root)])
         self.assertIn('home.png', {f['path'] for f in state['versions'][0]['files']})
         refused = {'hidden folder': self.root / '.secret' / 'a.png', 'secrets': self.root / 'server.pem',
                    'outside': self.outside, 'no such file': self.root / 'missing.png'}
         for reason, local in refused.items():
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
-                self.make(paths={'x.png': str(local)}, files={'index.html': '<p></p>'}, roots=[str(self.root)])
+                self.make(paths={'x.png': str(local)}, files={'index.html': '<p></p>'}, roots=[os.path.realpath(self.root)])
 
     def test_a_filesystem_root_or_the_home_folder_is_no_root(self):
         here = Path(__file__).resolve()
@@ -298,7 +298,7 @@ class IntakeTests(ArtifactsTestCase):
     def test_a_link_inside_the_root_to_a_file_outside_is_refused(self):
         (self.root / 'link.png').symlink_to(self.outside)
         with self.assertRaisesRegex(ValueError, 'outside'):
-            self.make(paths={'x.png': str(self.root / 'link.png')}, files={'index.html': '<p></p>'}, roots=[str(self.root)])
+            self.make(paths={'x.png': str(self.root / 'link.png')}, files={'index.html': '<p></p>'}, roots=[os.path.realpath(self.root)])
 
     def test_a_text_file_with_a_credential_refuses_the_publish(self):
         with self.assertRaisesRegex(ValueError, r'app\.js holds what looks like a credential'):
