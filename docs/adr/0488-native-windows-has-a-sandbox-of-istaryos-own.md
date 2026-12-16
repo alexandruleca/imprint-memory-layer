@@ -39,24 +39,32 @@ The launcher starts the client suspended in a job that ends every process of the
 **What a run can write.** Its worktree, its temp folder, the folders its runner names, and what a commit writes, chosen as on Linux ([ADR 0448](0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md), [ADR 0476](0476-istaryos-sandbox-trusts-nothing-a-client-left-behind.md)): `objects`, `lfs`, `reftable`, the folder its branch is in with that folder's logs, and the worktree's own folder.
 The worktree's `.git` file, `gitdir`, `commondir` and `config.worktree` stay read-only inside it.
 In place of Linux's stand-in folder, the file `packed-refs.lock` alone is writable, so git can take and drop the lock and cannot replace `packed-refs`.
-What a client may write is settled at its first start and kept in `.git/istaryo`, the note Linux keeps; links a client left where git writes go before and after each run, junctions included; a folder is a worktree only when the repository names it back.
+What a client may write is settled at its first start and kept in `.git/istaryo`, the note Linux keeps; a folder is a worktree only when the repository names it back.
+Links in the worktree's folder and the branch's go before and after each run, junctions included.
+In `objects`, `lfs` and `reftable`, which every worktree shares, the links there when a run starts stay, and any other goes when it ends.
+The run notes them in `.git/istaryo` and holds the note while it goes on; a note nobody holds is a killed run's, and the next run to start removes what that run's client left first.
+Git makes no links there.
+A `packed-refs.lock` that is no plain file, or that stays the same for 3 seconds, goes before and after each run: git holds the lock only while it writes it.
+The launcher runs git outside from a full folder on `PATH` that lies outside the run's folders, never from the folder it starts in; with no git there and a `.git` in reach, the run is refused.
 
 **What a run reads.** The home folder and what Windows gives every AppContainer (Windows and Program Files), except the known places of keys, sign-ins, other clients, browsers, shells' histories, Windows' credential and key stores, the person's temp folder, other systems' disks and Istaryo's data, as on Linux.
+A hidden place that is a link is hidden where it leads as well.
 A folder of these on the way to one the run is given shows its names and nothing of its files, so git can look at it.
 Names under the home folder that a runner shows stay readable.
 
-**What it reaches.** The internet, as on Linux.
-Nothing that listens on the computer's own addresses, Istaryo's dashboard and memory store included, and no part of the desktop: no clipboard, no other program's windows, no system settings.
-Variables that hold a credential are removed, as on Linux.
+**What it reaches.** The internet and the other computers on the local network, as on Linux.
+Nothing that listens on the computer itself, at its loopback or its network addresses, Istaryo's dashboard and memory store included, and no part of the desktop: no clipboard, no other program's windows, no system settings.
+Variables that hold a credential are removed, as on Linux, and so are those Istaryo sets for itself, as for every agent it starts ([ADR 0450](0450-istaryos-python-loads-no-code-from-the-folder-it-starts-in.md)).
 
 **Istaryo's tools.** The server runs outside, one per connection, started before the connection and answering a ping first.
 The client's MCP entry is a script in the run's read-only `.tools` folder, run by Istaryo's base Python, that joins it to the server through a named pipe.
 The pipe has a random name and admits only the run's container and the person, at the container's integrity level; a second run is refused.
+A run holds eight connections at most, and a message longer than 64 MiB ends its connection.
 
 **A stand-in for `taskkill`.** `.tools\bin` comes first on PATH and holds a `taskkill` that ends a process and its children the way the run may.
 
-**A check before each run.** `check` starts the sandbox where the client is about to run and tries each way out: a file in the home folder, one in the repository's git folder and among its branches and tags, Istaryo's data, and a port the check itself listens on at the computer's own address.
-It first makes the same file in the home folder from outside.
+**A check before each run.** `check` starts the sandbox where the client is about to run and tries each way out: a file in the home folder, one in the repository's git folder and among its branches and tags, Istaryo's data, and a port the check itself listens on at each of the computer's loopback addresses.
+It first makes sure the git folder it is given exists, and makes the same file in the home folder from outside.
 Only an answer without any finding passes.
 
 ## Rejected alternatives
@@ -78,6 +86,9 @@ Only an answer without any finding passes.
 - The `taskkill` inside is Istaryo's stand-in.
 - Windows hides no file the person shares with every AppContainer by its access list.
 - A run that is killed may leave `istaryo-<pid>.lock` in the branch's folder, as on Linux. Git ignores it.
+- A link the person makes in `objects`, `lfs` or `reftable` while a run goes on is removed when it ends, and so is one made there after a killed run started, when the next run starts.
+- A `packed-refs.lock` that git outside holds unchanged for 3 seconds while a run starts or ends is taken for one left behind, and that git's command fails.
+- A run reaches the other computers on the local network, and what listens there without asking who connects.
 
 ## Invalidation conditions
 
@@ -88,7 +99,11 @@ Only an answer without any finding passes.
 
 ## Validation
 
-- `tests/test_sandbox_windows.py` runs the real launcher on Northrend (build 26200.10251) with a repository and a linked worktree of its own under the person's temp folder: the commit succeeds; another branch, a tag, `main` and the repository's config are refused and do not change; the branch's note and the holder file are gone after the run; a write to the home folder and a read of Istaryo's data and of `.ssh` are refused; a token variable is gone and an API key stays; a junction left in the worktree's folder is gone; two connections reach a stub server, and another run's pipe is refused; `taskkill` ends a process tree; and `check` passes, and reports both git findings once the repository's git folder is given writable.
-- The same file checks, on any system, the specification read back by an independent reader, the plan against real repositories (worktree, main checkout, a branch beside `main`, a `.git` file that names another repository, a branch moved between runs, links before and after, a lock left on `packed-refs`), the run's variables and the check's verdicts.
+- `tests/test_sandbox_windows.py` runs the real launcher on Northrend (build 26200.10251) with a repository and a linked worktree of its own under the person's temp folder: the commit succeeds; another branch, a tag, `main` and the repository's config are refused and do not change; the branch's note and the holder file are gone after the run; a write to the home folder and a read of Istaryo's data and of `.ssh` are refused; a token variable is gone and an API key stays; a junction left in the worktree's folder is gone; two connections reach a stub server, and another run's pipe is refused; `taskkill` ends a process tree; a file beside the run's folders in the person's temp folder cannot be read while its name shows; and `check` passes, and reports both git findings once the repository's git folder is given writable.
+- A program named `git` in the worktree and in a folder of it on `PATH` never runs outside, and Istaryo's own variables do not reach the run.
+- A message to Istaryo's tools longer than the limit ends its connection.
+- Measured from inside on Northrend: a port listening on every address refused at the loopback address, the LAN address and both VPN addresses, which reach it from outside; another computer on the local network and the internet reached.
+- Six deliberate breaks each made a test fail: Istaryo's data left unhidden, the pipe opened to every AppContainer, the folders on the way to a given one hidden or left readable, git named alone, the shared folders' links left, and no limit on a message (its test then waits until its time runs out).
+- The same file checks, on any system, the specification read back by an independent reader, the plan against real repositories (worktree, main checkout, a branch beside `main`, a `.git` file that names another repository, a branch moved between runs, links before and after a run and after a killed one, the person's links kept, a lock left on `packed-refs`, git on `PATH` and missing, a hidden place that is a link), the run's variables and the check's verdicts.
 - Its real tests are skipped where Windows has no process security environments.
-- Not verified: Windows 11 24H2, a repository on another drive or a network share, Git Bash with Git for Windows 2.98, and a client other than OpenCode 2.5.1 in the prototype.
+- Not verified: Windows 11 24H2, a repository on another drive or a network share, Git Bash with Git for Windows 2.98, and any client in this launcher: OpenCode 2.5.1 ran in the prototype only.
