@@ -113,6 +113,45 @@ class OpenCodeSessionTests(unittest.TestCase):
         self.assertEqual(opencode_sessions.export(self.store), [])
         self.assertFalse(path.exists())
 
+    def test_a_database_on_a_wsl_share_is_read_from_a_copy_with_what_its_log_holds(self):
+        # SQLite cannot open a write-ahead database over \\\\wsl.localhost (ADR 0446).
+        database = self.store / 'opencode.db'
+        _v2(database, [{'id': 'ses_a', 'cwd': '/home/u/app', 'messages': [('msg_1', 'user', {'text': 'First'}, [])]}])
+        writer = sqlite3.connect(database)
+        self.addCleanup(writer.close)
+        writer.execute('PRAGMA journal_mode=WAL')
+        writer.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)',
+                       ('msg_2', 'ses_a', 'user', 1, 2000, 2000, json.dumps({'text': 'Only in the log'})))
+        writer.commit()
+        self.assertTrue((self.store / 'opencode.db-wal').stat().st_size)
+        with patch.object(opencode_sessions, '_on_share', return_value=True), \
+                patch.object(opencode_sessions.sqlite3, 'connect', wraps=sqlite3.connect) as connect:
+            exported = opencode_sessions.export_session('ses_a', self.store)
+        opened = Path(connect.call_args.args[0])
+        self.assertNotEqual(opened.parent, self.store)
+        self.assertFalse(opened.parent.exists(), 'the copy is removed')
+        self.assertEqual(self.messages(exported), [('user', 'First'), ('user', 'Only in the log')])
+        self.assertTrue(opencode_sessions._on_share(Path(r'\\wsl.localhost\Ubuntu\home\u\opencode.db')))
+        self.assertFalse(opencode_sessions._on_share(database))
+
+    def test_a_copy_is_taken_again_when_a_checkpoint_ran_during_it(self):
+        database = self.store / 'opencode.db'
+        _v2(database, [{'id': 'ses_a', 'cwd': '/home/u/app'}])
+        with tempfile.TemporaryDirectory() as folder, patch.object(opencode_sessions.time, 'sleep'):
+            changes = iter([True, False])
+
+            def copy(source, target):
+                Path(target).write_bytes(Path(source).read_bytes())
+                if next(changes, False):
+                    os.utime(source, (1, 1))
+            with patch.object(opencode_sessions.shutil, 'copyfile', side_effect=copy) as copied:
+                self.assertEqual(opencode_sessions._copy(database, Path(folder)).name, 'opencode.db')
+            self.assertEqual(copied.call_count, 2)
+            times = iter(range(2, 100))
+            with patch.object(opencode_sessions.shutil, 'copyfile', side_effect=lambda *_: os.utime(database, (next(times),) * 2)), \
+                    self.assertRaises(sqlite3.OperationalError):
+                opencode_sessions._copy(database, Path(folder))
+
     def test_v1_database_is_read_from_its_messages_and_parts(self):
         _v1(self.store / 'opencode-beta.db')
         path = str(opencode_sessions.export(self.store)[0])
