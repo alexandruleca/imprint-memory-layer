@@ -20,6 +20,7 @@ class FeatureQueueTests(CombinedCase):
         self.task = second
         with patch.dict(os.environ, {'FAKE_WRITE': '{"second.txt":"second"}'}):
             head = self.merged()
+        self.task = min(first, second)  # Combined review claims the first eligible child in ID order.
         config.register_workspace('paired')
         if verdict_synced:
             self.assertEqual(self.review()['outcome'], 'passed')
