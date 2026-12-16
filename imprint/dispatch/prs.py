@@ -146,14 +146,14 @@ def unanswered(remote_url: str, branch: str | None) -> bool:
     return time.monotonic() - _unanswered.get(key, float('-inf')) < TTL
 
 
-def create(remote_url: str, *, base: str, head: str, title: str, body: str) -> dict:
+def create(remote_url: str, *, base: str, head: str, title: str, body: str, draft: bool = False) -> dict:
     """Open a pull request from ``head`` into ``base``: it, as ``find`` gives
     it; GitHubError when it cannot be opened."""
     repo = github_repo(remote_url)
     if not repo or not available():
         raise GitHubError('gh is not available for this remote')
     out = _gh('pr', 'create', '--repo', repo, '--base', base, '--head', head, '--title', title, '--body-file', '-',
-              body=body, optional=False)
+              *(['--draft'] if draft else []), body=body, optional=False)
     forget(remote_url, head)
     url = next((line.strip() for line in reversed(out.splitlines()) if '/pull/' in line), '')
     try:
