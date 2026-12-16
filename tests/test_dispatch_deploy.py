@@ -239,6 +239,18 @@ class DeployTests(DeployCase):
         self.assertIn(f"Deployed {handoff['commit'][:12]} to origin/dev", self.notes('deployed')[0])
         self.assertEqual(deploy.candidates('default'), [])
 
+    def test_land_sees_a_manual_dev_merge_from_a_release_checkout(self):
+        _git(self.repo, 'checkout', '-qb', 'main', '--track', 'origin/main')
+        before = self.remote('refs/heads/main')
+        tip = self.move_base('release.txt', 'Work already landed')
+        _git(self.repo, 'fetch', '-q', 'origin')
+        tasks.system_checkpoint(self.task, 'landed by hand', branch='dev', commit=tip)
+        tasks.move(self.task, 'done', actor=tasks.USER)
+        run = self.dispatcher.land()
+        self.assertIsNotNone(run)
+        self.assertIn('already in origin/dev', run['detail'])
+        self.assertEqual(self.remote('refs/heads/main'), before)
+
     def test_a_person_done_task_already_in_the_base_is_noted(self):
         handoff = self.person_done()
         _git(self.repo, 'push', '-q', 'origin', f"{handoff['commit']}:refs/heads/dev")

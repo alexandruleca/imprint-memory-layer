@@ -304,7 +304,8 @@ def landability_lines(worktree: dict, handoff: dict | None = None) -> list[str]:
     if stacked:
         named = ', '.join(_line(t) for t in stacked)
         lines.append(f'- Landability: stacked on {named} — the branch carries another Task\'s commits '
-                     'that are not on the base. That is a finding that sends the Task back.')
+                     'that were outside the base at checkpoint time. Verify against the current remote base '
+                     'and any published dev integration before returning the Task for a dependency still missing.')
     if worktree.get('merge_pending') and not worktree.get('catch_up'):
         lines.append('- Landability: base merge unclean — Istaryo could not take the base in cleanly '
                      '(conflicts remain). That is a finding once settled, or return the Task to Ready '

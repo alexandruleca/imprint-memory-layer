@@ -95,6 +95,23 @@ class LandingReasons(unittest.TestCase):
         self.assertFalse(answer['landed'])
         self.assertEqual(answer['reason'], landing.NOT_PUSHED)
 
+    def test_the_remote_dev_history_counts_before_the_release_on_main(self):
+        _git(self.repo, 'push', '-q', 'origin', 'dev:main')
+        work = _commit(self.repo, 'work', 'landed', 'the change')
+        _git(self.repo, 'push', '-q', 'origin', 'dev')
+        _git(self.repo, 'checkout', '-qb', 'main', '--track', 'origin/main')
+        with patch.object(self, 'folder', return_value={**self.folder(), 'branch': 'main'}):
+            checkpoint = self.state(commit=work, branch='dev', pushed=True)
+            answer = self.compute(checkpoint)
+            self.assertTrue(answer['landed'], answer)
+            self.assertFalse(answer['as_guard'])
+            self.assertTrue(self.compute(self.state(commit=work, pushed=True,
+                                                    landing_commit={'reviewed': work, 'commit': work}))['landed'])
+            with patch.object(landing, '_branch_origin', return_value=('main', self.base)):
+                self.assertFalse(self.compute(checkpoint)['landed'])
+            _git(self.repo, 'update-ref', '-d', 'refs/remotes/origin/dev')
+            self.assertFalse(self.compute(checkpoint)['landed'])
+
     def test_stacked_from_checkpoint(self):
         work = self.branch_work()
         _git(self.repo, 'push', '-q', 'origin', 'task/abc12-work')
