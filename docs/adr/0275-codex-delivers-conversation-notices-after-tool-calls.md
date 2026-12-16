@@ -3,10 +3,11 @@ title: ADR 0275 — Codex delivers conversation notices after tool calls
 description: Imprint uses the Codex session ID from MCP tool-call metadata to share a notice file with Codex's PostToolUse and UserPromptSubmit hooks.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-30
 - Scope: T-ja5sb, Codex stdio sessions and POSIX notice hooks
 - Amends: [ADR 0240](0240-the-persons-comments-reach-a-working-agent-after-its-next-tool-call.md) — extends conversation-based notice delivery to Codex
+- Amended by: [ADR 0475](0475-the-hook-after-a-tool-call-tells-what-waits-and-replies-stay-clean.md) — its scope: Codex on native Windows has the hook too, as a call of the session's Imprint server
 - Related: [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) (delivery and the 100 ms budget)
 
 ## Context

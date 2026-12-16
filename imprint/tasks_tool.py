@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 
-from . import tasks
+from . import client_session, tasks
 from .tasks.text import indented, one_line
 
 STATUS_LABELS = tasks.STATUS_LABELS
@@ -20,58 +20,54 @@ COLUMN_LINES = 20
 
 
 def session() -> str:
-    """The agent session this MCP server serves (ADR 0210): the client's own
-    conversation id where it passes one (Claude Code's in the environment,
-    Codex's in each tool call's ``_meta``, ADR 0275), else this process."""
-    conversation = (os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('IMPRINT_CLIENT_SESSION')
-                    or _codex_conversation)
+    """The agent session this call is for (ADR 0210): the client's own
+    conversation where the server knows it (``client_session``), else this
+    server's process."""
+    conversation = client_session.conversation()
     if conversation:
         return tasks.sessions.conversation(conversation)
+    return _process()
+
+
+def _process() -> str:
     from . import agent_activity
     return tasks.sessions.process(agent_activity.current().get('session') or os.getpid())
 
 
-# ── The conversation a client names in its tool calls (ADR 0275) ──
-#
-# Codex gives its MCP servers no conversation id in their environment, but
-# sends its session id (the root thread's id, which its subagents share and
-# its hooks receive as session_id) in every tool call's _meta. The first one
-# a call names is this server's conversation from then on.
-
-META_KEYS = ('sessionId', 'threadId')
-_CONVERSATION = re.compile(r'[A-Za-z0-9-]{8,128}')
-_codex_conversation: str | None = None
-
-
-def conversation_in(meta) -> str | None:
-    """The conversation a tool call's ``_meta`` names: Codex's ``sessionId``,
-    else its ``threadId``; None when it names none that a file name can hold."""
-    if not isinstance(meta, dict):
-        return None
-    for key in META_KEYS:
-        value = meta.get(key)
-        if isinstance(value, str) and _CONVERSATION.fullmatch(value):
-            return value
-    return None
+def call_begins(client: str | None, meta: dict, tool: str) -> bool:
+    """Settle which conversation a tool call is for, before the tool can
+    claim or name anything for it. Returns whether the client's hook tells
+    that session what waits, so the reply need not; ``client_session.ended``
+    must follow."""
+    known = client_session.conversation()
+    if client_session.begin(tasks.client_id(client), meta, tool):
+        _learned(client, first=known is None)
+    for subagent in client_session.joined():
+        _hears_for(tasks.sessions.conversation(subagent))
+    return client_session.hears_by_hook()
 
 
-def learn_conversation(meta) -> bool:
-    """Take the conversation a tool call names as this server's session, if
-    none is known yet: the environment's comes first, and the first call's
-    stays. Returns whether this call taught it."""
-    global _codex_conversation
-    if _codex_conversation or os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('IMPRINT_CLIENT_SESSION'):
-        return False
-    conversation = conversation_in(meta)
-    if conversation is None:
-        return False
-    _codex_conversation = conversation
-    try:  # The Agents page finds the session's transcript by it (ADR 0233).
+def _learned(client: str | None, first: bool) -> None:
+    """Show the conversation this server now serves on the Agents page, which
+    finds its transcript by it (ADR 0233), and let it hear what the person
+    wrote to this process before it was known."""
+    if first:
+        _hears_for(_process())
+    try:
         from . import agent_activity
-        agent_activity.set_board(tasks.sessions.conversation(conversation))
-    except Exception:
+        agent_activity.set_board(session(), actor(client).get('name'))
+    except Exception:  # It may not cost the agent its call.
         pass
-    return True
+
+
+def _hears_for(former: str) -> None:
+    """Let this session hear what the person wrote to ``former``, the name
+    this server had for it, or for its subagent, until now."""
+    try:
+        from . import agent_messages
+        agent_messages.follow(former, session())
+    except Exception:  # It may not cost the agent its call.
+        pass
 
 
 def actor(client: str | None = None, workspace: str = '') -> dict:
@@ -115,16 +111,17 @@ def _named(actor: dict, workspace: str) -> tuple[dict, str]:
 
 # ── The holder's Imprint keeps its claims alive ──────────────────
 
-_activity = {'at': None}
+_active_at: dict[str, float] = {}  # session -> its last call
 
 
 def touch() -> None:
-    """The session just called Imprint: activity that counts as progress."""
-    _activity['at'] = time.time()
+    """The session just called Istaryo: activity that counts as progress."""
+    _active_at[session()] = time.time()
 
 
 def renew_now() -> int:
-    """Renew this session's claim leases; past a Dispatched deadline, stop the run.
+    """Renew the claim leases of the sessions this server serves; past a
+    Dispatched deadline, stop the run.
 
     The holder's MCP server renews without the dashboard. When
     ``IMPRINT_DISPATCH_DEADLINE`` has passed, renewals stop and this process's
@@ -132,13 +129,19 @@ def renew_now() -> int:
     off still ends the session (ADR 0376 / T-ytc4j).
     """
     from .tasks import claims as claim_leases
-    renewed = tasks.renew(session(), active_at=_activity['at'])
+    client_session.announce()
+    renewed = 0
+    for conversation in client_session.served():
+        with client_session.acting_as(conversation):
+            renewed += tasks.renew(session(), active_at=_active_at.get(session()))
     if claim_leases.past_dispatch_deadline():
         _stop_dispatch_run_past_deadline()
-    try:
-        refresh_prompt_notices()
-    except Exception:  # A busy store or a full disk must not stop the renewals.
-        pass
+    for conversation in client_session.served():
+        with client_session.acting_as(conversation):
+            try:
+                refresh_prompt_notices()
+            except Exception:  # A busy store or a full disk must not stop the renewals.
+                pass
     return renewed
 
 
@@ -163,9 +166,9 @@ _renewing: dict = {'thread': None, 'stop': None}
 
 
 def start_renewing(interval: float = 60) -> None:
-    """Renew this session's leases now and then every ``interval`` seconds,
-    until ``stop_renewing``, and prepare its notices again within
-    ``POKE_SECONDS`` of a poke (ADR 0240)."""
+    """Renew the leases of this server's sessions now and then every
+    ``interval`` seconds, until ``stop_renewing``, and prepare a session's
+    notices again within ``POKE_SECONDS`` of its poke (ADR 0240)."""
     import threading
     stop = threading.Event()
 
@@ -181,11 +184,12 @@ def start_renewing(interval: float = 60) -> None:
                 if renewed is None or time.monotonic() - renewed >= interval:
                     renewed = time.monotonic()
                     renew_now()
-                elif poked():
-                    refresh_prompt_notices()
+                else:
+                    _refresh_poked()
             except Exception:  # A busy or missing store must not end the renewals.
                 pass
             stop.wait(min(POKE_SECONDS, interval))
+    client_session.announce()  # before the first call, whose hook looks for it
     thread = threading.Thread(target=loop, name='imprint-task-leases', daemon=True)
     _renewing.update(thread=thread, stop=stop)
     thread.start()
@@ -200,6 +204,7 @@ def stop_renewing(timeout: float = 10.0) -> None:
         return
     stop.set()
     thread.join(timeout)
+    client_session.withdraw()
     _renewing.update(thread=None, stop=None)
 
 
@@ -304,28 +309,29 @@ def notices(workspace: str | None = None, client: str | None = None) -> str:
     from . import notices as registry
     me = actor(client, workspace or '')
     workspace = workspace or None
-    _settle_prompt_file(me['session'], workspace)
-    keys, text = registry.gather(me, workspace)
-    if not keys:
-        return ''
-    if not registry.settle(keys, me['session'], 'reply', workspace=workspace):
-        return ''  # Another reply or a hook told it meanwhile.
-    return text
+    with registry.deciding(registry.files(me['session'])):
+        _settle_prompt_file(me['session'], workspace)
+        keys, text = registry.gather(me, workspace)
+        if not keys or not registry.settle(keys, me['session'], 'reply', workspace=workspace):
+            return ''  # Nothing waits, or another session was told it meanwhile.
+        return text
 
 
-# ── The clients' notice hooks (ADRs 0212, 0240, 0275) ────────────
+# ── The clients' notice hooks (ADRs 0212, 0240, 0275, 0475) ──────
 #
-# After each tool call and on each prompt, Claude Code and Codex run a shell
-# script (prompt_notices.sh) that prints `<conversation>.notice` from
-# data/prompt-notices as the hook's reply, without starting Python. This
-# server keeps the file current on each renewal and when poked
+# After each tool call, and on each prompt where the client takes it, a shell
+# script (prompt_notices.sh) or OpenCode's plugin prints
+# `<conversation>.notice` from data/prompt-notices as the hook's reply,
+# without starting Python; the hook of Codex on Windows asks this server for
+# it (hook_reply). This server keeps the file current on each renewal, when
+# poked and after each call whose reply leaves the telling to the hook
 # (imprint/notices.py).
 
 POKE_SECONDS = 2.0
-# The poke file's mtime at the last refresh, compared as file state to file
-# state. Wall clock vs filesystem time is a different pair of clocks: on
-# Windows a last-write can sit ahead of a later time.time() (T-p93xa).
-_refreshed = {'poke_mtime_ns': None}
+# Each conversation's poke file's mtime at its last refresh, compared as file
+# state to file state. Wall clock vs filesystem time is a different pair of
+# clocks: on Windows a last-write can sit ahead of a later time.time() (T-p93xa).
+_poke_seen: dict[str, int | None] = {}
 
 
 def _settle_prompt_file(board_session: str, workspace: str | None) -> None:
@@ -341,26 +347,54 @@ def _settle_prompt_file(board_session: str, workspace: str | None) -> None:
 
 
 def refresh_prompt_notices(workspace: str | None = None, client: str | None = None) -> None:
-    """Prepare what this conversation's hooks should print next: the notice
-    file first, then its keys, so a keys file never claims a notice that
-    was not there to print."""
+    """Prepare what this conversation's hooks should print next."""
     from . import notices as registry
     found = registry.files(session())
     if found is None:
-        _refreshed['poke_mtime_ns'] = None
         return
-    try:
-        _refreshed['poke_mtime_ns'] = found.poke.stat().st_mtime_ns
-    except OSError:
-        _refreshed['poke_mtime_ns'] = None
+    with registry.deciding(found):
+        _prepare(found, workspace, client)
+
+
+def _prepare(found, workspace: str | None, client: str | None) -> None:
+    """``refresh_prompt_notices`` for who already holds ``registry.deciding``."""
+    from . import notices as registry
+    _poke_seen[session()] = _poke_time(found)
     registry.sweep(found.folder)
     # Not only the Board speaks: the person's messages reach sessions on any workspace (ADR 0245).
     me = actor(client, workspace or '')
     workspace = workspace or None
     _settle_prompt_file(me['session'], workspace)
-    keys, text = registry.gather(me, workspace)
+    keys, text = registry.gather(me, workspace, registry.HOOK_CAPS.get(me.get('client'), registry.CAP))
     if keys:
         registry.write(found, keys, text)
+
+
+def hook_reply(event: object, conversation: object, client: str | None = None) -> str:
+    """Answer a client's hook that calls this server instead of a script:
+    what waits for the session, once, as the hook's JSON; '' when nothing
+    does. It opens no database unless something arrived."""
+    from . import notices as registry
+    if event not in registry.EVENTS or not isinstance(conversation, str):
+        return ''
+    if client_session.introduce(conversation):
+        _learned(client, first=True)
+    found = registry.files(session())
+    if found is None:
+        return ''
+    registry.leave_stamp(session().partition(':')[2], event)
+    with registry.deciding(found):
+        if poked():
+            _prepare(found, None, client)
+        text = registry.take(found, event)
+    return json.dumps({'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}) if text else ''
+
+
+def _poke_time(found) -> int | None:
+    try:
+        return found.poke.stat().st_mtime_ns
+    except OSError:
+        return None
 
 
 def poked() -> bool:
@@ -369,12 +403,16 @@ def poked() -> bool:
     that refresh recorded)."""
     from . import notices as registry
     found = registry.files(session())
-    if found is None:
-        return False
-    try:
-        return found.poke.stat().st_mtime_ns != _refreshed['poke_mtime_ns']
-    except OSError:
-        return False
+    now = _poke_time(found) if found else None
+    return now is not None and now != _poke_seen.get(session())
+
+
+def _refresh_poked() -> None:
+    """Prepare the notices of the sessions something arrived for."""
+    for conversation in client_session.served():
+        with client_session.acting_as(conversation):
+            if poked():
+                refresh_prompt_notices()
 
 
 def persons_comments(task: str, board_session: str, workspace: str | None) -> str:

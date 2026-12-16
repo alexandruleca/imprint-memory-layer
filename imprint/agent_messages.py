@@ -3,9 +3,9 @@
 The dashboard's Live view lets the person write to any running agent
 session, with or without a Task. A message is redacted and kept with the
 session in ``agent_activity.sqlite3`` on this device, never synced. It
-reaches the agent through the notice registry (ADR 0240): on its next
-Imprint tool reply in every client, and in Claude Code after its next tool
-call or on its next prompt, each message once. Sending pokes the session's
+reaches the agent through the notice registry (ADRs 0240, 0475), each
+message once: after its next tool call or on its next prompt where its
+client's hook runs, else on its next Imprint tool reply. Sending pokes the session's
 server, which prepares the hook's notice within seconds.
 
 When the session holds a Task, a copy of the message lands on the Task as
@@ -123,6 +123,17 @@ def send(board_session: str, text: str, *, remote_device: str | None = None,
         conn.commit()
     notices.poke([board_session])
     return message
+
+
+def follow(before: str, now: str) -> None:
+    """Hand what waits for a session under the name ``before`` to ``now``,
+    the name its server learned for it since."""
+    if before == now or not agent_activity._db_path().exists():
+        return
+    with agent_activity.connection() as conn:
+        conn.execute("UPDATE agent_messages SET board_session = ? WHERE board_session = ? AND state != 'delivered'",
+                     (now, before))
+        conn.commit()
 
 
 def messages(board_session: str, *, limit: int = 200) -> list[dict]:

@@ -57,6 +57,9 @@ def main(argv=None):
     # The launcher's own process in the distribution, whose ancestors hold
     # the client's command line (Cursor's flags, ADR 0277).
     parser.add_argument('--client-pid', default='')
+    # The process that started the launcher: the client, which its hooks look
+    # for among their ancestors (ADR 0475).
+    parser.add_argument('--client-parent', default='')
     parser.add_argument('action', choices=['mcp', 'hook', 'cli', 'probe'])
     parser.add_argument('args', nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
@@ -82,6 +85,8 @@ def main(argv=None):
             os.environ['IMPRINT_CLIENT_PID'] = args.client_pid
         except ValueError:
             pass
+    if re.fullmatch(r'[0-9]{1,10}', args.client_parent):
+        os.environ['IMPRINT_CLIENT_PARENT'] = args.client_parent
     os.chdir(cwd)
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')

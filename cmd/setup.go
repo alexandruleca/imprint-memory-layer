@@ -1162,6 +1162,8 @@ func setupShellAlias(name, targetPath string) {
 //     read (ADR 0142)
 //   - PermissionRequest: offer each permission prompt and question to the
 //     dashboard beside the terminal's dialog (ADR 0249)
+//   - UserPromptSubmit, PostToolUse, PostToolUseFailure: tell what the
+//     session's Istaryo server prepared for it (ADRs 0212, 0240, 0475)
 func setupHooks(settingsPath string, bp backendPaths) {
 	writeClaudeCodeHooks(settingsPath, bp, runtime.GOOS != "windows" || gitBashFound())
 }
@@ -1176,7 +1178,7 @@ type hookSpec struct {
 
 // claudeCodeHooks are the hooks Imprint registers with Claude Code; the
 // notice hooks, on each prompt and after each tool call, only where a shell
-// runs them (ADRs 0212, 0240).
+// runs them (ADRs 0212, 0240, 0475).
 func claudeCodeHooks(hp hooks.Paths, promptHook bool) []hookSpec {
 	specs := []hookSpec{
 		{"Stop", "", hooks.StopCommand(hp), 120, true},
@@ -1188,7 +1190,9 @@ func claudeCodeHooks(hp hooks.Paths, promptHook bool) []hookSpec {
 	}
 	if promptHook {
 		specs = append(specs, hookSpec{"UserPromptSubmit", "", hooks.PromptNoticesCommand(hp), 5, false},
-			hookSpec{"PostToolUse", "", hooks.ToolNoticesCommand(hp), 5, false})
+			hookSpec{"PostToolUse", "", hooks.ToolNoticesCommand(hp, "PostToolUse"), 5, false},
+			// A call that fails fires this in place of PostToolUse.
+			hookSpec{"PostToolUseFailure", "", hooks.ToolNoticesCommand(hp, "PostToolUseFailure"), 5, false})
 	}
 	return specs
 }
@@ -1213,7 +1217,7 @@ func writeClaudeCodeHooks(settingsPath string, bp backendPaths, promptHook bool)
 	}
 }
 
-// promptNoticesMarker is in every notice hook command Imprint registers.
+// promptNoticesMarker is in every notice hook command that runs the script.
 const promptNoticesMarker = "prompt_notices.sh"
 
 // gitBashFound reports whether Claude Code on Windows has Git Bash to run

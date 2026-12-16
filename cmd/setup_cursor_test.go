@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/hunter/imprint/internal/hooks"
@@ -62,6 +61,11 @@ func TestCursorSetupWritesItsHooksBesideTheUsersOwn(t *testing.T) {
 		"beforeShellExecution": {{"command": hooks.CursorApprovalCommand(hp), "timeout": hooks.CursorApprovalTimeout}},
 		"beforeMCPExecution":   {{"command": hooks.CursorApprovalCommand(hp), "timeout": hooks.CursorApprovalTimeout}},
 	}
+	if runtime.GOOS != "windows" { // where a shell runs them (ADR 0475)
+		notices := func(event string) string { return hooks.ToolNoticesCommand(hp, event) }
+		want["postToolUse"] = append(want["postToolUse"], map[string]any{"command": notices("PostToolUse"), "timeout": 5})
+		want["preToolUse"] = []map[string]any{{"command": notices("PreToolUse"), "matcher": "^MCP:", "timeout": 5}}
+	}
 	got, _ := json.Marshal(data["hooks"])
 	wanted, _ := json.Marshal(want)
 	if string(got) != string(wanted) {
@@ -75,10 +79,8 @@ func TestCursorSetupWritesItsHooksBesideTheUsersOwn(t *testing.T) {
 	events := map[string]string{"SessionStart": "sessionStart", "PreCompact": "preCompact", "PostToolUse": "postToolUse", "Stop": "stop"}
 	for _, spec := range claudeCodeHooks(hp, true) {
 		event, ok := events[spec.event]
-		if !ok || strings.Contains(spec.command, "prompt_notices.sh") {
-			// The notice hook needs no twin: Cursor's sessions have no notice file, so when
-			// Cursor runs Claude Code's copy it prints nothing (ADR 0240).
-			continue
+		if !ok {
+			continue // The notice hooks on a prompt and after a failed call among them: the script says nothing to Cursor there.
 		}
 		found := false
 		for _, entry := range want[event] {

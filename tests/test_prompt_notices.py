@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -17,7 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from emulation import slack
-from imprint import config, notices, tasks, tasks_tool
+from imprint import client_session, config, notices, tasks, tasks_tool
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / 'imprint' / 'prompt_notices.sh'
@@ -115,6 +116,71 @@ class PromptNoticeTests(unittest.TestCase):
                 self.assertIn(f'via {shell[0]}', self.hook(long, shell).stdout)
                 self.assertEqual(self.hook(long, shell).stdout, '')
 
+    def _beside(self, module, name, when, other):
+        """Patch ``module.name`` so that its first call in this thread that
+        ``when`` accepts gives ``other``, in a thread of its own, the time to
+        come between. Returns the patch and that thread."""
+        real, here, arrived, done = getattr(module, name), threading.current_thread(), threading.Event(), threading.Event()
+
+        def run():
+            arrived.wait(slack(10))
+            other()
+            done.set()
+
+        def call(*args, **kwargs):
+            result = real(*args, **kwargs)
+            if threading.current_thread() is here and not arrived.is_set() and when(*args):
+                arrived.set()
+                done.wait(0.5)
+            return result
+        thread = threading.Thread(target=run)
+        thread.start()
+        self.addCleanup(thread.join, slack(10))
+        return patch.object(module, name, call), thread
+
+    def test_a_renewal_beside_a_reply_prepares_nothing_the_reply_tells(self):
+        tasks.claim(self.task, actor=tasks_tool.actor('claude-code'), workspace='default')
+        tasks.comment(self.task, 'Use the new rules', actor=tasks.USER, workspace='default')
+        between, thread = self._beside(notices, 'gather', lambda *_: True, tasks_tool.refresh_prompt_notices)
+        with between:
+            told = tasks_tool.notices(client='claude-code')
+        thread.join(slack(10))
+        self.assertIn('Use the new rules', told)
+        self.assertFalse(self.prepared().exists())
+
+    def test_a_reply_beside_a_renewal_does_not_take_its_notice_for_printed(self):
+        tasks.claim(self.task, actor=tasks_tool.actor('claude-code'), workspace='default')
+        tasks.comment(self.task, 'Use the new rules', actor=tasks.USER, workspace='default')
+        tasks_tool.refresh_prompt_notices()
+        replies = []
+        between, thread = self._beside(os, 'replace', lambda source, *_: str(source).endswith('.notice'),
+                                       lambda: replies.append(tasks_tool.notices(client='claude-code')))
+        with between:
+            tasks_tool.refresh_prompt_notices()
+        thread.join(slack(10))
+        waiting = self.prepared().read_text() if self.prepared().exists() else ''
+        self.assertEqual([('new rules' in text) for text in (replies[0], waiting)].count(True), 1, (replies, waiting))
+
+    def test_another_server_of_the_conversation_is_waited_for_but_not_for_long(self):
+        from imprint.queue_lock import _unlock, try_lock
+        tasks.claim(self.task, actor=tasks_tool.actor('claude-code'), workspace='default')
+        tasks.comment(self.task, 'Use the new rules', actor=tasks.USER, workspace='default')
+        held = try_lock(notices.files(tasks_tool.session()).lock)
+        self.addCleanup(os.close, held)
+        replies = []
+        with patch.object(notices, 'DECIDING_SECONDS', slack(10)):
+            thread = threading.Thread(target=lambda: replies.append(tasks_tool.notices(client='claude-code')))
+            thread.start()
+            thread.join(0.3)
+            self.assertEqual(replies, [])
+            _unlock(held)
+            thread.join(slack(10))
+        self.assertIn('Use the new rules', replies[0])
+        held_again = try_lock(notices.files(tasks_tool.session()).lock)
+        self.addCleanup(os.close, held_again)
+        with patch.object(notices, 'DECIDING_SECONDS', 0.05):
+            self.assertEqual(tasks_tool.notices(client='claude-code'), '')
+
     def test_a_session_without_a_conversation_id_prepares_nothing(self):
         tasks.comment(self.task, 'for the holder', workspace='default')
         with patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': ''}):
@@ -133,7 +199,7 @@ class PromptNoticeTests(unittest.TestCase):
             os.utime(path, (time.time() - 3 * 86400,) * 2)
         with patch.dict(notices._swept, {'at': 0.0}):
             tasks_tool.refresh_prompt_notices(client='claude-code')
-        self.assertEqual(sorted(p.name for p in folder.iterdir()), ['other-conversation.notice'])
+        self.assertEqual([p.name for p in folder.glob('*-conversation.*')], ['other-conversation.notice'])
 
     def test_after_a_tool_call_the_hook_answers_as_a_post_tool_use_hook(self):
         for shell in (('sh',), ('sh', '-c'), ('bash', '-c')):
@@ -254,13 +320,16 @@ class PromptNoticeTests(unittest.TestCase):
         async def claim(_):
             tasks.claim(self.task, actor=tasks_tool.actor('codex', 'default'), workspace='default')
 
-        with patch.dict(os.environ), patch.object(tasks_tool, '_codex_conversation', None):
+        client_session.forget()
+        self.addCleanup(client_session.forget)
+        with patch.dict(os.environ):
             os.environ.pop('CLAUDE_CODE_SESSION_ID', None)
             os.environ.pop('IMPRINT_CLIENT_SESSION', None)
             asyncio.run(_BoardNotice().on_call_tool(context, claim))
             self.assertEqual(tasks.get(self.task, workspace='default')['holder']['session'],
                              f'conversation:{CONVERSATION}')
-            self.assertFalse(tasks_tool.learn_conversation({'sessionId': 'different-session-id'}))
+            tasks_tool.call_begins('codex-mcp-client', {'sessionId': 'different-session-id'}, 'tasks')
+            self.assertEqual(tasks_tool.session(), f'conversation:{CONVERSATION}')  # the root thread's stays
             tasks.comment(self.task, 'Use the updated invoice rules', workspace='default')
             self.assertTrue(tasks_tool.poked())
             tasks_tool.refresh_prompt_notices(workspace='default')
@@ -291,6 +360,14 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(keys, ['notified:1', 'msg:1'])  # the third did not fit, so its key waits
         self.assertIn('Messages: more in your inbox.', text)
         self.assertLessEqual(len(text), 8000)
+
+    def test_a_section_too_long_tells_its_first_lines_and_the_rest_wait(self):
+        messages = notices.Section('Messages:', ['msg:1', 'msg:2', 'msg:3'], ['a' * 3000, 'b' * 2000, 'c' * 2000], more='More wait.')
+        keys, text = notices.compose([messages], cap=6000)
+        self.assertEqual((keys, text), (['msg:1', 'msg:2'], '\n'.join(['Messages:', 'a' * 3000, 'b' * 2000, 'More wait.'])))
+        # Lines that share their keys are told together or not at all.
+        shared = notices.Section('Messages:', ['msg:1', 'msg:2'], ['a' * 3000, 'b' * 2000, 'c' * 2000], more='More wait.')
+        self.assertEqual(notices.compose([shared], cap=6000), ([], 'More wait.'))
 
     def test_keys_whose_prefix_has_no_handler_are_kept(self):
         seen = []

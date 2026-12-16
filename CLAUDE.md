@@ -100,6 +100,7 @@ Store cross-project findings with `type: "pattern"`.
 
 - **The Board** projects Task events in [`imprint/tasks/`](imprint/tasks/__init__.py).
   See [the Board](docs/tasks.md) for claims, comments, Needs you and the Task workflow.
+  Comments and messages reach a working agent through its client's hook after a tool call, and Istaryo's replies carry them only where no hook runs ([`client_session.py`](imprint/client_session.py), [ADR 0475](docs/adr/0475-the-hook-after-a-tool-call-tells-what-waits-and-replies-stay-clean.md)).
   A Stale claim's holder is told of a takeover, and nothing takes a Stale Task over unasked while its holder still runs here on work pushed nowhere ([ADR 0316](docs/adr/0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)).
   A Task's [platform](docs/tasks.md#platform) limits `next` and the Dispatcher to sessions on it, a session in WSL counting as Linux ([ADR 0438](docs/adr/0438-tasks-carry-a-platform-that-next-and-the-dispatcher-honour.md)).
 

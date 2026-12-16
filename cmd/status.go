@@ -200,7 +200,7 @@ func countImprintHooks(settingsPath, dataDir string) int {
 					continue
 				}
 				cmd, _ := hm["command"].(string)
-				if jsonutil.IsImprintCommand(cmd) || strings.Contains(cmd, dataDir+"/.sessions") {
+				if jsonutil.IsImprintHook(hm) || strings.Contains(cmd, dataDir+"/.sessions") {
 					count++
 				}
 			}

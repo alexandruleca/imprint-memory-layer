@@ -371,26 +371,29 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 		// how the session runs, so print mode keeps its permission prompts to
 		// itself (ADR 0249); a Dispatched run's marker, so its hooks leave
 		// its calls alone, and this process, whose ancestors hold Cursor's
-		// command line (ADR 0277); and the workspace and client that Grok's
+		// command line (ADR 0277), and its parent, the client, which the
+		// client's hooks find too (ADR 0475); and the workspace and client that Grok's
 		// entry names (ADR 0446).
 		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN:IMPRINT_WORKSPACE:IMPRINT_CLIENT\"\n" +
 		"exec \"$python\" " + shellQuote(wslBridge(bp.ProjectDir)) +
 		" --cli " + shellQuote(cli) + " --data-dir " + shellQuote(bp.DataDir) + " --distribution " + shellQuote(p.Distribution) +
-		" --cwd \"$PWD\" --mounts \"$mounts\" --client-session \"${CLAUDE_CODE_SESSION_ID:-${IMPRINT_CLIENT_SESSION:-}}\" --client-pid \"$$\"" +
+		" --cwd \"$PWD\" --mounts \"$mounts\" --client-session \"${CLAUDE_CODE_SESSION_ID:-${IMPRINT_CLIENT_SESSION:-}}\" --client-pid \"$$\" --client-parent \"$PPID\"" +
 		" --home " + shellQuote(p.Home) + opencodeData + " " + strings.Join(append(action, `"$@"`), " ") + "\n"
 }
 
 func wslBridge(project string) string { return filepath.Join(project, "imprint", "wsl_bridge.py") }
 
-// wslPromptScript is Claude Code's and Codex's notice hook in a WSL profile
-// (ADRs 0212, 0240, 0275): the Windows installation's shell script over the
-// Windows data folder, where the conversation's Windows Imprint server
-// writes, without Python. Its first argument is the hook event,
-// UserPromptSubmit by default.
-func wslPromptScript(bp backendPaths) string {
+// wslPromptScript is the notice hook of a client in a WSL profile (ADRs 0212,
+// 0240, 0275, 0475): the Windows installation's shell script over the Windows
+// data folder, where the conversation's Windows Imprint server writes,
+// without Python. Its first argument is the hook event, UserPromptSubmit by
+// default. The script names the client's process with its distribution, as
+// the server does, since two distributions may each have a process 812.
+func wslPromptScript(p wslProfile, bp backendPaths) string {
 	return "#!/bin/sh\n" + wslBridgeMarker + " (imprint-prompt).\n" +
-		"exec sh \"$(wslpath -u " + shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + ")\"" +
-		" \"$(wslpath -u " + shellQuote(bp.DataDir) + ")\" \"${1:-UserPromptSubmit}\"\n"
+		"script=$(wslpath -u " + shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + ")\n" +
+		"[ -f \"$script\" ] || exit 0 # an exit of 2 would refuse the call\n" +
+		"exec sh \"$script\" \"$(wslpath -u " + shellQuote(bp.DataDir) + ")\" \"${1:-UserPromptSubmit}\" " + shellQuote(p.Distribution) + "\n"
 }
 
 // wslCommand is where a registration puts the command name, imprint or
@@ -628,8 +631,9 @@ type wslLayout struct {
 	hookSet           []wslHook
 	owned             string // a hooks or plugin file Istaryo writes whole (Copilot, Grok, OpenCode)
 	ownedContent      []byte
-	permission        bool   // Claude Code's permission for Imprint's tools
-	prompt            string // the notice hooks' script (Claude Code, Codex); "" for other clients
+	permission        bool      // Claude Code's permission for Imprint's tools
+	prompt            string    // the notice hooks' script (Claude Code, Codex, Cursor, Grok); "" for other clients
+	promptHooks       []wslHook // the notice hooks in hooks; action is the event the script is told, "" for a prompt
 }
 
 // The scripts a registration writes into the client's folder.
@@ -647,18 +651,25 @@ func (l wslLayout) files(dir string) []string {
 		func(file string) bool { return file == "" })
 }
 
-func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
+// wslLayoutOf is target's layout in the client folder dir. data is the
+// runtime's data folder, which OpenCode's plugin names; a caller that only
+// reads or removes the files has no use for it.
+func wslLayoutOf(p wslProfile, target, dir, data string) wslLayout {
 	launcher := path.Join(dir, wslLauncherName)
 	hook := func(action string) string { return shellQuote(launcher) + " hook " + action }
 	stdio := map[string]any{"command": launcher, "args": []any{"mcp"}, "env": map[string]any{}}
 	lifecycle := []wslHook{{"SessionStart", "startup|resume", "session-start", 10, false}, {"Stop", "", "stop", 120, true}}
+	// On each prompt, and after each tool call, so a working agent hears a comment mid-turn (ADR 0240).
+	notices := []wslHook{{"UserPromptSubmit", "", "", 5, false}, {"PostToolUse", "", "PostToolUse", 5, false}}
 	switch target {
 	case "claude-code":
 		// Claude's user-scoped MCP registry is beside its config directory by
 		// default; CLAUDE_CONFIG_DIR moves the registry into that directory.
 		return wslLayout{registry: wslClaudeRegistry(p), rootKey: "mcpServers", spec: stdio,
 			rules: path.Join(dir, "CLAUDE.md"), rule: instructions.ClaudeCodeCLAUDE,
-			hooks: path.Join(dir, "settings.json"), permission: true, prompt: path.Join(dir, wslPromptName), hookSet: append(lifecycle,
+			hooks: path.Join(dir, "settings.json"), permission: true, prompt: path.Join(dir, wslPromptName),
+			// After a failed tool call too, which Claude Code reports apart (ADR 0475).
+			promptHooks: append(notices, wslHook{"PostToolUseFailure", "", "PostToolUseFailure", 5, false}), hookSet: append(lifecycle,
 				wslHook{"PreCompact", "", "pre-compact", 90, false},
 				wslHook{"PostToolUse", "mcp__imprint__search", "post-search", 10, true},
 				wslHook{"PreToolUse", "Read|Grep|Glob", "pre-read", 10, false},
@@ -671,7 +682,7 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 			"env_vars": []any{"IMPRINT_WORKSPACE", "IMPRINT_DISPATCH_RUN", "IMPRINT_DISPATCH_DEADLINE"}}
 		return wslLayout{registry: path.Join(dir, "config.toml"), rootKey: "mcp_servers", toml: true, spec: codex,
 			rules: path.Join(dir, "AGENTS.md"), rule: instructions.CodexRule, hooks: path.Join(dir, "hooks.json"),
-			prompt: path.Join(dir, wslPromptName), hookSet: lifecycle}
+			prompt: path.Join(dir, wslPromptName), promptHooks: notices, hookSet: lifecycle}
 	case "copilot":
 		// The Copilot home's MCP servers, instructions and hooks (ADR 0057).
 		return wslLayout{registry: path.Join(dir, "mcp-config.json"), rootKey: "mcpServers",
@@ -689,7 +700,8 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 		return wslLayout{registry: path.Join(dir, "mcp.json"), rootKey: "mcpServers", spec: cursor, idle: p.CursorCLI == "",
 			rules: path.Join(dir, "rules", "imprint", "imprint.mdc"), rule: instructions.CursorRule, ownRules: true,
 			formerRules: path.Join(dir, "rules", "imprint.mdc"), // before ADR 0446
-			hooks:       path.Join(dir, "hooks.json"), cursorHooks: true, hookSet: []wslHook{
+			prompt:      path.Join(dir, wslPromptName), promptHooks: cursorNoticeHooks,
+			hooks: path.Join(dir, "hooks.json"), cursorHooks: true, hookSet: []wslHook{
 				{"sessionStart", "", "session-start", 0, false},
 				{"preCompact", "", "pre-compact", 0, false},
 				{"postToolUse", "MCP:search", "post-search", 0, false},
@@ -712,18 +724,20 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 		return wslLayout{registry: path.Join(dir, "config.toml"), rootKey: "mcp_servers", toml: true,
 			spec:  grokServer(launcher, []any{"mcp"}, grokSessionEnv()),
 			rules: path.Join(dir, "rules", "imprint.md"), rule: instructions.GrokRule, grokRules: true,
-			owned: path.Join(dir, "hooks", "imprint.json"), ownedContent: grokHooksFile([]hookSpec{
+			prompt: path.Join(dir, wslPromptName),
+			owned:  path.Join(dir, "hooks", "imprint.json"), ownedContent: grokHooksFile(append([]hookSpec{
 				{"SessionStart", "", hook("session-start"), 10, false},
 				{"Stop", "", hook("stop"), 120, false},
 				{"PostToolUse", "mcp__imprint__search", hook("post-search"), 10, false},
-				{"PreToolUse", "Read|Grep|Glob", hook("pre-read"), 10, false}})}
+				{"PreToolUse", "Read|Grep|Glob", hook("pre-read"), 10, false}},
+				grokNoticeHooks(func(event string) string { return shellQuote(path.Join(dir, wslPromptName)) + " " + event })...))}
 	case "opencode":
 		// The native registration's entry, listed rules and plugin, with the
 		// launcher in place of the interpreter (ADRs 0124, 0447).
 		return wslLayout{registry: path.Join(dir, "opencode.json"), rootKey: "mcp",
 			spec:  openCodeServer([]any{launcher, "mcp"}, map[string]any{}),
 			rules: path.Join(dir, "imprint.md"), rule: instructions.OpenCodeRule, ownRules: true, listedRules: true,
-			owned: path.Join(dir, "plugins", "imprint.js"), ownedContent: []byte(openCodePlugin(launcher, "hook", "opencode-idle"))}
+			owned: path.Join(dir, "plugins", "imprint.js"), ownedContent: []byte(openCodePlugin(data, launcher, "hook", "opencode-idle"))}
 	}
 	return wslLayout{}
 }
@@ -737,7 +751,7 @@ func applyWSLProfile(p wslProfile, bp backendPaths, target string, local func(st
 	if dir == "" {
 		return fmt.Errorf("%s profile not detected in %s", target, p.Distribution)
 	}
-	layout := wslLayoutOf(p, target, dir)
+	layout := wslLayoutOf(p, target, dir, bp.DataDir)
 	if layout.registry == "" || layout.idle {
 		return nil
 	}
@@ -797,17 +811,14 @@ func applyWSLProfile(p wslProfile, bp backendPaths, target string, local func(st
 			return err
 		}
 	}
-	for _, h := range layout.hookSet {
-		command := shellQuote(launcher) + " hook " + h.action
-		set := func() error {
-			return jsonutil.SetOwnedHookWithMatcher(local(layout.hooks), h.event, h.matcher, command, h.timeout, h.async)
-		}
+	setHook := func(h wslHook, command string) error {
 		if layout.cursorHooks {
-			set = func() error {
-				return jsonutil.SetOwnedCursorHook(local(layout.hooks), h.event, h.matcher, command, h.timeout)
-			}
+			return jsonutil.SetOwnedCursorHook(local(layout.hooks), h.event, h.matcher, command, h.timeout)
 		}
-		if err := set(); err != nil {
+		return jsonutil.SetOwnedHookWithMatcher(local(layout.hooks), h.event, h.matcher, command, h.timeout, h.async)
+	}
+	for _, h := range layout.hookSet {
+		if err := setHook(h, shellQuote(launcher)+" hook "+h.action); err != nil {
 			return err
 		}
 	}
@@ -815,18 +826,16 @@ func applyWSLProfile(p wslProfile, bp backendPaths, target string, local func(st
 		if previous, err := os.ReadFile(local(layout.prompt)); err == nil && !strings.Contains(string(previous), wslBridgeMarker) {
 			return fmt.Errorf("refusing to overwrite an unrecognized script: %s", layout.prompt)
 		}
-		if err := configfile.Write(local(layout.prompt), []byte(wslPromptScript(bp))); err != nil {
+		if err := configfile.Write(local(layout.prompt), []byte(wslPromptScript(p, bp))); err != nil {
 			return err
 		}
 		if err := makeExecutable(layout.prompt); err != nil {
 			return err
 		}
-		if err := jsonutil.SetOwnedHookWithMatcher(local(layout.hooks), "UserPromptSubmit", "", shellQuote(layout.prompt), 5, false); err != nil {
-			return err
-		}
-		// After each tool call too, so a working agent hears a comment mid-turn (ADR 0240).
-		if err := jsonutil.SetOwnedHookWithMatcher(local(layout.hooks), "PostToolUse", "", shellQuote(layout.prompt)+" PostToolUse", 5, false); err != nil {
-			return err
+		for _, h := range layout.promptHooks {
+			if err := setHook(h, strings.TrimSpace(shellQuote(layout.prompt)+" "+h.action)); err != nil {
+				return err
+			}
 		}
 	}
 	if layout.owned != "" {
@@ -870,7 +879,7 @@ func settleWSLGrokRules(project string, p wslProfile, local func(string) string)
 			output.Warn("Grok's rules stay as they are: " + err.Error())
 			continue
 		}
-		layout := wslLayoutOf(r.Profile, "grok", r.Profile.GrokHome)
+		layout := wslLayoutOf(r.Profile, "grok", r.Profile.GrokHome, "")
 		_, err = wslGrokRules(r.Profile, layout, files.path).settle(rulesFor("grok", platform.DataDir(project)))
 		if err := errors.Join(err, files.restoreModes()); err != nil {
 			return err
@@ -896,7 +905,7 @@ func removeWSLProfile(p wslProfile, target string, local func(string) string) er
 	if dir == "" {
 		return fmt.Errorf("client profile was not found")
 	}
-	layout := wslLayoutOf(p, target, dir)
+	layout := wslLayoutOf(p, target, dir, "")
 	if layout.registry == "" {
 		return nil
 	}
@@ -1164,7 +1173,7 @@ func WSL(args []string) {
 		}
 		next := "Restart the client and review/trust its hooks."
 		dir, _ := wslClientDir(p, *target)
-		if layout := wslLayoutOf(p, *target, dir); layout.hooks == "" && layout.owned == "" || *target == "grok" || *target == "opencode" {
+		if layout := wslLayoutOf(p, *target, dir, ""); layout.hooks == "" && layout.owned == "" || *target == "grok" || *target == "opencode" {
 			next = "Restart the client." // Grok and OpenCode ask for no trust in the user's own hooks and plugins
 		}
 		if *target == "cursor" {

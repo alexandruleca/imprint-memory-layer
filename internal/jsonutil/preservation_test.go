@@ -93,8 +93,15 @@ func TestOwnedCursorHooksKeepOtherMatchersAndRetireTheReadGate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if removed, err := RemoveOwnedCursorHooks(path, "preToolUse"); err != nil || removed != 1 {
+	notices := "IMPRINT_PROMPT_DATA='/data' IMPRINT_NOTICE_EVENT=PreToolUse . '/app/imprint/prompt_notices.sh'"
+	if err := SetOwnedCursorHook(path, "preToolUse", "^MCP:", notices, 5); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := RemoveOwnedCursorHooks(path, "preToolUse", notices); err != nil || removed != 1 {
 		t.Fatalf("removed %d, %v", removed, err)
+	}
+	if removed, err := RemoveOwnedCursorHooks(path, "preToolUse", ""); err != nil || removed != 1 { // a former install's
+		t.Fatalf("then removed %d, %v", removed, err)
 	}
 	data, err := ReadJSON(path)
 	if err != nil {
@@ -106,5 +113,39 @@ func TestOwnedCursorHooksKeepOtherMatchersAndRetireTheReadGate(t *testing.T) {
 	}
 	if pre := hooks["preToolUse"].([]any); len(pre) != 1 || pre[0].(map[string]any)["command"] != user {
 		t.Fatalf("preToolUse = %v", pre)
+	}
+}
+
+// Codex's notice hooks on Windows call Istaryo's server (ADR 0475): setup and
+// disconnect know them without a command, and leave another server's alone.
+func TestOwnedServerCallsAreReplacedAndRemoved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	foreign := `{"type":"mcp_tool","server":"scanner","tool":"scan","input":{"action":"hook"}}`
+	if err := os.WriteFile(path, []byte(`{"hooks":{"PostToolUse":[{"hooks":[`+foreign+
+		`,{"type":"command","command":"sh '/gone/imprint/prompt_notices.sh' '/data' PostToolUse"}]}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"old", "PostToolUse"} {
+		call := map[string]any{"type": "mcp_tool", "server": "imprint", "tool": "tasks", "input": map[string]any{"action": "hook", "event": event}}
+		if err := SetOwnedHook(path, "PostToolUse", "", call, 5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handlers := func() []any {
+		data, err := ReadJSON(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data["hooks"].(map[string]any)["PostToolUse"].([]any)[0].(map[string]any)["hooks"].([]any)
+	}
+	if got := handlers(); len(got) != 2 || !IsImprintHook(got[1].(map[string]any)) ||
+		got[1].(map[string]any)["input"].(map[string]any)["event"] != "PostToolUse" || got[1].(map[string]any)["timeout"] != float64(5) {
+		t.Fatalf("after setup: %v", got)
+	}
+	if removed, err := RemoveHooksMatching(path, []string{"prompt_notices.sh"}); err != nil || removed != 1 {
+		t.Fatalf("removed %d, %v", removed, err)
+	}
+	if got := handlers(); len(got) != 1 || got[0].(map[string]any)["server"] != "scanner" {
+		t.Fatalf("after disconnect: %v", got)
 	}
 }

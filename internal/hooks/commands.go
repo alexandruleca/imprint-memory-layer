@@ -3,7 +3,9 @@ package hooks
 
 import (
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -83,31 +85,71 @@ const CursorApprovalTimeout = 15
 func CursorPostReadCommand(bp Paths) string { return powershellCommand(bp, "cursor-post-read") }
 
 // PromptNoticesCommand prints, on each prompt, what the conversation's
-// Imprint server prepared for it (ADR 0212): a shell script sourced in the
+// Istaryo server prepared for it (ADR 0212): a shell script sourced in the
 // hook's own shell (sh, or Git Bash on Windows) rather than Python, so a
 // prompt starts no other process when nothing waits. Forward slashes keep
-// Git Bash from searching PATH for a Windows path.
-func PromptNoticesCommand(bp Paths) string {
-	return "IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " . " +
-		quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
+// Git Bash from searching PATH for a Windows path. Without the script it does
+// nothing: a shell that cannot read it exits 2, which before a prompt or a
+// call means that the hook refuses it.
+func PromptNoticesCommand(bp Paths) string { return sourcedNotices(bp, "") }
+
+// ToolNoticesCommand is the same script for the events around a tool call:
+// PostToolUse and PostToolUseFailure print the notice, so a working agent
+// hears the person's comment mid-turn (ADR 0240), and PreToolUse tells
+// Cursor's or Grok's Istaryo server which conversation calls it (ADR 0475).
+// The three clients get one text for an event, since Cursor and Grok also run
+// Claude Code's hooks and run a command they know from both once.
+func ToolNoticesCommand(bp Paths, event string) string {
+	return sourcedNotices(bp, "IMPRINT_NOTICE_EVENT="+event+" ")
 }
 
-// ToolNoticesCommand prints the same notice after each tool call (ADR
-// 0240), so a working agent hears the person's comment mid-turn: the
-// prompt hook's script, answering as a PostToolUse hook.
-func ToolNoticesCommand(bp Paths) string {
-	return "IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " IMPRINT_NOTICE_EVENT=PostToolUse . " +
-		quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
+func sourcedNotices(bp Paths, event string) string {
+	script := quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
+	return "[ ! -f " + script + " ] || IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " " + event + ". " + script
 }
+
+// Codex runs a hook in the user's login shell ($SHELL -lc) and, on native
+// Windows, as powershell -NoProfile -Command, where a quoted path needs the
+// call operator (ADR 0475).
+func CodexSessionStartCommand(bp Paths) string { return powershellCommand(bp, "session-start") }
+func CodexStopCommand(bp Paths) string         { return powershellCommand(bp, "stop") }
 
 // CodexNoticesCommand prints the same notice to a Codex session, for event
-// (PostToolUse or UserPromptSubmit), as the WSL bridge does (ADR 0275).
-// Codex runs a hook in the user's login shell ($SHELL -lc), which need not
-// be a POSIX shell, so the script runs in sh rather than being sourced.
-// Empty on native Windows, where Codex runs hooks in cmd.exe.
+// (PostToolUse or UserPromptSubmit), as the WSL bridge does (ADR 0275). The
+// login shell need not be a POSIX shell, so the script runs in sh rather than
+// being sourced. On native Windows it is empty: PowerShell alone takes half a
+// second to start, after every tool call, so there CodexNoticesCall stands in
+// for it (ADR 0475).
 func CodexNoticesCommand(bp Paths, event string) string {
 	if runtime.GOOS == "windows" {
 		return ""
 	}
 	return "sh " + quote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + " " + quote(bp.DataDir) + " " + event
 }
+
+// CodexNoticesCall is the hook that asks the session's own Istaryo server for
+// the notice, which starts nothing. The server answers it before its tools
+// do, so no agent is shown the action (imprint/server.py, _HookCall). Only a
+// Codex that CodexTakesServerCalls may find it in its hooks file.
+func CodexNoticesCall(event string) map[string]any {
+	return map[string]any{"type": "mcp_tool", "server": "imprint", "tool": "tasks",
+		"input": map[string]any{"action": "hook", "event": event, "session": "${session_id}"}}
+}
+
+// CodexTakesServerCalls says whether the Codex that answers `codex --version`
+// with said knows hooks that call an MCP server, which came with 0.148.0. One
+// that does not refuses the whole hooks file, the person's own hooks included,
+// so an answer that names no version counts as an old Codex.
+func CodexTakesServerCalls(said string) bool {
+	found := codexVersion.FindStringSubmatch(said)
+	if found == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(found[1])
+	minor, _ := strconv.Atoi(found[2])
+	released := found[3] != "0-"
+	return major > 0 || minor > 148 || minor == 148 && released
+}
+
+// The last group tells 0.148.0 from its alphas, not all of which know them.
+var codexVersion = regexp.MustCompile(`\b(\d{1,6})\.(\d{1,6})\.(\d+-?)`)

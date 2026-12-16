@@ -263,6 +263,28 @@ def _request_meta(context) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
+class _HookCall(Middleware):
+    """Answer a client's hook that calls this server: Codex's on Windows,
+    where a command hook starts PowerShell after every tool call (ADR 0475).
+    It comes before everything else here, since it is no call of the
+    agent's: it is neither counted, logged nor told anything but this."""
+
+    async def on_call_tool(self, context, call_next):
+        arguments = context.message.arguments or {}
+        if context.message.name != 'tasks' or arguments.get('action') != 'hook':
+            return await call_next(context)
+        from . import tasks_tool
+        try:
+            text = tasks_tool.hook_reply(arguments.get('event'), arguments.get('session'),
+                                         _calling_client(context.fastmcp_context))
+        except Exception:  # A hook must never cost the agent its call.
+            text = ''
+        return ToolResult(content=[TextContent(type='text', text=text or '{}')])
+
+
+mcp.add_middleware(_HookCall())
+
+
 class _SessionNotice(Middleware):
     """Prefix the session's workspace question to its first tool result."""
 
@@ -285,23 +307,28 @@ mcp.add_middleware(_SessionNotice())
 
 
 class _BoardNotice(Middleware):
-    """Count each call as the session's activity for its claims' leases, and
-    prefix what the Board has for this session (ADRs 0210, 0212)."""
+    """Settle which conversation a call is for, count it as that session's
+    activity for its claims' leases, and tell the session what waits for it:
+    through its client's hook, which runs after the call, or before the
+    result when no such hook runs (ADRs 0210, 0212, 0475)."""
 
     async def on_call_tool(self, context, call_next):
+        from . import client_session, tasks_tool
         client = _calling_client(context.fastmcp_context)
+        by_hook = False
         try:
-            from . import tasks_tool
-            from .tasks import client_id
-            # Bind Codex's conversation before the tool can name or claim it.
-            if client_id(client) == 'codex':
-                tasks_tool.learn_conversation(_request_meta(context))
+            by_hook = tasks_tool.call_begins(client, _request_meta(context), context.message.name)
         except Exception:  # Learning it must never cost the agent its call.
             pass
-        result = await call_next(context)
         try:
-            from . import tasks_tool
+            result = await call_next(context)
+        finally:
+            client_session.ended()
+        try:
             tasks_tool.touch()
+            if by_hook:
+                tasks_tool.refresh_prompt_notices(client=client)
+                return result
             notice = tasks_tool.notices(client=client)
         except Exception:  # The Board must not cost the agent its result.
             return result
