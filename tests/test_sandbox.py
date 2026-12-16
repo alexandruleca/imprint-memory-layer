@@ -249,6 +249,44 @@ class RealSandboxTests(unittest.TestCase):
         self.assertEqual(said.strip(), "the run's")
         self.assertEqual(theirs.read_text(encoding='utf-8'), "the person's")
 
+    def test_a_folder_of_the_runs_own_takes_the_place_of_the_persons(self):
+        mine, theirs, missing = self.tmp / 'own', self.home / '.config' / 'opencode', self.home / '.local' / 'state' / 'opencode'
+        theirs.mkdir()
+        for folder, text in ((mine / 'a', "the run's"), (mine / 'b', "the run's"), (theirs, "the person's")):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / 'settings').write_text(text, encoding='utf-8')
+        over = ((str(mine / 'a'), str(theirs)), (str(mine / 'b'), str(missing)))
+        _, said = self.inside(f'cat "{theirs}/settings" "{missing}/settings"; echo x >"{theirs}/settings"; echo x >"{missing}/new"; cat "{theirs}/settings"', over=over)
+        self.assertEqual(said, "the run'sthe run'sx\n")
+        self.assertEqual((theirs / 'settings').read_text(encoding='utf-8'), "the person's")
+        self.assertEqual(list(missing.iterdir()), [])
+        self.assertIn("is not the run's own", self.inside('echo started', over=((str(self.repo), str(theirs)),))[1])
+
+    def test_what_leads_to_a_service_outside_is_out_of_sight(self):
+        """OpenCode's and Jupyter's own servers run commands for whoever knows their password, and the network is shared."""
+        for name in ('.config/opencode/service.json', '.local/state/opencode/service.json', '.local/share/jupyter/runtime/jpserver-1.json'):
+            path = self.home / name
+            path.parent.mkdir(parents=True)
+            path.write_text('a password', encoding='utf-8')
+        self.assertNotIn('a password', self.inside(f'grep -rs "a password" "{self.home}/.config" "{self.home}/.local"; :')[1])
+
+    def test_part_of_a_hidden_folder_is_shown_read_only(self):
+        skills, elsewhere = self.home / '.claude' / 'skills', self.home / 'dotfiles'
+        for folder in (skills.parent, elsewhere):
+            folder.mkdir()
+        (elsewhere / 'SKILL.md').write_text('how to', encoding='utf-8')
+        skills.symlink_to(elsewhere)
+        (skills.parent / 'private').write_text('a password', encoding='utf-8')
+        shown = ('.claude/skills', '.claude/missing')
+        _, said = self.inside(f'cat "{skills}/SKILL.md" "{skills.parent}/private" 2>/dev/null; (echo x >"{skills}/new") 2>/dev/null && echo wrote; :', shown=shown)
+        self.assertEqual(said, 'how to')
+        # A whole folder kept elsewhere is hidden where it lies, and stays so.
+        skills.unlink()
+        (self.home / '.claude' / 'private').unlink()
+        (self.home / '.claude').rmdir()
+        (self.home / '.claude').symlink_to(elsewhere)
+        self.assertEqual(self.inside(f'ls -A "{self.home}/.claude/"; echo started', shown=('.claude/SKILL.md',))[1], 'started\n')
+
     def test_the_client_talks_to_the_server_outside_which_ends_with_the_run(self):
         server = self.home / 'server.py'
         server.write_text('import os, sys\n'

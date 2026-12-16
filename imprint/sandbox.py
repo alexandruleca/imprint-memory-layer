@@ -77,9 +77,11 @@ def wrap(argv: list[str], *, cwd: str, tmp: str, writable: tuple[str, ...] = (),
          over: tuple[tuple[str, str], ...] = (), server: str = '') -> list[str]:
     """``argv`` inside the sandbox, as a command line for the place it runs.
 
-    ``shown`` names folders under the home folder that stay visible although
-    they are hidden by default (the client's own sign-in); ``over`` shows a
-    file in place of another, (file, the path it replaces); ``server`` is
+    ``shown`` names what stays visible under the home folder although it is
+    hidden by default (the client's own sign-in), or read-only although the
+    folder it is in is; ``over`` shows one thing in place of another, (this,
+    the path it replaces): a file read-only, or a writable folder of the
+    run's own inside ``tmp``, which the person's is untouched by; ``server`` is
     the shell command of Istaryo's MCP server, which runs outside and so is
     refused when a file it starts from lies where the client may write."""
     texts = [cwd, tmp, *writable, *shown, *(part for pair in over for part in pair)]
