@@ -44,6 +44,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 from . import config
+from .sqlite_rows import fetch
 
 KINDS = ('skill', 'persona')
 # The file that carries an item's front matter. A persona is that one file,
@@ -608,8 +609,8 @@ def exists() -> bool:
 
 def manifest() -> dict[str, float]:
     with _db() as conn:
-        found = {row['id']: float(row['updated_at']) for row in conn.execute('SELECT id, updated_at FROM items')}
-        found.update({row['id']: float(row['updated_at']) for row in conn.execute('SELECT id, updated_at FROM markers')})
+        found = {row['id']: float(row['updated_at']) for row in fetch(conn, 'SELECT id, updated_at FROM items')}
+        found.update({row['id']: float(row['updated_at']) for row in fetch(conn, 'SELECT id, updated_at FROM markers')})
     return found
 
 
