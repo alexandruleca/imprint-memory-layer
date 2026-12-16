@@ -1,5 +1,5 @@
 ---
-title: ADR 0466 — Features land one at a time on the tested tree
+title: ADR 0467 — Features land one at a time on the tested tree
 description: Land publishes a merge of the current base and the reviewed Feature whose files are identical to the ones that passed the checks.
 ---
 

@@ -101,7 +101,7 @@ The merge contains the exact files that passed review and CI.
 If another device lands first, the next Feature must take in that change and pass the checks again.
 The Board records the merge commit on the Feature and its completed Tasks in this repository.
 Land removes the shared branch and managed Task branches from the remote when they still point to the published revisions.
-See [ADR 0466](../adr/0466-features-land-one-at-a-time-on-the-tested-tree.md).
+See [ADR 0467](../adr/0467-features-land-one-at-a-time-on-the-tested-tree.md).
 
 ### Conflicts between Features
 
