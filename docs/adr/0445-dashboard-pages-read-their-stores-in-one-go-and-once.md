@@ -53,10 +53,11 @@ Three smaller changes belong to it:
 | Board | 0.35 → 0.25 | 75.35 → 0.57 | not measured → 1.37 |
 | Features | 0.20 → 0.13 | 35.54 → 0.27 | not measured → 0.60 |
 | Live | 0.17 → 0.22 | 58.57 → 0.78 | not measured → 2.39 |
-| Needs you | 2.71 → 0.87 | NEEDS → 2.68 | not measured → 8.73 |
-| Dispatcher status | 4.72 → 2.55 | DISPATCH → 3.21 | not measured → 12.66 |
-| Waiting count | 3.41 → 0.99 | WAITING → 3.04 | not measured → 11.03 |
+| Needs you | 2.71 → 0.87 | over 1,200 → 2.68 | not measured → 8.73 |
+| Dispatcher status | 4.72 → 2.55 | not measured → 3.21 | not measured → 12.66 |
+| Waiting count | 3.41 → 0.99 | not measured → 3.04 | not measured → 11.03 |
 
+- The earlier release's Needs you had not finished after 20 minutes beside one busy thread when its measurement ended, so the pages after it have no earlier figure.
 - `fetch` returns text, integers, floats and NULL only, needs every column to have its own name, and holds the result twice in memory while it is read.
 - Rows read inside one page reading may be shared, so a caller that changes one copies it first.
 - A change another process makes while a page is being read shows at the next read, as it would have had it come a moment later.
@@ -72,4 +73,5 @@ Three smaller changes belong to it:
 
 - `tests/test_board_reading.py` runs a thread that never waits beside a Board of 900 Tasks, counts the reads of the Board, the settings and the connections, and checks that a change made inside or through the API is seen.
 - The table's figures come from the installed release and this change, each in a process of its own on Windows 11 with Python 3.13, over the same copy of the data.
+- `test_board_reading.py`, `test_agent_activity.py`, `test_tasks.py`, `test_tasks_api.py`, `test_tasks_sync.py`, `test_needs_you.py` and `test_agents_live.py` also pass on native Windows with the installed runtime (283 tests).
 - Not verified yet: the pages in Alex's own dashboard server, which runs the change only after an update, and macOS.
