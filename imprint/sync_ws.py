@@ -815,8 +815,12 @@ def process_import_buffer(
             stats["facts"]["skipped"] += len(records)
             progress("facts")
             return
+        from .workspace_policy import exclusion_rules, is_excluded, workspace_name
+        purged = exclusion_rules(workspace_name(workspace))
         for record in records:
-            stats["facts"][kg.merge_fact(record, workspace)] += 1
+            # A fact from a source the person purged here stays out, as that source's memories do.
+            out = is_excluded(source=record.get("source") or "", rules=purged)
+            stats["facts"]["skipped" if out else kg.merge_fact(record, workspace)] += 1
         progress("facts")
 
     from .source_snapshots import Importer
