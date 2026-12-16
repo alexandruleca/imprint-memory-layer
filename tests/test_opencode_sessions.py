@@ -8,7 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import opencode_sessions, session_learn, transcripts
+from client_sessions import WORK, OpenCodeStore
+
+from imprint import client_database, opencode_sessions, session_learn, transcripts
 
 
 def _v2(path, sessions):
@@ -76,7 +78,7 @@ class OpenCodeSessionTests(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def messages(self, path):
-        return [transcripts.message(record) for record in transcripts.records(path) if transcripts.message(record)]
+        return [said for record in transcripts.records(path) if (said := transcripts.message(record)) and said[1]]
 
     def test_v2_session_is_exported_as_a_transcript(self):
         _v2(self.store / 'opencode.db', [{
@@ -100,9 +102,49 @@ class OpenCodeSessionTests(unittest.TestCase):
                                                ('assistant', 'A header is missing.')])
         records = list(transcripts.records(path))
         roles = [record.get('role') for record in records[1:]]
-        self.assertEqual(roles, ['user', 'context', 'assistant'])
-        kinds = [block['type'] for block in records[3]['content']]
+        self.assertEqual(roles, ['user', 'context', 'assistant', 'assistant', 'assistant', 'assistant', None, None])
+        kinds = [record['content'][0]['type'] for record in records[3:7]]
         self.assertEqual(kinds, ['reasoning', 'tool_use', 'tool_result', 'text'])
+
+    def test_a_running_session_is_exported_step_by_step_as_once_it_ended(self):
+        store = OpenCodeStore(self.store)
+        held, seen = b'', []
+        for state in range(len(store.recording['states'])):
+            store.show(state)
+            path = opencode_sessions.export_session(store.session, self.store)
+            now = path.read_bytes()
+            self.assertTrue(now.startswith(held), f'state {state} changed what was there')
+            held = now
+            seen.append([json.loads(line) for line in now.splitlines()[1:]])
+        self.assertEqual([record['role'] for record in seen[0]], ['user'], 'a text still empty waits')
+        blocks = [[record['content'][0] for record in records if 'content' in record] for records in seen]
+        self.assertEqual([block['type'] for block in blocks[1]], ['text', 'text', 'tool_use', 'tool_result', 'tool_use'],
+                         'one of two calls has ended')
+        self.assertTrue(blocks[-1][-2]['is_error'])
+        self.assertEqual(blocks[-1][-1]['text'].strip(), 'The shop front lists every product now')
+        self.assertEqual(transcripts.message(seen[-1][0])[1].splitlines()[1], f'read: {WORK}/ow/notes.txt')
+        self.assertEqual([record['type'] for record in seen[-1][-2:]], ['opencode.usage', 'opencode.turn'])
+        self.assertEqual(seen[-1][-2]['tokens'], {'new_input': 2600, 'cached_input': 1800, 'output': 60, 'thinking': 0})
+        keys = [record['key'] for record in seen[-1]]
+        path.unlink()
+        whole = opencode_sessions.export(self.store)[0]
+        self.assertEqual(sorted(json.loads(line)['key'] for line in whole.read_text(encoding='utf-8').splitlines()[1:]), sorted(keys))
+
+    def test_one_reader_goes_on_from_where_it_was(self):
+        store = OpenCodeStore(self.store)
+        reader = opencode_sessions.Session(store.database, store.session)
+        for state in range(len(store.recording['states'])):
+            store.show(state)
+            with client_database.connect(store.database) as conn:
+                tables = opencode_sessions._tables(conn)
+                session, = opencode_sessions._sessions(conn, tables)
+                self.assertEqual(opencode_sessions.running(session), state < 4)
+                self.assertTrue(reader.update(conn, tables, session))
+        one = [json.loads(line)['key'] for line in reader.path.read_text(encoding='utf-8').splitlines()[1:]]
+        reader.path.unlink()
+        self.assertEqual(sorted(one), sorted(json.loads(line)['key'] for line in
+                                             opencode_sessions.export(self.store)[0].read_text(encoding='utf-8').splitlines()[1:]))
+        self.assertEqual(len(one), len(set(one)))
 
     def test_unchanged_session_keeps_its_export_and_deleted_ones_go(self):
         _v2(self.store / 'opencode.db', [{'id': 'ses_one', 'cwd': '/w', 'messages': [
@@ -126,33 +168,33 @@ class OpenCodeSessionTests(unittest.TestCase):
                        ('msg_2', 'ses_a', 'user', 1, 2000, 2000, json.dumps({'text': 'Only in the log'})))
         writer.commit()
         self.assertTrue((self.store / 'opencode.db-wal').stat().st_size)
-        with patch.object(opencode_sessions, '_on_share', return_value=True), \
-                patch.object(opencode_sessions.sqlite3, 'connect', wraps=sqlite3.connect) as connect:
+        with patch.object(client_database, 'on_share', return_value=True), \
+                patch.object(client_database.sqlite3, 'connect', wraps=sqlite3.connect) as connect:
             exported = opencode_sessions.export_session('ses_a', self.store)
         opened = Path(connect.call_args.args[0])
         self.assertNotEqual(opened.parent, self.store)
         self.assertFalse(opened.parent.exists(), 'the copy is removed')
         self.assertEqual(self.messages(exported), [('user', 'First'), ('user', 'Only in the log')])
-        self.assertTrue(opencode_sessions._on_share(Path(r'\\wsl.localhost\Ubuntu\home\u\opencode.db')))
-        self.assertFalse(opencode_sessions._on_share(database))
+        self.assertTrue(client_database.on_share(Path(r'\\wsl.localhost\Ubuntu\home\u\opencode.db')))
+        self.assertFalse(client_database.on_share(database))
 
     def test_a_copy_is_taken_again_when_a_checkpoint_ran_during_it(self):
         database = self.store / 'opencode.db'
         _v2(database, [{'id': 'ses_a', 'cwd': '/home/u/app'}])
-        with tempfile.TemporaryDirectory() as folder, patch.object(opencode_sessions.time, 'sleep'):
+        with tempfile.TemporaryDirectory() as folder, patch.object(client_database.time, 'sleep'):
             changes = iter([True, False])
 
             def copy(source, target):
                 Path(target).write_bytes(Path(source).read_bytes())
                 if next(changes, False):
                     os.utime(source, (1, 1))
-            with patch.object(opencode_sessions.shutil, 'copyfile', side_effect=copy) as copied:
-                self.assertEqual(opencode_sessions._copy(database, Path(folder)).name, 'opencode.db')
+            with patch.object(client_database.shutil, 'copyfile', side_effect=copy) as copied:
+                self.assertEqual(client_database.copy(database, Path(folder)).name, 'copy.db')
             self.assertEqual(copied.call_count, 2)
             times = iter(range(2, 100))
-            with patch.object(opencode_sessions.shutil, 'copyfile', side_effect=lambda *_: os.utime(database, (next(times),) * 2)), \
+            with patch.object(client_database.shutil, 'copyfile', side_effect=lambda *_: os.utime(database, (next(times),) * 2)), \
                     self.assertRaises(sqlite3.OperationalError):
-                opencode_sessions._copy(database, Path(folder))
+                client_database.copy(database, Path(folder))
 
     def test_a_copy_is_taken_again_when_opencode_quits_during_it(self):
         # Closing the last connection folds the log into the database and deletes it.
@@ -164,7 +206,7 @@ class OpenCodeSessionTests(unittest.TestCase):
                        ('msg_2', 'ses_a', 'user', 1, 2000, 2000, json.dumps({'text': 'From the log'})))
         writer.commit()
         self.assertTrue(log.exists())
-        copyfile, copied = opencode_sessions.shutil.copyfile, []
+        copyfile, copied = client_database.shutil.copyfile, []
 
         def copy(source, target):
             if Path(source) == log:
@@ -172,8 +214,8 @@ class OpenCodeSessionTests(unittest.TestCase):
                 self.assertFalse(log.exists())
             copied.append(Path(source).name)
             return copyfile(source, target)
-        with patch.object(opencode_sessions, '_on_share', return_value=True), patch.object(opencode_sessions.time, 'sleep'), \
-                patch.object(opencode_sessions.shutil, 'copyfile', side_effect=copy):
+        with patch.object(client_database, 'on_share', return_value=True), patch.object(client_database.time, 'sleep'), \
+                patch.object(client_database.shutil, 'copyfile', side_effect=copy):
             exported = opencode_sessions.export_session('ses_a', self.store)
         self.assertEqual(copied, ['opencode.db', 'opencode.db-wal', 'opencode.db'])
         self.assertEqual(self.messages(exported), [('user', 'Kept'), ('user', 'From the log')])
