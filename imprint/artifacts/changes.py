@@ -80,11 +80,14 @@ def _incoming(inline: dict | None, paths: dict | None, roots: list[str]) -> dict
     for path, content in (inline or {}).items():
         clean = F.clean_path(path)
         found[clean] = None if content is None else str(content).encode('utf-8')
-    for path, local in (paths or {}).items():
+    local: dict[str, str] = {}
+    for path, named in (paths or {}).items():
         clean = F.clean_path(path)
-        if clean in found:
-            raise ValueError(f'{clean} is given twice, inline and by path')
-        found[clean] = F.read_local(local, roots)
+        if clean in found or clean in local:
+            raise ValueError(f'{clean} is given twice' + (', inline and by path' if clean in found else ''))
+        local[clean] = named
+    if local:
+        found.update(zip(local, F.read_locals(list(local.values()), roots)))
     return found
 
 

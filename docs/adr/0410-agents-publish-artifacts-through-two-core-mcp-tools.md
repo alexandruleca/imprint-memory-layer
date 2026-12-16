@@ -3,8 +3,9 @@ title: ADR 0410 — Agents publish Artifacts through two core MCP tools
 description: The core profile gains artifacts to read and artifact_edit to publish; text arrives inline, other files by path from the project folder or the temp folder, and a file that holds a credential refuses the publish.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-12
+- Amended by: [ADR 0456](0456-a-publish-reads-the-file-it-checked.md) — how a file given by path is read
 - Related: [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md), [ADR 0393](0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), [ADR 0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md), [ADR 0168](0168-skills-and-personas-are-kept-once-and-synced-to-paired-devices.md), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md)
 
 ## Context
