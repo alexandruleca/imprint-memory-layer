@@ -47,7 +47,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(sandbox.server_command("/home/me/it's/imprint-wsl"), """exec '/home/me/it'"'"'s/imprint-wsl' mcp""")
         with patch.dict(os.environ, {'IMPRINT_DATA_DIR': '/srv/data dir'}):
             own = sandbox.server_command()
-        self.assertIn("IMPRINT_DATA_DIR='/srv/data dir'", own)
+        self.assertIn(f"IMPRINT_DATA_DIR='{Path('/srv/data dir')}'", own)
         self.assertTrue(own.endswith('-P -m imprint'))
         self.assertEqual(sandbox.connect('/t'), ['sh', '/t/.tools/connect'])
 
