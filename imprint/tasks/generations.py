@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 
+from ..sqlite_rows import fetch
 from .store import _reading, _uid
 from .work import _dispatched_claims
 
@@ -41,8 +42,8 @@ def _compute(conn) -> tuple[dict[str, int], dict[str, str]]:
     def following(session: str) -> int:
         return min(LAST_GENERATION, 1 + generation.get(worked[session], 0))
 
-    rows = conn.execute(f"SELECT task, kind, data, actor, session FROM events WHERE kind IN "
-                        f"({','.join('?' * len(_KINDS))}) ORDER BY hlc, id", _KINDS)
+    rows = fetch(conn, f"SELECT task, kind, data, actor, session FROM events WHERE kind IN "
+                 f"({','.join('?' * len(_KINDS))}) ORDER BY hlc, id", _KINDS)
     for row in rows:
         uid, kind, actor, session = row['task'], row['kind'], row['actor'], row['session']
         data = json.loads(row['data'])
@@ -89,7 +90,7 @@ def generations(workspace: str | None = None) -> dict[str, int]:
         if conn is None:
             return {}
         found, _ = _compute(conn)
-        ids = {row['uid']: row['id'] for row in conn.execute('SELECT uid, id FROM tasks')}
+        ids = {row['uid']: row['id'] for row in fetch(conn, 'SELECT uid, id FROM tasks')}
     return {ids[uid]: value for uid, value in found.items() if value and uid in ids}
 
 

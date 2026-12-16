@@ -31,8 +31,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import config
-from .processes import is_alive
+from .processes import alive, is_alive
 from .redaction import redact
+from .sqlite_rows import fetch
 from .sqlite_wal import enable_wal
 
 RETENTION_DAYS = 30
@@ -259,9 +260,11 @@ def connected_sessions(*, seen_since: float | None = None) -> list[dict]:
     if not _db_path().exists():
         return []
     with connection() as conn:
-        rows = conn.execute(f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.ended_at IS NULL OR s.ended_at >= ?"
-                            " ORDER BY s.last_seen DESC", (seen_since if seen_since is not None else time.time() + 1,)).fetchall()
-    return [s for s in map(_session, rows) if s["connected"] or seen_since is not None]
+        live = _running(conn)
+        rows = fetch(conn, f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.ended_at IS NULL OR s.ended_at >= ?"
+                           " ORDER BY s.last_seen DESC", (seen_since if seen_since is not None else time.time() + 1,))
+    sessions = [_session(row, live) for row in rows]
+    return [s for s in sessions if s["connected"] or (seen_since is not None and s["ended_at"] >= seen_since)]
 
 
 def current() -> dict:
@@ -300,7 +303,7 @@ def record_call(tool: str, started_at: float, duration_ms: float, *, ok: bool,
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (_session_id, tool, started_at, round(duration_ms, 1), int(ok), error, summary, result_chars),
     )
-    _write("UPDATE agent_sessions SET last_seen = ?, workspace = COALESCE(?, workspace) WHERE id = ?",
+    _write("UPDATE agent_sessions SET last_seen = ?, ended_at = NULL, workspace = COALESCE(?, workspace) WHERE id = ?",
            (time.time(), workspace, _session_id))
 
 
@@ -395,10 +398,28 @@ def bridge_of(run_id: str) -> dict | None:
 
 # ── Reading, for the dashboard ────────────────────────────────────────────
 
-def _session(row: sqlite3.Row) -> dict:
+def _running(conn: sqlite3.Connection) -> set[str]:
+    """The sessions whose process runs. One killed with its client never said
+    that it ended: it ends here, when it was last seen, so it is looked at
+    once and not at every read of a list that only grew."""
+    unended = fetch(conn, "SELECT id, pid FROM agent_sessions WHERE ended_at IS NULL")
+    pids = alive(row["pid"] for row in unended)
+    gone = [(row["id"],) for row in unended if row["pid"] not in pids]
+    if gone:
+        try:
+            conn.executemany("UPDATE agent_sessions SET ended_at = last_seen WHERE id = ? AND ended_at IS NULL", gone)
+            conn.commit()
+        except sqlite3.Error:
+            conn.rollback()  # another process is writing: the next read ends them
+    return {row["id"] for row in unended if row["pid"] in pids}
+
+
+def _session(row: sqlite3.Row | dict, live: set[str] | None = None) -> dict:
+    """A session as the dashboard shows it; ``live``: the running ones, when
+    the caller has asked for many (``_running``)."""
     session = dict(row)
-    # A process killed without exiting cleanly never wrote ended_at.
-    session["connected"] = session["ended_at"] is None and is_alive(session["pid"])
+    session["connected"] = session["ended_at"] is None and (
+        is_alive(session["pid"]) if live is None else session["id"] in live)
     if session["ended_at"] is None and not session["connected"]:
         session["ended_at"] = session["last_seen"]
     return session
@@ -514,10 +535,11 @@ def page_sessions(limit: int = 50, before: str | None = None, *, client: str | N
     # MCP bridges of hosted Cursor sessions are not History rows of their own (ADR 0283).
     bridge = " AND (s.hosted_run IS NULL OR s.hosted_id IS NOT NULL)"
     with connection() as conn:
+        alive_now = _running(conn)
         open_rows = conn.execute(
             f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.ended_at IS NULL{bridge}{open_where}"
             " ORDER BY s.last_seen DESC, s.id DESC", open_params).fetchall()
-        running = [s for s in map(_session, open_rows) if s["connected"]]
+        running = [s for s in (_session(row, alive_now) for row in open_rows) if s["connected"]]
         live = [s["id"] for s in running]
         not_live = f" AND s.id NOT IN ({','.join('?' * len(live))})" if live else ""
         total = conn.execute(f"SELECT COUNT(*) FROM agent_sessions s WHERE 1=1{bridge}{where}{not_live}",
@@ -530,7 +552,7 @@ def page_sessions(limit: int = 50, before: str | None = None, *, client: str | N
             page_params += [seen, seen, sid]
         rows = conn.execute(page_sql + " ORDER BY s.last_seen DESC, s.id DESC LIMIT ?",
                             [*page_params, limit + 1]).fetchall()
-    sessions = [_session(row) for row in rows[:limit]]
+    sessions = [_session(row, alive_now) for row in rows[:limit]]
     return {
         "running": [] if before else running,
         "sessions": sessions,
@@ -545,17 +567,15 @@ def client_totals() -> list[dict]:
     if not _db_path().exists():
         return []
     with connection() as conn:
-        unended = conn.execute("SELECT id, pid FROM agent_sessions WHERE ended_at IS NULL").fetchall()
-        rows = conn.execute(
-            """
+        live = _running(conn)
+        rows = fetch(
+            conn, """
             SELECT s.id, COALESCE(s.client, 'Unknown client') AS client, s.last_seen,
                    COALESCE(c.calls, 0) AS calls, COALESCE(c.errors, 0) AS errors
             FROM agent_sessions s
             LEFT JOIN (SELECT session_id, COUNT(*) AS calls, SUM(ok = 0) AS errors
                        FROM agent_calls GROUP BY session_id) c ON c.session_id = s.id
-            """
-        ).fetchall()
-    live = {row["id"] for row in unended if is_alive(row["pid"])}
+            """)
     return clients([{**dict(row), "connected": row["id"] in live} for row in rows])
 
 

@@ -38,6 +38,33 @@ test('background tagging shows while it runs, and nothing shows when the queue i
   await expect(page.getByRole('link', { name: /Open the queue/ })).toHaveCount(0);
 });
 
+/** Let the page's check of the service, every 5 s from its start, come up empty ``count`` times. */
+async function missChecks(page: Page, count: number) {
+  for (let check = 1; check < count; check += 1) {
+    const asked = page.waitForResponse('**/api/ping');
+    await page.clock.runFor(5000);
+    await asked;
+  }
+}
+
+test('one slow answer of a busy service is not an outage: the notice waits for three missed checks', async ({ page }) => {
+  let online = false;
+  await mockApi(page, {});
+  await page.route('**/api/ping', route => route.fulfill({ status: online ? 200 : 503, json: {} }));
+  await page.clock.install();
+  const first = page.waitForResponse('**/api/ping');
+  await page.goto('/search/');
+  await first;
+  const notice = page.getByText('Local service is unavailable.', { exact: false });
+  await missChecks(page, 2);
+  await expect(notice).toHaveCount(0);
+  await missChecks(page, 2); // the third check missed in a row
+  await expect(notice).toBeVisible();
+  online = true;
+  await missChecks(page, 2);
+  await expect(notice).toHaveCount(0);
+});
+
 test('while the service is down the desktop app says which job holds it', async ({ page }) => {
   await page.addInitScript(() => {
     (window as unknown as { electronAPI: object }).electronAPI = {
@@ -46,7 +73,9 @@ test('while the service is down the desktop app says which job holds it', async 
     };
   });
   await page.route('**/api/**', route => route.fulfill({ status: 503, json: {} }));
+  await page.clock.install();
   await page.goto('/search/');
+  await missChecks(page, 3);
   await expect(page.getByRole('status').filter({ hasText: 'Istaryo is busy: setup · installing llama.cpp · 1/3 steps · 33%.' })).toBeVisible();
   await expect(page.getByText('Local service is unavailable.')).toHaveCount(0);
 });

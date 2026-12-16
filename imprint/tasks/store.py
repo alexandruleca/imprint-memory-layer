@@ -10,9 +10,11 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from .. import config, event_clock
+from ..sqlite_rows import fetch
 from ..sqlite_wal import enable_wal
 from .state import _fold
 
@@ -103,10 +105,31 @@ def _workspace(workspace: str | None) -> str:
 
 def _open(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10, isolation_level=None)
+    conn = sqlite3.connect(str(path), timeout=10, isolation_level=None, factory=_Connection)
     conn.row_factory = sqlite3.Row
-    enable_wal(conn, 10)  # a first connection may find another creating the file
     conn.execute('PRAGMA busy_timeout=10000')
+    # A page opens the store once a question; each statement below is a wait
+    # beside a busy thread (``sqlite_rows``), so a process prepares a store once,
+    # and again when its tables changed or another file took its place.
+    if _prepared.get(str(path)) != _versions(conn):
+        _prepare(conn, path)
+    return conn
+
+
+# The stores this process prepared, each with ``_versions`` as it left them.
+_prepared: dict[str, tuple[int, int]] = {}
+
+
+def _versions(conn: sqlite3.Connection) -> tuple[int, int]:
+    """The version of the fold that projected the store's Tasks, and SQLite's
+    count of changes to its tables."""
+    return tuple(conn.execute('SELECT user_version, schema_version FROM pragma_user_version, pragma_schema_version')
+                 .fetchone())
+
+
+def _prepare(conn: sqlite3.Connection, path: Path) -> None:
+    """Give a store this release's tables, columns and projection."""
+    enable_wal(conn, 10)  # a first connection may find another creating the file
     conn.executescript(_SCHEMA)
     # A store made before settings synced (ADR 0209) gains their change time.
     if 'updated_at' not in {row['name'] for row in conn.execute('PRAGMA table_info(settings)')}:
@@ -123,7 +146,8 @@ def _open(path: Path) -> sqlite3.Connection:
             _fold_again(conn)
         except sqlite3.OperationalError as error:  # another process held the store too long: the next open does it
             log.warning('Board store %s: could not project older events again yet: %s', path, error)
-    return conn
+            return
+    _prepared[str(path)] = _versions(conn)
 
 
 # Event fields each release of the fold began to read, by the store's
@@ -163,6 +187,7 @@ def _reading(workspace: str | None):
         yield None
         return
     conn = _open(path)
+    conn.board = str(path)
     try:
         yield conn
     finally:
@@ -171,7 +196,8 @@ def _reading(workspace: str | None):
 
 @contextmanager
 def _writing(workspace: str | None):
-    conn = _open(config.tasks_db_path(_workspace(workspace)))
+    path = config.tasks_db_path(_workspace(workspace))
+    conn = _open(path)
     try:
         conn.execute('BEGIN IMMEDIATE')
         try:
@@ -180,8 +206,40 @@ def _writing(workspace: str | None):
             conn.execute('ROLLBACK')
             raise
         conn.execute('COMMIT')
+        if (kept := _kept.get()) is not None:
+            kept.pop(str(path), None)  # what is read next sees this change
     finally:
         conn.close()
+
+
+class _Connection(sqlite3.Connection):
+    """A connection that knows the store it reads for a caller (``_reading``);
+    None on one that writes, which always reads the store itself."""
+    board: str | None = None
+
+
+# The Boards a caller inside ``one_reading`` has read, by store.
+_kept: ContextVar[dict | None] = ContextVar('imprint_board_reading', default=None)
+
+
+@contextmanager
+def one_reading():
+    """Read each workspace's Board once for everything inside: a page that
+    asks about many Tasks sees them all as they stood at one moment, and
+    does not read every Task again for each question. A change made inside
+    is seen by what is read after it; another process's change is not.
+
+    For reads that answer a page. Code that decides on a claim or changes
+    the Board reads it afresh, outside. Rows returned inside may share their
+    lists, so none is changed in place."""
+    if _kept.get() is not None:
+        yield
+        return
+    token = _kept.set({})
+    try:
+        yield
+    finally:
+        _kept.reset(token)
 
 
 def _tick(conn: sqlite3.Connection) -> str:
@@ -201,15 +259,14 @@ def _append(conn: sqlite3.Connection, task: str, kind: str, data: dict, actor: d
     return event
 
 
-def _event(row: sqlite3.Row) -> dict:
+def _event(row: sqlite3.Row | dict) -> dict:
     event = dict(row)
     event['data'] = json.loads(event['data'])
     return event
 
 
 def _events(conn: sqlite3.Connection, task: str) -> list[dict]:
-    rows = conn.execute('SELECT * FROM events WHERE task = ? ORDER BY hlc, id', (task,))
-    return [_event(row) for row in rows]
+    return [_event(row) for row in fetch(conn, 'SELECT * FROM events WHERE task = ? ORDER BY hlc, id', (task,))]
 
 
 def _project(conn: sqlite3.Connection, task: str) -> dict:
@@ -226,9 +283,12 @@ def _project(conn: sqlite3.Connection, task: str) -> dict:
 
 
 def _states(conn: sqlite3.Connection | None) -> list[dict]:
+    """Every Task's state, fetched at once as ``sqlite_rows`` does; the
+    states are JSON already, so they need no second encoding."""
     if conn is None:
         return []
-    return [json.loads(row['state']) for row in conn.execute('SELECT state FROM tasks')]
+    states = conn.execute("SELECT group_concat(state, ',') FROM (SELECT state FROM tasks ORDER BY rowid)").fetchone()[0]
+    return json.loads(f'[{states}]') if states else []
 
 
 def task_ref(value: str) -> str:

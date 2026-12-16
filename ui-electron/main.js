@@ -243,9 +243,21 @@ function waitingAgent(value) {
   return { id: value.id, name: text(value.name, 60), client: text(value.client, 40), project: text(value.project, 120), task,
     since: Number.isFinite(value.since) ? value.since : 0 };
 }
+// The report reads every Task and transcript: a busy computer needs seconds for
+// it, and the server finishes one whose asker gave up. So it gets the time until
+// the next count, and only one is asked for at a time.
+const WAITING_TIMEOUT = 25000;
+let waitingAsked = false;
 async function refreshWaiting() {
-  if (quitting || phase !== 'ready') return;
-  const data = await apiJSON('/api/agents/waiting');
+  if (quitting || phase !== 'ready' || waitingAsked) return;
+  waitingAsked = true;
+  try {
+    await countWaiting(await apiJSON('/api/agents/waiting', WAITING_TIMEOUT));
+  } finally {
+    waitingAsked = false;
+  }
+}
+async function countWaiting(data) {
   if (!data || !Array.isArray(data.agents)) return;
   const agents = data.agents.slice(0, 50).map(waitingAgent).filter(Boolean);
   const rows = Number.isInteger(data.needs_you) && data.needs_you > 0 ? Math.min(data.needs_you, 999) : 0;
