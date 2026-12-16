@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from qdrant_client import QdrantClient, models
 
-from imprint import config, sync_deletions, vectorstore as vs
+from imprint import config, imprint_graph as kg, sync_deletions, vectorstore as vs
 
 
 class DeletionRecordTests(unittest.TestCase):
@@ -326,6 +326,7 @@ class StoreCase(unittest.TestCase):
         vs._id_caches.clear()
         self.addCleanup(vs._collections_ready.clear)
         self.addCleanup(vs._id_caches.clear)
+        self.addCleanup(kg._close_all)  # Windows cannot delete an open database
         self.workspace = config.get_active_workspace()
 
     def store(self, texts, source='project/app.py', project='project'):
@@ -474,7 +475,7 @@ class ImportGuardTests(StoreCase):
         self.assertEqual(self.arrive(('project/plan.md', 'changed once more', '')), {'inserted': 0, 'updated': 0, 'skipped': 1})
 
     def test_a_fact_from_a_source_purged_here_stays_out_and_the_rest_still_arrives(self):
-        from imprint import imprint_graph as kg, purge, sync_ws
+        from imprint import purge, sync_ws
         kg.add('gate', 'opens with', 'a key', source='project/plan.md')
         purge.purge('project/plan.md', kind='source', apply=True)
         self.assertEqual(kg.query('gate'), [])
