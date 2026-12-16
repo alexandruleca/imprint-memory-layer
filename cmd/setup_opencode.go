@@ -140,9 +140,11 @@ func removeOpenCodeInstruction(config, path string) error {
 // hands {"session_id", "cwd"} to command, the hook entry point's
 // opencode-idle here or through a WSL profile's launcher, which starts the
 // detached learner (ADR 0077) that exports and learns the session once it
-// has settled. OpenCode 2 reports idleness as session.status; earlier
-// versions as session.idle, which 2 still sends. One session is handed over
-// at most once every few seconds; the learner coalesces the rest.
+// has settled. The default export has the shape both major versions load:
+// OpenCode 2 calls setup and reports the end of a turn as
+// session.execution.*, OpenCode 1 (from 1.18.29) calls server and reports
+// session.idle or session.status. One session is handed over at most once
+// every few seconds; the learner coalesces the rest.
 func openCodePlugin(command string, args ...string) string {
 	quote := func(value any) string {
 		data, _ := json.Marshal(value)
@@ -173,12 +175,35 @@ function learn(sessionID, cwd) {
   } catch {}
 }
 
-export const ImprintPlugin = async ({ directory }) => ({
-  event: async ({ event }) => {
-    const props = event?.properties ?? event?.data ?? {}
-    const idle = event?.type === "session.idle" || (event?.type === "session.status" && props.status?.type === "idle")
-    if (idle && typeof props.sessionID === "string") learn(props.sessionID, directory)
+export default {
+  id: "imprint",
+  // OpenCode 2: every plugin instance hears every session of the server, so
+  // only the one in the session's own directory hands it over.
+  async setup(ctx) {
+    const ended = ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]
+    const controller = new AbortController()
+    const follow = async () => {
+      for await (const event of ctx.event.subscribe({ types: ended, signal: controller.signal })) {
+        try {
+          const sessionID = event.data.sessionID
+          const { location } = await ctx.session.get({ sessionID })
+          if (location.directory === ctx.location.directory) learn(sessionID, location.directory)
+        } catch {}
+      }
+    }
+    follow().catch(() => {})
+    return () => controller.abort()
   },
-})
+  // OpenCode 1.
+  async server({ directory }) {
+    return {
+      event: async ({ event }) => {
+        const props = event?.properties ?? {}
+        const idle = event?.type === "session.idle" || (event?.type === "session.status" && props.status?.type === "idle")
+        if (idle && typeof props.sessionID === "string") learn(props.sessionID, directory)
+      },
+    }
+  },
+}
 `
 }
