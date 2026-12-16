@@ -11,15 +11,16 @@ Each column fits the window's height and scrolls on its own, its name and count 
 - Above the columns, **Needs you** shows the first five entries of the Needs-you list, one line each, folds (remembered in the browser), and **See all** opens the Needs-you tab.
   An empty Board shows it too.
 - A card shows the Task's id, priority, project (while the Board holds more than one and the column is not grouped by project), title, Feature (or, on a Feature, how many Tasks it has, how many are Done and how many in progress or review), its marks, assignees and tags in one row, the agent working on it and when it last made progress, a **Stalling**, **Stale**, **Blocked** or **Waits on** mark, and its comments.
-  Clicking the id copies it; the Feature line opens the Feature; the card's menu also has **Copy id**, **Copy link**, **Open its Feature**, **Work on this in Cursor** and **Mend this task**.
-- **Work on this in Cursor**, on a card's menu and at the top of a Task's drawer, starts a Cursor session Istaryo hosts on that Task, in both dashboards ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)).
+  Clicking the id copies it; the Feature line opens the Feature; the card's menu also has **Copy id**, **Copy link**, **Open its Feature**, **Work on this** and **Mend this task**.
+- **Work on this** on a card's menu and in the drawer offers each [hosted client](hosted-cursor.md) found in the Task's project ([ADR 0484](../adr/0484-hosted-task-sessions-use-linked-worktrees.md)).
+  It is offered for a Task that is not a Feature, is neither Done nor Cancelled, and that no running agent holds (a Stale one is taken over).
+  Choose a client to see its model, modes, sandbox policy and the Task it will receive.
+  Include any extra instructions in **Anything to add**.
+  The session claims the Task, records a checkpoint and moves it to Review when the work meets the criteria.
+  Handover of a Task assigned to you waits for the session to open and checks that the Board still allows the change.
+  The panel opens over the Board and is also available on Live.
 - **Mend this task**, on a card's menu and at the top of a Task's drawer, asks for a mending of that Task on this device now, with or without a symptom, in both dashboards ([ADR 0314](../adr/0314-the-person-asks-for-a-mending-of-a-task-on-this-device.md)).
   Its diagnosis arrives as a comment on the Task and in the [Mend log](mend.md); a Feature or a Cancelled Task does not offer it.
-  It is offered for a Task that is not a Feature, is neither Done nor Cancelled, and that no running agent holds (a Stale one is taken over).
-  Its form shows the Task as the session's first message (its id, title and first criteria), the Task's project and where the session runs there, or why it cannot (no folder on this device; then **Start** stays off), Model and Mode, the no-sandbox notice and **Anything to add**, an optional note sent after the Task.
-  Cursor is told to claim the Task first, as any agent does, to stop and say so if another session holds it, then to read it, checkpoint and move it to Review when every criterion holds; Istaryo itself claims nothing.
-  A Task assigned to you is handed over: you are taken off it once Cursor's session has opened, just before it gets the Task, so a session that cannot start leaves it yours, and so does a change you make to it while Cursor starts.
-  The session's panel opens over the page and is named by the Task until Cursor names it; it is listed on Live like any hosted session.
 - Done and Cancelled start folded to narrow strips with their counts, so every status fits; Backlog starts open and folds the same way.
   A strip unfolds on click and still takes a dropped card.
   Which columns are folded is kept in this browser.

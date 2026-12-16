@@ -77,7 +77,7 @@ export default function AgentsPage() {
         {tab === "history" && <SessionsView />}
         {tab === "mend" && <MendLogView />}
       </div>
-      {/* Work on this in Cursor from any Task card or drawer on the page (ADR 0297). */}
+      {/* Work on this from any Task card or drawer on the page (ADR 0297). */}
       <HostedTaskLauncher />
     </div>
   );

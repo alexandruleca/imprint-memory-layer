@@ -363,6 +363,113 @@ class InsideCase(HostedCase):
         return sorted(str(path.relative_to(self.own(sid))) for path in self.own(sid).rglob('*') if not path.is_dir())
 
 
+class TaskWorktreeTests(InsideCase):
+    def git(self, *args, cwd=None):
+        return subprocess.check_output(['git', *args], cwd=cwd or self.project_dir, text=True).strip()
+
+    def setUp(self):
+        super().setUp()
+        self.git('init', '-q', '-b', 'main')
+        self.git('config', 'user.name', 'Agent')
+        self.git('config', 'user.email', 'agent@example.test')
+        self.git('commit', '-qm', 'Base', '--allow-empty')
+        self.remote = self.data.parent / 'remote.git'
+        self.git('init', '--bare', '-q', str(self.remote))
+        self.git('remote', 'add', 'origin', str(self.remote))
+        self.git('push', '-q', '-u', 'origin', 'main')
+
+    def test_both_clients_commit_in_their_task_tree_and_keep_unpublished_work(self):
+        from imprint import tasks
+        from imprint.api import app
+        from dashboard_client import dashboard_client
+        api = dashboard_client(app)
+        for client in ('grok', 'opencode'):
+            with self.subTest(client=client):
+                task = tasks.create('Document the change', project='shop', status='ready', acceptance=['Commit the file'])
+                started = api.post('/api/agents/hosted', json={'task': task['id'], 'client': client})
+                self.assertEqual(started.status_code, 200, started.text)
+                view = started.json()['session']
+                self.assertEqual(view['client'], client + '-hosted')
+                session = sessions.get(view['id'])
+                self.wait_state(session, 'waiting', 60)
+                checkout = Path(session.place['path'])
+                self.assertNotEqual(checkout, self.project_dir)
+                branch = self.git('branch', '--show-current', cwd=checkout)
+                self.assertTrue(branch.startswith(f"task/{task['id'][2:]}-"), branch)
+                first = json.loads(self.say(session, 'who'))['said'][0]
+                self.assertIn(f'task_edit(action="claim", task="{task["id"]}"', first)
+                self.assertIn(branch, first)
+                def board(**params):
+                    return self.say(session, 'board: ' + json.dumps(params))
+
+                board(action='name', name='quill')
+                claim = board(action='claim', task=task['id'])
+                self.assertIn(f"Claimed {task['id']}", claim)
+                self.assertEqual(tasks.get(task['id'])['holder']['client'], client)
+                session.send('run: echo changed > note && git add note && git commit -qm change')
+                self.answer(session, {'decision': 'allow'})
+                self.wait_state(session, 'waiting')
+                tip = self.git('rev-parse', 'HEAD', cwd=checkout)
+                self.assertNotEqual(tip, self.git('rev-parse', 'HEAD'), self.entries(session)[-2:])
+                self.assertFalse((self.project_dir / 'note').exists())
+                checkpoint = board(action='checkpoint', task=task['id'], text='committed', branch=branch, commit=tip)
+                self.assertEqual(tasks.handoff(task['id'])['commit'], tip, checkpoint)
+                if client == 'grok':
+                    self.git('push', '-q', 'origin', branch, cwd=checkout)
+                moved = board(action='move', task=task['id'], status='Review')
+                self.assertEqual(tasks.get(task['id'])['status'], 'review', moved)
+                session.stop()
+                self.assertTrue(session.finished.wait(30))
+                self.assertEqual(checkout.exists(), client != 'grok')
+
+
+    def test_dirty_and_locked_worktrees_survive_and_idle_clean_ones_go(self):
+        from imprint import tasks
+        from imprint.hosted import from_task
+        for reason in ('dirty', 'locked', 'clean'):
+            with self.subTest(reason=reason):
+                task = tasks.create(reason, project='shop', status='ready', acceptance=['ok'])
+                session = sessions.get(from_task.start(task['id'], client='grok')['id'])
+                self.wait_state(session, 'waiting', 60)
+                path = Path(session.place['path'])
+                if reason == 'dirty':
+                    (path / 'untracked').write_text('keep')
+                elif reason == 'locked':
+                    self.git('worktree', 'lock', str(path))
+                session.stop()
+                self.assertTrue(session.finished.wait(30))
+                self.assertEqual(path.exists(), reason != 'clean')
+                if reason != 'locked':
+                    again = sessions.get(sessions.reopen(session.id)['id'])
+                    self.wait_state(again, 'waiting', 60)
+                    self.assertEqual(Path(again.place['path']), path)
+                    if reason == 'dirty':
+                        self.assertEqual((path / 'untracked').read_text(), 'keep')
+                    again.stop()
+                    self.assertTrue(again.finished.wait(30))
+                    self.assertEqual(path.exists(), reason == 'dirty')
+
+    def test_failed_launch_leaves_an_existing_checkout_alone_and_releases_a_new_one(self):
+        from imprint import tasks
+        from imprint.hosted import from_task
+        task = tasks.create('occupied', project='shop', status='ready', acceptance=['ok'])
+        branch = 'task/' + task['id'][2:] + '-mine'
+        self.git('switch', '-qc', branch)
+        local = self.project_dir / 'mine'
+        local.write_text('leave me here')
+        with self.assertRaises(LookupError):
+            from_task.start(task['id'], client='grok')
+        self.assertEqual(local.read_text(), 'leave me here')
+        self.assertEqual(self.git('branch', '--show-current'), branch)
+        fresh = tasks.create('new', project='shop', status='ready', acceptance=['ok'])
+        self.git('switch', '-q', 'main')
+        with patch.object(inside.Grok, 'start', side_effect=LookupError('no tools')):
+            with self.assertRaisesRegex(LookupError, 'no tools'):
+                from_task.start(fresh['id'], client='grok')
+        self.assertEqual(len(self.git('worktree', 'list').splitlines()), 1)
+        self.assertEqual(local.read_text(), 'leave me here')
+
+
 class WholeSessionTests(InsideCase):
     KEPT = {'grok': ['.grok/daemon/run/istaryo/data.sqlite', '.grok/daemon/run/istaryo/sessions/ses_1', '.grok/sessions/ses_1'],
             'opencode': ['conversation.json']}

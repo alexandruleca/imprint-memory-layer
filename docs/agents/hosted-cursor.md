@@ -19,7 +19,13 @@ A project with its folder on Windows itself is listed but cannot be chosen.
 A session runs only here: a terminal cannot continue it.
 At most `agents.hosted_max` (4 by default) run at once on this device; the form says when that many run.
 
-**Work on this in Cursor**, on a Board card's menu and in a Task's drawer, starts a Cursor session on that Task ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)): see [**Board**](board.md).
+On the [Board](board.md), **Work on this** offers the clients found for the Task's project ([ADR 0484](../adr/0484-hosted-task-sessions-use-linked-worktrees.md)).
+Cursor works in the project folder.
+Grok and OpenCode need a Git repository and access to Istaryo's Board tools.
+Each works in its own linked checkout on the Task branch, which must be free when a new session starts.
+At the end, Istaryo removes a clean checkout when the session made no commits or the remote Task branch contains its work.
+If the checkout has local files, is locked or its publication cannot be verified, the session reports where to find it.
+Reopening the session returns to that checkout or recreates it on the branch.
 
 ## What confines it
 
