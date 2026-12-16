@@ -125,6 +125,17 @@ def send(board_session: str, text: str, *, remote_device: str | None = None,
     return message
 
 
+def follow(before: str, now: str) -> None:
+    """Hand what waits for a session under the name ``before`` to ``now``,
+    the name its server learned for it since."""
+    if before == now or not agent_activity._db_path().exists():
+        return
+    with agent_activity.connection() as conn:
+        conn.execute("UPDATE agent_messages SET board_session = ? WHERE board_session = ? AND state != 'delivered'",
+                     (now, before))
+        conn.commit()
+
+
 def messages(board_session: str, *, limit: int = 200) -> list[dict]:
     """A session's messages, oldest first."""
     if not agent_activity._db_path().exists():

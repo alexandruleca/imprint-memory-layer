@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from emulation import slack
-from imprint import config, notices, tasks, tasks_tool
+from imprint import client_session, config, notices, tasks, tasks_tool
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / 'imprint' / 'prompt_notices.sh'
@@ -254,13 +254,16 @@ class PromptNoticeTests(unittest.TestCase):
         async def claim(_):
             tasks.claim(self.task, actor=tasks_tool.actor('codex', 'default'), workspace='default')
 
-        with patch.dict(os.environ), patch.object(tasks_tool, '_codex_conversation', None):
+        client_session.forget()
+        self.addCleanup(client_session.forget)
+        with patch.dict(os.environ):
             os.environ.pop('CLAUDE_CODE_SESSION_ID', None)
             os.environ.pop('IMPRINT_CLIENT_SESSION', None)
             asyncio.run(_BoardNotice().on_call_tool(context, claim))
             self.assertEqual(tasks.get(self.task, workspace='default')['holder']['session'],
                              f'conversation:{CONVERSATION}')
-            self.assertFalse(tasks_tool.learn_conversation({'sessionId': 'different-session-id'}))
+            tasks_tool.call_begins('codex-mcp-client', {'sessionId': 'different-session-id'}, 'tasks')
+            self.assertEqual(tasks_tool.session(), f'conversation:{CONVERSATION}')  # the root thread's stays
             tasks.comment(self.task, 'Use the updated invoice rules', workspace='default')
             self.assertTrue(tasks_tool.poked())
             tasks_tool.refresh_prompt_notices(workspace='default')

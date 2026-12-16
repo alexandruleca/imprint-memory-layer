@@ -1,17 +1,18 @@
-"""What an agent session should hear, from every source, each thing once (ADR 0240).
+"""What an agent session should hear, from every source, each thing once (ADRs 0240, 0459).
 
 Providers say what is pending for a session: the Board's comments, claims
 it lost and its Stalling claims, and other sessions' messages to it. Settle
 handlers, one per key prefix, mark what was told. A session hears it on
 whichever path comes first:
 
-- in Claude Code and Codex, after its next tool call and on its next
-  prompt: the conversation's Imprint server keeps ``<conversation>.notice``
+- after its next tool call and, where the client takes it, on its next
+  prompt: the conversation's Istaryo server keeps ``<conversation>.notice``
   (the text, one JSON string) and ``<conversation>.notice-keys`` (its keys)
-  in ``data/prompt-notices``, and a shell script prints the hook's reply
-  around the text for the event its hook command names, takes the file,
-  and writes ``<conversation>.notice-by`` naming the event;
-- on its next Imprint tool reply, in every client;
+  in ``data/prompt-notices``, and the client's hook prints its reply around
+  the text, takes the file, and writes ``<conversation>.notice-by`` naming
+  the event. Every run leaves a stamp in ``<conversation>.hook``;
+- on its next Istaryo tool reply, when no stamp says that such a hook runs
+  (``client_session.hears_by_hook``);
 - through another session's inbox delivery, which settles with ``inbox``.
 
 The server refreshes the files on each lease renewal and within seconds of
@@ -35,9 +36,10 @@ from typing import Callable
 CAP = 8000
 VIAS = ('prompt', 'tool', 'reply', 'inbox')
 # The hook events the script answers, and the path each one is.
-EVENTS = {'UserPromptSubmit': 'prompt', 'PostToolUse': 'tool'}
+EVENTS = {'UserPromptSubmit': 'prompt', 'PostToolUse': 'tool', 'PostToolUseFailure': 'tool'}
 FOLDER = 'prompt-notices'
-_CONVERSATION_ID = re.compile(r'[A-Za-z0-9-]{8,128}')
+# An id a client gave that can name files: UUIDs, and OpenCode's ses_….
+CONVERSATION_ID = re.compile(r'[A-Za-z0-9_-]{8,128}')
 
 
 @dataclass
@@ -143,16 +145,32 @@ class Files:
 
 
 def files(board_session: str) -> Files | None:
-    """The notice files of a client conversation (``conversation:<id>``,
-    Claude Code's or Codex's); None for any other session, which hears
-    through tool replies only."""
+    """The notice files of a client conversation (``conversation:<id>``);
+    None for any other session, which hears through tool replies only."""
     kind, _, conversation = (board_session or '').partition(':')
-    if kind != 'conversation' or not _CONVERSATION_ID.fullmatch(conversation):
+    if kind != 'conversation' or not CONVERSATION_ID.fullmatch(conversation):
         return None
+    where = folder()
+    return Files(where, where / f'{conversation}.notice', where / f'{conversation}.notice-keys',
+                 where / f'{conversation}.notice-by', where / f'{conversation}.poke')
+
+
+def folder() -> Path:
+    """Where this server and the clients' hooks meet."""
     from . import config
-    folder = Path(config.get_data_dir()) / FOLDER
-    return Files(folder, folder / f'{conversation}.notice', folder / f'{conversation}.notice-keys',
-                 folder / f'{conversation}.notice-by', folder / f'{conversation}.poke')
+    return Path(config.get_data_dir()) / FOLDER
+
+
+def stamp(conversation: str) -> tuple[int, str] | None:
+    """What the conversation's hook left when it last ran: the file's time
+    and its text, to compare with an earlier stamp. None when none ran."""
+    if not CONVERSATION_ID.fullmatch(conversation):
+        return None
+    path = folder() / f'{conversation}.hook'
+    try:
+        return path.stat().st_mtime_ns, path.read_text(encoding='utf-8')
+    except (OSError, ValueError):
+        return None
 
 
 def poke(board_sessions) -> None:
