@@ -1,4 +1,5 @@
 """Grok for Dispatched sessions: its own checks, inside Istaryo's sandbox (ADR 0463).
+Hosted sessions, which the person watches, use the same confinement (ADR 0464).
 
 Grok has a sandbox and has each action reviewed (``--permission-mode auto``),
 but its sandbox leaves the person's keys, Docker and WSL's Windows programs
@@ -43,6 +44,8 @@ TAKEN = ('models', 'model', 'model_providers', 'endpoints', 'auth', 'auth_provid
 SET = {'features': {'ask_user_question': False, 'image_gen': False, 'video_gen': False, 'remember_mode': False},
        'managed_mcps': {'enabled': False, 'gateway_tools_enabled': False},
        'auto_mode': {'enabled': True}, 'cli': {'auto_update': False}}
+# Where the person watches, a question reaches them, and waits for them as long as the turn does.
+WATCHED = {'features': {'ask_user_question': True}, 'toolset': {'ask_user_question': {'timeout_enabled': False}}}
 # What no file, variable or flag undoes, as requirements: no approving everything, a sandbox of exactly this kind, and
 # no fetching of the organization's requirements over these.
 PINS = {'ui': {'disable_bypass_permissions_mode': True}, 'sandbox': {'profile': PROFILE, 'auto_allow_bash': False},
@@ -173,7 +176,7 @@ def _over(below: dict, above: dict) -> dict:
                         for name, of in above.items()}}
 
 
-def files(person: Person, cwd: str, tmp: str, git_dir: str = '') -> dict[str, dict]:
+def files(person: Person, cwd: str, tmp: str, git_dir: str = '', watched: bool = False) -> dict[str, dict]:
     """The settings files in a run's own Grok home. Commits write in the
     repository's ``git_dir``: Grok's sandbox leaves all of it to Istaryo's,
     which lets only the parts be written that a commit needs."""
@@ -185,7 +188,7 @@ def files(person: Person, cwd: str, tmp: str, git_dir: str = '') -> dict[str, di
     required = {**_over(person.required, PINS), 'mcp_servers': {'imprint': {'command': command, 'args': args, 'enabled': True}}}
     if 'permission' in required:
         required['permission'] = _refusals(required['permission'])
-    return {'config.toml': _over(taken, SET), 'requirements.toml': required,
+    return {'config.toml': _over(_over(taken, SET), WATCHED if watched else {}), 'requirements.toml': required,
             'sandbox.toml': {'profiles': {PROFILE: {'extends': 'workspace', 'read_write': [tmp, cwd, *([git_dir] if git_dir else [])]}}}}
 
 
@@ -283,14 +286,14 @@ def _step(call) -> str:
     return ' '.join(f'Its last step: {name} {what}'.split())
 
 
-def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None, git_dir: str = '') -> None:
+def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None, git_dir: str = '', watched: bool = False) -> None:
     """Make the run's own Grok home in ``tmp``, for work in ``cwd``."""
     own = _own(tmp)
     try:
         _run(where, ['sh', '-c', COPY, 'sh', own, person.home, _empty(tmp)])
     except Unready as error:
         raise Unready(f'its settings could not be copied: {error}') from None
-    for name, made in files(person, cwd, tmp, git_dir).items():
+    for name, made in files(person, cwd, tmp, git_dir, watched).items():
         _run(where, ['sh', '-c', STORE, 'sh', posixpath.join(own, name)], tomltext.document(made))
 
 

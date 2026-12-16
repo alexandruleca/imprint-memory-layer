@@ -1,4 +1,4 @@
-"""The dashboard's /api/agents/hosted: agent sessions Imprint hosts (ADR 0278).
+"""The dashboard's /api/agents/hosted: agent sessions Istaryo hosts (ADRs 0278, 0464).
 
 Only the person starts one, from the Agents page, through this API; no MCP
 tool does. A session belongs to this server, not to the window that started
@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from . import config, hosted
-from .hosted import clients, confine, from_task
+from .hosted import clients, from_task
 
 router = APIRouter(prefix="/api/agents/hosted")
 
@@ -42,8 +42,8 @@ def hosted_sessions():
 
 @router.get("/options")
 def hosted_options(project: str = ""):
-    """What the start form offers: the projects this device knows a folder
-    for and where each session would run, the modes, and the cap. With
+    """What the start form offers first: the projects this device knows a
+    folder for and where each session would run, and the cap. With
     ``project`` (a Task's, ADR 0297), that project is among them, unavailable
     with the reason when it cannot run here."""
     from .hosted import sessions
@@ -55,24 +55,37 @@ def hosted_options(project: str = ""):
     if project and not any(p["project"] == project for p in projects):
         try:
             place = clients.place(project, workspace)
-            reason = clients.CURSOR.unsupported(place["distro"])
+            reason = clients.unsupported(place["distro"])
             projects.insert(0, {**place, "available": not reason, "reason": reason})
         except LookupError as error:
             projects.insert(0, {"project": project, "path": None, "distro": None, "cwd": None, "available": False,
                                 "reason": str(error)})
     return {"client": "cursor", "label": clients.CURSOR.label, "workspace": workspace, "projects": projects,
             "modes": list(clients.MODES), "max": sessions.limit(), "running": len(hosted.running()),
-            "notice": confine.FORM_NOTICE}
+            "notice": clients.CURSOR.form_notice()}
+
+
+@router.get("/clients")
+def hosted_clients(project: str):
+    """The clients where ``project``'s session would run: ``available`` ones
+    can be started there, ``missing`` ones were not found there. Each with
+    its modes, what confines it, and the reason it is not available."""
+    try:
+        place = clients.place(project, config.get_active_workspace())
+        return {"clients": clients.found_at(place["distro"])}
+    except LookupError as error:
+        return _refused(error)
 
 
 @router.get("/models")
-def hosted_models(project: str):
-    """The models the client offers where ``project``'s session would run,
+def hosted_models(project: str, client: str = "cursor"):
+    """The models ``client`` offers where ``project``'s session would run,
     as its own ``models`` command lists them, asked at most hourly: a GET
-    never asks again on request (ADR 0367)."""
+    never asks again on request (ADR 0367). ``choice``: none of them is its
+    default, so one has to be chosen; ``reason``: why it cannot start there."""
     try:
         place = clients.place(project, config.get_active_workspace())
-        return {"models": clients.models(clients.CURSOR, place["distro"])}
+        return clients.get(client).offer(place["distro"])
     except LookupError as error:
         return _refused(error)
 
@@ -80,7 +93,8 @@ def hosted_models(project: str):
 @router.post("")
 async def hosted_start(request: Request):
     """Start a hosted session: ``project``, the first message ``text``, and
-    optionally ``model`` and ``mode`` (agent, plan or ask); or, with
+    optionally ``client`` (cursor by default), ``model`` and ``mode`` (agent,
+    plan or ask, where the client has it); or, with
     ``task``, a session on that Task in its project, the Task its first
     message and ``text`` an optional note after it (ADR 0297). 409 when the
     cap is reached, it cannot start where the project lives, or the Task
@@ -92,7 +106,8 @@ async def hosted_start(request: Request):
                                               model=body.get("model"), mode=body.get("mode"))
         else:
             session = await asyncio.to_thread(hosted.start, body.get("project"), body.get("text"),
-                                              model=body.get("model"), mode=body.get("mode"))
+                                              model=body.get("model"), mode=body.get("mode"),
+                                              client=body.get("client") or "cursor")
     except (ValueError, LookupError, hosted.Full) as error:
         return _refused(error)
     except OSError as error:
@@ -151,7 +166,7 @@ async def hosted_stop(session_id: str):
 
 @router.post("/{session_id}/reopen")
 async def hosted_reopen(session_id: str):
-    """Reopen an ended hosted session: a new process loads Cursor's ACP
+    """Reopen an ended hosted session: a new process loads its client's ACP
     session so the conversation continues in the dashboard (ADR 0283)."""
     try:
         return {"session": await asyncio.to_thread(hosted.reopen, session_id)}

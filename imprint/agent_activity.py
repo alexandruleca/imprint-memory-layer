@@ -185,7 +185,7 @@ def _write(sql: str, params: tuple) -> None:
 def start_session(directory: str | None, workspace: str | None) -> str:
     """Record this process as a session; its client is named at initialize.
 
-    When this process was started by a hosted Cursor session
+    When this process was started by a hosted session
     (``IMPRINT_HOSTED_SESSION``), the run id is kept so Live can hide this
     MCP bridge and show the hosted card instead (ADR 0283).
     """
@@ -341,14 +341,20 @@ def end_session() -> None:
     close()
 
 
-def upsert_hosted(session_id: str, *, pid: int, directory: str | None, workspace: str | None,
+def is_hosted(session: dict) -> bool:
+    """Whether a session, as recorded or as Live shows it, is one Istaryo
+    hosts: its client is named ``<client>-hosted`` (ADRs 0283, 0464)."""
+    return bool(session.get('hosted') or session.get('hosted_id')) or str(session.get('client') or '').endswith('-hosted')
+
+
+def upsert_hosted(session_id: str, *, client: str, pid: int, directory: str | None, workspace: str | None,
                   model: str | None, started_at: float, run_id: str, agent_name: str | None = None,
                   board_session: str | None = None) -> None:
-    """Record or refresh a hosted Cursor session for Live and History (ADR 0283).
+    """Record or refresh a hosted session for Live and History (ADR 0283).
 
-    The row's id is the hosted session id; ``client`` is ``cursor-hosted`` so
-    History and filters tell it apart from a terminal Cursor session. Its MCP
-    bridge is a separate row with ``hosted_run`` set.
+    The row's id is the hosted session id; ``client`` is ``cursor-hosted`` or
+    another of its kind, so History and filters tell it apart from a terminal
+    session. Its MCP bridge is a separate row with ``hosted_run`` set.
     """
     now = time.time()
     board = board_session or f'hosted:{session_id}'
@@ -361,13 +367,13 @@ def upsert_hosted(session_id: str, *, pid: int, directory: str | None, workspace
                     'last_seen = ?, ended_at = NULL, model = COALESCE(?, model), hosted_id = ?, hosted_run = ?, '
                     'client = ?, board_session = COALESCE(?, board_session), agent_name = COALESCE(?, agent_name) '
                     'WHERE id = ?',
-                    (pid, directory, workspace, now, model, session_id, run_id, 'cursor-hosted', board, agent_name,
+                    (pid, directory, workspace, now, model, session_id, run_id, client, board, agent_name,
                      session_id))
             else:
                 conn.execute(
                     'INSERT INTO agent_sessions (id, pid, client, directory, workspace, started_at, last_seen, '
                     'model, board_session, agent_name, hosted_id, hosted_run) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                    (session_id, pid, 'cursor-hosted', directory, workspace, started_at, now, model, board, agent_name,
+                    (session_id, pid, client, directory, workspace, started_at, now, model, board, agent_name,
                      session_id, run_id))
             conn.commit()
     except (sqlite3.Error, OSError):
@@ -532,7 +538,7 @@ def page_sessions(limit: int = 50, before: str | None = None, *, client: str | N
     where, params = _filters(client, query, project, agent, substantial)
     cursor = _parse_cursor(before) if before else None
     limit = max(1, min(limit, 500))
-    # MCP bridges of hosted Cursor sessions are not History rows of their own (ADR 0283).
+    # MCP bridges of hosted sessions are not History rows of their own (ADR 0283).
     bridge = " AND (s.hosted_run IS NULL OR s.hosted_id IS NOT NULL)"
     with connection() as conn:
         alive_now = _running(conn)

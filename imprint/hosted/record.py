@@ -21,6 +21,7 @@ what changed since the version it holds. A finished entry is appended to
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -46,16 +47,20 @@ def clean(value, limit: int) -> str:
 
 
 def _detail(title) -> str:
-    """A tool call's title on one line, without the backticks Cursor puts around a command."""
+    """A tool call's title on one line, without the backticks Cursor puts
+    around a command, and Grok after a verb the label says already."""
     text = str(title or '').strip()
-    if len(text) > 2 and text.startswith('`') and text.endswith('`') and '`' not in text[1:-1]:
-        text = text[1:-1]
+    if found := re.fullmatch(r'(?:(?:Execute|Read|Write|Edit|Delete) )?`([^`]+)`', text):
+        text = found[1]
     return clean(' '.join(text.split()), 300)
 
 
 def _input(raw) -> str:
     if isinstance(raw, dict) and isinstance(raw.get('command'), str):
         return clean(raw['command'], TOOL_CHARS)
+    if isinstance(raw, dict):   # Grok says which of its tools the input is for, and wraps an MCP tool's
+        raw = {key: value for key, value in raw.items() if key != 'variant'}
+        raw = raw['tool_input'] if isinstance(raw.get('tool_input'), dict) else raw
     if raw in (None, {}, ''):
         return ''
     return clean(raw, TOOL_CHARS)
@@ -63,20 +68,15 @@ def _input(raw) -> str:
 
 def output(update: dict) -> tuple[str, bool]:
     """A finished tool call's result as text, and whether it failed: a
-    command's standard output and error with a nonzero exit code, else its
-    raw output as JSON, and the text and diffs of its content."""
+    command's standard output and error with a nonzero exit code, the text
+    and diffs of its content, and its raw output as JSON where those say
+    nothing."""
     raw = update.get('rawOutput')
     parts, failed = [], update.get('status') == 'failed'
     if isinstance(raw, dict) and {'stdout', 'stderr', 'exitCode'} & raw.keys():
         for key in ('stdout', 'stderr'):
             if isinstance(raw.get(key), str) and raw[key].strip():
                 parts.append(raw[key].rstrip('\n'))
-        code = raw.get('exitCode')
-        if isinstance(code, int) and code != 0:
-            parts.append(f'Exit code {code}')
-            failed = True
-    elif raw not in (None, {}, ''):
-        parts.append(raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False, default=str))
     for block in update.get('content') or []:
         if not isinstance(block, dict):
             continue
@@ -86,7 +86,26 @@ def output(update: dict) -> tuple[str, bool]:
         elif block.get('type') == 'diff':
             parts.append(f"{block.get('path') or ''}\n--- before\n{block.get('oldText') or ''}\n+++ after\n"
                          f"{block.get('newText') or ''}")
-    return '\n'.join(parts), failed
+    given = raw if isinstance(raw, dict) else {}
+    if not parts and isinstance(given.get('output_for_prompt'), str):   # Grok's command
+        parts.append(given['output_for_prompt'])
+    elif not parts and given.get('type') == 'MCP' and isinstance(given.get('output'), dict):   # and its MCP tools
+        parts += [text if isinstance(text, str) else json.dumps(text, ensure_ascii=False, default=str) for text in given['output'].values()]
+    elif not parts and raw not in (None, {}, '') and not _exit(given):
+        parts.append(raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False, default=str))
+    if code := _exit(given):
+        failed = True
+        if not re.search(rf'(?i)exit(?:ed)?(?: with)?(?: code)?:? {code}\b', '\n'.join(parts)[-400:]):
+            parts.append(f'Exit code {code}')
+    return '\n'.join(part for part in parts if part.strip()), failed
+
+
+def _exit(raw: dict) -> int:
+    """The exit code of a command, where each client puts it; 0 without one."""
+    for code in (raw.get('exitCode'), raw.get('exit_code'), raw['metadata'].get('exit') if isinstance(raw.get('metadata'), dict) else None):
+        if isinstance(code, int) and not isinstance(code, bool):
+            return code
+    return 0
 
 
 class Record:
@@ -101,6 +120,7 @@ class Record:
         self._raw: dict[str, str] = {}       # replies being written: entry id → raw text
         self._open: str | None = None        # the reply being written
         self._tools: dict[str, str] = {}     # the agent's tool call id (may hold a newline) → entry id
+        self._unnamed: set[str] = set()      # tool calls whose title is only their tool's name so far
         self._not_run: dict[str, str] = {}   # tool calls refused or left unanswered → what their result says
         self._lock = threading.RLock()
 
@@ -196,6 +216,9 @@ class Record:
                               final=False)
             entry['call'] = entry['id']
             self._tools[call] = entry['id']
+            if update.get('title') == update.get('name'):   # OpenCode's, until it asks or runs it
+                self._unnamed.add(entry['id'])
+                self._name(entry, update.get('rawInput'))
             if update.get('status') in ('completed', 'failed'):
                 self._finish_tool(entry, update)
 
@@ -214,16 +237,33 @@ class Record:
 
     def _update_tool(self, entry: dict, update: dict) -> None:
         changed = False
+        if entry.get('tool') == 'other' and update.get('kind') in TOOL_LABELS and update['kind'] != 'other':
+            entry.update(tool=update['kind'], label=TOOL_LABELS[update['kind']])   # Grok says it after the call began
+            changed = True
+        raw = update.get('rawInput')
         if update.get('title'):
             entry['detail'] = _detail(update['title'])
+            self._unnamed.discard(entry['id'])
             changed = True
-        if update.get('rawInput') not in (None, {}) and not entry.get('input'):
-            entry['input'] = _input(update['rawInput'])
+        elif entry['id'] in self._unnamed:
+            changed = self._name(entry, raw)
+        # A command may follow what came first, such as the folder it runs in.
+        if raw not in (None, {}) and (not entry.get('input') or (isinstance(raw, dict) and raw.get('command'))):
+            entry['input'] = _input(raw)
             changed = True
         if update.get('status') in ('completed', 'failed') and not entry.get('done'):
             self._finish_tool(entry, update)
         elif changed:
             self._touch(entry)
+
+    def _name(self, entry: dict, raw) -> bool:
+        """Name a call after what it is for, where its title does not."""
+        about = next((raw[key] for key in ('path', 'filePath', 'url', 'pattern') if isinstance(raw.get(key), str)), None) if isinstance(raw, dict) else None
+        if not about:
+            return False
+        entry['detail'] = _detail(about)
+        self._unnamed.discard(entry['id'])
+        return True
 
     def _finish_tool(self, entry: dict, update: dict) -> None:
         text, failed = output(update)

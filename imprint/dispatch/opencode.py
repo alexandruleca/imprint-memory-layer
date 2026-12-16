@@ -1,4 +1,5 @@
 """OpenCode for Dispatched sessions, confined by Istaryo's sandbox (ADR 0455).
+Hosted sessions, which the person watches, use the same confinement (ADR 0464).
 
 OpenCode has no sandbox and asks only for what its rules name, so it runs
 inside Istaryo's (ADR 0448), always with ``--standalone``: without it the
@@ -45,6 +46,8 @@ EVERYTHING = re.compile(r'\*+( \*)?')   # as OpenCode's isUniversalPattern
 # published artifact leaves the device, and pictures and videos cost money.
 REFUSED = [{'action': action, 'resource': '*', 'effect': 'deny'}
            for action in ('question', 'request_secret', 'artifact_publish', 'generate_image', 'generate_video')]
+# The two that OpenCode cannot show over ACP either. The person who watches a session is asked about the others.
+UNSHOWN = ('question', 'request_secret')
 # Agents that a session never works as: it is started as ``build``, and others are asked as subagents.
 SESSION_AGENT = 'build'
 # ``sh -c COPY sh <the run's folders> <the person's settings> <their cache>``. A link that leads nowhere is left out.
@@ -135,17 +138,20 @@ def _part(old: dict, rule: dict) -> bool:
     return fnmatch.fnmatchcase(rule['action'], old['action']) and not everything
 
 
-def settings(person: Person, tmp: str, agents: list[dict] | None = None) -> dict:
+def settings(person: Person, tmp: str, agents: list[dict] | None = None, watched: bool = False) -> dict:
     """A run's settings, which OpenCode puts after the person's and the
     project's. ``agents`` are its agents with all their rules, as OpenCode
-    itself puts them together; their own rules count after these."""
+    itself puts them together; their own rules count after these. In a
+    ``watched`` session every question of those rules reaches the person."""
     # Their other servers act with the person's own accounts elsewhere, which no sandbox holds.
     servers = {name: {'type': 'local', 'command': ['true'], 'disabled': True} for name in person.others}
-    used = [agent for agent in agents or () if agent['id'] == SESSION_AGENT or agent.get('mode') != 'primary']
+    used = [agent for agent in agents or () if watched or agent['id'] == SESSION_AGENT or agent.get('mode') != 'primary']
+    last = [{**rule, 'effect': 'ask'} if watched and rule['action'] not in UNSHOWN else rule for rule in REFUSED]
     return {'mcp': {'servers': {**servers, 'imprint': {'type': 'local', 'command': sandbox.connect(tmp), 'codemode': False}}},
             'plugins': ['-imprint'],  # Istaryo's own plugin: the session gets its instructions in the prompt
-            'permissions': REFUSED,
-            'agents': {agent['id']: {'permissions': _answered(agent['permissions']) + REFUSED} for agent in used},
+            'permissions': last,
+            'agents': {agent['id']: {'permissions': (agent['permissions'] if watched else _answered(agent['permissions'])) + last}
+                       for agent in used},
             'share': 'disabled', 'update': 'disable', 'automations': False, 'snapshots': False, 'warming': False}
 
 
@@ -155,14 +161,15 @@ def _own(tmp: str, kind: str) -> str:
 
 def confine(person: Person, words: list[str], *, cwd: str, tmp: str, server: str = '') -> list[str]:
     """OpenCode with ``words``, inside the sandbox and on the run's own
-    folders and settings (``lay_out``)."""
+    folders and settings (``lay_out``). ``acp`` takes no ``--standalone``: it
+    always starts a server of its own."""
     variables = {'OPENCODE_DB': 'opencode.db',  # in its data folder, whatever the person's variable says
                  'OPENCODE_DISABLE_AUTOUPDATE': '1'}
     if person.provider != FREE:
         # Otherwise a title or a subtask could send the project's text to a provider the person never chose.
         variables['OPENCODE_DISABLE_FREE_MODELS'] = '1'
     return sandbox.wrap(['env', *(f'{name}={value}' for name, value in variables.items()), 'sh', '-c', START, 'sh',
-                         _own(tmp, 'settings.json'), person.binary, *words, '--standalone'],
+                         _own(tmp, 'settings.json'), person.binary, *words, *([] if words[0] == 'acp' else ['--standalone'])],
                         cwd=cwd, tmp=tmp, shown=SHOWN, server=server,
                         over=tuple((posixpath.join(_own(tmp, kind), 'opencode'), path) for kind, path in person.folders.items()))
 
@@ -231,9 +238,9 @@ def lend(entries: list[dict], now: float) -> tuple[list[dict], list[str]]:
     return lent, over
 
 
-def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None) -> None:
-    """Make the folders and settings in ``tmp`` of a run that works in
-    ``cwd``; Unready when the sign-in for its model is over."""
+def borrow(person: Person, tmp: str, where: str | None = None, watched: bool = False) -> None:
+    """Make the folders and settings in ``tmp`` of a run, which so has the
+    person's providers and models; Unready when the sign-in for its model is over."""
     own = posixpath.join(tmp, '.opencode')
     try:
         _run(where, ['sh', '-c', COPY, 'sh', own, person.folders['config'], person.folders['cache']])
@@ -250,10 +257,16 @@ def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None) -> Non
                 *(f'{variable}={_own(tmp, kind)}' for kind, (variable, _) in FOLDERS.items())))
     except (ValueError, KeyError, TypeError, AttributeError):
         raise Unready('its sign-in could not be read: this version prints it in another form') from None
-    _store(where, tmp, settings(person, tmp))
+    _store(where, tmp, settings(person, tmp, watched=watched))
+
+
+def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None, watched: bool = False) -> None:
+    """The same for a run that works in ``cwd``, with the rules that each of
+    its agents has there."""
+    borrow(person, tmp, where, watched)
     try:
         agents = json.loads(_run(where, confine(person, ['debug', 'agents'], cwd=cwd, tmp=tmp)))
-        full = settings(person, tmp, agents)
+        full = settings(person, tmp, agents, watched)
     except Unready as error:
         raise Unready(f'its permission rules could not be read: {error}') from None
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -266,7 +279,7 @@ def lay_out(person: Person, cwd: str, tmp: str, where: str | None = None) -> Non
 def _store(where: str | None, tmp: str, made: dict) -> None:
     text = json.dumps(made, separators=(',', ':'))
     if len(text.encode()) > LONGEST:
-        raise Unready('its permission rules are too many for a Dispatched session')
+        raise Unready('its permission rules are too many for a session in the sandbox')
     _run(where, ['sh', '-c', STORE, 'sh', _own(tmp, 'settings.json')], text)
 
 

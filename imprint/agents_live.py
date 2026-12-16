@@ -580,9 +580,9 @@ def _today(now: float, *, earliest: float | None = None) -> tuple[float, list[di
     # One card per conversation: a client that restarted its Imprint server keeps its newest process.
     newest: dict[str, dict] = {}
     for session in agent_activity.connected_sessions(seen_since=matching_since - ROUNDING):
-        # Hosted Cursor's MCP bridge and its History row are not Live cards of
+        # A hosted session's MCP bridge and its History row are not Live cards of
         # their own: the hosted session's stream card is (ADR 0283).
-        if session.get('hosted_run') or session.get('hosted_id') or session.get('client') == 'cursor-hosted':
+        if session.get('hosted_run') or agent_activity.is_hosted(session):
             continue
         if not session['connected']:
             if _client(session.get('client')) in TOKENLESS:
@@ -940,7 +940,9 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
             pass
     conversations = {s['id']: conversation_id(boards[s['id']]) for s in sessions}
     runs = _dispatch_runs([c for c in conversations.values() if c], list(boards.values()))
-    pending = [s for s in sessions if not s.get('connected') and s.get('totals_at') is None][:HISTORY_TOTALS]
+    # A hosted session has no transcript to read them from: its model is the one the person chose.
+    pending = [s for s in sessions if not s.get('connected') and s.get('totals_at') is None
+               and not agent_activity.is_hosted(s)][:HISTORY_TOTALS]
     if pending:
         ids = {s['id'] for s in pending}
         # The running sessions' transcripts first, as Live finds them: they stay theirs.
@@ -973,7 +975,7 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
                            tokens_out=(figures or {}).get('output'))
     keys = {}
     for s in sessions:
-        if s.get('hosted_id') or s.get('client') == 'cursor-hosted':
+        if agent_activity.is_hosted(s):
             from .hosted import learn as hosted_learn
             keys[s['id']] = hosted_learn.source_key(s.get('hosted_id') or s['id'])
         else:
@@ -988,7 +990,7 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
         board = boards[session['id']]
         run = next((r for r in runs if (conversations[session['id']] and r.get('conversation') == conversations[session['id']])
                     or r.get('session') == board), None)
-        hosted = bool(session.get('hosted_id') or session.get('client') == 'cursor-hosted')
+        hosted = agent_activity.is_hosted(session)
         session['hosted'] = hosted
         session['project'] = session.get('project') or _project(session.get('directory'))
         session['tasks'] = claims.get(board, [])
@@ -1027,8 +1029,9 @@ def _hosted_meta(session_id: str) -> dict | None:
 
 def _hosted_reopenable(session_id: str) -> bool:
     """Whether History can reopen this ended hosted session (ADR 0283)."""
+    from .hosted import sessions as hosted_sessions
     meta = _hosted_meta(session_id)
-    return bool(meta and meta.get('ended_at') and isinstance(meta.get('acp_session'), str) and meta.get('acp_session'))
+    return bool(meta and meta.get('ended_at') and hosted_sessions.reopenable(meta))
 
 
 def _active_workspace() -> str:
