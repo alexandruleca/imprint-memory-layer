@@ -54,6 +54,7 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
       this.webContents.setWindowOpenHandler = handler => { this.openHandler = handler; };
       this.webContents.capturePage = async () => ({ isEmpty: () => false, toPNG: () => Buffer.from('captured png') });
       this.webContents.getURL = () => this.url || '';
+      this.webContents.reload = () => { this.reloaded = (this.reloaded || 0) + 1; };
       this.webContents.getZoomFactor = () => 1;
       this.webContents.setBackgroundThrottling = allowed => { this.throttled = allowed; };
       this.visible = false;
@@ -1381,19 +1382,29 @@ test('Echo gets the person-acting secret too: its Companion settings are the per
   assert.equal(h.windows.at(-1).url, `${ORIGIN}/companion/#dashboard=${secret}`);
 });
 
-test('a desktop reload re-adds the person-acting secret after the page stripped it (ADR 0330)', async () => {
+test('a workspace switch reloads the document on the first attempt instead of changing its fragment', async () => {
+  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret-file=${secretFile('one-shot')}`] });
+  await settle();
+  const dashboard = h.windows[1];
+  dashboard.url = `${ORIGIN}/settings/?view=workspaces`;
+  dashboard.webContents.emit('will-navigate', { preventDefault() { assert.fail('blocked location.reload()'); } }, dashboard.url);
+  assert.equal(dashboard.url, `${ORIGIN}/settings/?view=workspaces`);
+});
+
+test('desktop shortcuts reload the document and only a new destination needs a fragment', async () => {
   const secret = 'from-launcher';
   const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret-file=${secretFile(secret)}`] });
   await settle();
   const dashboard = h.windows[1];
-  // The page consumes the fragment into memory; a bare reload would open without it.
+  // The page has consumed the fragment. The new document uses the trusted IPC path.
   dashboard.url = `${ORIGIN}/agents/`;
   const reload = { prevented: false, preventDefault() { this.prevented = true; } };
   dashboard.webContents.emit('before-input-event', reload, {
     type: 'keyDown', key: 'r', control: true, meta: false, alt: false, shift: false,
   });
   assert.equal(reload.prevented, true);
-  assert.equal(dashboard.url, `${ORIGIN}/agents/#dashboard=${secret}`);
+  assert.equal(dashboard.reloaded, 1);
+  assert.equal(dashboard.url, `${ORIGIN}/agents/`);
 
   dashboard.url = `${ORIGIN}/settings/`;
   const navigate = { prevented: false, preventDefault() { this.prevented = true; } };
@@ -1410,7 +1421,8 @@ test('a desktop reload re-adds the person-acting secret after the page stripped 
     type: 'keyDown', key: 'F5', control: false, meta: false, alt: false, shift: false,
   });
   assert.equal(agentsReload.prevented, true);
-  assert.equal(agents.url, `${ORIGIN}/agents/?window=agents#dashboard=${secret}`);
+  assert.equal(agents.reloaded, 1);
+  assert.equal(agents.url, `${ORIGIN}/agents/?window=agents`);
 });
 
 test('a trusted window gets the person-acting secret over IPC when the fragment is gone (ADR 0368)', async () => {

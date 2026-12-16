@@ -414,8 +414,8 @@ function trustedPersonActingSender(event) {
     && sameOrigin(event.sender.getURL(), UI_ORIGIN);
 }
 
-/** Re-supply the person-acting fragment after the page strips it (ADR 0330).
- * Same-origin navigations keep it; F5 / Ctrl+R / Cmd+R reload with it. */
+/** A new destination gets the fragment (ADR 0330). On a reload the new
+ * document asks for the secret over trusted IPC instead (ADR 0368). */
 function keepPersonActingSecret(contents, { onCloseKey } = {}) {
   contents.on('will-navigate', (e, url) => {
     if (!sameOrigin(url, UI_ORIGIN)) {
@@ -423,6 +423,9 @@ function keepPersonActingSecret(contents, { onCloseKey } = {}) {
       if (externalURL(url)) shell.openExternal(url);
       return;
     }
+    // Replacing location.reload() with a load of this URL plus #dashboard
+    // only changes the fragment. Let Chromium fetch the document again.
+    if (url === contents.getURL()) return;
     if (service?.secret && !hasDashboardSecret(url)) {
       e.preventDefault();
       loadInWindow(contents, withDashboardSecret(url, service.secret));
@@ -439,7 +442,7 @@ function keepPersonActingSecret(contents, { onCloseKey } = {}) {
     const reload = key === 'f5' || ((input.control || input.meta) && !input.alt && !input.shift && key === 'r');
     if (!reload) return;
     event.preventDefault();
-    loadInWindow(contents, authorizeURL(contents.getURL() || UI_URL));
+    contents.reload();
   });
 }
 
