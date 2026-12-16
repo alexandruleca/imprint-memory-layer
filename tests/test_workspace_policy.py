@@ -173,7 +173,8 @@ class WorkspacePolicyTests(unittest.TestCase):
         import runpy
         from imprint import server
         config.switch_workspace('alpha')
-        def serve():
+        def serve(transport):
+            self.assertEqual(transport, 'stdio')
             config.switch_workspace('beta')
             self.assertEqual(config.get_active_workspace(), 'alpha')
             self.assertEqual(server._validate_ws('beta'), ('beta', None))
