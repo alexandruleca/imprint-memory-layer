@@ -129,8 +129,15 @@ def policy(own: str, ancestors: tuple[str, ...], sandbox: str = SANDBOX, *, boar
         f"worker-src {own} blob:",
         f"connect-src {own}",
     )
-    return '; '.join(("default-src 'none'", *loads, "form-action 'none'", "base-uri 'none'", f'frame-ancestors {frames}',
-                      f'sandbox {sandbox}'))
+    # One directive a line: cmd/relay_share_test.go reads the page's policy here for the share worker's.
+    return '; '.join((
+        "default-src 'none'",
+        *loads,
+        "form-action 'none'",
+        "base-uri 'none'",
+        f'frame-ancestors {frames}',
+        f'sandbox {sandbox}',
+    ))
 
 
 async def _send(send, status: int, body: bytes, headers: list[tuple[str, str]]) -> None:

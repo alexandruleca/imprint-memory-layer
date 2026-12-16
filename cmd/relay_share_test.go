@@ -1752,7 +1752,7 @@ func TestShareWorkerKeepsTheArtifactPolicy(t *testing.T) {
 		}
 		return out
 	}
-	pyBlock := regexp.MustCompile(`(?s)def policy\(.*?'; '\.join\(\((.*?)\)\)`).FindSubmatch(origin)
+	pyBlock := regexp.MustCompile(`(?s)\ndef policy\((.*?)\n\n\n`).FindSubmatch(origin)
 	jsBlock := regexp.MustCompile(`(?s)const POLICY = \[(.*?)\]\.join`).FindStringSubmatch(worker)
 	if pyBlock == nil || jsBlock == nil {
 		t.Fatal("cannot find the policies")
