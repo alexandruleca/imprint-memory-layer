@@ -427,7 +427,8 @@ The records in force, by area. An amended record is listed with the records that
 
 ### Voice and Echo
 
-- [ADR 0454](0454-try-eek-whisper-for-romanian-and-english.md) **Try Eek Whisper for Romanian and English.** An optional CPU recognizer with separate switches for Echo and recordings.
+- [ADR 0460](0460-dictation-writes-at-the-cursor.md) **Dictation writes at the cursor.** Notes and Chat keep successive phrases in the active field and use the local speech model.
+- [ADR 0454](0454-try-eek-whisper-for-romanian-and-english.md) **Try Eek Whisper for Romanian and English.** An optional CPU recognizer with separate switches for Echo and recordings. Amended by [ADR 0460](0460-dictation-writes-at-the-cursor.md) (dictation in Notes and Chat).
 - [ADR 0400](0400-echo-can-speak-with-an-optional-cpu-model.md) **Echo can speak with an optional CPU model.** Supertonic 3 synthesizes local Chat phrases with a separate user-installed runtime.
 
 - [ADR 0118](0118-personaplex-prototype-removed.md) **The PersonaPlex prototype is removed; the voice memory snapshot stays.** The unused PersonaPlex runtime adapter, launcher and test-only dependencies are gone; the live voice's read-only memory snapshot lives in `imprint/voice_memory.py`.
@@ -987,12 +988,13 @@ Every record in number order. *Date* is when the decision was made.
 | [0451](0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) | 2026-12-16 | Accepted | A Dispatched claim reaches a linked device over the live link |
 | [0452](0452-after-a-claim-hold-the-other-kinds-of-start-go-first.md) | 2026-12-16 | Accepted | After a claim hold, the other kinds of start go first |
 | [0453](0453-a-features-tasks-land-on-its-own-branch-before-the-feature-lands-whole.md) | 2026-12-16 | Accepted | A Feature's Tasks land on its own branch before the Feature lands whole |
-| [0454](0454-try-eek-whisper-for-romanian-and-english.md) | 2026-12-16 | Accepted | Try Eek Whisper for Romanian and English |
+| [0454](0454-try-eek-whisper-for-romanian-and-english.md) | 2026-12-16 | Amended by [ADR 0460](0460-dictation-writes-at-the-cursor.md) | Try Eek Whisper for Romanian and English |
 | [0455](0455-dispatched-opencode-works-on-copies-with-a-model-the-person-set.md) | 2026-12-16 | Accepted | Dispatched OpenCode works on copies, with a model the person set |
 | [0456](0456-a-publish-reads-the-file-it-checked.md) | 2026-12-16 | Accepted | A publish reads the file it checked |
 | [0457](0457-a-deck-is-html-slides-shown-one-at-a-time.md) | 2026-12-16 | Accepted | A deck is HTML slides shown one at a time |
 | [0458](0458-the-keeper-remembers-when-a-notes-searchable-copy-went-missing.md) | 2026-12-16 | Accepted | The keeper remembers when a Note's searchable copy went missing |
 | [0459](0459-a-dashboard-update-attempts-one-automatic-reload.md) | 2026-12-16 | Accepted | A dashboard update attempts one automatic reload |
+| [0460](0460-dictation-writes-at-the-cursor.md) | 2026-12-16 | Accepted | Dictation writes at the cursor |
 
 ## How to write and maintain ADRs
 

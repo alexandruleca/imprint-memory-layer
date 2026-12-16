@@ -165,7 +165,8 @@ const contents = [
           <li>
             <strong>Remote models.</strong> Istaryo runs models locally by default.
             You can choose Anthropic, OpenAI, Google Gemini or your own Ollama or vLLM server separately for Chat, tagging and summaries.
-            What you type into dashboard Chat goes to that provider as written; credentials typed there are not removed.
+            Dictation in Notes and Chat processes audio locally in memory and discards it after transcription.
+            The words you send in Chat, typed or dictated, go to that provider as written; credentials typed there are not removed.
             Chat can also send that provider memories as stored.
             Istaryo redacts secrets it detects when saving memories; older memories may still contain secrets until you scrub them.
             Tagging and summaries send their prompts after Istaryo redacts secrets it detects.

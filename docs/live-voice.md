@@ -105,6 +105,15 @@ The setting leaves “Hey Echo” and the question in that initial wake utteranc
 It does not change the voice that speaks the reply or [the model for recordings](audio-ingestion.md#models-and-languages).
 The trial makes no promise about response time or accuracy ([ADR 0454](adr/0454-try-eek-whisper-for-romanian-and-english.md)).
 
+## Dictation in Notes and Chat
+
+[Dictation](notes.md#dictating) uses the same local Eek Whisper recognizer as Echo's optional Romanian and English input.
+Request access at [Hugging Face](https://huggingface.co/eek/whisper-turbo-ro-en) and set `huggingface.token` in Settings before downloading.
+You can install it from the microphone in either editor.
+Only **Download Eek Whisper** starts the download there.
+The **Start dictation** button checks the installed files and opens the microphone once they are ready.
+Echo's own `voice.stt_backend` setting and the wake listener stay unchanged.
+
 ## Use Supertonic 3 for speech output
 
 LFM is the default speech backend.
