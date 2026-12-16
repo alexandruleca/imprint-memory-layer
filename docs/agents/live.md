@@ -18,6 +18,10 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   "On other devices" counts linked devices' agents and the Board-derived lines below.
   Beside it are today's tokens per client on this device with their cached share, and each client's rate-limit use, which belongs to the account rather than to one agent.
   **Cards** and **List** switch between a card per agent and a row per agent, kept in this browser.
+- **Active projects** and **Idle projects** are two tabs with the number of projects in each.
+  Live opens on the active ones: projects with an agent that works, waits for you, needs your answer or holds a Task, on this device or a linked one.
+  A project whose agents are all idle is under **Idle projects** (`/agents/?projects=idle#live`), with every agent shown.
+  While a count in the strip is chosen, its agents show from every project and the tabs are hidden.
 - A card per agent, grouped by project, those that need your answer first, then those waiting for you:
   - its name, client and model, and how long it has run;
   - what it is doing and for how long: Editing *file*, Building, Testing, Running *command*, Reading code, Searching the web, Searching or Saving to Istaryo, Updating the Board, Delegating or Thinking, else Waiting for you (15 minutes after its turn ends), then Idle;
@@ -59,7 +63,7 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
     Your messages show their state, but never **seen**: Cursor's transcript does not record the Istaryo reply that told them.
 - **Message** and **Conversation** sit on the card's one row of actions; its **⋯** menu has **Open Task**, which opens it in the Board's drawer, and **History**, which opens the session in History.
   **Stop** appears only on a Dispatched session and asks first.
-- Agents idle for over 30 minutes (a client left open) fold under a line per project, dimmed.
+- Agents idle for over 30 minutes (a client left open) are dimmed, and in an active project they fold under one line.
 - **Linked devices' agents.** While the page is open, each paired device linked to this one pushes the agents of the workspaces both devices share every 3 seconds, over the pair's encrypted live link ([sync](../sync.md#live-link-between-paired-devices)); each request of the page asks for the next 15 seconds, so the pushes stop within seconds of closing it.
   Each online device that has reported gets a section under its name ("On bedrock"), with the same cards and List rows, grouped by project; a report older than 30 seconds shows nothing.
   Nothing is stored.
@@ -77,5 +81,6 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
     A Dispatched stop names its source in the trail, stop reason and Task's end-of-run note. [ADR 0252](../adr/0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)
 - **On other devices** lists, from the Board, the holders whose own device has not shown them: a device that is not linked, offline, still to report, or holding a Task in a workspace the link does not share.
   Each line has the agent's name, client, device (by name when linked), Task and next step, and linked devices that are offline are named with when they were last heard.
+  It shows with the active projects.
 - In the simple dashboard, Live has token figures behind **Details**.
   It has **Cursor sessions you started here** and **New Cursor session** too, with the same form and panel ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)).

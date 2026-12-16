@@ -75,6 +75,8 @@ async function mockLive(page: Page, data = report(agents(), [{ name: 'anvil', cl
   return asked;
 }
 
+const projectsTab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
+
 test('Live groups agents by project, waiting first, with what each is doing', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockLive(page);
@@ -101,13 +103,72 @@ test('Live groups agents by project, waiting first, with what each is doing', as
   await expect(page.getByLabel('Tokens today on this device')).toContainText('Codex, 12% of the weekly window used');
   await expect(reviewing).not.toContainText('weekly');
   await expect(reviewing).toContainText('164k in · 87% cached · 441 out');
+  await expect(page.getByRole('region', { name: 'On other devices' })).toContainText('Upload retries');
   const idle = page.locator('li[data-agent="i1"]');
-  await expect(idle).toHaveCount(0);  // folded away: idle for over 30 minutes
-  await page.getByRole('region', { name: 'site, 1 agent' }).getByRole('button', { name: '1 idle for over 30 minutes' }).click();
+  await expect(idle).toHaveCount(0);  // its project has only idle agents
+  await projectsTab(page, 'Idle projects, 1').click();
+  await expect(page.getByRole('region', { name: 'site, 1 agent' })).toBeVisible();
   await expect(idle).toHaveClass(/opacity-60/);
   await expect(idle).toContainText('only its Istaryo calls show');
-  await expect(page.getByRole('region', { name: 'On other devices' })).toContainText('Upload retries');
 });
+
+test('Live lists the projects being worked on, and those with only idle agents in a tab of their own', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asleep = (id: string, over: Record<string, unknown>) => agent({ id, name: id, state: 'idle', directory: `/code/${over.project}`,
+    activity: { kind: 'idle', label: 'Idle', detail: '', since: now - 45 * 60, long: false }, ...over });
+  const data = { ...report([...agents(), asleep('i2', { project: 'shop' }), asleep('i3', { project: 'tools' }),
+    asleep('i4', { project: 'docs', task: { id: 'T-eeee5', title: 'Rewrite the guide', status: 'in_progress', role: 'working',
+      stalling: false, next: null, checkpoint_at: null } })]),
+    devices: [device({ agents: [asleep('r3', { project: 'site' }), asleep('r4', { project: 'attic' }), agent({ id: 'r5', project: 'tools' })] }),
+      device({ fingerprint: 'cccccccc', name: 'forge', agents: [asleep('r6', { project: 'attic' })] })] };
+  await mockLive(page, data);
+  await page.goto('/agents/');
+  const active = projectsTab(page, 'Active projects, 3');  // shop and docs here; tools, at work on bedrock only
+  const idle = projectsTab(page, 'Idle projects, 2');  // site and attic, each once over three devices
+  await expect(active).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('region', { name: 'shop, 3 agents' })).toBeVisible();
+  // In an active project, an agent idle for over 30 minutes still folds away.
+  await expect(page.getByRole('region', { name: 'shop, 3 agents' }).getByRole('button', { name: '1 idle for over 30 minutes' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'docs, 1 agent' })).toBeVisible();  // idle, but holding a Task
+  await expect(page.getByRole('region', { name: 'tools, 1 agent' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'tools on bedrock, 1 agent' })).toBeVisible();
+  await expect(page.getByRole('region', { name: /^site|^attic/ })).toHaveCount(0);
+  await expect(page.getByText('Only idle projects on forge.')).toBeVisible();
+
+  await idle.click();
+  await expect(page).toHaveURL(/\?projects=idle#live$/);
+  await expect(page.locator('li[data-agent]')).toHaveCount(4);  // all four without a fold to open
+  for (const name of ['site, 1 agent', 'site on bedrock, 1 agent', 'attic on bedrock, 1 agent', 'attic on forge, 1 agent'])
+    await expect(page.getByRole('region', { name })).toBeVisible();
+  await page.reload();
+  await expect(idle).toHaveAttribute('aria-selected', 'true');
+
+  // A count shows its agents whatever the tab, so the tabs step aside until every agent shows again.
+  await page.getByRole('button', { name: '2 working' }).click();
+  await expect(idle).toHaveCount(0);
+  await expect(page.locator('li[data-agent]')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Show every agent' }).click();
+  await expect(idle).toHaveAttribute('aria-selected', 'true');
+  await active.click();
+  await expect(page).toHaveURL(/\/agents\/#live$/);
+});
+
+for (const mode of ['simple', 'advanced'] as const) for (const width of [360, 1280]) {
+  test(`with only idle agents, Live says so and opens them (${mode}, ${width} px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await base(page, { mode, tutorials: false });
+    await mockLive(page, report([agents()[2]]));
+    await page.goto('/agents/#live');
+    await expect(page.getByText('No project is being worked on right now.')).toBeVisible();
+    await expect(page.locator('li[data-agent]')).toHaveCount(0);
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await overflow()).toBeLessThanOrEqual(1);
+    await page.getByRole('button', { name: 'Show 1 idle project' }).click();
+    await expect(projectsTab(page, 'Idle projects, 1')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('li[data-agent="i1"]')).toBeVisible();
+    expect(await overflow()).toBeLessThanOrEqual(1);
+  });
+}
 
 test('Live opens a Task, a History entry, messages an agent and stops only a Dispatched one', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
@@ -115,18 +176,19 @@ test('Live opens a Task, a History entry, messages an agent and stops only a Dis
   await page.goto('/agents/#live');
   const working = page.locator('li[data-agent="w1"]');
   await expect(working.getByRole('button', { name: 'Stop' })).toHaveCount(0);
-  await page.getByRole('button', { name: '1 idle for over 30 minutes' }).click();
   await working.getByRole('button', { name: 'Message' }).click();
   await working.getByLabel('Message to grimforge').fill('Use the new tax table');
   await working.getByRole('button', { name: 'Send' }).click();
   await expect(page.getByText('Sent to grimforge')).toBeVisible();
   expect(asked.find(a => a.path === '/api/agents/w1/messages' && a.method === 'POST')?.body).toEqual({ text: 'Use the new tax table' });
-  // An agent without a Task is messaged too (ADR 0245).
+  // An agent without a Task is messaged too (ADR 0245), here one in an idle project.
+  await projectsTab(page, 'Idle projects, 1').click();
   const idle = page.locator('li[data-agent="i1"]');
   await idle.getByRole('button', { name: 'Message' }).click();
   await idle.getByLabel('Message to the agent').fill('Are you still there?');
   await idle.getByRole('button', { name: 'Send' }).click();
   expect(asked.find(a => a.path === '/api/agents/i1/messages' && a.method === 'POST')?.body).toEqual({ text: 'Are you still there?' });
+  await projectsTab(page, 'Active projects, 1').click();
   const reviewing = page.locator('li[data-agent="q1"]');
   await reviewing.getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Stop' }).click();

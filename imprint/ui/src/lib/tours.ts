@@ -295,7 +295,7 @@ export const TOURS: Tour[] = [
       { target: "pages-row", only: "advanced", title: "Live, Needs you, Board, Features and History",
         body: "Live shows what each agent is doing, its Task and its tokens. Needs you lists everything waiting on you, filtered and paged. Board holds the workspace's Tasks, and Features groups them by piece of work. History lists every session, with what it called and spent." },
       { target: "live-summary", optional: true, title: "Who needs you",
-        body: "Agents waiting for you come first, then those at work. Click a count to see only those agents, and switch between cards and a list. Nothing here asks a model: it reads each agent's own transcript." },
+        body: "Agents waiting for you come first, then those at work. Click a count to see only those agents, and switch between cards and a list. Projects with only idle agents have a tab of their own. Nothing here asks a model: it reads each agent's own transcript." },
       { target: "board-attention", optional: true, title: "Show only",
         body: "These chips count tasks with comments for you, waiting for your review, assigned to you, or stuck: click one to see only those. Below, the first of what waits for you; See all opens the whole list." },
       { target: "board-columns", optional: true, title: "Drag Tasks between statuses",
