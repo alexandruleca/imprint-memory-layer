@@ -153,6 +153,18 @@ class SettingAndGrandfatherTests(FeatureBranchesCase):
             self.assertEqual(tasks.get(feature)['branches']['shop']['mode'], 'per-task')
             self.assertFalse(tasks.feature_branches.blocks_task_landing(tasks.get(child)))
 
+    def test_a_manual_start_still_counts_after_a_move_back_to_ready(self):
+        feature = tasks.create('Launch', project='shop', kind='feature')['id']
+        child = tasks.create('First', project='shop', feature=feature, acceptance=['ok'])['id']
+        tasks.move(child, 'in_progress')
+        tasks.move(child, 'ready')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'true'}):
+            self.assertEqual(tasks.feature_branches.inferred_mode(feature, 'shop'), 'per-task')
+            with self.assertRaisesRegex(ValueError, 'already has started'):
+                tasks.feature_branches.set_mode(feature, 'shop', 'branch')
+            tasks.claim(child, actor=tasks.agent('conversation:one'))
+            self.assertEqual(tasks.get(feature)['branches']['shop']['mode'], 'per-task')
+
     def test_a_feature_that_starts_afterwards_gets_a_branch(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'true'}):
             feature = tasks.create('Fresh', project='shop', kind='feature')['id']
@@ -224,6 +236,32 @@ class CliTests(FeatureBranchesCase):
 
 
 class LandRefusalTests(FeatureBranchesCase):
+    @patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'true'})
+    def test_link_and_project_edits_cannot_bring_a_dev_checkpoint_into_a_branched_feature(self):
+        feature = tasks.create('Launch', project='shop', kind='feature')['id']
+        tasks.feature_branches.set_mode(feature, 'shop', 'branch')
+        tasks.feature_branches.record(feature, 'shop', branch='feature/abc12-launch', base='dev')
+        tasks.feature_branches.opt_out(feature, 'docs')
+        child = tasks.create('Already worked', project='shop')['id']
+        agent = tasks.agent('dispatch:worker')
+        tasks.claim(child, actor=agent)
+        tasks.checkpoint(child, text='Start, made from dev at aaaaaaa.', branch='task/x-part',
+                         commit='b' * 40, actor=agent)
+        tasks.checkpoint(child, text='Ready for review', actor=agent)
+        tasks.move(child, 'review', actor=agent)
+        with self.assertRaisesRegex(ValueError, 'Feature branch'):
+            tasks.link(child, feature=feature)
+        self.assertIsNone(tasks.get(child)['feature'])
+        tasks.edit(child, project='docs')
+        tasks.link(child, feature=feature)
+        with self.assertRaisesRegex(ValueError, 'Feature branch'):
+            tasks.edit(child, project='shop')
+        self.assertEqual(tasks.get(child)['project'], 'docs')
+        self.assertEqual(guards.recorded_base(child, 'default'), 'dev')
+        # A Task with no git work can still join the Feature.
+        fresh = tasks.create('Fresh', project='shop')['id']
+        self.assertEqual(tasks.link(fresh, feature=feature)['feature'], feature)
+
     def test_land_never_merges_a_branched_features_task_onto_the_project_base(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_FEATURE_BRANCHES': 'true'}):
             feature = tasks.create('Ship it', project='shop', kind='feature')['id']

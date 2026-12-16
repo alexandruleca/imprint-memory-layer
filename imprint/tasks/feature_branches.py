@@ -10,6 +10,7 @@ and agents may record the branch, its base and where landing stands.
 
 from __future__ import annotations
 
+import json
 import re
 
 from .actors import SYSTEM, USER, _actor
@@ -40,13 +41,19 @@ def is_feature_branch(branch: str | None) -> bool:
     return isinstance(branch, str) and _MANAGED.fullmatch(branch) is not None
 
 
-def _started(state: dict) -> bool:
-    """Whether a Task of a Feature has already been worked (claim, progress or past Ready)."""
-    if state.get('status') in ('in_progress', 'review', 'done'):
+def _any_started(conn, children: list[dict]) -> bool:
+    """Include manual starts even if the person later moved the Task back to Ready."""
+    if not children:
+        return False
+    if any(child.get('holder') or child.get('previous_holder') or child.get('worked_by')
+           or child.get('checkpoints') or child['status'] in ('in_progress', 'review', 'done')
+           for child in children):
         return True
-    if state.get('holder') or state.get('previous_holder') or state.get('worked_by'):
-        return True
-    return int(state.get('checkpoints') or 0) > 0
+    # A manual move leaves no holder or checkpoint. Read all the children's moves in one query.
+    return conn.execute(
+        "SELECT 1 FROM events WHERE task IN (SELECT value FROM json_each(?)) AND kind = 'moved' "
+        "AND json_extract(data, '$.status') IN ('in_progress', 'review', 'done') LIMIT 1",
+        (json.dumps([child['uid'] for child in children]),)).fetchone() is not None
 
 
 def feature_has_started(feature: str | dict, workspace: str | None = None) -> bool:
@@ -57,8 +64,7 @@ def feature_has_started(feature: str | dict, workspace: str | None = None) -> bo
     with _reading(workspace) as conn:
         view = _view(conn)
         uid = state.get('uid') or _uid(conn, state['id'])
-        children = view.tasks_of.get(uid, [])
-    return any(_started(child) for child in children)
+        return _any_started(conn, view.tasks_of.get(uid, []))
 
 
 def repo_entry(feature: str | dict, project: str, *, workspace: str | None = None) -> dict:
@@ -197,7 +203,7 @@ def _initialize(conn, view, uid: str, project: str) -> None:
     children = view.tasks_of.get(uid, [])
     default = feature.get('branch_default')
     if default is None:
-        default = 'per-task' if any(_started(child) for child in children) else 'branch'
+        default = 'per-task' if _any_started(conn, children) else 'branch'
     projects = {project, *(child['project'] for child in children)}
     branches = feature.get('branches') or {}
     missing = {name: {'mode': default} for name in sorted(projects) if 'mode' not in branches.get(name, {})}
@@ -237,9 +243,14 @@ def check_checkpoint(conn, state: dict) -> None:
     entry = repo_entry(feature, state['project'])
     if entry.get('mode', feature.get('branch_default')) != 'branch':
         return
-    origin = checkpoint_base(_events(conn, state['uid']))
+    history = _events(conn, state['uid'])
+    # A link or project change also brings along the Task's earlier git work.
+    # Its most recent progress note may not name that work.
+    if not any(event['kind'] == 'checkpoint' and event['data'].get('commit') for event in history):
+        return
+    origin = checkpoint_base(history)
     if not origin or not is_feature_branch(origin[0]) or origin[0] != entry.get('branch'):
-        raise ValueError("This Task needs its Feature branch recorded as its base before a git checkpoint. "
+        raise ValueError("This Task's git checkpoints must record its Feature branch as the base. "
                          "Start it from the Feature branch or ask the person to opt out.")
 
 
@@ -257,7 +268,7 @@ def set_mode(feature: str, project: str, mode: str, *, actor: dict | None = None
             raise ValueError(f"{state['id']} is not a Feature")
         if mode == 'branch' and repo_entry(state, project).get('mode') != 'branch':
             children = _view(conn).tasks_of.get(uid, [])
-            if any(_started(child) and child['project'] == project for child in children):
+            if _any_started(conn, [child for child in children if child['project'] == project]):
                 raise ValueError('This repository already has started Tasks. Keep landing per Task.')
     return _change(feature, 'edited', {'branches': {project: {'mode': mode}}}, actor, workspace, check)
 

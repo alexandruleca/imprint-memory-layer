@@ -43,6 +43,7 @@ Older releases ignore `branches` entirely, as they ignore `platform` ([ADR 0438]
 **Choosing the mode.** The setting stays off until the complete flow passes end-to-end testing.
 With it on, the first claim or manual move into work records a system default on the Feature in the same transaction, before that Task counts as started.
 An existing Feature with work already started keeps `per-task`.
+The Board checks past moves as well as current claims and checkpoints because a person can start a Task and return it to Ready without a claim.
 A fresh Feature defaults to `branch`, including for repositories added after the first claim.
 The default fills missing modes only, so a person's explicit choice wins in either sync order.
 The first open on upgrade projects older stores' preserved branch events again.
@@ -55,6 +56,7 @@ A Task whose recorded base is a managed branch still needs that branch.
 **Older paired devices.** Earlier releases ignore the Feature's fields but read the Task's original or corrected base from synced checkpoints ([ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)).
 They therefore target the recorded Feature branch.
 Changing an already started repository from per-Task landing to branch mode would leave earlier checkpoints pointing at the project base, so the change is refused.
+Linking a Task to a Feature or changing its project must also preserve the matching base of any existing Git work, even if a later checkpoint only reported progress.
 Until the Dispatcher can prepare a matching Feature base, Work waits and the Board refuses git checkpoints without a matching origin.
 An older device cannot enforce a decision it never received, so keep the switch off during rollout.
 
