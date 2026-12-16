@@ -544,6 +544,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Land pushes to the remote’s default branch (usually main) only if it is listed here. The list is empty by default. A device migrated from Shepherd alone lands only approved pull requests into non-default branches, regardless of this list.",
         "example": "main: when Tasks are worked from main and a passed review should reach it by itself.",
     },
+    "dispatch.feature_branches": {
+        "help": "When on, each new Feature gets a Feature branch (feature/<id>-<slug>) that its Tasks merge into; the Feature lands on the project base as a whole once its Tasks are Done. Off by default until that landing queue is ready. Features that already had a started Task when you turn it on keep landing each Task on the base. Opt a Feature out or pause it with istaryo tasks branches.",
+        "example": "true: after the Feature-branch landing queue is ready, so new Features no longer land half-built on the base.",
+    },
     "dispatch.excluded_clients": {
         "help": "Clients the Dispatcher never starts on this device, though they are installed and connected; the Board's strip unticks them here. Empty by default: every available client is allowed.",
         "example": "codex: to keep Dispatched sessions to Claude Code.",

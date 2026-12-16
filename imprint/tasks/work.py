@@ -169,11 +169,11 @@ def clean_branch(branch) -> str | None:
 
 
 def _project_base(branch) -> str | None:
-    """A branch a project's new work may start from: never a Task's own
-    (``task/…``), as a paired device on an earlier release may still record
-    (ADR 0268)."""
+    """A branch a project's new work may start from: never a Task's or
+    Feature's own (``task/…``, ``feature/…``), as a paired device on an
+    earlier release may still record (ADR 0268)."""
     branch = clean_branch(branch)
-    return None if not branch or branch.startswith('task/') else branch
+    return None if not branch or branch.startswith(('task/', 'feature/')) else branch
 
 
 def record_project_source(project: str, remote: str, base: str, workspace: str | None = None) -> bool:

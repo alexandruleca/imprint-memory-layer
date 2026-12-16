@@ -169,8 +169,17 @@ class _View:
             shown['ready_at'] = mark['at']
         # Whether the person lets the Dispatcher work it, on a Feature only (ADR 0258).
         shown.pop('dispatch', None)
+        shown.pop('branches', None)
         if feature:
             shown['dispatch'] = state.get('dispatch') is True
+            # Feature branch state per project (branch, base, mode, pause, landing).
+            branches = state.get('branches') or {}
+            if isinstance(branches, dict) and branches:
+                shown['branches'] = {
+                    project: {key: value for key, value in entry.items()
+                              if key in ('branch', 'base', 'mode', 'paused', 'landing')}
+                    for project, entry in branches.items() if isinstance(entry, dict) and entry
+                }
         shown['tasks'] = sorted(s['id'] for s in children)
         shown['blocking'] = sorted(s['id'] for s in self.by_uid.values() if state['uid'] in s['blockers'])
         live = [s for s in children if s['status'] != 'cancelled']
