@@ -431,6 +431,55 @@ def repoint_base(task: str, expected_tip: str, workspace: str) -> dict:
                                    branch=branch, commit=tip, workspace=workspace, check=unchanged)
 
 
+def start_base(folder: dict, base: str, workspace: str | None) -> tuple[str, str | None]:
+    """(the base a Task's next session starts from, its commit when that had
+    to be fetched), for a recorded ``base`` this device may not have (ADR
+    0495). A branch only the remote has is fetched. A Task branch that is
+    neither here nor on the remote landed or was given up, so the work goes
+    on from the project's base. The person's own branch, a commit, and a
+    remote that does not answer are no reason to change anything:
+    LookupError, before anything is claimed."""
+    from . import git
+    path = folder['path']
+    if git.upstream_remote(path, base) or (git.has_commit(path, base) if is_oid(base) else _local_branch(path, base)):
+        return base, None
+    if is_oid(base):
+        raise LookupError(f'{base}, the commit this Task starts from, is not here')
+    project = project_base(folder, workspace)
+    remote = remote_of(folder, project)
+    tip = git.remote_tip(path, remote, base) if remote else ''
+    if tip is None:
+        raise LookupError(f'{base}, the branch this Task starts from, is not here, and {remote} did not answer '
+                          'whether it still has it')
+    if tip:
+        try:
+            return base, git.fetch_branch(path, remote, base) or tip
+        except git.GitError as error:
+            raise LookupError(f'{base}, the branch this Task starts from, is only on {remote}, and fetching it '
+                              f'failed: {error}') from error
+    if not is_task_branch(base):
+        raise LookupError(f'{base}, the branch this Task starts from, is neither here nor on '
+                          f'{remote or "a remote"}: create it again, or cancel the Task and make one on another branch')
+    return project, None
+
+
+def record_start_base(task: str, gone: str, base: str, commit: str, handoff: dict, *, session: str,
+                      workspace: str | None) -> None:
+    """Record that ``task`` goes on from ``base`` at ``commit``, since its
+    Task-branch base ``gone`` is no more (ADR 0495). Its Handoff keeps its
+    branch, commit and next step. ``session`` holds the Task meanwhile."""
+    def still_ours(conn, uid, state):
+        if (state.get('holder') or {}).get('session') != session:
+            raise PermissionError(f"{state['id']}'s claim ended before its base was recorded")
+
+    tasks.system_checkpoint(task, f'Repointed the Task base to {base} at {commit}.', branch=handoff['branch'],
+                            commit=handoff['commit'], next_step=(handoff.get('last_checkpoint') or {}).get('next'), base_gone=gone,
+                            workspace=workspace, check=still_ours)
+    tasks.comment(task, f'This Task began on {gone}, which is neither here nor on the remote any more, so its work '
+                  f'goes on from {base}. Where the two overlap, {base} holds what landed.', to=['holder'], actor=SYSTEM,
+                  workspace=workspace)
+
+
 def blocker_commits(state: dict, workspace: str | None, known: dict[str, dict] | None = None) -> dict[str, str]:
     """The latest checkpoint commits of Done Blockers in this project (ADR
     0254). ``known``: Tasks by id the caller has just listed, so a read of

@@ -1174,6 +1174,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         if not landing and guards.is_feature_branch(base):
             target, published = feature_work.fetch_pair(folder, base, handoff or {}, workspace)
             fetched = ((handoff or {}).get('branch'), published)
+        if origin and not landing and not guards.is_feature_branch(base):
+            base, target = guards.start_base(folder, base, workspace)
         commits = guards.blocker_commits(state, workspace)
         scoped = feature_work.missing(state, commits, workspace, refresh=True)
         if scoped:
@@ -1236,7 +1238,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     elif not (role == 'review' and start_at and not on_branch.startswith(prefix)):
         prior_branch = prior_tip = None  # only interactive reviews seed from prior_*
     if not scratch and not landing:
-        occupied = worktrees.occupied(folder, state['id'], state['title'], prior_branch=prior_branch, prune=True)
+        continued = (on_branch, start_at) if start_at and tasks.clean_branch(on_branch) == on_branch \
+            and on_branch.startswith(prefix) else None
+        occupied = worktrees.occupied(folder, state['id'], state['title'], prior_branch=prior_branch,
+                                      handoff=continued, prune=True)
         if occupied:
             marker = 'The Dispatcher passed over this Task because its branch is checked out in another worktree.'
             if not any(event['kind'] == 'comment' and event['actor'] == 'system'
@@ -1357,6 +1362,11 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                     raise Cancelled(str(error)) from error
                 refresh_error = None
                 _call_off(cancelled)
+            if origin and not landing and base != origin[0] and not tasks.feature_branches.is_feature_branch(base):
+                if target is None:
+                    target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
+                guards.record_start_base(state['id'], origin[0], base, target, handoff, session=session_of(run_id),
+                                         workspace=workspace)
         if landing:
             current_handoff = tasks.handoff(state['id'], workspace=workspace)
             if (current_handoff['task']['status'] != 'done' or 'user' in current_handoff['task']['assignees']
@@ -1372,7 +1382,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                     else worktrees.scratch(folder, scratch_id) if scratch  # read only, no branch (ADR 0230)
                     else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
                                            base=base, target=target, refresh_error=refresh_error,
-                                           prior_branch=prior_branch, prior_tip=prior_tip,
+                                           prior_branch=prior_branch, prior_tip=prior_tip, handoff=continued,
                                            **({'required_tip': origin[2]} if origin and origin[2] else {})))
         # The run's own temp folder on disk, gone when the run ends however it ends (ADR 0324).
         tmp_dir = run_temp.make(run_id, distro)
