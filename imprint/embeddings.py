@@ -9,7 +9,7 @@ words from its end, never that token. Vectors are cut to ``model.dim``
 
 A process frees the model once it has embedded nothing for
 ``model.idle_seconds`` and loads it again when it next embeds: an agent's MCP
-server lives for hours and embeds for seconds (ADR 0464).
+server lives for hours and embeds for seconds (ADR 0466).
 """
 
 from __future__ import annotations

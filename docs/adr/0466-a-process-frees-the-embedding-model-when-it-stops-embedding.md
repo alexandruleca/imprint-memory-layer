@@ -1,5 +1,5 @@
 ---
-title: ADR 0464 — A process frees the embedding model when it stops embedding
+title: ADR 0466 — A process frees the embedding model when it stops embedding
 description: A process that embedded nothing for model.idle_seconds (120 by default) frees its copy of the embedding model and loads it again for the next call, instead of keeping it for life or sharing one embedding process.
 ---
 

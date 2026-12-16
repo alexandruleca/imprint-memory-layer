@@ -1,5 +1,5 @@
 """A process gives the embedding model's memory back when it stops embedding
-(ADR 0464): every open agent chat has an MCP server of its own, and each kept
+(ADR 0466): every open agent chat has an MCP server of its own, and each kept
 1 to 2 GB for the hours it lived."""
 import sys
 import threading
