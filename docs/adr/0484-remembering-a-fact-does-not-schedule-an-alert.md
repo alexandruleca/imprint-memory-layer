@@ -1,5 +1,5 @@
 ---
-title: ADR 0482 — Remembering a fact does not schedule an alert
+title: ADR 0484 — Remembering a fact does not schedule an alert
 description: Echo narrows the tools for a request to remember a fact before the model sees the clock or invents a time.
 ---
 

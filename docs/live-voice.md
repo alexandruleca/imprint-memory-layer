@@ -36,7 +36,7 @@ rejects any other write call, and directs writes to the dashboard. Voice may wri
 
 A direct request like “Remember that our API uses JSON Web Tokens” with no time or alert cue gives Chat only memory tools and voice only the option of a Note.
 Voice may take a Note or explain that it cannot save memories and offer a Note.
-Echo checks the original English request and refuses other calls even if the model invents a time ([ADR 0482](adr/0482-remembering-a-fact-does-not-schedule-an-alert.md)).
+Echo checks the original English request and refuses other calls even if the model invents a time ([ADR 0484](adr/0484-remembering-a-fact-does-not-schedule-an-alert.md)).
 A request like “Remember to call Dan at 3pm” can still set a reminder.
 
 To repeat the local trial from the checkout with the local Chat and test dependencies installed, run `python scripts/trial-echo-remember.py /path/to/Qwen3.5-4B-Q4_K_M.gguf`.
