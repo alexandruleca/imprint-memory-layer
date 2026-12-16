@@ -12,7 +12,7 @@ Each column fits the window's height and scrolls on its own, its name and count 
   An empty Board shows it too.
 - A card shows the Task's id, priority, project (while the Board holds more than one and the column is not grouped by project), title, Feature (or, on a Feature, how many Tasks it has, how many are Done and how many in progress or review), its marks, assignees and tags in one row, the agent working on it and when it last made progress, a **Stalling**, **Stale**, **Blocked** or **Waits on** mark, and its comments.
   Clicking the id copies it; the Feature line opens the Feature; the card's menu also has **Copy id**, **Copy link**, **Open its Feature**, **Work on this** and **Mend this task**.
-- **Work on this** on a card's menu and in the drawer offers each [hosted client](hosted-cursor.md) found in the Task's project ([ADR 0484](../adr/0484-hosted-task-sessions-use-linked-worktrees.md)).
+- **Work on this** on a card's menu and in the drawer offers each [hosted client](hosted-cursor.md) found in the Task's project ([ADR 0485](../adr/0485-hosted-task-sessions-use-linked-worktrees.md)).
   It is offered for a Task that is not a Feature, is neither Done nor Cancelled, and that no running agent holds (a Stale one is taken over).
   Choose a client to see its model, modes, sandbox policy and the Task it will receive.
   Include any extra instructions in **Anything to add**.

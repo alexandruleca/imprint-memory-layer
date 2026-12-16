@@ -150,7 +150,7 @@ You, or a different agent session that reviewed it, move it to **Done**; the ses
 Your move to **Done** is an approval to land the Task's branch: with Land on, Istaryo merges it, opens a pull request where it may not push, or starts a landing session, the same way it does after a Dispatched review passes ([ADR 0295](adr/0295-the-persons-done-means-land-it.md)).
 Releasing a claim without finishing puts the Task back in Ready (Backlog without acceptance criteria); `istaryo tasks release T-…` ends any agent's claim.
 
-**Work on this** on a Board card's menu and in a Task's drawer offers the [hosted clients](agents/hosted-cursor.md) found for its project ([ADR 0484](adr/0484-hosted-task-sessions-use-linked-worktrees.md)).
+**Work on this** on a Board card's menu and in a Task's drawer offers the [hosted clients](agents/hosted-cursor.md) found for its project ([ADR 0485](adr/0485-hosted-task-sessions-use-linked-worktrees.md)).
 The session receives the Task's id, title and criteria and claims it through its own Board connection.
 You can start one for an unfinished Task that no running agent holds.
 Features and cancelled Tasks are excluded.

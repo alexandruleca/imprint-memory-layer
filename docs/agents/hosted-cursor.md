@@ -19,7 +19,7 @@ A project with its folder on Windows itself is listed but cannot be chosen.
 A session runs only here: a terminal cannot continue it.
 At most `agents.hosted_max` (4 by default) run at once on this device; the form says when that many run.
 
-On the [Board](board.md), **Work on this** offers the clients found for the Task's project ([ADR 0484](../adr/0484-hosted-task-sessions-use-linked-worktrees.md)).
+On the [Board](board.md), **Work on this** offers the clients found for the Task's project ([ADR 0485](../adr/0485-hosted-task-sessions-use-linked-worktrees.md)).
 Cursor works in the project folder.
 Grok and OpenCode need a Git repository and access to Istaryo's Board tools.
 Each works in its own linked checkout on the Task branch, which must be free when a new session starts.

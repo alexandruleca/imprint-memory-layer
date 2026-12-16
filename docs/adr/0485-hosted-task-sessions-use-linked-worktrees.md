@@ -1,5 +1,5 @@
 ---
-title: ADR 0484 — Hosted Task sessions use linked worktrees
+title: ADR 0485 — Hosted Task sessions use linked worktrees
 description: Grok and OpenCode need a separate checkout to commit without making the main Git directory writable.
 ---
 
