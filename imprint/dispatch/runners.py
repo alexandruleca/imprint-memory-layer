@@ -9,7 +9,7 @@ found (Cursor CLI's sandbox), what a run needs written before it starts
 (Cursor CLI's own settings, ADR 0247), and builds its exact command line;
 every command line is checked against the refused flags before it runs.
 A client without either, or whose own sandbox leaves ways out, runs inside
-Istaryo's (OpenCode, ADR 0455; Grok, ADR 0460).
+Istaryo's (OpenCode, ADR 0455; Grok, ADR 0463).
 Adding a client is one entry in ``RUNNERS``.
 """
 
@@ -791,7 +791,7 @@ def check(argv: list[str], env: dict | None = None, runner: Runner | None = None
         raise ValueError(f'A Dispatched session never runs with {", ".join(refused)} (ADRs 0222, 0260)')
     why = runner.refused(whole) if runner else None
     if why:
-        raise ValueError(f'A Dispatched {runner.label} session never runs {why} (ADRs 0455, 0460)')
+        raise ValueError(f'A Dispatched {runner.label} session never runs {why} (ADRs 0455, 0463)')
     return whole
 
 

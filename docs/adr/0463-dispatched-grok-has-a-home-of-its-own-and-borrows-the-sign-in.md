@@ -1,5 +1,5 @@
 ---
-title: ADR 0460 — Dispatched Grok has a home of its own and borrows the sign-in
+title: ADR 0463 — Dispatched Grok has a home of its own and borrows the sign-in
 description: The Dispatcher starts Grok inside Istaryo's sandbox with a Grok home that ends with the run, takes over only settings that allow nothing, shows the person's sign-in read-only, and goes on after an action nobody can approve.
 ---
 

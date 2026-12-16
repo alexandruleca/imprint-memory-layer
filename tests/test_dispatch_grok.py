@@ -1,5 +1,5 @@
 """Grok for Dispatched sessions: what a run takes from the person's, its command line, how it goes on after an
-action nobody can approve, and whole runs through Istaryo's sandbox and real server with a stand-in for Grok (ADR 0460)."""
+action nobody can approve, and whole runs through Istaryo's sandbox and real server with a stand-in for Grok (ADR 0463)."""
 
 import json
 import os

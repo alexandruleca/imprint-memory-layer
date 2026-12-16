@@ -1,4 +1,4 @@
-"""Grok for Dispatched sessions: its own checks, inside Istaryo's sandbox (ADR 0460).
+"""Grok for Dispatched sessions: its own checks, inside Istaryo's sandbox (ADR 0463).
 
 Grok has a sandbox and has each action reviewed (``--permission-mode auto``),
 but its sandbox leaves the person's keys, Docker and WSL's Windows programs

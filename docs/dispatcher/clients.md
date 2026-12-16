@@ -31,7 +31,7 @@ Your other MCP servers, and OpenCode's tools that publish pages or make pictures
 OpenCode is found on PATH or in a folder its installers use, such as `~/.opencode/bin`; `dispatch.opencode.command` names another place.
 Once Istaryo is connected to it, OpenCode takes its turn among your clients: untick it on the Board's strip when its model is too small for your Tasks.
 
-Grok has a sandbox and a check of each action, in which its model reviews what reaches beyond the project, but its sandbox leaves your keys, Docker and Windows programs in reach, so it runs inside Istaryo's too, in the same places as OpenCode ([ADR 0460](../adr/0460-dispatched-grok-has-a-home-of-its-own-and-borrows-the-sign-in.md)).
+Grok has a sandbox and a check of each action, in which its model reviews what reaches beyond the project, but its sandbox leaves your keys, Docker and Windows programs in reach, so it runs inside Istaryo's too, in the same places as OpenCode ([ADR 0463](../adr/0463-dispatched-grok-has-a-home-of-its-own-and-borrows-the-sign-in.md)).
 Each session gets a Grok folder of its own that ends with it; your `~/.grok` is not changed.
 From your settings it takes the model, the sign-in, what leaves your computer, which tools there are, and what you refuse or want to be asked about, in Claude Code's settings too.
 Everything else stays behind: what you always approve, hooks, plugins, your other MCP servers, and pictures and videos.
