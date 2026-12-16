@@ -1435,7 +1435,7 @@ def mend_repair(
 @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
 def mend_decide(
     decision: Literal["settle_question", "hand_back", "correct_task", "correct_blockers", "clear_block",
-                      "release_follow_up", "settle_comments", "leave_with_person"],
+                      "release_follow_up", "settle_comments", "start_work", "leave_with_person"],
     task: str,
     reason: str,
     option: str = "",
@@ -1461,13 +1461,15 @@ def mend_decide(
                   back to agents), correct_task, correct_blockers, clear_block,
                   release_follow_up (let the Dispatcher take a Generation 2 Task),
                   settle_comments (answer comments to the person, or take them as
-                  information only), leave_with_person (no decision: what waits on
+                  information only), start_work (the Task needs work: a Work session
+                  takes it next, with your instructions), leave_with_person (no decision: what waits on
                   the Task needs the person, and the reason tells them what)
         task: The Task the decision is for
         reason: Why, with the evidence; the person reads it (at most 500 characters)
         option: For settle_question, the option (its text or its number, from 1)
         question: For settle_question, the Question's id when you must name it
-        instructions: For hand_back, numbered steps for the next worker or reviewer
+        instructions: For hand_back and start_work, numbered steps for the next
+                      worker or reviewer
         description: For correct_task, the whole corrected description
         acceptance: For correct_task, the whole corrected list of criteria
         add_blockers: For correct_blockers, Tasks this one really waits for

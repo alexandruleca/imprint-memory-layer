@@ -945,6 +945,14 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
     return f"{note}Created {made['id']}.\n{detail(with_platform_note(made, workspace or None))}"
 
 
+def _mending() -> bool:
+    """Whether this server runs for a Mend session (ADRs 0311, 0495)."""
+    if not os.environ.get('IMPRINT_DISPATCH_RUN'):
+        return False
+    from .dispatch import repairs
+    return repairs.running_mending() is not None
+
+
 def _note_filed(task: str, workspace: str) -> None:
     """A mending's Imprint server records the Tasks it files, for the Mend log
     and its digest (ADR 0315); any other session's call records nothing."""
@@ -1008,6 +1016,9 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
         state = with_platform_note(tasks.edit(task, **fields, **where), workspace or None)
     elif action == 'append':
         state = tasks.append(task, text, **where)
+    elif action in ('move', 'cancel') and _mending():
+        raise PermissionError('A mending moves no Task: ask for a checked repair or, when the person lets you, a '
+                              'decision, and put the rest in your diagnosis')
     elif action == 'move':
         if not status:
             raise ValueError('Name the status to move to')

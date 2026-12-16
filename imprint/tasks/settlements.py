@@ -15,24 +15,29 @@ later answer, edit or move stands over any settlement.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Callable
 
+from ..sqlite_rows import fetch
 from .actors import MEND, SYSTEM, _actor
 from .changes import _check_blockers, _held
 from .comments import _poke, mark_read
 from .generations import LAST_GENERATION, _compute
 from .questions import _short, pending, recommended
 from .state import _set_changes
-from .store import _append, _events, _project, _uid, _writing
+from .store import _append, _events, _project, _reading, _uid, _writing
 from .validation import ASSIGNEES, CRITERION_CHARS, TEXT_CHARS, _criteria, _redacted, _text, option_index
 from .view import _view
 
 DECIDED = 'mend_decided'
 DECISIONS = ('settle_question', 'hand_back', 'correct_task', 'correct_blockers', 'clear_block',
-             'release_follow_up', 'settle_comments')
-# How often Mend settles one Task for one reason before it stays with the person.
+             'release_follow_up', 'settle_comments', 'start_work')
+# A Work session started on Mend's word (``start_work``); each counts, on whichever device it ran.
+WORK_STARTED = 'mend_work_started'
+# How often Mend settles one Task for one reason before it stays with the person,
+# and how many Work sessions it may send one Task to.
 LIMIT = 2
 # The Questions Mend may settle; of an ``access`` one only an option that asks nothing of the person.
 CATEGORIES = ('decision', 'access')
@@ -66,6 +71,69 @@ class _Settled:
     said: str
     replaced: dict
     to: tuple[str, ...] = ('holder',)
+    instructions: str | None = None  # for the session an order starts
+
+
+@dataclass(frozen=True)
+class WorkOrder:
+    """Mend's latest ``start_work`` on a Task: what the session is to do, why,
+    the mending that said so, and the sessions Mend's word has started on the
+    Task so far."""
+    id: str
+    instructions: str
+    why: str
+    run: str
+    sessions: int
+
+    @property
+    def spent(self) -> bool:
+        return self.sessions >= LIMIT
+
+
+def work_order(events: list[dict]) -> WorkOrder | None:
+    """The order the Task of ``events`` stands under, or None. Finished work,
+    a move, block or assignment of the person's and a later decision of
+    Mend's to hand the Task back each end it."""
+    order, sessions = None, 0
+    for event in events:
+        kind, data = event['kind'], event['data']
+        if kind == WORK_STARTED and event['actor'] == 'system':
+            sessions += 1
+        elif kind == DECIDED and event['actor'] == 'system' and data.get('decision') in ('start_work', 'hand_back'):
+            order = event if data['decision'] == 'start_work' and isinstance(data.get('instructions'), str) else None
+        elif (kind == 'moved' and data.get('status') in ENDED
+              or event['actor'] == 'user' and kind in ('moved', 'assigned', 'blocked', 'released')):
+            order = None
+    if order is None:
+        return None
+    data = order['data']
+    return WorkOrder(order['id'], data['instructions'], str(data.get('why') or ''), str(data.get('run') or ''), sessions)
+
+
+def work_orders(workspace: str | None = None) -> dict[str, WorkOrder]:
+    """Every Task that stands under an order, by id."""
+    found = {}
+    with _reading(workspace) as conn:
+        if conn is None:
+            return found
+        rows = fetch(conn, 'SELECT tasks.id AS id, events.task AS uid, events.data AS data FROM events '
+                           'JOIN tasks ON tasks.uid = events.task WHERE events.kind = ?', (DECIDED,))
+        sent = {row['uid']: row['id'] for row in rows if json.loads(row['data']).get('decision') == 'start_work'}
+        for uid, task in sent.items():
+            if order := work_order(_events(conn, uid)):
+                found[task] = order
+    return found
+
+
+def work_started(task: str, order: str, *, run: str, workspace: str | None = None) -> None:
+    """Count a Work session that started under ``order``."""
+    with _writing(workspace) as conn:
+        _append(conn, _uid(conn, task), WORK_STARTED, {'order': order, 'run': run, 'by': MEND}, _actor(SYSTEM))
+
+
+def session_of_order(events: list[dict], run: str) -> bool:
+    """Whether the Dispatched run ``run`` was a session of an order."""
+    return any(event['kind'] == WORK_STARTED and event['data'].get('run') == run for event in events)
 
 
 def _put_by(events: list[dict], value: str, *, created: str, kind: str, add: str, remove: str) -> str | None:
@@ -138,7 +206,8 @@ def _settle(task: str, decision: str, change: Callable[[_Settling], _Settled], *
         if check:
             check(view.public(at.state))
         did = change(at)
-        at.write(DECIDED, {'decision': decision, 'why': why, 'run': run, 'replaced': did.replaced})
+        at.write(DECIDED, {'decision': decision, 'why': why, 'run': run, 'replaced': did.replaced,
+                           **({'instructions': did.instructions} if did.instructions else {})})
         at.write('comment', {'text': _text(f'{did.said}\n\nWhy: {why}', 'comment', TEXT_CHARS), 'to': list(did.to)})
         _project(conn, uid)
         view = _view(conn)
@@ -184,21 +253,50 @@ def hand_back(task: str, instructions: str, *, why: str, run: str, workspace: st
         state = at.state
         if 'user' not in state['assignees']:
             raise ValueError(f"{state['id']} is not assigned to the person")
-        target = state['status'] if state['status'] in ('backlog', 'review') else 'ready'
-        if target == 'ready' and not state['acceptance']:
-            raise ValueError(f"{state['id']} has no acceptance criteria: correct the Task first")
-        if state['holder']:  # a Stale claim: a live one was refused
-            at.write('released', {'claim': state['holder']['claim']})
-        at.write('assigned', {'add': [], 'remove': ['user']})
-        if target != state['status']:
-            at.write('moved', {'status': target})
-        # Istaryo's own notes that gave the person the Task are settled; agents' comments are not.
-        notes = [event['id'] for event in at.events if event['kind'] == 'comment' and event['actor'] == 'system'
-                 and 'user' in (event['data'].get('to') or [])]
-        mark_read(at.conn, notes)
+        _to_agents(at, state['status'] if state['status'] in ('backlog', 'review') else 'ready')
         return _Settled(f'Mend took the person off this Task and gave it back to agents.\n\n{instructions}',
                         {'assignees': list(state['assignees']), 'status': state['status']})
     return _settle(task, 'hand_back', change, why=why, run=run, workspace=workspace, check=check)
+
+
+def _to_agents(at: _Settling, status: str) -> None:
+    """Take the person and a Stale claim off the Task and move it to ``status``."""
+    state = at.state
+    if status == 'ready' and not state['acceptance']:
+        raise ValueError(f"{state['id']} has no acceptance criteria: correct the Task first")
+    if state['holder']:  # a Stale claim: a live one was refused
+        at.write('released', {'claim': state['holder']['claim']})
+    if 'user' in state['assignees']:
+        at.write('assigned', {'add': [], 'remove': ['user']})
+    if status != state['status']:
+        at.write('moved', {'status': status})
+    # Istaryo's own notes that gave the person the Task are settled; agents' comments are not.
+    mark_read(at.conn, [event['id'] for event in at.events if event['kind'] == 'comment' and event['actor'] == 'system'
+                        and 'user' in (event['data'].get('to') or [])])
+
+
+def start_work(task: str, instructions: str, *, why: str, run: str, workspace: str | None = None, check=None) -> dict:
+    """Send a Task that needs work to a Work session, with what the mending
+    found as its instructions (ADR 0495). The Dispatcher starts the session
+    (``dispatch.mend_work``); this only makes the Task Ready for it. What the
+    person has not scheduled, Backlog, stays theirs."""
+    instructions = _redacted([_text(instructions, 'instructions', TEXT_CHARS, required=True)])[0]
+
+    def change(at: _Settling) -> _Settled:
+        state = at.state
+        if state['status'] == 'backlog':
+            raise PermissionError(f"{state['id']} is in Backlog: the person decides when its work starts")
+        if state['blocked']:
+            raise ValueError(f"{state['id']} is marked Blocked: decide clear_block first, if its reason is over")
+        if waits := [at.view.by_uid[uid]['id'] for uid in state['blockers']
+                     if uid in at.view.by_uid and at.view.by_uid[uid]['status'] != 'done']:
+            raise ValueError(f"{state['id']} waits for {', '.join(waits)}: no session takes it before that is done")
+        if sum(1 for event in at.events if event['kind'] == WORK_STARTED) >= LIMIT:
+            raise PermissionError(f"Mend sent {state['id']} to {LIMIT} Work sessions already: it stays with the person now")
+        _to_agents(at, 'ready')
+        return _Settled(f'Mend sent this Task to a Work session.\n\n{instructions}',
+                        {'assignees': list(state['assignees']), 'status': state['status']}, instructions=instructions)
+    return _settle(task, 'start_work', change, why=why, run=run, workspace=workspace, check=check)
 
 
 def _persons_again(events: list[dict], field: str) -> bool:

@@ -33,7 +33,7 @@ from ..tasks import refinement, settlements
 from ..tasks.actors import SYSTEM
 from ..tasks.feature_trials import lines as branch_warnings
 from ..tasks.text import indented, one_line
-from . import feature_repair, feature_review, feature_work, folders, git, grok, guards, landing_session, opencode, refguard, run_temp, runners, store, waiting, worktrees
+from . import feature_repair, feature_review, feature_work, folders, git, grok, guards, landing_session, mend_work, opencode, refguard, run_temp, runners, store, waiting, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -518,10 +518,11 @@ def _device_line(folder: str, distro: str | None = None) -> list[str]:
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
            note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = (),
            symptom: dict | None = None, live_holder: dict | None = None, landed: dict | None = None,
-           tmp_dir: str = '', distro: str | None = None) -> str:
+           tmp_dir: str = '', distro: str | None = None, order: settlements.WorkOrder | None = None) -> str:
     """The Dispatched session's prompt: the Task, where to work, its temp
     folder, claim token, Handoff, client sandbox note, and instructions.
-    ``landed`` names reviewed commits already held by the base."""
+    ``landed`` names reviewed commits already held by the base, ``order``
+    what Mend sent the session to do (ADR 0495)."""
     doing = {'work': 'work on', 'review': 'review', 'refine': 'refine',
              'shepherd': 'judge whether the person is needed on', 'landing': 'land',
              'mend': 'mend'}[role]
@@ -626,6 +627,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         *(landing_session.instructions(worktree) if role == 'landing' else []),
         *(['', LANDING_INSTRUCTIONS] if role == 'landing' else []),
         *(assumption_lines(state, landing_only=role == 'landing') if role in ('work', 'landing') else []),
+        *(mend_work.prompt_lines(order) if order else []),
         *(['', "The person's comments on this Task since its last Dispatched run, which outrank the Task and your "
                'plan: follow them, and reply on the Task.', *said] if said else []),
         *(['', note] if note else []),
@@ -1444,6 +1446,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         elif state.get('id') and role == 'mend':
             tasks.comment(state['id'], text, actor=SYSTEM, workspace=workspace,
                           to=['holder'] if live_holder else ['user'])
+        order = settlements.work_order(tasks.history(state['id'], workspace=workspace)) if role == 'work' else None
         if combined:
             text = feature_review.prompt(feature, children, combined)
         else:
@@ -1453,7 +1456,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                           role=role, note=runner.note, handoff=handoff, base=review_base,
                           said=persons_comments(state['id'], workspace) if state.get('id') else (),
                           symptom=symptom, live_holder=live_holder, landed=landed, tmp_dir=tmp_dir,
-                          distro=distro)
+                          distro=distro, order=order)
         # What the client may do where it runs beyond what every run gets
         # (Codex: loopback behind its proxy), asked of the binary that starts
         # now, in the worktree it starts in: a Codex updated or replaced since
@@ -1496,6 +1499,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         # From here the session runs: its time limit counts from now, not from the claim (T-2tsmh).
         began = time.time()
         store.update(run_id, pid=proc.pid, pid_started=identity, started_at=began)
+        if order:
+            mend_work.started(state['id'], order, run_id, workspace)
         try:
             proc.stdin.write(text.encode('utf-8'))
             proc.stdin.close()

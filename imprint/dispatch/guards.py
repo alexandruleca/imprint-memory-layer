@@ -233,6 +233,8 @@ def switch_off_after_failures(run: dict) -> bool:
                              failure={'limit': limit, 'count': failures, 'task': run.get('task')})
             switched = True
     if not switched:
+        from . import mend_work
+        mend_work.tell_when_failing(run)
         return False
     tasks.comment(run['task'], f'The Dispatcher on this device switched itself off after {limit} '
                   'Dispatched sessions failed in a row. It switched off every role except Mend, which stays on if you '
