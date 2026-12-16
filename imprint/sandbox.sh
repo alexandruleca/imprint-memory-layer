@@ -2,12 +2,13 @@
 # imprint/sandbox.py passes this text to `sh -c`, where the client runs: natively on Linux, or inside a WSL
 # distribution. Its comments are taken out first.
 #
-#   sh -c SANDBOX istaryo-sandbox CWD TMP WRITABLE SHOWN OVER SERVER COMMAND...
+#   sh -c SANDBOX istaryo-sandbox CWD TMP WRITABLE SHOWN HIDE OVER SERVER COMMAND...
 #
 # CWD       the folder the command starts in and may write: a git worktree, or a plain folder
 # TMP       the run's temp folder, writable, its TMPDIR
 # WRITABLE  more folders it may write, one per line
 # SHOWN     names under the home folder that stay visible although HIDDEN lists them, one per line
+# HIDE      more folders it sees empty, one path per line: Istaryo's data
 # OVER      files shown in place of others, each line FILE<tab>THE PATH IT REPLACES
 # SERVER    the shell command of Istaryo's MCP server; empty for none. It runs outside, and TMP/.tools/connect
 #           joins the client's own MCP entry to it through two named pipes
@@ -15,10 +16,11 @@
 # bubblewrap applies its mounts in order, so a later one covers an earlier one. Each `set --` below puts its
 # arguments in front of what is already there: read them from the last to the first.
 set -f
+mask=$(umask)
 umask 077
 fail() { printf 'istaryo-sandbox: %s\n' "$1" >&2; exit 78; }
-cwd=$1 tmp=$2 writable=$3 shown=$4 over=$5 server=$6
-shift 6
+cwd=$1 tmp=$2 writable=$3 shown=$4 hide=$5 over=$6 server=$7
+shift 7
 [ $# -gt 0 ] || fail 'no command was given'
 command -v bwrap >/dev/null 2>&1 || fail 'bubblewrap (bwrap) is not installed'
 home=$(readlink -f -- "$HOME") && [ -d "$home" ] || fail 'the home folder was not found'
@@ -27,16 +29,24 @@ tmp=$(readlink -f -- "$tmp") && [ -d "$tmp" ] || fail 'the temp folder was not f
 tab=$(printf '\t')
 lines='
 '
+keeper='' held=''
+ended() {
+	[ -z "$keeper" ] || kill "$keeper" 2>/dev/null
+	IFS=$lines
+	for file in $held; do rm -f -- "$file"; done
+}
+trap ended EXIT
+trap 'exit 143' TERM INT HUP
 
 # Istaryo's server outside, the client inside. The pipes' folder is read-only inside, where a pipe can still be
 # written to: a session that could replace `out` with a link would choose what the server outside writes to.
 tools=$tmp/.tools
-keeper=
 if [ -n "$server" ]; then
 	rm -rf -- "$tools" && mkdir -- "$tools" && mkfifo -- "$tools/in" "$tools/out" || fail 'the pipes to its tools could not be made'
 	printf '%s\n' '#!/bin/sh' 'dir=${0%/*}; exec 3<&0; cat <&3 >"$dir/in" & exec 3<&-; exec cat <"$dir/out"' >"$tools/connect"
 	chmod 700 "$tools/connect"
 fi
+umask "$mask"
 
 set -- --chdir "$cwd" -- "$@"
 [ -z "$server" ] || set -- --ro-bind "$tools" "$tools" "$@"
@@ -47,8 +57,9 @@ for pair in $over; do
 	set -- --ro-bind "${pair%%"$tab"*}" "${pair#*"$tab"}" "$@"
 done
 
-# A worktree's commits write the repository's objects, refs and logs and the worktree's own folder. Nothing else
-# of the repository's git folder is writable: its config and hooks are what git runs outside the sandbox. They are
+# A worktree's commits write the repository's objects, the folder its branch is in (refs/heads/task) with that
+# folder's logs, and the worktree's own folder. Nothing else of the repository's git folder is writable: not its
+# other branches and tags, nor its config and hooks, which are what git runs outside the sandbox. Those are
 # not held read-only inside a writable folder, because a read-only mount over one file ends when someone outside
 # replaces that file, as `git config` does. The links that say where the repository is are never replaced from
 # outside, so they are held that way.
@@ -61,17 +72,46 @@ if own=$(git -C "$cwd" rev-parse --path-format=absolute --git-dir 2>/dev/null) &
 		[ -f "$own/commondir" ] && [ -f "$own/gitdir" ] && [ -f "$cwd/.git" ] || fail 'the git worktree is not whole'
 		# Read by git only where the repository turned on per-worktree settings; there it must not come from inside.
 		[ -e "$own/config.worktree" ] || : >"$own/config.worktree" || fail 'the git worktree could not be prepared'
-		for link in "$own/commondir" "$own/gitdir" "$own/config.worktree" "$cwd/.git"; do
+		for link in "$own/gitdir" "$own/config.worktree" "$cwd/.git"; do
 			set -- --ro-bind "$link" "$link" "$@"
 		done
+		# Git makes packed-refs.lock in the repository's git folder whenever it ends a commit, a merge or a rebase,
+		# and leaves them half done when it cannot. So the worktree inside names a folder of the run's own, which
+		# links to everything there. Git follows five links from packed-refs before it puts the lock beside the last
+		# one: five more lead there, and the real file is still the one that is read. Packing the refs would put the
+		# run's branch into a file that goes with the run and delete it from the repository, so a folder has the
+		# name of the file git would write.
+		stand_in=$tmp/.git-common packing=$tmp/.git-common/packed-refs-5.new
+		rm -rf -- "$stand_in" && mkdir -p -- "$packing" || fail 'the folder for git could not be made'
+		set -- --ro-bind "$packing" "$packing" --ro-bind "$stand_in.path" "$own/commondir" "$@"
 		set -- --bind "$own" "$own" "$@"
-		mkdir -p -- "$common/logs"
-		for part in objects refs logs reftable lfs; do
+		for part in objects reftable lfs; do
 			[ ! -d "$common/$part" ] || set -- --bind "$common/$part" "$common/$part" "$@"
 		done
+		# On no branch, a commit moves the worktree's own HEAD alone.
+		if branch=$(git -C "$cwd" symbolic-ref -q HEAD) && [ ! -d "$common/reftable" ]; then
+			for part in "$common/${branch%/*}" "$common/logs/${branch%/*}"; do
+				# Git outside deletes such a folder once it is empty, packing the refs, and the mount goes with it.
+				# A file there keeps it; git takes no name that ends in .lock for a ref.
+				mkdir -p -- "$part" && : >"$part/istaryo-$$.lock" || fail "the branch's folder could not be prepared"
+				held="$held$part/istaryo-$$.lock$lines"
+				set -- --bind "$part" "$part" "$@"
+			done
+		fi
+		for entry in $(ls -A -- "$common"); do
+			case $entry in packed-refs* | *.lock) ;; *) ln -s -- "$common/$entry" "$stand_in/$entry" ;; esac
+		done
+		for step in '' -1 -2 -3 -4; do ln -s -- "packed-refs$((step - 1))" "$stand_in/packed-refs$step"; done
+		ln -s -- "$common/packed-refs" "$stand_in/packed-refs-5"
+		printf '%s\n' "$stand_in" >"$stand_in.path" || fail 'the folder for git could not be made'
 	fi
 fi
 
+within() { for outer in $2; do case $1/ in "$outer"/*) return 0 ;; esac; done; return 1; }
+hide=$(for folder in $hide; do readlink -f -- "$folder"; done)
+for folder in $hide; do
+	[ ! -d "$folder" ] || ! within "$folder" "$cwd" || set -- --tmpfs "$folder" "$@"
+done
 for folder in $writable "$tmp" "$cwd"; do
 	set -- --bind "$folder" "$folder" "$@"
 done
@@ -83,18 +123,71 @@ hidden='.ssh
 .azure
 .kube
 .docker
+.oci
 .config/gh
+.config/glab-cli
+.config/hub
 .config/gcloud
-.config/cursor
+.config/doctl
+.config/hcloud
+.config/rclone
 .config/op
+.config/containers
+.config/composer
+.config/huggingface
+.config/configstore
+.config/netlify
+.config/.wrangler
+.config/cursor
+.config/opencode
+.config/github-copilot
+.config/Code
+.config/google-chrome
+.config/chromium
+.config/BraveSoftware
+.mozilla
 .netrc
+.pgpass
+.my.cnf
+.s3cfg
+.boto
+.vault-token
+.terraform.d
+.databrickscfg
 .git-credentials
 .npmrc
+.yarnrc.yml
 .pypirc
+.cargo/credentials
 .cargo/credentials.toml
+.gem/credentials
+.composer/auth.json
+.m2/settings.xml
+.gradle/gradle.properties
+.cache/huggingface/token
+.android
+.emulator_console_auth_token
+.keychain
 .profile
+.bash_profile
+.bash_login
+.bashrc
+.zshenv
+.zprofile
+.zshrc
+.config/fish
 .bash_history
 .zsh_history
+.python_history
+.psql_history
+.mysql_history
+.node_repl_history
+.anthropic
+.gemini
+.qwen
+.continue
+.codeium
+.config/goose
 .claude
 .claude.json
 .codex
@@ -103,21 +196,24 @@ hidden='.ssh
 .cursor
 .grok
 .vscode-server
+.cursor-server
 .local/share/opencode
 .local/share/keyrings
-.password-store'
+.password-store
+.local/share/imprint/data
+.imprint/git-settings
+.imprint/tmp'
 # The Windows drives a WSL distribution mounts, one per line.
 drives=$(while IFS=' ' read -r source target kind rest; do
 	case $source in [A-Za-z]:*) ;; *) continue ;; esac
 	case $kind in 9p | drvfs | virtiofs) printf '%b\n' "$(printf %s "$target" | sed 's/\\/\\0/g')" ;; esac
 done </proc/mounts)
-within() { for folder in $2; do case $1/ in "$folder"/*) return 0 ;; esac; done; return 1; }
-for name in $hidden; do
+for name in $hidden $hide; do
 	case "$lines$shown$lines" in *"$lines$name$lines"*) continue ;; esac
-	path=$(readlink -f -- "$home/$name") || continue
+	case $name in /*) path=$name ;; *) path=$(readlink -f -- "$home/$name") || continue ;; esac
 	# A link to the Windows home: the whole drive is hidden below.
 	! within "$path" "$drives" || continue
-	case "$cwd/ $tmp/" in "$path"/* | *" $path"/*) continue ;; esac
+	case $cwd/ in "$path"/*) continue ;; esac
 	if [ -d "$path" ]; then
 		set -- --tmpfs "$path" "$@"
 	elif [ -e "$path" ]; then
@@ -159,7 +255,5 @@ if [ -n "$server" ]; then
 	# One server per connection: a client that reconnects gets a new one.
 	(while :; do sh -c "$server" <"$tools/in" >"$tools/out" 2>>"$tools/server.log" || sleep 1; done) &
 	keeper=$!
-	trap 'kill "$keeper" 2>/dev/null' EXIT
-	trap 'exit 143' TERM INT HUP
 fi
 bwrap "$@"

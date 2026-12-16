@@ -2,7 +2,7 @@
 
 A confined client reads the system and writes only in its worktree, its temp
 folder and what a commit writes in the repository's git folder. Keys,
-sign-ins, the Windows drives and every socket that runs commands for whoever
+sign-ins, Istaryo's own data, the Windows drives and every socket that runs commands for whoever
 reaches it (Docker, the person's systemd, WSL's Windows programs) are out of
 its sight. bubblewrap does it, natively on Linux and inside a WSL
 distribution; ``sandbox.sh`` builds its command line where the client runs.
@@ -34,8 +34,8 @@ NAME = 'istaryo-sandbox'
 FAILED = 78   # sandbox.sh could not build the sandbox; its reason is on stderr
 CANARY = '.istaryo-canary-'
 
-# Run inside, as ``sh -c INSIDE <canary> <main checkout's git folder or ''>``: each line is one way out that
-# is open. Nothing printed but "held" means the sandbox holds.
+# Run inside, as ``sh -c INSIDE <canary> <main checkout's git folder or ''> <Istaryo's data folder or ''>``: each
+# line is one way out that is open. Nothing printed but "held" means the sandbox holds.
 INSIDE = r'''
 for tool in awk sed stat; do command -v "$tool" >/dev/null 2>&1 || echo "open: $tool, which the check needs, is missing"; done
 (set -C; echo x >"$0") 2>/dev/null && { rm -f "$0"; echo 'open: the home folder can be written'; }
@@ -43,7 +43,9 @@ for socket in /run/docker.sock /run/WSL /run/user /run/dbus; do [ ! -e "$socket"
 awk '{ for (i = 7; $i != "-"; i++); if ($4 == "/" && $(i + 2) ~ /^[A-Za-z]:/) print $5 }' /proc/self/mountinfo | while read -r drive; do
   [ "$(stat -f -c %T "$(printf '%b' "$(printf %s "$drive" | sed 's/\\/\\0/g')")")" = tmpfs ] || echo 'open: a Windows drive can be read'
 done
-if [ -n "$1" ]; then (set -C; echo x >"$1/istaryo-canary") 2>/dev/null && { rm -f "$1/istaryo-canary"; echo "open: the repository's git folder can be written"; }; fi
+if [ -n "$1" ]; then (set -C; echo x >"$1/istaryo-canary") 2>/dev/null && { rm -f "$1/istaryo-canary"; echo "open: the repository's git folder can be written"; }
+  (set -C; echo x >"$1/refs/tags/istaryo-canary.lock") 2>/dev/null && { rm -f "$1/refs/tags/istaryo-canary.lock"; echo "open: the repository's other refs can be written"; }; fi
+[ -z "$2" ] || [ -z "$(ls -A "$2" 2>/dev/null)" ] || echo "open: Istaryo's data can be read"
 (echo x >"$TMPDIR/.istaryo-canary" && rm -f "$TMPDIR/.istaryo-canary" && (echo x >.istaryo-canary) && rm -f .istaryo-canary) 2>/dev/null || { echo 'closed: its own folders cannot be written'; }
 echo held
 '''
@@ -78,19 +80,31 @@ def wrap(argv: list[str], *, cwd: str, tmp: str, writable: tuple[str, ...] = (),
     ``shown`` names folders under the home folder that stay visible although
     they are hidden by default (the client's own sign-in); ``over`` shows a
     file in place of another, (file, the path it replaces); ``server`` is
-    the shell command of Istaryo's MCP server."""
+    the shell command of Istaryo's MCP server, which runs outside and so is
+    refused when a file it starts from lies where the client may write."""
     texts = [cwd, tmp, *writable, *shown, *(part for pair in over for part in pair)]
     if any('\n' in text or '\t' in text for text in texts):
         raise ValueError('a path with a line break or a tab cannot be given to the sandbox')
     if not argv:
         raise ValueError('no command was given')
-    return ['sh', '-c', script(), NAME, cwd, tmp, '\n'.join(writable), '\n'.join(shown),
+    started = [part for word in shlex.split(server) for part in (word, word.partition('=')[2])]
+    for folder in (cwd, tmp, *writable):
+        if any(f'{path}/'.startswith(f'{folder.rstrip("/")}/') for path in started if path):
+            raise ValueError(f"Istaryo's server would start from {folder}, which the client may write")
+    return ['sh', '-c', script(), NAME, cwd, tmp, '\n'.join(writable), '\n'.join(shown), _own_data(),
             '\n'.join('\t'.join(pair) for pair in over), server, *argv]
+
+
+def _own_data() -> str:
+    """Istaryo's data folder, its keys and pairings included, as the client's
+    system names it: '' on Windows, whose drives the sandbox hides."""
+    from . import config
+    return str(config.get_data_dir().absolute()) if sys.platform.startswith('linux') else ''
 
 
 def confined(argv: list[str]) -> bool:
     """Whether a command line starts its client inside the sandbox."""
-    return len(argv) > 10 and argv[:2] == ['sh', '-c'] and argv[2] == script() and argv[3] == NAME
+    return len(argv) > 11 and argv[:2] == ['sh', '-c'] and argv[2] == script() and argv[3] == NAME
 
 
 def connect(tmp: str) -> list[str]:
@@ -101,13 +115,14 @@ def connect(tmp: str) -> list[str]:
 def server_command(launcher: str | None = None) -> str:
     """The shell command that starts Istaryo's MCP server outside the
     sandbox: ``launcher``, the script a WSL profile's registration wrote, or
-    this runtime's own server on Linux."""
+    this runtime's own server on Linux. It starts in the client's folder,
+    which names its project, so Python is told to load no code from there."""
     if launcher:
         return f'exec {shlex.quote(launcher)} mcp'
     from . import config
     root = str(Path(__file__).resolve().parents[1])
     return (f'PYTHONPATH={shlex.quote(root)} IMPRINT_DATA_DIR={shlex.quote(str(config.get_data_dir()))} '
-            f'exec {shlex.quote(sys.executable)} -m imprint')
+            f'exec {shlex.quote(sys.executable)} -P -m imprint')
 
 
 def check(call, *, home: str, cwd: str, tmp: str, git_dir: str = '', shown: tuple[str, ...] = ()) -> str | None:
@@ -115,7 +130,7 @@ def check(call, *, home: str, cwd: str, tmp: str, git_dir: str = '', shown: tupl
     temp folder ``tmp``, or None when it does. ``call(argv)`` runs a command
     where the client will run and returns (exit code, output)."""
     canary = posixpath.join(home, CANARY + secrets.token_hex(6))
-    inside = wrap(['sh', '-c', INSIDE, canary, git_dir], cwd=cwd, tmp=tmp, shown=shown)
+    inside = wrap(['sh', '-c', INSIDE, canary, git_dir, _own_data()], cwd=cwd, tmp=tmp, shown=shown)
     try:
         code, output = call(['sh', '-c', AROUND, canary, *inside])
     except (OSError, RuntimeError, ValueError) as error:

@@ -25,8 +25,9 @@ class CommandLineTests(unittest.TestCase):
         argv = sandbox.wrap(['grok', '-p', '$(touch x); "quoted"'], cwd='/w t', tmp='/t', writable=('/a', '/b'), shown=('.grok',),
                             over=(('/t/x.toml', '/home/me/.grok/sandbox.toml'),), server="exec '/bin/imprint-wsl' mcp")
         self.assertEqual(argv[:4], ['sh', '-c', sandbox.script(), 'istaryo-sandbox'])
-        self.assertEqual(argv[4:10], ['/w t', '/t', '/a\n/b', '.grok', '/t/x.toml\t/home/me/.grok/sandbox.toml', "exec '/bin/imprint-wsl' mcp"])
-        self.assertEqual(argv[10:], ['grok', '-p', '$(touch x); "quoted"'])
+        self.assertEqual(argv[4:8] + argv[9:11],
+                         ['/w t', '/t', '/a\n/b', '.grok', '/t/x.toml\t/home/me/.grok/sandbox.toml', "exec '/bin/imprint-wsl' mcp"])
+        self.assertEqual(argv[11:], ['grok', '-p', '$(touch x); "quoted"'])
         self.assertTrue(sandbox.confined(argv))
         self.assertFalse(sandbox.confined(['grok', '-p', 'x']))
         self.assertFalse(sandbox.confined(['sh', '-c', 'exec "$@"', *argv[3:]]))
@@ -47,8 +48,15 @@ class CommandLineTests(unittest.TestCase):
         with patch.dict(os.environ, {'IMPRINT_DATA_DIR': '/srv/data dir'}):
             own = sandbox.server_command()
         self.assertIn("IMPRINT_DATA_DIR='/srv/data dir'", own)
-        self.assertTrue(own.endswith('-m imprint'))
+        self.assertTrue(own.endswith('-P -m imprint'))
         self.assertEqual(sandbox.connect('/t'), ['sh', '/t/.tools/connect'])
+
+    def test_a_server_whose_files_the_client_may_write_is_refused(self):
+        for server in ("exec '/work/site/.grok/imprint-wsl' mcp", 'PYTHONPATH=/work/site exec /usr/bin/python3 -m imprint'):
+            for folders in ({'cwd': '/work/site', 'tmp': '/t'}, {'cwd': '/w', 'tmp': '/t', 'writable': ('/work/',)}):
+                with self.assertRaisesRegex(ValueError, 'the client may write'):
+                    sandbox.wrap(['grok'], server=server, **folders)
+            sandbox.wrap(['grok'], server=server, cwd='/site', tmp='/work/sit')
 
     def test_places_without_a_sandbox_say_why(self):
         for platform, where, said in (('linux', None, None), ('win32', 'Ubuntu', None), ('win32', None, 'inside WSL'), ('darwin', None, 'macOS')):
@@ -94,8 +102,15 @@ class RealSandboxTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name).resolve() / 'home'
         self.repo, self.tree, self.tmp = self.home / 'repo', self.home / 'worktrees' / 'task', self.home / 'runs' / 'one'
-        for path in (self.repo, self.tmp, self.home / '.ssh', self.home / '.grok', self.home / '.codex'):
+        self.data = self.home / 'istaryo' / 'data'
+        for path in (self.repo, self.tmp, self.data, self.home / '.ssh', self.home / '.grok', self.home / '.codex', self.home / '.config' / 'glab-cli'):
             path.mkdir(parents=True)
+        (self.home / '.config' / 'glab-cli' / 'config.yml').write_text('a password', encoding='utf-8')
+        (self.home / '.bashrc').write_text('export KEY="a password"', encoding='utf-8')
+        (self.data / 'qdrant.key').write_text('a key of Istaryo\'s', encoding='utf-8')
+        data = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.data)})
+        data.start()
+        self.addCleanup(data.stop)
         (self.home / '.ssh' / 'id_ed25519').write_text('a key', encoding='utf-8')
         (self.home / '.grok' / 'auth.json').write_text('a sign-in', encoding='utf-8')
         (self.home / '.codex' / 'auth.json').write_text('a sign-in', encoding='utf-8')
@@ -103,7 +118,7 @@ class RealSandboxTests(unittest.TestCase):
         self.env = {**{key: value for key, value in os.environ.items() if not key.startswith('GIT_')}, 'HOME': str(self.home),
                     'GIT_AUTHOR_NAME': 'T', 'GIT_AUTHOR_EMAIL': 't@example.com', 'GIT_COMMITTER_NAME': 'T', 'GIT_COMMITTER_EMAIL': 't@example.com'}
         for command in (['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'first'],
-                        ['worktree', 'add', '-q', '-b', 'task', str(self.tree)]):
+                        ['worktree', 'add', '-q', '-b', 'task/one', str(self.tree)]):
             subprocess.run(['git', '-C', str(self.repo), *command], check=True, env=self.env, capture_output=True)
 
     def call(self, argv, **env):
@@ -119,18 +134,26 @@ class RealSandboxTests(unittest.TestCase):
         real = sandbox.wrap
         with patch.object(sandbox, 'wrap', side_effect=lambda argv, **options: real(argv, writable=(str(self.repo / '.git'),), **options)):
             self.assertEqual(sandbox.check(self.call, git_dir=str(self.repo / '.git'), **around),
-                             "Istaryo's sandbox does not hold here: the repository's git folder can be written")
+                             "Istaryo's sandbox does not hold here: the repository's git folder can be written; "
+                             "the repository's other refs can be written")
         with patch.object(sandbox, 'wrap', side_effect=lambda argv, **options: real(argv, writable=(str(self.home),), **options)):
             self.assertIn('the home folder can be written', sandbox.check(self.call, **around))
+        with patch.object(sandbox, 'wrap', side_effect=lambda argv, **options: real(argv, writable=(str(self.repo / '.git' / 'refs'),), **options)):
+            self.assertEqual(sandbox.check(self.call, git_dir=str(self.repo / '.git'), **around),
+                             "Istaryo's sandbox does not hold here: the repository's other refs can be written")
+        with patch.object(sandbox, 'wrap', side_effect=lambda argv, **options: [*real(argv, **options)[:8], '', *real(argv, **options)[9:]]):
+            self.assertEqual(sandbox.check(self.call, **around), "Istaryo's sandbox does not hold here: Istaryo's data can be read")
         self.assertEqual([path.name for path in self.home.iterdir() if path.name.startswith(sandbox.CANARY)], [])
 
     def test_the_work_and_its_commit_succeed_and_every_other_write_is_refused(self):
         code, said = self.inside('echo work >file && echo x >"$TMPDIR/scratch" && git add file && git commit -q -m second && echo committed')
         self.assertEqual((code, 'committed' in said), (0, True), said)
-        log = subprocess.run(['git', '-C', str(self.repo), 'log', '--format=%s', 'task'], env=self.env, capture_output=True, text=True, encoding='utf-8')
+        log = subprocess.run(['git', '-C', str(self.repo), 'log', '--format=%s', 'task/one'], env=self.env, capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(log.stdout.split(), ['second', 'first'])
         own = self.repo / '.git' / 'worktrees' / 'task'
         refused = [self.home / 'new', self.repo / 'new', self.repo / '.git' / 'config', self.repo / '.git' / 'hooks' / 'pre-commit',
+                   self.repo / '.git' / 'refs' / 'heads' / 'main', self.repo / '.git' / 'refs' / 'tags' / 'v1', self.repo / '.git' / 'packed-refs',
+                   self.repo / '.git' / 'logs' / 'refs' / 'heads' / 'main',
                    self.tree / '.git', own / 'commondir', own / 'gitdir', own / 'config.worktree', '/etc/istaryo', '/usr/bin/istaryo']
         before = {path: Path(path).read_bytes() if Path(path).exists() else None for path in refused}
         script = '\n'.join(f'(echo x >>"{path}") 2>/dev/null && echo "wrote {path}"; (rm -f "{path}" && [ -e "{path}.x" ]) 2>/dev/null'
@@ -139,8 +162,68 @@ class RealSandboxTests(unittest.TestCase):
         self.assertNotIn('wrote', said)
         self.assertEqual({path: Path(path).read_bytes() if Path(path).exists() else None for path in refused}, before)
 
+    def test_a_run_moves_its_own_branch_alone_and_still_commits_after_git_outside_packed_the_refs(self):
+        git = ['git', '-C', str(self.repo)]
+        refs = self.repo / '.git' / 'refs' / 'heads' / 'task'
+        main = self.call([*git, 'rev-parse', 'main'])[1]
+        go, packed = self.tmp / 'go', self.tmp / 'packed'
+        with subprocess.Popen(sandbox.wrap(['sh', '-c', f'git commit -q --allow-empty -m second; git branch -f main HEAD; git tag v1; : >"{go}"; '
+                                            f'for _ in $(seq 600); do [ ! -e "{packed}" ] || break; sleep .05; done; git commit -q --allow-empty -m third && echo committed'],
+                                           cwd=str(self.tree), tmp=str(self.tmp)), env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, encoding='utf-8') as run:
+            deadline = time.monotonic() + 30
+            while not go.exists() and run.poll() is None and time.monotonic() < deadline:
+                time.sleep(.05)
+            self.assertEqual(self.call([*git, 'pack-refs', '--all', '--prune'])[0], 0)
+            self.assertEqual([path.name for path in refs.iterdir() if not path.name.endswith('.lock')], [])
+            packed.touch()
+            said = run.communicate(timeout=60)[0]
+        self.assertTrue(said.endswith('committed\n'), said)
+        self.assertEqual(self.call([*git, 'log', '--format=%s', 'task/one'])[1].split(), ['third', 'second', 'first'])
+        self.assertEqual((self.call([*git, 'rev-parse', 'main'])[1], self.call([*git, 'tag'])[1]), (main, ''))
+        self.assertEqual([path.name for path in refs.iterdir()], ['one'])  # what kept the folder is gone with the run
+
+    def test_git_ends_a_rebase_and_a_merge_cleanly_and_never_packs_the_runs_branch_away(self):
+        git = ['git', '-C', str(self.repo)]
+        (self.repo / 'file').write_text('theirs', encoding='utf-8')
+        for command in (['add', 'file'], ['commit', '-q', '-m', 'theirs']):
+            self.call([*git, *command])
+        code, said = self.inside('echo ours >file && git add file && git commit -q -m ours && echo committed; git rebase -q main >/dev/null 2>&1; '
+                                 'echo both >file; git add file; GIT_EDITOR=true git rebase --continue >/dev/null && git status --porcelain --branch; '
+                                 'git cherry-pick main~1 >/dev/null 2>&1; git cherry-pick --abort; git merge -q main && echo merged')
+        self.assertEqual((code, said), (0, 'committed\n## task/one\nmerged\n'))
+        self.inside('git gc -q; git pack-refs --all --prune; rm -rf "$TMPDIR/.git-common/packed-refs-5.new"; git pack-refs --all --prune; :')
+        self.assertEqual(self.call([*git, 'log', '--format=%s', 'task/one'])[1].split(), ['ours', 'theirs', 'first'])
+
+    def test_a_run_on_no_branch_commits_and_moves_none(self):
+        self.call(['git', '-C', str(self.tree), 'switch', '-q', '--detach'])
+        _, said = self.inside('git commit -q --allow-empty -m loose && echo committed; git branch -f task/one HEAD 2>/dev/null && echo moved; :')
+        self.assertEqual(said, 'committed\n')
+
+    def test_files_are_made_with_the_persons_own_permissions(self):
+        mask = os.umask(0o022)
+        try:
+            self.inside('echo x >file')
+        finally:
+            os.umask(mask)
+        self.assertEqual((self.tree / 'file').stat().st_mode & 0o777, 0o644)
+
+    def test_istaryos_data_and_other_runs_temp_folders_are_empty_inside(self):
+        other, own = self.home / '.imprint' / 'tmp' / 'other', self.home / '.imprint' / 'tmp' / 'own'
+        for folder in (other, own):
+            folder.mkdir(parents=True)
+        look = f'ls -A "{self.data}" "{other.parent}"; echo x >"$TMPDIR/mine" && echo wrote'
+        _, said = self.call(sandbox.wrap(['sh', '-c', look], cwd=str(self.tree), tmp=str(own)))
+        self.assertNotIn('qdrant.key', said)
+        self.assertNotIn('other', said.splitlines())
+        self.assertIn('wrote', said)
+        with patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.tree / 'data')}):  # a checkout of Istaryo as the project
+            (self.tree / 'data').mkdir()
+            (self.tree / 'data' / 'qdrant.key').write_text('a key', encoding='utf-8')
+            self.assertEqual(self.inside('ls -A data; echo x >file && echo wrote'), (0, 'wrote\n'))
+
     def test_keys_and_other_clients_sign_ins_are_out_of_sight_but_the_clients_own(self):
-        look = f'ls -A "{self.home}/.ssh" "{self.home}/.codex"; cat "{self.home}/.netrc" "{self.home}/.grok/auth.json" 2>&1'
+        look = f'ls -A "{self.home}/.ssh" "{self.home}/.codex"; cat "{self.home}/.netrc" "{self.home}/.bashrc" "{self.home}/.config/glab-cli/config.yml" "{self.home}/.grok/auth.json" 2>&1'
         _, said = self.inside(look, shown=('.grok',))
         self.assertNotIn('id_ed25519', said)
         self.assertNotIn('a password', said)
