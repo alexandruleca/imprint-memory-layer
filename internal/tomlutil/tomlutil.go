@@ -389,6 +389,8 @@ func writeAtomic(path, content string) error {
 }
 
 // rewriteMCP preserves bytes outside the owned server and its nested tables.
+// A table ends at its last line that says something: the blank lines and
+// comments below it are the person's, such as a server they commented out.
 func rewriteMCP(content, name, replacement string) string {
 	lines := strings.SplitAfter(content, "\n")
 	var result strings.Builder
@@ -396,19 +398,32 @@ func rewriteMCP(content, name, replacement string) string {
 	replaced := false
 	parent := sectionHeader(name)
 	nested := "[mcp_servers." + name + "."
+	below := "" // blank lines and comments since the owned table's last line
 	for _, line := range lines {
-		header := strings.TrimSpace(strings.SplitN(strings.TrimSpace(line), "#", 2)[0])
+		text := strings.TrimSpace(line)
+		header := strings.TrimSpace(strings.SplitN(text, "#", 2)[0])
 		if strings.HasPrefix(header, "[") {
 			inside = header == parent || strings.HasPrefix(header, nested) || strings.HasPrefix(header, "[[mcp_servers."+name+".")
+			// Between two owned tables, blank lines alone are the replacement's.
+			if !inside || strings.TrimSpace(below) != "" {
+				result.WriteString(below)
+			}
+			below = ""
 			if inside && !replaced {
 				result.WriteString(replacement)
 				replaced = true
 			}
 		}
-		if !inside {
+		switch {
+		case !inside:
 			result.WriteString(line)
+		case text == "" || strings.HasPrefix(text, "#"):
+			below += line
+		default:
+			below = ""
 		}
 	}
+	result.WriteString(below)
 	if !replaced && replacement != "" {
 		if result.Len() > 0 && !strings.HasSuffix(result.String(), "\n\n") {
 			result.WriteString("\n")

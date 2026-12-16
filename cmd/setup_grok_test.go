@@ -118,6 +118,14 @@ func TestSetupGrokConnectsReconnectsAndDisconnects(t *testing.T) {
 	if !strings.Contains(first[1], instructions.MarkerStart) || !strings.Contains(first[1], "Load the `imprint` skill") {
 		t.Fatalf("rule = %s", first[1])
 	}
+
+	// A server the person commented out below Istaryo's table stays.
+	const off = "\n# [mcp_servers.off]\n# command = \"mine\"\n"
+	writeCleanupFixture(t, config, first[0]+off)
+	connect()
+	if again := readFile(t, config); again != first[0]+off {
+		t.Fatalf("connecting again changed the comments below the table:\n%s", again)
+	}
 	selected, _ := selectClients("grok")
 	if ok, err := isConnected(selected[0], project); err != nil || !ok {
 		t.Fatalf("connected = %v, %v", ok, err)
@@ -131,6 +139,9 @@ func TestSetupGrokConnectsReconnectsAndDisconnects(t *testing.T) {
 	}
 	if servers := readTOML(t, config)["mcp_servers"].(map[string]any); servers["imprint"] != nil || servers["other"] == nil {
 		t.Fatalf("servers after disconnect: %v", servers)
+	}
+	if content := readFile(t, config); !strings.HasSuffix(content, off) {
+		t.Fatalf("disconnect removed the comments below the table:\n%s", content)
 	}
 	if exists(platform.GrokRulePath()) || exists(platform.GrokHooksPath()) {
 		t.Fatal("disconnect left Istaryo's files")
